@@ -251,6 +251,11 @@ for flux3 without it. 2026-11-29 edits without the upsampler: flux3 120 s (1 ref
 picture. The upsampler writes ~2.7 s per token on the 3060, so `--no-upsample` is the everyday
 choice unless the prompt is short and needs expanding.
 
+**Edit output size (klein, qwen, flux3).** Without `--width`/`--height` an edit comes back in
+the first reference's aspect at ~1 MP, so a 1536×1024 plate returns as about 1248×832. For a
+touch-up that must keep the original's resolution, pass its size: `--width 1536 --height 1024`.
+(qwen returned a fixed 1024×1024 until 2026-11-29, cropping the sides of every 3:2 picture.)
+
 **Sharing the GPU.** Keep Ollama running for Klarheit's trials. Each local call has a 120 s timeout. When a video overlapped the 16:05 trial, the slowest call took 101 s. The hour before, it took 46 s.
 
 `just image` and `just video` wait for an active `klarheit-rv` or `klarheit-m12` run to finish. They also wait if the media job would overlap the next trial (:05 hourly, plus 10:35 and 20:35). Use `--ignore-klarheit` to skip the wait.

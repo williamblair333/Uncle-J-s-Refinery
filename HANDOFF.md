@@ -3,8 +3,9 @@
 ## 2026-11-29 — tool-owner rule: start here
 
 - **Rule (CLAUDE.md "Another project's tools"):** other sessions use the Refinery's tools freely; they change them only through a PR from their own worktree, or a request (SendMessage when Uncle J is live, else `requests/inbox/*.md`, listed at session start). Uncle J reviews and merges, and answers requests by building, never "(a) or (b)?". session-edit-guard blocks outside edits to the main checkout (`.claude/tool-owner`; kill switch: delete that file).
-- Deploy note: the global `~/.claude/CLAUDE.md` gets the new section only after `scripts/refinery-doctor.sh --fix`.
-- Open from write-well: character LoRA training (Vekki, Rikketh, the stoat, the worg): pick a trainer, check LoRAs load on FLUX 3 int8, set the minimum images per character (approved now: 4 / 2 / 6 / 1). flux3-base with the upsampler and 1 ref failed after 661 s on 11-29, reason not captured; re-run it alone.
+- Deployed 11-29 (`refinery-doctor.sh --fix`); the global `~/.claude/CLAUDE.md` has the section.
+- **Next: character LoRAs** (Vekki, Rikketh, the stoat, the worg; write-well's request). Decided from the scan `review/alternatives/2026-11-29-lora-trainer.md` (recorded for the download gate): trainer **ostris/ai-toolkit** (MIT; the only one with FLUX 3 Klein, trains on the base, int8 `convrot8`); fallback base FLUX.2 klein-base-4B (BFL: trains on a 3060). FLUX 3 on 12 GB is unproven. To do: install ai-toolkit pinned in Docker (no Microsoft deps; diffusion-pipe and OneTrainer were excluded for DeepSpeed/onnxruntime), then the first test: one Rikketh LoRA (10-15 images, ~1000 steps), rendered on base-int8 and distilled-int8 at strengths 0.8/1.0/1.2, twice on a warm server (ComfyUI #16731, silent corruption). write-well is rendering 30 Rikketh candidates; William picks 10-15; write-well captions (trigger `r1kketh`) and sends the folder path. Minimum per character 10, comfortable 15-20; no flips for the stoat.
+- flux3-base with the upsampler and 1 ref failed after 661 s on 11-29, reason not captured; write-well re-runs it with full stderr.
 
 ## 2026-11-28 (late) — ComfyUI v0.45.0 + FLUX 3: start here
 
