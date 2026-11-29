@@ -370,3 +370,97 @@ def test_missing_socket_dir_allowed(env):
     data = {"cwd": str(own_checkout), "tool_input": {"file_path": str(target_file)}}
     reason = g.decide(data, missing_sock_dir, proc, me)
     assert reason is None
+
+
+# ── tool-owner rule (2026-11-29) ─────────────────────────────────────────────
+import subprocess  # noqa: E402
+
+
+def _git(*args, cwd):
+    subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True,
+                   env={**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t",
+                        "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t"})
+
+
+@pytest.fixture
+def owner_repo(tmp_path):
+    """A real tool-owner repo (marker committed) plus a linked worktree of it."""
+    main = tmp_path / "Refinery"
+    main.mkdir()
+    _git("init", "-q", "-b", "main", cwd=main)
+    (main / ".claude").mkdir()
+    (main / ".claude" / "tool-owner").write_text("Uncle J's Refinery\n")
+    (main / "tool.py").write_text("x = 1\n")
+    _git("add", ".", cwd=main)
+    _git("commit", "-q", "-m", "init", cwd=main)
+    wt = tmp_path / "Refinery-topic"
+    _git("worktree", "add", "-q", str(wt), "-b", "topic", cwd=main)
+    client = make_checkout(tmp_path / "write-well")
+    return main, wt, client
+
+
+def _decide(cwd, target, env):
+    return g.decide({"cwd": str(cwd), "tool_input": {"file_path": str(target)}},
+                    env["sock_dir"], env["proc"], env["me"])
+
+
+def test_tool_owner_denies_outside_session_in_main_checkout_without_live_owner(env, owner_repo):
+    main, _, client = owner_repo
+    reason = _decide(client, main / "tool.py", env)   # no live session in the Refinery
+    assert reason and "tool-owner" in reason and "worktree add" in reason
+    assert "requests/inbox" in reason and "Uncle J's Refinery" in reason
+
+
+def test_tool_owner_allows_outside_session_in_its_own_worktree(env, owner_repo):
+    _, wt, client = owner_repo
+    assert _decide(wt, wt / "tool.py", env) is None        # working from the worktree
+    assert _decide(client, wt / "tool.py", env) is None    # cwd elsewhere, target the worktree
+
+
+def test_tool_owner_allows_owner_sessions(env, owner_repo):
+    main, wt, _ = owner_repo
+    assert _decide(main, main / "tool.py", env) is None    # the owner in its checkout
+    assert _decide(wt, main / "tool.py", env) is None      # same repo via a worktree
+
+
+def test_tool_owner_inbox_is_writable_but_not_escapable(env, owner_repo):
+    main, _, client = owner_repo
+    (main / "requests" / "inbox").mkdir(parents=True)
+    assert _decide(client, main / "requests/inbox/2026-11-29-ww-lora.md", env) is None
+    assert _decide(client, main / "requests/inbox/../../tool.py", env) is not None
+
+
+def test_tool_owner_override_and_unmarked_repos(env, owner_repo):
+    main, _, client = owner_repo
+    plain = main.parent / "plain"
+    plain.mkdir()
+    _git("init", "-q", cwd=plain)
+    assert _decide(client, plain / "f.py", env) is None    # no marker → old rule only
+    (main / ".claude" / "allow-cross-session-edits").touch()
+    assert _decide(client, main / "tool.py", env) is None
+
+
+def test_git_common_dir_links_worktree_to_its_repo(owner_repo):
+    main, wt, client = owner_repo
+    assert g.git_common_dir(wt) == g.git_common_dir(main) == (main / ".git").resolve()
+    assert g.git_common_dir(client) != g.git_common_dir(main)
+    assert g.git_common_dir(None) is None
+
+
+def test_inbox_notice_lists_open_requests(owner_repo):
+    main, _, client = owner_repo
+    assert g.inbox_notice(main) == ""
+    inbox = main / "requests" / "inbox"
+    inbox.mkdir(parents=True)
+    (inbox / "README.md").write_text("x")
+    assert g.inbox_notice(main) == ""
+    (inbox / "2026-11-29-write-well-lora.md").write_text("need LoRAs")
+    note = g.inbox_notice(main)
+    assert "1 open" in note and "2026-11-29-write-well-lora.md" in note
+    assert g.inbox_notice(client) == ""
+
+
+def test_refinery_is_marked_tool_owner():
+    """The live rule depends on this committed marker; removing it switches the rule off."""
+    root = Path(__file__).resolve().parent.parent
+    assert (root / ".claude" / "tool-owner").read_text().strip() == "Uncle J's Refinery"
