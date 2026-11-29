@@ -2,6 +2,12 @@
 
 ---
 
+## 2026-11-29 — FLUX 3 Klein reference edits
+
+- **Added:** `just image "…" --ref X [--ref Y] --model flux3|flux3-base`: one `ReferenceMultiLatent` node per BFL's `image_flux3_klein(_distilled)_image_edit` templates (rev 94a2e33); refs scaled to ~1 MP, called `<ref_image_N>` in the prompt; output at the first ref's size unless `--width` and `--height` are both given; up to 4 refs; `--no-upsample` still drops the upsampler.
+- **Measured (write-well smoke renders, no upsampler):** flux3 120 s / 168 s (1 / 2 refs), flux3-base 538 s / 973 s.
+- **Tests:** 5 new (template shape, multi-ref node, output-size rule, upsampler on/off, ref limit + video rejection). Written by the write-well session in its own worktree; reviewed and merged by Uncle J.
+
 ## 2026-11-28 (late) — ComfyUI v0.45.0 + FLUX 3 Klein
 
 - **Changed:** ComfyUI re-pinned v0.39.0 → v0.45.0 (released 2026-11-10; FLUX 3 Klein needs ≥ 0.41.0). Image tag `uncle-j/comfyui:v0.45.0`; v0.39.0 stays built as the rollback. Built and smoke-rendered by the write-well session: z-image 68 s, klein 92 s, qwen 134 s, no errors in the container log.
