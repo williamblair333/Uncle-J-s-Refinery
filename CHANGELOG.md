@@ -2,6 +2,10 @@
 
 ---
 
+## 2026-11-29 (night) — skill router: design asks
+
+- **Fixed:** William's USB-mirror tool ask ("Need your input", "see if tools already exist", "deep look around for the best way", "once we decide on how we'll then decide on what") routed to gttp only. He had to name brainstorming and think-wider himself. `features/prompt-triggers/skill_router.py` now routes those phrasings to superpowers:brainstorming and think-wider, and "see if tools already exist" / "is there already a tool" to alternatives-scan. Tests: 5 hits + 3 negatives in `tests/test_skill_router.py` (78 pass). `just router-bench`: 34 → 35 fires over ~1,740 real prompts.
+
 ## 2026-11-29 (late night) — ai-toolkit dataset mount writable
 
 - **Fixed:** the first Rikketh run died at startup with `OSError: [Errno 30] Read-only file system: '/data/datasets/rikketh/.aitk_size.json'`. ai-toolkit caches image sizes and latents inside the dataset folder, so `docker/ai-toolkit/compose.yaml` now mounts `/opt/datasets/lora` writable. Originals stay in write-well's `picks/`.

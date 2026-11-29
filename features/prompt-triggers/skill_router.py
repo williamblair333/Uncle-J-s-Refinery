@@ -74,7 +74,10 @@ ROUTES = [
         r"|\bother\s+factors\b"
         r"|\bwhat\s+else\s*\?"
         r"|\bkeep\s+discussing\b"
-        r"|\bhelp\s+me\s+(?:\w+\s+){0,3}(?:discuss|think\s+(?:about|through))\b", re.I),
+        r"|\bhelp\s+me\s+(?:\w+\s+){0,3}(?:discuss|think\s+(?:about|through))\b"
+        # dma64 2026-11-29: "have a deep look around for the best way to do this" got gttp only.
+        r"|\b(?:deep|good|hard|thorough)\s+look\s+(?:around\s+)?for\s+the\s+best\s+(?:way|approach)\b"
+        r"|\bthe\s+best\s+way\s+to\s+do\s+(?:this|that|it)\b", re.I),
      "choosing an approach"),
     ("prior-art-check", re.compile(
         r"\bhave\s+we\s+(?:ever\s+|already\s+)?(?:done|built|solved|tried|made|looked|conducted)\b"
@@ -125,7 +128,13 @@ ROUTES = [
         # not scheduling: "let's discuss the PR after lunch" / "… it later"
         r"|\blet['’]?s\s+discuss\b(?!\s+(?:\w+\s+){0,3}(?:later|after|tomorrow|next\s+(?:week|time)))"
         r"|\bjust\s+brainstorming\b"
-        r"|\bhow\s+(?:could|would|can)\s+we\s+(?:check|test|build|design|model|try|prove)\b", re.I),
+        r"|\bhow\s+(?:could|would|can)\s+we\s+(?:check|test|build|design|model|try|prove)\b"
+        # dma64 2026-11-29: a USB-mirror tool ask ("Need your input", "once we decide on how
+        # we'll then decide on what") routed to gttp only; William had to name brainstorming.
+        r"|\bneed\s+your\s+(?:input|thoughts|ideas)\b"
+        r"|\bdecide\s+(?:on\s+)?how\b.{0,60}?\bdecide\s+(?:on\s+)?what\b"
+        r"|\bI\s+(?:need|want)\s+(?:to\s+have\s+)?an?\s+(?:lean|simple|easy|easier|better|quick)\s+way\s+to\b"
+        r"|\bcreate\s+(?:better|easier|new)(?:/\w+)?\s+tools?\b", re.I | re.S),
      "new thing to build"),
     # Klarheit 2026-11-04: "I'd love to profit at least $300 daily from playing lotto games" was
     # accepted as a target with no challenge. A money goal is a plan to stress-test.
@@ -151,6 +160,9 @@ ALT_SCAN = re.compile(
     r"|\bis\s+(?:this|that|it|[\w.-]+)\s+(?:any\s+good|worth\s+(?:it|using|trying|installing|a\s+try))\b"
     r"|\balternatives?\s+(?:to|for)\b|\bcompetitors?\b|\bsomething\s+better\s+than\b"
     r"|\banything\s+(?:else\s+)?(?:out\s+there\s+)?(?:better|faster|cheaper)\s+than\b"
+    # dma64 2026-11-29: "see if tools already exist to do this" went unrouted.
+    r"|\bsee\s+if\s+(?:any\s+)?(?:tools?|something|anything)\s+(?:already\s+)?exists?\b"
+    r"|\bis\s+there\s+(?:already\s+)?(?:a|any)\s+tool\b"
     # "under review folder ... ssh tools" (bench 2026-11-03): review/ the folder, not the verb
     r"|\b(?:analy[sz]e|evaluate|assess|review(?!\s+folder|/)|look\s+(?:at|into)|check\s+out"
     r"|thoughts\s+on)\b.{0,60}?"
