@@ -887,11 +887,11 @@ check_delegate_trouble() {
     fi
     local since summary sessions
     since=$(( $(date +%s) - 86400 ))
-    summary=$(tail -n 2000 "$log" | jq -rs --argjson s "$since" '
-        map(select(.ts >= $s and .ok == false))
-        | map(.err = (.error // "?" | tostring | gsub("\\s+"; " ") | .[0:60]))
-        | group_by("\(.backend) \(.err)")
-        | map("\(length)x \(.[0].backend): \(.[0].err)") | .[]' 2>/dev/null || true)
+    # Line by line (fromjson?), so one malformed line can't blank the whole summary.
+    summary=$(tail -n 2000 "$log" | jq -Rr --argjson s "$since" '
+        fromjson? | select(.ts >= $s and .ok == false)
+        | "\(.backend): \(.error // "?" | tostring | gsub("\\s+"; " ") | .[0:60])"' 2>/dev/null \
+        | sort | uniq -c | sort -rn | sed -E 's/^ *([0-9]+) /\1x /' || true)
     if [[ -z "$summary" ]]; then
         ok "no failed delegate calls"
         return
@@ -899,8 +899,8 @@ check_delegate_trouble() {
     warn "failed delegate calls (state/delegate.jsonl):"
     printf '%s\n' "$summary" | head -n 12 | sed 's/^/        /' >&2
     if [[ -f "$hooklog" ]]; then
-        sessions=$(jq -rs --argjson s "$since" '
-            map(select(.ts >= $s and .kind == "backend")) | map(.project) | unique | join(", ")' "$hooklog" 2>/dev/null || true)
+        sessions=$(jq -Rr --argjson s "$since" 'fromjson? | select(.ts >= $s and .kind == "backend") | .project' \
+            "$hooklog" 2>/dev/null | sort -u | paste -sd, - | sed 's/,/, /g' || true)
         [[ -n "$sessions" ]] && printf '        projects that hit backend failures: %s\n' "$sessions" >&2
     fi
     hint "find the cause (login? container down? quota?); sessions are told to report to this one"

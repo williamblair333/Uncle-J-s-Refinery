@@ -10,7 +10,8 @@
 - **Changed:** Codex's `overwrote_uncommitted` warning said Codex changed the files. It compares with the backup taken at the start, so a hand edit or another job during the run shows up too (autark-69's report). It now says so and asks for a diff before restoring.
 - **Added:** `config/agy-jail-extra.txt` exposes `scripts/jscrub` (spore's privacy hook) and `~/.cache/rhcsa-lab/simulator` (rhcsa-lab's deck check) read-only to agy and Codex jobs.
 - **Docs:** CLAUDE.md delegate section: report delegate trouble to the Refinery session (kept short: CLAUDE.md plus agy's rules block must stay under agy's 24,000-byte file cap).
-- Tests: 14 in `tests/test_delegate_trouble.py`, 2 new in `tests/test_delegate.py` (the old code returns True for the auth case); 135 pass in `test_delegate.py` + `test_ask_agy.py`.
+- Review: agy's review found seven bugs in the first version. A nested `error` in a good result counted as a failure. ask_local and video recoveries were never announced. A success just before the failure counted as recovery. The log recorded `status ERROR` before the rename. The installer could duplicate or skip the UserPromptSubmit hook. One bad log line blanked the healthcheck. All seven are fixed and tested.
+- Tests: 22 in `tests/test_delegate_trouble.py`, 2 new in `tests/test_delegate.py` (the old code returns True for the auth case); 205 pass across `test_delegate_trouble`, `test_delegate`, `test_ask_agy`, `test_agy_jail`.
 
 ## 2026-11-29 — jscrub: project rules in the pre-commit scan
 

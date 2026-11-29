@@ -521,6 +521,9 @@ def run_agy(prompt: str, cwd: str | None = None, model: str | None = None,
             log_path = _copy_agy_log(m, started, out.get("conversation_id"))
             if log_path:
                 out["log"] = log_path
+        if _is_auth_failure(out):  # before _log, so the log and reports say what it was
+            out["error"] = "agy_login_expired"
+            out["hint"] = _AUTH_HINT
         _log("agy", m, started, out, cwd=cwd)
         if _is_exhausted(out):
             pools = routing.get("quota_pools", [])
@@ -536,10 +539,7 @@ def run_agy(prompt: str, cwd: str | None = None, model: str | None = None,
                 return out
             skipped.append({"model": m, "reason": "quota exhausted"})
             continue
-        if _is_auth_failure(out):
-            out["error"] = "agy_login_expired"
-            out["hint"] = _AUTH_HINT
-        elif out.get("error") == "status ERROR":
+        if out.get("error") == "status ERROR":
             out["hint"] = _STATUS_ERROR_HINT
         if skipped:
             out["skipped"] = skipped

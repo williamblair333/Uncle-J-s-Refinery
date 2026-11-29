@@ -28,6 +28,7 @@ done
 STATE="$LOG_ROOT/Uncle-J-s-Refinery/state"
 LOG="$STATE/delegate-trouble.jsonl"
 DELEGATE_LOG="${DELEGATE_LOG_FILE:-$STATE/delegate.jsonl}"
+ASK_LOCAL_LOG="$STATE/ask_local.jsonl"
 
 command -v jq >/dev/null 2>&1 || exit 0
 INPUT=$(cat)
@@ -41,10 +42,25 @@ backend_of() {
     mcp__delegate__ask_heretic) echo heretic ;;
     mcp__ask_local__*) echo ask_local ;;
     mcp__delegate__ask_openai) echo openai ;;
-    mcp__delegate__make_image|mcp__delegate__make_video) echo image ;;
+    mcp__delegate__make_image) echo image ;;
+    mcp__delegate__make_video) echo video ;;
     mcp__delegate__speak) echo speak ;;
     *) echo "" ;;
   esac
+}
+
+# Latest call to backend $1 after epoch time $2, as "ok epoch". ask_local logs to its own file
+# with ISO times; everything else is in state/delegate.jsonl with epoch times.
+latest_after() {
+  if [ "$1" = ask_local ]; then
+    [ -f "$ASK_LOCAL_LOG" ] || return 0
+    tail -n 500 "$ASK_LOCAL_LOG" | jq -Rr --argjson f "$2" '
+        fromjson? | (.ts | tostring | sub("\\.[0-9]+"; "") | sub("\\+00:00$"; "Z") | try fromdateiso8601 catch null) as $t
+        | select($t != null and $t > $f) | "\(.ok) \($t)"' 2>/dev/null | tail -n 1
+  else
+    tail -n 500 "$DELEGATE_LOG" | jq -Rr --arg b "$1" --argjson f "$2" '
+        fromjson? | select(.backend == $b and .ts > $f) | "\(.ok) \(.ts)"' 2>/dev/null | tail -n 1
+  fi
 }
 
 emit() {
@@ -53,13 +69,14 @@ emit() {
 
 # ── UserPromptSubmit: announce a recovery once ───────────────────────────────
 if [ "${1:-}" = "--recovered" ]; then
-  [ -n "$SESSION_ID" ] && [ -f "$LOG" ] && [ -f "$DELEGATE_LOG" ] || exit 0
-  grep -qF "\"session\":\"$SESSION_ID\"" "$LOG" 2>/dev/null || exit 0
+  [ -n "$SESSION_ID" ] && [ -f "$LOG" ] || exit 0
+  # Cheap prefilter on every prompt; the jq below does the exact session match.
+  grep -qF -- "$SESSION_ID" "$LOG" 2>/dev/null || exit 0
   NOW=$(date +%s)
   # Latest backend failure per backend for this session, last 24 h: "backend ts" lines.
-  FAILS=$(jq -r --arg s "$SESSION_ID" --argjson since "$((NOW - 86400))" '
-      select(.session == $s and .kind == "backend" and .ts >= $since and (.backend // "") != "")
-      | "\(.backend) \(.ts | floor)"' "$LOG" 2>/dev/null | sort -k1,1 -k2,2n | awk '{l[$1]=$2} END {for (b in l) print b, l[b]}')
+  FAILS=$(jq -Rr --arg s "$SESSION_ID" --argjson since "$((NOW - 86400))" '
+      fromjson? | select(.session == $s and .kind == "backend" and .ts >= $since and (.backend // "") != "")
+      | "\(.backend) \(.ts)"' "$LOG" 2>/dev/null | sort -k1,1 -k2,2g | awk '{l[$1]=$2} END {for (b in l) print b, l[b]}')
   [ -n "$FAILS" ] || exit 0
   MARKS="$STATE/delegate-trouble-notified"
   MSGS=""
@@ -67,9 +84,10 @@ if [ "${1:-}" = "--recovered" ]; then
     [ -n "$b" ] || continue
     mark="$MARKS/${SESSION_ID}-${b}-${f}"
     [ -e "$mark" ] && continue
-    ok_ts=$(tail -n 500 "$DELEGATE_LOG" | jq -r --arg b "$b" --argjson f "$f" '
-        select(.ok == true and .ts > $f and ((.backend // "") | startswith($b))) | .ts | floor' 2>/dev/null | tail -n 1)
-    [ -n "$ok_ts" ] || continue
+    # Back only if the newest call since the failure succeeded.
+    read -r last_ok ok_ts <<<"$(latest_after "$b" "$f")"
+    [ "${last_ok:-}" = true ] || continue
+    ok_ts=${ok_ts%.*}; f=${f%.*}
     mkdir -p "$MARKS" 2>/dev/null && : > "$mark" 2>/dev/null
     MSGS+="$b is working again: a call succeeded at $(date -d "@$ok_ts" +%H:%M 2>/dev/null || echo "$ok_ts"), after your failure at $(date -d "@$f" +%H:%M 2>/dev/null || echo "$f"). Move work you shifted off $b back to it. "
   done <<<"$FAILS"
@@ -79,12 +97,19 @@ if [ "${1:-}" = "--recovered" ]; then
 fi
 
 # ── PostToolUse: a delegate call failed ──────────────────────────────────────
-# The first object in the result that carries "error": the result itself, or JSON text in an
-# MCP content block (observed shape: [{"type":"text","text":"{\"ok\": false, \"error\": ...}"}]).
+# The tool's own top-level result: the object itself, or the JSON text of its first MCP text
+# block (observed shape: [{"type":"text","text":"{\"ok\": false, \"error\": ...}"}]). Only that
+# level counts: an "error" nested inside a good result (extracted data, a quoted response) is
+# not a failure (agy's review, 2026-11-29).
 ERR=$(jq -c '
-  [.tool_response | .. | (objects), (strings | (try fromjson catch empty) | objects)]
-  | map(select(has("error") and .error != null and .error != false and .error != ""))
-  | first // empty' <<<"$INPUT" 2>/dev/null) || exit 0
+  .tool_response
+  | if type == "object" then .
+    elif type == "array" then (map(select(type == "object" and .type == "text") | .text | try fromjson catch null)
+                               | map(select(type == "object")) | first)
+    elif type == "string" then (try fromjson catch null)
+    else null end
+  | select(type == "object" and .ok != true and has("error")
+           and .error != null and .error != false and .error != "")' <<<"$INPUT" 2>/dev/null) || exit 0
 [ -n "$ERR" ] || exit 0
 
 TOOL=$(jq -r '.tool_name // "unknown"' <<<"$INPUT" 2>/dev/null)

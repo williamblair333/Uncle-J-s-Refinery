@@ -141,5 +141,58 @@ def test_recovery_ignores_caller_errors(root):
     assert _recovered(root) is None
 
 
+# Cases from agy's review, 2026-11-29.
+
+@pytest.mark.parametrize("resp", [
+    {"ok": True, "response": json.dumps({"error": "not found"})},          # a quoted response
+    {"model": "qwen", "data": {"error": "timeout"}},                         # extract_local data
+    [{"type": "text", "text": json.dumps({"ok": True, "skipped": [{"error": "x"}]})}],
+])
+def test_nested_error_in_a_good_result_is_not_a_failure(root, resp):
+    assert context(run(root, {"tool_name": "mcp__ask_local__extract_local", "tool_response": resp})) is None
+    assert logged(root) == []
+
+
+def test_recovery_needs_the_latest_call_to_succeed(root):
+    run(root, {"tool_name": "mcp__delegate__ask_agy", "tool_response": {"error": "status ERROR"}})
+    f = logged(root)[0]["ts"]
+    _delegate_log(root, {"ts": f + 10, "backend": "agy", "ok": True},
+                  {"ts": f + 20, "backend": "agy", "ok": False})
+    assert _recovered(root) is None
+
+
+def test_a_success_just_before_the_failure_is_not_recovery(root):
+    run(root, {"tool_name": "mcp__delegate__ask_agy", "tool_response": {"error": "status ERROR"}})
+    f = logged(root)[0]["ts"]
+    _delegate_log(root, {"ts": f - 0.3, "backend": "agy", "ok": True})
+    assert _recovered(root) is None
+
+
+def test_video_recovery_is_not_announced_by_an_image_success(root):
+    run(root, {"tool_name": "mcp__delegate__make_video", "tool_response": {"error": "ComfyUI down"}})
+    f = logged(root)[0]["ts"]
+    assert logged(root)[0]["backend"] == "video"
+    _delegate_log(root, {"ts": f + 5, "backend": "image", "ok": True})
+    assert _recovered(root) is None
+    _delegate_log(root, {"ts": f + 5, "backend": "video", "ok": True})
+    assert "video is working again" in _recovered(root)
+
+
+def test_ask_local_recovery_reads_its_own_log(root):
+    run(root, {"tool_name": "mcp__ask_local__ask_local", "tool_response": {"error": "backend_unreachable"}})
+    later = time.strftime("%Y-%m-%dT%H:%M:%S+00:00", time.gmtime(time.time() + 60))
+    (state(root) / "ask_local.jsonl").write_text(json.dumps({"ts": later, "tool": "ask", "ok": True}) + "\n")
+    assert "ask_local is working again" in _recovered(root)
+
+
+def test_malformed_log_lines_are_skipped(root):
+    run(root, {"tool_name": "mcp__delegate__ask_agy", "tool_response": {"error": "status ERROR"}})
+    f = logged(root)[0]["ts"]
+    with open(state(root) / "delegate-trouble.jsonl", "a") as fh:
+        fh.write("{not json\n")
+    (state(root) / "delegate.jsonl").write_text("garbage\n" + json.dumps({"ts": f + 5, "backend": "agy", "ok": True}) + "\n")
+    assert "agy is working again" in _recovered(root)
+
+
 def test_script_parses():
     assert subprocess.run(["bash", "-n", str(HOOK)]).returncode == 0
