@@ -1,0 +1,145 @@
+"""Tests for hooks/discipline/delegate-trouble.sh (PostToolUse on delegate tools; --recovered
+on UserPromptSubmit).
+
+Each case pipes a real hook payload into the script. UNCLE_J_PROJ_ROOT points the log at a
+temp tree, so nothing touches the live state/ directory.
+"""
+
+from __future__ import annotations
+
+import json
+import subprocess
+import time
+from pathlib import Path
+
+import pytest
+
+_REPO = Path(__file__).resolve().parent.parent
+HOOK = _REPO / "hooks" / "discipline" / "delegate-trouble.sh"
+
+# The shape Claude Code passes for an MCP result, seen in a spore transcript on 2026-11-29.
+CODEX_LIMIT = [{"type": "text", "text": json.dumps({
+    "ok": False, "error": "quota exhausted", "model": "codex-default",
+    "detail": "Codex usage limit; skipped until 2026-11-29T16:04:11+00:00"}, indent=2)}]
+
+
+@pytest.fixture
+def root(tmp_path):
+    (tmp_path / "Uncle-J-s-Refinery" / "state").mkdir(parents=True)
+    return tmp_path
+
+
+def state(root):
+    return root / "Uncle-J-s-Refinery" / "state"
+
+
+def run(root, payload, *args, cwd=None):
+    payload = {"session_id": "s1", "cwd": str(cwd or root), **payload}
+    return subprocess.run(["bash", str(HOOK), *args], input=json.dumps(payload),
+                          capture_output=True, text=True, timeout=20,
+                          env={"PATH": "/usr/bin:/bin", "UNCLE_J_PROJ_ROOT": str(root)})
+
+
+def context(proc):
+    assert proc.returncode == 0, proc.stderr
+    if not proc.stdout.strip():
+        return None
+    return json.loads(proc.stdout)["hookSpecificOutput"]["additionalContext"]
+
+
+def logged(root):
+    p = state(root) / "delegate-trouble.jsonl"
+    return [json.loads(l) for l in p.read_text().splitlines()] if p.exists() else []
+
+
+def test_backend_failure_in_content_blocks_is_logged_and_reported(root):
+    ctx = context(run(root, {"tool_name": "mcp__delegate__ask_codex", "tool_response": CODEX_LIMIT}))
+    assert "Report it to the Refinery session" in ctx and "quota exhausted" in ctx
+    [rec] = logged(root)
+    assert rec["kind"] == "backend" and rec["backend"] == "codex" and rec["error"] == "quota exhausted"
+    assert rec["session"] == "s1" and "prompt" not in rec
+
+
+def test_raw_object_result_is_read_too(root):
+    resp = {"error": "backend_unreachable", "detail": "http://127.0.0.1:8090: [Errno 111] Connection refused"}
+    ctx = context(run(root, {"tool_name": "mcp__ask_local__summarize_local", "tool_response": resp}))
+    assert "backend_unreachable" in ctx
+    assert logged(root)[0]["backend"] == "ask_local"
+
+
+def test_success_is_silent_and_unlogged(root):
+    ok = [{"type": "text", "text": json.dumps({"ok": True, "response": "PONG"})}]
+    assert context(run(root, {"tool_name": "mcp__delegate__ask_agy", "tool_response": ok})) is None
+    assert logged(root) == []
+
+
+def test_caller_error_says_fix_the_call(root):
+    resp = [{"type": "text", "text": json.dumps({"ok": False, "error": "brief_lint", "problems": ["no check"]})}]
+    ctx = context(run(root, {"tool_name": "mcp__delegate__ask_agy", "tool_response": resp}))
+    assert "fix it" in ctx and "Refinery session" not in ctx
+    assert logged(root)[0]["kind"] == "caller"
+
+
+def test_inside_the_refinery_it_says_fix_the_cause(root):
+    repo = root / "Uncle-J-s-Refinery"
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    ctx = context(run(root, {"tool_name": "mcp__delegate__ask_codex", "tool_response": CODEX_LIMIT}, cwd=repo))
+    assert "owns the delegate wrapper" in ctx
+
+
+def test_detail_is_truncated(root):
+    resp = {"error": "status ERROR", "detail": "x" * 5000}
+    run(root, {"tool_name": "mcp__delegate__ask_agy", "tool_response": resp})
+    assert len(logged(root)[0]["detail"]) == 200
+
+
+@pytest.mark.parametrize("payload", ["not json", "{}", '{"tool_response": null}'])
+def test_malformed_payload_passes_silently(root, payload):
+    p = subprocess.run(["bash", str(HOOK)], input=payload, capture_output=True, text=True, timeout=20,
+                       env={"PATH": "/usr/bin:/bin", "UNCLE_J_PROJ_ROOT": str(root)})
+    assert p.returncode == 0 and p.stdout == ""
+
+
+def _recovered(root):
+    return context(run(root, {"prompt": "next"}, "--recovered"))
+
+
+def _delegate_log(root, *rows):
+    (state(root) / "delegate.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+
+
+def test_recovery_is_announced_once(root):
+    run(root, {"tool_name": "mcp__delegate__ask_agy",
+               "tool_response": {"ok": False, "error": "status ERROR", "detail": "authentication failed"}})
+    fail_ts = logged(root)[0]["ts"]
+    _delegate_log(root, {"ts": fail_ts + 60, "backend": "agy", "model": "m", "ok": True})
+    ctx = _recovered(root)
+    assert ctx and "agy is working again" in ctx
+    assert _recovered(root) is None          # once per failure
+
+
+def test_no_recovery_without_a_later_success(root):
+    run(root, {"tool_name": "mcp__delegate__ask_agy", "tool_response": {"error": "status ERROR"}})
+    fail_ts = logged(root)[0]["ts"]
+    _delegate_log(root, {"ts": fail_ts - 60, "backend": "agy", "ok": True},
+                  {"ts": fail_ts + 60, "backend": "agy", "ok": False})
+    assert _recovered(root) is None
+
+
+def test_recovery_ignores_other_sessions_and_old_failures(root):
+    old = time.time() - 2 * 86400
+    (state(root) / "delegate-trouble.jsonl").write_text(
+        json.dumps({"ts": old, "backend": "agy", "kind": "backend", "session": "s1"}) + "\n"
+        + json.dumps({"ts": time.time(), "backend": "agy", "kind": "backend", "session": "other"}) + "\n")
+    _delegate_log(root, {"ts": time.time() + 1, "backend": "agy", "ok": True})
+    assert _recovered(root) is None
+
+
+def test_recovery_ignores_caller_errors(root):
+    run(root, {"tool_name": "mcp__delegate__ask_agy", "tool_response": {"error": "brief_lint"}})
+    _delegate_log(root, {"ts": time.time() + 60, "backend": "agy", "ok": True})
+    assert _recovered(root) is None
+
+
+def test_script_parses():
+    assert subprocess.run(["bash", "-n", str(HOOK)]).returncode == 0

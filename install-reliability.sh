@@ -222,6 +222,28 @@ else
             ok "credential-guard PreToolUse hook already wired in settings.json"
         fi
 
+        # Wire delegate-trouble on its own keys: PostToolUse on the delegate tools (a failed call
+        # is logged and the session told to report it) and UserPromptSubmit (--recovered: tell a
+        # session once when a backend that failed it works again). `|| exit 0`: it never blocks.
+        _dt_already=$(jq '[.hooks.PostToolUse[]?.hooks[]?.command // ""] | map(select(contains("delegate-trouble"))) | length' "$_settings" 2>/dev/null || echo 0)
+        if [ "$_dt_already" -eq 0 ]; then
+            _tmp=$(mktemp)
+            jq '
+              .hooks.PostToolUse += [
+                {"matcher":"mcp__delegate__.*|mcp__ask_local__.*","hooks":[{"type":"command","command":"bash ~/.claude/hooks/discipline/delegate-trouble.sh || exit 0","timeout":10}]}
+              ]
+              | .hooks.UserPromptSubmit += [
+                {"hooks":[{"type":"command","command":"bash ~/.claude/hooks/discipline/delegate-trouble.sh --recovered || exit 0","timeout":5}]}
+              ]
+            ' "$_settings" > "$_tmp" \
+              && jq -e '.hooks.PostToolUse | length > 0' "$_tmp" >/dev/null \
+              && mv "$_tmp" "$_settings" \
+              && ok "delegate-trouble hooks wired into settings.json" \
+              || { warn "jq transform failed — settings.json unchanged"; rm -f "$_tmp"; }
+        else
+            ok "delegate-trouble hooks already wired in settings.json"
+        fi
+
         # Wire offload-check (Agent tool) on its own key, for the same reason as credential-guard.
         # `|| exit 1` keeps a broken script (bash exit 2 = block) from denying every subagent.
         _offload_already=$(jq '[.hooks.PreToolUse[]?.hooks[]?.command // ""] | map(select(contains("offload-check"))) | length' "$_settings" 2>/dev/null || echo 0)

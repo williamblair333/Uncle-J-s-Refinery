@@ -873,6 +873,39 @@ check_untracked_skills() {
     fi
 }
 
+# ----- 9j2. delegate failures in the last 24 h ---------------------------------
+# A warning, never a fail: quota runs out by design. It exists so failures reach the Refinery
+# even when the session that hit them gave up quietly (William, 2026-11-29: agy's login had
+# been expired for a week, read as quota). Reads the delegate server's own log, so it still
+# works if the delegate-trouble hook stops seeing results.
+check_delegate_trouble() {
+    step "delegate — failures in the last 24 h"
+    local log="$REPO_ROOT/state/delegate.jsonl" hooklog="$REPO_ROOT/state/delegate-trouble.jsonl"
+    if [[ ! -f "$log" ]] || ! command -v jq >/dev/null 2>&1; then
+        na "no state/delegate.jsonl (or no jq)"
+        return
+    fi
+    local since summary sessions
+    since=$(( $(date +%s) - 86400 ))
+    summary=$(tail -n 2000 "$log" | jq -rs --argjson s "$since" '
+        map(select(.ts >= $s and .ok == false))
+        | map(.err = (.error // "?" | tostring | gsub("\\s+"; " ") | .[0:60]))
+        | group_by("\(.backend) \(.err)")
+        | map("\(length)x \(.[0].backend): \(.[0].err)") | .[]' 2>/dev/null || true)
+    if [[ -z "$summary" ]]; then
+        ok "no failed delegate calls"
+        return
+    fi
+    warn "failed delegate calls (state/delegate.jsonl):"
+    printf '%s\n' "$summary" | head -n 12 | sed 's/^/        /' >&2
+    if [[ -f "$hooklog" ]]; then
+        sessions=$(jq -rs --argjson s "$since" '
+            map(select(.ts >= $s and .kind == "backend")) | map(.project) | unique | join(", ")' "$hooklog" 2>/dev/null || true)
+        [[ -n "$sessions" ]] && printf '        projects that hit backend failures: %s\n' "$sessions" >&2
+    fi
+    hint "find the cause (login? container down? quota?); sessions are told to report to this one"
+}
+
 # ----- 9k. skills portability: reference current, ~/.agents/skills linked ----
 # Warn-only: drift here loses no data, it only makes docs/SKILLS.md or other harnesses stale.
 check_skills_portability() {
@@ -1498,6 +1531,7 @@ check_clean_room_wall
 check_jcodemunch_index_fresh
 check_local_main_unpushed
 check_untracked_skills
+check_delegate_trouble
 check_skills_portability
 check_auto_maintain_cron
 check_embedding_canary

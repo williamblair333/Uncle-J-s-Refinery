@@ -2,6 +2,16 @@
 
 ---
 
+## 2026-11-29 — delegate trouble gets reported; agy logouts stop posing as quota
+
+- **Added:** `hooks/discipline/delegate-trouble.sh`. After a delegate call (`mcp__delegate__*`, `mcp__ask_local__*`) comes back with an error, it logs one line to `state/delegate-trouble.jsonl` (tool, kind, error, 200-char detail, project, session; no prompt or result text). It then tells the session what to do: a backend failure gets reported to the Refinery session by SendMessage before falling back, and a caller error (bad brief, refused path) gets fixed and retried. On `UserPromptSubmit` (`--recovered`) it tells a session, once, when a backend that failed it has answered a call since, so the work moves back. Wired by `install-reliability.sh`; never blocks (`|| exit 0`). Why: William, 2026-11-29: sessions "just give up" on agy, Codex or the local models and nobody hears about it.
+- **Added:** `healthcheck.sh` lists the last 24 h of failed delegate calls from the server's own log (a warning, not a fail), so failures show even if the hook stops seeing results.
+- **Fixed:** `scripts/delegate/server.py` read agy's zero-token `status ERROR` with detail "authentication failed or timed out" as spent quota and skipped each model for an hour. That hid an expired login for a week: 96 of 104 agy calls failed from 11-22 to 11-29, while every model looked "exhausted". An auth failure now sets no skip, doesn't fall through to other models (they share the login), and returns `error: agy_login_expired` with the `just agy-login` hint.
+- **Changed:** Codex's `overwrote_uncommitted` warning said Codex changed the files. It compares with the backup taken at the start, so a hand edit or another job during the run shows up too (autark-69's report). It now says so and asks for a diff before restoring.
+- **Added:** `config/agy-jail-extra.txt` exposes `scripts/jscrub` (spore's privacy hook) and `~/.cache/rhcsa-lab/simulator` (rhcsa-lab's deck check) read-only to agy and Codex jobs.
+- **Docs:** CLAUDE.md delegate section: report delegate trouble to the Refinery session (kept short: CLAUDE.md plus agy's rules block must stay under agy's 24,000-byte file cap).
+- Tests: 14 in `tests/test_delegate_trouble.py`, 2 new in `tests/test_delegate.py` (the old code returns True for the auth case); 135 pass in `test_delegate.py` + `test_ask_agy.py`.
+
 ## 2026-11-29 — jscrub: project rules in the pre-commit scan
 
 - **Added:** `scripts/jscrub/precommit-scan.sh --rules FILE [--pathspec FILE]`, so another repo reuses the staged-blob gate with its own rules (`scripts/jscrub/rules_scan.py`: `deny` / `allow` / `require`). It's for spore's privacy check (serials, private IPs, unencrypted Vault). Hits never print the matched value. A missing, empty or broken rules file blocks the commit. With no options the scan works as before (`scripts/pre-commit.sh` is unchanged). Tests: 7 new in `tests/test_jscrub_gates.py`, synthetic values only. 49 pass, together with `scripts/jscrub/test_cli.py`.

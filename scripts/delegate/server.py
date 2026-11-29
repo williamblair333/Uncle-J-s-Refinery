@@ -297,12 +297,27 @@ def mark_exhausted(model: str, text: str = "", now: float | None = None,
     return until
 
 
+_AUTH_HINT = ("agy's login has expired: William runs `just agy-login` in a real terminal (a `!` "
+              "command can't take the pasted code). Until then use ask_codex, then ask_heretic.")
+
+
+def _is_auth_failure(out: dict) -> bool:
+    """A failed agy result whose own detail says the login failed."""
+    if out.get("ok"):
+        return False
+    return "authentication failed" in f"{out.get('error', '')} {out.get('detail', '')}".lower()
+
+
 def _is_exhausted(out: dict) -> bool:
     """A failed agy result that means the model's quota is spent, not that the task failed."""
     if out.get("ok"):
         return False
     # agy's own error text only: a response that merely discusses quota is not exhaustion
     text = f"{out.get('error', '')} {out.get('detail', '')}".lower()
+    # An expired login is not quota. Read as quota, it hid a week-long logout behind hour-long
+    # skips of every model (2026-11-22..29; detail "authentication failed or timed out").
+    if _is_auth_failure(out):
+        return False
     if "resource_exhausted" in text or "individual quota reached" in text:
         return True
     usage = out.get("usage")
@@ -521,7 +536,10 @@ def run_agy(prompt: str, cwd: str | None = None, model: str | None = None,
                 return out
             skipped.append({"model": m, "reason": "quota exhausted"})
             continue
-        if out.get("error") == "status ERROR":
+        if _is_auth_failure(out):
+            out["error"] = "agy_login_expired"
+            out["hint"] = _AUTH_HINT
+        elif out.get("error") == "status ERROR":
             out["hint"] = _STATUS_ERROR_HINT
         if skipped:
             out["skipped"] = skipped
@@ -826,8 +844,11 @@ def run_codex(prompt: str, cwd: str | None = None, model: str | None = None,
         hits = ask_agy.changed_since(saved) if saved else []
         if hits:
             out["overwrote_uncommitted"] = hits
-            out["warning"] = (f"Codex changed {len(hits)} file(s) that already had uncommitted changes; "
-                              "if you didn't ask it to, restore from the backups in overwrote_uncommitted")
+            # Compared with the backup taken at the start, so a hand edit or another job writing
+            # the same file during the run shows up here too (autark-69, 2026-11-29).
+            out["warning"] = (f"{len(hits)} file(s) that had uncommitted changes were changed during this "
+                              "run, by Codex or by another writer (you, another job). Diff each against "
+                              "its backup in overwrote_uncommitted before restoring anything")
         elif dest:
             shutil.rmtree(dest, ignore_errors=True)
     _log("codex", label, started, out, cwd=cwd)
