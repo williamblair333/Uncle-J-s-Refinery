@@ -131,3 +131,9 @@ reviewed/
 
 # Host-local ask_local backend settings (scripts/ask_local/server.py reads them)
 config/ask_local.env
+
+# Tool requests from other projects (may hold private project details); README is tracked
+requests/*
+!requests/inbox/
+requests/inbox/*
+!requests/inbox/README.md

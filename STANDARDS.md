@@ -55,6 +55,12 @@ standards:
     why: a technology lead surveys the field before committing a team-day; 2026-11-02 benched Strata for a day while Avalon was one GitHub search away
     status: done
     evidence: features/prompt-triggers/alternatives_gate.py (PreToolUse Bash; tests/test_alternatives_scan.py), alternatives-scan route in features/prompt-triggers/skill_router.py, global-skills/alternatives-scan/SKILL.md
+  - id: tools-served-not-shared-edited
+    area: platform
+    bar: Other projects use the Refinery's tools freely but change them only through a PR from their own worktree or a request to Uncle J; no outside session edits the main checkout
+    why: a platform team owns its tools and reviews outside changes (inner-source OWNERS); 11-28 write-well upgraded ComfyUI straight in the main checkout beside other sessions' work, then three permission round trips followed
+    status: done
+    evidence: scripts/session_edit_guard.py tool_owner_reason + .claude/tool-owner (tests/test_session_edit_guard.py test_tool_owner_*); inbox notice at session start via features/product-quality/hooks/product-md-check.sh; rule in CLAUDE.md "Using another project's tools"
   - id: behaviour-bench-per-hook
     area: evaluation
     bar: Every hook or skill that changes agent behaviour has a replay bench on real transcripts that reports its fire rate and false hits

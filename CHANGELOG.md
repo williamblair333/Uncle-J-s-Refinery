@@ -2,6 +2,15 @@
 
 ---
 
+## 2026-11-29 — tool-owner rule: use freely, change by PR
+
+- **Why:** on 11-28 write-well upgraded ComfyUI directly in the Refinery's main checkout, beside other sessions' uncommitted edits, and then three rounds of "(a) or (b)?" permission asks followed. William: the back-and-forth is the waste. Decided (Uncle J's call): any session uses any project's tools; small fixes come as a PR from the user's own worktree, which the owner reviews; bigger asks go by message or an inbox file; nobody edits a tool repo's main checkout.
+- **Added:** session-edit-guard's tool-owner rule. A repo with a committed `.claude/tool-owner` (the Refinery) denies edits to its main checkout from any session not working in that repo, whether or not the owner's session is live. Its worktrees stay editable, as does `requests/inbox/`; the deny text gives the worktree command and the request path. `git_common_dir()` ties a worktree to its repo through git's own `commondir`.
+- **Added:** `requests/inbox/` (README tracked, requests gitignored because the repo is mirrored publicly). The SessionStart hook `product-md-check.sh` lists open requests in a tool-owner repo.
+- **Added:** CLAUDE.md "Using another project's tools"; STANDARDS `tools-served-not-shared-edited`.
+- **Tests:** 8 new in tests/test_session_edit_guard.py on real git repos and worktrees (outside session denied with no live owner; worktree and owner sessions allowed; inbox writable, `../` escape denied; override; unmarked repos unchanged; inbox notice; marker committed).
+- **Not covered:** Bash writes (`sed -i`, redirects) into the main checkout. That's the existing guard's limit too.
+
 ## 2026-11-28 (late) — ComfyUI v0.45.0 + FLUX 3 Klein
 
 - **Changed:** ComfyUI re-pinned v0.39.0 → v0.45.0 (released 2026-11-10; FLUX 3 Klein needs ≥ 0.41.0). Image tag `uncle-j/comfyui:v0.45.0`; v0.39.0 stays built as the rollback. Built and smoke-rendered by the write-well session: z-image 68 s, klein 92 s, qwen 134 s, no errors in the container log.

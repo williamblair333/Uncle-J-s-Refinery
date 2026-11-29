@@ -24,4 +24,6 @@ else
 fi
 
 python3 "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../standards_check.py" --summary "$repo_root" 2>/dev/null || true
+# A tool-owner repo (.claude/tool-owner) lists the requests other projects left in requests/inbox/.
+python3 "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../../../scripts/session_edit_guard.py" --inbox "$repo_root" 2>/dev/null || true
 exit 0
