@@ -2,6 +2,10 @@
 
 ---
 
+## 2026-11-29 — jscrub: project rules in the pre-commit scan
+
+- **Added:** `scripts/jscrub/precommit-scan.sh --rules FILE [--pathspec FILE]`, so another repo reuses the staged-blob gate with its own rules (`scripts/jscrub/rules_scan.py`: `deny` / `allow` / `require`). It's for spore's privacy check (serials, private IPs, unencrypted Vault). Hits never print the matched value. A missing, empty or broken rules file blocks the commit. With no options the scan works as before (`scripts/pre-commit.sh` is unchanged). Tests: 7 new in `tests/test_jscrub_gates.py`, synthetic values only. 49 pass, together with `scripts/jscrub/test_cli.py`.
+
 ## 2026-11-29 (night) — delegate: Codex's own reset time; spore started
 
 - **Fixed:** after a Codex usage limit, `scripts/delegate/server.py` skipped Codex for a flat hour from the failure, because `reset_seconds()` only knew agy's "Resets in 2h…" form. Codex says "try again at 10:10 AM" (local clock), or with a date for the weekly window. On 11-29 it reset at 10:10 while the wrapper refused it until 11:04. `reset_seconds()` now reads that form: a time already passed means tomorrow, and anything over 8 days falls back to the 1 h default. Tests: 5 new in `tests/test_delegate.py` (they fail on the old code; 61 pass).

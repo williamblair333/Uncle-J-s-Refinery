@@ -141,6 +141,39 @@ AI-generated content unidentifiable as AI-generated.
 For the provenance-stripping and binary-format side (PDF, DOCX, PNG, MP4…),
 use upstream directly; it has a Docker service and a much wider format matrix.
 
+## Project rules in the pre-commit scan
+
+Another repo can reuse the staged-file gate and add its own rules. Its rules stay in its own
+repo as data:
+
+```bash
+bash "$STACK_ROOT/scripts/jscrub/precommit-scan.sh" --rules .privacy-rules [--pathspec .jscrub-pathspec.sh]
+```
+
+- `--rules FILE` also checks the staged blobs with `rules_scan.py`.
+- `--pathspec FILE` is a bash file that sets `JSCRUB_PATHSPEC=(...)`. It replaces `pathspec.sh`,
+  whose exclusions are this repo's own fixtures.
+- Paths are relative to the calling repo's root. A missing, empty or broken rules file blocks
+  the commit, because a gate that can't load its rules must not pass.
+
+One rule per line, regex last (Python `re`), `#` for comments:
+
+```
+deny    fake-serial  \bSN-[0-9A-F]{8}\b
+deny    lab-addr     \b192\.0\.2\.[0-9]{1,3}\b
+allow   SN-00000000
+require vault-unencrypted  *vault*.yml  \$ANSIBLE_VAULT;
+```
+
+| Kind | Meaning |
+|---|---|
+| `deny NAME REGEX` | a line that matches is a hit |
+| `allow REGEX` | a deny match whose whole text matches this isn't a hit (for deliberate fakes) |
+| `require NAME GLOB REGEX` | a file whose path matches GLOB must start with REGEX |
+
+Hits print as `path:line:col: NAME`, never the matched value, so a blocked secret stays out of
+terminal logs. Keep regexes linear (no nested quantifiers): `re` has no timeout.
+
 ## Extending it
 
 Options live in one table at the top of `cli.py` — `ENGINE_OPTS`, `IO_OPTS`,
