@@ -2,6 +2,11 @@
 
 ---
 
+## 2026-11-29 (night) — delegate: Codex's own reset time; spore started
+
+- **Fixed:** after a Codex usage limit, `scripts/delegate/server.py` skipped Codex for a flat hour from the failure, because `reset_seconds()` only knew agy's "Resets in 2h…" form. Codex says "try again at 10:10 AM" (local clock), or with a date for the weekly window. On 11-29 it reset at 10:10 while the wrapper refused it until 11:04. `reset_seconds()` now reads that form: a time already passed means tomorrow, and anything over 8 days falls back to the 1 h default. Tests: 5 new in `tests/test_delegate.py` (they fail on the old code; 61 pass).
+- **Added (other repos):** `bill/spore` (a tool that builds a computer from a recipe: mkosi + Ansible + ranked rsync profiles) and the private `bill/spore-profiles`. Both were created on Gitea with a one-use `write:user` token minted with `gitea admin user generate-access-token` (the stored credential has `write:repository` only).
+
 ## 2026-11-29 (night) — skill router: design asks
 
 - **Fixed:** William's USB-mirror tool ask ("Need your input", "see if tools already exist", "deep look around for the best way", "once we decide on how we'll then decide on what") routed to gttp only. He had to name brainstorming and think-wider himself. `features/prompt-triggers/skill_router.py` now routes those phrasings to superpowers:brainstorming and think-wider, and "see if tools already exist" / "is there already a tool" to alternatives-scan. Tests: 5 hits + 3 negatives in `tests/test_skill_router.py` (78 pass). `just router-bench`: 34 → 35 fires over ~1,740 real prompts.

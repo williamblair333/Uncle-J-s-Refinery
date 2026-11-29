@@ -1,5 +1,12 @@
 # Handoff — Uncle J's Refinery
 
+## 2026-11-29 (night) — spore handed off; delegate reset fix
+
+- **spore** now lives in its own repo, `/opt/proj/spore`, and its own session; start there with its HANDOFF. Its private profiles are in `/opt/proj/spore-profiles`. Nothing is built yet. The next steps are a Codex design review, then the build plan.
+- **Delegate Codex reset** fixed (CHANGELOG). The running delegate MCP server keeps the old code until its session restarts.
+- **William to delete** the Gitea token `claude-spore-repo-create-2026-11-29` (Settings → Applications).
+- Lesson from this session: the method for creating a Gitea repo (admin-CLI token) is in memory. I told William to click it instead of searching memory first.
+
 
 ## 2026-11-29 (night) — RAM: langfuse hook fixed, gate leases next
 
