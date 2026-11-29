@@ -5,6 +5,7 @@
 - **spore** now lives in its own repo, `/opt/proj/spore`, and its own session; start there with its HANDOFF. Its private profiles are in `/opt/proj/spore-profiles`. Nothing is built yet. The next steps are a Codex design review, then the build plan.
 - **jscrub project rules** landed (CHANGELOG): `precommit-scan.sh --rules FILE [--pathspec FILE]` runs a repo's own deny/allow/require rules over the staged blobs. spore uses it through `--rules` for its privacy check, and its rules file stays in spore.
 - **Delegate Codex reset** fixed (CHANGELOG). The running delegate MCP server keeps the old code until its session restarts.
+- **credential-guard heredocs** fixed (CHANGELOG): card text naming guarded files no longer blocks. Open: the `Read(**/*credentials*)` deny rule was edited by hand in `~/.claude/settings.json`; whatever installs that rule (claude-guardrails?) may restore `*credential*` on reinstall. Find it and patch it durably.
 - **William to delete** the Gitea token `claude-spore-repo-create-2026-11-29` (Settings → Applications).
 - Lesson from this session: the method for creating a Gitea repo (admin-CLI token) is in memory. I told William to click it instead of searching memory first.
 

@@ -2,6 +2,11 @@
 
 ---
 
+## 2026-11-29 — credential-guard: heredoc text no longer blocks
+
+- **Fixed:** `hooks/discipline/credential-guard.sh` blocked any Bash call whose text named a guarded path, even prose in a heredoc. rhcsa-lab's study cards name the shadow password file, so appending a card line with `cat >> file <<'EOF'` was refused. Heredoc bodies fed only to `cat`, `tee` or `git commit`/`git tag` (no pipe after the operator) are now skipped. Still scanned: the heredoc's own line, bodies fed to anything else (bash, python, ssh, sudo, a pipe), and, with an unquoted delimiter, body lines holding `$(` or a backtick. If the strip step fails, the whole command is matched as before. Tests: 16 new cases in `tests/test_credential_guard.py` (the 7 new ALLOW cases are all blocked by the old guard); 72 pass.
+- **Changed (William, by hand):** the global deny rule `Read(**/*credential*)` is now `Read(**/*credentials*)`. The old one also matched `credential-guard.sh` and its tests, so no session could open them.
+
 ## 2026-11-29 — jscrub: project rules in the pre-commit scan
 
 - **Added:** `scripts/jscrub/precommit-scan.sh --rules FILE [--pathspec FILE]`, so another repo reuses the staged-blob gate with its own rules (`scripts/jscrub/rules_scan.py`: `deny` / `allow` / `require`). It's for spore's privacy check (serials, private IPs, unencrypted Vault). Hits never print the matched value. A missing, empty or broken rules file blocks the commit. With no options the scan works as before (`scripts/pre-commit.sh` is unchanged). Tests: 7 new in `tests/test_jscrub_gates.py`, synthetic values only. 49 pass, together with `scripts/jscrub/test_cli.py`.
