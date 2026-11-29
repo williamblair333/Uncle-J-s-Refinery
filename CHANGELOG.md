@@ -2,6 +2,10 @@
 
 ---
 
+## 2026-11-29 — agy reviews must read the files they're given
+
+- **Fixed:** `ask_agy(task="review")` now fails with `review_skipped_files` (and an `unread` list) when agy didn't read every existing file the brief names by absolute or `~` path. The response is kept, so the caller can accept it if a file was named only as context. `scripts/ask_agy.py` returns `read_paths`: finished read-tool targets plus paths in `run_command` lines. Metadata-only commands (`ls`, `stat`...) don't count as reads. spore, 11-29 ~20:00 UTC: gpt-oss "reviewed" a diff it never opened and reported a present file as missing. William accepted the pre-mortem's three MEDIUMs by name ("3 accept all"). Codex's review found six edge cases (`ls` counted as a read, unfinished steps, quoted paths, `src/x.py` read as `/x.py`, `x.py:42`, the cap); all fixed. Tests added.
+
 ## 2026-11-29 — agy may run `true`; jail extras get read access
 
 - **Changed:** `command(true)` is allowed. Sonnet and Flash run a bare `true` to test the shell, and agy cancels a print-mode run on any unlisted command; 7 jobs died that way on 11-29, and the rules-block line (#430) didn't stop it. William, 11-29: "1. a".

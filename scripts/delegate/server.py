@@ -96,6 +96,28 @@ _log_env = os.environ.get("DELEGATE_LOG")
 LOG_PATH = None if _log_env == "" else Path(_log_env or _REPO / "state" / "delegate.jsonl")
 _PATHLIKE = re.compile(r"(?:~|/)[^\s'\"`<>|;,)]+")
 LOCAL_PREFIX = "local:"
+_REVIEW_HINT = ("a review must read every existing file its brief names; rerun it, or accept the response "
+                "if the unread files were named only as context. Empty read_paths on every review may "
+                "mean agy renamed its read tool's path parameter (scripts/ask_agy.py _read_paths).")
+
+
+def review_unread(prompt: str, cwd: str | None, read_paths) -> list[str]:
+    """Existing files named (absolute or ~) in a review brief that agy never read.
+
+    11-29: gpt-oss returned ok on a review of a diff it never opened. Both sides are
+    expanded and resolved, so ~/x and /home/<user>/x compare equal.
+    """
+    def norm(p):
+        return os.path.realpath(os.path.join(cwd or os.getcwd(), os.path.expanduser(p)))
+    read = {norm(p) for p in read_paths or []}
+    named = {}
+    # ask_agy's _PATH_RE needs a path to start a word, so "src/app.py" doesn't yield "/app.py".
+    # Relative paths in a brief aren't checked; "x.py:42" and a sentence's full stop are trimmed.
+    for raw in ask_agy._PATH_RE.findall(prompt):
+        p = re.sub(r"(?::\d+)+$", "", raw.rstrip(".:!?")).rstrip(".:!?")
+        if p and os.path.isfile(os.path.expanduser(p)):
+            named.setdefault(norm(p), p)
+    return sorted(p for n, p in named.items() if n not in read)
 _local_chat = None
 _ask_local = None
 
@@ -528,6 +550,8 @@ def run_agy(prompt: str, cwd: str | None = None, model: str | None = None,
         if _is_auth_failure(out):  # before _log, so the log and reports say what it was
             out["error"] = "agy_login_expired"
             out["hint"] = _AUTH_HINT
+        if out["ok"] and tier == "review" and (unread := review_unread(prompt, cwd, out.get("read_paths"))):
+            out.update(ok=False, error="review_skipped_files", unread=unread, hint=_REVIEW_HINT)
         _log("agy", m, started, out, cwd=cwd)
         if _is_exhausted(out):
             pools = routing.get("quota_pools", [])

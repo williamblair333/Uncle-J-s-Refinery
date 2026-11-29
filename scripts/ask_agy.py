@@ -23,6 +23,7 @@ import argparse
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -190,6 +191,41 @@ def fix_cause(out: dict) -> list[dict]:
 
 _PATHISH = re.compile(r"/|\.\w{1,8}$")
 _PATH_KEY = re.compile(r"path|file|target", re.I)
+
+
+_UNFINISHED = {"ERROR", "RUNNING", "PENDING", "WAITING", "CANCELED", "CANCELLED"}
+_METADATA_ONLY = {"ls", "stat", "file", "realpath", "readlink", "basename", "dirname", "which", "find", "tree"}
+
+
+def _read_paths(steps, cwd: str | None, cap: int = 2000) -> list[str]:
+    """Files agy read: finished read-tool targets plus paths in run_command lines (cat, sed...).
+
+    The caller checks these (task=review must read the files its brief names): on 11-29 gpt-oss
+    "reviewed" a diff it never opened. Paths are absolute, ~ expanded, relative ones resolved
+    against cwd. Commands that only look at metadata (ls, stat...) don't count as reads.
+    """
+    base = cwd or os.getcwd()
+    seen = set()
+    for s in steps:
+        if s.get("state") in _UNFINISHED:
+            continue
+        name = s.get("tool_name")
+        if name in READ_TOOLS:
+            seen |= _targets(s, cwd)
+        elif name == "run_command":
+            line = ((s.get("tool_info") or {}).get("parameters") or {}).get("CommandLine")
+            if not isinstance(line, str):
+                continue
+            try:
+                words = shlex.split(line)
+            except ValueError:
+                words = line.split()
+            if not words or os.path.basename(words[0]) in _METADATA_ONLY:
+                continue
+            for word in words[1:]:
+                if word and not word.startswith("-") and _PATHISH.search(word):
+                    seen.add(word)
+    return sorted({os.path.normpath(os.path.join(base, os.path.expanduser(p))) for p in seen})[:cap]
 
 
 def _targets(step: dict, cwd: str | None) -> set[str]:
@@ -426,6 +462,8 @@ def _ask(prompt: str, agy_bin: str = None, cwd: str = None, edits: bool = False,
                 for s in tool_steps.values() if s.get("tool_name") == "run_command"]
     if commands := [c[:200] for c in commands if isinstance(c, str) and c][:30]:
         out["commands"] = commands
+    if read_paths := _read_paths(tool_steps.values(), cwd):
+        out["read_paths"] = read_paths
     if conversation_id:
         out["conversation_id"] = conversation_id
     stderr_tail = (proc.stderr or "").strip()[-600:]
