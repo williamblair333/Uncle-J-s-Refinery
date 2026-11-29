@@ -1,5 +1,13 @@
 # Handoff — Uncle J's Refinery
 
+## 2026-11-29 (evening) — ai-toolkit installed: start here
+
+- **`just lora build | check | train <config>`** (STACK.md "LoRA training (ai-toolkit)"). Image `uncle-j/ai-toolkit:d6a18ad` is 7.65 GB; `just lora check` printed `torch 2.13.0+cu130 cuda True NVIDIA GeForce RTX 3060`. No training run yet.
+- **Next:** write-well puts William's 10-15 approved Rikketh images, captioned `r1kketh …`, in `/opt/datasets/lora/rikketh/`. Then stop ComfyUI (`train` refuses while comfyui/heretic/ollama run), copy `docker/ai-toolkit/flux3-klein-lora.yaml` and run it. The first run downloads the bf16 Qwen3-VL text encoder (~8 GB) once. If it OOMs: `layer_offloading: true`, then `resolution: [512]`. After that, the base/distilled × 0.8/1.0/1.2 grid in ComfyUI, twice on a warm server.
+- Trigger words from write-well: `r1kketh`, `v3kki`, `st0at`, `w0rg`.
+- Build warning to watch: upstream pins `setuptools==69.5.1`, torch 2.13 asks for ≥77. pip warned and the imports passed; if a JIT/triton step fails, drop that pin first.
+- **Quota (11-29):** Claude runs out Tuesday afternoon before the Wednesday 9 PM reset. All six live sessions were told: Codex (`ask_codex`) first, local second, Claude only for edits, checks and final calls.
+
 ## 2026-11-29 — tool-owner rule: start here
 
 - **Rule (CLAUDE.md "Another project's tools"):** other sessions use the Refinery's tools freely; they change them only through a PR from their own worktree, or a request (SendMessage when Uncle J is live, else `requests/inbox/*.md`, listed at session start). Uncle J reviews and merges, and answers requests by building, never "(a) or (b)?". session-edit-guard blocks outside edits to the main checkout (`.claude/tool-owner`; kill switch: delete that file).

@@ -1,0 +1,32 @@
+# ai-toolkit LoRA trainer (CLI). Not a service: each run is one-shot,
+#   just lora build
+#   just lora train path/to/config.yaml
+# scripts/lora.sh mounts the config file and refuses to start while another GPU container
+# (comfyui, llama-heretic, ollama) is up; LORA_FORCE=1 overrides.
+#
+# No ports. It keeps network access because the first FLUX 3 run downloads the bf16 Qwen3-VL
+# text encoder (~8 GB, into /opt/models/ai-toolkit) and small configs/tokenizers (HF cache).
+# Source weights are mounted read-only; the template config points straight at them.
+services:
+  ai-toolkit:
+    build: .
+    image: uncle-j/ai-toolkit:d6a18ad
+    container_name: ai-toolkit
+    restart: "no"
+    volumes:
+      - /opt/models/flux3-klein:/models/flux3-klein:ro
+      - /opt/models/flux2-klein:/models/flux2-klein:ro
+      - /opt/models/ai-toolkit:/data/models
+      - /opt/models/ai-toolkit/hf:/data/hf
+      - ${LORA_DATASETS:-/opt/datasets/lora}:/data/datasets:ro
+      - ${LORA_OUTPUTS:-/opt/outputs/ai-toolkit}:/data/output
+      - ${HOME}/.cache/huggingface/token:/run/secrets/hf_token:ro
+    shm_size: "8gb"
+    deploy:
+      resources:
+        reservations:
+          devices:
+            # CDI (see docker/llama-heretic/compose.yaml for why and the host prerequisites).
+            - driver: cdi
+              device_ids: [nvidia.com/gpu=all]
+              capabilities: [gpu]

@@ -1,0 +1,85 @@
+# Character LoRA on FLUX 3 Image Klein (base), int8 convrot, for a 12 GB 3060.
+# Copy, set name / trigger_word / folder_path, then: just lora train my-copy.yaml
+# Paths are inside the container (docker/ai-toolkit/compose.yaml):
+#   /data/datasets = $LORA_DATASETS (default /opt/datasets/lora), one folder per character,
+#                    jpg/png + same-name .txt captions starting with the trigger word.
+#   /data/output   = $LORA_OUTPUTS (default /opt/outputs/ai-toolkit)
+# Settings: review/alternatives/2026-11-29-lora-trainer.md (verdict) + upstream UI defaults
+# for arch flux3 (extensions_built_in/diffusion_models/ui.tsx at d6a18ad). 12 GB is unproven:
+# if it OOMs, set model.layer_offloading: true, then drop resolution to [512].
+job: extension
+config:
+  name: "rikketh_flux3_v1"
+  process:
+    - type: "sd_trainer"
+      training_folder: "/data/output"
+      device: cuda:0
+      trigger_word: "r1kketh"
+      network:
+        type: "lora"
+        linear: 16
+        linear_alpha: 16
+      save:
+        dtype: float16
+        save_every: 250
+        max_step_saves_to_keep: 4
+        push_to_hub: false
+      datasets:
+        - folder_path: "/data/datasets/rikketh"
+          caption_ext: "txt"
+          caption_dropout_rate: 0.05
+          shuffle_tokens: false
+          cache_latents_to_disk: true
+          resolution: [512, 768]
+          # flip_x / flip_y stay off (default): the stoat's blind left eye must not mirror.
+      train:
+        batch_size: 1
+        steps: 1000
+        gradient_accumulation_steps: 1
+        train_unet: true
+        train_text_encoder: false
+        gradient_checkpointing: true
+        noise_scheduler: "flowmatch"
+        timestep_type: "shift"
+        optimizer: "adamw8bit"
+        lr: 1e-4
+        dtype: bf16
+        cache_text_embeddings: true   # encode captions once, then unload the 4.9 GB text encoder
+      model:
+        arch: "flux3"
+        # The vendor package: only its small config.json is fetched (gated; needs the HF token).
+        name_or_path: "black-forest-labs/flux-3-image-klein-base"
+        quantize: true
+        qtype: "convrot8"
+        quantize_te: true
+        qtype_te: "convrot8"
+        low_vram: true
+        layer_offloading: false
+        model_kwargs:
+          match_target_res: true
+          # ai-toolkit looks for BFL's repack names with underscores; ours have hyphens, so
+          # point straight at the local files (the "<stem>_path" overrides in flux3.py).
+          # The base file, never flux3-image-klein-int8-convrot (step-distilled; refused).
+          model_path: "/models/flux3-klein/diffusion_models/flux3-image-klein-base-int8-convrot.safetensors"
+          ae_path: "/models/flux2-klein/vae/flux2-vae.safetensors"
+          # Text encoder: ai-toolkit takes Comfy-Org's bf16/fp8 Qwen3-VL file, not our int8
+          # convrot one, so the first run downloads qwen3vl_4b_bf16 (~8 GB) into
+          # /opt/models/ai-toolkit/text_encoders/ and reuses it after that.
+      sample:
+        sampler: "flowmatch"
+        sample_every: 250
+        sample_start_step: 0
+        width: 768
+        height: 768
+        prompts:
+          - "r1kketh standing in a forest clearing, full body, morning light"
+          - "r1kketh sitting at a tavern table, close-up portrait, candlelight"
+          - "r1kketh climbing a rocky hillside, seen from behind, overcast"
+        neg: ""
+        seed: 42
+        walk_seed: true
+        guidance_scale: 3.5
+        sample_steps: 28
+meta:
+  name: "[name]"
+  version: "1.0"
