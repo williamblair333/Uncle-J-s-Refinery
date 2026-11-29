@@ -320,6 +320,10 @@ def _is_exhausted(out: dict) -> bool:
         return False
     if "resource_exhausted" in text or "individual quota reached" in text:
         return True
+    # "Third-party quota reached" (agy's non-Gemini models, 11-29) comes after real work, so tokens > 0;
+    # match the shared "quota reached" tail, but only on agy's own failure status, not a tool's text.
+    if out.get("error") == "status ERROR" and "quota reached" in text:
+        return True
     usage = out.get("usage")
     tokens = (usage.get("total_tokens") or usage.get("totalTokens") or 0) if isinstance(usage, dict) else 0
     if out.get("error") == "status ERROR" and not tokens:

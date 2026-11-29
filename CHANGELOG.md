@@ -2,6 +2,10 @@
 
 ---
 
+## 2026-11-29 — delegate: agy "Third-party quota" counts as exhausted
+
+- **Fixed:** `_is_exhausted` now treats any `status ERROR` whose text says "quota reached" as quota, not only "Individual quota reached". agy's non-Gemini models report "Third-party quota reached", and it comes after real work (tokens > 0), so neither old rule caught it: spore's Sonnet job (11-29 ~20:01 UTC) stopped after 26 edits and the model stayed unmarked. `claude-sonnet-5-5-medium` joins the agy Claude quota pool, so one hit marks all three. Tests added.
+
 ## 2026-11-29 — agy rules: one bare command per call
 
 - **Changed:** agy's shared rules block now says filler like `true` is denied and commands must run one per call, never wrapped in `bash -c`/`sh -c`, and git runs from cwd, never `git -C`. On 11-29, Sonnet-in-agy jobs died on a bare `true` (rhcsa-lab ch20) and on a `bash -c '...'` wrapper (spore M1 Task 8) after edits had landed; an earlier spore job died on `git -C`. Folded into existing lines to stay under agy's 24 KB per-file cap. Test added.
