@@ -37,20 +37,20 @@ WebSearch/WebFetch for third-party library docs and say that you fell back.
 
 ## Tools by modality — first choice wins
 
-| Request shape                                   | Primary tool                      | Fallback                          |
-| ----------------------------------------------- | --------------------------------- | --------------------------------- |
-| Source code: find / read / analyze a symbol     | **jcodemunch**                    | serena, then Read/Grep            |
-| Source code: cross-file refs, types, generics   | **serena** (real LSP)             | jcodemunch                        |
-| CSV / TSV / small tabular file                  | **jdatamunch**                    | duckdb                            |
-| Parquet / S3 / complex SQL / joins across files | **duckdb** (MotherDuck MCP)       | jdatamunch                        |
-| My own project docs / runbooks / markdown       | **jdocmunch**                     | Read                              |
-| Third-party library documentation               | **context7**                      | WebSearch/WebFetch                |
-| "What did we decide / discuss / build before?"  | **memweave** (`memory_search`)    | `mw_search.py` CLI, then transcript |
-| General web / news / current events             | WebSearch, WebFetch               | —                                 |
-| Bounded work another model can do (see below)   | **delegate** `ask_agy` (Gemini)   | `ask_heretic`, then do it yourself |
-| Private / local-only material                   | **delegate** `ask_heretic`        | ask_local, then do it yourself    |
-| Images, video, speech                           | **delegate** `make_image` / `make_video` / `speak` | —                |
-| Bulk, low-stakes grunt work (see below)         | **ask_local** (local Ollama)      | do it yourself                    |
+| Request shape | Primary tool | Fallback |
+| --- | --- | --- |
+| Source code: find / read / analyze a symbol | **jcodemunch** | serena, then Read/Grep |
+| Source code: cross-file refs, types, generics | **serena** (real LSP) | jcodemunch |
+| CSV / TSV / small tabular file | **jdatamunch** | duckdb |
+| Parquet / S3 / complex SQL / joins across files | **duckdb** (MotherDuck MCP) | jdatamunch |
+| My own project docs / runbooks / markdown | **jdocmunch** | Read |
+| Third-party library documentation | **context7** | WebSearch/WebFetch |
+| "What did we decide / discuss / build before?" | **memweave** (`memory_search`) | `mw_search.py` CLI, then transcript |
+| General web / news / current events | WebSearch, WebFetch | — |
+| Bounded work another model can do (see below) | **delegate** `ask_agy` (Gemini) | `ask_heretic`, then do it yourself |
+| Private / local-only material | **delegate** `ask_heretic` | ask_local, then do it yourself |
+| Images, video, speech | **delegate** `make_image` / `make_video` / `speak` | — |
+| Bulk, low-stakes grunt work (see below) | **ask_local** (local Ollama) | do it yourself |
 
 If the first choice is unavailable, try the fallback and note it. Do **not**
 reach for `Read`, `Grep`, `Glob`, or `Bash` on files that any of the above
@@ -82,6 +82,11 @@ set), `make_image` / `make_video` / `speak` (ComfyUI, Chatterbox). `delegate_sta
 - AI Pro quota is unpublished (5-hour window plus a weekly cap). A zero-token `status ERROR` is
   an expired login or exhausted quota — fall back to `ask_heretic`, then to doing it yourself,
   and say so. Calls are logged to `state/delegate.jsonl` (no content).
+
+### Another project's tools
+Use them freely. To change one, don't ask: PR it from your own worktree, the owner reviews.
+Bigger asks: SendMessage its live session, else its `requests/inbox/`. Never edit its main
+checkout. Owners build requests or say why not; no "(a) or (b)?".
 
 ## The absence contract — applies to every munch tool
 
