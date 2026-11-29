@@ -2,6 +2,10 @@
 
 ---
 
+## 2026-11-29 — delegation order: agy first, then Codex
+
+- **Changed:** the self-work-budget hook now points sessions at `ask_agy` first, then `ask_codex` when agy is exhausted, then `ask_heretic`/`ask_local` for low-stakes work, and Claude last. William, 2026-11-29: "exhaust agy then move to codex". It replaces the Codex-first order set on 11-29 while Claude quota was short. Test updated.
+
 ## 2026-11-29 — HANDOFF: agy headless denials queued
 
 - **Docs:** HANDOFF records the next fix: one denied command (`git -C`, `git grep`) ends a whole headless agy job; rules-block hint plus fix_cause change.
