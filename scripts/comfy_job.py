@@ -306,7 +306,12 @@ def edit_workflow(prompt: str, seed: int, refs: list[str], width: int | None = N
 def qwen_workflow(prompt: str, seed: int, refs: list[str], width: int | None = None,
                   height: int | None = None, steps: int = 4, prefix: str = "qwen") -> dict:
     """Qwen-Image-Edit-2511, per ComfyUI's image_qwen_image_edit_2511 template, with the
-    Lightning 4-step LoRA (cfg 1). The prompt calls the references Picture 1, 2, 3."""
+    Lightning 4-step LoRA (cfg 1). The prompt calls the references Picture 1, 2, 3.
+
+    The references go in at QWEN_REF_MEGAPIXELS (RAM), but without width and height the output
+    takes Picture 1's aspect at ~1 MP, like klein: a separate 1 MP scale of it feeds
+    GetImageSize. Until 2026-11-29 it was a fixed 1024x1024, so every 3:2 edit came back square
+    with the sides cropped."""
     wf = {
         "1": {"class_type": "UnetLoaderGGUF", "inputs": {"unet_name": QWEN_MODELS["unet"]}},
         "1l": {"class_type": "LoraLoaderModelOnly",
@@ -332,9 +337,17 @@ def qwen_workflow(prompt: str, seed: int, refs: list[str], width: int | None = N
         wf[f"m{key}"] = {"class_type": "FluxKontextMultiReferenceLatentMethod",
                          "inputs": {"conditioning": [f"t{key}", 0],
                                     "reference_latents_method": "index_timestep_zero"}}
+    if width and height:
+        w, h = width, height
+    else:
+        wf["6o"] = {"class_type": "ImageScaleToTotalPixels",
+                    "inputs": {"image": ["r0l", 0], "upscale_method": "lanczos",
+                               "megapixels": 1.0, "resolution_steps": 16}}
+        wf["6"] = {"class_type": "GetImageSize", "inputs": {"image": ["6o", 0]}}
+        w, h = ["6", 0], ["6", 1]
     wf.update({
         "7": {"class_type": "EmptySD3LatentImage",
-              "inputs": {"width": width or 1024, "height": height or 1024, "batch_size": 1}},
+              "inputs": {"width": w, "height": h, "batch_size": 1}},
         "8": {"class_type": "KSampler",
               "inputs": {"model": ["1n", 0], "positive": ["mp", 0], "negative": ["mn", 0],
                          "latent_image": ["7", 0], "seed": seed, "steps": steps, "cfg": 1.0,
