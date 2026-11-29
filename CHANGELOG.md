@@ -2,6 +2,10 @@
 
 ---
 
+## 2026-11-29 — delegate-trouble.sh committed executable
+
+- **Fixed:** `hooks/discipline/delegate-trouble.sh` was committed 0644; `install-reliability.sh` chmods each hook it links, so the main checkout showed it modified after install. Now 0755 like the other hooks.
+
 ## 2026-11-29 — delegate trouble gets reported; agy logouts stop posing as quota
 
 - **Added:** `hooks/discipline/delegate-trouble.sh`. After a delegate call (`mcp__delegate__*`, `mcp__ask_local__*`) comes back with an error, it logs one line to `state/delegate-trouble.jsonl` (tool, kind, error, 200-char detail, project, session; no prompt or result text). It then tells the session what to do: a backend failure gets reported to the Refinery session by SendMessage before falling back, and a caller error (bad brief, refused path) gets fixed and retried. On `UserPromptSubmit` (`--recovered`) it tells a session, once, when a backend that failed it has answered a call since, so the work moves back. Wired by `install-reliability.sh`; never blocks (`|| exit 0`). Why: William, 2026-11-29: sessions "just give up" on agy, Codex or the local models and nobody hears about it.
