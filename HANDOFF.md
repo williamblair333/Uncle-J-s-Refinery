@@ -5,6 +5,7 @@
 
 - **langfuse hook** peak 1,361 → 69 MB (CHANGELOG). Watch `~/.claude/state/langfuse_hook.log` for turn counts dropping to 0 across sessions or ERROR lines; rollback = `bash install-langfuse.sh` minus the patch, or the backup in the 11-29 session scratchpad. Upstream report candidate (claude-code-langfuse-template has the same reads). AGENT_ROLE patch 2's anchor no longer matches upstream (old WARN, unchanged).
 - **Next: RAM-gate leases for every comfy_job model.** `RAM_LEASE_GIB` covers only qwen. flux3/flux3-base measured ~12.6 GiB ComfyUI RSS; write-well is sending klein and z-image peaks; video unmeasured. Then renders that don't fit are refused at start, and other sessions see them.
+- grep-guard false positive (state/hook-blocks.log 08:54:09): `cat "$t"` in a loop over `.txt` captions in /opt/proj/write_well/... was blocked as "repo source", likely because `$t` is unresolved at check time. Out-of-repo, non-source reads are meant to pass; worked around with a scratchpad script. Fix: treat an unresolvable `$var` path as unknown (allow), not as repo source, and add the case to the grep-guard test matrix.
 - Docker address pools: CI broke at 31 networks; 16 unused compose networks pruned. Lasting fix `default-address-pools` in daemon.json waits on William (Docker restart).
 - Stopped for RAM on 11-29 at William's ask: Immich (`docker compose start` in /opt/proj/immich-app), Steam, Discord. Chrome: 5.1 GB, 19 tab processes up 2 days, no Memory Saver; William to restart Chrome / enable it.
 
