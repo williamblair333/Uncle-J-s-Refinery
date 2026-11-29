@@ -49,6 +49,8 @@ are agy's children, so they're inside too. Indexes and package caches live in
   per host. It lands in `~/.gemini/antigravity-cli/antigravity-oauth-token` (mode 0600).
 - **Other repos:** a job can't read a neighbouring repo. Add a read-only path to
   `config/agy-jail-extra.txt`, or `AGY_JAIL_EXTRA` for one host. A path overlapping a local-only one is skipped.
+  `apply_permissions.py` gives each listed path a `read_file` allow, so don't add one by hand; rerun it
+  (or `install.sh`) after changing the list.
 - **Git:** `.git/hooks` and `.git/config` are read-only, since git runs what they name outside, on your
   next command. Tracked secret-named files stay visible: history already shows them, and masking one
   would let `git add` stage it as empty.

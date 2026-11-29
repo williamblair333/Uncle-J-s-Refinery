@@ -429,10 +429,57 @@ def test_shipped_rules_have_no_wildcards_and_deny_destructive():
     assert "mcp(serena/*)" not in rules["allow"] and "mcp(duckdb/*)" not in rules["allow"]
 
 
+def test_extra_reads_follow_the_jail_list(tmp_path):
+    # rhcsa-lab's simulator cache was mounted by the jail but had no read allow (2026-11-29)
+    mounted, private, nested = tmp_path / "sim", tmp_path / "priv", tmp_path / "priv" / "inner"
+    nested.mkdir(parents=True)
+    mounted.mkdir()
+    one_file = tmp_path / "tasks.yml"
+    one_file.write_text("x")
+    extra = tmp_path / "extra.txt"
+    extra.write_text(f"# comment\n{mounted}   # trailing comment\n\n{nested}\n{tmp_path}/missing\n{one_file}\n")
+    local = tmp_path / "local.txt"
+    local.write_text(f"{private}\n")
+    reads = perms.extra_reads(extra, local, env={})
+    assert reads == [f"read_file({mounted}/)", f"read_file({one_file})"]   # local-only and missing skipped
+    env_dir = tmp_path / "env"
+    env_dir.mkdir()
+    assert f"read_file({env_dir}/)" in perms.extra_reads(extra, local, env={"AGY_JAIL_EXTRA": str(env_dir)})
+    assert perms.extra_reads(extra, local, env={"DELEGATE_LOCAL_ONLY": str(mounted)}) == [f"read_file({one_file})"]
+    # no local-only list: fail closed, like the jail
+    assert perms.extra_reads(extra, tmp_path / "nope.txt", env={}) == []
+    # listed in the file and in AGY_JAIL_EXTRA: one rule (Codex review, 11-29)
+    assert perms.extra_reads(extra, local, env={"AGY_JAIL_EXTRA": str(mounted)}).count(f"read_file({mounted}/)") == 1
+    # unreadable local-only list: fail closed, don't crash
+    local.chmod(0)
+    try:
+        assert perms.extra_reads(extra, local, env={}) == [] or os.geteuid() == 0
+    finally:
+        local.chmod(0o644)
+
+
+def test_extra_reads_expand_home(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    (tmp_path / ".cache" / "x").mkdir(parents=True)
+    extra, local = tmp_path / "extra.txt", tmp_path / "local.txt"
+    extra.write_text("~/.cache/x\n")
+    local.write_text("/nowhere\n")
+    assert perms.extra_reads(extra, local, env={}) == [f"read_file({tmp_path}/.cache/x/)"]
+
+
+def test_with_extras_appends_without_duplicates():
+    rules = {"allow": ["command(ls)", "read_file(/a/)"], "deny": ["command(rm)"], "ask": []}
+    out = perms.with_extras(rules, ["read_file(/a/)", "read_file(/b/)"])
+    assert out["allow"] == ["command(ls)", "read_file(/a/)", "read_file(/b/)"]
+    assert out["deny"] == ["command(rm)"] and rules["allow"] == ["command(ls)", "read_file(/a/)"]
+
+
 def test_read_only_lookups_are_allowed():
     # a Gemini job died on `which sandbox-run`, its first look at PATH (2026-10-26)
+    # Sonnet and Flash probe the shell with `true` and agy cancels the run on it (2026-11-29, 7 jobs)
     rules = json.loads((REPO / "features/antigravity/permissions.json").read_text())
-    for cmd in ("which", "basename", "dirname", "realpath", "readlink", "date", "sleep", "ps", "local-health"):
+    for cmd in ("which", "basename", "dirname", "realpath", "readlink", "date", "sleep", "ps", "local-health",
+                "true"):
         assert f"command({cmd})" in rules["allow"]
     assert "command(git grep)" not in rules["allow"]
     assert "command(git grep -O)" in rules["deny"]
