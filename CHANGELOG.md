@@ -2,6 +2,10 @@
 
 ---
 
+## 2026-11-29 — HANDOFF: agy headless denials queued
+
+- **Docs:** HANDOFF records the next fix: one denied command (`git -C`, `git grep`) ends a whole headless agy job; rules-block hint plus fix_cause change.
+
 ## 2026-11-29 — delegate-trouble.sh committed executable
 
 - **Fixed:** `hooks/discipline/delegate-trouble.sh` was committed 0644; `install-reliability.sh` chmods each hook it links, so the main checkout showed it modified after install. Now 0755 like the other hooks.
