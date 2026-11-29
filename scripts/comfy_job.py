@@ -180,7 +180,8 @@ def image_workflow(prompt: str, seed: int, width: int | None = None, height: int
 
 def flux3_workflow(prompt: str, seed: int, model: str, width: int | None = None,
                    height: int | None = None, steps: int | None = None, upsample: bool = True,
-                   refs: list[str] | None = None) -> dict:
+                   refs: list[str] | None = None, lora: str | None = None,
+                   lora_strength: float = 1.0) -> dict:
     """API graph from ComfyUI's image_flux3_klein(_distilled)_t2i templates.
 
     upsample=False skips the 9B prompt upsampler (nodes 4-5) and encodes the prompt as given:
@@ -196,6 +197,8 @@ def flux3_workflow(prompt: str, seed: int, model: str, width: int | None = None,
     width and height the output takes the first reference's scaled size (the node's
     empty_latent); with both, an EmptyFlux2LatentImage of that size. The edit templates carry no
     upsampler; it still runs here unless upsample=False, and then sees only the text.
+
+    lora names a file in ComfyUI's loras folder. lora_strength sets its model strength.
     """
     unet, default_steps, cfg = FLUX3_MODELS[model]
     sized = bool(width and height)
@@ -229,6 +232,12 @@ def flux3_workflow(prompt: str, seed: int, model: str, width: int | None = None,
         "10": {"class_type": "VAEDecode", "inputs": {"samples": ["9", 0], "vae": ["3", 0]}},
         "11": {"class_type": "SaveImage", "inputs": {"images": ["10", 0], "filename_prefix": model}},
     }
+    if lora is not None:
+        wf["1l"] = {"class_type": "LoraLoaderModelOnly",
+                    "inputs": {"model": ["1", 0], "lora_name": lora,
+                               "strength_model": lora_strength}}
+        wf["9"]["inputs"]["model"] = ["1l", 0]
+        wf["11"]["inputs"]["filename_prefix"] = f"{model}-lora{lora_strength:g}"
     if not upsample:
         del wf["4"], wf["5"]
         wf["6"]["inputs"]["text"] = prompt
@@ -1049,6 +1058,10 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--no-upsample", action="store_true",
                     help="flux3/flux3-base: skip the 9B prompt upsampler and use the prompt as "
                          "written (5-10 min faster per image on a 3060)")
+    ap.add_argument("--lora", metavar="NAME",
+                    help="flux3/flux3-base only: file name as listed in ComfyUI's loras folder")
+    ap.add_argument("--lora-strength", metavar="F", type=float,
+                    help="flux3/flux3-base only: LoRA model strength (default: 1.0)")
     ap.add_argument("--frames", type=int, default=81, help="video only; 81 = 5 s at 16 fps")
     ap.add_argument("--ref", type=Path, action="append", default=[],
                     help=f"image only, repeatable (up to {MAX_REFS}): reference picture(s). With "
@@ -1141,6 +1154,12 @@ def main(argv: list[str] | None = None) -> int:
     if args.feather is not None and args.feather < 0:
         problems.append(f"--feather {args.feather}: must be 0 or more")
     model = pick_model(args.model, args.ref)
+    if model not in FLUX3_MODELS:
+        if args.lora is not None:
+            problems.append("--lora works with --model flux3 or flux3-base only")
+        if args.lora_strength is not None:
+            problems.append("--lora-strength works with --model flux3 or flux3-base only")
+    lora_strength = 1.0 if args.lora_strength is None else args.lora_strength
     if args.ref:
         if args.kind != "image":
             problems.append("--ref works for images only")
@@ -1166,7 +1185,8 @@ def main(argv: list[str] | None = None) -> int:
             return video_workflow(args.prompt, seed, frames=args.frames, prefix="video", **sizes)
         if model in FLUX3_MODELS and not args.ref:
             return flux3_workflow(args.prompt, seed, model, **sizes,
-                                  upsample=not args.no_upsample)
+                                  upsample=not args.no_upsample, lora=args.lora,
+                                  lora_strength=lora_strength)
         if not args.ref:
             return image_workflow(args.prompt, seed, prefix="image", **sizes)
         uploads = list(args.ref)
@@ -1180,7 +1200,8 @@ def main(argv: list[str] | None = None) -> int:
         if model in FLUX3_MODELS:
             print(f"{model} edit from {len(names)} reference(s)", file=sys.stderr)
             return flux3_workflow(args.prompt, seed, model, **sizes,
-                                  upsample=not args.no_upsample, refs=names)
+                                  upsample=not args.no_upsample, refs=names, lora=args.lora,
+                                  lora_strength=lora_strength)
         if model == "qwen":
             print(f"qwen edit from {len(names)} reference(s)", file=sys.stderr)
             return qwen_workflow(args.prompt, seed, names, prefix="qwen", **sizes)

@@ -279,6 +279,7 @@ just lora train ~/rikketh.yaml        # foreground; LoRA + samples → /opt/outp
 - **Weights:** the template points `model_kwargs.model_path` / `ae_path` straight at the local files (`flux3-image-klein-base-int8-convrot`, `flux2-vae`). ai-toolkit looks for BFL's repack names, which use underscores, and ours use hyphens. The step-distilled file is refused. The first run downloads the bf16 Qwen3-VL text encoder (~8 GB) into `/opt/models/ai-toolkit/text_encoders/`, because ai-toolkit doesn't load our int8 one. It also fetches the gated base package's `config.json`, using the token in `~/.cache/huggingface/token`, mounted read-only.
 - **Left out of upstream's image:** flash-attn (a third-party wheel), NATTEN and flash-linear-attention. FLUX 3 needs none of them. The build fails if onnxruntime, DeepSpeed, playwright or azure-* arrive as a dependency.
 - **12 GB is unproven for FLUX 3.** If a run OOMs, set `model.layer_offloading: true`, then drop `resolution` to `[512]`. If it still doesn't fit, fall back to FLUX.2 klein-base-4B.
+- Run `just comfy down` and `just comfy up -d` once to pick up the new mount. Test a trained LoRA with `just image "r1kketh ..." --model flux3-base --lora "rikketh_flux3_v1/<file>.safetensors" --lora-strength 0.8`, replacing `<file>` with the checkpoint name.
 
 ---
 
