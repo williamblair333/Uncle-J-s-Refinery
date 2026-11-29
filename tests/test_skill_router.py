@@ -12,6 +12,13 @@ SCRIPT = REPO / "features" / "prompt-triggers" / "skill_router.py"
 sys.path.insert(0, str(SCRIPT.parent))
 import skill_router as sr  # noqa: E402
 
+USB_PROMPT = (
+    "in the spirit of autark, I always want to create better/easier tools to do things automated "
+    "as possible  Need your input.  I need to have a lean way to take dmas computer and mirror best "
+    "as I can to fit onto a usb partition and use that to usb boot the target.  size must be <250gb. "
+    "see if tools already exist to do this. just have a deep look around for the best way to do this "
+    "and have it be very configurable. once we decide on how we'll then decide on what.  ok?")
+
 # William's own words from real sessions (2026-10-18 .. 2026-11-01), and the skill each should route to.
 HITS = [
     ("that is fine but I really wanted a statue and not a relief", "think-wider"),
@@ -42,6 +49,12 @@ HITS = [
     ("let's talk about the lotto and using my birth chart + whatever factors regarding the date "
      "of drawing  and what else?", "think-wider"),
     ("let's talk about the lotto and using my birth chart", "superpowers:brainstorming"),
+    # dma64 2026-11-29: a tool-design ask got gttp only; William had to name the skills.
+    (USB_PROMPT, "superpowers:brainstorming"),
+    (USB_PROMPT, "think-wider"),
+    (USB_PROMPT, "alternatives-scan"),
+    ("Need your input on the backup layout", "superpowers:brainstorming"),
+    ("is there already a tool that does this?", "alternatives-scan"),
     ("Have we conducted a type of experiment like this.", "prior-art-check"),
     ("have we ever run an experiment like this before?", "prior-art-check"),
     ("Right now, I'd love to profit at least $300 daily from playing lotto games.", "auditor"),
@@ -82,6 +95,10 @@ MISSES = [
     "help me understand this error",
     "let's discuss the PR after lunch",
     "have we run the tests?",
+    # dma64 2026-11-29 patterns must not fire on these
+    "let's decide later",
+    "the tool exists in scripts/ already, just run it",
+    "that is not the best way, revert it",
 ]
 
 

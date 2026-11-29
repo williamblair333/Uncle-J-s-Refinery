@@ -3,6 +3,7 @@
 
 ## 2026-11-29 (night) — RAM: langfuse hook fixed, gate leases next
 
+- **Skill router** missed a design ask (CHANGELOG). The model also trusted the router's short list instead of scanning the skill list itself. Open: the router can only add phrasings after a miss. A cheap local classifier pass on prompts with no hit would catch the next new phrasing.
 - **langfuse hook** peak 1,361 → 69 MB (CHANGELOG). Watch `~/.claude/state/langfuse_hook.log` for turn counts dropping to 0 across sessions or ERROR lines; rollback = `bash install-langfuse.sh` minus the patch, or the backup in the 11-29 session scratchpad. Upstream report candidate (claude-code-langfuse-template has the same reads). AGENT_ROLE patch 2's anchor no longer matches upstream (old WARN, unchanged).
 - **Next: RAM-gate leases for every comfy_job model.** `RAM_LEASE_GIB` covers only qwen. flux3/flux3-base measured ~12.6 GiB ComfyUI RSS; write-well is sending klein and z-image peaks; video unmeasured. Then renders that don't fit are refused at start, and other sessions see them.
 - grep-guard false positive (state/hook-blocks.log 08:54:09): `cat "$t"` in a loop over `.txt` captions in /opt/proj/write_well/... was blocked as "repo source", likely because `$t` is unresolved at check time. Out-of-repo, non-source reads are meant to pass; worked around with a scratchpad script. Fix: treat an unresolvable `$var` path as unknown (allow), not as repo source, and add the case to the grep-guard test matrix.
