@@ -82,6 +82,9 @@ set), `make_image` / `make_video` / `speak` (ComfyUI, Chatterbox). `delegate_sta
 - AI Pro quota is unpublished (5-hour window plus a weekly cap). A zero-token `status ERROR` is
   an expired login or exhausted quota — fall back to `ask_heretic`, then to doing it yourself,
   and say so. Calls are logged to `state/delegate.jsonl` (no content).
+- **Report delegate trouble; don't quietly give up.** SendMessage the Refinery session
+  (`uncle-j-s-refinery-*`): tool, time, exact error, what you did instead. The `delegate-trouble`
+  hook prompts it and says when the backend is back.
 
 ### Another project's tools
 Use them freely. To change one, don't ask: PR it from your own worktree, the owner reviews.

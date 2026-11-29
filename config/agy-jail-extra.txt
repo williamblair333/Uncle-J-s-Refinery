@@ -3,3 +3,5 @@
 # overlaps config/delegate-local-only.txt is skipped. Add more per host with AGY_JAIL_EXTRA.
 /opt/proj/partikus/partikus_mcp                                  # the partikus MCP server's code
 ~/.local/share/Steam/steamapps/common/Medieval II Total War      # mtw2 reads the game's files
+/opt/proj/Uncle-J-s-Refinery/scripts/jscrub                      # spore's privacy hook runs precommit-scan.sh
+~/.cache/rhcsa-lab/simulator                                     # rhcsa-lab's `just deck-check` reads the task list

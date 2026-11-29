@@ -304,6 +304,26 @@ def test_is_exhausted_cases():
     assert d._is_exhausted({"ok": False, "error": "status ERROR", "response": "", "usage": {"total_tokens": 0}}) is True
     assert d._is_exhausted({"ok": False, "error": "status ERROR", "response": "", "usage": {"total_tokens": 15}}) is False
     assert d._is_exhausted({"ok": True, "response": "quota"}) is False
+    # An expired login is not quota, even as a zero-token status ERROR (2026-11-29).
+    assert d._is_exhausted({"ok": False, "error": "status ERROR", "detail": "authentication failed or timed out",
+                            "usage": {"total_tokens": 0}}) is False
+
+
+def test_auth_failure_sets_no_skip_and_says_log_in(monkeypatch, tmp_path):
+    monkeypatch.setenv("DELEGATE_LOCAL_ONLY", "")
+    monkeypatch.setattr(d, "LOG_PATH", tmp_path / "log.jsonl")
+    monkeypatch.setattr(d, "QUOTA_PATH", tmp_path / "quota.json")
+    calls = []
+
+    def fake(prompt, **kw):
+        calls.append(kw["model"])
+        return {"ok": False, "response": "", "tool_errors": [], "denied": [], "error": "status ERROR",
+                "detail": "authentication failed or timed out", "usage": {"total_tokens": 0}}
+
+    out = d.run_agy("hi", task="code", cwd=str(tmp_path), ask=fake)
+    assert out["error"] == "agy_login_expired" and "just agy-login" in out["hint"]
+    assert len(calls) == 1                      # no fallback: every model shares the login
+    assert d.read_quota() == {}                 # and no hour-long skip of any model
 
 
 def test_exhaustion_individual_quota_with_detail_records_7200s(tmp_path, monkeypatch):
