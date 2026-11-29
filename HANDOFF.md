@@ -11,6 +11,8 @@
 - **Delegation order** is now agy → Codex → local → Claude (CHANGELOG; William 11-29). The self-work-budget hook says so.
 - **Next: agy review returned ok without reviewing** (spore, 11-29 ~19:00 UTC, gpt-oss-120b-medium, conversation c9c0773f). It echoed the brief's template, wrote no report file, and resolved relative paths against its brain dir, not cwd. Fix in the wrapper: fail when a file the brief names as output wasn't written, and resolve relative paths in briefs against cwd. Until then, put absolute paths in agy briefs.
 - **Next: brief_lint refuses briefs that only mention system paths** (rhcsa-lab, 11-29 ~19:05 UTC: /etc/modprobe.d, /proc/cmdline as flashcard text). It treats every absolute path as a file agy must read. Fix: paths inside a fenced `content` block in the brief count as text, not reads. rhcsa-lab is stripping the leading slash until then.
+- **Next: workaround-scan false positive.** The Stop hook flagged plain status lines ("I'm waiting on the run for … before merging") as routing around a block, three times on 11-29. Add replies like these to its replay bench as false hits, then narrow the pattern.
+- **Start the next session with** the agy wrapper items above (headless denials + unsafe fix_cause, silent non-review, brief_lint paths). They block rhcsa-lab and spore. Restart sessions to load the 11-29 delegate code.
 - **William to delete** the Gitea token `claude-spore-repo-create-2026-11-29` (Settings → Applications).
 - Lesson from this session: the method for creating a Gitea repo (admin-CLI token) is in memory. I told William to click it instead of searching memory first.
 

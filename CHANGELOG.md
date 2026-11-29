@@ -2,6 +2,10 @@
 
 ---
 
+## 2026-11-29 — HANDOFF: session-end queue
+
+- **Docs:** HANDOFF adds the workaround-scan false positive and says where the next session starts.
+
 ## 2026-11-29 — delegation order: agy first, then Codex
 
 - **Changed:** the self-work-budget hook now points sessions at `ask_agy` first, then `ask_codex` when agy is exhausted, then `ask_heretic`/`ask_local` for low-stakes work, and Claude last. William, 2026-11-29: "exhaust agy then move to codex". It replaces the Codex-first order set on 11-29 while Claude quota was short. Test updated.
