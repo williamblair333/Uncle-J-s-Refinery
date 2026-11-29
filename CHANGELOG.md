@@ -2,6 +2,12 @@
 
 ---
 
+## 2026-11-29 (later) — qwen edits keep the picture's aspect
+
+- **Fixed:** qwen edits without `--width`/`--height` came back 1024×1024, cropping the sides of every 3:2 picture (write-well's Test B, all 6 cases). The output now takes Picture 1's aspect at ~1 MP, like klein. A separate 1 MP scale of it feeds GetImageSize, so the references still go in at 0.6 MP. Test: `test_qwen_output_takes_first_ref_aspect_at_1mp` (fails on the old graph).
+- **Docs:** STACK.md "Edit output size": edits come back at ~1 MP; pass the original's `--width`/`--height` for a full-size touch-up.
+- **HANDOFF:** the LoRA plan (ai-toolkit, Rikketh first test, dataset rules).
+
 ## 2026-11-29 — tool-owner rule: use freely, change by PR
 
 - **Why:** on 11-28 write-well upgraded ComfyUI directly in the Refinery's main checkout, beside other sessions' uncommitted edits, and then three rounds of "(a) or (b)?" permission asks followed. William: the back-and-forth is the waste. Decided (Uncle J's call): any session uses any project's tools; small fixes come as a PR from the user's own worktree, which the owner reviews; bigger asks go by message or an inbox file; nobody edits a tool repo's main checkout.

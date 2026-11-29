@@ -629,6 +629,22 @@ def test_qwen_builds_its_graph_from_up_to_three_refs(tmp_path, monkeypatch):
     assert wf["8"]["inputs"]["positive"] == ["mp", 0] and wf["8"]["inputs"]["cfg"] == 1.0
 
 
+def test_qwen_output_takes_first_ref_aspect_at_1mp():
+    """11-29 Test B: every 3:2 qwen edit came back 1024x1024 with the sides cropped."""
+    wf = cj.qwen_workflow("fix the face", 1, ["a.png", "b.png"])
+    _links_resolve(wf)
+    lat = wf["7"]["inputs"]
+    size = wf[lat["width"][0]]
+    assert size["class_type"] == "GetImageSize" and lat["height"] == [lat["width"][0], 1]
+    scaled = wf[size["inputs"]["image"][0]]
+    assert scaled["class_type"] == "ImageScaleToTotalPixels"
+    assert scaled["inputs"]["image"] == ["r0l", 0] and scaled["inputs"]["megapixels"] == 1.0
+    # the references themselves stay at the RAM-saving size
+    assert wf["r0s"]["inputs"]["megapixels"] == cj.QWEN_REF_MEGAPIXELS
+    sized = cj.qwen_workflow("x", 1, ["a.png"], width=1536, height=1024)["7"]["inputs"]
+    assert (sized["width"], sized["height"]) == (1536, 1024)
+
+
 def test_qwen_ref_count_rules(tmp_path, monkeypatch, capsys):
     img = tmp_path / "a.png"
     img.write_bytes(b"1")
