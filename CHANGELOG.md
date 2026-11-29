@@ -2,6 +2,10 @@
 
 ---
 
+## 2026-11-29 — agy rules: one bare command per call
+
+- **Changed:** agy's shared rules block now says filler like `true` is denied and commands must run one per call, never wrapped in `bash -c`/`sh -c`, and git runs from cwd, never `git -C`. On 11-29, Sonnet-in-agy jobs died on a bare `true` (rhcsa-lab ch20) and on a `bash -c '...'` wrapper (spore M1 Task 8) after edits had landed; an earlier spore job died on `git -C`. Folded into existing lines to stay under agy's 24 KB per-file cap. Test added.
+
 ## 2026-11-29 — HANDOFF: session-end queue
 
 - **Docs:** HANDOFF adds the workaround-scan false positive and says where the next session starts.
