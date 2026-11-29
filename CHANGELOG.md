@@ -2,6 +2,10 @@
 
 ---
 
+## 2026-11-29 (late night) — session notes
+
+- **Ops (no code):** Codex quota ran out at 08:59 EST; all five live sessions were told and confirmed nothing was left half-done. Immich, Steam and Discord stopped to free RAM; 16 unused Docker networks removed so CI could start jobs (HANDOFF).
+
 ## 2026-11-29 (night) — langfuse hook: 1.36 GB → 69 MB
 
 - **Fixed:** the Langfuse Stop hook read every changed transcript whole, twice per run: once only for its first line (`read_text().split("\n")[0]`), once for the lines after `last_line`. A 145 MB transcript took it from 59 MB to 1,361 MB for ~10 s, in every session's Stop hook, since each run scans all recently changed sessions. That's the likely spike behind renders killed by `comfy_job`'s 4 GiB floor (solo reruns never dipped below 9.7 GiB free). `scripts/patch_langfuse_hook.py` now reads line 1 only and streams the new lines, numbered exactly as before; same file: 69 MB. It holds the old inline AGENT_ROLE patches too, replaces the file atomically, and exits 1 (installer stops) if upstream moves an anchor. Applied to `~/.claude/hooks/langfuse_hook.py`. Tests: `tests/test_patch_langfuse_hook.py` (17, incl. line-numbering equivalence and the real template).
