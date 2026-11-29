@@ -48,6 +48,22 @@ READ_TOOLS = {"read_file", "view_file", "list_dir", "grep_search", "find_by_name
 _DENY_ERROR = re.compile(r"permission denied|deny rule|permission check failed", re.I)
 # agy reports status SUCCESS with this refusal as the response
 _FILTER_REFUSAL = re.compile(r"blocked by Gemini\S* filters", re.I)
+# agy's own line, at the start of the step output (after its Created/Completed At header), so a
+# `cat` or diff of code quoting the message doesn't match (agy review of the first version, 11-29).
+_SANDBOX_ERROR = re.compile(r"\A(?:[A-Z][a-z]+ At: [^\n]*\n)*Command failed to run: (sandbox configuration error: [^\n]{0,160})")
+
+
+def _sync_policy() -> None:
+    """Refresh agy's trimmed copy of CLAUDE.md when its content differs (install_rules.sync_policy)."""
+    try:
+        import importlib.util
+        spec = importlib.util.spec_from_file_location(
+            "install_rules", _REPO / "features" / "antigravity" / "install_rules.py")
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        mod.sync_policy()
+    except Exception as e:  # a stale policy copy must never stop a job
+        print(f"ask_agy: policy copy not refreshed: {e}", file=sys.stderr)
 
 
 def fatal_tool_error(err: dict) -> bool:
@@ -193,7 +209,7 @@ _PATHISH = re.compile(r"/|\.\w{1,8}$")
 _PATH_KEY = re.compile(r"path|file|target", re.I)
 
 
-_UNFINISHED = {"ERROR", "RUNNING", "PENDING", "WAITING", "CANCELED", "CANCELLED"}
+_UNFINISHED = {"ERROR", "ACTIVE", "RUNNING", "PENDING", "WAITING", "CANCELED", "CANCELLED"}  # ACTIVE: seen 11-29
 _METADATA_ONLY = {"ls", "stat", "file", "realpath", "readlink", "basename", "dirname", "which", "find", "tree"}
 
 
@@ -392,6 +408,7 @@ def _ask(prompt: str, agy_bin: str = None, cwd: str = None, edits: bool = False,
         cmd += ["--model", model]
     # An explicit agy_bin is a caller's test double; AGY_BIN and the default both get the jail.
     if not agy_bin:
+        _sync_policy()
         cmd = jailed(cmd, cwd)
         if cmd is None:  # never fall back to running agy unjailed
             return {"ok": False, "error": "agy_jail_unavailable",
@@ -453,6 +470,15 @@ def _ask(prompt: str, agy_bin: str = None, cwd: str = None, edits: bool = False,
         tool_counts[k] = tool_counts.get(k, 0) + 1
 
     tool_errors, recovered = split_recovered(tool_errors, error_steps, tool_steps, cwd)
+    # agy's own sandbox failing to start is reported as a DONE step whose output says so; the
+    # command never ran (11-29: 23 of 135 commands, all looked like success).
+    # Only run_command steps count, so a file that merely quotes the message (a review of this
+    # code) doesn't fail the job.
+    for s in tool_steps.values():
+        output = (s.get("tool_info") or {}).get("output")
+        if s.get("tool_name") == "run_command" and isinstance(output, str) and (m := _SANDBOX_ERROR.search(output)):
+            tool_errors.append({"tool": "run_command", "message": m.group(1),
+                                "input": ((s.get("tool_info") or {}).get("parameters") or {}).get("CommandLine")})
     out = {"ok": False, "response": "", "tool_errors": tool_errors, "denied": [], "tools": tool_counts}
     if recovered:
         out["recovered_errors"] = recovered

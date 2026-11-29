@@ -44,6 +44,16 @@ path, or in your home, and masks those paths and secret-named files inside the r
 are agy's children, so they're inside too. Indexes and package caches live in
 `~/.local/state/agy-jail`, so nothing a job writes there runs outside.
 
+- **agy's own command sandbox is bypassed.** It builds its config from the deny list and refuses the
+  `**` globs there ("sandbox configuration error: deny **/.env: globs not supported", agy 1.5.15), so
+  such commands never ran. The rules block tells agy to set `BypassSandbox: true`; the jail and the
+  allow/deny lists still apply (tested 11-29: `ls -d / ; rm --version` refused with bypass on).
+  `enableTerminalSandbox: false` in settings.json has no effect. `ask_agy` fails a job whose command
+  hit that error.
+- **Policy copy:** the rules block includes `~/.gemini/uncle-j-policy.md`, a copy of `CLAUDE.md` without
+  HTML comments or the `~/.claude` install note, so it fits agy's ~24,000-character cap and every job can
+  read it. `ask_agy` refreshes it before each job when its content differs.
+
 - **Login:** agy's normal login is in the desktop keyring, over the session bus, which would let a job
   run commands outside (`systemctl --user`). Jobs use a token file instead: run `just agy-login` once
   per host. It lands in `~/.gemini/antigravity-cli/antigravity-oauth-token` (mode 0600).
