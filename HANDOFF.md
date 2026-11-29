@@ -6,7 +6,7 @@
 - **Next:** write-well puts William's 10-15 approved Rikketh images, captioned `r1kketh …`, in `/opt/datasets/lora/rikketh/`. Then stop ComfyUI (`train` refuses while comfyui/heretic/ollama run), copy `docker/ai-toolkit/flux3-klein-lora.yaml` and run it. The first run downloads the bf16 Qwen3-VL text encoder (~8 GB) once. If it OOMs: `layer_offloading: true`, then `resolution: [512]`. After that, the base/distilled × 0.8/1.0/1.2 grid in ComfyUI, twice on a warm server.
 - Trigger words from write-well: `r1kketh`, `v3kki`, `st0at`, `w0rg`.
 - Build warning to watch: upstream pins `setuptools==69.5.1`, torch 2.13 asks for ≥77. pip warned and the imports passed; if a JIT/triton step fails, drop that pin first.
-- **Quota (11-29):** Claude runs out Tuesday afternoon before the Wednesday 9 PM reset. All six live sessions were told: Codex (`ask_codex`) first, local second, Claude only for edits, checks and final calls.
+- **Quota (11-29):** Claude runs out Tuesday afternoon before the Wednesday 9 PM reset. All six live sessions were told: Codex (`ask_codex`) first, local second, Claude only for edits, checks and final calls. The self-work-budget hook now counts `ask_codex` / `codex exec` as delegation and names Codex first in its nag (it hadn't counted them at all). Check `~/.claude/state/self-work.jsonl` for `delegate` lines after Wednesday to see whether sessions actually shifted.
 
 ## 2026-11-29 — tool-owner rule: start here
 

@@ -2,6 +2,11 @@
 
 ---
 
+## 2026-11-29 (evening) — Codex counts as delegation
+
+- **Fixed:** the self-work-budget hook didn't count `ask_codex` or `codex exec` as delegation. Sessions that offloaded to Codex were still nagged, and the nag pointed them at agy. Both now reset the counter, and the deny message names Codex first (William, 11-29: Claude quota runs out before Wednesday's reset; Codex first, then local). Tests: `test_codex_counts_as_delegation` (3 cases, fail on the old hook), `test_codex_word_alone_is_not_delegation`.
+- **Not changed:** torch is duplicated across the ComfyUI and ai-toolkit images (~5 GB). A shared base image would force both to upgrade together, so they stay separate.
+
 ## 2026-11-29 (evening) — ai-toolkit LoRA trainer
 
 - **Added:** `just lora build | check | train <config>` (`scripts/lora.sh`, `docker/ai-toolkit/`). It's ostris/ai-toolkit at `d6a18ad` (2026-11-13), CLI only, on torch 2.13 cu130. Source weights are mounted read-only; LoRAs land in `/opt/outputs/ai-toolkit`. `train` refuses while comfyui, llama-heretic or ollama holds the GPU (`LORA_FORCE=1` overrides). The build fails if a Microsoft-owned package arrives as a dependency.
