@@ -212,6 +212,68 @@ def test_flux3_no_upsample_drops_upsampler_nodes():
     assert not any(n["class_type"] == "TextGenerateV2" for n in wf.values())
 
 
+def test_flux3_edit_one_ref_follows_the_edit_template():
+    for model, (unet, steps, cfg) in cj.FLUX3_MODELS.items():
+        wf = cj.flux3_workflow("<ref_image_0> in the rain", 7, model, refs=["a.png"],
+                               upsample=False)
+        _links_resolve(wf)
+        rml = wf["12"]["inputs"]
+        assert wf["12"]["class_type"] == "ReferenceMultiLatent"
+        assert (rml["resolution"], rml["resolution.megapixels"]) == ("resize", 1.0)
+        assert rml["images.image0"] == ["r0", 0] and wf["r0"]["inputs"]["image"] == "a.png"
+        assert (rml["positive"], rml["vae"]) == (["6", 0], ["3", 0])
+        ks = wf["9"]["inputs"]
+        assert (ks["positive"], ks["negative"]) == (["12", 0], ["12", 1])
+        assert (ks["steps"], ks["cfg"]) == (steps, cfg)
+        neg = wf[rml["negative"][0]]
+        # distilled: the zeroed positive, as its edit template; base: an empty prompt
+        assert neg["class_type"] == ("ConditioningZeroOut" if cfg == 1.0 else "CLIPTextEncode")
+
+
+def test_flux3_edit_several_refs_in_one_node():
+    wf = cj.flux3_workflow("x", 1, "flux3", refs=["a.png", "b.png", "c.png"], upsample=False)
+    _links_resolve(wf)
+    rml = wf["12"]["inputs"]
+    assert [rml[f"images.image{i}"] for i in range(3)] == [["r0", 0], ["r1", 0], ["r2", 0]]
+    assert "images.image3" not in rml
+    assert sum(n["class_type"] == "LoadImage" for n in wf.values()) == 3
+
+
+def test_flux3_edit_output_size_rule():
+    # no size: the first reference's scaled size, from the node's empty_latent
+    wf = cj.flux3_workflow("x", 1, "flux3", refs=["a.png"], upsample=False)
+    _links_resolve(wf)
+    assert "8" not in wf and wf["9"]["inputs"]["latent_image"] == ["12", 2]
+    # both sides given: an empty latent of that size
+    wf = cj.flux3_workflow("x", 1, "flux3", width=1536, height=1024, refs=["a.png"],
+                           upsample=False)
+    _links_resolve(wf)
+    assert wf["9"]["inputs"]["latent_image"] == ["8", 0]
+    assert (wf["8"]["inputs"]["width"], wf["8"]["inputs"]["height"]) == (1536, 1024)
+    # text-to-image without a size keeps its 1024 square
+    wf = cj.flux3_workflow("x", 1, "flux3", upsample=False)
+    assert (wf["8"]["inputs"]["width"], wf["8"]["inputs"]["height"]) == (1024, 1024)
+
+
+def test_flux3_edit_no_upsample_and_upsample():
+    wf = cj.flux3_workflow("keep the cat", 1, "flux3", refs=["a.png"], upsample=False)
+    assert "4" not in wf and "5" not in wf and wf["6"]["inputs"]["text"] == "keep the cat"
+    wf = cj.flux3_workflow("keep the cat", 1, "flux3", refs=["a.png"])
+    _links_resolve(wf)
+    assert wf["5"]["class_type"] == "TextGenerateV2" and wf["6"]["inputs"]["text"] == ["5", 0]
+
+
+def test_flux3_ref_count_limit_and_video(tmp_path, capsys):
+    refs = []
+    for i in range(cj.MAX_REFS + 1):
+        p = tmp_path / f"r{i}.png"
+        p.write_bytes(b"\x89PNG\r\n\x1a\n")
+        refs += ["--ref", str(p)]
+    assert cj.main(["image", "x", "--model", "flux3", "--no-autostart", *refs]) == 2
+    assert f"up to {cj.MAX_REFS} --ref" in capsys.readouterr().err
+    assert cj.main(["video", "x", "--model", "flux3", "--no-autostart"]) == 2
+
+
 def test_image_workflow_shape():
     wf = cj.image_workflow("a red fox", 7, prefix="p")
     _links_resolve(wf)

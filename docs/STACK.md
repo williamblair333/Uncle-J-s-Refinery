@@ -239,11 +239,17 @@ token from `$HF_TOKEN` or the `hf auth login` file, sent to curl on stdin.
 just image "a red fox in snow" --model flux3       # distilled, 16 steps, cfg 1.0
 just image "a red fox in snow" --model flux3-base  # base, 50 steps, cfg 3.5
 just image "..." --model flux3 --no-upsample       # skip the 9B prompt upsampler
+just image "recolour the jacket in <ref_image_0> dark green" --ref plate.png --model flux3 --no-upsample
 ```
-Text-to-image only; image-to-image isn't wired yet. Smoke renders on 2026-11-28 (write-well
-session, 1024²): flux3 743 s and flux3-base 965 s with the upsampler, ~85 s for flux3 without
-it. The upsampler writes ~2.7 s per token on the 3060, so `--no-upsample` is the everyday choice
-unless the prompt is short and needs expanding.
+With `--ref` (up to 4) it's a reference edit: each picture is scaled to ~1 MP and the prompt
+calls them `<ref_image_0>`, `<ref_image_1>`, …. The output takes the first reference's scaled
+size unless both `--width` and `--height` are given. Smoke renders, write-well session:
+2026-11-28 text-to-image at 1024²: flux3 743 s and flux3-base 965 s with the upsampler, ~85 s
+for flux3 without it. 2026-11-29 edits without the upsampler: flux3 120 s (1 ref) and 168 s
+(2 refs); flux3-base 538 s (1 ref) and 973 s (2 refs at 1024×1536); flux3 with the upsampler
+621 s (1 ref). One recolour kept everything else but laid a faint scaly texture over the whole
+picture. The upsampler writes ~2.7 s per token on the 3060, so `--no-upsample` is the everyday
+choice unless the prompt is short and needs expanding.
 
 **Sharing the GPU.** Keep Ollama running for Klarheit's trials. Each local call has a 120 s timeout. When a video overlapped the 16:05 trial, the slowest call took 101 s. The hour before, it took 46 s.
 
