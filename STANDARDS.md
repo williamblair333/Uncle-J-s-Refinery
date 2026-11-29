@@ -60,7 +60,7 @@ standards:
     bar: Other projects use the Refinery's tools freely but change them only through a PR from their own worktree or a request to Uncle J; no outside session edits the main checkout
     why: a platform team owns its tools and reviews outside changes (inner-source OWNERS); 11-28 write-well upgraded ComfyUI straight in the main checkout beside other sessions' work, then three permission round trips followed
     status: done
-    evidence: scripts/session_edit_guard.py tool_owner_reason + .claude/tool-owner (tests/test_session_edit_guard.py test_tool_owner_*); inbox notice at session start via features/product-quality/hooks/product-md-check.sh; rule in CLAUDE.md "Using another project's tools"
+    evidence: scripts/session_edit_guard.py tool_owner_reason + .claude/tool-owner (tests/test_session_edit_guard.py test_tool_owner_*); inbox notice at session start via features/product-quality/hooks/product-md-check.sh; rule in CLAUDE.md "Another project's tools"
   - id: behaviour-bench-per-hook
     area: evaluation
     bar: Every hook or skill that changes agent behaviour has a replay bench on real transcripts that reports its fire rate and false hits

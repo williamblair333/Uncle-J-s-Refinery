@@ -2,14 +2,15 @@
 
 ## 2026-11-29 — tool-owner rule: start here
 
-- **Rule (CLAUDE.md "Using another project's tools"):** other sessions use the Refinery's tools freely; they change them only through a PR from their own worktree, or a request (SendMessage when Uncle J is live, else `requests/inbox/*.md`, listed at session start). Uncle J reviews and merges, and answers requests by building, never "(a) or (b)?". session-edit-guard blocks outside edits to the main checkout (`.claude/tool-owner`; kill switch: delete that file).
+- **Rule (CLAUDE.md "Another project's tools"):** other sessions use the Refinery's tools freely; they change them only through a PR from their own worktree, or a request (SendMessage when Uncle J is live, else `requests/inbox/*.md`, listed at session start). Uncle J reviews and merges, and answers requests by building, never "(a) or (b)?". session-edit-guard blocks outside edits to the main checkout (`.claude/tool-owner`; kill switch: delete that file).
 - Deploy note: the global `~/.claude/CLAUDE.md` gets the new section only after `scripts/refinery-doctor.sh --fix`.
 - Open from write-well: character LoRA training (Vekki, Rikketh, the stoat, the worg): pick a trainer, check LoRAs load on FLUX 3 int8, set the minimum images per character (approved now: 4 / 2 / 6 / 1). flux3-base with the upsampler and 1 ref failed after 661 s on 11-29, reason not captured; re-run it alone.
 
 ## 2026-11-28 (late) — ComfyUI v0.45.0 + FLUX 3: start here
 
 - **ComfyUI runs v0.45.0** with FLUX 3 Klein (`--model flux3` / `flux3-base`, docs/STACK.md). Work came from the write-well session; Uncle J reviewed, added the HF token-file fallback, tests and docs. Rollback: set `image: uncle-j/comfyui:v0.39.0` in `docker/comfyui/compose.yaml` (still built locally).
-- Open: FLUX 3 image-to-image isn't wired. `~/.cache/huggingface/token` is mode 664 (group-readable); `chmod 600` it.
+- **11-29:** FLUX 3 reference edits wired (`--ref` with `--model flux3`/`flux3-base`); written by write-well in a worktree, reviewed and merged by Uncle J. Watch: one recolour laid a faint scaly texture over the whole picture.
+- Open: `~/.cache/huggingface/token` is mode 664 (group-readable); `chmod 600` it.
 - pi and tc-vmh-03 have no `/opt/models/flux3-klein`; `just comfy-models flux3-klein` there after accepting the licence.
 
 ## 2026-11-28 — desktop CPU boost off: start here
