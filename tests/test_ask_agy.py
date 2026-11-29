@@ -825,3 +825,10 @@ def test_a_read_only_job_takes_no_snapshot(dirty_repo, monkeypatch):
 def test_the_rules_block_says_denied_means_stop():
     text = (REPO / "features/antigravity/rules-block.md").read_text()
     assert "never reach the same effect another way" in text and "Never revert changes" in text
+
+
+def test_the_rules_block_forbids_shell_wrappers_and_filler():
+    # 11-29: Sonnet-in-agy wrapped commands in `bash -c` and ran a bare `true`; each denial ended the run
+    text = (REPO / "features/antigravity/rules-block.md").read_text()
+    assert "never wrap it in `bash -c` or `sh -c`" in text and "`true`" in text
+    assert "never `git -C`" in text  # spore's 11-29 job died on `git -C <dir> rev-parse`

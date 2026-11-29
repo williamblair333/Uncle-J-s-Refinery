@@ -1,5 +1,12 @@
 # Handoff — Uncle J's Refinery
 
+## 2026-11-29 (late night) — agy fallback trouble: William's answers pending
+
+- **agy rules block** now says filler like `true` is denied, one bare command per call, never `bash -c`/`sh -c`, never `git -C` (CHANGELOG). That closes the rules-block half of the "one denied command kills a whole headless agy job" item below. CLAUDE.md + block is now 23,940 of agy's 24,000 bytes, so the next rule means trimming something. Run `features/antigravity/install_rules.py` after merge. Still open from that item: the unsafe `command(bash)` fix_cause hint, and letting a denial go back to the model instead of ending the run.
+- **Waiting on William:** (1) is Sonnet inside agy "Claude" under the delegation order? Gemini quota ran out 11-29 evening and `task=code` fell back to `claude-sonnet-5-5-medium`. (2) agy can't read `~/.cache/rhcsa-lab/simulator`: `config/agy-jail-extra.txt` mounts it, but `features/antigravity/permissions.json` read_file allows are kept by hand and lack it. Proposed: build the read_file allows from agy-jail-extra.txt.
+- **Review guard, blocked on a pre-mortem MEDIUM bundle:** branch `fix/agy-review-must-read` (worktree `/opt/proj/wt-agy-review-read`) has failing tests for `task=review` failing with `review_skipped_files` when agy didn't read every existing file the brief names. spore, 11-29 ~20:00 UTC: gpt-oss-120b-medium reviewed a diff it never opened and reported a present file as missing. William has to accept the three MEDIUMs (path forms, agy tool-schema changes, files named only as context) before the scripts are edited.
+- **Sonnet-in-agy quirks seen 11-29:** omits `toolSummary` on `run_command` (schema rejection reads as "deny rule or tool error", `scripts/ask_agy.py:472`); runs `bash -c` and bare `true` despite briefs. Fix the error label only if Sonnet-in-agy stays allowed.
+
 ## 2026-11-29 (night) — spore handed off; delegate reset fix
 
 - **spore** now lives in its own repo, `/opt/proj/spore`, and its own session; start there with its HANDOFF. Its private profiles are in `/opt/proj/spore-profiles`. Nothing is built yet. The next steps are a Codex design review, then the build plan.
