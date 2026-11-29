@@ -1,5 +1,11 @@
 # Handoff — Uncle J's Refinery
 
+## 2026-11-28 (late) — ComfyUI v0.45.0 + FLUX 3: start here
+
+- **ComfyUI runs v0.45.0** with FLUX 3 Klein (`--model flux3` / `flux3-base`, docs/STACK.md). Work came from the write-well session; Uncle J reviewed, added the HF token-file fallback, tests and docs. Rollback: set `image: uncle-j/comfyui:v0.39.0` in `docker/comfyui/compose.yaml` (still built locally).
+- Open: FLUX 3 image-to-image isn't wired. `~/.cache/huggingface/token` is mode 664 (group-readable); `chmod 600` it.
+- pi and tc-vmh-03 have no `/opt/models/flux3-klein`; `just comfy-models flux3-klein` there after accepting the licence.
+
 ## 2026-11-28 — desktop CPU boost off: start here
 
 - **This desktop now boots with CPU boost off** (`/etc/tmpfiles.d/cpu-noboost.conf`, host config, not in the repo). Clocks cap at 3.59 GHz instead of 4.09, so timings and tok/s measured from 11-28 on run ~12% slower than earlier ones. Check `cat /sys/devices/system/cpu/cpufreq/boost` before comparing a bench. Why: Tctl hit 92 °C with the fans at 100% under mtw2 training (8 workers) + 2 VMs; the cooler is the limit. Now 67 °C under the same load at 4 workers (mtw2 PR #761, `~/.config/mtw2/sim-workers`).
