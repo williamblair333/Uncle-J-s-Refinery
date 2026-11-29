@@ -198,7 +198,7 @@ ASK_LOCAL_MODEL=heretic` from `config/ask_local.env`, so a reinstall keeps them.
 
 ## Image and video generation (ComfyUI)
 
-ComfyUI makes images and video on this machine. The Docker setup builds v0.39.0 locally from `docker/comfyui/Dockerfile`. It uses a pinned upstream commit and adds city96/ComfyUI-GGUF.
+ComfyUI makes images and video on this machine. The Docker setup builds v0.45.0 locally from `docker/comfyui/Dockerfile` (re-pinned 2026-11-28 for FLUX 3 Klein; the v0.39.0 image stays built as the rollback tag). It uses a pinned upstream commit and adds city96/ComfyUI-GGUF.
 
 It listens only on `127.0.0.1:8188`. The `--offline` flag keeps the web interface offline, and the Hugging Face libraries run offline too. Both models use the Apache 2.0 license, which allows commercial use. The licenses were rechecked on Hugging Face on 2026-10-23.
 
@@ -230,6 +230,20 @@ the wall time and the peak VRAM, then unload the models (`--keep-loaded` to skip
 ComfyUI's dynamic VRAM offloads weights to RAM when other processes hold the GPU, so these
 ran beside Heretic without stopping it. Heretic fell asleep partway through the video, which
 gave ComfyUI more room.
+
+**FLUX 3 Klein** (Black Forest Labs, FLUX Kommunity License: gated on Hugging Face,
+commercial use allowed under $5M revenue). Files in `/opt/models/flux3-klein/`, int8 because
+the 3060 has no FP8; the VAE is FLUX.2's. `just comfy-models flux3-klein` fetches it with the
+token from `$HF_TOKEN` or the `hf auth login` file, sent to curl on stdin.
+```bash
+just image "a red fox in snow" --model flux3       # distilled, 16 steps, cfg 1.0
+just image "a red fox in snow" --model flux3-base  # base, 50 steps, cfg 3.5
+just image "..." --model flux3 --no-upsample       # skip the 9B prompt upsampler
+```
+Text-to-image only; image-to-image isn't wired yet. Smoke renders on 2026-11-28 (write-well
+session, 1024²): flux3 743 s and flux3-base 965 s with the upsampler, ~85 s for flux3 without
+it. The upsampler writes ~2.7 s per token on the 3060, so `--no-upsample` is the everyday choice
+unless the prompt is short and needs expanding.
 
 **Sharing the GPU.** Keep Ollama running for Klarheit's trials. Each local call has a 120 s timeout. When a video overlapped the 16:05 trial, the slowest call took 101 s. The hour before, it took 46 s.
 

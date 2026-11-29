@@ -3,12 +3,18 @@
 # pointer at the same pinned commit (the URL with /resolve/ → /raw/). The commit hash covers
 # that pointer, so a re-run gets the same bytes or fails. Hashes aren't stored here: the
 # repo's commit scanner blocks any 64-hex string.
-# Licenses re-checked on Hugging Face 2026-10-23: all Apache 2.0, none gated.
 #
 # Z-Image-Turbo (Tongyi-MAI, Apache 2.0), ComfyUI repackage by Comfy-Org (Apache 2.0)
 z-image-turbo/diffusion_models/z_image_turbo_bf16.safetensors https://huggingface.co/Comfy-Org/Z-Image-Turbo/resolve/6fc90a3b1b653e935a0d175e260736de25b84df5/split_files/diffusion_models/z_image_turbo_bf16.safetensors
 z-image-turbo/text_encoders/qwen_3_4b_fp8_mixed.safetensors https://huggingface.co/Comfy-Org/Z-Image-Turbo/resolve/6fc90a3b1b653e935a0d175e260736de25b84df5/split_files/text_encoders/qwen_3_4b_fp8_mixed.safetensors
 z-image-turbo/vae/ae.safetensors https://huggingface.co/Comfy-Org/Z-Image-Turbo/resolve/6fc90a3b1b653e935a0d175e260736de25b84df5/split_files/vae/ae.safetensors
+#
+# FLUX 3 Image Klein (Black Forest Labs, gated under the FLUX Kommunity License).
+# Reuses the FLUX.2 VAE below. Both checkpoints use the same encoder and prompt upsampler.
+flux3-klein/diffusion_models/flux3-image-klein-int8-convrot.safetensors https://huggingface.co/black-forest-labs/flux-3-image-klein-comfy/resolve/94a2e3381828be6f7e585f10753751815ab30117/diffusion_models/flux3-image-klein-int8-convrot.safetensors
+flux3-klein/diffusion_models/flux3-image-klein-base-int8-convrot.safetensors https://huggingface.co/black-forest-labs/flux-3-image-klein-comfy/resolve/94a2e3381828be6f7e585f10753751815ab30117/diffusion_models/flux3-image-klein-base-int8-convrot.safetensors
+flux3-klein/text_encoders/qwen3vl_4b_int8_convrot.safetensors https://huggingface.co/black-forest-labs/flux-3-image-klein-comfy/resolve/94a2e3381828be6f7e585f10753751815ab30117/text_encoders/qwen3vl_4b_int8_convrot.safetensors
+flux3-klein/text_encoders/qwen3.5_9b_flux3_prompt_upsampler_w4a8.safetensors https://huggingface.co/black-forest-labs/flux-3-image-klein-comfy/resolve/94a2e3381828be6f7e585f10753751815ab30117/text_encoders/qwen3.5_9b_flux3_prompt_upsampler_w4a8.safetensors
 #
 # FLUX.2 [klein] 4B fp8 (Black Forest Labs, Apache 2.0; the 9B is non-commercial, not used),
 # for multi-reference editing. Its text encoder is the same Qwen3-4B as Z-Image's (same LFS

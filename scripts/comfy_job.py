@@ -60,6 +60,18 @@ EDIT_MODELS = {
     "clip": IMAGE_MODELS["clip"],
     "vae": "flux2-vae.safetensors",
 }
+FLUX3_MODELS = {
+    "flux3": ("flux3-image-klein-int8-convrot.safetensors", 16, 1.0),
+    "flux3-base": ("flux3-image-klein-base-int8-convrot.safetensors", 50, 3.5),
+}
+FLUX3_UPSAMPLER_PROMPT = (
+    "Expand the user's request into a single detailed English caption for an image model. "
+    "Preserve the requested subjects, counts, placement, style and wording. Compose for "
+    "the requested canvas without mentioning its dimensions. Describe one concrete scene "
+    "with its medium, framing, light, colors, materials and relative positions. Keep any "
+    "text meant to appear in the scene verbatim in its original language. Output only the "
+    "caption, without headings or commentary."
+)
 MAX_REFS = 4
 # Qwen-Image-Edit-2511 (Apache 2.0): keeps several characters' faces and outfits apart far
 # better than klein, at ~3 min an image, ~11 GB VRAM and ~12 GB of RAM for the offloaded
@@ -163,6 +175,50 @@ def image_workflow(prompt: str, seed: int, width: int | None = None, height: int
                                "megapixels": 1.0, "resolution_steps": SIZE_STEP}}
     wf["7"] = {"class_type": "VAEEncode", "inputs": {"pixels": ["12", 0], "vae": ["3", 0]}}
     wf["8"]["inputs"]["denoise"] = denoise
+    return wf
+
+
+def flux3_workflow(prompt: str, seed: int, model: str, width: int = 1024, height: int = 1024,
+                   steps: int | None = None, upsample: bool = True) -> dict:
+    """API graph from ComfyUI's image_flux3_klein(_distilled)_t2i templates.
+
+    upsample=False skips the 9B prompt upsampler (nodes 4-5) and encodes the prompt as given:
+    on an RTX 3060 the upsampler writes ~2.7 s per token, 5-10 minutes per image, against
+    ~45 s for 16 sampling steps (measured 2026-11-28).
+    """
+    unet, default_steps, cfg = FLUX3_MODELS[model]
+    wf = {
+        "1": {"class_type": "UNETLoader", "inputs": {"unet_name": unet, "weight_dtype": "default"}},
+        "2": {"class_type": "CLIPLoader",
+              "inputs": {"clip_name": "qwen3vl_4b_int8_convrot.safetensors",
+                         "type": "flux3", "device": "default"}},
+        "3": {"class_type": "VAELoader", "inputs": {"vae_name": EDIT_MODELS["vae"]}},
+        "4": {"class_type": "CLIPLoader",
+              "inputs": {"clip_name": "qwen3.5_9b_flux3_prompt_upsampler_w4a8.safetensors",
+                         "type": "flux3", "device": "default"}},
+        "5": {"class_type": "TextGenerateV2",
+              "inputs": {"clip": ["4", 0], "prompt": f"TARGET CANVAS: {width}:{height}\n{prompt}",
+                         "system_prompt": FLUX3_UPSAMPLER_PROMPT, "max_length": 3584,
+                         "thinking": False, "use_default_template": True, "mtp": "off",
+                         "sampling_mode": "on", "sampling_mode.temperature": 1.0,
+                         "sampling_mode.top_k": 1, "sampling_mode.top_p": 0.95,
+                         "sampling_mode.min_p": 0.0, "sampling_mode.repetition_penalty": 1.05,
+                         "sampling_mode.presence_penalty": 1.5, "sampling_mode.seed": seed}},
+        "6": {"class_type": "CLIPTextEncode", "inputs": {"text": ["5", 0], "clip": ["2", 0]}},
+        "7": {"class_type": "CLIPTextEncode", "inputs": {"text": "", "clip": ["2", 0]}},
+        "8": {"class_type": "EmptyFlux2LatentImage",
+              "inputs": {"width": width, "height": height, "batch_size": 1}},
+        "9": {"class_type": "KSampler",
+              "inputs": {"model": ["1", 0], "seed": seed,
+                         "steps": default_steps if steps is None else steps, "cfg": cfg,
+                         "sampler_name": "euler", "scheduler": "simple", "denoise": 1.0,
+                         "positive": ["6", 0], "negative": ["7", 0], "latent_image": ["8", 0]}},
+        "10": {"class_type": "VAEDecode", "inputs": {"samples": ["9", 0], "vae": ["3", 0]}},
+        "11": {"class_type": "SaveImage", "inputs": {"images": ["10", 0], "filename_prefix": model}},
+    }
+    if not upsample:
+        del wf["4"], wf["5"]
+        wf["6"]["inputs"]["text"] = prompt
     return wf
 
 
@@ -948,16 +1004,21 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--width", type=int)
     ap.add_argument("--height", type=int)
     ap.add_argument("--steps", type=int)
+    ap.add_argument("--no-upsample", action="store_true",
+                    help="flux3/flux3-base: skip the 9B prompt upsampler and use the prompt as "
+                         "written (5-10 min faster per image on a 3060)")
     ap.add_argument("--frames", type=int, default=81, help="video only; 81 = 5 s at 16 fps")
     ap.add_argument("--ref", type=Path, action="append", default=[],
                     help=f"image only, repeatable (up to {MAX_REFS}): reference picture(s). With "
                          "klein the prompt calls them image 1, image 2, ... and can put their "
                          "characters in a new scene; with z-image (one ref) it is img2img")
-    ap.add_argument("--model", choices=["auto", "z-image", "klein", "qwen"], default="auto",
+    ap.add_argument("--model", choices=["auto", "z-image", "klein", "qwen", *FLUX3_MODELS],
+                    default="auto",
                     help="auto (default): klein when --ref is given, else z-image. qwen: "
                          "Qwen-Image-Edit-2511, 1-3 refs called Picture 1-3, keeps several "
                          "characters apart better; ~3 min, needs 20 GiB free RAM and always "
-                         "waits for Klarheit")
+                         "waits for Klarheit. flux3 and flux3-base: FLUX 3 Klein text-to-image "
+                         "with prompt upsampling (16 and 50 steps by default)")
     ap.add_argument("--denoise", type=float, default=DEFAULT_DENOISE,
                     help=f"z-image with --ref: 0-1, how far to move from it "
                          f"(default {DEFAULT_DENOISE})")
@@ -1049,6 +1110,8 @@ def main(argv: list[str] | None = None) -> int:
         problems.append(f"klein edits from 1 to {MAX_REFS} --ref pictures")
     if model == "qwen" and (args.kind != "image" or not 1 <= len(args.ref) <= QWEN_MAX_REFS):
         problems.append(f"qwen edits images from 1 to {QWEN_MAX_REFS} --ref pictures")
+    if model in FLUX3_MODELS and (args.kind != "image" or args.ref):
+        problems.append(f"{model} supports text-to-image only")
     if problems:
         for p in problems:
             print(f"error: {p}", file=sys.stderr)
@@ -1057,6 +1120,9 @@ def main(argv: list[str] | None = None) -> int:
     def build(workdir: Path) -> dict:
         if args.kind == "video":
             return video_workflow(args.prompt, seed, frames=args.frames, prefix="video", **sizes)
+        if model in FLUX3_MODELS:
+            return flux3_workflow(args.prompt, seed, model, **sizes,
+                                  upsample=not args.no_upsample)
         if not args.ref:
             return image_workflow(args.prompt, seed, prefix="image", **sizes)
         uploads = list(args.ref)

@@ -16,6 +16,11 @@ flux2_klein:
   base_path: /models/flux2-klein
   diffusion_models: diffusion_models
   vae: vae
+flux3_klein:
+  base_path: /models/flux3-klein
+  diffusion_models: diffusion_models
+  text_encoders: text_encoders
+  # FLUX 3 uses the VAE already registered under flux2_klein.
 qwen_image_edit:
   base_path: /models/qwen-image-edit
   diffusion_models: diffusion_models

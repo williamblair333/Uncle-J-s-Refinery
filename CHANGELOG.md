@@ -2,6 +2,14 @@
 
 ---
 
+## 2026-11-28 (late) — ComfyUI v0.45.0 + FLUX 3 Klein
+
+- **Changed:** ComfyUI re-pinned v0.39.0 → v0.45.0 (released 2026-11-10; FLUX 3 Klein needs ≥ 0.41.0). Image tag `uncle-j/comfyui:v0.45.0`; v0.39.0 stays built as the rollback. Built and smoke-rendered by the write-well session: z-image 68 s, klein 92 s, qwen 134 s, no errors in the container log.
+- **Added:** FLUX 3 Klein text-to-image: `just image "…" --model flux3` (distilled, 16 steps, cfg 1.0) or `flux3-base` (50 steps, cfg 3.5), int8 weights in `/opt/models/flux3-klein` (gated HF repo, FLUX Kommunity License, pinned revision; VAE reused from FLUX.2). `--no-upsample` skips the 9B prompt upsampler: ~85 s an image instead of 743 s (flux3) / 965 s (flux3-base).
+- **Added:** `comfy-models.sh` fetches gated files with the token from `$HF_TOKEN`, else `$HF_TOKEN_PATH` / `$HF_HOME/token` / `~/.cache/huggingface/token`, always on curl's stdin, never argv. A 401/403 names the licence page and the token file.
+- **Tests:** FLUX 3 graph shape for both models, `--no-upsample` node removal, token lookup order, token-not-on-argv, manifest covers the FLUX 3 checkpoints. 4,142 pass.
+- **Not done:** FLUX 3 image-to-image (BFL ships `flux3_klein_int8_i2i.json`).
+
 ## 2026-11-28 — desktop overheating traced; session wrap-up
 
 - **Found:** "the graphics card is running hard" was the CPU. The RTX 3060 sat idle (25 W of 170 W). The Ryzen 5 5500 hit Tctl 92 °C with every fan at pwm 255/255: mtw2 `sim.train` ran 8 workers alongside two VMs at full boost (4.09 GHz). Case air was 37 °C, so the cooler is the limit.

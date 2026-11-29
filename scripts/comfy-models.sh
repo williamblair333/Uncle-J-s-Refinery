@@ -13,6 +13,41 @@ PROJ_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 MANIFEST="${COMFY_MODELS_MANIFEST:-$PROJ_ROOT/docker/comfyui/models.txt}"
 MODELS_ROOT="${MODELS_ROOT:-/opt/models}"
 FILTER="${1:-}"   # optional substring: `just comfy-models wan2.2`
+FLUX3_REPO="https://huggingface.co/black-forest-labs/flux-3-image-klein-comfy"
+SHARED_VAE="flux2-klein/vae/flux2-vae.safetensors"
+
+HF_TOKEN_FILE="${HF_TOKEN_PATH:-${HF_HOME:-$HOME/.cache/huggingface}/token}"
+
+hf_token() {  # $HF_TOKEN, else the file `hf auth login` writes; empty when neither
+    if [[ -n "${HF_TOKEN:-}" ]]; then
+        printf '%s' "$HF_TOKEN"
+    elif [[ -r "$HF_TOKEN_FILE" ]]; then
+        tr -d '[:space:]' < "$HF_TOKEN_FILE"
+    fi
+}
+
+# Read the token via stdin so it is absent from curl's command line.
+flux3_curl() {
+    local token
+    token="$(hf_token)"
+    if [[ -n "$token" ]]; then
+        curl -fsSL --header @- "$@" <<< "Authorization: Bearer $token"
+    else
+        curl -fsSL "$@" </dev/null
+    fi
+}
+
+flux3_error() {
+    case "$1" in
+        401|403)
+            echo "FLUX 3 Klein access denied (HTTP $1). Accept the licence at $FLUX3_REPO then set HF_TOKEN or run \`hf auth login\` (token file $HF_TOKEN_FILE) with a read-access token." >&2
+            ;;
+        *)
+            echo "FLUX 3 Klein request failed (HTTP $1): $2" >&2
+            ;;
+    esac
+    exit 1
+}
 
 expected_sha() {  # $1 = resolve URL → sha256 from the LFS pointer, or empty
     curl -fsSL --retry 3 "${1/\/resolve\//\/raw\/}" </dev/null \
@@ -22,11 +57,21 @@ expected_sha() {  # $1 = resolve URL → sha256 from the LFS pointer, or empty
 fail=0
 while read -r dest url extra; do
     [[ -z "$dest" || "$dest" == \#* ]] && continue
-    [[ -n "$FILTER" && "$dest" != *"$FILTER"* ]] && continue
+    if [[ -n "$FILTER" && "$dest" != *"$FILTER"* ]]; then
+        [[ "$FILTER" == flux3-klein && "$dest" == "$SHARED_VAE" ]] || continue
+    fi
     if [[ -z "$url" || -n "${extra:-}" || "$url" != */resolve/* ]]; then
         echo "bad manifest line: $dest" >&2; fail=1; continue
     fi
-    sha="$(expected_sha "$url" || true)"
+    if [[ "$url" == "$FLUX3_REPO"/resolve/* ]]; then
+        raw_url="${url/\/resolve\//\/raw\/}"
+        if ! response="$(flux3_curl --retry 3 -w $'\n%{http_code}' "$raw_url")"; then
+            flux3_error "${response##*$'\n'}" "$raw_url"
+        fi
+        sha="$(sed -n 's/^oid sha256:\([0-9a-f]\{64\}\)$/\1/p' <<< "$response" | head -n1)"
+    else
+        sha="$(expected_sha "$url" || true)"
+    fi
     if [[ ! "$sha" =~ ^[0-9a-f]{64}$ ]]; then
         echo "NO-HASH  $dest (no LFS pointer at ${url/\/resolve\//\/raw\/})" >&2
         fail=1; continue
@@ -41,7 +86,13 @@ while read -r dest url extra; do
     fi
     mkdir -p "$(dirname "$target")"
     echo "fetch    $dest"
-    curl -fL --retry 5 --retry-delay 10 -C - -o "$target.part" "$url" </dev/null
+    if [[ "$url" == "$FLUX3_REPO"/resolve/* ]]; then
+        if ! status="$(flux3_curl --retry 5 --retry-delay 10 -C - -o "$target.part" -w '%{http_code}' "$url")"; then
+            flux3_error "$status" "$url"
+        fi
+    else
+        curl -fL --retry 5 --retry-delay 10 -C - -o "$target.part" "$url" </dev/null
+    fi
     if [[ "$(sha256sum "$target.part" | cut -d' ' -f1)" == "$sha" ]]; then
         mv "$target.part" "$target"
         echo "ok       $dest"

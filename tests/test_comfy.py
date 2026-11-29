@@ -148,6 +148,38 @@ def test_manifest_urls_are_commit_pinned():
     names = {Path(r[0]).name for r in rows}
     assert set(cj.IMAGE_MODELS.values()) | set(cj.VIDEO_MODELS.values()) <= names
     assert set(cj.EDIT_MODELS.values()) <= names
+    assert {unet for unet, _, _ in cj.FLUX3_MODELS.values()} <= names
+
+
+def _hf_token(tmp_path, **env):
+    """Run only comfy-models.sh's token lookup (HF_TOKEN_FILE + hf_token) under a fake HOME."""
+    script = (REPO / "scripts" / "comfy-models.sh").read_text()
+    snippet = script[script.index("HF_TOKEN_FILE="):]
+    snippet = snippet[:snippet.index("\n}\n") + 3]
+    base = {"PATH": "/usr/bin:/bin", "HOME": str(tmp_path)}
+    r = subprocess.run(["bash", "-c", snippet + "hf_token"], env={**base, **env},
+                       capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+    return r.stdout
+
+
+def test_hf_token_prefers_env_then_file(tmp_path):
+    assert _hf_token(tmp_path) == ""
+    (tmp_path / ".cache/huggingface").mkdir(parents=True)
+    (tmp_path / ".cache/huggingface/token").write_text("hf_file\r\n")
+    assert _hf_token(tmp_path) == "hf_file"
+    assert _hf_token(tmp_path, HF_TOKEN="hf_env") == "hf_env"
+    (tmp_path / "alt").write_text("hf_alt\n")
+    assert _hf_token(tmp_path, HF_TOKEN_PATH=str(tmp_path / "alt")) == "hf_alt"
+
+
+def test_flux3_token_never_on_curl_argv():
+    script = (REPO / "scripts" / "comfy-models.sh").read_text()
+    body = script[script.index("flux3_curl() {"):]
+    body = body[:body.index("\n}\n")]
+    # The token reaches curl only on stdin (here-string), never in its arguments.
+    assert 'curl -fsSL --header @- "$@" <<< "Authorization: Bearer $token"' in body
+    assert body.count("$token") == 2  # the [[ -n ]] test and the here-string
 
 
 # ── comfy_job.py ──────────────────────────────────────────────────────────
@@ -156,6 +188,28 @@ def _links_resolve(wf):
         for v in node["inputs"].values():
             if isinstance(v, list):
                 assert v[0] in wf, f"dangling link {v}"
+
+
+def test_flux3_workflow_models_and_upsampler():
+    for model, (unet, steps, cfg) in cj.FLUX3_MODELS.items():
+        wf = cj.flux3_workflow("a red fox", 7, model, width=1344, height=768)
+        _links_resolve(wf)
+        assert wf["1"]["inputs"]["unet_name"] == unet
+        ks = wf["9"]["inputs"]
+        assert (ks["seed"], ks["steps"], ks["cfg"]) == (7, steps, cfg)
+        assert wf["6"]["inputs"]["text"] == ["5", 0]
+        assert wf["5"]["inputs"]["prompt"].startswith("TARGET CANVAS: 1344:768\n")
+        assert (wf["8"]["inputs"]["width"], wf["8"]["inputs"]["height"]) == (1344, 768)
+        assert wf["11"]["inputs"]["filename_prefix"] == model
+    assert cj.flux3_workflow("x", 1, "flux3", steps=4)["9"]["inputs"]["steps"] == 4
+
+
+def test_flux3_no_upsample_drops_upsampler_nodes():
+    wf = cj.flux3_workflow("a red fox", 7, "flux3", upsample=False)
+    _links_resolve(wf)
+    assert "4" not in wf and "5" not in wf
+    assert wf["6"]["inputs"]["text"] == "a red fox"
+    assert not any(n["class_type"] == "TextGenerateV2" for n in wf.values())
 
 
 def test_image_workflow_shape():
