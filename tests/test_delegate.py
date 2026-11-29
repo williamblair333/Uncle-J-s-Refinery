@@ -808,6 +808,46 @@ def test_codex_usage_limit_marks_quota_and_skips_next(tmp_path, codex):
     assert again["error"] == "quota exhausted" and len(calls) == 1
 
 
+def _local(y, mo, dd, h, mi):
+    import datetime
+    return datetime.datetime(y, mo, dd, h, mi).timestamp()
+
+
+def test_codex_try_again_at_clock_time_is_the_reset():
+    # 2026-11-29: limit hit 08:59 local, "try again at 10:10 AM"; the old code skipped 1 h.
+    msg = "You've hit your usage limit. Upgrade to Pro ... or try again at 10:10 AM."
+    assert d.reset_seconds(msg, _local(2026, 11, 29, 8, 59)) == 71 * 60
+    assert d.reset_seconds(msg.replace("10:10 AM", "9:05 pm"), _local(2026, 11, 29, 8, 59)) \
+        == (12 * 60 + 6) * 60
+
+
+def test_codex_try_again_at_passed_time_means_tomorrow():
+    msg = "try again at 8:00 AM"
+    assert d.reset_seconds(msg, _local(2026, 11, 29, 9, 0)) == 23 * 3600
+
+
+def test_codex_try_again_at_dated_weekly_reset():
+    msg = "usage limit ... try again at Dec 2nd, 2026 9:00 PM."
+    assert d.reset_seconds(msg, _local(2026, 11, 29, 9, 0)) == (3 * 24 + 12) * 3600
+
+
+def test_codex_try_again_at_far_or_bad_falls_back_to_default():
+    now = _local(2026, 11, 29, 9, 0)
+    assert d.reset_seconds("try again at Jan 5th, 2027 9:00 PM", now) == d.DEFAULT_QUOTA_SECONDS
+    assert d.reset_seconds("try again at Feb 31st, 2027 9:00 PM", now) == d.DEFAULT_QUOTA_SECONDS
+    assert d.reset_seconds("Resets in 2h try again at 10:10 AM", now) == 7200
+
+
+def test_codex_limit_with_clock_time_marks_until_then(tmp_path, codex, monkeypatch):
+    calls, runner = codex
+    now = _local(2026, 11, 29, 8, 59)
+    monkeypatch.setattr(d.time, "time", lambda: now)
+    limit = json.dumps({"type": "turn.failed",
+                        "error": {"message": "You've hit your usage limit. try again at 10:10 AM."}})
+    d.run_codex("hi", cwd=str(tmp_path), run=runner(Proc(limit, "", 1)))
+    assert d.read_quota(now)[d.CODEX_QUOTA_KEY] == now + 71 * 60
+
+
 def test_codex_timeout_and_missing_login(tmp_path, codex, monkeypatch):
     import subprocess
     calls, runner = codex

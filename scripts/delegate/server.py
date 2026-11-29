@@ -85,6 +85,13 @@ PACKET_MAX_BYTES = 500_000
 QUOTA_PATH = Path(os.environ.get("DELEGATE_QUOTA_FILE") or _REPO / "state" / "agy-quota.json")
 DEFAULT_QUOTA_SECONDS = 3600
 _RESET_RE = re.compile(r"resets?\s+in\s+(?:(\d+)h)?\s*(?:(\d+)m)?\s*(?:(\d+)s)?", re.I)
+# Codex states its reset as a local clock time: "try again at 10:10 AM", or with a date for the
+# weekly window. 2026-11-29: without this the wrapper skipped Codex a flat hour from the failure
+# (until 11:04) though Codex reset at 10:10.
+_TRY_AT_RE = re.compile(
+    r"try\s+again\s+at\s+(?:([A-Za-z]{3,9})\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(\d{4}),?\s+)?"
+    r"(\d{1,2}):(\d{2})\s*([AP]M)\b", re.I)
+_MAX_AT_SECONDS = 8 * 86400
 _log_env = os.environ.get("DELEGATE_LOG")
 LOG_PATH = None if _log_env == "" else Path(_log_env or _REPO / "state" / "delegate.jsonl")
 _PATHLIKE = re.compile(r"(?:~|/)[^\s'\"`<>|;,)]+")
@@ -218,13 +225,40 @@ def read_quota(now: float | None = None) -> dict[str, float]:
             and u > now}
 
 
-def reset_seconds(text: str) -> int:
-    """Seconds from a "Resets in 97h54m55s" message; DEFAULT_QUOTA_SECONDS if absent."""
+def _try_again_at_seconds(text: str, now: float) -> int | None:
+    """Seconds until Codex's "try again at 10:10 AM" (or "at Dec 2nd, 2026 9:00 PM"), read as
+    local wall-clock time. A time already passed today means tomorrow. None if absent or
+    more than _MAX_AT_SECONDS away."""
+    m = _TRY_AT_RE.search(text or "")
+    if not m:
+        return None
+    mon, day, year, hh, mm, ampm = m.groups()
+    hour = int(hh) % 12 + (12 if ampm.upper() == "PM" else 0)
+    base = datetime.datetime.fromtimestamp(now)
+    try:
+        if mon:
+            target = datetime.datetime.strptime(f"{mon[:3]} {int(day)} {year}", "%b %d %Y").replace(
+                hour=hour, minute=int(mm))
+        else:
+            target = base.replace(hour=hour, minute=int(mm), second=0, microsecond=0)
+            if target <= base:
+                target += datetime.timedelta(days=1)
+    except ValueError:
+        return None
+    secs = int(target.timestamp() - now)
+    return secs if 0 < secs <= _MAX_AT_SECONDS else None
+
+
+def reset_seconds(text: str, now: float | None = None) -> int:
+    """Seconds from a "Resets in 97h54m55s" or Codex's "try again at 10:10 AM" message;
+    DEFAULT_QUOTA_SECONDS if neither is present."""
     m = _RESET_RE.search(text or "")
     if m and any(m.groups()):
         h, mi, s = (int(g or 0) for g in m.groups())
         if total := h * 3600 + mi * 60 + s:
             return total
+    if (at := _try_again_at_seconds(text, time.time() if now is None else now)) is not None:
+        return at
     return DEFAULT_QUOTA_SECONDS
 
 
@@ -232,7 +266,7 @@ def mark_exhausted(model: str, text: str = "", now: float | None = None,
                    pools: list[list[str]] | None = None) -> float:
     """Record model as exhausted until the reset time in text; atomic write. Returns until."""
     now = time.time() if now is None else now
-    until = now + reset_seconds(text)
+    until = now + reset_seconds(text, now)
     if pools is None:
         pools = load_routing().get("quota_pools", [])
     models_to_mark = [model]
