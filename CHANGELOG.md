@@ -2,6 +2,10 @@
 
 ---
 
+## 2026-11-29 (late night) — ai-toolkit dataset mount writable
+
+- **Fixed:** the first Rikketh run died at startup with `OSError: [Errno 30] Read-only file system: '/data/datasets/rikketh/.aitk_size.json'`. ai-toolkit caches image sizes and latents inside the dataset folder, so `docker/ai-toolkit/compose.yaml` now mounts `/opt/datasets/lora` writable. Originals stay in write-well's `picks/`.
+
 ## 2026-11-29 (late night) — session notes
 
 - **Ops (no code):** Codex quota ran out at 08:59 EST; all five live sessions were told and confirmed nothing was left half-done. Immich, Steam and Discord stopped to free RAM; 16 unused Docker networks removed so CI could start jobs (HANDOFF).
