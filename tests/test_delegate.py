@@ -304,6 +304,11 @@ def test_is_exhausted_cases():
     assert d._is_exhausted({"ok": False, "error": "status ERROR", "response": "", "usage": {"total_tokens": 0}}) is True
     assert d._is_exhausted({"ok": False, "error": "status ERROR", "response": "", "usage": {"total_tokens": 15}}) is False
     assert d._is_exhausted({"ok": True, "response": "quota"}) is False
+    # 11-29 spore: Sonnet-in-agy hit "Third-party quota" after 26 edits (tokens > 0) and wasn't marked
+    tp = "Third-party quota reached. Please switch to Gemini models or upgrade your subscription. Resets in 3h48m13s."
+    assert d._is_exhausted({"ok": False, "error": "status ERROR", "detail": tp, "usage": {"total_tokens": 9000}}) is True
+    # only agy's own failure status counts; a tool's text that mentions it does not
+    assert d._is_exhausted({"ok": False, "error": "a tool call failed (deny rule or tool error)", "detail": tp}) is False
     # An expired login is not quota, even as a zero-token status ERROR (2026-11-29).
     assert d._is_exhausted({"ok": False, "error": "status ERROR", "detail": "authentication failed or timed out",
                             "usage": {"total_tokens": 0}}) is False
