@@ -178,7 +178,7 @@ case "$TOOL_NAME" in
         exit 0
       fi
       log_decision deny
-      printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"Self-work budget: %d tool calls without delegating. Hand the next bounded piece to ask_agy(task=light|code|hard|review) or ask_heretic/ask_local; keep only review and edits mid-conversation. Retry to continue if this genuinely needs Claude."}}\n' "$count"
+      printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"Self-work budget: %d tool calls without delegating. Hand the next bounded piece to ask_agy(task=light|code|hard|review), ask_codex, or ask_heretic/ask_local; keep only review and edits mid-conversation. Retry to continue if this genuinely needs Claude."}}\n' "$count"
       exit 0
     fi
 

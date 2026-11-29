@@ -1,5 +1,8 @@
 # Handoff — Uncle J's Refinery
 
+- **2026-11-29, from autark (PR `delegate-hints-name-codex`, for the owner to review):** the self-work hook and the
+  delegate fall-back hints now name `ask_codex`. Deploy with `refinery-doctor.sh --fix` once merged.
+
 ## 2026-11-29 — tool-owner rule: start here
 
 - **Rule (CLAUDE.md "Another project's tools"):** other sessions use the Refinery's tools freely; they change them only through a PR from their own worktree, or a request (SendMessage when Uncle J is live, else `requests/inbox/*.md`, listed at session start). Uncle J reviews and merges, and answers requests by building, never "(a) or (b)?". session-edit-guard blocks outside edits to the main checkout (`.claude/tool-owner`; kill switch: delete that file).

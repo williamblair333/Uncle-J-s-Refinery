@@ -2,6 +2,10 @@
 
 ---
 
+## 2026-11-29 (autark) — delegation hints name Codex
+
+- **Fixed:** the self-work-budget hook and every delegate fall-back hint named only agy, Heretic and the local model. An autark session found agy spent and Heretic down, then did the work itself without trying Codex. Both now name `ask_codex`; `tests/test_delegate_hints.py` and `tests/test_self_work_budget.py` fail without it.
+
 ## 2026-11-29 (later) — qwen edits keep the picture's aspect
 
 - **Fixed:** qwen edits without `--width`/`--height` came back 1024×1024, cropping the sides of every 3:2 picture (write-well's Test B, all 6 cases). The output now takes Picture 1's aspect at ~1 MP, like klein. A separate 1 MP scale of it feeds GetImageSize, so the references still go in at 0.6 MP. Test: `test_qwen_output_takes_first_ref_aspect_at_1mp` (fails on the old graph).

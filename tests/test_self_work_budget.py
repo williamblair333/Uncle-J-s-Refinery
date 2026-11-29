@@ -62,6 +62,7 @@ def test_budget_exceeded_denies_once_then_allows(tmp_path):
     reason = data["hookSpecificOutput"]["permissionDecisionReason"]
     assert "Self-work budget: 3 tool calls without delegating" in reason
     assert "Hand the next bounded piece to ask_agy" in reason
+    assert "ask_codex" in reason
     assert "Retry to continue if this genuinely needs Claude." in reason
 
     # Call 4: Retry of Read -> count reset to 0 so next call is 1 <= 2 -> allow
