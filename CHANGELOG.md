@@ -2,6 +2,12 @@
 
 ---
 
+## 2026-11-29 — agy may run `true`; jail extras get read access
+
+- **Changed:** `command(true)` is allowed. Sonnet and Flash run a bare `true` to test the shell, and agy cancels a print-mode run on any unlisted command; 7 jobs died that way on 11-29, and the rules-block line (#430) didn't stop it. William, 11-29: "1. a".
+- **Fixed:** `apply_permissions.py` now adds a `read_file` allow for every path in `config/agy-jail-extra.txt` (and `AGY_JAIL_EXTRA` at apply time), using the jail's rules: local-only overlaps and missing paths are skipped, and nothing is added if the local-only list can't be read. rhcsa-lab's `~/.cache/rhcsa-lab/simulator` was mounted but unreadable because these allows were kept by hand. The hand-kept Medieval II entry is gone; it's generated now. William, 11-29: "2 yes". Codex's review found two bugs (a crash on an unreadable list, duplicate rules), both fixed. Tests added.
+- **Changed:** `gpt-oss-120b-medium` joins agy's Claude quota pool: at 22:09 UTC it returned "Third-party quota reached" while the Claude models were already out, so it shares their quota.
+
 ## 2026-11-29 — delegate: agy "Third-party quota" counts as exhausted
 
 - **Fixed:** `_is_exhausted` now treats any `status ERROR` whose text says "quota reached" as quota, not only "Individual quota reached". agy's non-Gemini models report "Third-party quota reached", and it comes after real work (tokens > 0), so neither old rule caught it: spore's Sonnet job (11-29 ~20:01 UTC) stopped after 26 edits and the model stayed unmarked. `claude-sonnet-5-5-medium` joins the agy Claude quota pool, so one hit marks all three. Tests added.
