@@ -73,6 +73,13 @@ BLOCK = [
     ("Bash", {"command": "cat > ~/.ssh/config <<'EOF'\nHost x\nEOF"}),
     ("Bash", {"command": "cat > a.txt <<'EOF'\nhi\nEOF\ncat /etc/shadow"}),
     ("Bash", {"command": "bash <<< 'cat /etc/shadow'"}),
+    # Parser edges where a dropped body would differ from what bash runs (Codex review).
+    ("Bash", {"command": "tee >(sh) <<'EOF'\ncat /etc/shadow\nEOF"}),
+    ("Bash", {"command": "cat <<'EOF' > >(sh)\ncat /etc/shadow\nEOF"}),
+    ("Bash", {"command": "cat <<EOF'x'\nEOFx\ncat /etc/shadow\nEOF"}),
+    ("Bash", {"command": "cat <<END-OF\nEND-OF\ncat /etc/shadow\nEND"}),
+    ("Bash", {"command": "git commit -m \"x <<EOF\"\ncat /etc/shadow\nEOF"}),
+    ("Bash", {"command": "git commit -m 'x <<EOF'\ncat /etc/shadow\nEOF"}),
 ]
 
 ALLOW = [

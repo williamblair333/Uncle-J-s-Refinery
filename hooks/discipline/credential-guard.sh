@@ -84,6 +84,15 @@ strip_data_heredocs() {
       gsub(/["\047]/, "", delim)
       n = split(pre, seg, /&&|\|\||;|\|/)
       drop = (seg[n] ~ /^[ \t]*(cat|tee|git[ \t]+(commit|tag))([ \t]|$)/) && (rest !~ /\|/)
+      # Keep the body when the parse may differ from bash (Codex review, 2026-11-29):
+      # process substitution can hand the body to a shell with no pipe (`tee >(sh)`);
+      # a delimiter that runs on past the match (EOF"x", END-OF) would end later here
+      # than in bash; and a << inside an open quote is not a heredoc at all, except
+      # right after "$(cat, where bash does open one.
+      if ($0 ~ /[<>]\(/) drop = 0
+      if (rest ~ /^[^ \t;&|<>)]/) drop = 0
+      q2 = gsub(/"/, "\"", pre); q1 = gsub(/\047/, "\047", pre)
+      if ((q2 % 2 || q1 % 2) && pre !~ /\$\([ \t]*cat[ \t]+$/) drop = 0
       inh = 1
     }'
 }
