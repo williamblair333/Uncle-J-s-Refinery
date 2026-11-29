@@ -12,6 +12,10 @@
 - **Docs:** CLAUDE.md delegate section: report delegate trouble to the Refinery session (kept short: CLAUDE.md plus agy's rules block must stay under agy's 24,000-byte file cap).
 - Review: agy's review found seven bugs in the first version. A nested `error` in a good result counted as a failure. ask_local and video recoveries were never announced. A success just before the failure counted as recovery. The log recorded `status ERROR` before the rename. The installer could duplicate or skip the UserPromptSubmit hook. One bad log line blanked the healthcheck. All seven are fixed and tested.
 - Tests: 22 in `tests/test_delegate_trouble.py`, 2 new in `tests/test_delegate.py` (the old code returns True for the auth case); 205 pass across `test_delegate_trouble`, `test_delegate`, `test_ask_agy`, `test_agy_jail`.
+## 2026-11-29 — credential-guard: heredoc text no longer blocks
+
+- **Fixed:** `hooks/discipline/credential-guard.sh` blocked any Bash call whose text named a guarded path, even prose in a heredoc. rhcsa-lab's study cards name the shadow password file, so appending a card line with `cat >> file <<'EOF'` was refused. Heredoc bodies fed only to `cat`, `tee` or `git commit`/`git tag` (no pipe after the operator) are now skipped. Still scanned: the heredoc's own line, bodies fed to anything else (bash, python, ssh, sudo, a pipe), and, with an unquoted delimiter, body lines holding `$(` or a backtick. If the strip step fails, the whole command is matched as before. A body is also kept when the parse could differ from bash: process substitution (`tee >(sh)`), a delimiter that runs past the match (`EOF'x'`, `END-OF`), or a `<<` inside an open quote (Codex's review; all six passed this PR's first version). Tests: 22 new cases in `tests/test_credential_guard.py` (the 7 new ALLOW cases are all blocked by the old guard); 78 pass.
+- **Changed (William, by hand):** the global deny rule `Read(**/*credential*)` is now `Read(**/*credentials*)`. The old one also matched `credential-guard.sh` and its tests, so no session could open them.
 
 ## 2026-11-29 — jscrub: project rules in the pre-commit scan
 

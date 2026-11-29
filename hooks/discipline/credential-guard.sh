@@ -56,8 +56,53 @@ SESSION_ID=$(jq -r '.session_id // "unknown"' <<<"$INPUT" 2>/dev/null) || SESSIO
 
 PATH_KEYS='^(file_?path|path|paths|notebook_path|file|files|filename|dir|directory|folder|cwd|root|source|target|dest|destination|image|images|doc_path|output_path|out_dir|input|inputs|uri|url|glob|location)$'
 
+# A heredoc body fed to a command that only stores it (cat or tee, or git commit/tag
+# taking a message) is text, not a path anything opens. rhcsa-lab's study cards name the
+# shadow file in prose (2026-11-29), so such bodies are dropped before matching. Still
+# scanned: the heredoc's own line (`cat > ~/.ssh/config <<EOF` stays blocked), any body
+# that reaches something else (a pipe, bash, python, ssh, sudo, eval...), and, when the
+# delimiter is unquoted, every body line with $( or a backtick, since bash runs those.
+strip_data_heredocs() {
+  awk '
+    inh {
+      l = $0
+      if (tabs) sub(/^\t+/, "", l)
+      if (l == delim) { inh = 0; next }
+      if (!drop || (!quoted && l ~ /\$\(|`/)) print
+      next
+    }
+    { print }
+    match($0, /<<-?[ \t]*["\047]?[A-Za-z_][A-Za-z0-9_]*["\047]?/) {
+      pre = substr($0, 1, RSTART - 1)
+      if (pre ~ /<$/) next                      # <<< is a here-string, not a heredoc
+      op = substr($0, RSTART, RLENGTH)
+      rest = substr($0, RSTART + RLENGTH)
+      tabs = (op ~ /^<<-/)
+      quoted = (op ~ /["\047]/)
+      delim = op
+      sub(/^<<-?[ \t]*/, "", delim)
+      gsub(/["\047]/, "", delim)
+      n = split(pre, seg, /&&|\|\||;|\|/)
+      drop = (seg[n] ~ /^[ \t]*(cat|tee|git[ \t]+(commit|tag))([ \t]|$)/) && (rest !~ /\|/)
+      # Keep the body when the parse may differ from bash (Codex review, 2026-11-29):
+      # process substitution can hand the body to a shell with no pipe (`tee >(sh)`);
+      # a delimiter that runs on past the match (EOF"x", END-OF) would end later here
+      # than in bash; and a << inside an open quote is not a heredoc at all, except
+      # right after "$(cat, where bash does open one.
+      if ($0 ~ /[<>]\(/) drop = 0
+      if (rest ~ /^[^ \t;&|<>)]/) drop = 0
+      q2 = gsub(/"/, "\"", pre); q1 = gsub(/\047/, "\047", pre)
+      if ((q2 % 2 || q1 % 2) && pre !~ /\$\([ \t]*cat[ \t]+$/) drop = 0
+      inh = 1
+    }'
+}
+
 if [[ "$TOOL" == "Bash" ]]; then
   CANDS=$(jq -r '.tool_input.command // empty' <<<"$INPUT" 2>/dev/null) || exit 1
+  # Fail closed: if the strip step breaks, match the whole command as before.
+  if _stripped=$(strip_data_heredocs <<<"$CANDS" 2>/dev/null); then
+    CANDS=$_stripped
+  fi
 else
   CANDS=$(jq -r --arg keys "$PATH_KEYS" --arg tool "$TOOL" '
     (.tool_input // {})
