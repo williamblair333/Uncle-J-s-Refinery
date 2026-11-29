@@ -2,6 +2,10 @@
 
 ---
 
+## 2026-11-29 — agy reviews must read the files they're given
+
+- **Fixed:** `ask_agy(task="review")` now fails with `review_skipped_files` (and an `unread` list) when agy didn't read every existing file the brief names by absolute or `~` path. The response is kept, so the caller can accept it if a file was named only as context. `scripts/ask_agy.py` returns `read_paths`: finished read-tool targets plus paths in `run_command` lines. Metadata-only commands (`ls`, `stat`...) don't count as reads. spore, 11-29 ~20:00 UTC: gpt-oss "reviewed" a diff it never opened and reported a present file as missing. William accepted the pre-mortem's three MEDIUMs by name ("3 accept all"). Codex's review found six edge cases (`ls` counted as a read, unfinished steps, quoted paths, `src/x.py` read as `/x.py`, `x.py:42`, the cap); all fixed. Tests added.
+
 ## 2026-11-29 — delegate: agy "Third-party quota" counts as exhausted
 
 - **Fixed:** `_is_exhausted` now treats any `status ERROR` whose text says "quota reached" as quota, not only "Individual quota reached". agy's non-Gemini models report "Third-party quota reached", and it comes after real work (tokens > 0), so neither old rule caught it: spore's Sonnet job (11-29 ~20:01 UTC) stopped after 26 edits and the model stayed unmarked. `claude-sonnet-5-5-medium` joins the agy Claude quota pool, so one hit marks all three. Tests added.

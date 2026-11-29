@@ -832,3 +832,42 @@ def test_the_rules_block_forbids_shell_wrappers_and_filler():
     text = (REPO / "features/antigravity/rules-block.md").read_text()
     assert "never wrap it in `bash -c` or `sh -c`" in text and "`true`" in text
     assert "never `git -C`" in text  # spore's 11-29 job died on `git -C <dir> rev-parse`
+
+
+# --- 11-29: a review must read the files it was given (gpt-oss reviewed a diff it never opened) ---
+
+def read_step(idx, state, path, tool="view_file"):
+    return {"event": "step_update", "step_update": {"step_index": idx, "step_type": "tool", "tool_name": tool,
+                                                    "state": state,
+                                                    "tool_info": {"parameters": {"AbsolutePath": path}}}}
+
+
+def test_read_paths_lists_files_read_and_catted(tmp_path):
+    events = [read_step(1, "DONE", "/opt/proj/x/brief.md"),
+              read_step(2, "ERROR", "/opt/proj/x/missing.md"),
+              {"event": "step_update", "step_update": {"step_index": 3, "step_type": "tool",
+                                                       "tool_name": "run_command", "state": "DONE",
+                                                       "tool_info": {"parameters": {"CommandLine": "cat /opt/proj/x/diff.patch"}}}},
+              result("looks fine")]
+    out, _ = run(tmp_path, events)
+    assert out["read_paths"] == ["/opt/proj/x/brief.md", "/opt/proj/x/diff.patch"]
+
+
+def test_read_paths_resolve_relative_and_home(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", "/home/someone")
+    steps = [{"tool_name": "view_file", "state": "DONE", "tool_info": {"parameters": {"AbsolutePath": "notes/a.md"}}},
+             {"tool_name": "run_command", "state": "DONE",
+              "tool_info": {"parameters": {"CommandLine": "sed -n 1,40p '~/.cache/sim/tasks.yml'"}}},
+             {"tool_name": "run_command", "state": "DONE", "tool_info": {"parameters": {"CommandLine": "ls -la"}}}]
+    assert ask._read_paths(steps, str(tmp_path)) == sorted(
+        [f"{tmp_path}/notes/a.md", "/home/someone/.cache/sim/tasks.yml"])
+
+
+def test_read_paths_skip_metadata_unfinished_and_keep_quoted(tmp_path):
+    # Codex review of the first version, 11-29
+    def cmd(line, state="DONE"):
+        return {"tool_name": "run_command", "state": state, "tool_info": {"parameters": {"CommandLine": line}}}
+    steps = [cmd("ls -l /tmp/task.diff"), cmd("stat /tmp/b.md"),
+             {"tool_name": "view_file", "state": "RUNNING", "tool_info": {"parameters": {"AbsolutePath": "/tmp/c.md"}}},
+             cmd("cat '/tmp/review files/task.diff'")]
+    assert ask._read_paths(steps, str(tmp_path)) == ["/tmp/review files/task.diff"]

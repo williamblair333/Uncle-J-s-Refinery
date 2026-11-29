@@ -932,3 +932,79 @@ def test_codex_tool_uses_its_own_lock(monkeypatch):
                             lock=d._CODEX_LOCK, label="codex"))
     assert seen == {"lock": d._CODEX_LOCK, "label": "codex"} and d._CODEX_LOCK is not d._AGY_LOCK
 
+
+# --- 11-29: task=review must read every file the brief names ---
+
+REVIEW = {"default": "code", "tiers": {"review": ["gpt-oss-120b-medium"], "code": ["gemini-3.8-flash-medium"]}}
+
+
+@pytest.fixture
+def review_env(tmp_path, monkeypatch, routing):
+    routing.write_text(json.dumps(REVIEW))
+    monkeypatch.setattr(d, "QUOTA_PATH", tmp_path / "quota.json")
+    monkeypatch.setattr(d, "LOCAL_ONLY_FILE", tmp_path / "none.txt")
+    monkeypatch.setattr(d, "LOG_PATH", None)
+    monkeypatch.setattr(d, "_copy_agy_log", lambda *a, **k: None)
+    diff, report = tmp_path / "task.diff", tmp_path / "report.md"
+    diff.write_text("+x\n")
+    report.write_text("done\n")
+    return diff, report
+
+
+def test_review_that_skips_a_named_file_fails(tmp_path, review_env):
+    diff, report = review_env
+
+    def fake(prompt, **kw):
+        return {"ok": True, "response": "Critical: ci.yml missing", "read_paths": [str(report)]}
+
+    out = d.run_agy(f"Review {diff} against {report}.", task="review", cwd=str(tmp_path), ask=fake)
+    assert out["ok"] is False
+    assert out["error"] == "review_skipped_files"
+    assert out["unread"] == [str(diff)]
+    assert out["response"]  # kept, so the caller can see what was claimed
+
+
+def test_review_that_reads_every_named_file_passes(tmp_path, review_env):
+    diff, report = review_env
+
+    def fake(prompt, **kw):
+        return {"ok": True, "response": "fine", "read_paths": [str(diff), str(report)]}
+
+    out = d.run_agy(f"Review {diff} against {report}.", task="review", cwd=str(tmp_path), ask=fake)
+    assert out["ok"] is True
+
+
+def test_review_ignores_paths_that_are_not_files(tmp_path, review_env):
+    def fake(prompt, **kw):
+        return {"ok": True, "response": "fine"}
+
+    out = d.run_agy(f"Review the change in {tmp_path} (see /no/such/file.md).", task="review",
+                    cwd=str(tmp_path), ask=fake)
+    assert out["ok"] is True
+
+
+def test_code_task_is_not_checked_for_reads(tmp_path, review_env):
+    diff, _ = review_env
+
+    def fake(prompt, **kw):
+        return {"ok": True, "response": "done"}
+
+    out = d.run_agy(f"Fix {diff}.", task="code", cwd=str(tmp_path), ask=fake)
+    assert out["ok"] is True
+
+
+def test_review_unread_matches_home_and_absolute_forms(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    f = tmp_path / ".cache" / "sim" / "tasks.yml"
+    f.parent.mkdir(parents=True)
+    f.write_text("x")
+    assert d.review_unread("Review ~/.cache/sim/tasks.yml.", str(tmp_path), [str(f)]) == []
+    assert d.review_unread(f"Review {f}:", str(tmp_path), []) == [str(f)]
+    assert d.review_unread(f"See {f}:42 and {f}:7:3.", str(tmp_path), []) == [str(f)]
+
+
+def test_review_unread_ignores_the_tail_of_a_relative_path(tmp_path, monkeypatch):
+    # "src/app.py" must not be read as "/app.py" (Codex review, 11-29)
+    monkeypatch.setattr(d.os.path, "isfile", lambda p: True)
+    assert d.review_unread("Review src/app.py now", str(tmp_path), []) == []
+
