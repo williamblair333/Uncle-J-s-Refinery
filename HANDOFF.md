@@ -1,5 +1,13 @@
 # Handoff — Uncle J's Refinery
 
+
+## 2026-11-29 (night) — RAM: langfuse hook fixed, gate leases next
+
+- **langfuse hook** peak 1,361 → 69 MB (CHANGELOG). Watch `~/.claude/state/langfuse_hook.log` for turn counts dropping to 0 across sessions or ERROR lines; rollback = `bash install-langfuse.sh` minus the patch, or the backup in the 11-29 session scratchpad. Upstream report candidate (claude-code-langfuse-template has the same reads). AGENT_ROLE patch 2's anchor no longer matches upstream (old WARN, unchanged).
+- **Next: RAM-gate leases for every comfy_job model.** `RAM_LEASE_GIB` covers only qwen. flux3/flux3-base measured ~12.6 GiB ComfyUI RSS; write-well is sending klein and z-image peaks; video unmeasured. Then renders that don't fit are refused at start, and other sessions see them.
+- Docker address pools: CI broke at 31 networks; 16 unused compose networks pruned. Lasting fix `default-address-pools` in daemon.json waits on William (Docker restart).
+- Stopped for RAM on 11-29 at William's ask: Immich (`docker compose start` in /opt/proj/immich-app), Steam, Discord. Chrome: 5.1 GB, 19 tab processes up 2 days, no Memory Saver; William to restart Chrome / enable it.
+
 ## 2026-11-29 (evening) — ai-toolkit installed: start here
 
 - **`just lora build | check | train <config>`** (STACK.md "LoRA training (ai-toolkit)"). Image `uncle-j/ai-toolkit:d6a18ad` is 7.65 GB; `just lora check` printed `torch 2.13.0+cu130 cuda True NVIDIA GeForce RTX 3060`. No training run yet.
