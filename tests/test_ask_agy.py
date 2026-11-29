@@ -538,9 +538,72 @@ def test_rules_block_appends_then_replaces_only_its_block(tmp_path):
 
 
 def test_shipped_rules_block_includes_claude_md_and_fits():
-    block = (REPO / "features/antigravity/rules-block.md").read_text()
-    assert "@[" in block and "CLAUDE.md)" in block
-    assert len((REPO / "CLAUDE.md").read_bytes()) + len(block.encode()) < 24_000  # agy per-file cap
+    # agy counts characters of GEMINI.md plus the included policy; 11-29 it logged "Global rule
+    # truncated from 24389 characters to 24002" while the old byte check passed. 500 is room for
+    # the user's own text above the block (~490 on the desktop), 100 for agy's include overhead.
+    block = rules_mod.render_block((REPO / "features/antigravity/rules-block.md").read_text())
+    assert f"@[Routing policy]({rules_mod.POLICY})" in block
+    policy = rules_mod.render_policy((REPO / "CLAUDE.md").read_text())
+    assert "<!--" not in policy and "Install / verify" not in policy and "## Operating rules" in policy
+    assert len(block) + len(policy) + 500 + 100 <= rules_mod.CAP
+
+
+def test_policy_copy_follows_content_not_mtime(tmp_path):
+    src, dst = tmp_path / "CLAUDE.md", tmp_path / "g" / "uncle-j-policy.md"
+    src.write_text("# P\n<!-- note -->\nrule\n\n*Install / verify: x.\n**Edit the repo copy; y are reverted.***\n")
+    assert rules_mod.sync_policy(src, dst) is True
+    assert dst.read_text() == "# P\n\nrule\n"
+    assert rules_mod.sync_policy(src, dst) is False                # same content: no rewrite
+    src.write_text("# P\nolder worktree\n")
+    os.utime(src, (1, 1))                                          # older than the copy, still differs
+    assert rules_mod.sync_policy(src, dst) is True and "older worktree" in dst.read_text()
+    assert rules_mod.sync_policy(tmp_path / "missing.md", tmp_path / "x.md") is False   # no crash
+
+
+def test_install_rules_keeps_the_policy_next_to_its_target(tmp_path):
+    target = tmp_path / "GEMINI.md"
+    rules_mod.main(["--target", str(target)])
+    assert (tmp_path / "uncle-j-policy.md").is_file()
+    assert f"@[Routing policy]({tmp_path / 'uncle-j-policy.md'})" in target.read_text()
+    rules_mod.main(["--target", str(target), "--uninstall"])
+    assert not (tmp_path / "uncle-j-policy.md").exists()
+
+
+def test_code_quoting_the_sandbox_error_does_not_fail_the_job(tmp_path):
+    # agy review, 11-29: `cat scripts/ask_agy.py` prints the pattern; only agy's own line counts
+    code = 'x = 1\n_SANDBOX_ERROR = "Command failed to run: sandbox configuration error: ..."\n'
+    events = [{"event": "step_update", "step_update": {"step_index": 1, "step_type": "tool",
+               "tool_name": "run_command", "state": "DONE",
+               "tool_info": {"parameters": {"CommandLine": "cat scripts/ask_agy.py"},
+                             "output": "Created At: x\nCompleted At: y\n" + code}}},
+              result("read it")]
+    out, _ = run(tmp_path, events)
+    assert out["ok"] is True
+
+
+def test_sandbox_configuration_error_fails_the_job(tmp_path):
+    # 11-29: agy's own sandbox refused our ** deny globs; the step was DONE and the job "ok"
+    msg = "Command failed to run: sandbox configuration error: deny **/.env: globs not supported."
+    output = f"Created At: 2026-11-29T17:33:55-05:00\nCompleted At: 2026-11-29T17:33:55-05:00\n{msg}\n\nNo output from the command."
+    events = [{"event": "step_update", "step_update": {"step_index": 1, "step_type": "tool",
+               "tool_name": "run_command", "state": "DONE",
+               "tool_info": {"parameters": {"CommandLine": "ls -d /"}, "output": output}}},
+              result(msg)]
+    out, _ = run(tmp_path, events)
+    assert out["ok"] is False
+    assert any("sandbox configuration error" in e["message"] for e in out["tool_errors"])
+
+
+def test_sandbox_message_in_a_read_file_does_not_fail_the_job(tmp_path):
+    events = [read_step(1, "DONE", "/opt/proj/x/ask_agy.py"),
+              result("The wrapper matches 'sandbox configuration error: ...' in run_command steps.")]
+    out, _ = run(tmp_path, events)
+    assert out["ok"] is True
+
+
+def test_rules_tell_agy_to_bypass_its_own_sandbox():
+    text = (REPO / "features/antigravity/rules-block.md").read_text()
+    assert "Set `BypassSandbox: true` on every run_command" in text
 
 
 def test_sync_mcp_never_gives_agy_delegate_or_memweave(tmp_path):
@@ -877,7 +940,8 @@ def test_the_rules_block_says_denied_means_stop():
 def test_the_rules_block_forbids_shell_wrappers_and_filler():
     # 11-29: Sonnet-in-agy wrapped commands in `bash -c` and ran a bare `true`; each denial ended the run
     text = (REPO / "features/antigravity/rules-block.md").read_text()
-    assert "never wrap it in `bash -c` or `sh -c`" in text and "`true`" in text
+    assert "never wrap it in `bash -c` or `sh -c`" in text
+    assert " date true`" in text  # `true` is allowed since #432, so it's listed, not called filler
     assert "never `git -C`" in text  # spore's 11-29 job died on `git -C <dir> rev-parse`
 
 
