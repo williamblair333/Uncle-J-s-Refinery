@@ -18,7 +18,8 @@ services:
       - /opt/models/flux2-klein:/models/flux2-klein:ro
       - /opt/models/ai-toolkit:/data/models
       - /opt/models/ai-toolkit/hf:/data/hf
-      - ${LORA_DATASETS:-/opt/datasets/lora}:/data/datasets:ro
+      # writable: ai-toolkit caches .aitk_size.json and latents inside each dataset folder
+      - ${LORA_DATASETS:-/opt/datasets/lora}:/data/datasets
       - ${LORA_OUTPUTS:-/opt/outputs/ai-toolkit}:/data/output
       - ${HOME}/.cache/huggingface/token:/run/secrets/hf_token:ro
     shm_size: "8gb"
