@@ -2,6 +2,11 @@
 
 ---
 
+## 2026-11-29 (night) — FLUX 3 LoRA flag
+
+- **Added:** `--lora NAME --lora-strength F` for `--model flux3` / `flux3-base` (`comfy_job.py`, a `LoraLoaderModelOnly` on the DiT). The strength goes into the file prefix (`flux3-base-lora0.8`). ComfyUI mounts `/opt/outputs/ai-toolkit` read-only as a loras folder (`character_loras`), so a trained LoRA is usable after one `just comfy down` / `up`. Without `--lora` the graph is unchanged. Tests: 4 new in `tests/test_comfy.py` (87 pass). Written by Codex, reviewed by Uncle J.
+- **Fixed:** `~/.cache/huggingface/token` is now mode 600 (host, not in the repo).
+
 ## 2026-11-29 (evening) — Codex counts as delegation
 
 - **Fixed:** the self-work-budget hook didn't count `ask_codex` or `codex exec` as delegation. Sessions that offloaded to Codex were still nagged, and the nag pointed them at agy. Both now reset the counter, and the deny message names Codex first (William, 11-29: Claude quota runs out before Wednesday's reset; Codex first, then local). Tests: `test_codex_counts_as_delegation` (3 cases, fail on the old hook), `test_codex_word_alone_is_not_delegation`.

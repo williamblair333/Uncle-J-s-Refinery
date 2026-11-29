@@ -204,6 +204,48 @@ def test_flux3_workflow_models_and_upsampler():
     assert cj.flux3_workflow("x", 1, "flux3", steps=4)["9"]["inputs"]["steps"] == 4
 
 
+def test_flux3_workflow_with_lora():
+    name = "rikketh_flux3_v1/rikketh_flux3_v1.safetensors"
+    wf = cj.flux3_workflow("r1kketh", 7, "flux3-base", lora=name, lora_strength=0.8)
+    _links_resolve(wf)
+    assert wf["1l"] == {
+        "class_type": "LoraLoaderModelOnly",
+        "inputs": {"model": ["1", 0], "lora_name": name, "strength_model": 0.8},
+    }
+    assert wf["9"]["inputs"]["model"] == ["1l", 0]
+
+
+def test_flux3_workflow_without_lora():
+    wf = cj.flux3_workflow("a red fox", 7, "flux3")
+    assert "1l" not in wf
+    assert wf["9"]["inputs"]["model"] == ["1", 0]
+
+
+def test_main_rejects_lora_flags_for_other_models(capsys):
+    for flag, value in (("--lora", "character.safetensors"), ("--lora-strength", "1.0")):
+        assert cj.main(["image", "x", "--model", "z-image", flag, value]) == 2
+        assert f"error: {flag} works with --model flux3 or flux3-base only" in capsys.readouterr().err
+
+
+def test_main_passes_lora_strength_to_workflow_and_prefix(monkeypatch, tmp_path):
+    monkeypatch.setattr(cj, "hold_lock", lambda: None)
+    monkeypatch.setattr(cj, "restore_stale_park", lambda: [])
+    monkeypatch.setattr(cj, "free_ram_for", lambda model, parked: None)
+    monkeypatch.setattr(cj, "ram_gate", None)
+    monkeypatch.setattr(cj.signal, "signal", lambda *args: None)
+
+    def run(args, build, seed, region):
+        wf = build(tmp_path)
+        assert wf["1l"]["inputs"]["lora_name"] == "character.safetensors"
+        assert wf["1l"]["inputs"]["strength_model"] == 0.8
+        assert wf["11"]["inputs"]["filename_prefix"] == "flux3-base-lora0.8"
+        return 0
+
+    monkeypatch.setattr(cj, "_start_and_run", run)
+    assert cj.main(["image", "r1kketh", "--model", "flux3-base", "--ignore-klarheit",
+                    "--lora", "character.safetensors", "--lora-strength", "0.8"]) == 0
+
+
 def test_flux3_no_upsample_drops_upsampler_nodes():
     wf = cj.flux3_workflow("a red fox", 7, "flux3", upsample=False)
     _links_resolve(wf)
