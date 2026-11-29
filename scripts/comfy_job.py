@@ -178,15 +178,28 @@ def image_workflow(prompt: str, seed: int, width: int | None = None, height: int
     return wf
 
 
-def flux3_workflow(prompt: str, seed: int, model: str, width: int = 1024, height: int = 1024,
-                   steps: int | None = None, upsample: bool = True) -> dict:
+def flux3_workflow(prompt: str, seed: int, model: str, width: int | None = None,
+                   height: int | None = None, steps: int | None = None, upsample: bool = True,
+                   refs: list[str] | None = None) -> dict:
     """API graph from ComfyUI's image_flux3_klein(_distilled)_t2i templates.
 
     upsample=False skips the 9B prompt upsampler (nodes 4-5) and encodes the prompt as given:
     on an RTX 3060 the upsampler writes ~2.7 s per token, 5-10 minutes per image, against
     ~45 s for 16 sampling steps (measured 2026-11-28).
+
+    refs (file names in ComfyUI's input folder, see upload_image) make it a reference edit,
+    per the image_flux3_klein(_distilled)_image_edit templates (black-forest-labs/
+    flux-3-image-klein-comfy, workflows/, revision 94a2e33): one ReferenceMultiLatent node
+    scales each reference to ~1 megapixel, VAE-encodes it and attaches it to both the positive
+    and the negative; the prompt calls them <ref_image_0>, <ref_image_1>, ... The distilled
+    template's negative is the zeroed positive, the base template's an empty prompt. Without
+    width and height the output takes the first reference's scaled size (the node's
+    empty_latent); with both, an EmptyFlux2LatentImage of that size. The edit templates carry no
+    upsampler; it still runs here unless upsample=False, and then sees only the text.
     """
     unet, default_steps, cfg = FLUX3_MODELS[model]
+    sized = bool(width and height)
+    width, height = width or 1024, height or 1024
     wf = {
         "1": {"class_type": "UNETLoader", "inputs": {"unet_name": unet, "weight_dtype": "default"}},
         "2": {"class_type": "CLIPLoader",
@@ -219,6 +232,22 @@ def flux3_workflow(prompt: str, seed: int, model: str, width: int = 1024, height
     if not upsample:
         del wf["4"], wf["5"]
         wf["6"]["inputs"]["text"] = prompt
+    if refs:
+        if cfg == 1.0:   # distilled: the template's negative is the zeroed positive
+            wf["7"] = {"class_type": "ConditioningZeroOut", "inputs": {"conditioning": ["6", 0]}}
+        rml = {"positive": ["6", 0], "negative": ["7", 0], "vae": ["3", 0],
+               "resolution": "resize", "resolution.megapixels": 1.0}
+        for i, name in enumerate(refs):
+            wf[f"r{i}"] = {"class_type": "LoadImage", "inputs": {"image": name}}
+            rml[f"images.image{i}"] = [f"r{i}", 0]
+        wf["12"] = {"class_type": "ReferenceMultiLatent", "inputs": rml}
+        ks = wf["9"]["inputs"]
+        ks["positive"], ks["negative"] = ["12", 0], ["12", 1]
+        if sized:
+            ks["latent_image"] = ["8", 0]
+        else:
+            del wf["8"]
+            ks["latent_image"] = ["12", 2]
     return wf
 
 
@@ -1011,14 +1040,16 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--ref", type=Path, action="append", default=[],
                     help=f"image only, repeatable (up to {MAX_REFS}): reference picture(s). With "
                          "klein the prompt calls them image 1, image 2, ... and can put their "
-                         "characters in a new scene; with z-image (one ref) it is img2img")
+                         "characters in a new scene; with flux3/flux3-base they are <ref_image_0>, "
+                         "<ref_image_1>, ...; with z-image (one ref) it is img2img")
     ap.add_argument("--model", choices=["auto", "z-image", "klein", "qwen", *FLUX3_MODELS],
                     default="auto",
                     help="auto (default): klein when --ref is given, else z-image. qwen: "
                          "Qwen-Image-Edit-2511, 1-3 refs called Picture 1-3, keeps several "
                          "characters apart better; ~3 min, needs 20 GiB free RAM and always "
-                         "waits for Klarheit. flux3 and flux3-base: FLUX 3 Klein text-to-image "
-                         "with prompt upsampling (16 and 50 steps by default)")
+                         "waits for Klarheit. flux3 and flux3-base: FLUX 3 Klein text-to-image, or "
+                         "a reference edit with --ref, with prompt upsampling (16 and 50 "
+                         "steps by default)")
     ap.add_argument("--denoise", type=float, default=DEFAULT_DENOISE,
                     help=f"z-image with --ref: 0-1, how far to move from it "
                          f"(default {DEFAULT_DENOISE})")
@@ -1110,8 +1141,8 @@ def main(argv: list[str] | None = None) -> int:
         problems.append(f"klein edits from 1 to {MAX_REFS} --ref pictures")
     if model == "qwen" and (args.kind != "image" or not 1 <= len(args.ref) <= QWEN_MAX_REFS):
         problems.append(f"qwen edits images from 1 to {QWEN_MAX_REFS} --ref pictures")
-    if model in FLUX3_MODELS and (args.kind != "image" or args.ref):
-        problems.append(f"{model} supports text-to-image only")
+    if model in FLUX3_MODELS and (args.kind != "image" or len(args.ref) > MAX_REFS):
+        problems.append(f"{model} makes images, from text or with up to {MAX_REFS} --ref pictures")
     if problems:
         for p in problems:
             print(f"error: {p}", file=sys.stderr)
@@ -1120,7 +1151,7 @@ def main(argv: list[str] | None = None) -> int:
     def build(workdir: Path) -> dict:
         if args.kind == "video":
             return video_workflow(args.prompt, seed, frames=args.frames, prefix="video", **sizes)
-        if model in FLUX3_MODELS:
+        if model in FLUX3_MODELS and not args.ref:
             return flux3_workflow(args.prompt, seed, model, **sizes,
                                   upsample=not args.no_upsample)
         if not args.ref:
@@ -1133,6 +1164,10 @@ def main(argv: list[str] | None = None) -> int:
         names = [upload_image(args.url, p) for p in uploads]
         for p, n in zip(uploads, names):
             print(f"reference {p} uploaded as {n}", file=sys.stderr)
+        if model in FLUX3_MODELS:
+            print(f"{model} edit from {len(names)} reference(s)", file=sys.stderr)
+            return flux3_workflow(args.prompt, seed, model, **sizes,
+                                  upsample=not args.no_upsample, refs=names)
         if model == "qwen":
             print(f"qwen edit from {len(names)} reference(s)", file=sys.stderr)
             return qwen_workflow(args.prompt, seed, names, prefix="qwen", **sizes)
