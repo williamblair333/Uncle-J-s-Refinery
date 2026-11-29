@@ -188,13 +188,13 @@ New repos get a justfile: one-line recipes over scripts, never logic in the just
 `check_rename_safe` before renames, `check_delete_safe` before deletes, `plan_refactoring` for
 multi-file moves, `register_edit` after edits. Verdicts that are **not** green lights:
 - `check_delete_safe`: `name_not_searchable`, `corpus_inadequate`, `dynamic_import_boundary`,
-  `file_import_only` (only a file import blocks it; 1.108.491+) are refusals — never terminal; each carries a `would_change_verdict` gap to act on.
+  `file_import_only` (only a file import blocks it) are refusals — never terminal; each carries a `would_change_verdict` gap.
   `dynamic_import_boundary` also replaces `internal_only` and `test_coverage_only`.
-- `check_edit_safe`: `dynamic_import_boundary` replaces `safe_to_edit` (confidence ≤ 0.6).
+- `check_edit_safe`: `dynamic_import_boundary` replaces `safe_to_edit` (confidence ≤ 0.6);
+  `file_import_only` (1.108.500+) is unsettled too.
 - `check_rename_safe.safe` is tri-state — `None` means unresolved (`unresolvable` says why);
   `if not r["safe"]` reads it as unsafe, `is not False` as safe. Handle it explicitly.
-- Anything switching on `safe_to_delete` / `safe_to_edit` must handle these, or it reads a
-  refusal as a green light.
+- Anything switching on `safe_to_delete` / `safe_to_edit` must handle these.
 
 **Quality & risk** (`get_hotspots`, `get_file_risk`, `get_dead_code_v2`, `get_untested_symbols`,
 `search_ast`, architecture tools — catalog in the reference)

@@ -2,6 +2,12 @@
 
 ---
 
+## 2026-11-29 (evening) — ai-toolkit LoRA trainer
+
+- **Added:** `just lora build | check | train <config>` (`scripts/lora.sh`, `docker/ai-toolkit/`). It's ostris/ai-toolkit at `d6a18ad` (2026-11-13), CLI only, on torch 2.13 cu130. Source weights are mounted read-only; LoRAs land in `/opt/outputs/ai-toolkit`. `train` refuses while comfyui, llama-heretic or ollama holds the GPU (`LORA_FORCE=1` overrides). The build fails if a Microsoft-owned package arrives as a dependency.
+- **Template:** `docker/ai-toolkit/flux3-klein-lora.yaml` is the Rikketh first test on the FLUX 3 Klein int8 base (rank 16, 1000 steps, 512/768, cached text embeddings). It points at the local files directly because ai-toolkit expects underscore repack names.
+- **Docs:** STACK.md "LoRA training (ai-toolkit)".
+
 ## 2026-11-29 (later) — qwen edits keep the picture's aspect
 
 - **Fixed:** qwen edits without `--width`/`--height` came back 1024×1024, cropping the sides of every 3:2 picture (write-well's Test B, all 6 cases). The output now takes Picture 1's aspect at ~1 MP, like klein. A separate 1 MP scale of it feeds GetImageSize, so the references still go in at 0.6 MP. Test: `test_qwen_output_takes_first_ref_aspect_at_1mp` (fails on the old graph).

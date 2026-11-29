@@ -263,6 +263,23 @@ touch-up that must keep the original's resolution, pass its size: `--width 1536 
 Heretic adjusts to the GPU memory it finds. On an idle card it took 9.8 of 12 GB, leaving so little for ComfyUI that `just image` failed with `VRAM grow failed`. Media jobs now run `docker stop
 llama-heretic` before starting and `docker start` afterward, even if the job fails or receives SIGTERM, a request to shut down. During that time, `ask_local` returns errors. Use `--keep-heretic` to leave Heretic running. If SIGKILL force-stops the job before cleanup, run `just heretic up -d`.
 
+### LoRA training (ai-toolkit)
+
+[ostris/ai-toolkit](https://github.com/ostris/ai-toolkit) (MIT) trains character LoRAs. It was chosen in `review/alternatives/2026-11-29-lora-trainer.md` because it's the only trainer that handles FLUX 3 Klein on the int8 convrot base. It's built locally from commit `d6a18ad` (`docker/ai-toolkit/Dockerfile`): CLI only, no web UI, no port.
+
+```
+just lora build                       # image uncle-j/ai-toolkit:d6a18ad
+just lora check                       # torch + CUDA inside the container
+cp docker/ai-toolkit/flux3-klein-lora.yaml ~/rikketh.yaml   # set name, trigger_word, folder_path
+just lora train ~/rikketh.yaml        # foreground; LoRA + samples → /opt/outputs/ai-toolkit/<name>/
+```
+
+- **Datasets:** one folder per character under `/opt/datasets/lora/` (`LORA_DATASETS` overrides it). Each image is jpg/png with a same-name `.txt` caption that starts with the trigger word. The folder is mounted read-only.
+- **GPU:** training wants the whole 12 GB card, so `train` refuses while `comfyui`, `llama-heretic` or `ollama` is running. Stop them first (`just comfy down`), or set `LORA_FORCE=1` to share the card anyway.
+- **Weights:** the template points `model_kwargs.model_path` / `ae_path` straight at the local files (`flux3-image-klein-base-int8-convrot`, `flux2-vae`). ai-toolkit looks for BFL's repack names, which use underscores, and ours use hyphens. The step-distilled file is refused. The first run downloads the bf16 Qwen3-VL text encoder (~8 GB) into `/opt/models/ai-toolkit/text_encoders/`, because ai-toolkit doesn't load our int8 one. It also fetches the gated base package's `config.json`, using the token in `~/.cache/huggingface/token`, mounted read-only.
+- **Left out of upstream's image:** flash-attn (a third-party wheel), NATTEN and flash-linear-attention. FLUX 3 needs none of them. The build fails if onnxruntime, DeepSpeed, playwright or azure-* arrive as a dependency.
+- **12 GB is unproven for FLUX 3.** If a run OOMs, set `model.layer_offloading: true`, then drop `resolution` to `[512]`. If it still doesn't fit, fall back to FLUX.2 klein-base-4B.
+
 ---
 
 ## Speech (whisper.cpp speech-to-text, Chatterbox Nano cloned voices)
