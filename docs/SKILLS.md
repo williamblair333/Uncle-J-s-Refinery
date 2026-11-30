@@ -17,7 +17,7 @@ runs when you type `/name`.
 (AskUserQuestion, hooks, ~/.claude paths), so another agent can follow it with those steps
 adapted; `Refinery stack`: also needs this stack's MCP servers. Heuristic, from the text.
 
-Totals: 85 repo, 1 workflows.
+Totals: 86 repo, 1 workflows.
 
 
 ## In this repo (backed up)
@@ -108,6 +108,7 @@ Totals: 85 repo, 1 workflows.
 | `vintage-pulp-fantasy-style` | Use when writing an image-generation prompt (Midjourney, Stable Diffusion, Flux, DALL-E) for art in the style of 1980s classic fantasy oil painting, pulp illus… | auto | any agent | repo |
 | `wait-what` | Stop. That last message did not land: re-pitch it. | you | any agent | vendored: mattpocock/skills |
 | `wizard` | Generate an interactive bash wizard that walks a human through steps only they can perform. | auto | any agent | vendored: mattpocock/skills |
+| `writing-docs` | Use when writing, rewriting, splitting or reviewing documentation people read — a README, guide, how-to, tutorial, reference page, runbook, troubleshooting pag… | auto | Refinery stack | repo |
 | `writing-for-agents` | Writing documents agents consume. | auto | Claude Code | vendored: mattpocock/skills |
 | `dream-synthesizer` | Analyze Claude Code session traces and extract recurring mistakes and proven playbooks for future sessions | auto | any agent | feature: dreaming |
 | `gemini-auto-skill` | Monitors Gemini CLI sessions for reusable workflows and drafts native Gemini skills. | auto | any agent | feature: gemini-integration |

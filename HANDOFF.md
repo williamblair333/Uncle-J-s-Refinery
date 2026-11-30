@@ -1,5 +1,11 @@
 # Handoff — Uncle J's Refinery
 
+## 2026-11-30 — writing-docs skill
+
+- **`writing-docs` landed** (CHANGELOG). After merge, run `just skills` from the main checkout to link it for every agent.
+- **Open on the skill:** no negative-control run yet (a CLAUDE.md edit shouldn't take it), one rep per scenario. The GREEN lanscout README and pages are only in the 11-30 session scratchpad; lanscout's session decides whether it wants them.
+- **Later (William):** projects reaching each other's skills, the way they use each other's tools (ROADMAP).
+
 ## 2026-11-29 (late night) — agy fallback trouble: William's answers pending
 
 - **agy rules block** now says filler like `true` is denied, one bare command per call, never `bash -c`/`sh -c`, never `git -C` (CHANGELOG). That closes the rules-block half of the "one denied command kills a whole headless agy job" item below. The deployed rules are 23,829 of agy's 24,000 characters, counting William's own 490 (the size test checks this), so the next rule means trimming something. Run `features/antigravity/install_rules.py` after merge. Still open from that item: the unsafe `command(bash)` fix_cause hint, and letting a denial go back to the model instead of ending the run.
