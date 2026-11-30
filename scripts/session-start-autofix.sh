@@ -68,6 +68,11 @@ if [[ $UNP_RC -eq 1 ]]; then
     printf '                Land them via branch -> PR -> merge (git log --oneline origin/main..main)\n'
 fi
 
+# ── 1d. Heal a lockfile already merged on origin/main ──────────────────────────
+LOCK_HEAL_OUT=$(timeout 40 python3 "$REPO_ROOT/scripts/uv-lock-pr.py" heal --repo "$REPO_ROOT" 2>&1)
+LOCK_HEAL_RC=$?
+log "uv.lock heal (exit $LOCK_HEAL_RC): ${LOCK_HEAL_OUT//$'\n'/ | }" 2>/dev/null
+
 # ── 2. Run healthcheck once — capture output for display + stack detection ────
 HEALTH_OUT=$(CHROMA_API_IMPL=chromadb.api.segment.SegmentAPI \
     bash "$REPO_ROOT/healthcheck.sh" --quick 2>&1 || true)

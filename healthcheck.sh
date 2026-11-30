@@ -868,7 +868,7 @@ check_untracked_skills() {
         printf '%s\n' "$untracked" | while IFS= read -r line; do
             printf '        %s\n' "$line"
         done >&2
-        hint "auto-maintain.sh will commit these tonight, or run it now: bash $REPO_ROOT/scripts/auto-maintain.sh"
+        hint 'Reply "promote <id>" to the Telegram draft from auto-maintain, or land the skill via branch -> PR -> merge.'
         record_fail "untracked-skills"
     fi
 }
