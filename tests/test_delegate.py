@@ -1008,3 +1008,46 @@ def test_review_unread_ignores_the_tail_of_a_relative_path(tmp_path, monkeypatch
     monkeypatch.setattr(d.os.path, "isfile", lambda p: True)
     assert d.review_unread("Review src/app.py now", str(tmp_path), []) == []
 
+
+def test_cancelled_call_finishing_late_does_not_kill_server(monkeypatch):
+    """2026-11-30: a cancelled ask_codex/ask_agy whose worker thread finished later made the SDK
+    reply twice; its `assert not self._completed` took the whole server down."""
+    import anyio
+    from mcp import types
+    from mcp.shared.memory import create_connected_server_and_client_session
+
+    calls = []
+
+    def slow_codex(prompt, cwd=None, model=None, edits=False, **kw):
+        calls.append(prompt)
+        if prompt == "slow":
+            time.sleep(1.0)
+        return {"ok": True, "response": prompt}
+
+    monkeypatch.setattr(d, "run_codex", slow_codex)
+    server = d.build_server()
+
+    async def scenario():
+        async with create_connected_server_and_client_session(server._mcp_server) as client:
+            first = {}
+
+            async def call_slow():
+                try:
+                    first["result"] = await client.call_tool("ask_codex", {"prompt": "slow"})
+                except Exception as e:  # the cancelled call may surface as an error
+                    first["error"] = e
+
+            async with anyio.create_task_group() as tg:
+                tg.start_soon(call_slow)
+                await anyio.sleep(0.3)
+                await client.send_notification(types.ClientNotification(types.CancelledNotification(
+                    params=types.CancelledNotificationParams(requestId=1, reason="test"))))
+            await anyio.sleep(1.5)  # the orphaned worker thread finishes in here
+            with anyio.fail_after(10):
+                after = await client.call_tool("ask_codex", {"prompt": "fast"})
+            return after
+
+    after = anyio.run(scenario)
+    assert calls == ["slow", "fast"]
+    assert not after.isError and "fast" in after.content[0].text
+

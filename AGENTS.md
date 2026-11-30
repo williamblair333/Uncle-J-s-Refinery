@@ -2,6 +2,7 @@
 
 Always use jCodemunch-MCP tools for code navigation. Never fall back to Read, Grep, Glob, or Bash for code exploration.
 **Exception:** Use `Read` when you need to edit a file — the agent harness requires a `Read` before `Edit`/`Write` will succeed. Use jCodemunch tools to *find and understand* code, then `Read` only the specific file you're about to modify.
+**No jCodemunch tools in this session** (e.g. Codex, which runs with no MCP servers): use your standard file tools (`rg`, `sed -n`, `cat`) and keep going. Don't stop to ask; the policy only says to prefer jCodemunch where it exists.
 
 **Start any session:**
 1. `resolve_repo { "path": "." }` — confirm the project is indexed. If not: `index_folder { "path": "." }`
