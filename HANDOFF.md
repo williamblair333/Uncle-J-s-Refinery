@@ -1,9 +1,16 @@
 # Handoff — Uncle J's Refinery
 
+## 2026-11-30 — auto-maintain lands uv.lock by PR
+
+- **Landed** (CHANGELOG): the 03:00 job now opens (or adds to) one Gitea PR from an `auto/uv-lock-<date>` branch for any uv.lock it leaves dirty. **Merge those by hand after CI is green** (William 11-30: no auto-merge for now; revisit once a few have landed cleanly). Live from tonight's run, since cron runs the main checkout.
+- **After merging a lock PR:** the main checkout's dirty uv.lock blocks `git pull` (git refuses a fast-forward over a dirty file even when it's identical; tested). The next session start or 03:00 run heals it. To heal by hand: `python3 scripts/uv-lock-pr.py heal`.
+- **Corrected:** "stray files landed" below says auto-maintain writes skills. It doesn't; Part C only drafts untracked skills for a Telegram "promote <id>". Someone else writes them. The healthcheck hint now says so.
+- **Not proven live:** the first real PR comes from the first night with an upgrade. Check `state/auto-maintain.log` for `Part E` and the Telegram summary for "uv.lock PR".
+
 ## 2026-11-30 — false "origin/main went BACKWARDS" alert fixed
 
 - **Landed** (CHANGELOG): the 07:14 alert (97eb807 -> 7f0a5da) was false; 97eb807 is an ancestor of origin/main. Cause: the remote head wasn't fetched yet. Live from the next session start, no restart needed.
-- **Next (this session, refinery-96):** auto-maintain opens a PR for the `uv.lock`/skills changes it leaves uncommitted (see "stray files landed" below). c2 owns the agy capacity-503 fallback, scratch cleanup and local-LLM routing.
+- c2 owns the agy capacity-503 fallback, scratch cleanup and local-LLM routing.
 
 ## 2026-11-30 — agy paced like a person
 

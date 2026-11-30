@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Nightly maintenance: threshold-based package upgrades, CLAUDE.md sync,
-# and auto-commit of untracked global-skills files.
+# global-skills drafts for Telegram approval, and a uv.lock PR.
 #
 # Usage:
 #   bash scripts/auto-maintain.sh            # full run
@@ -195,6 +195,10 @@ run_upgrade() {
 
 # ── Part A: threshold-based upgrade ──────────────────────────────────────────
 info "=== Part A: Package freshness check ==="
+LOCK_PR_ARGS=(--repo "$PROJ_ROOT")
+[[ "$DRY_RUN" -eq 1 ]] && LOCK_PR_ARGS+=(--dry-run)
+LOCK_HEAL_OUT=$(python3 "$PROJ_ROOT/scripts/uv-lock-pr.py" heal "${LOCK_PR_ARGS[@]}" 2>&1)
+info "uv.lock heal: $LOCK_HEAL_OUT"
 PACKAGES_TO_UPGRADE=()
 
 for pkg in jcodemunch-mcp jdatamunch-mcp jdocmunch-mcp; do
@@ -552,6 +556,19 @@ else
     info "Embedding canary already pinned — skipping."
 fi
 
+# ── Part E: land uv.lock through a PR ─────────────────────────────────────────
+info "=== Part E: uv.lock PR ==="
+LOCK_PR_NOTE=""
+if LOCK_PR_OUT=$(python3 "$PROJ_ROOT/scripts/uv-lock-pr.py" open "${LOCK_PR_ARGS[@]}" 2>&1); then
+    case "$LOCK_PR_OUT" in
+        OPENED\ *|UPDATED\ *) LOCK_PR_NOTE="uv.lock PR: ${LOCK_PR_OUT#* }. " ;;
+    esac
+else
+    warn "uv.lock PR failed — see auto-maintain.log"
+    LOCK_PR_NOTE="⚠️ uv.lock PR failed — see auto-maintain.log. "
+fi
+info "$LOCK_PR_OUT"
+
 # ── Re-index whatever this run committed ──────────────────────────────────────
 # The reindex crons fire at 01:00 and 01:30 — two hours BEFORE this job runs and
 # commits. Every commit made here therefore sat un-indexed through the 07:00
@@ -597,7 +614,8 @@ if [[ -n "${TELEGRAM_BOT_TOKEN:-}" && -n "${TELEGRAM_CHAT_ID:-}" && "$DRY_RUN" -
         [[ "${#CAP_WARNINGS[@]}" -gt 0 ]] && SUMMARY+="⚠️ CLAUDE.md over agy's cap after ${CAP_WARNINGS[*]} sync — trim it. "
     fi
     [[ "${#SKILL_NAMES[@]}" -gt 0 ]] && SUMMARY+="drafted ${#SKILL_NAMES[@]} skill(s) for approval. "
-    [[ "$UPGRADED" -eq 0 && "${#SKILL_NAMES[@]}" -eq 0 ]] && SUMMARY+="nothing to do."
+    SUMMARY+="$LOCK_PR_NOTE"
+    [[ "$UPGRADED" -eq 0 && "${#SKILL_NAMES[@]}" -eq 0 && -z "$LOCK_PR_NOTE" ]] && SUMMARY+="nothing to do."
     source "$PROJ_ROOT/lib/notify.sh" 2>/dev/null && notify_send_text "$SUMMARY" || true
 fi
 

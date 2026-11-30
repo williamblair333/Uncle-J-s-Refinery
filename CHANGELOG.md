@@ -2,6 +2,13 @@
 
 ---
 
+## 2026-11-30 — auto-maintain lands uv.lock through a PR
+
+- **Added:** `scripts/uv-lock-pr.py`. `open` commits only `uv.lock` in a temporary worktree and pushes it to `auto/uv-lock-YYYYMMDD`, then opens a Gitea PR. If a lock PR is already open, it adds a fast-forward commit to that branch instead. It never force-pushes, never pushes to main, never merges, and never touches the main checkout's files or branch. `heal` restores the checkout's dirty uv.lock only when its bytes equal `origin/main`'s, then fast-forwards main (`--ff-only`, only on main) so the merged pin is in place. Without that, the 03:00 run would read the old pin and re-upgrade every night. The token comes from `git credential fill` and is never printed.
+- **Changed:** `auto-maintain.sh` runs `heal` before the freshness check and `open` as a new Part E; the result goes in its log and Telegram summary. `session-start-autofix.sh` runs `heal` (40 s limit, log only). Before this, the upgraded uv.lock was never committed by anything (the job's agent prompt forbids it) and sat dirty for days.
+- **Fixed:** the healthcheck hint for untracked global-skills said "auto-maintain.sh will commit these tonight". It never did; it now names the Telegram "promote <id>" reply or branch -> PR -> merge. The header of `auto-maintain.sh` made the same claim.
+- **Tests:** `tests/test_uv_lock_pr.py`, 12 cases against a real bare repo and a fake Gitea (one PR, fast-forward updates, checkout untouched, no leftover worktrees, heal on/off main, refused fast-forward, staged lock, token never printed). Written by Codex; the heal fast-forward and staged-lock fixes were added here after review.
+
 ## 2026-11-30 — origin/main check no longer cries wolf after a server-side merge
 
 - **Fixed:** the session-start check `scripts/check-origin-main-regression.sh` reported "origin/main went BACKWARDS: ? commit(s) dropped (97eb807 -> 7f0a5da)" when nothing had been dropped. A PR merged on Gitea (or a push from another clone) left `origin/main` at a commit this clone hadn't fetched, so `merge-base --is-ancestor` failed and fell through to the alert. The check now fetches the remote head (20 s limit, no prompts) before judging direction. If the fetch fails, it logs `cannot-compare`, keeps the old baseline and stays quiet, so the next run decides. The 2026-10-23 "? commit(s) dropped" entry in `state/origin-main-regressions.log` has the same signature and was most likely the same false alarm.
