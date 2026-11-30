@@ -6,6 +6,18 @@
 - **agy and Google's terms (William 11-30):** the Antigravity FAQ says wrapping `agy -p` in a third-party coding agent (Claude Code named) is a ToS breach on consumer plans that can suspend the account; ask_agy is exactly that. William's answer: keep agy, "use it like a human would while still working towards accomplishing our goals". Measured 11-29/30: 119 agy calls in 24 h, up to 29 an hour and 12 in 10 minutes. **Next: pacing in the wrapper** (one job at a time across sessions, a minimum gap between starts, an hourly cap that routes to Codex, no rapid model-hopping after a 429). No TOS_VIOLATION/account_suspended in 697 logs as of 11-30. If one appears, stop agy and tell William.
 - **The 11-30 Gemini "quota" marks were real 429s** (`RESOURCE_EXHAUSTED: Individual quota reached`, reset 13:14 UTC), not the zero-token rule, even though William's usage page showed 0%. Open lead: jailed jobs use their own `just agy-login` token, maybe a different account or bucket.
 
+## 2026-11-30 — agy jail: extras in sandbox-run, scratch folder (mtw2's ask)
+
+- **Landed** (CHANGELOG): mtw2's game-file tests should no longer skip under agy, and agy's throwaway scripts survive in `~/.cache/agy-scratch/<repo>-<hash>` (ask_agy returns it as `scratch`). The jail and sandbox-run changes are live for the next agy job after merge, since they run from the main checkout. The scratch folder itself comes from `scripts/ask_agy.py`, which the delegate server imports, so it needs a `/mcp` reconnect of delegate. Codex reviewed it adversarially (6 findings: 4 fixed with tests, 1 pre-existing (mask gaps for single-file extras and secret-named links, unchanged by this), 1 misleading comment fixed).
+- **Not proven live yet:** ask mtw2 to rerun its suite through agy and compare skip counts (host: 1).
+- **Follow-ups:** `apply_permissions.py` gives read_file allows only for resolved paths, so agy's own read_file on the `~/.steam/steam/...` link path may be refused (python through sandbox-run is fine). Scratch is shared per repo name (two jobs at once can collide) and never cleaned.
+
+## 2026-11-30 — inbox: agy lint hint + server_commit
+
+- **spore's request (requests/done/2026-11-30-agy-lint-and-server-commit.md):** items 2 and 3 landed (CHANGELOG). spore runs lint through agy by adding a `lint` recipe to its justfile and calling `just lint`; spore owns that. Restart sessions (or `/mcp` reconnect delegate) to load it.
+- **agy fallback gap (06:20 UTC):** a review job on gpt-oss-120b-medium got `503 UNAVAILABLE: No capacity available` and the wrapper ended the job (`status ERROR`, log `state/agy-logs/20261130-062028-*`) instead of trying the next model in the tier, like it does for quota. A capacity 503 should skip to the next model without marking it exhausted. The review went to Codex instead.
+- **Item 4 (mtw2's jail ask):** done in the next entry up (PR #444).
+
 ## 2026-11-30 — stray files landed
 
 - The main checkout's uncommitted `config/preflight-trusted.txt` and `uv.lock` changes and the untracked `global-skills/{agent-incident-damage-audit,land-another-sessions-work,pin-upstream-gpu-tool}` were all legitimate, and they're committed now (CHANGELOG). Who made them isn't recorded; they were already present when the local-claude session started (git status at its start).

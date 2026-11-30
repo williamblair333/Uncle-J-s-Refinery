@@ -59,6 +59,11 @@ are agy's children, so they're inside too. Indexes and package caches live in
   per host. It lands in `~/.gemini/antigravity-cli/antigravity-oauth-token` (mode 0600).
 - **Other repos:** a job can't read a neighbouring repo. Add a read-only path to
   `config/agy-jail-extra.txt`, or `AGY_JAIL_EXTRA` for one host. A path overlapping a local-only one is skipped.
+  Code run through `sandbox-run` sees the same extras (the jail passes them in `AGY_JAIL_RO`). A path
+  written through a link under `~` is also mounted at the link path, showing only the named folder.
+- **Scratch:** each job gets `~/.cache/agy-scratch/<repo name>-<hash of its path>` (returned as `scratch`), writable and kept after the job
+  (also inside `sandbox-run`); its path is the first line of agy's prompt. It's agy's output: read
+  a script there before running it. Nothing cleans it up yet.
   `apply_permissions.py` gives each listed path a `read_file` allow, so don't add one by hand; rerun it
   (or `install.sh`) after changing the list.
 - **Git:** `.git/hooks` and `.git/config` are read-only, since git runs what they name outside, on your
