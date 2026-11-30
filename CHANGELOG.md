@@ -2,6 +2,13 @@
 
 ---
 
+## 2026-11-30 — delegate survives cancelled calls; agy can run tests in its jail
+
+- **Fixed:** the delegate MCP server died silently when a cancelled `ask_agy`/`ask_codex` call finished later. The worker thread can't be interrupted, so it returned a result after the SDK had already answered "Request cancelled", and the SDK's `assert not self._completed` killed the server. Seen twice on 11-30 (spore 08:53Z, here 09:02Z); the call in flight at the time (a Codex job) looked like the cause. `keep_alive` now raises the pending cancel instead. Regression test: `test_cancelled_call_finishing_late_does_not_kill_server` (fails without the fix with that assert).
+- **Fixed:** agy couldn't run pytest in another project's jail. `sandbox-run` was found through `~/.local/bin`, a symlink into the Refinery checkout that the jail doesn't mount, and `uv` resolved to the outer shim. `shims/sandbox-run` now links to the real script, and `sandbox-run` looks up `uv` outside the shim PATH (Codex found the cause).
+- **Changed:** a print timeout now returns the text agy wrote so far as `partial_response`, and the error says to split the job. agy runs with stdin closed, so it can't read the server's JSON-RPC stream. The rules block tells agy to report failing tests instead of probing the environment (spore's agy ran `env`).
+- **Fixed:** `AGENTS.md` told every agent to use jCodemunch only, so Codex (no MCP servers) refused to work. It now says to use standard file tools when jCodemunch isn't there.
+
 ## 2026-11-29 — agy: bypass its broken inner sandbox; policy fits the cap
 
 - **Fixed:** agy's own per-command sandbox builds its config from our deny list and refuses `**` globs ("sandbox configuration error: deny **/.env: globs not supported"), so some Gemini and gpt-oss commands never ran (23 of 135 on 11-29, seen since 11-01) while the job read `ok`. The rules block now tells agy to set `BypassSandbox: true` on every run_command. The jail and the allow/deny lists still apply: with bypass on, `ls -d / ; rm --version` was refused by a deny rule (tested 11-29). `ask_agy` now fails a job whose run_command step reports that error. `enableTerminalSandbox: false` was tried and had no effect. William, 11-29: "use your suggestions".

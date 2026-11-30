@@ -414,14 +414,16 @@ def _ask(prompt: str, agy_bin: str = None, cwd: str = None, edits: bool = False,
             return {"ok": False, "error": "agy_jail_unavailable",
                     "detail": f"needs bubblewrap and {JAIL}; refusing to run agy outside the jail"}
     try:
+        # stdin closed: under the delegate MCP server, inherited stdin is the JSON-RPC stream
         proc = subprocess.run(capped(cmd), cwd=cwd, capture_output=True, text=True, timeout=timeout + 60,
-                              env=env)
+                              env=env, stdin=subprocess.DEVNULL)
     except FileNotFoundError:
         return {"ok": False, "error": f"agy not found: {agy}"}
     except subprocess.TimeoutExpired:
         return {"ok": False, "error": f"agy did not finish within {timeout + 60}s"}
 
     tool_errors, tool_steps, final, error_steps = [], {}, None, []
+    response_deltas = []
     tool_by_index = {}
     conversation_id = None
     for line in proc.stdout.splitlines():
@@ -437,6 +439,8 @@ def _ask(prompt: str, agy_bin: str = None, cwd: str = None, edits: bool = False,
             if cid:
                 conversation_id = str(cid)
         step = event.get("step_update") or {}
+        if isinstance(delta := step.get("text_delta"), str):
+            response_deltas.append(delta)
         if step.get("step_type") == "tool":
             s_idx = step.get("step_index")
             tool_steps[s_idx] = step
@@ -496,27 +500,26 @@ def _ask(prompt: str, agy_bin: str = None, cwd: str = None, edits: bool = False,
     if "authentication" in (proc.stderr or "").lower():
         out["hint"] = _LOGIN_HINT
     timed_out = "print timeout" in (proc.stderr or "")
-    if final is None:
-        out["error"] = (f"agy hit its print timeout ({timeout}s); the response is partial"
-                        if timed_out else
-                        f"no result event (agy exit {proc.returncode}): {proc.stderr.strip()[-400:]}")
+    if final is not None:
+        out["response"] = (final.get("response") or "").strip()
+        # an auto-deny ends the turn, so the denied actions are the last tool steps
+        denied, steps = final.get("denied_actions") or [], list(tool_steps.values())
+        recent = ([None] * len(denied) + steps)[len(steps):]
+        out["denied"] = [describe_denied(a, s) for a, s in zip(denied, recent)]
+        out["usage"] = final.get("usage")
+    if timed_out:
+        out["error"] = (f"agy hit its print timeout ({timeout}s); the response is partial. "
+                        "Split the job into smaller prompts.")
+        if partial := out["response"] or "".join(response_deltas).strip():
+            out["partial_response"] = partial
         if stderr_tail:
             out["detail"] = stderr_tail
-        if causes := fix_cause(out):
-            out["fix_cause"] = causes
-        return out
-    out["response"] = (final.get("response") or "").strip()
-    # an auto-deny ends the turn, so the denied actions are the last tool steps
-    denied, steps = final.get("denied_actions") or [], list(tool_steps.values())
-    recent = ([None] * len(denied) + steps)[len(steps):]
-    out["denied"] = [describe_denied(a, s) for a, s in zip(denied, recent)]
-    out["usage"] = final.get("usage")
-    if _FILTER_REFUSAL.search(out["response"]):
+    elif final is None:
+        out["error"] = f"no result event (agy exit {proc.returncode}): {stderr_tail[-400:]}"
+        if stderr_tail:
+            out["detail"] = stderr_tail
+    elif _FILTER_REFUSAL.search(out["response"]):
         out["error"] = "blocked by the model's safety filter; nothing was done, rephrase the prompt"
-    elif timed_out:
-        out["error"] = f"agy hit its print timeout ({timeout}s); the response is partial"
-        if stderr_tail:
-            out["detail"] = stderr_tail
     elif final.get("status") != "SUCCESS":
         out["error"] = f"status {final.get('status')}"
         err = final.get("error")

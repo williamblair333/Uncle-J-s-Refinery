@@ -33,6 +33,7 @@ perms = load("apply_permissions", "features/antigravity/apply_permissions.py")
 def no_jail(monkeypatch):
     """These test output parsing with a fake agy; tests/test_agy_jail.py tests the jail."""
     monkeypatch.setattr(ask, "jailed", lambda cmd, cwd=None: cmd)
+    monkeypatch.setattr(ask, "_sync_policy", lambda: None)
 
 
 def test_missing_cwd_is_not_reported_as_missing_agy(tmp_path):
@@ -642,9 +643,36 @@ def test_sync_mcp_always_gives_agy_a_pinned_fetch_server(tmp_path):
 
 # ── shims: sandboxed habitual commands ──────────────────────────────────────
 
-def test_shimmed_pytest_resolves_to_local_venv(tmp_path):
-    if bwrap_unusable_reason() is not None:
-        pytest.skip(bwrap_unusable_reason())
+@pytest.fixture
+def offline_bwrap():
+    if reason := bwrap_unusable_reason():
+        pytest.skip(reason)
+    probe = subprocess.run(["bwrap", "--unshare-net", "--ro-bind", "/", "/", "/bin/true"],
+                           capture_output=True, text=True, timeout=20)
+    if probe.returncode:
+        pytest.skip(f"bubblewrap cannot start an offline sandbox: {probe.stderr.strip()}")
+
+
+def test_agy_jail_resolves_sandbox_run_from_its_own_checkout(tmp_path):
+    if reason := bwrap_unusable_reason():
+        pytest.skip(reason)
+    home = tmp_path / "home"
+    bin_dir = home / ".local" / "bin"
+    bin_dir.mkdir(parents=True)
+    (bin_dir / "sandbox-run").symlink_to(tmp_path / "other-checkout" / "sandbox-run")
+    job = tmp_path / "job"
+    (job / ".venv" / "bin").mkdir(parents=True)
+    env = {"HOME": str(home), "PATH": f"{ask.SHIMS}:{bin_dir}:/usr/bin:/bin"}
+    out = subprocess.run(
+        [str(ask.JAIL), str(job), "/bin/sh", "-ec",
+         'test -d .venv/bin; test -x "$(command -v sandbox-run)"; command -v sandbox-run'],
+        env=env, capture_output=True, text=True, timeout=20,
+    )
+    assert out.returncode == 0, out.stderr
+    assert out.stdout.strip() == str(ask.SHIMS / "sandbox-run")
+
+
+def test_shimmed_pytest_resolves_to_local_venv(tmp_path, offline_bwrap):
     venv_bin = tmp_path / ".venv" / "bin"
     venv_bin.mkdir(parents=True)
     fake_pytest = venv_bin / "pytest"
@@ -675,9 +703,7 @@ def test_shimmed_pytest_resolves_to_local_venv(tmp_path):
     assert out.stdout.strip() == "local-venv-pytest"
 
 
-def test_shimmed_command_never_reenters_shim(tmp_path):
-    if bwrap_unusable_reason() is not None:
-        pytest.skip(bwrap_unusable_reason())
+def test_shimmed_command_never_reenters_shim(tmp_path, offline_bwrap):
     sandbox_script = REPO / "features" / "antigravity" / "sandbox-run"
     shims_dir = REPO / "features" / "antigravity" / "shims"
 
@@ -725,11 +751,28 @@ def test_print_timeout_with_lookup_error_is_named(tmp_path):
 def test_print_timeout_with_partial_response_is_failure(tmp_path):
     out, _ = run(tmp_path, [step("DONE"), result("half a report\n")], stderr=TIMEOUT_STDERR)
     assert not out["ok"] and "print timeout" in out["error"]
+    assert out["partial_response"] == "half a report"
+
+
+def test_print_timeout_preserves_streamed_partial_response(tmp_path):
+    events = [{"event": "step_update", "step_update": {"step_type": "text", "text_delta": text}}
+              for text in ("half ", "a report\n")]
+    out, _ = run(tmp_path, events, exit_code=1, stderr=TIMEOUT_STDERR)
+    assert out["ok"] is False
+    assert out["partial_response"] == "half a report"
+    assert "Split the job into smaller prompts" in out["error"]
+
+
+def test_print_timeout_omits_partial_response_when_no_text_was_captured(tmp_path):
+    out, _ = run(tmp_path, [step("DONE"), result(" \n")], stderr=TIMEOUT_STDERR)
+    assert out["ok"] is False
+    assert "partial_response" not in out
 
 
 def test_print_timeout_without_result_event_is_named(tmp_path):
     out, _ = run(tmp_path, [step("DONE")], exit_code=1, stderr=TIMEOUT_STDERR)
     assert not out["ok"] and "print timeout" in out["error"]
+    assert "partial_response" not in out
 
 
 # ── CLI runs land in delegate.jsonl so `just offload` counts them ─────────────
