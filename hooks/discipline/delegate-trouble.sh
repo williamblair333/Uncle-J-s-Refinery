@@ -7,9 +7,9 @@
 #     session is told what to do: a backend failure gets reported to the Refinery session
 #     (SendMessage) before falling back; a caller error (bad brief, refused path) gets fixed.
 #   UserPromptSubmit, `--recovered`:
-#     if this session logged a backend failure in the last 24 h and that backend has since
-#     answered a call (state/delegate.jsonl ok:true), the session is told once that it's back,
-#     so work moved off it goes back.
+#     for this session's backend failures in the last 24 h, announce recovery once when the
+#     latest call to the failed model succeeds. Failures without a model use the backend's
+#     latest call. Success on other models can trigger a separate fallback notice.
 #
 # Why: 2026-11-29 William: sessions hit trouble with agy, Codex or the local models and "just
 # give up". They do the work themselves and nobody hears about it, so the cause never gets
@@ -17,7 +17,7 @@
 # gone. And when a backend came back, nobody told the sessions that had moved off it.
 #
 # The log keeps no prompt or result text: tool, kind, error code, a 200-char detail, project,
-# session id. healthcheck.sh summarises the last 24 h at session start.
+# session id, and model when present. healthcheck.sh summarises the last 24 h at session start.
 set -uo pipefail
 
 PROJ_ROOTS="${UNCLE_J_PROJ_ROOT:+$UNCLE_J_PROJ_ROOT }/opt/proj /c/opt/proj"
@@ -49,18 +49,28 @@ backend_of() {
   esac
 }
 
-# Latest call to backend $1 after epoch time $2, as "ok epoch". ask_local logs to its own file
-# with ISO times; everything else is in state/delegate.jsonl with epoch times.
-latest_after() {
-  if [ "$1" = ask_local ]; then
-    [ -f "$ASK_LOCAL_LOG" ] || return 0
-    tail -n 500 "$ASK_LOCAL_LOG" | jq -Rr --argjson f "$2" '
-        fromjson? | (.ts | tostring | sub("\\.[0-9]+"; "") | sub("\\+00:00$"; "Z") | try fromdateiso8601 catch null) as $t
-        | select($t != null and $t > $f) | "\(.ok) \($t)"' 2>/dev/null | tail -n 1
+# Print the latest matching call as "ok epoch", then any fallback models on the next line.
+# ask_local uses its own log and ISO times.
+calls_after() {
+  local log="$DELEGATE_LOG"
+  [ "$1" != ask_local ] || log="$ASK_LOCAL_LOG"
+  [ -f "$log" ] || return 0
+  if [ -n "$3" ]; then
+    cat "$log"
   else
-    tail -n 500 "$DELEGATE_LOG" | jq -Rr --arg b "$1" --argjson f "$2" '
-        fromjson? | select(.backend == $b and .ts > $f) | "\(.ok) \(.ts)"' 2>/dev/null | tail -n 1
-  fi
+    tail -n 500 "$log"
+  fi | jq -Rn -r --arg b "$1" --argjson f "$2" --arg m "$3" '
+    [inputs | fromjson? | objects
+      | if $b == "ask_local" then
+          .ts |= (tostring | sub("\\.[0-9]+"; "") | sub("\\+00:00$"; "Z") | try fromdateiso8601 catch null)
+        else select(.backend == $b) end
+      | select((.ts | type) == "number" and .ts > $f)] as $calls
+    | [$calls[] | select($m == "" or .model == $m)] as $matching
+    | ($matching | if $m == "" then last else max_by(.ts) end | "\(.ok) \(.ts)"),
+      (if $m != "" and (any($matching[]; .ok == true) | not) then
+        [$calls[] | select(.ok == true and .model != $m) | .model | strings | select(length > 0)]
+        | unique | join(", ")
+      else "" end)' 2>/dev/null
 }
 
 emit() {
@@ -73,23 +83,40 @@ if [ "${1:-}" = "--recovered" ]; then
   # Cheap prefilter on every prompt; the jq below does the exact session match.
   grep -qF -- "$SESSION_ID" "$LOG" 2>/dev/null || exit 0
   NOW=$(date +%s)
-  # Latest backend failure per backend for this session, last 24 h: "backend ts" lines.
-  FAILS=$(jq -Rr --arg s "$SESSION_ID" --argjson since "$((NOW - 86400))" '
-      fromjson? | select(.session == $s and .kind == "backend" and .ts >= $since and (.backend // "") != "")
-      | "\(.backend) \(.ts)"' "$LOG" 2>/dev/null | sort -k1,1 -k2,2g | awk '{l[$1]=$2} END {for (b in l) print b, l[b]}')
+  # Latest failure per backend and model for this session in the last 24 h.
+  FAILS=$(jq -Rn -r --arg s "$SESSION_ID" --argjson since "$((NOW - 86400))" '
+      [inputs | fromjson? | objects
+        | select(.session == $s and .kind == "backend" and .ts >= $since and (.backend // "") != "")
+        | .model //= ""]
+      | group_by([.backend, .model])[] | max_by(.ts)
+      | "\(.backend)\t\(.ts)\t\(.model)"' "$LOG" 2>/dev/null) || exit 0
   [ -n "$FAILS" ] || exit 0
   MARKS="$STATE/delegate-trouble-notified"
   MSGS=""
-  while read -r b f; do
-    [ -n "$b" ] || continue
+  while IFS=$'\t' read -r b f model; do
     mark="$MARKS/${SESSION_ID}-${b}-${f}"
+    target="$b"
+    if [ -n "$model" ]; then
+      model_key=$(jq -nr --arg m "$model" '$m | @uri') || continue
+      fallback_mark="$mark-fallback-$model_key"
+      mark="$mark-model-$model_key"
+      target="$b ($model)"
+    fi
     [ -e "$mark" ] && continue
-    # Back only if the newest call since the failure succeeded.
-    read -r last_ok ok_ts <<<"$(latest_after "$b" "$f")"
-    [ "${last_ok:-}" = true ] || continue
-    ok_ts=${ok_ts%.*}; f=${f%.*}
+    calls=$(calls_after "$b" "$f" "$model") || continue
+    read -r last_ok ok_ts <<<"${calls%%$'\n'*}"
+    failed_at=$(date -d "@${f%.*}" +%H:%M 2>/dev/null || echo "${f%.*}")
+    if [ "${last_ok:-}" = true ]; then
+      ok_ts=${ok_ts%.*}
+      MSGS+="$target is working again: a call succeeded at $(date -d "@$ok_ts" +%H:%M 2>/dev/null || echo "$ok_ts"), after your failure at $failed_at. Move work you shifted off $target back to it. "
+    elif [ -n "$model" ] && [[ "$calls" == *$'\n'* ]] && [ -n "${calls#*$'\n'}" ] && [ ! -e "$fallback_mark" ]; then
+      fallback_models=${calls#*$'\n'}
+      mark="$fallback_mark"
+      MSGS+="$b answered on fallback model(s) $fallback_models since your $model failure at $failed_at, but $model hasn't succeeded yet; keep pinned work elsewhere. "
+    else
+      continue
+    fi
     mkdir -p "$MARKS" 2>/dev/null && : > "$mark" 2>/dev/null
-    MSGS+="$b is working again: a call succeeded at $(date -d "@$ok_ts" +%H:%M 2>/dev/null || echo "$ok_ts"), after your failure at $(date -d "@$f" +%H:%M 2>/dev/null || echo "$f"). Move work you shifted off $b back to it. "
   done <<<"$FAILS"
   [ -n "$MSGS" ] || exit 0
   emit UserPromptSubmit "delegate-trouble: $MSGS"
@@ -118,6 +145,7 @@ PROJECT=$(basename "$(git -C "${CWD:-.}" rev-parse --show-toplevel 2>/dev/null |
 CODE=$(jq -r '.error | tostring | .[0:120]' <<<"$ERR")
 DETAIL=$(jq -r '(.detail // .problems // "") | tostring | .[0:200]' <<<"$ERR")
 BACKEND=$(backend_of "$TOOL")
+MODEL=$(jq -r '.model | strings' <<<"$ERR")
 
 # Errors the caller causes and can fix itself. Everything else is the backend's trouble.
 case "$CODE" in
@@ -130,9 +158,10 @@ esac
 
 if [ -d "$STATE" ]; then
   jq -cn --arg tool "$TOOL" --arg backend "$BACKEND" --arg code "$CODE" --arg detail "$DETAIL" \
-        --arg kind "$KIND" --arg project "$PROJECT" --arg session "$SESSION_ID" \
+        --arg kind "$KIND" --arg project "$PROJECT" --arg session "$SESSION_ID" --arg model "$MODEL" \
         '{ts: now, tool: $tool, backend: $backend, kind: $kind, error: $code, detail: $detail,
-          project: $project, session: $session}' >> "$LOG" 2>/dev/null || true
+          project: $project, session: $session}
+          | if $model == "" then . else . + {model: $model} end' >> "$LOG" 2>/dev/null || true
 fi
 
 if [ "$KIND" = paced ]; then

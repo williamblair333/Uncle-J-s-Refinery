@@ -7,6 +7,10 @@
 - **Next, script:** `scripts/gpu-mode.sh` mtw2 runs `docker stop ollama` with no `|| true`, so on a host without an Ollama container it stops after writing `state/gpu-mode` and before starting Heretic. The guide gives the by-hand path for now. Fix: tolerate a missing container. It's a scripts/ change, so pre-mortem first.
 - **Next, hook false positive:** the source-read guard blocked `head`/`find` on `/opt/models/gguf/...`, which is outside the repo (its message says source outside the repo is allowed). Seen twice on 11-30; `state/hook-blocks.log` has both.
 
+## 2026-11-30 — per-model recovery notice
+
+- **Landed** (CHANGELOG): live at merge (the hook is a symlink). Tell mtw2-75 it's in.
+
 ## 2026-11-30 — capacity fall-through; scratch cleanup job; CI note
 
 - **Landed** (CHANGELOG). The capacity fix needs a `/mcp` reconnect of delegate. The cron line (04:45) is installed by `install.sh`; it was also added to this host's crontab by hand at merge (same line). Run `features/antigravity/apply_permissions.py` so read-only agy jobs can write their scratch folder.

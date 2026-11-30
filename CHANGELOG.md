@@ -7,6 +7,10 @@
 - **Docs:** `docs/LOCAL-AI.md`, a how-to for a person rebuilding the local model: CDI GPU access, the pinned Hugging Face download (`Youssofal/Qwen3.6-35B-A3B-Abliterated-Heretic-GGUF` @ `4c22107`), `config/ask_local.env` (gitignored, so it has to be made by hand), `just gpu mtw2`, checks with expected numbers, the four ways to use it, and a troubleshooting table. A cold reader answered 5/5 setup questions from the page alone; its six gaps were fixed (prerequisites, `/opt/models` ownership, `daemon.json` syntax, the fresh-machine path, two undefined names, how to keep `just chat` running). Linked from README, STACK.md and LOCAL-CLAUDE.md.
 - **Fixed:** `just -f …/justfile local-claude` from another project ran Claude in the Refinery folder, because just runs recipes in the justfile's own folder. Seen live 11-30: a session launched from /opt/proj/jigsaw had its working folder in the Refinery. The recipe now changes to `invocation_directory()` first, like `tools` and `inbox`.
 
+## 2026-11-30 — recovery notices name the model
+
+- **Fixed:** the delegate-trouble hook said "agy is working again" when only a fallback model answered (mtw2 11-30: argon still failed 4 minutes later). Failures now log the model. "Working again" needs a success by that same model; until then the session gets one note: "<backend> answered on fallback model(s) X since your <model> failure, but <model> hasn't succeeded yet". Failures without a model keep the backend-level check. Written by Codex; an empty-fallback-list bug found in review was fixed here, with a test.
+
 ## 2026-11-30 — agy tries the next model when one has no capacity; scratch cleanup job
 
 - **Fixed:** a "503 UNAVAILABLE: No capacity available" / "high traffic" reply ended the whole agy call (06:20 UTC review on gpt-oss-120b-medium). It now skips that model ("no capacity" in `skipped`) and tries the next one, without marking quota, since it's momentary. It counts as the one pacing hop. An explicit `model=` still gets its own result.
