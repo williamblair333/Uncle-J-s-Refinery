@@ -61,6 +61,9 @@ agy *args:
 agy-login:
     features/antigravity/agy-jail --login
 
+agy-scratch-clean *args:
+    python3 scripts/agy-scratch-clean.py {{args}}
+
 # offload report: work sent to agy/Heretic/local vs Claude (default 7 days)
 offload *args:
     .venv/bin/python scripts/offload_report.py {{args}}

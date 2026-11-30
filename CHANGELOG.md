@@ -2,6 +2,12 @@
 
 ---
 
+## 2026-11-30 — agy tries the next model when one has no capacity; scratch cleanup job
+
+- **Fixed:** a "503 UNAVAILABLE: No capacity available" / "high traffic" reply ended the whole agy call (06:20 UTC review on gpt-oss-120b-medium). It now skips that model ("no capacity" in `skipped`) and tries the next one, without marking quota, since it's momentary. It counts as the one pacing hop. An explicit `model=` still gets its own result.
+- **Added:** `scripts/agy-scratch-clean.py` (`just agy-scratch-clean [--dry-run] [--days N]`), daily at 04:15 from install.sh's cron list, logging to `state/agy-scratch-clean.log`. It deletes files in `~/.cache/agy-scratch` older than 14 days (`AGY_SCRATCH_DAYS`), then empty folders that were already old, so a job that just started keeps its fresh folder. Symlinks are never followed and nothing outside the root is touched.
+- **Tests:** `tests/conftest.py` now gives every test its own agy log folders. A failing fake agy call used to copy the host's newest real agy log into the repo's `state/agy-logs`. Written by Codex; the fresh-folder rule and log isolation were done here after review.
+
 ## 2026-11-30 — agy runs at a human pace
 
 - **Added:** agy starts are paced across every session on the host (William 11-30: keep agy but "use it like a human would"; Google's Antigravity FAQ bars wrapping `agy -p` in Claude Code on consumer plans). There's a 60 s minimum gap between real agy launches (a call waits up to 300 s for it), at most 12 launches in any rolling hour, and at most one fallback model after a quota failure within one call. A paced call returns `agy_paced` with `retry_after` and hint "use ask_codex". Local models, Codex, and calls refused before launch don't count. Shared state lives in `state/agy-pace.json` (flock + atomic replace; delete it to reset). `delegate_status` shows `agy_pace`. Knobs: `AGY_PACE_MIN_GAP_S`, `AGY_PACE_MAX_WAIT_S`, `AGY_PACE_PER_HOUR`, `AGY_PACE_MAX_HOPS`; `AGY_PACE_OFF=1` turns it off. Measured before: 119 launches in 24 h, up to 29 an hour and 12 in 10 minutes. No automation is disguised; this is pacing only.
