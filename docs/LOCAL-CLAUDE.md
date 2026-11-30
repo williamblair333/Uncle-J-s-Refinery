@@ -4,6 +4,8 @@
 
 When Claude's usage runs out, William can run Claude Code on the local Heretic model. Every hook, skill, MCP server and CLAUDE.md rule still applies.
 
+To set up Heretic itself (download, GPU, config), see [How to set up and run the local AI](LOCAL-AI.md).
+
 ## Run it
 
 ```text

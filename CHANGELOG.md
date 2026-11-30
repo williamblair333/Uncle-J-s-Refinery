@@ -2,6 +2,10 @@
 
 ---
 
+## 2026-11-30 — How to set up and run the local AI
+
+- **Docs:** `docs/LOCAL-AI.md`, a how-to for a person rebuilding the local model: CDI GPU access, the pinned Hugging Face download (`Youssofal/Qwen3.6-35B-A3B-Abliterated-Heretic-GGUF` @ `4c22107`), `config/ask_local.env` (gitignored, so it has to be made by hand), `just gpu mtw2`, checks with expected numbers, the four ways to use it, and a troubleshooting table. A cold reader answered 5/5 setup questions from the page alone; its six gaps were fixed (prerequisites, `/opt/models` ownership, `daemon.json` syntax, the fresh-machine path, two undefined names, how to keep `just chat` running). Linked from README, STACK.md and LOCAL-CLAUDE.md.
+
 ## 2026-11-30 — local-claude; tool-pick gate
 
 - **Fixed:** tool-pick gate tests bring their own word list. Gitea CI has no `/usr/share/dict/words`, so 3 false-hit cases failed there while passing on this host.

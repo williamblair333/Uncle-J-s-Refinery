@@ -1,5 +1,11 @@
 # Handoff — Uncle J's Refinery
 
+## 2026-11-30 (b6, late) — local AI documented for a human rebuild
+
+- **`docs/LOCAL-AI.md`** is the human guide; the cold reader answered 5/5 (CHANGELOG).
+- **Next, script:** `scripts/gpu-mode.sh` mtw2 runs `docker stop ollama` with no `|| true`, so on a host without an Ollama container it stops after writing `state/gpu-mode` and before starting Heretic. The guide gives the by-hand path for now. Fix: tolerate a missing container. It's a scripts/ change, so pre-mortem first.
+- **Next, hook false positive:** the source-read guard blocked `head`/`find` on `/opt/models/gguf/...`, which is outside the repo (its message says source outside the repo is allowed). Seen twice on 11-30; `state/hook-blocks.log` has both.
+
 ## 2026-11-30 — local-claude + tool-pick gate
 
 - **`just local-claude check` passes** (11-30 b6, after the GPU went to `just gpu mtw2`): from 2 × 32k the launcher resized Heretic to 2 × 131072 and answered in 262 s (871 s / timeouts before, when Heretic had 3 GB of GPU). State lives per checkout: run it from the main checkout, or copy `state/gpu-mode` into a worktree, or it restarts Heretic in shared mode. CI's 3 tool-pick-gate failures were the missing CI dictionary; the tests now bring their own word list.

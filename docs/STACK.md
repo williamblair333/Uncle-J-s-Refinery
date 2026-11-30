@@ -147,6 +147,8 @@ Claude can hand a small task, such as summarizing a file, to a model running on 
 
 The server cannot run shell commands or write files. It refuses paths that look like they contain credentials. Keep the final answer with Claude.
 
+To set it up from scratch on a new machine, follow [How to set up and run the local AI](LOCAL-AI.md).
+
 **Starting it.**
 ```bash
 just ask-local-up        # starts the backend config/ask_local.env names (heretic on this host)
