@@ -5,6 +5,12 @@
 - **spore's request (requests/done/2026-11-30-agy-lint-and-server-commit.md):** items 2 and 3 landed (CHANGELOG). spore runs lint through agy by adding a `lint` recipe to its justfile and calling `just lint`; spore owns that. Restart sessions (or `/mcp` reconnect delegate) to load it.
 - **Item 4 (mtw2's jail ask) is the next PR.** Cause found: `sandbox-run`, which the python/pytest shims call, mounts an empty tmpfs on `$HOME` and binds only `/usr`, `/etc`, uv and cwd, so the jail's read-only extras (the M2TW folder, partikus, jscrub, rhcsa-lab's simulator) aren't visible to code run through it. mtw2's 11-30 05:45 job got FileNotFoundError on the game files that way. Plan: the jail hands sandbox-run its mounted extras list through a read-only file; recreate only the `~/.steam/steam` symlink (the folder `~/.steam` holds `steam.token`, so never mount it); and add a host-visible per-project scratch dir (`~/.cache/agy-scratch/<project>`) that agy's ad-hoc scripts survive in, named in the prompt preamble.
 
+## 2026-11-30 — stray files landed
+
+- The main checkout's uncommitted `config/preflight-trusted.txt` and `uv.lock` changes and the untracked `global-skills/{agent-incident-damage-audit,land-another-sessions-work,pin-upstream-gpu-tool}` were all legitimate, and they're committed now (CHANGELOG). Who made them isn't recorded; they were already present when the local-claude session started (git status at its start).
+- **Root cause still open:** auto-maintain edits `uv.lock` and writes skills, but it never commits and pushes them through a PR (memories auto-maintain-commits-without-pushing, auto-maintain-release-trigger). The healthcheck's hint ("auto-maintain.sh will commit these tonight") is wrong in practice: these waited 2 days. Fix: auto-maintain opens a PR for what it changes, or the hint names the real fix.
+- `test_delete_guard` fails on main (`/tmp/$f` loop case), and two more cases fail when the repo is checked out under `/tmp`. That's a delete-guard bug, not this change.
+
 ## 2026-11-30 — agy sandbox fixed
 
 - **agy's command sandbox loads again** (CHANGELOG). Already live: `apply_permissions.py` was run against `~/.gemini/antigravity-cli/settings.json` (backup `settings.json.bak`). **The jail's extras mask goes live only when the main checkout is back on main**, because jobs run the jail from there and it's on `feat/local-claude`.
