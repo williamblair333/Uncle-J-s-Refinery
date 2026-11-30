@@ -372,6 +372,13 @@ def _is_exhausted(out: dict) -> bool:
     return False
 
 
+def _is_capacity_failure(out: dict) -> bool:
+    text = f"{out.get('error', '')} {out.get('detail', '')}".lower()
+    return not out.get("ok") and bool(
+        re.search(r"\bunavailable\b|\bcode 503\b|no capacity available|high traffic", text)
+    )
+
+
 def _copy_agy_log(model: str, started: float, conversation_id: str | None = None) -> str | None:
     """Copy the agy run's CLI log on failure to state/agy-logs, keeping newest 50.
 
@@ -663,6 +670,7 @@ def run_agy(prompt: str, cwd: str | None = None, model: str | None = None,
         out = {k: v for k, v in out.items() if v is not None and v != [] and v != {} and v != ""}
         out["ok"] = bool(out.get("ok"))
         out["model"] = m
+        capacity_failure = _is_capacity_failure(out)
         if not out["ok"]:
             log_path = _copy_agy_log(m, started, out.get("conversation_id"))
             if log_path:
@@ -673,7 +681,12 @@ def run_agy(prompt: str, cwd: str | None = None, model: str | None = None,
         if out["ok"] and tier == "review" and (unread := review_unread(prompt, cwd, out.get("read_paths"))):
             out.update(ok=False, error="review_skipped_files", unread=unread, hint=_REVIEW_HINT)
         _log("agy", m, started, out, cwd=cwd)
-        if _is_exhausted(out):
+        if capacity_failure:
+            if not model:
+                exhausted_starts += 1
+                skipped.append({"model": m, "reason": "no capacity"})
+                continue
+        elif _is_exhausted(out):
             pools = routing.get("quota_pools", [])
             until = mark_exhausted(m, f"{out.get('error', '')} {out.get('detail', '')} {out.get('response', '')}",
                                    pools=pools)
