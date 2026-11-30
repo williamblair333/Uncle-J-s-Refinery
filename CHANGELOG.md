@@ -2,6 +2,11 @@
 
 ---
 
+## 2026-11-30 — local-claude; tool-pick gate
+
+- **Added:** `just local-claude` runs Claude Code on local Heretic when Claude's usage runs out, and every hook, skill, MCP server and CLAUDE.md rule still applies (`docs/LOCAL-CLAUDE.md`). llama-server serves the Anthropic Messages API itself. One thing breaks it: Claude Code sends hook context as `role: "system"` messages mid-conversation, and Qwen's template answers 500 on those. `scripts/local-claude/proxy.py` (127.0.0.1:8094) folds them into the user turn and leaves the system prompt byte-identical. Appending them to the system prompt instead broke llama.cpp's prefix cache: 442 s for 3 turns, against 225 s for 4 once fixed. The launcher restarts Heretic with a 128k slot only when it's idle and not in mtw2 mode, and passes `CLAUDE_CODE_ATTRIBUTION_HEADER=0` through `--settings`. `just local-claude check` is the smoke test to run after Claude Code updates. Measured: a jcodemunch MCP lookup answered correctly in 4 turns. Alternatives scan: `review/alternatives/2026-11-30-local-agent-harness.md`. It compared opencode, Goose, Qwen Code, oh-my-pi, Crush, Aider and OpenHands; only Claude Code keeps the hooks unchanged, and Qwen Code is the backup worth testing.
+- **Added:** `tool-pick-gate` Stop hook (`scripts/tool_pick_gate.py`). When a reply recommends named tools that no alternatives scan from the last 12 h covers, it forces one retry. The incident: today opencode/Goose were named from memory as "candidates", and no search had run. Bench (`just tool-pick-gate-bench`, 30 days): it fired on 1 of 3,855 turn ends, the real miss. Kill switch: `TOOL_PICK_GATE=off`. `skill_router` now also routes "can I load up X", "as an alt/fallback" and "top candidates" to alternatives-scan (router-bench fire rate 2.0% → 2.2%).
+
 ## 2026-11-30 — index_local wording
 
 - **Fixed:** CLAUDE.md said "`index_local` needs explicit `paths=`", and agy read it as `paths` instead of `path`. lanscout's agy job got "'path' is a required property". The line now says `path=` (root) is required and `paths=[…]` is added on top (jdocmunch 1.151.6 schema). Same note in ROUTING-REFERENCE.

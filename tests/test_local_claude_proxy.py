@@ -1,0 +1,162 @@
+"""scripts/local-claude/proxy.py: fold mid-conversation system messages, keep the system prefix."""
+import importlib.util
+import json
+import threading
+import time
+import urllib.error
+import urllib.request
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+spec = importlib.util.spec_from_file_location("lc_proxy", ROOT / "scripts" / "local-claude" / "proxy.py")
+proxy = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(proxy)
+
+SYSTEM = [{"type": "text", "text": "You are Claude Code."}, {"type": "text", "text": "env"}]
+
+
+def test_no_system_messages_is_untouched():
+    d = {"system": SYSTEM, "messages": [{"role": "user", "content": "hi"}]}
+    out, moved = proxy.fix_request(d)
+    assert moved == 0 and out is d
+
+
+def test_system_after_user_folds_into_that_user_turn():
+    d = {"system": SYSTEM, "messages": [
+        {"role": "user", "content": "run cat"},
+        {"role": "system", "content": "SessionStart hook context"},
+    ]}
+    out, moved = proxy.fix_request(d)
+    assert moved == 1
+    assert [m["role"] for m in out["messages"]] == ["user"]
+    texts = [b["text"] for b in out["messages"][0]["content"]]
+    assert texts[0] == "run cat"
+    assert texts[1] == "<system-reminder>\nSessionStart hook context\n</system-reminder>"
+
+
+def test_system_prompt_is_left_byte_identical():
+    # appending to the system prompt kills llama-server's prefix cache
+    d = {"system": SYSTEM, "messages": [{"role": "user", "content": "a"}, {"role": "system", "content": "b"}]}
+    out, _ = proxy.fix_request(d)
+    assert out["system"] == SYSTEM
+
+
+def test_leading_system_message_becomes_a_user_turn_and_merges_with_the_next():
+    d = {"messages": [
+        {"role": "system", "content": [{"type": "text", "text": "deferred tools"}]},
+        {"role": "user", "content": [{"type": "text", "text": "go"}]},
+    ]}
+    out, moved = proxy.fix_request(d)
+    assert moved == 1
+    assert [m["role"] for m in out["messages"]] == ["user"]
+    assert [b["text"] for b in out["messages"][0]["content"]] == [
+        "<system-reminder>\ndeferred tools\n</system-reminder>", "go"]
+
+
+def test_system_after_assistant_starts_a_user_turn_that_absorbs_the_tool_result():
+    d = {"messages": [
+        {"role": "user", "content": "q"},
+        {"role": "assistant", "content": [{"type": "tool_use", "id": "t1", "name": "Bash", "input": {}}]},
+        {"role": "system", "content": "reminder"},
+        {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t1", "content": "ok"}]},
+    ]}
+    out, moved = proxy.fix_request(d)
+    assert moved == 1
+    roles = [m["role"] for m in out["messages"]]
+    assert roles == ["user", "assistant", "user"]
+    types = [b["type"] for b in out["messages"][2]["content"]]
+    assert types == ["tool_result", "text"]  # tool_result must lead the turn after tool_use
+
+
+def test_roles_alternate_after_fix():
+    d = {"messages": [
+        {"role": "user", "content": "1"}, {"role": "system", "content": "s1"},
+        {"role": "system", "content": "s2"}, {"role": "user", "content": "2"},
+        {"role": "assistant", "content": "a"}, {"role": "system", "content": "s3"},
+    ]}
+    out, moved = proxy.fix_request(d)
+    assert moved == 3
+    roles = [m["role"] for m in out["messages"]]
+    assert all(a != b for a, b in zip(roles, roles[1:])), roles
+
+
+def _serve(handler_cls):
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), handler_cls)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    return srv
+
+
+def test_proxy_forwards_fixed_body_and_streams_reply(tmp_path, monkeypatch):
+    seen = {}
+
+    class Upstream(BaseHTTPRequestHandler):
+        def do_POST(self):
+            seen["path"] = self.path
+            seen["body"] = json.loads(self.rfile.read(int(self.headers["content-length"])))
+            body = b'event: message_stop\ndata: {}\n\n'
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *a):
+            pass
+
+    monkeypatch.setattr(proxy, "LOG", tmp_path / "lc.jsonl")
+    up = _serve(Upstream)
+    px = _serve(proxy.make_handler(f"http://127.0.0.1:{up.server_address[1]}"))
+    req = urllib.request.Request(
+        f"http://127.0.0.1:{px.server_address[1]}/v1/messages?beta=true",
+        data=json.dumps({"system": SYSTEM, "messages": [
+            {"role": "user", "content": "x"}, {"role": "system", "content": "y"}]}).encode(),
+        headers={"content-type": "application/json"}, method="POST")
+    with urllib.request.urlopen(req, timeout=10) as r:
+        assert r.status == 200
+        assert b"message_stop" in r.read()
+    assert seen["path"] == "/v1/messages?beta=true"
+    assert [m["role"] for m in seen["body"]["messages"]] == ["user"]
+    log = tmp_path / "lc.jsonl"
+    for _ in range(100):  # the proxy logs after the reply's last chunk, so wait for it
+        if log.exists() and log.read_text().strip():
+            break
+        time.sleep(0.02)
+    rec = json.loads(log.read_text().splitlines()[-1])
+    assert rec["moved_system"] == 1 and rec["status"] == 200
+    up.shutdown(); px.shutdown()
+
+
+def test_proxy_reports_unreachable_upstream_as_502(tmp_path, monkeypatch):
+    monkeypatch.setattr(proxy, "LOG", tmp_path / "lc.jsonl")
+    px = _serve(proxy.make_handler("http://127.0.0.1:9"))  # discard port: nothing listens
+    req = urllib.request.Request(f"http://127.0.0.1:{px.server_address[1]}/v1/messages",
+                                 data=b'{"messages": []}', method="POST")
+    try:
+        urllib.request.urlopen(req, timeout=10)
+        raise AssertionError("expected HTTPError")
+    except urllib.error.HTTPError as e:
+        assert e.code == 502
+        assert b"unreachable" in e.read()
+    px.shutdown()
+
+
+def test_parse_result_skips_hook_output_and_reads_result_object():
+    text = ('hook said hi\n{"partial": true\n'
+            '{"total_cost_usd":0,"is_error":false,"num_turns":2,"result":"PONG",'
+            '"type":"result","duration_ms":97239}\n')
+    assert proxy.parse_result(text) == (True, "PONG (97 s, 2 turns)")
+
+
+def test_parse_result_reports_error_and_missing_result():
+    err = '{"is_error":true,"result":"Prompt is too long","type":"result","duration_ms":725,"num_turns":1}'
+    ok, summary = proxy.parse_result(err)
+    assert not ok and "Prompt is too long" in summary
+    assert proxy.parse_result("") == (False, "no result object in claude output")
+
+
+def test_health_endpoint():
+    px = _serve(proxy.make_handler("http://127.0.0.1:9"))
+    with urllib.request.urlopen(f"http://127.0.0.1:{px.server_address[1]}/local-claude/health", timeout=5) as r:
+        assert json.loads(r.read())["ok"] is True
+    px.shutdown()

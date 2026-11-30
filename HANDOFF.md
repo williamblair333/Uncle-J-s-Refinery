@@ -1,5 +1,16 @@
 # Handoff — Uncle J's Refinery
 
+## 2026-11-30 — local-claude + tool-pick gate
+
+- **local-claude works end to end (MCP lookup in 4 turns, 225 s), but the final `just local-claude check` hasn't passed yet.** It timed out at 900 s because RAM was under pressure (swap 6/6 GB, load 12), which dropped Heretic's prefill from about 600 to 33 tok/s. Rerun it when the host is quiet. If it still fails, read `state/local-claude.jsonl`.
+- **Heretic is running at a 131072 context** (restarted by hand for testing). A plain `just heretic up -d` returns it to 32k; `just local-claude` raises it again when idle.
+- **After merge, deploy:** run `./install-reliability.sh` to wire the tool-pick-gate Stop hook into settings.json (the discipline/ symlink is picked up by its glob). Session d8 also asked for `scripts/refinery-doctor.sh --fix` and `features/antigravity/install_rules.py` for #437/#438.
+- **Open follow-ups:**
+  1. session-edit-guard treated local-claude check's headless `claude` (cwd `/tmp/tmp.*`) as a live session and blocked all of `/tmp`, scratchpads included. It should key on that process's own directory.
+  2. agy (Gemini Flash) is still auto-denied `python3 -c` and `bash scripts/lint.sh` in headless mode (2 of today's runs here; spore reported the same).
+  3. Test Qwen Code as the local backup (cheapest test in the alternatives report).
+  4. Grok and Claude as delegate targets from a local session: `ask_openai` needs an xAI key (William's call); an `ask_claude` tool isn't built.
+
 ## 2026-11-30 — index_local wording
 
 - **CLAUDE.md index_local line reworded** (CHANGELOG). After merge, run `scripts/refinery-doctor.sh --fix` and `features/antigravity/install_rules.py` to deploy.

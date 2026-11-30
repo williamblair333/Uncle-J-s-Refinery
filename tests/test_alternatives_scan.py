@@ -178,6 +178,11 @@ def test_gate_fails_open_and_ignores_other_tools(state):
     "can you look at this tool https://github.com/freriadoc/Avalon",
     "analyze this repo for me",
     "review /home/bill/Downloads/125b-local-performance-handoff.md",
+    # Refinery 2026-11-30: choosing a stand-in for Claude Code went unrouted
+    "if claude is out of usage can I load up codex and run through uncle j's tools like you",
+    "let's shelve codex replace claude code as alt for now",
+    "these are top candidates based on your rsearch?",
+    "what should we keep as a fallback when the GPU box is down",
 ])
 def test_router_names_alternatives_scan(prompt):
     assert "alternatives-scan" in [s for s, _ in sr.route(prompt)]
@@ -191,6 +196,9 @@ def test_router_names_alternatives_scan(prompt):
     # bench 2026-11-03 false hit: "review" is the folder here
     "put that note in debian how to guide folder here under review folder cause I want one of the "
     "ssh tools to incorporate it",
+    "can I see the diff before you push",
+    "make a backup of the config first",
+    "how to run codex from cli here",
 ])
 def test_router_skips_alternatives_scan(prompt):
     assert "alternatives-scan" not in [s for s, _ in sr.route(prompt)]

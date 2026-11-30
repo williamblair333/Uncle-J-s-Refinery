@@ -73,6 +73,10 @@ workaround-bench *args:
 ask-gate-bench *args:
     python3 scripts/ask_gate.py --replay {{args}}
 
+# tool-pick-gate bench: replies that recommend named tools, on real transcripts (default 30 days)
+tool-pick-gate-bench *args:
+    python3 scripts/tool_pick_gate.py --replay {{args}}
+
 # chance-check bench: labelled cases by default; --replay N checks N random real turn ends and prints every flag
 chance-bench *args:
     python3 scripts/chance_check.py {{ if args == "" { "--bench" } else { args } }}
@@ -170,6 +174,11 @@ ask-local-up:
 # ask_local's abliterated model (llama-server, 127.0.0.1:8090): just heretic up -d | down | logs (up via dcup)
 heretic *args:
     ./scripts/heretic.sh {{args}}
+
+# Claude Code on local Heretic, all hooks/skills/MCP intact (when Claude is out of usage): just local-claude [claude args] | check | proxy | stop
+[positional-arguments]
+local-claude *args:
+    ./scripts/local-claude.sh "$@"
 
 # who gets the GPU: just gpu mtw2 --accept-klarheit-loss (Heretic takes it; Klarheit loses its slots) | shared | status
 gpu *args:
