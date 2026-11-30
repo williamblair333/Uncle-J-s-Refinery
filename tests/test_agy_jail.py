@@ -241,6 +241,20 @@ def test_extra_paths_are_read_only_and_never_override_local_only(box):
     assert "skipping extra" in r.stderr
 
 
+# 2026-11-30: agy's settings no longer carry the ** read_file globs (its sandbox refuses them), so
+# the jail's mask is the only thing hiding secret-named files, in extras as well as the job repo.
+@pytest.mark.parametrize("name", [".env", "prod.env", "id_rsa", "aws_creds.json", "deep/my-secret.txt"])
+def test_secret_named_files_in_an_extra_read_empty(box, name):
+    extra = box["tmp"] / "extra"
+    (extra / name).parent.mkdir(parents=True, exist_ok=True)
+    (extra / "game.txt").write_text("GAMEFILE")
+    (extra / name).write_text("TOPSECRET")
+    r = run(box, f"cat {extra}/game.txt; cat {extra}/{name}", AGY_JAIL_EXTRA=str(extra))
+    assert r.returncode == 0, r.stderr
+    assert "GAMEFILE" in r.stdout
+    assert "TOPSECRET" not in r.stdout
+
+
 def test_the_private_list_being_missing_refuses(box, tmp_path):
     copy = tmp_path / "copy" / "features" / "antigravity"
     copy.mkdir(parents=True)

@@ -1,5 +1,11 @@
 # Handoff — Uncle J's Refinery
 
+## 2026-11-30 — agy sandbox fixed
+
+- **agy's command sandbox loads again** (CHANGELOG). Already live: `apply_permissions.py` was run against `~/.gemini/antigravity-cli/settings.json` (backup `settings.json.bak`). **The jail's extras mask goes live only when the main checkout is back on main**, because jobs run the jail from there and it's on `feat/local-claude`.
+- **Now unnecessary:** the `BypassSandbox: true` line in `rules-block.md`, and the wrapper's sandbox-error check (keep that one as a guard). Removing the line frees characters under agy's 24,000-character cap; it needs `install_rules.py` after.
+- **The other agy failures on 11-30 are separate:** 4 print timeouts, 2 auto-denied actions, 2 brief_lint. This fix covers only the sandbox share of the 5 tool-call failures.
+
 ## 2026-11-30 — index_local wording
 
 - **CLAUDE.md index_local line reworded** (CHANGELOG). After merge, run `scripts/refinery-doctor.sh --fix` and `features/antigravity/install_rules.py` to deploy.

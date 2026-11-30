@@ -2,6 +2,11 @@
 
 ---
 
+## 2026-11-30 — agy's command sandbox works again
+
+- **Fixed:** agy built its per-command sandbox from our deny list and refused every command when an entry was a glob ("globs not supported", the seven `**` secret-name rules) or relative ("deny .git/: non-absolute file path", `write_file(.git/)`). 11-29's answer was a rule telling agy to set `BypassSandbox`; Gemini Flash didn't always follow it (lanscout 11-30). `apply_permissions.py` now writes only sandbox-loadable denies into agy's `settings.json` (command, mcp, and file rules on absolute glob-free paths). `permissions.json` keeps the globs, because delegate's packet guard reads them. Live test with BypassSandbox off: before, 3 of 3 commands refused; after, 3 of 3 ran, and their output matched the real output.
+- **Changed:** the jail now masks secret-named files in the read-only extras too, since the jail is the only wall once the globs are gone. The two local-only env files (mtw2, gitea) get exact deny rules. Tests: stripped rules are absolute; every stripped glob is in the jail's mask list; local-only paths keep an exact deny; the packet guard's globs stay; extras' secrets read empty. Pre-mortem: 3 MEDIUM (acknowledged by William) + 3 LOW.
+
 ## 2026-11-30 — index_local wording
 
 - **Fixed:** CLAUDE.md said "`index_local` needs explicit `paths=`", and agy read it as `paths` instead of `path`. lanscout's agy job got "'path' is a required property". The line now says `path=` (root) is required and `paths=[…]` is added on top (jdocmunch 1.151.6 schema). Same note in ROUTING-REFERENCE.

@@ -137,6 +137,7 @@ for p in "$R/.venv" "$HERE" "$R/scripts/ask_local" "$R/scripts/live_preview"; do
 done
 
 # Named extras, read-only. A local-only path is never mounted, whatever the list says.
+mounted_extras=()
 if [[ -f "$EXTRA" ]]; then
     mapfile -t extras < <({ read_paths < "$EXTRA"; printf '%s\n' "${AGY_JAIL_EXTRA:-}" | tr ':' '\n' | read_paths; })
     for e in "${extras[@]}"; do
@@ -146,6 +147,7 @@ if [[ -f "$EXTRA" ]]; then
         done
         [[ -n "$blocked" ]] && { echo "agy-jail: skipping extra $e: it overlaps a local-only path" >&2; continue; }
         a+=(--ro-bind-try "$e" "$e")
+        mounted_extras+=("$e")
     done
 fi
 
@@ -191,6 +193,19 @@ while IFS= read -r -d '' f; do
 done < <(find "$root" -xdev \( "${skip[@]}" \) -prune -o \( -type f -o -type d -o -type l \) \
     \( -name .env -o -name '.env.*' -o -name '*.env' -o -name 'id_rsa*' -o -name 'id_ed25519*' \
        -o -iname '*creds*' -o -iname '*credentials*' -o -iname '*secret*' \) -prune -print0)
+
+# The same names in the read-only extras. agy's settings carry no glob read_file denies (its sandbox
+# refuses them, 11-30), so this mask is all that hides them. Read-only, so no tracked-file exception.
+for e in ${mounted_extras[@]+"${mounted_extras[@]}"}; do
+    [[ -n "$e" && -d "$e" ]] || continue
+    while IFS= read -r -d '' f; do
+        [[ -L "$f" ]] && continue    # a link is masked by what it names, if that's visible at all
+        mask "$f"
+    done < <(find "$e" -xdev \( -name .git -o -name .venv -o -name node_modules \) -prune -o \
+        \( -type f -o -type d \) \
+        \( -name .env -o -name '.env.*' -o -name '*.env' -o -name 'id_rsa*' -o -name 'id_ed25519*' \
+           -o -iname '*creds*' -o -iname '*credentials*' -o -iname '*secret*' \) -prune -print0)
+done
 
 # A clean environment: tokens in the caller's stay out.
 a+=(--clearenv --setenv HOME "$HOME" --setenv PATH "$JOB_PATH" --setenv AGY_JAIL 1)
