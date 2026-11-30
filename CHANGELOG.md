@@ -2,6 +2,12 @@
 
 ---
 
+## 2026-11-30 — stray skills, lock and preflight list committed
+
+- **Fixed:** three global skills had been live since Nov 28–29 (symlinked into `~/.claude/skills`) but were never committed: `agent-incident-damage-audit`, `land-another-sessions-work`, `pin-upstream-gpu-tool`. The healthcheck failed on `untracked-skills` the whole time; its hint says auto-maintain commits these, but auto-maintain never pushes. They're now committed and listed in `docs/SKILLS.md`.
+- **Fixed:** `uv.lock` now matches the installed packages (jcodemunch 1.108.482 → 1.108.510, jdatamunch 1.33.1 → 1.33.4, jdocmunch 1.151.3 → 1.151.6). auto-maintain had upgraded them without committing the lock.
+- **Fixed:** `config/preflight-trusted.txt` now lists `/opt/proj/autark` and `/opt/proj/write_well`. Both have a `.claude/preflight.toml`; the lines had been edited in the main checkout but never committed.
+
 ## 2026-11-30 — agy's command sandbox works again
 
 - **Fixed:** agy built its per-command sandbox from our deny list and refused every command when an entry was a glob ("globs not supported", the seven `**` secret-name rules) or relative ("deny .git/: non-absolute file path", `write_file(.git/)`). 11-29's answer was a rule telling agy to set `BypassSandbox`; Gemini Flash didn't always follow it (lanscout 11-30). `apply_permissions.py` now writes only sandbox-loadable denies into agy's `settings.json` (command, mcp, and file rules on absolute glob-free paths). `permissions.json` keeps the globs, because delegate's packet guard reads them. Live test with BypassSandbox off: before, 3 of 3 commands refused; after, 3 of 3 ran, and their output matched the real output.
