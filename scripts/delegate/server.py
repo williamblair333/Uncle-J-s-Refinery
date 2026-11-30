@@ -450,7 +450,7 @@ def _iso(ts: float) -> str:
 
 
 _STATUS_ERROR_HINT = ("zero-token ERROR is usually an expired login or exhausted AI Pro quota; "
-                      "run `agy` in a terminal, else fall back to ask_heretic or do it yourself")
+                      "run `agy` in a terminal, else fall back to ask_codex or ask_heretic, or do it yourself")
 _LOCAL_CANNOT = "local model cannot read files or edit"
 
 
@@ -709,7 +709,7 @@ def run_agy(prompt: str, cwd: str | None = None, model: str | None = None,
     if refused:
         return {**refused, "skipped": skipped}
     return {"ok": False, "error": f"all models in tier {tier} exhausted", "skipped": skipped,
-            "hint": "fall back to ask_heretic / ask_local, or do it yourself"}
+            "hint": "fall back to ask_codex, then ask_heretic / ask_local, or do it yourself"}
 
 
 def _secret_globs() -> list[str]:
