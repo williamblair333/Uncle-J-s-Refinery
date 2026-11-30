@@ -5,6 +5,7 @@ shapes are copied from real agy 1.3.5 runs (2026-10-15)."""
 import importlib.util
 import json
 import os
+import re
 import shutil
 import stat
 import subprocess
@@ -409,6 +410,45 @@ def test_merge_keeps_other_keys_and_is_idempotent(tmp_path):
     assert oct(settings.stat().st_mode & 0o777) == "0o600"
     assert perms.apply(settings, rules) is False          # unchanged: no rewrite
     assert (tmp_path / "settings.json.bak").exists()
+
+
+def _shipped_rules():
+    return json.loads((REPO / "features/antigravity/permissions.json").read_text())
+
+
+def test_agy_settings_carry_no_glob_read_file_rules():
+    # 11-29/11-30: agy's command sandbox refuses "deny **/.env: globs not supported" and the job dies
+    # ... and "deny .git/: non-absolute file path" (11-30 live test): file rules must be absolute
+    out = perms.for_agy(_shipped_rules())
+    files = [r for r in out["deny"] if not r.startswith(("command(", "mcp("))]
+    assert files and all(r[r.index("(") + 1:].startswith("/") and "*" not in r for r in files), files
+    assert "command(rm)" in out["deny"] and "mcp(memweave/*)" in out["deny"]   # other denies stay
+    assert "read_file(/opt/proj/business)" in out["deny"]
+
+
+def test_permissions_json_keeps_secret_globs_for_the_packet_guard():
+    # delegate/server.py _secret_globs() reads these; removing them would let packets carry secrets
+    deny = _shipped_rules()["deny"]
+    assert {"read_file(**/.env)", "read_file(**/*secret*)", "read_file(**/id_rsa*)"} <= set(deny)
+
+
+def test_every_stripped_glob_is_masked_by_the_jail():
+    # the jail is the wall once the globs are gone: each glob's name pattern must be in its find
+    jail = (REPO / "features/antigravity/agy-jail").read_text()
+    names = set(re.findall(r"-i?name '?([^' )\\]+)'?", jail))
+    for r in _shipped_rules()["deny"]:
+        if r.startswith("read_file(") and "*" in r:
+            pat = r[len("read_file("):-1].removeprefix("**/")
+            assert pat in names, f"{r} is stripped from agy's settings but the jail doesn't mask {pat}"
+
+
+def test_local_only_paths_keep_an_exact_deny_in_agys_settings():
+    deny = perms.for_agy(_shipped_rules())["deny"]
+    rules = [r[len("read_file("):-1].rstrip("/") for r in deny if r.startswith("read_file(")]
+    for raw in (REPO / "config/delegate-local-only.txt").read_text().splitlines():
+        path = raw.split("#", 1)[0].strip().rstrip("/")
+        if path:
+            assert any(path == r or path.startswith(r + "/") for r in rules), f"{path} lost its deny"
 
 
 def test_merge_creates_missing_file(tmp_path):

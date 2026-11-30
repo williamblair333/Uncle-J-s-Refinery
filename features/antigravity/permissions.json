@@ -112,6 +112,8 @@
     "mcp(memweave/*)",
     "read_file(/opt/proj/gitea/runner-config.yaml)",
     "read_file(/opt/proj/gitea/state/)",
+    "read_file(/opt/proj/games/mtw2/.env)",
+    "read_file(/opt/proj/gitea/stack.env)",
     "read_file(**/*.env)"
   ],
   "ask": []

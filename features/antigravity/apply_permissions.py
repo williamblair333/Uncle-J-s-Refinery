@@ -76,6 +76,27 @@ def with_extras(rules: dict, reads: list[str]) -> dict:
     return {**rules, "allow": allow}
 
 
+def _sandbox_loadable(rule: str) -> bool:
+    """command(...) and mcp(...) rules, or a file rule on an absolute path with no glob."""
+    name, _, rest = rule.partition("(")
+    if name in ("command", "mcp"):
+        return True
+    path = rest[:-1]
+    return path.startswith("/") and not any(c in path for c in "*?[")
+
+
+def for_agy(rules: dict) -> dict:
+    """rules without the file denies agy's command sandbox can't load.
+
+    agy builds its per-command sandbox from the deny list and refuses every command when one
+    entry is a glob ("deny **/.env: globs not supported", 11-29: 23 of 135 commands; 11-30
+    lanscout) or relative ("deny .git/: non-absolute file path", 11-30 live test). Those rules go:
+    the jail masks the secret names on disk (agy-jail, find -name/-iname) and makes .git hooks and
+    config read-only, which is the real wall; tests keep the lists in step. permissions.json keeps
+    them: delegate's packet guard (_secret_globs) reads the globs from there."""
+    return {**rules, "deny": [r for r in rules.get("deny", []) if _sandbox_loadable(r)]}
+
+
 def apply(settings: Path, rules: dict) -> bool:
     """Set settings['permissions'] = rules. Returns True when the file changed."""
     settings = Path(settings)
@@ -103,7 +124,7 @@ def main(argv=None) -> int:
     reads = extra_reads()
     for r in reads:
         print(f"from {EXTRA.name}: {r}")
-    changed = apply(args.settings, with_extras(rules, reads))
+    changed = apply(args.settings, for_agy(with_extras(rules, reads)))
     print(f"{'updated' if changed else 'unchanged'}: {args.settings}")
     return 0
 
