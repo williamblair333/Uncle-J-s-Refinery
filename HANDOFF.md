@@ -3,6 +3,7 @@
 ## 2026-11-30 — ask_local wake retry
 
 - **ask_local now waits out a Heretic wake crash** (CHANGELOG). Restart sessions (or `/mcp` reconnect ask_local) to load it. The stopgap now exists twice (`local_chat._ask_heretic`, `ask_local`); the real fix (no idle sleep, or a llama.cpp fix for #30528) is still William's call (memory: heretic-wake-refit-watch).
+- **Not measured:** how long Heretic takes to become healthy after a wake crash. The container restarted 2 s after it; the 240 s wait assumes the ~107 s wake measured 11-25.
 
 ## 2026-11-30 — writing-docs skill
 

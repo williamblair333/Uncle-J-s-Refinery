@@ -96,7 +96,7 @@ WAKE_GIB = float(_setting("ASK_LOCAL_WAKE_GIB", "2.5"))
 LOAD_TTL_S = {"ollama": 120, "openai": 240}
 # llama-server can abort its reload on wake from sleep (llama.cpp #30528, closed unmerged)
 # and Docker restarts it. A dropped connection or a 503 then means "wait for /health and
-# retry once", like local_chat._ask_heretic. 2026-11-30: the restart took ~20 s.
+# retry once", like local_chat._ask_heretic. 2026-11-30: Docker restarted it 2 s after the crash; reload time unmeasured.
 WAKE_WAIT_S = 240
 WAKE_POLL_S = 2
 _sleep = time.sleep
