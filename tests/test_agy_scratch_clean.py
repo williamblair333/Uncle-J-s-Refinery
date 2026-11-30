@@ -56,7 +56,7 @@ def test_old_empty_folders_removed_and_root_kept(scratch):
 
 
 def test_a_fresh_empty_folder_stays(scratch):
-    # The jail creates a job's scratch folder at start; one made just before 04:15 is in use.
+    # The jail creates a job's scratch folder at start; one made just before the run is in use.
     fresh = scratch / "repo-1234abcd"
     fresh.mkdir(parents=True)
     assert clean().stdout == "0 files removed, 0 bytes freed, 0 folders removed\n"
@@ -137,7 +137,7 @@ ok() { :; }
     lines = (tmp_path / "crontab").read_text().splitlines()
     marker = "# uncle-j-agy-scratch-clean"
     assert lines.count(marker) == 1
-    command = (f'15 4 * * * python3 "{tmp_path}/scripts/agy-scratch-clean.py"'
+    command = (f'45 4 * * * python3 "{tmp_path}/scripts/agy-scratch-clean.py"'
                f' >> "{tmp_path}/state/agy-scratch-clean.log" 2>&1')
     assert lines.count(command) == 1
     assert lines[lines.index(marker) + 1] == command

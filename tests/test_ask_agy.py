@@ -413,6 +413,22 @@ def test_tool_tally_and_mcp_attribution(tmp_path):
     assert out["tools"] == {"run_command": 2, "mcp:jcodemunch": 1, "mcp": 1}
 
 
+# Refinery-96 11-30: a read-only review job wrote notes to its scratch folder and was auto-denied,
+# and fix_cause blamed it on "outside /opt/proj".
+def test_scratch_rules_cover_only_the_scratch_root(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    root = os.path.realpath(tmp_path / ".cache" / "agy-scratch")
+    assert perms.scratch_rules() == [f"read_file({root}/)", f"write_file({root}/)"]
+    assert all(perms._sandbox_loadable(r) for r in perms.scratch_rules())
+
+
+def test_fix_cause_does_not_call_the_scratch_folder_outside(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    note = tmp_path / ".cache" / "agy-scratch" / "repo-1234abcd" / "notes.txt"
+    assert not ask._is_outside_opt_proj(f"write {note}")
+    assert ask._is_outside_opt_proj(f"write {tmp_path / '.cache' / 'other' / 'x'}")
+
+
 # ── apply_permissions: merge without clobbering agy's own keys ──────────────
 
 def test_merge_keeps_other_keys_and_is_idempotent(tmp_path):

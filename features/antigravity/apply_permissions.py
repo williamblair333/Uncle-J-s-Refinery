@@ -69,6 +69,14 @@ def extra_reads(extra: Path = EXTRA, local_only: Path = LOCAL_ONLY, env=None) ->
     return rules
 
 
+def scratch_rules() -> list[str]:
+    """Read and write allows for the jobs' scratch root (~/.cache/agy-scratch, which the jail binds
+    writable). Without them a read-only job's notes there were auto-denied (11-30). Generated, so
+    no host path is committed."""
+    root = os.path.realpath(Path.home() / ".cache" / "agy-scratch")
+    return [f"read_file({root}/)", f"write_file({root}/)"]
+
+
 def with_extras(rules: dict, reads: list[str]) -> dict:
     """rules with reads appended to allow, in order, without duplicates."""
     allow = list(rules.get("allow", []))
@@ -124,6 +132,9 @@ def main(argv=None) -> int:
     reads = extra_reads()
     for r in reads:
         print(f"from {EXTRA.name}: {r}")
+    for r in scratch_rules():
+        print(f"scratch: {r}")
+    reads += scratch_rules()
     changed = apply(args.settings, for_agy(with_extras(rules, reads)))
     print(f"{'updated' if changed else 'unchanged'}: {args.settings}")
     return 0

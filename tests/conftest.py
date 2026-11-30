@@ -12,10 +12,11 @@ def _private_agy_pace(tmp_path, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
-def _private_agy_logs(tmp_path, monkeypatch):
+def _private_agy_logs(tmp_path_factory, monkeypatch):
     # A failed fake agy call copies "its" CLI log: without this, the newest real agy log on the host
     # lands in the repo's state/agy-logs and in the result (11-30). Tests that check the copy set
-    # their own folders on top.
-    (tmp_path / "agy-log-src").mkdir()
-    monkeypatch.setenv("DELEGATE_AGY_LOG_SRC", str(tmp_path / "agy-log-src"))
-    monkeypatch.setenv("DELEGATE_AGY_LOG_DIR", str(tmp_path / "agy-logs"))
+    # their own folders on top. A separate temp dir: tests that check tmp_path stays empty exist.
+    logs = tmp_path_factory.mktemp("agy-logs")
+    (logs / "src").mkdir()
+    monkeypatch.setenv("DELEGATE_AGY_LOG_SRC", str(logs / "src"))
+    monkeypatch.setenv("DELEGATE_AGY_LOG_DIR", str(logs / "copies"))
