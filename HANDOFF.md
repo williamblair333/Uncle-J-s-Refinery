@@ -1,5 +1,19 @@
 # Handoff — Uncle J's Refinery
 
+## 2026-11-30 — local-claude + tool-pick gate
+
+- **`just local-claude check` passes** (11-30 b6, after the GPU went to `just gpu mtw2`): from 2 × 32k the launcher resized Heretic to 2 × 131072 and answered in 262 s (871 s / timeouts before, when Heretic had 3 GB of GPU). State lives per checkout: run it from the main checkout, or copy `state/gpu-mode` into a worktree, or it restarts Heretic in shared mode. CI's 3 tool-pick-gate failures were the missing CI dictionary; the tests now bring their own word list.
+- **After a local-claude session** Heretic stays at 2 × 128k, which makes ask_local 3-4× slower while the CPU is busy. `just heretic up -d --force-recreate` restores 2 × 32k.
+- **After merge, deploy:** run `./install-reliability.sh` to wire the tool-pick-gate Stop hook into settings.json (the discipline/ symlink is picked up by its glob). Session d8 also asked for `scripts/refinery-doctor.sh --fix` and `features/antigravity/install_rules.py` for #437/#438.
+- **Open follow-ups:**
+  1. session-edit-guard treated local-claude check's headless `claude` (cwd `/tmp/tmp.*`) as a live session and blocked all of `/tmp`, scratchpads included. It should key on that process's own directory.
+  2. agy (Gemini Flash) is still auto-denied `python3 -c` and `bash scripts/lint.sh` in headless mode (2 of today's runs here; spore reported the same).
+  3. Test Qwen Code as the local backup (cheapest test in the alternatives report).
+  4. Codex review (2026-11-30) known limits, not fixed: the gate misses a plain-text name with no bold and no "X or Y" ("I recommend the opencode agent"); scan coverage reuses the download gate's substring matcher (a scan of "OpenCode" covers "OpenCode Router"; 3-letter names never match); the proxy doesn't decode chunked request bodies (Claude Code sends Content-Length); the installer's "already wired" check matches any command containing the hook name, like ask-gate's.
+  5. **PR #439 is open, not merged.** Merge it after (a) `just local-claude check` passes; the second run also missed: 871 s to the first answer, with swap still full. And (b) CI is green. CI's only failure, `test_delete_guard.py::test_allows[for f in a b; do rm -f /tmp/$f.txt; done]`, fails on origin/main 2501653 too, so it isn't from this PR: delete-guard now blocks a `/tmp/$f` loop variable.
+  6. mtw2-75 asks for agy's jail: bind-mount `~/.local/share/Steam/steamapps/common` read-only and give it a host-visible scratch dir instead of the tmpfs `/tmp`. Without that, the sim tests skip silently: agy shows "4 skipped" where the host shows 1.
+  7. Grok and Claude as delegate targets from a local session: `ask_openai` needs an xAI key (William's call); an `ask_claude` tool isn't built.
+
 ## 2026-11-30 (b6) — START HERE: local LLM delegatable; #449, #453 still open
 
 - **#450 and #452 merged and deployed** (cb3fd42). Doctor `--fix` and `install_rules.py` ran, and Heretic was recreated. Restart sessions, or `/mcp` reconnect ask_local + delegate, to load them.
