@@ -1,0 +1,150 @@
+# How to set up and run the local AI
+
+This guide gets the local model running on this machine, or on a new one. When it's done, Claude sessions can hand work to the local model. You can chat with it in a browser. If every cloud model is out of quota, you can run all of Uncle J on it.
+
+The local model is **Heretic**: Qwen3.6-35B-A3B, an "abliterated" (uncensored) build, quantized to Q4_K_M. It runs in llama.cpp's `llama-server` in Docker, on `127.0.0.1:8090`. Commands below run from the repo root, `/opt/proj/Uncle-J-s-Refinery`, unless a step says otherwise.
+
+## What you need
+
+- An NVIDIA GPU with at least 12 GB of memory. This host has an RTX 3060 (12 GB) on driver 580.142.
+- About 46 GB of RAM. The part of the model that doesn't fit on the GPU runs from RAM.
+- 23 GB of free disk under `/opt/models`.
+- Docker, the NVIDIA Container Toolkit (`nvidia-ctk`), `git`, `just`, `jq`, `uv`, and Claude Code.
+- The Hugging Face CLI (`hf`). Install it with `uv tool install huggingface_hub`.
+- Uncle J (this repo) cloned to `/opt/proj/Uncle-J-s-Refinery` and installed with `./install.sh`. The installer registers the `ask_local` and `delegate` tools with Claude Code, which is how Claude sessions reach the local model.
+
+Two names you'll see: **Klarheit** is another project on this host that runs a smaller 9B model on Ollama and shares the GPU. **ComfyUI** makes images and video and also needs the GPU.
+
+## 1. Let Docker use the GPU
+
+Docker reaches the GPU through CDI, which gives each container a fixed description of the device. The older `driver: nvidia` method lost the GPU after a `systemctl daemon-reload` and froze the machine on 2026-11-24.
+
+```bash
+sudo nvidia-ctk cdi generate --output=/etc/cdi/nvidia.yaml
+```
+
+Then turn CDI on in `/etc/docker/daemon.json`. If the file doesn't exist, create it with exactly this:
+
+```json
+{
+  "features": { "cdi": true }
+}
+```
+
+If it exists, add `"features": { "cdi": true }` inside the outer braces, with a comma after the entry before it. Then restart Docker: `sudo systemctl restart docker`.
+
+**After every NVIDIA driver upgrade,** run the `nvidia-ctk` command again. Otherwise the containers can't find the GPU.
+
+## 2. Download the model
+
+The model is about 21.2 GB, and the image reader ("projector") is another 0.9 GB. First make the folder and give it to your user, since `/opt` belongs to root:
+
+```bash
+sudo mkdir -p /opt/models/gguf/qwen3.6-35b-a3b-heretic
+sudo chown -R "$USER": /opt/models
+hf download Youssofal/Qwen3.6-35B-A3B-Abliterated-Heretic-GGUF \
+  Qwen3.6-35B-A3B-Abliterated-Heretic-Q4_K_M/Qwen3.6-35B-A3B-Abliterated-Heretic-Q4_K_M.gguf \
+  mmproj-Qwen3.6-35B-A3B-Abliterated-Heretic.gguf README.md \
+  --revision 4c22107061e656fb2a87a3ec2491bb61975eb581 \
+  --local-dir /opt/models/gguf/qwen3.6-35b-a3b-heretic
+```
+
+The `--revision` pins the exact version this host runs. Leave it out to get the newest one.
+
+When it's done, `/opt/models/gguf/qwen3.6-35b-a3b-heretic/` holds `mmproj-Qwen3.6-35B-A3B-Abliterated-Heretic.gguf` and the folder `Qwen3.6-35B-A3B-Abliterated-Heretic-Q4_K_M/`, which holds the model file. `docker/llama-heretic/compose.yaml` expects these exact paths.
+
+## 3. Point ask_local at Heretic
+
+Create `config/ask_local.env`. Git ignores it because each host can have a different backend.
+
+```bash
+cat > config/ask_local.env <<'EOF'
+# ask_local on this host: Qwen3.6 Heretic on llama-server (docker/llama-heretic).
+ASK_LOCAL_BACKEND=openai
+ASK_LOCAL_URL=http://127.0.0.1:8090
+ASK_LOCAL_MODEL=heretic
+EOF
+```
+
+Without this file, ask_local falls back to Ollama's `qwen3.5:9b` on port 11434.
+
+## 4. Give Heretic the whole GPU and start it
+
+```bash
+just gpu mtw2 --accept-klarheit-loss
+```
+
+This writes `mtw2` to `state/gpu-mode`, stops Ollama, turns off Klarheit's timers, and starts Heretic with almost all of the GPU and two slots (two requests at once). From then on, every `just heretic up` keeps that setting, and so does a reboot.
+
+The name `mtw2` is historical: that project was the first to need the full GPU. The flag says out loud that Klarheit's 9B model loses its GPU share.
+
+**Why not leave the GPU in the default `shared` mode?** Shared mode keeps 7.3 GB free for Klarheit's 9B model on Ollama. On 2026-11-30, Ollama had been stopped for two days, so that memory sat empty. Heretic ran mostly on the CPU at about 2 tokens a second, and a 7,000-token summary took 265 s. In `mtw2` mode the same summary took 21.5 s.
+
+To give Klarheit its share back: `just gpu shared`.
+
+**On a machine without Ollama or Klarheit,** `just gpu mtw2` stops partway, because it tries to stop an Ollama container that isn't there. Set the mode by hand instead. It has the same effect on Heretic:
+
+```bash
+mkdir -p state && echo mtw2 > state/gpu-mode
+just heretic up -d --force-recreate
+```
+
+## 5. Check that it works
+
+```bash
+just gpu status                        # mode: mtw2, heretic: total_slots 2 n_ctx 32768
+curl -s 127.0.0.1:8090/health          # {"status":"ok"}
+nvidia-smi --query-compute-apps=process_name,used_memory --format=csv,noheader
+                                       # /app/llama-server, about 9000 MiB
+```
+
+The first request after a start loads the model and takes about 7 s. Later short requests take well under a second.
+
+If `used_memory` shows about 3000 MiB instead of about 9000, Heretic is in shared mode. Go back to step 4.
+
+Next, check it from inside Claude Code. In a new session, ask Claude to run `local_status`. It reports whether the backend is up and which models it has. If the session started before Heretic did, run `/mcp` and reconnect `ask_local` and `delegate`.
+
+## 6. Use it
+
+| You want to | Do this |
+|---|---|
+| Have Claude hand off summaries, field extraction or first drafts | Nothing to do. Claude's rules put `summarize_local`, `extract_local` and `ask_local` ahead of the cloud helpers for that kind of work. |
+| Chat in a browser | Run `just chat` (it stays in the foreground) and open http://127.0.0.1:8091 |
+| Ask from a shell | Send a request to `http://127.0.0.1:8090/v1/chat/completions` with model `heretic`. Any OpenAI-compatible CLI works if you set its base URL to `http://127.0.0.1:8090/v1`. |
+| Keep working when every cloud model is out of quota | In your project folder: `just -f /opt/proj/Uncle-J-s-Refinery/justfile local-claude`. That's Claude Code, with every hook, skill and tool, running on Heretic. Details: [LOCAL-CLAUDE.md](LOCAL-CLAUDE.md). |
+
+Don't start `llama-cli` inside the container to chat. It would load a second copy of the model onto a GPU that's already full.
+
+A shell function for quick questions:
+
+```bash
+lai() {
+  jq -n --arg p "$*" '{messages:[{role:"user",content:$p}],chat_template_kwargs:{enable_thinking:false}}' |
+  curl -s http://127.0.0.1:8090/v1/chat/completions -H 'Content-Type: application/json' -d @- |
+  jq -r '.choices[0].message.content'
+}
+```
+
+### After a local-claude session
+
+local-claude needs bigger slots, so it restarts Heretic at 2 × 128k. Those slots leave less of the model on the GPU, and while other work keeps the CPU busy, ask_local is 3–4 times slower. When you're done:
+
+```bash
+just heretic up -d --force-recreate    # back to the faster 2 × 32k slots
+```
+
+Always run local-claude through the main checkout's justfile, as shown in the table. A git worktree has no `state/gpu-mode` file, so from there it restarts Heretic in shared mode and is very slow.
+
+## If something goes wrong
+
+| What you see | Cause and fix |
+|---|---|
+| Replies take minutes; `nvidia-smi` shows about 3 GB for llama-server | Heretic is in shared mode. Run `just gpu mtw2 --accept-klarheit-loss`. |
+| Slow even with about 9 GB on the GPU | Another job is using the CPU or swap. Check `uptime` and `free -g`. The parts of the model that live in RAM slow down when swap is full. |
+| `curl 127.0.0.1:8090/health` gets no answer | Run `just heretic logs`. After a driver upgrade, redo step 1. To start it: `just heretic up -d`. |
+| ask_local returns `{"error": "backend_unreachable"}` | Heretic is down or still loading. Wait for `/health`, then retry. |
+| Heretic stopped during an image or video job | That's expected. ComfyUI jobs park Heretic while they need the GPU and restart it when they're done. |
+| After a reboot the container isn't running | `just heretic up -d`. GPU containers sometimes fail to restart at boot. |
+| Chat page at :8091 doesn't load | It isn't running. Run `just chat` and leave that terminal open, or run it in the background with `nohup just chat > state/chat.log 2>&1 &`. |
+
+For more about the ask_local tools themselves (what each one does, its logging and its settings), see the ask_local section of [STACK.md](STACK.md).

@@ -181,7 +181,7 @@ heretic *args:
 # Claude Code on local Heretic, all hooks/skills/MCP intact (when Claude is out of usage): just local-claude [claude args] | check | proxy | stop
 [positional-arguments]
 local-claude *args:
-    ./scripts/local-claude.sh "$@"
+    cd {{quote(invocation_directory())}} && {{quote(source_directory() / "scripts/local-claude.sh")}} "$@"
 
 # who gets the GPU: just gpu mtw2 --accept-klarheit-loss (Heretic takes it; Klarheit loses its slots) | shared | status
 gpu *args:
