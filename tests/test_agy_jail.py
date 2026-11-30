@@ -241,6 +241,130 @@ def test_extra_paths_are_read_only_and_never_override_local_only(box):
     assert "skipping extra" in r.stderr
 
 
+# 2026-11-30: agy's settings no longer carry the ** read_file globs (its sandbox refuses them), so
+# the jail's mask is the only thing hiding secret-named files, in extras as well as the job repo.
+@pytest.mark.parametrize("name", [".env", "prod.env", "id_rsa", "aws_creds.json", "deep/my-secret.txt"])
+def test_secret_named_files_in_an_extra_read_empty(box, name):
+    extra = box["tmp"] / "extra"
+    (extra / name).parent.mkdir(parents=True, exist_ok=True)
+    (extra / "game.txt").write_text("GAMEFILE")
+    (extra / name).write_text("TOPSECRET")
+    r = run(box, f"cat {extra}/game.txt; cat {extra}/{name}", AGY_JAIL_EXTRA=str(extra))
+    assert r.returncode == 0, r.stderr
+    assert "GAMEFILE" in r.stdout
+    assert "TOPSECRET" not in r.stdout
+
+
+SANDBOX_RUN = REPO / "features" / "antigravity" / "sandbox-run"
+
+
+# mtw2 11-30 05:45: the jail mounted the game folder, but the python shim runs code through
+# sandbox-run, whose empty $HOME and /tmp hid it again (FileNotFoundError on descr_regions.txt).
+@pytest.mark.parametrize("where", ["home", "tmp"])
+def test_code_run_through_sandbox_run_sees_the_extras_and_their_masks(box, where):
+    extra = (box["home"] / "games" / "Game Dir") if where == "home" else (box["tmp"] / "extra")
+    extra.mkdir(parents=True)
+    (extra / "game.txt").write_text("GAMEFILE")
+    (extra / ".env").write_text("TOPSECRET")
+    r = run(box, f"{SANDBOX_RUN} cat '{extra}/game.txt' '{extra}/.env'; {SANDBOX_RUN} touch '{extra}/planted'",
+            AGY_JAIL_EXTRA=str(extra))
+    assert "GAMEFILE" in r.stdout, r.stderr
+    assert "TOPSECRET" not in r.stdout
+    assert not (extra / "planted").exists()
+
+
+def test_an_extra_inside_the_job_stays_read_only_under_sandbox_run(box):
+    # sandbox-run's writable bind of cwd must not lift the jail's read-only extra inside it.
+    extra = box["job"] / "vendor"
+    extra.mkdir()
+    r = run(box, f"cd {box['job']} && {SANDBOX_RUN} touch made; {SANDBOX_RUN} touch vendor/planted",
+            AGY_JAIL_EXTRA=str(extra))
+    assert (box["job"] / "made").exists(), r.stderr
+    assert not (extra / "planted").exists()
+
+
+def test_sandbox_run_sees_no_extra_the_jail_did_not_mount(box):
+    (box["secret"] / "canary.txt").write_text("TOPSECRET")
+    r = run(box, f"AGY_JAIL_RO='{box['secret']}' {SANDBOX_RUN} cat {box['secret']}/canary.txt")
+    assert "TOPSECRET" not in r.stdout
+
+
+def steam(box):
+    real = box["home"] / ".local" / "share" / "Steam"
+    game = real / "steamapps" / "common" / "Game"
+    game.mkdir(parents=True)
+    (game / "game.exe").write_text("GAMEFILE")
+    (real / "config").mkdir()
+    (real / "config" / "loginusers.vdf").write_text("STEAMLOGIN")
+    (box["home"] / ".steam").mkdir()
+    (box["home"] / ".steam" / "steam").symlink_to(real)
+    (box["home"] / ".steam" / "steam.token").write_text("STEAMTOKEN")
+    return real, game
+
+
+# mtw2's ui_classes test looks under ~/.steam/steam/..., a link to ~/.local/share/Steam. Only the
+# game appears at the link path: Steam's config and ~/.steam's token stay hidden.
+def test_an_extra_named_through_a_link_is_also_at_the_link_path(box):
+    real, game = steam(box)
+    via_link = box["home"] / ".steam" / "steam" / "steamapps" / "common" / "Game"
+    (game / ".env").write_text("GAMESECRET")
+    script = (f"cat '{game}/game.exe' '{via_link}/game.exe'; {SANDBOX_RUN} cat '{via_link}/game.exe'; "
+              f"cat '{real}/config/loginusers.vdf' '{box['home']}/.steam/steam.token' '{via_link}/.env'; "
+              f"{SANDBOX_RUN} cat '{via_link}/.env'")
+    r = run(box, script, AGY_JAIL_EXTRA="~/.steam/steam/steamapps/common/Game")
+    assert r.stdout.count("GAMEFILE") == 3, r.stderr
+    assert "STEAMLOGIN" not in r.stdout and "STEAMTOKEN" not in r.stdout
+    assert "GAMESECRET" not in r.stdout
+
+
+# mtw2 11-30: agy wrote /tmp/venice_goal/replay_game3.py, and the job's tmpfs /tmp took it away.
+def test_the_scratch_folder_is_writable_and_outlives_the_job(box):
+    scratch = box["home"] / ".cache" / "agy-scratch" / "job"
+    r = run(box, f"echo one > {scratch}/a.py; cd {box['job']} && {SANDBOX_RUN} sh -c 'echo two > {scratch}/b.py'",
+            AGY_SCRATCH=str(scratch))
+    assert r.returncode == 0, r.stderr
+    assert (scratch / "a.py").read_text() == "one\n" and (scratch / "b.py").read_text() == "two\n"
+
+
+@pytest.mark.parametrize("where", ["job_parent", "secret", "dotdot"])
+def test_a_scratch_folder_outside_the_scratch_root_is_refused(box, where):
+    bad = {"job_parent": str(box["tmp"]), "secret": str(box["secret"]),
+           "dotdot": str(box["home"] / ".cache" / "agy-scratch" / ".." / "uv")}[where]
+    r = run(box, f"touch {bad}/planted", AGY_SCRATCH=bad)
+    assert r.returncode != 0
+    assert "scratch" in r.stderr
+    assert not (Path(bad) / "planted").exists()
+
+
+def test_ask_gives_agy_a_scratch_folder_named_in_the_prompt(box, monkeypatch):
+    monkeypatch.setenv("HOME", str(box["home"]))
+    script = box["tmp"] / "fakeagy"
+    script.write_text("#!/bin/sh\nprintf '%s' \"$AGY_SCRATCH\" > scratch-seen\nprintf '%s' \"$2\" > prompt-seen\n"
+                      "echo '{\"event\":\"result\",\"result\":{\"status\":\"SUCCESS\",\"response\":\"ok\"}}'\n")
+    script.chmod(0o755)
+    monkeypatch.setenv("AGY_BIN", str(script))
+    monkeypatch.setenv("DELEGATE_LOCAL_ONLY", "")
+    out = ask_agy.ask("hi", cwd=str(box["job"]))
+    assert out["ok"], out
+    want = out["scratch"]
+    assert Path(want).parent == box["home"] / ".cache" / "agy-scratch" and Path(want).name.startswith("job-")
+    assert (box["job"] / "scratch-seen").read_text() == want
+    assert want in (box["job"] / "prompt-seen").read_text()
+    assert Path(want).is_dir()
+
+
+def test_repos_with_the_same_name_get_separate_scratch_folders(tmp_path, monkeypatch):
+    # Codex review 11-30: /a/demo and /b/demo shared one folder; so did "demo" and "demo ".
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    dirs = [tmp_path / "a" / "demo", tmp_path / "b" / "demo", tmp_path / "a" / "demo "]
+    for d in dirs:
+        d.mkdir(parents=True)
+        git(d, "init", "-q")
+    got = [ask_agy.scratch_dir(str(d)) for d in dirs]
+    assert len(set(got)) == 3
+    assert got[2].name.startswith("demo -")
+
+
 def test_the_private_list_being_missing_refuses(box, tmp_path):
     copy = tmp_path / "copy" / "features" / "antigravity"
     copy.mkdir(parents=True)

@@ -43,7 +43,8 @@ fi
 job="$(realpath -e "$1")" || die "no such job directory: $1"
 shift
 
-# One path per line, # starts a comment, ~ expands. Prints resolved paths.
+# One path per line, # starts a comment, ~ expands. Prints resolved paths; with -r, the expanded
+# line itself, unresolved.
 read_paths() {
     local raw
     while IFS= read -r raw || [[ -n "$raw" ]]; do
@@ -51,7 +52,7 @@ read_paths() {
         raw="$(printf '%s' "$raw" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
         [[ -n "$raw" ]] || continue
         raw="${raw/#\~/$HOME}"
-        realpath -m -- "$raw"
+        if [[ "${1:-}" == -r ]]; then printf '%s\n' "$raw"; else realpath -m -- "$raw"; fi
     done
 }
 
@@ -137,16 +138,41 @@ for p in "$R/.venv" "$HERE" "$R/scripts/ask_local" "$R/scripts/live_preview"; do
 done
 
 # Named extras, read-only. A local-only path is never mounted, whatever the list says.
+# An extra named through a link (~/.steam/steam is a link to ~/.local/share/Steam) is also mounted
+# at the link path, so code that looks there finds it; only the named folder appears, never the
+# rest of what the link points to (Steam's config, ~/.steam/steam.token).
+mounted_src=() mounted_extras=()    # host source, path inside the jail
 if [[ -f "$EXTRA" ]]; then
-    mapfile -t extras < <({ read_paths < "$EXTRA"; printf '%s\n' "${AGY_JAIL_EXTRA:-}" | tr ':' '\n' | read_paths; })
-    for e in "${extras[@]}"; do
+    while IFS= read -r raw; do
+        # Both forms from the same line, so a newline inside a link's target can't misalign them.
+        e="$(realpath -m -- "$raw")" lit="$(realpath -ms -- "$raw")"
+        # Mount the link path only if it really leads to e on the host (`link/..` doesn't), so the
+        # masks below, which look at the host path, see what the mount shows.
+        [[ "$(realpath -m -- "$lit")" == "$e" ]] || lit=""
         blocked=""
         for x in "${private[@]}"; do
             if under "$e" "$x" || under "$x" "$e"; then blocked=1; fi
+            if [[ -n "$lit" ]] && { under "$lit" "$x" || under "$x" "$lit"; }; then blocked=1; fi
         done
         [[ -n "$blocked" ]] && { echo "agy-jail: skipping extra $e: it overlaps a local-only path" >&2; continue; }
         a+=(--ro-bind-try "$e" "$e")
-    done
+        mounted_src+=("$e") mounted_extras+=("$e")
+        if [[ -n "$lit" && "$lit" != "$e" && -d "$e" ]] && under "$lit" "$HOME"; then
+            a+=(--ro-bind "$e" "$lit")
+            mounted_src+=("$e") mounted_extras+=("$lit")
+        fi
+    done < <({ read_paths -r < "$EXTRA"; printf '%s\n' "${AGY_JAIL_EXTRA:-}" | tr ':' '\n' | read_paths -r; })
+fi
+
+# A folder on the host that outlives the job, for throwaway scripts the caller wants to run
+# afterwards (mtw2 11-30: a replay script in the tmpfs /tmp vanished). ask_agy picks it.
+scratch=""
+if [[ -n "${AGY_SCRATCH:-}" ]]; then
+    sroot="$(realpath -m -- "$HOME/.cache/agy-scratch")"
+    scratch="$(realpath -m -- "$AGY_SCRATCH")"
+    [[ "$scratch" == "$sroot"/* ]] || die "refusing scratch folder $AGY_SCRATCH: it must be under $sroot"
+    mkdir -p "$scratch"
+    a+=(--bind "$scratch" "$scratch")
 fi
 
 # An agy somewhere other than ~/.local/bin (AGY_BIN).
@@ -192,8 +218,27 @@ done < <(find "$root" -xdev \( "${skip[@]}" \) -prune -o \( -type f -o -type d -
     \( -name .env -o -name '.env.*' -o -name '*.env' -o -name 'id_rsa*' -o -name 'id_ed25519*' \
        -o -iname '*creds*' -o -iname '*credentials*' -o -iname '*secret*' \) -prune -print0)
 
+# The same names in the read-only extras. agy's settings carry no glob read_file denies (its sandbox
+# refuses them, 11-30), so this mask is all that hides them. Read-only, so no tracked-file exception.
+# A link-path mount is a second bind of the host folder, so it gets the same masks at its own path.
+for i in ${mounted_src[@]+"${!mounted_src[@]}"}; do
+    e="${mounted_src[$i]}" dst="${mounted_extras[$i]}"
+    [[ -n "$e" && -d "$e" ]] || continue
+    while IFS= read -r -d '' f; do
+        [[ -L "$f" ]] && continue    # a link is masked by what it names, if that's visible at all
+        mask "$dst${f#"$e"}"
+    done < <(find "$e" -xdev \( -name .git -o -name .venv -o -name node_modules \) -prune -o \
+        \( -type f -o -type d \) \
+        \( -name .env -o -name '.env.*' -o -name '*.env' -o -name 'id_rsa*' -o -name 'id_ed25519*' \
+           -o -iname '*creds*' -o -iname '*credentials*' -o -iname '*secret*' \) -prune -print0)
+done
+
 # A clean environment: tokens in the caller's stay out.
 a+=(--clearenv --setenv HOME "$HOME" --setenv PATH "$JOB_PATH" --setenv AGY_JAIL 1)
+# sandbox-run starts from an empty home and /tmp: tell it what to bring back in from the jail's view.
+ro_list="$(printf '%s\n' ${mounted_extras[@]+"${mounted_extras[@]}"})"
+a+=(--setenv AGY_JAIL_RO "$ro_list")
+[[ -n "$scratch" ]] && a+=(--setenv AGY_SCRATCH "$scratch")
 for v in USER LOGNAME LANG LC_ALL LC_CTYPE TERM TZ; do
     [[ -n "${!v:-}" ]] && a+=(--setenv "$v" "${!v}")
 done

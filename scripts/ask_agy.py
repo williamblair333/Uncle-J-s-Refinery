@@ -20,6 +20,7 @@ applied with features/antigravity/apply_permissions.py. `--edits` adds
 `--mode accept-edits` so the agent may write files inside --cwd.
 """
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -75,6 +76,20 @@ def agy_env() -> dict:
     env = dict(os.environ)
     env["PATH"] = f"{SHIMS}{os.pathsep}{env.get('PATH', '')}"
     return env
+
+
+def scratch_dir(cwd: str = None) -> Path:
+    """The host folder a jailed job keeps throwaway files in: ~/.cache/agy-scratch/<repo name>-<hash>.
+    The hash of the repo's full path keeps two repos with the same name apart."""
+    where = cwd or os.getcwd()
+    try:
+        top = subprocess.run(["git", "-C", where, "rev-parse", "--show-toplevel"],
+                             capture_output=True, text=True, timeout=10).stdout.rstrip("\n")
+    except (OSError, subprocess.TimeoutExpired):
+        top = ""
+    top = top or os.path.realpath(where)
+    tag = hashlib.sha256(top.encode()).hexdigest()[:8]
+    return Path.home() / ".cache" / "agy-scratch" / f"{Path(top).name}-{tag}"
 
 
 def jailed(cmd: list, cwd: str = None) -> list | None:
@@ -154,12 +169,28 @@ def _is_command_denied(cmd_spec: str, inp: str) -> bool:
     return False
 
 
+# Launchers that run whatever they are handed: allowing one makes the allow list meaningless.
+_LAUNCHERS = {"bash", "sh", "zsh", "dash", "ksh", "fish", "env", "eval", "exec", "source", "."}
+
+
+def _first_word(inp: str) -> str:
+    try:
+        words = shlex.split(inp)
+    except ValueError:  # unbalanced quotes: the plain split is still a fair guess
+        words = inp.split()
+    return words[0] if words else ""
+
+
 def _compute_fix(tool: str | None, inp: str | None) -> str:
     if inp and (_is_outside_opt_proj(inp) or _is_secret_like(inp)):
         return "ask William before allowing: outside /opt/proj or secret-like"
 
     is_command = bool(tool and tool.lower() in ("run_command", "runcommand", "command", "bash", "sh"))
     if is_command and inp:
+        launcher = os.path.basename(_first_word(inp))
+        if launcher in _LAUNCHERS:
+            return (f"command({launcher}) runs any script, so it stays off the allow list; have the "
+                    "project add a just recipe for it and run `just <recipe>` (command(just) is allowed)")
         words = inp.strip().split()
         if words:
             if words[0] in ("git", "uv", "just") and len(words) >= 2:
@@ -360,9 +391,10 @@ def changed_since(saved: list[tuple[Path, Path | None]]) -> list[dict]:
 
 
 def ask(prompt: str, agy_bin: str = None, cwd: str = None, edits: bool = False,
-        timeout: int = 300, model: str = None) -> dict:
+        timeout: int = 300, model: str = None, *, before_launch=None) -> dict:
+    launch_options = {"before_launch": before_launch} if before_launch is not None else {}
     if not edits:
-        return _ask(prompt, agy_bin, cwd, edits, timeout, model)
+        return _ask(prompt, agy_bin, cwd, edits, timeout, model, **launch_options)
     errors: list = []
     try:
         BACKUPS.mkdir(parents=True, exist_ok=True)
@@ -372,10 +404,10 @@ def ask(prompt: str, agy_bin: str = None, cwd: str = None, edits: bool = False,
     except (OSError, subprocess.SubprocessError, ValueError) as exc:
         if "dest" in locals():
             shutil.rmtree(dest, ignore_errors=True)
-        out = _ask(prompt, agy_bin, cwd, edits, timeout, model)
+        out = _ask(prompt, agy_bin, cwd, edits, timeout, model, **launch_options)
         out["snapshot_error"] = str(exc)[:300]
         return out
-    out = _ask(prompt, agy_bin, cwd, edits, timeout, model)
+    out = _ask(prompt, agy_bin, cwd, edits, timeout, model, **launch_options)
     if errors:
         out["snapshot_error"] = "; ".join(errors)[:600]
     hits = changed_since(saved)
@@ -390,7 +422,7 @@ def ask(prompt: str, agy_bin: str = None, cwd: str = None, edits: bool = False,
 
 
 def _ask(prompt: str, agy_bin: str = None, cwd: str = None, edits: bool = False,
-         timeout: int = 300, model: str = None) -> dict:
+         timeout: int = 300, model: str = None, *, before_launch=None) -> dict:
     if cwd and not os.path.isdir(cwd):  # subprocess would raise FileNotFoundError, which reads as a missing agy
         return {"ok": False, "error": "cwd_missing", "detail": f"no such directory: {cwd}"}
     agy = agy_bin or os.environ.get("AGY_BIN") or "agy"
@@ -401,6 +433,11 @@ def _ask(prompt: str, agy_bin: str = None, cwd: str = None, edits: bool = False,
     if edits:  # write_file wants absolute paths; a brief with relative ones failed then recovered (11-06)
         prompt = (f"Your working folder is {os.path.abspath(cwd or os.getcwd())}. "
                   f"Tools that write files need absolute paths inside it.\n\n{prompt}")
+    if not agy_bin:  # jailed (below): /tmp is wiped when the job ends, so name a folder that isn't
+        scratch = scratch_dir(cwd)
+        env["AGY_SCRATCH"] = str(scratch)
+        prompt = (f"Put throwaway scripts and notes in {scratch} (it is kept after the job; /tmp is not). "
+                  f"Give them names that say what they are.\n\n{prompt}")
     cmd = [resolved, "-p", prompt, "--output-format", "stream-json", "--print-timeout", f"{timeout}s"]
     if edits:
         cmd += ["--mode", "accept-edits"]
@@ -413,9 +450,12 @@ def _ask(prompt: str, agy_bin: str = None, cwd: str = None, edits: bool = False,
         if cmd is None:  # never fall back to running agy unjailed
             return {"ok": False, "error": "agy_jail_unavailable",
                     "detail": f"needs bubblewrap and {JAIL}; refusing to run agy outside the jail"}
+    cmd = capped(cmd)
+    if before_launch is not None and (refusal := before_launch()) is not None:
+        return refusal
     try:
         # stdin closed: under the delegate MCP server, inherited stdin is the JSON-RPC stream
-        proc = subprocess.run(capped(cmd), cwd=cwd, capture_output=True, text=True, timeout=timeout + 60,
+        proc = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, timeout=timeout + 60,
                               env=env, stdin=subprocess.DEVNULL)
     except FileNotFoundError:
         return {"ok": False, "error": f"agy not found: {agy}"}
@@ -556,6 +596,8 @@ def _ask(prompt: str, agy_bin: str = None, cwd: str = None, edits: bool = False,
                               "(see recovered_errors); check the files")
     if causes := fix_cause(out):
         out["fix_cause"] = causes
+    if not agy_bin:
+        out["scratch"] = str(scratch)  # where agy's kept files are, for the caller
     return out
 
 

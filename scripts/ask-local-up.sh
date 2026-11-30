@@ -40,6 +40,7 @@ esac
 
 URL="$(setting ASK_LOCAL_URL http://127.0.0.1:8090)"
 COMPOSE="$PROJ_ROOT/docker/llama-heretic/compose.yaml"
+python3 "$SCRIPT_DIR/render_gpu.py" require-idle
 
 if ! command -v docker >/dev/null 2>&1; then
     echo "ask-local-up: docker is not installed" >&2
@@ -53,15 +54,7 @@ if ! find "$models" -name '*.gguf' -print -quit 2>/dev/null | grep -q .; then
     exit 1
 fi
 
-# dcup claims heretic's port in the port registry; it isn't always on PATH.
-DCUP="$(command -v dcup || true)"
-DCUP_FALLBACK="${DCUP_FALLBACK:-/opt/lib/docker-port-registry/dcup}"
-[[ -n "$DCUP" || ! -x "$DCUP_FALLBACK" ]] || DCUP="$DCUP_FALLBACK"
-if [[ -n "$DCUP" ]]; then
-    "$DCUP" up -f "$COMPOSE" -d
-else
-    docker compose -f "$COMPOSE" up -d
-fi
+"$SCRIPT_DIR/heretic.sh" up -d
 
 # Loading the model takes a while on a cold start; /health answers 200 once it can serve.
 for _ in $(seq 1 60); do

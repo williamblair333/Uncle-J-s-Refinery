@@ -17,8 +17,13 @@ DCUP="$(command -v dcup || true)"
 DCUP_FALLBACK="${DCUP_FALLBACK:-/opt/lib/docker-port-registry/dcup}"
 [[ -n "$DCUP" || ! -x "$DCUP_FALLBACK" ]] || DCUP="$DCUP_FALLBACK"
 
-if [[ "${1:-}" == up && -n "$DCUP" ]]; then
-    shift
-    exec "$DCUP" up -f "$COMPOSE" "$@"
-fi
+case "${1:-}" in
+    up|start|restart)
+        if [[ "$1" == up && -n "$DCUP" ]]; then
+            shift
+            exec python3 "$PROJ_ROOT/scripts/render_gpu.py" start "$DCUP" up -f "$COMPOSE" "$@"
+        fi
+        exec python3 "$PROJ_ROOT/scripts/render_gpu.py" start docker compose -f "$COMPOSE" "$@"
+        ;;
+esac
 exec docker compose -f "$COMPOSE" "$@"

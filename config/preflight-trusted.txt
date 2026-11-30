@@ -3,3 +3,5 @@
 # One absolute path per line.
 /opt/proj/games/mtw2
 /opt/proj/Uncle-J-s-Refinery
+/opt/proj/autark
+/opt/proj/write_well

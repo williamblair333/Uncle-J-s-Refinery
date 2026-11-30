@@ -66,6 +66,7 @@ wait_heretic() {
 
 case "${1:-status}" in
     mtw2)
+        python3 "$PROJ_ROOT/scripts/render_gpu.py" require-idle
         refuse_without_accept "${2:-}"
         [[ "$(cat "$STATE" 2>/dev/null)" == mtw2 ]] ||
             alert "GPU mode mtw2 on dma64: Klarheit timers stopped, its slots are being lost until: just gpu shared"
@@ -85,6 +86,7 @@ case "${1:-status}" in
         "$PROJ_ROOT/scripts/heretic.sh" up -d --force-recreate
         wait_heretic && status ;;
     shared)
+        python3 "$PROJ_ROOT/scripts/render_gpu.py" require-idle
         off_minutes=""
         if [[ -f "$STATE" ]]; then off_minutes=$(( ($(date +%s) - $(stat -c %Y "$STATE")) / 60 )); fi
         rm -f "$STATE"

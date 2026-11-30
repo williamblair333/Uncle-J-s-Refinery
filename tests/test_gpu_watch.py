@@ -10,6 +10,7 @@ import sys
 from pathlib import Path
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "gpu_watch.py"
+sys.path.insert(0, str(SCRIPT.parent))
 spec = importlib.util.spec_from_file_location("gpu_watch", SCRIPT)
 gw = importlib.util.module_from_spec(spec)
 sys.modules["gpu_watch"] = gw  # dataclasses resolve the module by name
@@ -149,3 +150,69 @@ def test_cpu_message_has_no_html_tags():
     # lib/notify.sh sends parse_mode HTML; a bare <word> makes Telegram reject the message.
     msg = gw._message(gw.Result(state="problem", problems=["ollama runs m on 100% CPU (x)"]))
     assert "<" not in msg and ">" not in msg
+
+
+def test_cron_recovers_sigkilled_holder_shared_across_checkouts(tmp_path, monkeypatch, capsys):
+    import os
+    import select
+    import signal
+    import subprocess
+
+    host_dir = tmp_path / "persistent" / "uncle-j" / "render-gpu"
+    checkout_a = tmp_path / "checkout-a"
+    checkout_b = tmp_path / "checkout-b"
+    for checkout in (checkout_a, checkout_b):
+        checkout.mkdir()
+    env = {**os.environ, "PYTHONPATH": str(SCRIPT.parent)}
+    env.pop("UNCLE_J_RENDER_GPU_STATE", None)
+    holder = """
+import sys
+import render_gpu as gpu
+gpu.running = lambda name: name == gpu.HERETIC
+gpu.docker = lambda *args: None
+with gpu.lease():
+    gpu.mark(gpu.COMFY_PENDING)
+    print(gpu.STATE, flush=True)
+    sys.stdin.read()
+"""
+    peer = """
+import render_gpu as gpu
+assert gpu.busy()
+gpu.running = lambda name: False
+def unexpected_docker(*args):
+    raise AssertionError(args)
+gpu.docker = unexpected_docker
+with gpu.lease():
+    assert gpu.busy()
+assert gpu.busy()
+"""
+    gpu = gw.render_gpu
+    monkeypatch.setattr(gpu, "STATE", host_dir)
+    calls = []
+    monkeypatch.setattr(gpu, "running", lambda name: name == "comfyui")
+    monkeypatch.setattr(gpu, "docker", lambda *args: calls.append(args))
+    monkeypatch.setattr(gw, "check", lambda: gw.Result())
+    monkeypatch.setattr(gw, "alert_on_change", lambda *args: False)
+
+    with subprocess.Popen([sys.executable, "-c", holder], cwd=checkout_a, text=True,
+                          stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                          env={**env, "XDG_STATE_HOME": str(host_dir.parents[1])}) as proc:
+        try:
+            assert select.select([proc.stdout], [], [], 5)[0]
+            assert Path(proc.stdout.readline().strip()) == host_dir
+            subprocess.run([sys.executable, "-c", peer], cwd=checkout_b, check=True, timeout=5,
+                           env={**env, "XDG_STATE_HOME": str(tmp_path / "other"),
+                                "UNCLE_J_RENDER_GPU_STATE": str(host_dir)})
+            assert gw.main(["--cron"]) == 0
+            assert calls == []
+        finally:
+            proc.kill()
+            assert proc.wait(timeout=5) == -signal.SIGKILL
+
+    assert gw.main(["--check"]) == 0
+    assert calls == []
+    assert gw.main(["--cron"]) == 0
+    assert calls == [("stop", "comfyui"), ("start", "llama-heretic")]
+    assert "restarted llama-heretic after an interrupted render" in capsys.readouterr().out
+    assert gw.main(["--cron"]) == 0
+    assert len(calls) == 2

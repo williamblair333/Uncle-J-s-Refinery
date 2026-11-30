@@ -88,9 +88,12 @@ def test_budget_exceeded_denies_once_then_allows(tmp_path):
     assert data["hookSpecificOutput"]["permissionDecision"] == "deny"
     reason = data["hookSpecificOutput"]["permissionDecisionReason"]
     assert "Self-work budget: 3 tool calls without delegating" in reason
-    # William, 2026-11-29: agy until exhausted, then Codex, then local, then Claude.
-    assert "Hand the next bounded piece to ask_agy(task=light|code|hard|review) first" in reason
-    assert "then ask_codex when agy is exhausted" in reason
+    # William, 2026-11-30: work a local model can do goes local first (it came last before, so
+    # 7 days saw 13 local calls vs 435 agy+Codex); the rest keeps 11-29's agy, then Codex order.
+    assert "summarize_local(path=)" in reason and "extract_local" in reason and "ask_local" in reason
+    assert reason.index("ask_local") < reason.index("ask_agy")
+    assert "check it before acting" in reason and "never for code changes, review or a final answer" in reason
+    assert "ask_agy(task=code|hard|review), then ask_codex when agy is paced or exhausted" in reason
     assert "Retry to continue if this genuinely needs Claude." in reason
 
     # Call 4: Retry of Read -> count reset to 0 so next call is 1 <= 2 -> allow

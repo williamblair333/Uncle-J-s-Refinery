@@ -5,6 +5,7 @@ shapes are copied from real agy 1.3.5 runs (2026-10-15)."""
 import importlib.util
 import json
 import os
+import re
 import shutil
 import stat
 import subprocess
@@ -54,9 +55,23 @@ def test_missing_cwd_is_not_reported_as_missing_agy(tmp_path):
     ("printenv", "ask William"),
     ("cat /opt/proj/x/README.md", 'add "command(cat)"'),
     ("git grep x", "command(git grep) is denied on purpose"),
+    ("bash scripts/lint.sh", "command(bash) runs any script"),
+    ("sh -c 'ls; rm x'", "command(sh) runs any script"),
+    ("env FOO=1 make", "command(env) runs any script"),
+    ('"bash" -c true', "command(bash) runs any script"),        # Codex review: quotes hid the launcher
+    ("bash -c 'ls /tmp'", "ask William"),                       # outside /opt/proj still asks first
+    ("bash -c 'cat stack.env'", "ask William"),
+    ("bash -c 'unbalanced", "command(bash) runs any script"),  # shlex fails: plain split
 ])
 def test_fix_cause_advice(cmd, fix):
     assert ask._compute_fix("RunCommand", cmd).startswith(fix)
+
+
+@pytest.mark.parametrize("cmd", ["bash scripts/lint.sh", "zsh x.sh", "dash -c true", "'sh' x", "/bin/bash x",
+                                 "bash -c 'ls /tmp'"])
+def test_fix_cause_never_suggests_allowing_a_shell(cmd):
+    # 11-30 (spore): the hint said add command(bash), which would let agy run any script.
+    assert "to allow in" not in ask._compute_fix("RunCommand", cmd)
 sync = load("sync_mcp", "features/antigravity/sync_mcp.py")
 rules_mod = load("install_rules", "features/antigravity/install_rules.py")
 
@@ -287,6 +302,8 @@ def test_log_denials_writes_and_disabled_by_empty_env(tmp_path, monkeypatch):
 
 def test_delegate_run_agy_logs_denials(tmp_path, monkeypatch):
     del_server = load("delegate_server", "scripts/delegate/server.py")
+    monkeypatch.setattr(del_server, "PACE_PATH", tmp_path / "agy-pace.json")
+    monkeypatch.delenv("AGY_PACE_PER_HOUR", raising=False)
     denials_log = tmp_path / "agy-denials-del.jsonl"
     monkeypatch.setenv("AGY_DENIALS_LOG", str(denials_log))
     fake_ask = lambda *a, **kw: {
@@ -409,6 +426,45 @@ def test_merge_keeps_other_keys_and_is_idempotent(tmp_path):
     assert oct(settings.stat().st_mode & 0o777) == "0o600"
     assert perms.apply(settings, rules) is False          # unchanged: no rewrite
     assert (tmp_path / "settings.json.bak").exists()
+
+
+def _shipped_rules():
+    return json.loads((REPO / "features/antigravity/permissions.json").read_text())
+
+
+def test_agy_settings_carry_no_glob_read_file_rules():
+    # 11-29/11-30: agy's command sandbox refuses "deny **/.env: globs not supported" and the job dies
+    # ... and "deny .git/: non-absolute file path" (11-30 live test): file rules must be absolute
+    out = perms.for_agy(_shipped_rules())
+    files = [r for r in out["deny"] if not r.startswith(("command(", "mcp("))]
+    assert files and all(r[r.index("(") + 1:].startswith("/") and "*" not in r for r in files), files
+    assert "command(rm)" in out["deny"] and "mcp(memweave/*)" in out["deny"]   # other denies stay
+    assert "read_file(/opt/proj/business)" in out["deny"]
+
+
+def test_permissions_json_keeps_secret_globs_for_the_packet_guard():
+    # delegate/server.py _secret_globs() reads these; removing them would let packets carry secrets
+    deny = _shipped_rules()["deny"]
+    assert {"read_file(**/.env)", "read_file(**/*secret*)", "read_file(**/id_rsa*)"} <= set(deny)
+
+
+def test_every_stripped_glob_is_masked_by_the_jail():
+    # the jail is the wall once the globs are gone: each glob's name pattern must be in its find
+    jail = (REPO / "features/antigravity/agy-jail").read_text()
+    names = set(re.findall(r"-i?name '?([^' )\\]+)'?", jail))
+    for r in _shipped_rules()["deny"]:
+        if r.startswith("read_file(") and "*" in r:
+            pat = r[len("read_file("):-1].removeprefix("**/")
+            assert pat in names, f"{r} is stripped from agy's settings but the jail doesn't mask {pat}"
+
+
+def test_local_only_paths_keep_an_exact_deny_in_agys_settings():
+    deny = perms.for_agy(_shipped_rules())["deny"]
+    rules = [r[len("read_file("):-1].rstrip("/") for r in deny if r.startswith("read_file(")]
+    for raw in (REPO / "config/delegate-local-only.txt").read_text().splitlines():
+        path = raw.split("#", 1)[0].strip().rstrip("/")
+        if path:
+            assert any(path == r or path.startswith(r + "/") for r in rules), f"{path} lost its deny"
 
 
 def test_merge_creates_missing_file(tmp_path):

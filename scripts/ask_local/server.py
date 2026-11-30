@@ -14,6 +14,8 @@ ASK_LOCAL_TIMEOUT seconds (default 300), ASK_LOCAL_WAKE_GIB (RAM-gate lease for 
 llama-server wake, default 2.5; a call that would load a model leases RAM through
 scripts/ram_gate.py first, RAM_GATE_OFF=1 skips it), ASK_LOCAL_LOG (default
 <repo>/state/ask_local.jsonl; empty string disables).
+ASK_LOCAL_CTX_TOKENS (fallback context size, default 8192),
+ASK_LOCAL_MAX_CHUNKS (summarization limit, default 12).
 
 Each is read from the process env first, then from the host-local file
 <repo>/config/ask_local.env (KEY=VALUE lines, gitignored; ASK_LOCAL_CONFIG
@@ -34,13 +36,18 @@ import contextlib
 import importlib.util
 import json
 import os
+import re
+import sys
 import time
 from datetime import datetime, timezone
 from pathlib import Path
+from threading import Lock
 
 import httpx
 
 _REPO = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(_REPO / "scripts"))
+import render_gpu  # noqa: E402
 
 
 def _load_ram_gate():
@@ -85,6 +92,14 @@ def _setting(key: str, default: str | None = None) -> str | None:
     return os.environ.get(key, _HOST_CONFIG.get(key, default))
 
 
+def _positive_setting(key: str, default: int) -> int:
+    try:
+        value = int(_setting(key, str(default)))
+    except ValueError:
+        return default
+    return value if value > 0 else default
+
+
 BACKEND = _setting("ASK_LOCAL_BACKEND", "ollama")
 BACKENDS = ("ollama", "openai")
 OLLAMA_URL = _setting("ASK_LOCAL_URL", "http://127.0.0.1:11434").rstrip("/")
@@ -113,7 +128,7 @@ def _resolve_log_path() -> Path | None:
     return LOG_PATH
 
 
-MAX_INPUT_BYTES = 256_000  # ~64k tokens; above that a 16k-context model truncates
+MAX_INPUT_BYTES = 256_000  # Limit how much input the server reads or processes.
 
 
 def _clean(d: dict) -> dict:
@@ -131,11 +146,35 @@ class LocalClient:
         self.model = model
         self.log_path = _resolve_log_path() if log_path is _DEFAULT_LOG else log_path
         self.backend = backend
+        self._context_tokens: int | None = None
+        self._context_lock = Lock()
+
+    def context_tokens(self) -> int:
+        with self._context_lock:
+            if self._context_tokens is None:
+                # Only the backend's own answer is cached: a fallback taken while Heretic was
+                # waking would otherwise stick for the server's life and over-chunk every file.
+                self._context_tokens = self._discover_context_tokens()
+            return self._context_tokens or _positive_setting("ASK_LOCAL_CTX_TOKENS", 8192)
+
+    def _discover_context_tokens(self) -> int | None:
+        if self.backend == "openai":
+            try:
+                response = self.http.get("/props", timeout=3)
+                if response.status_code == 200:
+                    n_ctx = response.json()["default_generation_settings"]["n_ctx"]
+                    if type(n_ctx) is int and n_ctx > 0:
+                        return n_ctx
+            except (httpx.HTTPError, ValueError, KeyError, TypeError):
+                pass
+        return None
 
     def _log(self, rec: dict) -> None:
         if self.log_path is None:
             return
-        rec = {"ts": datetime.now(timezone.utc).isoformat(timespec="seconds"), **rec}
+        # The server runs in the calling session's folder, so its name says which project used it.
+        rec = {"ts": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+               "project": os.path.basename(os.getcwd()), **rec}
         try:
             self.log_path.parent.mkdir(parents=True, exist_ok=True)
             with self.log_path.open("a") as f:
@@ -147,6 +186,8 @@ class LocalClient:
              model: str | None = None, max_tokens: int = 1024,
              fmt: dict | None = None, temperature: float | None = None,
              input_chars: int | None = None) -> dict:
+        if self.backend == "openai" and render_gpu.busy():
+            return render_gpu.busy_error()
         model = model or self.model
         messages = ([{"role": "system", "content": system}] if system else [])
         messages.append({"role": "user", "content": prompt})
@@ -231,7 +272,7 @@ class LocalClient:
 
     def _wait_for_health(self) -> bool:
         t0 = _clock()
-        while True:
+        while not render_gpu.busy():
             try:
                 if self.http.get("/health", timeout=5).status_code == 200:
                     return True
@@ -240,20 +281,34 @@ class LocalClient:
             if _clock() - t0 >= WAKE_WAIT_S:
                 return False
             _sleep(WAKE_POLL_S)
+        return False
 
     def _post_openai(self, body: dict, model: str) -> dict:
         for attempt in (1, 2):
+            if render_gpu.busy():
+                return render_gpu.busy_error()
             try:
                 r = self.http.post("/v1/chat/completions", json=body, timeout=TIMEOUT_S)
             except httpx.TimeoutException as e:
+                if render_gpu.busy():
+                    return render_gpu.busy_error()
                 return {"error": "timeout", "detail": f"no reply within {TIMEOUT_S:.0f}s ({e})"}
             except httpx.HTTPError as e:
+                if render_gpu.busy():
+                    return render_gpu.busy_error()
                 if attempt == 1 and self._wait_for_health():
                     continue
+                if render_gpu.busy():
+                    return render_gpu.busy_error()
                 waited = f" (waited {WAKE_WAIT_S}s for /health)" if attempt == 1 else ""
                 return {"error": "backend_unreachable", "detail": f"{OLLAMA_URL}: {e}{waited}"}
-            if r.status_code == 503 and attempt == 1 and self._wait_for_health():
-                continue
+            if r.status_code == 503:
+                if render_gpu.busy():
+                    return render_gpu.busy_error()
+                if attempt == 1 and self._wait_for_health():
+                    continue
+                if render_gpu.busy():
+                    return render_gpu.busy_error()
             break
         if r.status_code >= 400:
             return {"error": "backend_error", "detail": f"HTTP {r.status_code}: {_err_text(r)}"}
@@ -324,9 +379,39 @@ def ask(client: LocalClient, prompt: str, system: str | None = None,
                        input_chars=len(prompt))
 
 
+def _prompt_char_limit(client: LocalClient, max_tokens: int) -> int:
+    return (client.context_tokens() * 3 // 4 - max_tokens) * 3
+
+
+def _document_chunks(content: str, limit: int) -> list[str]:
+    # Keep blank-line separators in the source slices, including CRLF.
+    chunks = []
+    start = paragraph_start = 0
+    ends = [match.end() for match in re.finditer(r"\r?\n(?:[^\S\r\n]*\r?\n)+", content)]
+    for end in [*ends, len(content)]:
+        if end - start > limit and paragraph_start > start:
+            chunks.append(content[start:paragraph_start])
+            start = paragraph_start
+        while end - start > limit:
+            chunks.append(content[start:start + limit])
+            start += limit
+        paragraph_start = end
+    if start < len(content):
+        chunks.append(content[start:])
+    return chunks
+
+
 def summarize(client: LocalClient, path: str | None = None, text: str | None = None,
               focus: str | None = None, max_words: int = 200,
               model: str | None = None) -> dict:
+    try:
+        return _summarize(client, path, text, focus, max_words, model)
+    except Exception as exc:
+        return {"error": "summarize_failed", "detail": str(exc)}
+
+
+def _summarize(client: LocalClient, path: str | None, text: str | None,
+               focus: str | None, max_words: int, model: str | None) -> dict:
     content, err = _read_input(path, text)
     if err:
         return err
@@ -334,9 +419,52 @@ def summarize(client: LocalClient, path: str | None = None, text: str | None = N
     if focus:
         ask_for += f" Focus on: {focus}."
     ask_for += " Report only what the document says; do not add facts."
-    prompt = f"{ask_for}\n\n<document>\n{content}\n</document>"
-    return client.chat("summarize", prompt, model=model, max_tokens=max(256, max_words * 3),
-                       temperature=0.2, input_chars=len(content))
+    max_tokens = max(256, max_words * 3)
+    char_limit = _prompt_char_limit(client, max_tokens)
+
+    def prompt_for(document: str) -> str:
+        return f"{ask_for}\n\n<document>\n{document}\n</document>"
+
+    def summarize_document(prompt: str, input_chars: int) -> dict:
+        try:
+            return client.chat("summarize", prompt, model=model, max_tokens=max_tokens,
+                               temperature=0.2, input_chars=input_chars)
+        except Exception as exc:
+            return {"error": "summarize_failed", "detail": str(exc)}
+
+    prompt = prompt_for(content)
+    if len(prompt) <= char_limit:
+        return summarize_document(prompt, len(content))
+
+    chunk_limit = char_limit - len(prompt_for(""))
+    if chunk_limit <= 0:
+        return {"error": "too_large", "detail": "Summary instructions and output exceed the context budget."}
+    chunks = _document_chunks(content, chunk_limit)
+    max_chunks = _positive_setting("ASK_LOCAL_MAX_CHUNKS", 12)
+    if len(chunks) > max_chunks:
+        return {"error": "too_large", "chunks": len(chunks),
+                "detail": f"Input would take {len(chunks)} chunks (limit {max_chunks})."}
+
+    partials = []
+    for index, chunk in enumerate(chunks, start=1):
+        result = summarize_document(prompt_for(chunk), len(chunk))
+        if "error" in result:
+            return {**result, "chunk": index,
+                    "detail": f"Chunk {index} of {len(chunks)}: {result.get('detail') or result['error']}"}
+        partials.append(result["text"])
+
+    combine_prompt = "Combine these partial summaries into one final summary.\n\n"
+    combine_prompt += prompt_for("\n\n".join(partials))
+    if len(combine_prompt) > char_limit:
+        return {"error": "too_large", "detail": "Combined partial summaries exceed the context budget."}
+    result = summarize_document(combine_prompt, len(content))
+    if "error" in result:
+        return result
+    word_limit = max(0, max_words)
+    words = result["text"].split(maxsplit=word_limit)
+    if len(words) > word_limit:
+        result["text"] = result["text"][:-len(words[-1])].rstrip()
+    return {**result, "chunks": len(chunks)}
 
 
 def extract(client: LocalClient, instruction: str, schema: dict, path: str | None = None,
@@ -346,6 +474,8 @@ def extract(client: LocalClient, instruction: str, schema: dict, path: str | Non
         return err
     prompt = (f"{instruction}\nAnswer with JSON matching the given schema, using only "
               f"information in the document.\n\n<document>\n{content}\n</document>")
+    if len(prompt) > _prompt_char_limit(client, 2048):
+        return {"error": "too_large", "detail": "Extraction prompt and output exceed the context budget."}
     out = client.chat("extract", prompt, model=model, max_tokens=2048, fmt=schema,
                       temperature=0, input_chars=len(content))
     if "error" in out:

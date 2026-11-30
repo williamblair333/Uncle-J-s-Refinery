@@ -122,8 +122,9 @@ BACKEND=$(backend_of "$TOOL")
 # Errors the caller causes and can fix itself. Everything else is the backend's trouble.
 case "$CODE" in
   brief_lint|bad_arguments|local_only|names_hit|not_allow_listed|no_files|file_not_found|\
-  input_too_large|binary_file|path_refused|no_names_list|packet_too_large|not_text|\
+  input_too_large|too_large|binary_file|path_refused|no_names_list|packet_too_large|not_text|\
   schema_mismatch|invalid_json|"unknown task"*|"unknown local backend"*) KIND=caller ;;
+  agy_paced) KIND=paced ;;   # agy runs at a human pace on purpose (William 11-30)
   *) KIND=backend ;;
 esac
 
@@ -134,7 +135,9 @@ if [ -d "$STATE" ]; then
           project: $project, session: $session}' >> "$LOG" 2>/dev/null || true
 fi
 
-if [ "$KIND" = caller ]; then
+if [ "$KIND" = paced ]; then
+  MSG="delegate-trouble: agy is paced on purpose (William 11-30: use it like a person would), not broken. Send this job to ask_codex now, or retry agy after the result's retry_after seconds. Nothing to report."
+elif [ "$KIND" = caller ]; then
   MSG="delegate-trouble: $TOOL refused the call ($CODE). That's the call, not the backend: fix it (the detail says what) and retry, or fall back as the delegate policy says. Don't drop delegation over it."
 elif [ "$PROJECT" = "Uncle-J-s-Refinery" ]; then
   MSG="delegate-trouble: $TOOL failed ($CODE: $DETAIL). This repo owns the delegate wrapper: find the cause and fix it, or tell William why you can't. Logged to state/delegate-trouble.jsonl."

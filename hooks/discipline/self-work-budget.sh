@@ -178,7 +178,7 @@ case "$TOOL_NAME" in
         exit 0
       fi
       log_decision deny
-      printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"Self-work budget: %d tool calls without delegating. Hand the next bounded piece to ask_agy(task=light|code|hard|review) first, then ask_codex when agy is exhausted, then ask_heretic/ask_local for low-stakes work; keep only review and edits mid-conversation. Retry to continue if this genuinely needs Claude."}}\n' "$count"
+      printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"Self-work budget: %d tool calls without delegating. Hand the next bounded piece off, picked by its shape. Local first (free, private, no quota): skim or summarize a file with summarize_local(path=) instead of reading it, pull fields or lists out as JSON with extract_local, classify/label/triage or first-draft prose (commit/PR text, notes) with ask_local; local output is a draft, so check it before acting, and never for code changes, review or a final answer. Everything else: ask_agy(task=code|hard|review), then ask_codex when agy is paced or exhausted. Keep only review and edits mid-conversation. Retry to continue if this genuinely needs Claude."}}\n' "$count"
       exit 0
     fi
 

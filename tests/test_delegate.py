@@ -3,7 +3,11 @@ import importlib.util
 import io
 import json
 import os
+import subprocess
 import time
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
+from types import SimpleNamespace
 from pathlib import Path
 
 import pytest
@@ -38,6 +42,157 @@ def routing(tmp_path, monkeypatch):
     monkeypatch.setattr(d, "_heretic_raw", no_network)
     monkeypatch.setattr(d, "run_ask_local", no_network)
     return f
+
+
+@pytest.fixture(autouse=True)
+def pace_state(tmp_path, monkeypatch):
+    monkeypatch.setattr(d, "PACE_PATH", tmp_path / "agy-pace.json")
+    for name in ("OFF", "MAX_WAIT_S", "PER_HOUR", "MAX_HOPS"):
+        monkeypatch.delenv(f"AGY_PACE_{name}", raising=False)
+    monkeypatch.setenv("AGY_PACE_MIN_GAP_S", "0")
+
+
+@pytest.fixture
+def pace(tmp_path, monkeypatch):
+    now = 1700000000
+    sleeps = []
+    calls = []
+
+    def sleep(seconds):
+        nonlocal now
+        sleeps.append(seconds)
+        now += seconds
+
+    def run(ask=None, **kwargs):
+        def fake(prompt, **options):
+            calls.append(options["model"])
+            return ask() if ask else {"ok": True}
+
+        return d.run_agy("hi", cwd=str(tmp_path), ask=fake, **kwargs)
+
+    monkeypatch.setattr(time, "time", lambda: now)
+    monkeypatch.setattr(d, "_pace_sleep", sleep)
+    monkeypatch.setattr(d, "QUOTA_PATH", tmp_path / "quota.json")
+    monkeypatch.setattr(d, "LOG_PATH", tmp_path / "delegate.jsonl")
+    monkeypatch.delenv("AGY_PACE_MIN_GAP_S")
+    return run, calls, sleeps
+
+
+def test_pace_waits_then_runs(pace):
+    run, calls, sleeps = pace
+    assert run()["ok"]
+    assert run()["ok"]
+    assert sleeps == [60]
+    assert len(calls) == 2
+
+
+def test_pace_rejects_gap_beyond_wait_budget(pace, monkeypatch):
+    run, calls, sleeps = pace
+    assert run()["ok"]
+    monkeypatch.setenv("AGY_PACE_MAX_WAIT_S", "59")
+    out = run()
+    assert out == {"ok": False, "error": "agy_paced", "retry_after": 60,
+                   "reason": "agy minimum start gap exceeds remaining wait budget",
+                   "hint": "use ask_codex, or retry after retry_after"}
+    assert len(calls) == 1
+    assert sleeps == []
+    assert json.loads(d.LOG_PATH.read_text().splitlines()[-1])["error"] == "agy_paced"
+
+
+def test_pace_hourly_cap(pace, monkeypatch):
+    run, calls, sleeps = pace
+    monkeypatch.setenv("AGY_PACE_PER_HOUR", "2")
+    assert run()["ok"]
+    assert run()["ok"]
+    out = run()
+    assert out["error"] == "agy_paced"
+    assert out["retry_after"] == 3540
+    assert len(calls) == 2
+    assert sleeps == [60]
+    d._pace_sleep(3540)
+    assert run()["ok"]
+
+
+def test_pace_limits_quota_hops(pace, routing):
+    run, calls, sleeps = pace
+    routing.write_text(json.dumps({"default": "code", "tiers": {"code": ["one", "two", "three"]}}))
+
+    def exhausted():
+        return {"ok": False, "error": "status ERROR", "response": "Resource exhausted. Resets in 1h"}
+
+    out = run(ask=exhausted)
+    assert out["error"] == "agy_paced"
+    assert "hop limit" in out["reason"]
+    assert calls == ["one", "two"]
+    assert sleeps == [60]
+
+
+def test_pace_does_not_count_light_local_answer(pace, routing):
+    run, calls, _ = pace
+    routing.write_text(json.dumps({"default": "light", "tiers": {"light": ["local:heretic", "agy"]}}))
+    assert run(local={"local:heretic": lambda _: {"ok": True, "response": "local"}})["ok"]
+    assert calls == []
+    assert d._agy_pace_status()["starts_last_hour"] == 0
+
+
+def test_pace_serializes_concurrent_starts(pace, monkeypatch):
+    run, _, sleeps = pace
+    monkeypatch.setenv("AGY_PACE_MAX_WAIT_S", "0")
+    ready = Barrier(2)
+
+    def caller():
+        ready.wait(timeout=5)
+        return run()
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first, second = (pool.submit(caller) for _ in range(2))
+        results = [first.result(timeout=5), second.result(timeout=5)]
+
+    assert sorted(out["ok"] for out in results) == [False, True]
+    assert next(out for out in results if not out["ok"])["retry_after"] == 60
+    assert d._agy_pace_status()["starts_last_hour"] == 1
+    assert sleeps == []
+
+
+def test_pace_escape_hatch(pace, routing, monkeypatch):
+    run, calls, sleeps = pace
+    assert run()["ok"]
+    routing.write_text(json.dumps({"default": "code", "tiers": {"code": ["one", "two"]}}))
+    monkeypatch.setenv("AGY_PACE_OFF", "1")
+    monkeypatch.setenv("AGY_PACE_PER_HOUR", "1")
+    monkeypatch.setenv("AGY_PACE_MAX_WAIT_S", "0")
+    monkeypatch.setenv("AGY_PACE_MAX_HOPS", "0")
+
+    def fake():
+        if calls[-1] == "one":
+            return {"ok": False, "error": "status ERROR", "response": "Resource exhausted"}
+        return {"ok": True}
+
+    assert run(ask=fake)["ok"]
+    assert calls[-2:] == ["one", "two"]
+    assert sleeps == []
+    assert d._agy_pace_status() == {"starts_last_hour": 1, "per_hour": 1, "next_start_ok_in": 0}
+
+
+def test_status_shows_agy_pace(pace, monkeypatch):
+    monkeypatch.setattr(d, "local_chat", lambda: SimpleNamespace(LLAMA_URL="http://localhost"))
+
+    def offline(*args, **kwargs):
+        raise OSError("offline")
+
+    monkeypatch.setattr(d.urllib.request, "urlopen", offline)
+    run, _, _ = pace
+    assert run()["ok"]
+    assert d.status()["agy_pace"] == {"starts_last_hour": 1, "per_hour": 12, "next_start_ok_in": 60}
+
+
+def test_pace_does_not_count_unavailable_jail(pace, tmp_path, monkeypatch):
+    monkeypatch.setattr(d.ask_agy.shutil, "which", lambda *args, **kwargs: "/fake/agy")
+    monkeypatch.setattr(d.ask_agy, "_sync_policy", lambda: None)
+    monkeypatch.setattr(d.ask_agy, "jailed", lambda *args: None)
+    out = d.run_agy("hi", cwd=str(tmp_path))
+    assert out["error"] == "agy_jail_unavailable"
+    assert d._agy_pace_status()["starts_last_hour"] == 0
 
 
 def test_roots_file_and_env(tmp_path):
@@ -217,6 +372,24 @@ def test_all_exhausted_error(tmp_path, monkeypatch):
     assert out["error"] == "all models in tier light exhausted"
     assert len(out["skipped"]) == 2
     assert "hint" in out
+
+
+def test_status_reports_the_commit_the_server_loaded():
+    # Sessions check a reconnect picked up a fix by comparing this to the merge commit.
+    want = subprocess.run(["git", "-C", str(REPO), "rev-parse", "--short", "HEAD"],
+                          capture_output=True, text=True).stdout.strip()
+    branch = subprocess.run(["git", "-C", str(REPO), "branch", "--show-current"],
+                            capture_output=True, text=True).stdout.strip() or None
+    assert want and d.status()["server_commit"] == want
+    assert d.status()["server_branch"] == branch
+
+
+def test_an_inherited_git_dir_cant_make_status_name_another_checkout(tmp_path, monkeypatch):
+    # Codex review 11-30: GIT_DIR set by a caller made git answer for the main checkout.
+    other = tmp_path / "other"
+    subprocess.run(["git", "init", "-q", "-b", "elsewhere", str(other)], check=True)
+    monkeypatch.setenv("GIT_DIR", str(other / ".git"))
+    assert d._git_at_load("rev-parse", "--show-toplevel") == str(REPO.resolve())
 
 
 def test_status_shows_agy_models(tmp_path, monkeypatch):

@@ -34,9 +34,11 @@ Every call is logged to state/delegate.jsonl (backend, model, seconds, ok; no co
 """
 import datetime
 import difflib
+import fcntl
 import fnmatch
 import importlib.util
 import json
+import math
 import os
 import re
 import shutil
@@ -54,6 +56,21 @@ sys.path.insert(0, str(_REPO / "scripts"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import ask_agy  # noqa: E402
 import brief_lint  # noqa: E402
+
+
+def _git_at_load(*args: str) -> str | None:
+    """What git says about this checkout when the server loaded; None if git can't answer."""
+    try:
+        env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}  # GIT_DIR would name another checkout
+        r = subprocess.run(["git", "-C", str(_REPO), *args], capture_output=True, text=True, timeout=5, env=env)
+        return (r.stdout.strip() or None) if r.returncode == 0 else None
+    except Exception:  # noqa: BLE001 — no git, a slow disk or a bare copy all mean "unknown"
+        return None
+
+
+# Lets a session check a reconnect loaded a fix: compare with the merge commit (spore, 11-30).
+SERVER_COMMIT = _git_at_load("rev-parse", "--short", "HEAD")
+SERVER_BRANCH = _git_at_load("branch", "--show-current")
 
 AGY_MODEL = os.environ.get("DELEGATE_AGY_MODEL", "gemini-3.8-flash-medium")
 AGY_TIMEOUT = int(os.environ.get("DELEGATE_AGY_TIMEOUT", "300"))
@@ -83,6 +100,8 @@ PERMISSIONS_FILE = _REPO / "features" / "antigravity" / "permissions.json"
 PACKET_ROOT = Path(os.environ.get("DELEGATE_PACKET_ROOT") or f"/tmp/claude-{os.getuid()}/agy-packets")
 PACKET_MAX_BYTES = 500_000
 QUOTA_PATH = Path(os.environ.get("DELEGATE_QUOTA_FILE") or _REPO / "state" / "agy-quota.json")
+PACE_PATH = _REPO / "state" / "agy-pace.json"
+PACE_WINDOW_S = 3600
 DEFAULT_QUOTA_SECONDS = 3600
 _RESET_RE = re.compile(r"resets?\s+in\s+(?:(\d+)h)?\s*(?:(\d+)m)?\s*(?:(\d+)s)?", re.I)
 # Codex states its reset as a local clock time: "try again at 10:10 AM", or with a date for the
@@ -486,8 +505,94 @@ def _call_local(name: str, prompt: str, local: dict, cwd: str | None = None) -> 
     return out
 
 
+def _pace_setting(name: str, default: int) -> int:
+    try:
+        return max(0, int(os.environ.get(f"AGY_PACE_{name}", default)))
+    except ValueError:
+        return default
+
+
+def _pace_off() -> bool:
+    return os.environ.get("AGY_PACE_OFF") == "1"
+
+
+def _pace_state(gap: int, cap: int, *, reserve: bool = False) -> tuple[int, float, float]:
+    """Read the rolling count and delays, optionally reserving an eligible start."""
+    # Read at call time, so tests (tests/conftest.py) can point every loaded copy of this module
+    # away from the live file that all sessions share.
+    pace_path = Path(os.environ.get("DELEGATE_PACE_FILE") or PACE_PATH)
+    pace_path.parent.mkdir(parents=True, exist_ok=True)
+    # Keep the lock inode stable while replacing the JSON atomically.
+    with pace_path.with_suffix(".lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        try:
+            starts = json.loads(pace_path.read_text())
+        except FileNotFoundError:
+            starts = []
+        if not isinstance(starts, list) or any(
+            type(start) not in (int, float) or not math.isfinite(start) for start in starts
+        ):
+            raise ValueError("invalid agy start history")
+        now = time.time()
+        recent = sorted(start for start in starts if start > now - PACE_WINDOW_S)
+        gap_wait = max(0, max(starts) + gap - now) if starts and gap else 0
+        if cap == 0:
+            hour_wait = PACE_WINDOW_S
+        else:
+            hour_wait = recent[-cap] + PACE_WINDOW_S - now if len(recent) >= cap else 0
+        if reserve and not (gap_wait or hour_wait):
+            fd, tmp = tempfile.mkstemp(dir=pace_path.parent, prefix=".agy-pace.")
+            try:
+                with os.fdopen(fd, "w") as f:
+                    json.dump([*recent, now], f)
+                os.replace(tmp, pace_path)
+            finally:
+                Path(tmp).unlink(missing_ok=True)
+        return len(recent), gap_wait, hour_wait
+
+
+def _paced(reason: str, retry_after: float) -> dict:
+    return {"ok": False, "error": "agy_paced", "retry_after": math.ceil(retry_after),
+            "reason": reason, "hint": "use ask_codex, or retry after retry_after"}
+
+
+def _agy_pace_status() -> dict:
+    cap = _pace_setting("PER_HOUR", 12)
+    try:
+        count, gap, hour = _pace_state(_pace_setting("MIN_GAP_S", 60), cap)
+    except (OSError, ValueError, OverflowError):
+        count, gap, hour = 0, 0, PACE_WINDOW_S
+    return {"starts_last_hour": count, "per_hour": cap,
+            "next_start_ok_in": 0 if _pace_off() else math.ceil(max(gap, hour))}
+
+
+_pace_sleep = time.sleep
+
+
+def _reserve_agy_start() -> dict | None:
+    gap = _pace_setting("MIN_GAP_S", 60)
+    cap = _pace_setting("PER_HOUR", 12)
+    remaining = _pace_setting("MAX_WAIT_S", 300)
+    while True:
+        try:
+            _, gap_wait, hour_wait = _pace_state(gap, cap, reserve=True)
+        except (OSError, ValueError, OverflowError):
+            return _paced("agy pace state unavailable", 60)
+        if hour_wait:
+            return _paced("agy hourly start cap reached", max(gap_wait, hour_wait))
+        if not gap_wait:
+            return None
+        if gap_wait > remaining:
+            return _paced("agy minimum start gap exceeds remaining wait budget", gap_wait)
+        _pace_sleep(gap_wait)
+        remaining -= gap_wait
+
+
+_REAL_AGY_ASK = ask_agy.ask
+
+
 def run_agy(prompt: str, cwd: str | None = None, model: str | None = None,
-            timeout: int | None = None, edits: bool = False, ask=ask_agy.ask,
+            timeout: int | None = None, edits: bool = False, ask=_REAL_AGY_ASK,
             task: str | None = None, local: dict | None = None) -> dict:
     cwd = cwd or os.getcwd()
     if local is None:
@@ -519,6 +624,9 @@ def run_agy(prompt: str, cwd: str | None = None, model: str | None = None,
                 "detail": f"use one of: {', '.join(routing['tiers'])}"}
     quota = read_quota()
     skipped = []
+    pace_off = _pace_off()
+    max_hops = _pace_setting("MAX_HOPS", 1)
+    exhausted_starts = 0
     for m in models:
         if m.startswith(LOCAL_PREFIX):
             if edits or _PATHLIKE.search(prompt):
@@ -537,7 +645,19 @@ def run_agy(prompt: str, cwd: str | None = None, model: str | None = None,
             skipped.append({"model": m, "reason": f"exhausted until {_iso(quota[m])}"})
             continue
         started = time.time()
-        out = ask(prompt, cwd=cwd, edits=edits, timeout=timeout or AGY_TIMEOUT, model=m)
+        kwargs = dict(cwd=cwd, edits=edits, timeout=timeout or AGY_TIMEOUT, model=m)
+        if not pace_off and exhausted_starts > max_hops:
+            out = _paced("agy quota fallback hop limit reached", _agy_pace_status()["next_start_ok_in"])
+        elif pace_off:
+            out = ask(prompt, **kwargs)
+        elif ask is _REAL_AGY_ASK:
+            out = ask(prompt, before_launch=_reserve_agy_start, **kwargs)
+        else:
+            # Injected ask callables stand in for an actual launch.
+            out = _reserve_agy_start() or ask(prompt, **kwargs)
+        if out.get("error") == "agy_paced":
+            _log("agy", m, started, out, cwd=cwd)
+            return out
         if isinstance(out, dict):
             ask_agy.log_denials(out, os.path.basename(os.path.normpath(cwd or os.getcwd())))
         out = {k: v for k, v in out.items() if v is not None and v != [] and v != {} and v != ""}
@@ -565,6 +685,7 @@ def run_agy(prompt: str, cwd: str | None = None, model: str | None = None,
             if model:  # explicit model: report its own result, no fallback
                 out["hint"] = _STATUS_ERROR_HINT
                 return out
+            exhausted_starts += 1
             skipped.append({"model": m, "reason": "quota exhausted"})
             continue
         if out.get("error") == "status ERROR":
@@ -952,6 +1073,7 @@ def status() -> dict:
         "agy": {"installed": bool(shutil.which(os.environ.get("AGY_BIN") or "agy")),
                 "model": AGY_MODEL},
         "agy_models": agy_models(),
+        "agy_pace": _agy_pace_status(),
         "heretic": heretic,
         "codex": {"installed": bool(codex_bin()), "logged_in": codex_logged_in(),
                   "model": CODEX_MODEL or "codex-default",
@@ -959,6 +1081,8 @@ def status() -> dict:
         "openai": "configured" if os.environ.get(OPENAI_KEY_ENV) and OPENAI_MODEL else "not_configured",
         "cwd": cwd,
         "local_only": local_only_block(cwd),
+        "server_commit": SERVER_COMMIT,
+        "server_branch": SERVER_BRANCH,
     }
 
 
