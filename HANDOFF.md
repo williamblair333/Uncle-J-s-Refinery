@@ -1,5 +1,11 @@
 # Handoff — Uncle J's Refinery
 
+## 2026-11-30 — agy jail: extras in sandbox-run, scratch folder (mtw2's ask)
+
+- **Landed** (CHANGELOG): mtw2's game-file tests should no longer skip under agy, and agy's throwaway scripts survive in `~/.cache/agy-scratch/<repo>-<hash>` (ask_agy returns it as `scratch`). The jail and sandbox-run changes are live for the next agy job after merge, since they run from the main checkout. The scratch folder itself comes from `scripts/ask_agy.py`, which the delegate server imports, so it needs a `/mcp` reconnect of delegate. Codex reviewed it adversarially (6 findings: 4 fixed with tests, 1 pre-existing (mask gaps for single-file extras and secret-named links, unchanged by this), 1 misleading comment fixed).
+- **Not proven live yet:** ask mtw2 to rerun its suite through agy and compare skip counts (host: 1).
+- **Follow-ups:** `apply_permissions.py` gives read_file allows only for resolved paths, so agy's own read_file on the `~/.steam/steam/...` link path may be refused (python through sandbox-run is fine). Scratch is shared per repo name (two jobs at once can collide) and never cleaned.
+
 ## 2026-11-30 — agy sandbox fixed
 
 - **agy's command sandbox loads again** (CHANGELOG). Already live: `apply_permissions.py` was run against `~/.gemini/antigravity-cli/settings.json` (backup `settings.json.bak`). **The jail's extras mask goes live only when the main checkout is back on main**, because jobs run the jail from there and it's on `feat/local-claude`.
