@@ -1,5 +1,9 @@
 # Handoff — Uncle J's Refinery
 
+## 2026-11-30 — per-model recovery notice
+
+- **Landed** (CHANGELOG): live at merge (the hook is a symlink). Tell mtw2-75 it's in.
+
 ## 2026-11-30 — auto-maintain lands uv.lock by PR
 
 - **Landed** (CHANGELOG): the 03:00 job now opens (or adds to) one Gitea PR from an `auto/uv-lock-<date>` branch for any uv.lock it leaves dirty. **Merge those by hand after CI is green** (William 11-30: no auto-merge for now; revisit once a few have landed cleanly). Live from tonight's run, since cron runs the main checkout.

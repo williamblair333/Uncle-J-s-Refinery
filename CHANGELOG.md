@@ -2,6 +2,10 @@
 
 ---
 
+## 2026-11-30 — recovery notices name the model
+
+- **Fixed:** the delegate-trouble hook said "agy is working again" when only a fallback model answered (mtw2 11-30: argon still failed 4 minutes later). Failures now log the model. "Working again" needs a success by that same model; until then the session gets one note: "<backend> answered on fallback model(s) X since your <model> failure, but <model> hasn't succeeded yet". Failures without a model keep the backend-level check. Written by Codex; an empty-fallback-list bug found in review was fixed here, with a test.
+
 ## 2026-11-30 — auto-maintain lands uv.lock through a PR
 
 - **Added:** `scripts/uv-lock-pr.py`. `open` commits only `uv.lock` in a temporary worktree and pushes it to `auto/uv-lock-YYYYMMDD`, then opens a Gitea PR. If a lock PR is already open, it adds a fast-forward commit to that branch instead. It never force-pushes, never pushes to main, never merges, and never touches the main checkout's files or branch. `heal` restores the checkout's dirty uv.lock only when its bytes equal `origin/main`'s, then fast-forwards main (`--ff-only`, only on main) so the merged pin is in place. Without that, the 03:00 run would read the old pin and re-upgrade every night. The token comes from `git credential fill` and is never printed.
