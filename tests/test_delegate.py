@@ -127,6 +127,63 @@ def test_pace_limits_quota_hops(pace, routing):
     assert sleeps == [60]
 
 
+@pytest.mark.parametrize("field, message", [
+    ("detail", "UNAVAILABLE (code 503): No capacity available for model"),
+    ("error", "unAVAILABLE"),
+    ("detail", "CoDe 503"),
+    ("error", "NO CAPACITY AVAILABLE"),
+    ("detail", "High Traffic"),
+])
+def test_capacity_falls_through_without_writing_quota(pace, field, message):
+    run, calls, _ = pace
+
+    def ask():
+        if len(calls) == 1:
+            return {"ok": False, "error": "status ERROR", field: message}
+        return {"ok": True, "response": "answer"}
+
+    out = run(task="light", ask=ask)
+    assert out["ok"] and out["response"] == "answer"
+    assert calls == AGY_ONLY["tiers"]["light"]
+    assert out["skipped"] == [{"model": calls[0], "reason": "no capacity"}]
+    assert not d.QUOTA_PATH.exists()
+
+
+def test_explicit_model_returns_capacity_result(pace):
+    run, calls, _ = pace
+    failure = {"ok": False, "error": "status ERROR", "detail": "No capacity available"}
+    out = run(model="one", ask=lambda: failure)
+    assert out == {**failure, "model": "one", "hint": d._STATUS_ERROR_HINT}
+    assert calls == ["one"]
+    assert not d.QUOTA_PATH.exists()
+
+
+def test_capacity_counts_as_a_hop(pace, routing):
+    run, calls, sleeps = pace
+    routing.write_text(json.dumps({"default": "code", "tiers": {"code": ["one", "two", "three"]}}))
+    out = run(ask=lambda: {"ok": False, "error": "status ERROR", "detail": "High traffic"})
+    assert out["error"] == "agy_paced"
+    assert "hop limit" in out["reason"]
+    assert calls == ["one", "two"]
+    assert sleeps == [60]
+    assert not d.QUOTA_PATH.exists()
+
+
+def test_all_models_skipped_for_capacity(pace):
+    run, calls, _ = pace
+    out = run(task="light", ask=lambda: {"ok": False, "error": "code 503"})
+    assert out["error"] == "all models in tier light exhausted"
+    assert out["skipped"] == [{"model": model, "reason": "no capacity"} for model in calls]
+    assert calls == AGY_ONLY["tiers"]["light"]
+
+
+def test_success_with_capacity_text_keeps_result(pace):
+    run, calls, _ = pace
+    out = run(task="light", ask=lambda: {"ok": True, "detail": "No capacity available"})
+    assert out["ok"] and "skipped" not in out
+    assert calls == AGY_ONLY["tiers"]["light"][:1]
+
+
 def test_pace_does_not_count_light_local_answer(pace, routing):
     run, calls, _ = pace
     routing.write_text(json.dumps({"default": "light", "tiers": {"light": ["local:heretic", "agy"]}}))
