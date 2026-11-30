@@ -20,6 +20,7 @@ applied with features/antigravity/apply_permissions.py. `--edits` adds
 `--mode accept-edits` so the agent may write files inside --cwd.
 """
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -75,6 +76,20 @@ def agy_env() -> dict:
     env = dict(os.environ)
     env["PATH"] = f"{SHIMS}{os.pathsep}{env.get('PATH', '')}"
     return env
+
+
+def scratch_dir(cwd: str = None) -> Path:
+    """The host folder a jailed job keeps throwaway files in: ~/.cache/agy-scratch/<repo name>-<hash>.
+    The hash of the repo's full path keeps two repos with the same name apart."""
+    where = cwd or os.getcwd()
+    try:
+        top = subprocess.run(["git", "-C", where, "rev-parse", "--show-toplevel"],
+                             capture_output=True, text=True, timeout=10).stdout.rstrip("\n")
+    except (OSError, subprocess.TimeoutExpired):
+        top = ""
+    top = top or os.path.realpath(where)
+    tag = hashlib.sha256(top.encode()).hexdigest()[:8]
+    return Path.home() / ".cache" / "agy-scratch" / f"{Path(top).name}-{tag}"
 
 
 def jailed(cmd: list, cwd: str = None) -> list | None:
@@ -417,6 +432,11 @@ def _ask(prompt: str, agy_bin: str = None, cwd: str = None, edits: bool = False,
     if edits:  # write_file wants absolute paths; a brief with relative ones failed then recovered (11-06)
         prompt = (f"Your working folder is {os.path.abspath(cwd or os.getcwd())}. "
                   f"Tools that write files need absolute paths inside it.\n\n{prompt}")
+    if not agy_bin:  # jailed (below): /tmp is wiped when the job ends, so name a folder that isn't
+        scratch = scratch_dir(cwd)
+        env["AGY_SCRATCH"] = str(scratch)
+        prompt = (f"Put throwaway scripts and notes in {scratch} (it is kept after the job; /tmp is not). "
+                  f"Give them names that say what they are.\n\n{prompt}")
     cmd = [resolved, "-p", prompt, "--output-format", "stream-json", "--print-timeout", f"{timeout}s"]
     if edits:
         cmd += ["--mode", "accept-edits"]
@@ -572,6 +592,8 @@ def _ask(prompt: str, agy_bin: str = None, cwd: str = None, edits: bool = False,
                               "(see recovered_errors); check the files")
     if causes := fix_cause(out):
         out["fix_cause"] = causes
+    if not agy_bin:
+        out["scratch"] = str(scratch)  # where agy's kept files are, for the caller
     return out
 
 

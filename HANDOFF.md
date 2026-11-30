@@ -1,10 +1,16 @@
 # Handoff — Uncle J's Refinery
 
+## 2026-11-30 — agy jail: extras in sandbox-run, scratch folder (mtw2's ask)
+
+- **Landed** (CHANGELOG): mtw2's game-file tests should no longer skip under agy, and agy's throwaway scripts survive in `~/.cache/agy-scratch/<repo>-<hash>` (ask_agy returns it as `scratch`). The jail and sandbox-run changes are live for the next agy job after merge, since they run from the main checkout. The scratch folder itself comes from `scripts/ask_agy.py`, which the delegate server imports, so it needs a `/mcp` reconnect of delegate. Codex reviewed it adversarially (6 findings: 4 fixed with tests, 1 pre-existing (mask gaps for single-file extras and secret-named links, unchanged by this), 1 misleading comment fixed).
+- **Not proven live yet:** ask mtw2 to rerun its suite through agy and compare skip counts (host: 1).
+- **Follow-ups:** `apply_permissions.py` gives read_file allows only for resolved paths, so agy's own read_file on the `~/.steam/steam/...` link path may be refused (python through sandbox-run is fine). Scratch is shared per repo name (two jobs at once can collide) and never cleaned.
+
 ## 2026-11-30 — inbox: agy lint hint + server_commit
 
 - **spore's request (requests/done/2026-11-30-agy-lint-and-server-commit.md):** items 2 and 3 landed (CHANGELOG). spore runs lint through agy by adding a `lint` recipe to its justfile and calling `just lint`; spore owns that. Restart sessions (or `/mcp` reconnect delegate) to load it.
 - **agy fallback gap (06:20 UTC):** a review job on gpt-oss-120b-medium got `503 UNAVAILABLE: No capacity available` and the wrapper ended the job (`status ERROR`, log `state/agy-logs/20261130-062028-*`) instead of trying the next model in the tier, like it does for quota. A capacity 503 should skip to the next model without marking it exhausted. The review went to Codex instead.
-- **Item 4 (mtw2's jail ask) is the next PR.** Cause found: `sandbox-run`, which the python/pytest shims call, mounts an empty tmpfs on `$HOME` and binds only `/usr`, `/etc`, uv and cwd, so the jail's read-only extras (the M2TW folder, partikus, jscrub, rhcsa-lab's simulator) aren't visible to code run through it. mtw2's 11-30 05:45 job got FileNotFoundError on the game files that way. Plan: the jail hands sandbox-run its mounted extras list through a read-only file; recreate only the `~/.steam/steam` symlink (the folder `~/.steam` holds `steam.token`, so never mount it); and add a host-visible per-project scratch dir (`~/.cache/agy-scratch/<project>`) that agy's ad-hoc scripts survive in, named in the prompt preamble.
+- **Item 4 (mtw2's jail ask):** done in the next entry up (PR #444).
 
 ## 2026-11-30 — stray files landed
 
