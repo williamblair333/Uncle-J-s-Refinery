@@ -3,7 +3,7 @@
 ## 2026-11-30 (b6, after session end) — image jobs wait for local-claude
 
 - **Landed** (CHANGELOG): `render_gpu.lease()` refuses to park Heretic while a local-claude session runs. Nothing to deploy; comfy_job imports it on its next run.
-- **Slot save/restore doesn't work on Heretic (hybrid model)**; details in CHANGELOG. Leftover from the 11-30 test: the folder `/opt/models/heretic-slots` holds `slot-0.bin` (211 MB, root-owned). Delete the folder with sudo when convenient.
+- **Slot save/restore doesn't help on Heretic** (measured: 0 tokens reused; hybrid-model cause is inferred); details in CHANGELOG. Leftover from the 11-30 test: the folder `/opt/models/heretic-slots` holds `slot-0.bin` (211 MB, root-owned). Delete the folder with sudo when convenient.
 - **Also seen 11-30:** spore's scratchpads held 11 GB of RAM in `/tmp` (tmpfs here) and an image job died at the 4 GB RAM floor. spore cleaned up and now builds on disk. A guard that warns when `/tmp/claude-1000` passes a few GB would catch the next one.
 
 ## 2026-11-30 (b6 session end) — START HERE: no open PRs; local AI is the fallback

@@ -31,9 +31,9 @@ def local_claude_active(proc_root=Path("/proc")) -> bool:
     """True while a `just local-claude` session runs (its launcher sets UNCLE_J_LOCAL_CLAUDE=1).
 
     Parking Heretic under that session kills its turn and throws away the prompt cache, which
-    costs minutes to rebuild. Saving slots to disk doesn't help: Qwen3.6 is a hybrid model, and
-    a restored slot can't be rewound to a shared prefix (tested 2026-11-30: 7,075 tokens
-    restored, 0 reused).
+    costs minutes to rebuild. Saving slots to disk didn't help (tested 2026-11-30: 7,075 tokens
+    restored, 0 reused), probably because Qwen3.6 is a hybrid model and a restored slot can't
+    be rewound to a shared prefix.
     """
     try:
         entries = list(Path(proc_root).iterdir())
