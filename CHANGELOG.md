@@ -8,6 +8,10 @@
 - **Added:** `scripts/render_gpu.py`, a host-wide render lease (`~/.local/state/uncle-j/render-gpu`, or `UNCLE_J_RENDER_GPU_STATE`). Image and video jobs (`just image`/`video`, delegate `make_image`/`make_video`) stop Heretic before they render, and the last overlapping job starts it again. A crashed render is recovered by the */5 GPU-watch cron. While a render holds the lease, `ask_local`/`ask_heretic` return `gpu_busy_render` at once, also when a call fails mid-render. `just heretic up`, gpu-mode switches, ask-local-up and local chat's Start refuse during a render. The healthcheck warns if idle sleep returns or Heretic is stopped with no render. `--keep-loaded` keeps its meaning; `--keep-heretic` is accepted and ignored with a notice.
 - **Known limits:** prompts submitted straight to ComfyUI's web UI bypass the lease; a SIGSTOPped render holds it. Written by Codex in two rounds; a separate Codex review found 10 issues in round 1, and the 5 that mattered were fixed in round 2 with tests. Reviewed here; full suite passes except the known delete_guard case.
 
+## 2026-11-30 — session-end handoff (c2)
+
+- **Docs:** HANDOFF lists the four PRs left open at session end (#449 CI red, #450, #452, #453) with their deploy steps and the two messages owed (jigsaw-fe local all-clear, mtw2 recovery notice).
+
 ## 2026-11-30 — auto-maintain lands uv.lock through a PR
 
 - **Added:** `scripts/uv-lock-pr.py`. `open` commits only `uv.lock` in a temporary worktree and pushes it to `auto/uv-lock-YYYYMMDD`, then opens a Gitea PR. If a lock PR is already open, it adds a fast-forward commit to that branch instead. It never force-pushes, never pushes to main, never merges, and never touches the main checkout's files or branch. `heal` restores the checkout's dirty uv.lock only when its bytes equal `origin/main`'s, then fast-forwards main (`--ff-only`, only on main) so the merged pin is in place. Without that, the 03:00 run would read the old pin and re-upgrade every night. The token comes from `git credential fill` and is never printed.
