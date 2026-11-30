@@ -469,12 +469,83 @@ def test_openai_backend_error_text_is_reported(tmp_path):
     assert "context overflow" in out["detail"]
 
 
-def test_openai_backend_unreachable_is_a_structured_error(tmp_path):
+@pytest.fixture
+def fake_time(monkeypatch):
+    """A clock that only moves when the code sleeps, so wake waits cost no real time."""
+    now = {"t": 0.0}
+    monkeypatch.setattr(server, "_clock", lambda: now["t"])
+    monkeypatch.setattr(server, "_sleep", lambda s: now.__setitem__("t", now["t"] + s))
+    return now
+
+
+def test_openai_backend_unreachable_is_a_structured_error(tmp_path, fake_time):
     def handler(request):
         raise httpx.ConnectError("refused", request=request)
 
     out = server.ask(_oai_client(handler, tmp_path), "hi")
     assert out["error"] == "backend_unreachable"
+    assert "waited" in out["detail"]
+    assert fake_time["t"] >= server.WAKE_WAIT_S
+
+
+# llama-server can crash reloading after idle sleep (llama.cpp #30528); Docker restarts it.
+# 2026-11-30 lanscout: summarize_local got "Server disconnected" mid-crash, no retry.
+
+def test_openai_wake_crash_waits_for_health_then_retries(tmp_path, fake_time):
+    calls = {"chat": 0, "health": 0}
+
+    def handler(request):
+        if request.url.path == "/health":
+            calls["health"] += 1
+            return httpx.Response(200 if calls["health"] >= 3 else 503, json={})
+        calls["chat"] += 1
+        if calls["chat"] == 1:
+            raise httpx.RemoteProtocolError("Server disconnected without sending a response.",
+                                            request=request)
+        return httpx.Response(200, json=_oai_reply("back"))
+
+    out = server.ask(_oai_client(handler, tmp_path), "hi")
+    assert out["text"] == "back"
+    assert calls == {"chat": 2, "health": 3}
+
+
+def test_openai_503_loading_is_retried_after_health(tmp_path, fake_time):
+    calls = {"chat": 0}
+
+    def handler(request):
+        if request.url.path == "/health":
+            return httpx.Response(200, json={})
+        calls["chat"] += 1
+        if calls["chat"] == 1:
+            return httpx.Response(503, json={"error": {"message": "Loading model"}})
+        return httpx.Response(200, json=_oai_reply("ok"))
+
+    out = server.ask(_oai_client(handler, tmp_path), "hi")
+    assert out["text"] == "ok" and calls["chat"] == 2
+
+
+def test_openai_timeout_is_not_retried(tmp_path, fake_time):
+    calls = {"chat": 0}
+
+    def handler(request):
+        calls["chat"] += 1
+        raise httpx.ReadTimeout("slow", request=request)
+
+    out = server.ask(_oai_client(handler, tmp_path), "hi")
+    assert out["error"] == "timeout" and calls["chat"] == 1
+
+
+def test_openai_retry_failure_is_reported_once(tmp_path, fake_time):
+    calls = {"chat": 0}
+
+    def handler(request):
+        if request.url.path == "/health":
+            return httpx.Response(200, json={})
+        calls["chat"] += 1
+        raise httpx.RemoteProtocolError("dropped", request=request)
+
+    out = server.ask(_oai_client(handler, tmp_path), "hi")
+    assert out["error"] == "backend_unreachable" and calls["chat"] == 2
 
 
 def test_openai_backend_status_lists_served_models(tmp_path):

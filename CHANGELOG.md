@@ -2,6 +2,10 @@
 
 ---
 
+## 2026-11-30 — ask_local survives a Heretic wake crash
+
+- **Fixed:** `ask_local` (on the llama-server backend at :8090) returned `backend_unreachable` when Heretic crashed reloading after idle sleep (llama.cpp #30528; CUDA OOM on wake, Docker restarted it in ~20 s). lanscout's `summarize_local` hit it at 10:11Z. `ask_heretic` already waited for `/health` and retried once; `ask_local` now does the same on a dropped connection or a 503 (up to 240 s). Timeouts aren't retried. Five tests added.
+
 ## 2026-11-30 — writing-docs skill
 
 - **Added:** global skill `writing-docs` for docs people read. Before writing, it requires a block naming the reader, why they arrive, what they leave with, and one page type per page (tutorial, how-to, reference, explanation, or README as front door). Before calling a page done, a fresh agent must answer reader questions from the page alone. `readme.md` covers README as showcase: the first screen, what Gitea 1.27 and GitHub each render (measured through both markdown APIs), hero images from synthetic data, and features picked by job. `render_check.py` renders a file through the repo's forge and reports per feature. RED/GREEN in `TESTING.md`: without the skill both runs wrote one ~280-line page doing every job and skipped the reader test; with it both split by type and passed 14/14 and 15/15 cold-reader questions. Alternatives scan: `review/alternatives/2026-11-30-writing-docs-skill.md` (Diátaxis skills read, living-docs' checker tested: 4/4 false errors on our docs, not vendored).

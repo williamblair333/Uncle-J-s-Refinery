@@ -1,5 +1,9 @@
 # Handoff — Uncle J's Refinery
 
+## 2026-11-30 — ask_local wake retry
+
+- **ask_local now waits out a Heretic wake crash** (CHANGELOG). Restart sessions (or `/mcp` reconnect ask_local) to load it. The stopgap now exists twice (`local_chat._ask_heretic`, `ask_local`); the real fix (no idle sleep, or a llama.cpp fix for #30528) is still William's call (memory: heretic-wake-refit-watch).
+
 ## 2026-11-30 — writing-docs skill
 
 - **`writing-docs` landed** (CHANGELOG). After merge, run `just skills` from the main checkout to link it for every agent.
