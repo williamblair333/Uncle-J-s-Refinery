@@ -14,6 +14,14 @@
   6. mtw2-75 asks for agy's jail: bind-mount `~/.local/share/Steam/steamapps/common` read-only and give it a host-visible scratch dir instead of the tmpfs `/tmp`. Without that, the sim tests skip silently: agy shows "4 skipped" where the host shows 1.
   7. Grok and Claude as delegate targets from a local session: `ask_openai` needs an xAI key (William's call); an `ask_claude` tool isn't built.
 
+## 2026-11-30 (b6) — START HERE: local LLM delegatable; #449, #453 still open
+
+- **#450 and #452 merged and deployed** (cb3fd42). Doctor `--fix` and `install_rules.py` ran, and Heretic was recreated. Restart sessions, or `/mcp` reconnect ask_local + delegate, to load them.
+- **GPU switched to `just gpu mtw2 --accept-klarheit-loss`** (William 11-30: local delegation is top priority; Klarheit is shelved). In shared mode Heretic got 3 GB of VRAM, with 7.3 GB held for an Ollama that had been stopped for 47 h. Most of the MoE then ran on the CPU against mtw2's 4-core training run: 2.2 tok/s, and a 7k-token `summarize_local` took 265 s. In mtw2 mode it has 9.2 GB and 2 slots: the same call took **21.5 s** (correct), and a short call 0.25 s. `state/gpu-mode` keeps the mode across `up` and reboots. Klarheit's cycle timer is disabled; to undo, run `just gpu shared`.
+- **jigsaw told:** /opt/proj/jigsaw/requests/inbox/2026-11-30-local-llm-all-clear.md.
+- **CI runner outage:** archive.ubuntu.com and GitHub were unreachable from the runner (~13:10-13:30 UTC). Re-running the failed jobs passes (`POST /actions/runs/{run}/jobs/{job}/rerun`; a rerun renumbers the job ids, and a run with a job in progress refuses with 400). gitea-7f asked for: `timeout-minutes` on every job, and moving jobs that don't need Ubuntu to the `mx-25` runner label once it confirms that label is live (gitea-infra #22, docs/reference/runner-labels.md). Both are accepted and next for CI.
+- **Still open:** #449 (agy no-capacity; its red CI is probably the same outage, so re-run before debugging) and #453 (tell mtw2 after merge). See the c2 entry below.
+
 ## 2026-11-30 — local LLM first by task shape
 
 - **Landed** (CHANGELOG). The hook is live at merge (symlink). Run `scripts/refinery-doctor.sh --fix` and `features/antigravity/install_rules.py` to deploy the CLAUDE.md change; restart sessions or `/mcp` reconnect ask_local for the project field.
