@@ -2,6 +2,10 @@
 
 ---
 
+## 2026-11-30 — research-later: LLM-driven evolution
+
+- **Added:** `docs/research-later.md` entry on OpenEvolve, ShinkaEvolve, GEPA and Nevergrad: ShinkaEvolve for game strategy code once a fast game copy exists, GEPA for prompts/skills/hooks scored by the replay benches, Nevergrad for numeric knobs. First test named. William, 11-30: "research later, put it in there".
+
 ## 2026-11-30 — index_local wording
 
 - **Fixed:** CLAUDE.md said "`index_local` needs explicit `paths=`", and agy read it as `paths` instead of `path`. lanscout's agy job got "'path' is a required property". The line now says `path=` (root) is required and `paths=[…]` is added on top (jdocmunch 1.151.6 schema). Same note in ROUTING-REFERENCE.
