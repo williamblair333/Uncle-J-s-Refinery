@@ -5,6 +5,19 @@
 - **Landed** (CHANGELOG). The hook is live at merge (symlink). Run `scripts/refinery-doctor.sh --fix` and `features/antigravity/install_rules.py` to deploy the CLAUDE.md change; restart sessions or `/mcp` reconnect ask_local for the project field.
 - **Measure in a week:** local calls per project from `state/ask_local.jsonl` (`project`) plus `state/delegate.jsonl` (heretic). Baseline 11-23..30: 13 local text calls, 435 agy+Codex. If local stays near zero, the next lever is a PreToolUse nudge on `Read` of a large log or transcript (suggest `summarize_local(path=)`); bench it on transcripts first (memory: watch-the-agents-text).
 
+## 2026-11-30 — auto-maintain lands uv.lock by PR
+
+- **Landed** (CHANGELOG): the 03:00 job now opens (or adds to) one Gitea PR from an `auto/uv-lock-<date>` branch for any uv.lock it leaves dirty. **Merge those by hand after CI is green** (William 11-30: no auto-merge for now; revisit once a few have landed cleanly). Live from tonight's run, since cron runs the main checkout.
+- **After merging a lock PR:** the main checkout's dirty uv.lock blocks `git pull` (git refuses a fast-forward over a dirty file even when it's identical; tested). The next session start or 03:00 run heals it. To heal by hand: `python3 scripts/uv-lock-pr.py heal`.
+- **Corrected:** "stray files landed" below says auto-maintain writes skills. It doesn't; Part C only drafts untracked skills for a Telegram "promote <id>". Someone else writes them. The healthcheck hint now says so.
+- **Reviewed adversarially by Codex** (agy's review attempt failed on the scratch write-deny; c2 fixes that in #449). 7 of 10 findings fixed (CHANGELOG). The 3 accepted are listed there.
+- **Not proven live:** the first real PR comes from the first night with an upgrade. Check `state/auto-maintain.log` for `Part E` and the Telegram summary for "uv.lock PR".
+
+## 2026-11-30 — false "origin/main went BACKWARDS" alert fixed
+
+- **Landed** (CHANGELOG): the 07:14 alert (97eb807 -> 7f0a5da) was false; 97eb807 is an ancestor of origin/main. Cause: the remote head wasn't fetched yet. Live from the next session start, no restart needed.
+- c2 owns the agy capacity-503 fallback, scratch cleanup and local-LLM routing.
+
 ## 2026-11-30 — agy paced like a person
 
 - **Landed** (CHANGELOG): 60 s gap, 12 an hour, one fallback hop. Restart sessions or `/mcp` reconnect delegate to load it. Until every session reconnects, the old servers aren't paced. Expect `agy_paced` replies in busy hours; Codex takes those jobs. Tune with the `AGY_PACE_*` env vars in the delegate server's MCP entry if 12 an hour starves real work.
