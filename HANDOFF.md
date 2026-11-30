@@ -1,5 +1,10 @@
 # Handoff — Uncle J's Refinery
 
+## 2026-11-30 — evolution tools parked; agy wrapper next
+
+- **OpenEvolve / ShinkaEvolve / GEPA / Nevergrad** are in `docs/research-later.md` (William: research later). First test there: GEPA on one hook bench.
+- **Next: agy wrapper fix** (William 11-30: "ok to #3"). The "globs not supported" sandbox error came back despite the BypassSandbox rule; 4 of 17 agy jobs ok on 11-30.
+
 ## 2026-11-30 — index_local wording
 
 - **CLAUDE.md index_local line reworded** (CHANGELOG). After merge, run `scripts/refinery-doctor.sh --fix` and `features/antigravity/install_rules.py` to deploy.

@@ -3,6 +3,24 @@
 Topics William flagged to look into when there's room. Newest first. When one is researched,
 move it to the bottom under **Done** with a one-line verdict and a link to the write-up.
 
+- **LLM-driven evolution: OpenEvolve, ShinkaEvolve, GEPA, Nevergrad** (added 2026-11-30).
+  These came out of the game-playing research: the LLM writes strategy code, and a fast copy
+  of the game scores each version in thousands of games. Every one of these tools makes
+  variants, scores them and keeps the winners. They help only where a cheap, automatic score
+  exists, and they game any score that can be gamed, so every run needs a held-out set.
+  - **Games:** ShinkaEvolve first (Apache-2.0, 1.6k stars, sample-efficient by its own
+    claim, ships a 2048-game example; mutations can run through Codex via `headless/codex@…`,
+    agy not checked). OpenEvolve (Apache-2.0, 7.9k stars) is the fallback. Blocked until the
+    fast game copy exists; the real game manages 10–20 games a day.
+  - **Everything else:** GEPA (MIT, 7.6k stars) evolves text (prompts, skills, hook wording,
+    delegate briefs) and reads failure traces to pick changes. Our replay benches are ready
+    scores. Nevergrad (MIT, 4.2k stars, no LLM) tunes numbers: retrieval weights, hook
+    thresholds, a game copy's fitted formulas.
+  - **First test:** GEPA on one hook. Evolve its wording on half of
+    `bench/hook-labels.jsonl`, score it with `scripts/hook_bench.py` on the other half.
+  - Stars as of 2026-11-30 (`gh api`). Full comparison on dma64 only:
+    `review/alternatives/2026-11-30-llm-evolutionary-optimizers.md`.
+
 - **A chat room for all the LLM sessions** (added 2026-11-19). William wants
   Claude sessions (Uncle J, write-well, the project sessions), agy, Heretic and
   other models to talk in one room when he asks them to. Today, `SendMessage`
