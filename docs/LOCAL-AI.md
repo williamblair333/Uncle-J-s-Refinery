@@ -143,7 +143,8 @@ Always run local-claude through the main checkout's justfile, as shown in the ta
 | Slow even with about 9 GB on the GPU | Another job is using the CPU or swap. Check `uptime` and `free -g`. The parts of the model that live in RAM slow down when swap is full. |
 | `curl 127.0.0.1:8090/health` gets no answer | Run `just heretic logs`. After a driver upgrade, redo step 1. To start it: `just heretic up -d`. |
 | ask_local returns `{"error": "backend_unreachable"}` | Heretic is down or still loading. Wait for `/health`, then retry. |
-| Heretic stopped during an image or video job | That's expected. ComfyUI jobs park Heretic while they need the GPU and restart it when they're done. |
+| Heretic stopped during an image or video job | That's expected. ComfyUI jobs park Heretic while they need the GPU and restart it when they're done. Parking throws away what Heretic had already read, so the next long chat starts over. |
+| An image job says "Heretic is serving a local-claude session" | A local-claude session is running, and parking Heretic would cut it off mid-turn. Finish the session, then retry. To park it anyway: `RENDER_GPU_FORCE=1 just image …`. |
 | After a reboot the container isn't running | `just heretic up -d`. GPU containers sometimes fail to restart at boot. |
 | Chat page at :8091 doesn't load | It isn't running. Run `just chat` and leave that terminal open, or run it in the background with `nohup just chat > state/chat.log 2>&1 &`. |
 

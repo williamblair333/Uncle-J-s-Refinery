@@ -2,6 +2,11 @@
 
 ---
 
+## 2026-11-30 — image jobs don't park Heretic under a local-claude session
+
+- **Fixed:** an image job parked Heretic in the middle of a local-claude turn (seen 11-30: the jigsaw session got `502 … Connection refused`, and its next turn re-read the whole conversation). `scripts/render_gpu.py` `lease()` now refuses with `LocalClaudeActive` while any process has `UNCLE_J_LOCAL_CLAUDE=1`, which the local-claude launcher sets. `RENDER_GPU_FORCE=1` parks it anyway. 3 tests in `tests/test_render_gpu_local_claude.py`. Written by agy, reviewed and live-tested here.
+- **Tried, not shipped:** saving Heretic's slots to disk before parking (`--slot-save-path`) and restoring them after. The restore works (7,075 tokens in 70 ms), but nothing was reused: the identical prompt was read in full even right after a manual restore. Qwen3.6 is a hybrid model; llama.cpp can only rewind it to a shared prefix from checkpoints it takes while working, and a saved slot file doesn't carry them. Worth retrying after a llama.cpp upgrade.
+
 ## 2026-11-30 — session end (b6): every PR merged, local AI deployed
 
 - **Changed (host, not repo):** GPU set to `just gpu mtw2 --accept-klarheit-loss` so Heretic has 9.2 GB instead of 3 GB. A 7k-token `summarize_local` went from 265 s to 21.5 s. Added the `uncle-j-agy-scratch-clean` cron line (04:45) from `install.sh` by hand.

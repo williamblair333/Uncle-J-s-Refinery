@@ -23,6 +23,33 @@ class RenderActive(GPUError):
     pass
 
 
+class LocalClaudeActive(GPUError):
+    pass
+
+
+def local_claude_active(proc_root=Path("/proc")) -> bool:
+    """True while a `just local-claude` session runs (its launcher sets UNCLE_J_LOCAL_CLAUDE=1).
+
+    Parking Heretic under that session kills its turn and throws away the prompt cache, which
+    costs minutes to rebuild. Saving slots to disk doesn't help: Qwen3.6 is a hybrid model, and
+    a restored slot can't be rewound to a shared prefix (tested 2026-11-30: 7,075 tokens
+    restored, 0 reused).
+    """
+    try:
+        entries = list(Path(proc_root).iterdir())
+    except OSError:
+        return False
+    for p in entries:
+        if not p.name.isdigit():
+            continue
+        try:
+            if b"UNCLE_J_LOCAL_CLAUDE=1" in (p / "environ").read_bytes().split(b"\0"):
+                return True
+        except OSError:
+            continue
+    return False
+
+
 def docker(*args):
     try:
         return subprocess.run(["docker", *args], check=True, capture_output=True,
@@ -158,6 +185,10 @@ def lease():
             if first:
                 clear_interrupted_render()
             if running(HERETIC):
+                if local_claude_active() and os.environ.get("RENDER_GPU_FORCE") != "1":
+                    raise LocalClaudeActive(
+                        "Heretic is serving a local-claude session; retry when it ends, "
+                        "or set RENDER_GPU_FORCE=1 to park it anyway")
                 mark(HERETIC_PARKED)
                 docker("stop", HERETIC)
         yield
