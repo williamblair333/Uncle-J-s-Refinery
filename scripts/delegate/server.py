@@ -57,6 +57,21 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import ask_agy  # noqa: E402
 import brief_lint  # noqa: E402
 
+
+def _git_at_load(*args: str) -> str | None:
+    """What git says about this checkout when the server loaded; None if git can't answer."""
+    try:
+        env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}  # GIT_DIR would name another checkout
+        r = subprocess.run(["git", "-C", str(_REPO), *args], capture_output=True, text=True, timeout=5, env=env)
+        return (r.stdout.strip() or None) if r.returncode == 0 else None
+    except Exception:  # noqa: BLE001 — no git, a slow disk or a bare copy all mean "unknown"
+        return None
+
+
+# Lets a session check a reconnect loaded a fix: compare with the merge commit (spore, 11-30).
+SERVER_COMMIT = _git_at_load("rev-parse", "--short", "HEAD")
+SERVER_BRANCH = _git_at_load("branch", "--show-current")
+
 AGY_MODEL = os.environ.get("DELEGATE_AGY_MODEL", "gemini-3.8-flash-medium")
 AGY_TIMEOUT = int(os.environ.get("DELEGATE_AGY_TIMEOUT", "300"))
 # Claude Code aborts an MCP call that sends "no response or progress for 1800s" (two mtw2 edit jobs
@@ -1066,6 +1081,8 @@ def status() -> dict:
         "openai": "configured" if os.environ.get(OPENAI_KEY_ENV) and OPENAI_MODEL else "not_configured",
         "cwd": cwd,
         "local_only": local_only_block(cwd),
+        "server_commit": SERVER_COMMIT,
+        "server_branch": SERVER_BRANCH,
     }
 
 

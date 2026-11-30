@@ -8,6 +8,22 @@
 - **Changed:** the delegate-trouble hook treats `agy_paced` as expected (says "send it to ask_codex", no report to the Refinery session) and ask_local's `too_large` as a caller error.
 - **Tests:** a new `tests/conftest.py` gives every test its own pace file and no gap (`DELEGATE_PACE_FILE`), because the packet tests otherwise slept 60 s per call on the live file. 9 pacing tests plus 2 hook tests. Written by Codex (pacing core); test isolation and the hook were done here.
 
+## 2026-11-30 — summarize_local splits what doesn't fit
+
+- **Fixed:** `summarize_local` sent any file up to 256 KB to the model whole, whatever its context (jigsaw 11-30: a 48 KB file while Heretic was at 131k context, then the wake crash). It now reads the context size from llama-server's `/props` (32768 on Heretic, checked live), else `ASK_LOCAL_CTX_TOKENS` (default 8192). Input that fits takes one call as before. Larger input is split on paragraph breaks, each part is summarized, and the parts are combined; the result gets `chunks: N`. Over `ASK_LOCAL_MAX_CHUNKS` (default 12) it refuses with `too_large` before calling the model. A failed part returns that error and its index, never a partial summary. `extract_local` refuses input over its budget instead of letting the model truncate it. Only a real `/props` answer is cached, so a lookup during Heretic's wake doesn't pin the 8k fallback. Written by Codex, reviewed and run here: 61 passed.
+
+## 2026-11-30 — agy's code sees the game files; jobs get a scratch folder
+
+- **Fixed:** the jail mounted its read-only extras, but `sandbox-run`, which the python/pytest shims use, started from an empty home and `/tmp` and hid them again. mtw2's 11-30 05:45 job got FileNotFoundError on the M2TW files, and its game-file tests skipped silently under agy (4 skipped vs 1 on the host). The jail now passes its extras to sandbox-run (`AGY_JAIL_RO`, honoured only inside the jail). They're bound from the jail's own view, so the secret masks come along and a path the jail hides can't be named back in. An extra inside the job folder stays read-only.
+- **Added:** an extra written through a link under `~` is also mounted at the link path. Only the named folder shows there: `~/.steam/steam/steamapps/common/Medieval II Total War` (mtw2's `ui_classes` looks there) works, while Steam's config and `~/.steam/steam.token` stay hidden. The masks apply at the link path too.
+- **Added:** each agy job gets `~/.cache/agy-scratch/<repo name>-<8-hex hash of its path>` (returned as `scratch`; the hash keeps same-named repos apart), writable in the jail and in sandbox-run, and kept after the job. Its path opens agy's prompt (mtw2: a replay script in `/tmp` vanished with the job). The jail refuses an `AGY_SCRATCH` that resolves outside `~/.cache/agy-scratch`.
+- Tests: 9 new bwrap tests (extras and masks through sandbox-run, from home and /tmp; an unmounted path stays hidden; read-only extra inside cwd; the link path without Steam's secrets; scratch survives; scratch outside the root refused ×3; ask_agy names it). Pre-mortem: 2 MEDIUM (mitigated by those tests), 2 LOW.
+
+## 2026-11-30 — agy's fix hint never says "allow bash"; delegate_status names its commit
+
+- **Fixed:** when agy was denied `bash scripts/lint.sh` (spore 11-30), `fix_cause` said `add "command(bash)" to allow`, which would let agy run any script. A denied shell or launcher (bash, sh, zsh, dash, ksh, fish, env, eval, exec, source, `.`) now gets: add a just recipe and run `just <recipe>`. `command(just)` was already allowed, so `permissions.json` is unchanged.
+- **Added:** `delegate_status` returns `server_commit` and `server_branch`, read from git once when the server loads. A session can check that a reconnect loaded a fix without asking William (spore's request). Both are `null` if git can't answer within 5 s.
+
 ## 2026-11-30 — stray skills, lock and preflight list committed
 
 - **Fixed:** three global skills had been live since Nov 28–29 (symlinked into `~/.claude/skills`) but were never committed: `agent-incident-damage-audit`, `land-another-sessions-work`, `pin-upstream-gpu-tool`. The healthcheck failed on `untracked-skills` the whole time; its hint says auto-maintain commits these, but auto-maintain never pushes. They're now committed and listed in `docs/SKILLS.md`.

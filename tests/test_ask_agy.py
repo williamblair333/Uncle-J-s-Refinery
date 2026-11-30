@@ -55,9 +55,23 @@ def test_missing_cwd_is_not_reported_as_missing_agy(tmp_path):
     ("printenv", "ask William"),
     ("cat /opt/proj/x/README.md", 'add "command(cat)"'),
     ("git grep x", "command(git grep) is denied on purpose"),
+    ("bash scripts/lint.sh", "command(bash) runs any script"),
+    ("sh -c 'ls; rm x'", "command(sh) runs any script"),
+    ("env FOO=1 make", "command(env) runs any script"),
+    ('"bash" -c true', "command(bash) runs any script"),        # Codex review: quotes hid the launcher
+    ("bash -c 'ls /tmp'", "ask William"),                       # outside /opt/proj still asks first
+    ("bash -c 'cat stack.env'", "ask William"),
+    ("bash -c 'unbalanced", "command(bash) runs any script"),  # shlex fails: plain split
 ])
 def test_fix_cause_advice(cmd, fix):
     assert ask._compute_fix("RunCommand", cmd).startswith(fix)
+
+
+@pytest.mark.parametrize("cmd", ["bash scripts/lint.sh", "zsh x.sh", "dash -c true", "'sh' x", "/bin/bash x",
+                                 "bash -c 'ls /tmp'"])
+def test_fix_cause_never_suggests_allowing_a_shell(cmd):
+    # 11-30 (spore): the hint said add command(bash), which would let agy run any script.
+    assert "to allow in" not in ask._compute_fix("RunCommand", cmd)
 sync = load("sync_mcp", "features/antigravity/sync_mcp.py")
 rules_mod = load("install_rules", "features/antigravity/install_rules.py")
 
