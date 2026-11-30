@@ -5,6 +5,7 @@
 ## 2026-11-30 — How to set up and run the local AI
 
 - **Docs:** `docs/LOCAL-AI.md`, a how-to for a person rebuilding the local model: CDI GPU access, the pinned Hugging Face download (`Youssofal/Qwen3.6-35B-A3B-Abliterated-Heretic-GGUF` @ `4c22107`), `config/ask_local.env` (gitignored, so it has to be made by hand), `just gpu mtw2`, checks with expected numbers, the four ways to use it, and a troubleshooting table. A cold reader answered 5/5 setup questions from the page alone; its six gaps were fixed (prerequisites, `/opt/models` ownership, `daemon.json` syntax, the fresh-machine path, two undefined names, how to keep `just chat` running). Linked from README, STACK.md and LOCAL-CLAUDE.md.
+- **Fixed:** `just -f …/justfile local-claude` from another project ran Claude in the Refinery folder, because just runs recipes in the justfile's own folder. Seen live 11-30: a session launched from /opt/proj/jigsaw had its working folder in the Refinery. The recipe now changes to `invocation_directory()` first, like `tools` and `inbox`.
 
 ## 2026-11-30 — local-claude; tool-pick gate
 

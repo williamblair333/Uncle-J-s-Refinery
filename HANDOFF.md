@@ -3,6 +3,7 @@
 ## 2026-11-30 (b6, late) — local AI documented for a human rebuild
 
 - **`docs/LOCAL-AI.md`** is the human guide; the cold reader answered 5/5 (CHANGELOG).
+- **local-claude now runs in the folder you launch it from** (the justfile recipe fix). Any local-claude session started before this merge, like jigsaw's 11-30 session, ran in the Refinery folder. Restart it.
 - **Next, script:** `scripts/gpu-mode.sh` mtw2 runs `docker stop ollama` with no `|| true`, so on a host without an Ollama container it stops after writing `state/gpu-mode` and before starting Heretic. The guide gives the by-hand path for now. Fix: tolerate a missing container. It's a scripts/ change, so pre-mortem first.
 - **Next, hook false positive:** the source-read guard blocked `head`/`find` on `/opt/models/gguf/...`, which is outside the repo (its message says source outside the repo is allowed). Seen twice on 11-30; `state/hook-blocks.log` has both.
 
