@@ -302,6 +302,8 @@ def test_log_denials_writes_and_disabled_by_empty_env(tmp_path, monkeypatch):
 
 def test_delegate_run_agy_logs_denials(tmp_path, monkeypatch):
     del_server = load("delegate_server", "scripts/delegate/server.py")
+    monkeypatch.setattr(del_server, "PACE_PATH", tmp_path / "agy-pace.json")
+    monkeypatch.delenv("AGY_PACE_PER_HOUR", raising=False)
     denials_log = tmp_path / "agy-denials-del.jsonl"
     monkeypatch.setenv("AGY_DENIALS_LOG", str(denials_log))
     fake_ask = lambda *a, **kw: {

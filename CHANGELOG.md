@@ -2,6 +2,12 @@
 
 ---
 
+## 2026-11-30 — agy runs at a human pace
+
+- **Added:** agy starts are paced across every session on the host (William 11-30: keep agy but "use it like a human would"; Google's Antigravity FAQ bars wrapping `agy -p` in Claude Code on consumer plans). There's a 60 s minimum gap between real agy launches (a call waits up to 300 s for it), at most 12 launches in any rolling hour, and at most one fallback model after a quota failure within one call. A paced call returns `agy_paced` with `retry_after` and hint "use ask_codex". Local models, Codex, and calls refused before launch don't count. Shared state lives in `state/agy-pace.json` (flock + atomic replace; delete it to reset). `delegate_status` shows `agy_pace`. Knobs: `AGY_PACE_MIN_GAP_S`, `AGY_PACE_MAX_WAIT_S`, `AGY_PACE_PER_HOUR`, `AGY_PACE_MAX_HOPS`; `AGY_PACE_OFF=1` turns it off. Measured before: 119 launches in 24 h, up to 29 an hour and 12 in 10 minutes. No automation is disguised; this is pacing only.
+- **Changed:** the delegate-trouble hook treats `agy_paced` as expected (says "send it to ask_codex", no report to the Refinery session) and ask_local's `too_large` as a caller error.
+- **Tests:** a new `tests/conftest.py` gives every test its own pace file and no gap (`DELEGATE_PACE_FILE`), because the packet tests otherwise slept 60 s per call on the live file. 9 pacing tests plus 2 hook tests. Written by Codex (pacing core); test isolation and the hook were done here.
+
 ## 2026-11-30 — summarize_local splits what doesn't fit
 
 - **Fixed:** `summarize_local` sent any file up to 256 KB to the model whole, whatever its context (jigsaw 11-30: a 48 KB file while Heretic was at 131k context, then the wake crash). It now reads the context size from llama-server's `/props` (32768 on Heretic, checked live), else `ASK_LOCAL_CTX_TOKENS` (default 8192). Input that fits takes one call as before. Larger input is split on paragraph breaks, each part is summarized, and the parts are combined; the result gets `chunks: N`. Over `ASK_LOCAL_MAX_CHUNKS` (default 12) it refuses with `too_large` before calling the model. A failed part returns that error and its index, never a partial summary. `extract_local` refuses input over its budget instead of letting the model truncate it. Only a real `/props` answer is cached, so a lookup during Heretic's wake doesn't pin the 8k fallback. Written by Codex, reviewed and run here: 61 passed.

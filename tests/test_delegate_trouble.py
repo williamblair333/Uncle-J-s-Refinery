@@ -80,6 +80,22 @@ def test_caller_error_says_fix_the_call(root):
     assert logged(root)[0]["kind"] == "caller"
 
 
+def test_paced_agy_is_expected_not_trouble(root):
+    # William 11-30: agy runs at a human pace on purpose; a paced call isn't a fault to report.
+    resp = [{"type": "text", "text": json.dumps({"ok": False, "error": "agy_paced", "retry_after": 42,
+                                                  "reason": "agy hourly start cap reached"})}]
+    ctx = context(run(root, {"tool_name": "mcp__delegate__ask_agy", "tool_response": resp}))
+    assert "ask_codex" in ctx and "Refinery session" not in ctx
+    assert logged(root)[0]["kind"] == "paced"
+
+
+def test_too_large_is_the_callers_to_fix(root):
+    resp = {"error": "too_large", "chunks": 20, "detail": "Input would take 20 chunks (limit 12)."}
+    ctx = context(run(root, {"tool_name": "mcp__ask_local__summarize_local", "tool_response": resp}))
+    assert "fix it" in ctx and "Refinery session" not in ctx
+    assert logged(root)[0]["kind"] == "caller"
+
+
 def test_inside_the_refinery_it_says_fix_the_cause(root):
     repo = root / "Uncle-J-s-Refinery"
     subprocess.run(["git", "init", "-q", str(repo)], check=True)
