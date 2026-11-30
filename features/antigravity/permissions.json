@@ -23,6 +23,7 @@
     "command(readlink)",
     "command(date)",
     "command(sleep)",
+    "command(true)",
     "command(ps)",
     "command(git status)",
     "command(git log)",
@@ -69,7 +70,6 @@
     "mcp(serena/get_diagnostics_for_file)",
     "read_file(/opt/proj/)",
     "read_file(/tmp/claude-1000/)",
-    "read_file(/home/bill/.local/share/Steam/steamapps/common/Medieval II Total War/)",
     "read_url(*)"
   ],
   "deny": [
@@ -112,6 +112,8 @@
     "mcp(memweave/*)",
     "read_file(/opt/proj/gitea/runner-config.yaml)",
     "read_file(/opt/proj/gitea/state/)",
+    "read_file(/opt/proj/games/mtw2/.env)",
+    "read_file(/opt/proj/gitea/stack.env)",
     "read_file(**/*.env)"
   ],
   "ask": []

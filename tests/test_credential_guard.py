@@ -63,6 +63,23 @@ BLOCK = [
     ("mcp__live_preview__preview_publish", {"project": "p", "session": "s", "label": "x",
                                             "images": ["/tmp/a.png", "/home/bill/.ssh/id_rsa"]}),
     ("mcp__jcodemunch__index_folder", {"path": "/home/bill/.password-store"}),
+    # Heredoc bodies that can still reach the file stay scanned (2026-11-29).
+    ("Bash", {"command": "bash <<'EOF'\ncat /etc/shadow\nEOF"}),
+    ("Bash", {"command": "python3 - <<'EOF'\nprint(open('/etc/shadow').read())\nEOF"}),
+    ("Bash", {"command": "cat <<'EOF' | sh\ncat /etc/shadow\nEOF"}),
+    ("Bash", {"command": "sudo tee /tmp/x <<'EOF'\n/etc/shadow\nEOF"}),
+    ("Bash", {"command": "cat > /tmp/x <<EOF\n$(cat /etc/shadow)\nEOF"}),
+    ("Bash", {"command": "cat >> notes.md <<EOF\n`cat /etc/gshadow`\nEOF"}),
+    ("Bash", {"command": "cat > ~/.ssh/config <<'EOF'\nHost x\nEOF"}),
+    ("Bash", {"command": "cat > a.txt <<'EOF'\nhi\nEOF\ncat /etc/shadow"}),
+    ("Bash", {"command": "bash <<< 'cat /etc/shadow'"}),
+    # Parser edges where a dropped body would differ from what bash runs (Codex review).
+    ("Bash", {"command": "tee >(sh) <<'EOF'\ncat /etc/shadow\nEOF"}),
+    ("Bash", {"command": "cat <<'EOF' > >(sh)\ncat /etc/shadow\nEOF"}),
+    ("Bash", {"command": "cat <<EOF'x'\nEOFx\ncat /etc/shadow\nEOF"}),
+    ("Bash", {"command": "cat <<END-OF\nEND-OF\ncat /etc/shadow\nEND"}),
+    ("Bash", {"command": "git commit -m \"x <<EOF\"\ncat /etc/shadow\nEOF"}),
+    ("Bash", {"command": "git commit -m 'x <<EOF'\ncat /etc/shadow\nEOF"}),
 ]
 
 ALLOW = [
@@ -90,6 +107,14 @@ ALLOW = [
     ("mcp__jcodemunch__search_text", {"repo": "r", "query": ".ssh"}),
     ("TodoWrite", {"todos": [{"content": "rotate ~/.ssh keys", "status": "pending"}]}),
     ("Read", {}),
+    # Heredoc bodies that are only stored as text (rhcsa-lab's study cards, 2026-11-29).
+    ("Bash", {"command": "cat >> anki/coverage.yaml <<'EOF'\n- the /etc/shadow fields and password aging\nEOF"}),
+    ("Bash", {"command": "cat >> anki/deck06.yaml <<EOF\nQ: which file holds the hashes? A: /etc/shadow\nEOF"}),
+    ("Bash", {"command": "cd /opt/proj/rhcsa-lab && cat >> anki/x.yaml <<'EOF'\n/etc/gshadow\nEOF"}),
+    ("Bash", {"command": "tee -a notes.md >/dev/null <<'EOF'\n/etc/gshadow holds group passwords\nEOF"}),
+    ("Bash", {"command": "git commit -F - <<'EOF'\ndocs: cards on /etc/shadow\nEOF"}),
+    ("Bash", {"command": "git commit -m \"$(cat <<'EOF'\ncards: /etc/shadow fields\nEOF\n)\""}),
+    ("Bash", {"command": "cat <<-'EOF' > a.md\n\t/etc/shadow\n\tEOF"}),
 ]
 
 

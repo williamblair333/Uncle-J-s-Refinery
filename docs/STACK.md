@@ -147,6 +147,8 @@ Claude can hand a small task, such as summarizing a file, to a model running on 
 
 The server cannot run shell commands or write files. It refuses paths that look like they contain credentials. Keep the final answer with Claude.
 
+To set it up from scratch on a new machine, follow [How to set up and run the local AI](LOCAL-AI.md).
+
 **Starting it.**
 ```bash
 just ask-local-up        # starts the backend config/ask_local.env names (heretic on this host)
@@ -198,7 +200,7 @@ ASK_LOCAL_MODEL=heretic` from `config/ask_local.env`, so a reinstall keeps them.
 
 ## Image and video generation (ComfyUI)
 
-ComfyUI makes images and video on this machine. The Docker setup builds v0.39.0 locally from `docker/comfyui/Dockerfile`. It uses a pinned upstream commit and adds city96/ComfyUI-GGUF.
+ComfyUI makes images and video on this machine. The Docker setup builds v0.45.0 locally from `docker/comfyui/Dockerfile` (re-pinned 2026-11-28 for FLUX 3 Klein; the v0.39.0 image stays built as the rollback tag). It uses a pinned upstream commit and adds city96/ComfyUI-GGUF.
 
 It listens only on `127.0.0.1:8188`. The `--offline` flag keeps the web interface offline, and the Hugging Face libraries run offline too. Both models use the Apache 2.0 license, which allows commercial use. The licenses were rechecked on Hugging Face on 2026-10-23.
 
@@ -217,7 +219,7 @@ just comfy up -d / down           # only to keep it running between jobs (it bui
 `just image` / `just video` start ComfyUI themselves when it's down (after any Klarheit wait)
 and stop it when the job ends; `--keep-up` leaves it running, `--no-autostart` exits instead.
 The web UI is at http://127.0.0.1:8188. `just image` / `just video` print the output path,
-the wall time and the peak VRAM, then unload the models (`--keep-loaded` to skip that).
+the wall time and the peak VRAM, then unload the models.
 
 **Measured 2026-10-23** (RTX 3060 12 GB, Heretic awake at 4.8 GB, a game holding 0.5 GB):
 
@@ -231,12 +233,67 @@ ComfyUI's dynamic VRAM offloads weights to RAM when other processes hold the GPU
 ran beside Heretic without stopping it. Heretic fell asleep partway through the video, which
 gave ComfyUI more room.
 
+**FLUX 3 Klein** (Black Forest Labs, FLUX Kommunity License: gated on Hugging Face,
+commercial use allowed under $5M revenue). Files in `/opt/models/flux3-klein/`, int8 because
+the 3060 has no FP8; the VAE is FLUX.2's. `just comfy-models flux3-klein` fetches it with the
+token from `$HF_TOKEN` or the `hf auth login` file, sent to curl on stdin.
+```bash
+just image "a red fox in snow" --model flux3       # distilled, 16 steps, cfg 1.0
+just image "a red fox in snow" --model flux3-base  # base, 50 steps, cfg 3.5
+just image "..." --model flux3 --no-upsample       # skip the 9B prompt upsampler
+just image "recolour the jacket in <ref_image_0> dark green" --ref plate.png --model flux3 --no-upsample
+```
+With `--ref` (up to 4) it's a reference edit: each picture is scaled to ~1 MP and the prompt
+calls them `<ref_image_0>`, `<ref_image_1>`, …. The output takes the first reference's scaled
+size unless both `--width` and `--height` are given. Smoke renders, write-well session:
+2026-11-28 text-to-image at 1024²: flux3 743 s and flux3-base 965 s with the upsampler, ~85 s
+for flux3 without it. 2026-11-29 edits without the upsampler: flux3 120 s (1 ref) and 168 s
+(2 refs); flux3-base 538 s (1 ref) and 973 s (2 refs at 1024×1536); flux3 with the upsampler
+621 s (1 ref). One recolour kept everything else but laid a faint scaly texture over the whole
+picture. The upsampler writes ~2.7 s per token on the 3060, so `--no-upsample` is the everyday
+choice unless the prompt is short and needs expanding.
+
+**Edit output size (klein, qwen, flux3).** Without `--width`/`--height` an edit comes back in
+the first reference's aspect at ~1 MP, so a 1536×1024 plate returns as about 1248×832. For a
+touch-up that must keep the original's resolution, pass its size: `--width 1536 --height 1024`.
+(qwen returned a fixed 1024×1024 until 2026-11-29, cropping the sides of every 3:2 picture.)
+
 **Sharing the GPU.** Keep Ollama running for Klarheit's trials. Each local call has a 120 s timeout. When a video overlapped the 16:05 trial, the slowest call took 101 s. The hour before, it took 46 s.
 
 `just image` and `just video` wait for an active `klarheit-rv` or `klarheit-m12` run to finish. They also wait if the media job would overlap the next trial (:05 hourly, plus 10:35 and 20:35). Use `--ignore-klarheit` to skip the wait.
 
-Heretic adjusts to the GPU memory it finds. On an idle card it took 9.8 of 12 GB, leaving so little for ComfyUI that `just image` failed with `VRAM grow failed`. Media jobs now run `docker stop
-llama-heretic` before starting and `docker start` afterward, even if the job fails or receives SIGTERM, a request to shut down. During that time, `ask_local` returns errors. Use `--keep-heretic` to leave Heretic running. If SIGKILL force-stops the job before cleanup, run `just heretic up -d`.
+Heretic stays loaded between renders. Use `just image`, `just video`, or delegate's
+`make_image` and `make_video` to park Heretic automatically. During the render lease,
+Heretic requests return `gpu_busy_render`. The last overlapping job starts Heretic again.
+The five-minute GPU watch cron and `just health` recover stale leases after a job is
+killed or the host reboots. They stop orphaned ComfyUI work and restart Heretic if the
+lease parked it. The lease lives in `$XDG_STATE_HOME/uncle-j/render-gpu` (default
+`~/.local/state/uncle-j/render-gpu`). If you set `UNCLE_J_RENDER_GPU_STATE`, use the same
+absolute path on persistent storage for every checkout, server, and cron on the host.
+The supported Heretic start commands refuse while a render holds the lease.
+
+`--keep-loaded` skips the ComfyUI model unload request and can leave less VRAM for Heretic
+when ComfyUI stays up. `--keep-heretic` is accepted for compatibility and prints
+`ignored: Heretic is managed by the render lease`. Direct ComfyUI web UI submissions
+bypass the lease. A SIGSTOPped holder retains its lease.
+
+### LoRA training (ai-toolkit)
+
+[ostris/ai-toolkit](https://github.com/ostris/ai-toolkit) (MIT) trains character LoRAs. It was chosen in `review/alternatives/2026-11-29-lora-trainer.md` because it's the only trainer that handles FLUX 3 Klein on the int8 convrot base. It's built locally from commit `d6a18ad` (`docker/ai-toolkit/Dockerfile`): CLI only, no web UI, no port.
+
+```
+just lora build                       # image uncle-j/ai-toolkit:d6a18ad
+just lora check                       # torch + CUDA inside the container
+cp docker/ai-toolkit/flux3-klein-lora.yaml ~/rikketh.yaml   # set name, trigger_word, folder_path
+just lora train ~/rikketh.yaml        # foreground; LoRA + samples → /opt/outputs/ai-toolkit/<name>/
+```
+
+- **Datasets:** one folder per character under `/opt/datasets/lora/` (`LORA_DATASETS` overrides it). Each image is jpg/png with a same-name `.txt` caption that starts with the trigger word. The folder is mounted writable, because ai-toolkit writes `.aitk_size.json` and its latent cache into each dataset folder (a read-only mount fails at startup with `Errno 30`). Treat it as a working copy and keep the approved originals elsewhere.
+- **GPU:** training wants the whole 12 GB card, so `train` refuses while `comfyui`, `llama-heretic` or `ollama` is running. Stop them first (`just comfy down`), or set `LORA_FORCE=1` to share the card anyway.
+- **Weights:** the template points `model_kwargs.model_path` / `ae_path` straight at the local files (`flux3-image-klein-base-int8-convrot`, `flux2-vae`). ai-toolkit looks for BFL's repack names, which use underscores, and ours use hyphens. The step-distilled file is refused. The first run downloads Comfy-Org's Qwen3-VL text encoder into `/opt/models/ai-toolkit/text_encoders/`, because ai-toolkit doesn't load our int8 one. With `qtype_te: convrot8` its resolver picks `qwen3vl_4b_fp8_scaled.safetensors` (5.2 GB; fetched on 11-29), not the bf16 file. It also fetches the gated base package's `config.json`, using the token in `~/.cache/huggingface/token`, mounted read-only.
+- **Left out of upstream's image:** flash-attn (a third-party wheel), NATTEN and flash-linear-attention. FLUX 3 needs none of them. The build fails if onnxruntime, DeepSpeed, playwright or azure-* arrive as a dependency.
+- **12 GB is unproven for FLUX 3.** If a run OOMs, set `model.layer_offloading: true`, then drop `resolution` to `[512]`. If it still doesn't fit, fall back to FLUX.2 klein-base-4B.
+- Run `just comfy down` and `just comfy up -d` once to pick up the new mount. Test a trained LoRA with `just image "r1kketh ..." --model flux3-base --lora "rikketh_flux3_v1/<file>.safetensors" --lora-strength 0.8`, replacing `<file>` with the checkpoint name.
 
 ---
 

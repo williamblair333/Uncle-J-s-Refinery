@@ -37,32 +37,30 @@ WebSearch/WebFetch for third-party library docs and say that you fell back.
 
 ## Tools by modality — first choice wins
 
-| Request shape                                   | Primary tool                      | Fallback                          |
-| ----------------------------------------------- | --------------------------------- | --------------------------------- |
-| Source code: find / read / analyze a symbol     | **jcodemunch**                    | serena, then Read/Grep            |
-| Source code: cross-file refs, types, generics   | **serena** (real LSP)             | jcodemunch                        |
-| CSV / TSV / small tabular file                  | **jdatamunch**                    | duckdb                            |
-| Parquet / S3 / complex SQL / joins across files | **duckdb** (MotherDuck MCP)       | jdatamunch                        |
-| My own project docs / runbooks / markdown       | **jdocmunch**                     | Read                              |
-| Third-party library documentation               | **context7**                      | WebSearch/WebFetch                |
-| "What did we decide / discuss / build before?"  | **memweave** (`memory_search`)    | `mw_search.py` CLI, then transcript |
-| General web / news / current events             | WebSearch, WebFetch               | —                                 |
-| Bounded work another model can do (see below)   | **delegate** `ask_agy` (Gemini)   | `ask_heretic`, then do it yourself |
-| Private / local-only material                   | **delegate** `ask_heretic`        | ask_local, then do it yourself    |
-| Images, video, speech                           | **delegate** `make_image` / `make_video` / `speak` | —                |
-| Bulk, low-stakes grunt work (see below)         | **ask_local** (local Ollama)      | do it yourself                    |
+| Request shape | Primary tool | Fallback |
+| --- | --- | --- |
+| Source code: find / read / analyze a symbol | **jcodemunch** | serena, then Read/Grep |
+| Source code: cross-file refs, types, generics | **serena** (real LSP) | jcodemunch |
+| CSV / TSV / small tabular file | **jdatamunch** | duckdb |
+| Parquet / S3 / complex SQL / joins across files | **duckdb** (MotherDuck MCP) | jdatamunch |
+| My own project docs / runbooks / markdown | **jdocmunch** | Read |
+| Third-party library documentation | **context7** | WebSearch/WebFetch |
+| "What did we decide / discuss / build before?" | **memweave** (`memory_search`) | `mw_search.py` CLI, then transcript |
+| General web / news / current events | WebSearch, WebFetch | — |
+| Bounded work another model can do (see below) | **delegate** `ask_agy` (Gemini) | `ask_heretic`, then do it yourself |
+| Private / local-only material | **delegate** `ask_heretic` | ask_local, then do it yourself |
+| Images, video, speech | **delegate** `make_image` / `make_video` / `speak` | — |
+| Skim/summarize a file, extract fields, classify, first-draft prose (see below) | **ask_local** — *before* agy/Codex | do it yourself |
 
 If the first choice is unavailable, try the fallback and note it. Do **not**
 reach for `Read`, `Grep`, `Glob`, or `Bash` on files that any of the above
 tools can answer structurally.
 
-**ask_local** (`scripts/ask_local/server.py`, Ollama in `/opt/docker/ollama`) hands work to a
-~9B local model: `summarize_local` / `extract_local` on a file you'd otherwise read just to
-skim (pass `path=`, so the content never enters your context), `ask_local` for first drafts
-and classification. **Never for the final answer, code review, or anything where a wrong result
-gets acted on — verify what it returns.** It refuses credential-like paths and only ever
-returns `{"error": ...}` on failure, never raises. Each call is logged to
-`state/ask_local.jsonl` (counts and latency only) so its value can be measured.
+**ask_local** (`scripts/ask_local/server.py`) goes **before** agy/Codex for what it can do
+(William 11-30): skim a file you'd otherwise read (`summarize_local(path=)`; the content stays
+out of your context), pull fields out (`extract_local`), classify or first-draft prose
+(`ask_local`). **Never for the final answer, code review, or anything acted on unchecked.**
+Fails only as `{"error": ...}`; calls are logged to `state/ask_local.jsonl` with the project.
 
 ### Delegate by default — Claude tokens are the scarce resource
 **delegate** (`scripts/delegate/server.py`, user scope) offloads work off Claude:
@@ -82,6 +80,14 @@ set), `make_image` / `make_video` / `speak` (ComfyUI, Chatterbox). `delegate_sta
 - AI Pro quota is unpublished (5-hour window plus a weekly cap). A zero-token `status ERROR` is
   an expired login or exhausted quota — fall back to `ask_heretic`, then to doing it yourself,
   and say so. Calls are logged to `state/delegate.jsonl` (no content).
+- **Report delegate trouble; don't quietly give up.** SendMessage the Refinery session
+  (`uncle-j-s-refinery-*`): tool, time, exact error, what you did instead. The `delegate-trouble`
+  hook prompts it and says when the backend is back.
+
+### Another project's tools
+Use them freely. To change one, don't ask: PR it from your own worktree, the owner reviews.
+Bigger asks: SendMessage its live session, else its `requests/inbox/`. Never edit its main
+checkout. Owners build requests or say why not; no "(a) or (b)?".
 
 ## The absence contract — applies to every munch tool
 
@@ -172,6 +178,9 @@ New repos get a justfile: one-line recipes over scripts, never logic in the just
   `find_references` answers only who imports/re-exports it. `find_importers` — which files
   import a file. `get_call_hierarchy` (one hop unless `depth=`), `get_impact_preview`,
   `get_blast_radius`.
+- Long lists arrive capped and say so (1.108.498+): `check_references` 50 importing files
+  per name; `get_call_hierarchy` 100 callers + 100 callees; `get_blast_radius` /
+  `get_endpoint_impact` 100 callers. A capped list isn't the whole set — use serena for all.
 - Type resolution, interface dispatch, "all callers across files" → **serena**.
 - An empty `find_importers` / blast radius carrying `dynamic_import_boundary` or
   `dynamic_imports_unfollowed` is **not** evidence nothing loads the file.
@@ -180,13 +189,13 @@ New repos get a justfile: one-line recipes over scripts, never logic in the just
 `check_rename_safe` before renames, `check_delete_safe` before deletes, `plan_refactoring` for
 multi-file moves, `register_edit` after edits. Verdicts that are **not** green lights:
 - `check_delete_safe`: `name_not_searchable`, `corpus_inadequate`, `dynamic_import_boundary`,
-  `file_import_only` (only a file import blocks it; 1.108.491+) are refusals — never terminal; each carries a `would_change_verdict` gap to act on.
+  `file_import_only` (only a file import blocks it) are refusals — never terminal; each carries a `would_change_verdict` gap.
   `dynamic_import_boundary` also replaces `internal_only` and `test_coverage_only`.
-- `check_edit_safe`: `dynamic_import_boundary` replaces `safe_to_edit` (confidence ≤ 0.6).
+- `check_edit_safe`: `dynamic_import_boundary` replaces `safe_to_edit` (confidence ≤ 0.6);
+  `file_import_only` (1.108.500+) is unsettled too.
 - `check_rename_safe.safe` is tri-state — `None` means unresolved (`unresolvable` says why);
   `if not r["safe"]` reads it as unsafe, `is not False` as safe. Handle it explicitly.
-- Anything switching on `safe_to_delete` / `safe_to_edit` must handle these, or it reads a
-  refusal as a green light.
+- Anything switching on `safe_to_delete` / `safe_to_edit` must handle these.
 
 **Quality & risk** (`get_hotspots`, `get_file_risk`, `get_dead_code_v2`, `get_untested_symbols`,
 `search_ast`, architecture tools — catalog in the reference)
@@ -217,7 +226,7 @@ an audit; it validates every evidence ref against what this session retrieved.
 ### 3. Docs work — jDocMunch (mine), Context7 (theirs)
 - Ask for sections by heading, not whole files: `search_sections`, `search_titles`,
   `get_section`, `get_document_outline`, `describe_section`, `get_section_context`.
-- **`index_local` needs explicit `paths=`**; an argless refresh won't pick up new directories.
+- **`index_local`: `path=` (root) is required; add `paths=[…]`** or new directories are missed.
   **`truncated: false` ≠ everything indexed — read `coverage_complete`** and `skip_counts`.
   The `changes` list is capped; the `deleted` count is the authority. Check
   `corpus_selection_changed` — a silently shrunk corpus otherwise looks like success.

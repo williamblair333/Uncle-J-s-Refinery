@@ -27,9 +27,11 @@ import pytest  # noqa: E402
 
 
 @pytest.fixture(autouse=True)
-def _no_live_ram_gate(monkeypatch):
+def _no_live_ram_gate(monkeypatch, tmp_path):
     """Never take a lease in the live store (~/.claude/state/ram-gate) from the tests."""
     monkeypatch.setenv("RAM_GATE_OFF", "1")
+    monkeypatch.setattr(cj.render_gpu, "STATE", tmp_path / "gpu-state")
+    monkeypatch.setattr(cj.render_gpu, "docker", lambda *args: "")
 
 
 # ── comfy.sh ──────────────────────────────────────────────────────────────
@@ -148,6 +150,38 @@ def test_manifest_urls_are_commit_pinned():
     names = {Path(r[0]).name for r in rows}
     assert set(cj.IMAGE_MODELS.values()) | set(cj.VIDEO_MODELS.values()) <= names
     assert set(cj.EDIT_MODELS.values()) <= names
+    assert {unet for unet, _, _ in cj.FLUX3_MODELS.values()} <= names
+
+
+def _hf_token(tmp_path, **env):
+    """Run only comfy-models.sh's token lookup (HF_TOKEN_FILE + hf_token) under a fake HOME."""
+    script = (REPO / "scripts" / "comfy-models.sh").read_text()
+    snippet = script[script.index("HF_TOKEN_FILE="):]
+    snippet = snippet[:snippet.index("\n}\n") + 3]
+    base = {"PATH": "/usr/bin:/bin", "HOME": str(tmp_path)}
+    r = subprocess.run(["bash", "-c", snippet + "hf_token"], env={**base, **env},
+                       capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+    return r.stdout
+
+
+def test_hf_token_prefers_env_then_file(tmp_path):
+    assert _hf_token(tmp_path) == ""
+    (tmp_path / ".cache/huggingface").mkdir(parents=True)
+    (tmp_path / ".cache/huggingface/token").write_text("hf_file\r\n")
+    assert _hf_token(tmp_path) == "hf_file"
+    assert _hf_token(tmp_path, HF_TOKEN="hf_env") == "hf_env"
+    (tmp_path / "alt").write_text("hf_alt\n")
+    assert _hf_token(tmp_path, HF_TOKEN_PATH=str(tmp_path / "alt")) == "hf_alt"
+
+
+def test_flux3_token_never_on_curl_argv():
+    script = (REPO / "scripts" / "comfy-models.sh").read_text()
+    body = script[script.index("flux3_curl() {"):]
+    body = body[:body.index("\n}\n")]
+    # The token reaches curl only on stdin (here-string), never in its arguments.
+    assert 'curl -fsSL --header @- "$@" <<< "Authorization: Bearer $token"' in body
+    assert body.count("$token") == 2  # the [[ -n ]] test and the here-string
 
 
 # ── comfy_job.py ──────────────────────────────────────────────────────────
@@ -156,6 +190,132 @@ def _links_resolve(wf):
         for v in node["inputs"].values():
             if isinstance(v, list):
                 assert v[0] in wf, f"dangling link {v}"
+
+
+def test_flux3_workflow_models_and_upsampler():
+    for model, (unet, steps, cfg) in cj.FLUX3_MODELS.items():
+        wf = cj.flux3_workflow("a red fox", 7, model, width=1344, height=768)
+        _links_resolve(wf)
+        assert wf["1"]["inputs"]["unet_name"] == unet
+        ks = wf["9"]["inputs"]
+        assert (ks["seed"], ks["steps"], ks["cfg"]) == (7, steps, cfg)
+        assert wf["6"]["inputs"]["text"] == ["5", 0]
+        assert wf["5"]["inputs"]["prompt"].startswith("TARGET CANVAS: 1344:768\n")
+        assert (wf["8"]["inputs"]["width"], wf["8"]["inputs"]["height"]) == (1344, 768)
+        assert wf["11"]["inputs"]["filename_prefix"] == model
+    assert cj.flux3_workflow("x", 1, "flux3", steps=4)["9"]["inputs"]["steps"] == 4
+
+
+def test_flux3_workflow_with_lora():
+    name = "rikketh_flux3_v1/rikketh_flux3_v1.safetensors"
+    wf = cj.flux3_workflow("r1kketh", 7, "flux3-base", lora=name, lora_strength=0.8)
+    _links_resolve(wf)
+    assert wf["1l"] == {
+        "class_type": "LoraLoaderModelOnly",
+        "inputs": {"model": ["1", 0], "lora_name": name, "strength_model": 0.8},
+    }
+    assert wf["9"]["inputs"]["model"] == ["1l", 0]
+
+
+def test_flux3_workflow_without_lora():
+    wf = cj.flux3_workflow("a red fox", 7, "flux3")
+    assert "1l" not in wf
+    assert wf["9"]["inputs"]["model"] == ["1", 0]
+
+
+def test_main_rejects_lora_flags_for_other_models(capsys):
+    for flag, value in (("--lora", "character.safetensors"), ("--lora-strength", "1.0")):
+        assert cj.main(["image", "x", "--model", "z-image", flag, value]) == 2
+        assert f"error: {flag} works with --model flux3 or flux3-base only" in capsys.readouterr().err
+
+
+def test_main_passes_lora_strength_to_workflow_and_prefix(monkeypatch, tmp_path):
+    monkeypatch.setattr(cj, "hold_lock", lambda: None)
+    monkeypatch.setattr(cj, "restore_stale_park", lambda: [])
+    monkeypatch.setattr(cj, "free_ram_for", lambda model, parked: None)
+    monkeypatch.setattr(cj, "ram_gate", None)
+    monkeypatch.setattr(cj.signal, "signal", lambda *args: None)
+
+    def run(args, build, seed, region):
+        wf = build(tmp_path)
+        assert wf["1l"]["inputs"]["lora_name"] == "character.safetensors"
+        assert wf["1l"]["inputs"]["strength_model"] == 0.8
+        assert wf["11"]["inputs"]["filename_prefix"] == "flux3-base-lora0.8"
+        return 0
+
+    monkeypatch.setattr(cj, "_start_and_run", run)
+    assert cj.main(["image", "r1kketh", "--model", "flux3-base", "--ignore-klarheit",
+                    "--lora", "character.safetensors", "--lora-strength", "0.8"]) == 0
+
+
+def test_flux3_no_upsample_drops_upsampler_nodes():
+    wf = cj.flux3_workflow("a red fox", 7, "flux3", upsample=False)
+    _links_resolve(wf)
+    assert "4" not in wf and "5" not in wf
+    assert wf["6"]["inputs"]["text"] == "a red fox"
+    assert not any(n["class_type"] == "TextGenerateV2" for n in wf.values())
+
+
+def test_flux3_edit_one_ref_follows_the_edit_template():
+    for model, (unet, steps, cfg) in cj.FLUX3_MODELS.items():
+        wf = cj.flux3_workflow("<ref_image_0> in the rain", 7, model, refs=["a.png"],
+                               upsample=False)
+        _links_resolve(wf)
+        rml = wf["12"]["inputs"]
+        assert wf["12"]["class_type"] == "ReferenceMultiLatent"
+        assert (rml["resolution"], rml["resolution.megapixels"]) == ("resize", 1.0)
+        assert rml["images.image0"] == ["r0", 0] and wf["r0"]["inputs"]["image"] == "a.png"
+        assert (rml["positive"], rml["vae"]) == (["6", 0], ["3", 0])
+        ks = wf["9"]["inputs"]
+        assert (ks["positive"], ks["negative"]) == (["12", 0], ["12", 1])
+        assert (ks["steps"], ks["cfg"]) == (steps, cfg)
+        neg = wf[rml["negative"][0]]
+        # distilled: the zeroed positive, as its edit template; base: an empty prompt
+        assert neg["class_type"] == ("ConditioningZeroOut" if cfg == 1.0 else "CLIPTextEncode")
+
+
+def test_flux3_edit_several_refs_in_one_node():
+    wf = cj.flux3_workflow("x", 1, "flux3", refs=["a.png", "b.png", "c.png"], upsample=False)
+    _links_resolve(wf)
+    rml = wf["12"]["inputs"]
+    assert [rml[f"images.image{i}"] for i in range(3)] == [["r0", 0], ["r1", 0], ["r2", 0]]
+    assert "images.image3" not in rml
+    assert sum(n["class_type"] == "LoadImage" for n in wf.values()) == 3
+
+
+def test_flux3_edit_output_size_rule():
+    # no size: the first reference's scaled size, from the node's empty_latent
+    wf = cj.flux3_workflow("x", 1, "flux3", refs=["a.png"], upsample=False)
+    _links_resolve(wf)
+    assert "8" not in wf and wf["9"]["inputs"]["latent_image"] == ["12", 2]
+    # both sides given: an empty latent of that size
+    wf = cj.flux3_workflow("x", 1, "flux3", width=1536, height=1024, refs=["a.png"],
+                           upsample=False)
+    _links_resolve(wf)
+    assert wf["9"]["inputs"]["latent_image"] == ["8", 0]
+    assert (wf["8"]["inputs"]["width"], wf["8"]["inputs"]["height"]) == (1536, 1024)
+    # text-to-image without a size keeps its 1024 square
+    wf = cj.flux3_workflow("x", 1, "flux3", upsample=False)
+    assert (wf["8"]["inputs"]["width"], wf["8"]["inputs"]["height"]) == (1024, 1024)
+
+
+def test_flux3_edit_no_upsample_and_upsample():
+    wf = cj.flux3_workflow("keep the cat", 1, "flux3", refs=["a.png"], upsample=False)
+    assert "4" not in wf and "5" not in wf and wf["6"]["inputs"]["text"] == "keep the cat"
+    wf = cj.flux3_workflow("keep the cat", 1, "flux3", refs=["a.png"])
+    _links_resolve(wf)
+    assert wf["5"]["class_type"] == "TextGenerateV2" and wf["6"]["inputs"]["text"] == ["5", 0]
+
+
+def test_flux3_ref_count_limit_and_video(tmp_path, capsys):
+    refs = []
+    for i in range(cj.MAX_REFS + 1):
+        p = tmp_path / f"r{i}.png"
+        p.write_bytes(b"\x89PNG\r\n\x1a\n")
+        refs += ["--ref", str(p)]
+    assert cj.main(["image", "x", "--model", "flux3", "--no-autostart", *refs]) == 2
+    assert f"up to {cj.MAX_REFS} --ref" in capsys.readouterr().err
+    assert cj.main(["video", "x", "--model", "flux3", "--no-autostart"]) == 2
 
 
 def test_image_workflow_shape():
@@ -196,37 +356,85 @@ def test_output_files_and_errors():
     assert cj.job_finished(err, "p1") and cj.job_error(err, "p1") == "KSampler: OOM"
 
 
-def test_gpu_warnings_name_heretic_and_ollama():
+def test_gpu_warnings_report_ollama_use():
     notes = cj.gpu_warnings({1: ("/app/llama-server", 4800), 2: ("/usr/bin/ollama", 5000),
                              3: ("python", 100)})
-    assert len(notes) == 2 and "parked" in notes[0] and "Klarheit" in notes[1]
+    assert len(notes) == 1 and "Klarheit" in notes[0]
 
 
-def test_heretic_on_gpu_spots_llama_server_only():
-    assert cj.heretic_on_gpu({1: ("/app/llama-server", 9842), 2: ("python", 192)})
-    assert not cj.heretic_on_gpu({2: ("python", 192), 3: ("/usr/bin/ollama", 5000)})
-    assert not cj.heretic_on_gpu({})
-
-
-def test_main_parks_heretic_and_restarts_it_even_on_failure(monkeypatch):
+@pytest.mark.parametrize("outcome", ["success", "failure", "timeout"])
+def test_main_parks_heretic_until_comfy_is_done(monkeypatch, outcome):
     calls = []
     monkeypatch.setattr(cj, "_http", lambda *a, **k: {})
     monkeypatch.setattr(cj, "wait_for_klarheit", lambda *a, **k: True)
-    monkeypatch.setattr(cj, "gpu_apps", lambda: {1: ("/app/llama-server", 9842)})
-    monkeypatch.setattr(cj, "_docker", lambda *a: calls.append(a) or True)
+    monkeypatch.setattr(cj, "gpu_apps", lambda: {})
+    monkeypatch.setattr(cj.render_gpu, "running", lambda name: True)
+    monkeypatch.setattr(cj.render_gpu, "docker", lambda *a: calls.append(a))
 
-    def boom(*a):
-        raise RuntimeError("job blew up")
-    monkeypatch.setattr(cj, "run_job", boom)
-    try:
-        cj.main(["image", "x"])
-    except RuntimeError:
-        pass
-    assert calls == [("stop", "llama-heretic"), ("start", "llama-heretic")]
+    def run(*args):
+        assert cj.render_gpu.busy()
+        if outcome == "failure":
+            raise RuntimeError("job blew up")
+        if outcome == "timeout":
+            return 1
+        (cj.render_gpu.STATE / cj.render_gpu.COMFY_PENDING).unlink()
+        return 0
 
-    calls.clear()
-    monkeypatch.setattr(cj, "run_job", lambda *a: 0)
-    assert cj.main(["image", "x", "--keep-heretic"]) == 0 and calls == []
+    monkeypatch.setattr(cj, "run_job", run)
+    if outcome == "failure":
+        with pytest.raises(RuntimeError, match="job blew up"):
+            cj.main(["image", "x"])
+    else:
+        assert cj.main(["image", "x"]) == (outcome == "timeout")
+    expected = [("stop", "llama-heretic")]
+    if outcome != "success":
+        expected.append(("stop", "comfyui"))
+    assert calls == [*expected, ("start", "llama-heretic")]
+    assert not cj.render_gpu.busy()
+
+
+def test_overlapping_renders_restart_only_after_last_lease(monkeypatch):
+    gpu = cj.render_gpu
+    events = []
+    monkeypatch.setattr(gpu, "running", lambda name: not events)
+    monkeypatch.setattr(gpu, "docker", lambda *args: events.append(args))
+    with gpu.lease():
+        with gpu.lease():
+            assert gpu.busy()
+        assert events == [("stop", "llama-heretic")]
+    assert events == [("stop", "llama-heretic"), ("start", "llama-heretic")]
+
+
+def test_dead_render_lock_holder_is_recovered(monkeypatch):
+    gpu = cj.render_gpu
+    assert not gpu.busy()
+    script = """
+import os, sys
+from pathlib import Path
+import render_gpu as gpu
+gpu.STATE = Path(sys.argv[1])
+gpu.running = lambda name: True
+gpu.docker = lambda *args: None
+with gpu.lease():
+    (gpu.STATE / gpu.COMFY_PENDING).touch()
+    os._exit(17)
+"""
+    import sys
+    result = subprocess.run([sys.executable, "-c", script, str(gpu.STATE)],
+                            cwd=REPO / "scripts", timeout=10)
+    assert result.returncode == 17
+    assert not gpu.busy()
+    events = []
+    monkeypatch.setattr(gpu, "running", lambda name: name == "comfyui")
+    monkeypatch.setattr(gpu, "docker", lambda *args: events.append(args))
+    assert gpu.recover()
+    assert not gpu.recover()
+    assert events == [("stop", "comfyui"), ("start", "llama-heretic")]
+
+
+def test_heretic_compose_has_no_idle_sleep_flag():
+    compose = (REPO / "docker" / "llama-heretic" / "compose.yaml").read_text()
+    assert "--sleep-idle-seconds" not in compose
 
 
 def test_next_trial_hourly_and_m12():
@@ -511,6 +719,22 @@ def test_qwen_builds_its_graph_from_up_to_three_refs(tmp_path, monkeypatch):
     assert [wf[enc[f"image{i}"][0]]["inputs"]["image"][0] for i in (1, 2, 3)] == ["r0l", "r1l", "r2l"]
     assert wf["r0l"]["inputs"]["image"] == "ref-a.png"
     assert wf["8"]["inputs"]["positive"] == ["mp", 0] and wf["8"]["inputs"]["cfg"] == 1.0
+
+
+def test_qwen_output_takes_first_ref_aspect_at_1mp():
+    """11-29 Test B: every 3:2 qwen edit came back 1024x1024 with the sides cropped."""
+    wf = cj.qwen_workflow("fix the face", 1, ["a.png", "b.png"])
+    _links_resolve(wf)
+    lat = wf["7"]["inputs"]
+    size = wf[lat["width"][0]]
+    assert size["class_type"] == "GetImageSize" and lat["height"] == [lat["width"][0], 1]
+    scaled = wf[size["inputs"]["image"][0]]
+    assert scaled["class_type"] == "ImageScaleToTotalPixels"
+    assert scaled["inputs"]["image"] == ["r0l", 0] and scaled["inputs"]["megapixels"] == 1.0
+    # the references themselves stay at the RAM-saving size
+    assert wf["r0s"]["inputs"]["megapixels"] == cj.QWEN_REF_MEGAPIXELS
+    sized = cj.qwen_workflow("x", 1, ["a.png"], width=1536, height=1024)["7"]["inputs"]
+    assert (sized["width"], sized["height"]) == (1536, 1024)
 
 
 def test_qwen_ref_count_rules(tmp_path, monkeypatch, capsys):
@@ -868,6 +1092,8 @@ spec = importlib.util.spec_from_file_location("cj", sys.argv[1])
 cj = importlib.util.module_from_spec(spec); spec.loader.exec_module(cj)
 tmp = Path(sys.argv[2])
 cj.LOCK_PATH = tmp / "comfy_job.lock"
+cj.render_gpu.STATE = tmp / "gpu-state"
+cj.render_gpu.docker = lambda *args: ""
 scene = tmp / "scene.png"
 im = Image.new("RGB", (640, 480))
 im.putdata([((x * 7) % 256, (y * 3) % 256, (x + y) % 256) for y in range(480) for x in range(640)])
@@ -968,3 +1194,41 @@ def test_run_job_kills_comfyui_when_the_guard_trips(monkeypatch, capsys):
     assert cj.run_job(args, {}, 7) == 1
     assert calls == [("kill", "comfyui")]
     assert "free RAM fell to 2.5 GiB" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("keep_loaded", [False, True])
+def test_legacy_flags_run_job(monkeypatch, capsys, keep_loaded):
+    class Sampler:
+        peak_proc = peak_total = 0
+        def __init__(self, pid): pass
+        def start(self): pass
+        def stop(self): pass
+
+    calls = []
+    history = {"p1": {"status": {"completed": True, "status_str": "success"},
+                      "outputs": {"1": {"images": [{"filename": "x.png", "type": "output"}]}}}}
+
+    def http(url, payload=None, **kwargs):
+        if url.endswith("/prompt"):
+            return {"prompt_id": "p1"}
+        if "/history/" in url:
+            return history
+        return {}
+
+    monkeypatch.setattr(cj, "_http", http)
+    monkeypatch.setattr(cj, "wait_for_klarheit", lambda *a, **k: True)
+    monkeypatch.setattr(cj, "gpu_apps", lambda: {})
+    monkeypatch.setattr(cj, "VramSampler", Sampler)
+    monkeypatch.setattr(cj, "container_pid", lambda: None)
+    monkeypatch.setattr(cj, "free_vram", lambda url: calls.append("unload") or True)
+    monkeypatch.setattr(cj.render_gpu, "running", lambda name: name == cj.render_gpu.HERETIC)
+    monkeypatch.setattr(cj.render_gpu, "docker", lambda command, name: calls.append(command))
+
+    args = ["image", "x", "--keep-heretic"]
+    if keep_loaded:
+        args.append("--keep-loaded")
+    assert cj.main(args) == 0
+    assert calls == (["stop", "start"] if keep_loaded else ["stop", "unload", "start"])
+    assert capsys.readouterr().err.splitlines().count(
+        "ignored: Heretic is managed by the render lease") == 1
+    assert not (cj.render_gpu.STATE / cj.render_gpu.COMFY_PENDING).exists()

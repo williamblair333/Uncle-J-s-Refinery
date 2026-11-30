@@ -29,6 +29,33 @@ def run_hook(tmp_path, stdin_data: str | dict, env_extra: dict | None = None):
     )
 
 
+@pytest.mark.parametrize("payload", [
+    {"tool_name": "mcp__delegate__ask_codex"},
+    {"tool_name": "Bash", "tool_input": {"command": "~/.npm-global/bin/codex exec 'write the tests'"}},
+    {"tool_name": "Bash", "tool_input": {"command": "cd /opt/proj/x && codex exec --full-auto 'fix it'"}},
+])
+def test_codex_counts_as_delegation(tmp_path, payload):
+    """Codex is the first choice for offload (11-29); using it must reset the counter."""
+    session_id = "codex-session"
+    count_file = tmp_path / ".claude" / "state" / "self-work" / f"{session_id}.count"
+    base = {"session_id": session_id, "cwd": "/opt/proj/my-project"}
+    for _ in range(3):
+        run_hook(tmp_path, {**base, "tool_name": "Bash", "tool_input": {"command": "ls"}})
+    assert count_file.read_text().strip() == "3"  # plain Bash still counts
+    proc = run_hook(tmp_path, {**base, **payload})
+    assert proc.stdout.strip() == ""
+    assert count_file.read_text().strip() == "0"
+    assert read_logs(tmp_path)[-1]["decision"] == "delegate"
+
+
+def test_codex_word_alone_is_not_delegation(tmp_path):
+    session_id = "codex-mention"
+    count_file = tmp_path / ".claude" / "state" / "self-work" / f"{session_id}.count"
+    run_hook(tmp_path, {"session_id": session_id, "cwd": "/x", "tool_name": "Bash",
+                        "tool_input": {"command": "grep codex README.md"}})
+    assert count_file.read_text().strip() == "1"
+
+
 def read_logs(tmp_path, log_path: Path | None = None):
     target = log_path or (tmp_path / ".claude" / "state" / "self-work.jsonl")
     if not target.exists():
@@ -61,7 +88,12 @@ def test_budget_exceeded_denies_once_then_allows(tmp_path):
     assert data["hookSpecificOutput"]["permissionDecision"] == "deny"
     reason = data["hookSpecificOutput"]["permissionDecisionReason"]
     assert "Self-work budget: 3 tool calls without delegating" in reason
-    assert "Hand the next bounded piece to ask_agy" in reason
+    # William, 2026-11-30: work a local model can do goes local first (it came last before, so
+    # 7 days saw 13 local calls vs 435 agy+Codex); the rest keeps 11-29's agy, then Codex order.
+    assert "summarize_local(path=)" in reason and "extract_local" in reason and "ask_local" in reason
+    assert reason.index("ask_local") < reason.index("ask_agy")
+    assert "check it before acting" in reason and "never for code changes, review or a final answer" in reason
+    assert "ask_agy(task=code|hard|review), then ask_codex when agy is paced or exhausted" in reason
     assert "Retry to continue if this genuinely needs Claude." in reason
 
     # Call 4: Retry of Read -> count reset to 0 so next call is 1 <= 2 -> allow

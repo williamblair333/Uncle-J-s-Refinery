@@ -44,11 +44,28 @@ path, or in your home, and masks those paths and secret-named files inside the r
 are agy's children, so they're inside too. Indexes and package caches live in
 `~/.local/state/agy-jail`, so nothing a job writes there runs outside.
 
+- **agy's own command sandbox is bypassed.** It builds its config from the deny list and refuses the
+  `**` globs there ("sandbox configuration error: deny **/.env: globs not supported", agy 1.5.15), so
+  such commands never ran. The rules block tells agy to set `BypassSandbox: true`; the jail and the
+  allow/deny lists still apply (tested 11-29: `ls -d / ; rm --version` refused with bypass on).
+  `enableTerminalSandbox: false` in settings.json has no effect. `ask_agy` fails a job whose command
+  hit that error.
+- **Policy copy:** the rules block includes `~/.gemini/uncle-j-policy.md`, a copy of `CLAUDE.md` without
+  HTML comments or the `~/.claude` install note, so it fits agy's ~24,000-character cap and every job can
+  read it. `ask_agy` refreshes it before each job when its content differs.
+
 - **Login:** agy's normal login is in the desktop keyring, over the session bus, which would let a job
   run commands outside (`systemctl --user`). Jobs use a token file instead: run `just agy-login` once
   per host. It lands in `~/.gemini/antigravity-cli/antigravity-oauth-token` (mode 0600).
 - **Other repos:** a job can't read a neighbouring repo. Add a read-only path to
   `config/agy-jail-extra.txt`, or `AGY_JAIL_EXTRA` for one host. A path overlapping a local-only one is skipped.
+  Code run through `sandbox-run` sees the same extras (the jail passes them in `AGY_JAIL_RO`). A path
+  written through a link under `~` is also mounted at the link path, showing only the named folder.
+- **Scratch:** each job gets `~/.cache/agy-scratch/<repo name>-<hash of its path>` (returned as `scratch`), writable and kept after the job
+  (also inside `sandbox-run`); its path is the first line of agy's prompt. It's agy's output: read
+  a script there before running it. Nothing cleans it up yet.
+  `apply_permissions.py` gives each listed path a `read_file` allow, so don't add one by hand; rerun it
+  (or `install.sh`) after changing the list.
 - **Git:** `.git/hooks` and `.git/config` are read-only, since git runs what they name outside, on your
   next command. Tracked secret-named files stay visible: history already shows them, and masking one
   would let `git add` stage it as empty.

@@ -5,6 +5,221 @@
 - **Branch `test/brief-lint-quoted-content`:** two strict-xfail tests reproduce brief_lint reading file content a brief tells agy to write as read/run requests (CHANGELOG 11-27). 19 pass, 2 xfail.
 - **Next:** teach `lint()` that text quoted as content for a file agy is told to write (e.g. after "add this line to", "its %post section must run") isn't a request; then drop the xfail markers.
 
+## 2026-11-30 (b6, late) — local AI documented for a human rebuild
+
+- **`docs/LOCAL-AI.md`** is the human guide; the cold reader answered 5/5 (CHANGELOG).
+- **local-claude now runs in the folder you launch it from** (the justfile recipe fix). Any local-claude session started before this merge, like jigsaw's 11-30 session, ran in the Refinery folder. Restart it.
+- **Next, script:** `scripts/gpu-mode.sh` mtw2 runs `docker stop ollama` with no `|| true`, so on a host without an Ollama container it stops after writing `state/gpu-mode` and before starting Heretic. The guide gives the by-hand path for now. Fix: tolerate a missing container. It's a scripts/ change, so pre-mortem first.
+- **Next, hook false positive:** the source-read guard blocked `head`/`find` on `/opt/models/gguf/...`, which is outside the repo (its message says source outside the repo is allowed). Seen twice on 11-30; `state/hook-blocks.log` has both.
+
+## 2026-11-30 — per-model recovery notice
+
+- **Landed** (CHANGELOG): live at merge (the hook is a symlink). Tell mtw2-75 it's in.
+
+## 2026-11-30 — capacity fall-through; scratch cleanup job; CI note
+
+- **Landed** (CHANGELOG). The capacity fix needs a `/mcp` reconnect of delegate. The cron line (04:45) is installed by `install.sh`; it was also added to this host's crontab by hand at merge (same line). Run `features/antigravity/apply_permissions.py` so read-only agy jobs can write their scratch folder.
+- **CI exists:** Gitea Actions (`.gitea/workflows/ci.yml`, since #403). The 11-25 line below saying "no CI anywhere" is stale. Read runs with `/api/v1/repos/bill/Uncle-J-s-Refinery/actions/tasks` (memory: ci-red-behind-gitea). Main's "Package install smoke" failed once at 4eca116 (run 3400) and passed at the next commit; watch for a flake.
+- **William 11-30 on the Gemini 429s:** not a second login; his guess is that agy knows it's being delegated and throttles. The pacing (#446) is the answer to that for now.
+
+## 2026-11-30 — local-claude + tool-pick gate
+
+- **`just local-claude check` passes** (11-30 b6, after the GPU went to `just gpu mtw2`): from 2 × 32k the launcher resized Heretic to 2 × 131072 and answered in 262 s (871 s / timeouts before, when Heretic had 3 GB of GPU). State lives per checkout: run it from the main checkout, or copy `state/gpu-mode` into a worktree, or it restarts Heretic in shared mode. CI's 3 tool-pick-gate failures were the missing CI dictionary; the tests now bring their own word list.
+- **After a local-claude session** Heretic stays at 2 × 128k, which makes ask_local 3-4× slower while the CPU is busy. `just heretic up -d --force-recreate` restores 2 × 32k.
+- **After merge, deploy:** run `./install-reliability.sh` to wire the tool-pick-gate Stop hook into settings.json (the discipline/ symlink is picked up by its glob). Session d8 also asked for `scripts/refinery-doctor.sh --fix` and `features/antigravity/install_rules.py` for #437/#438.
+- **Open follow-ups:**
+  1. session-edit-guard treated local-claude check's headless `claude` (cwd `/tmp/tmp.*`) as a live session and blocked all of `/tmp`, scratchpads included. It should key on that process's own directory.
+  2. agy (Gemini Flash) is still auto-denied `python3 -c` and `bash scripts/lint.sh` in headless mode (2 of today's runs here; spore reported the same).
+  3. Test Qwen Code as the local backup (cheapest test in the alternatives report).
+  4. Codex review (2026-11-30) known limits, not fixed: the gate misses a plain-text name with no bold and no "X or Y" ("I recommend the opencode agent"); scan coverage reuses the download gate's substring matcher (a scan of "OpenCode" covers "OpenCode Router"; 3-letter names never match); the proxy doesn't decode chunked request bodies (Claude Code sends Content-Length); the installer's "already wired" check matches any command containing the hook name, like ask-gate's.
+  5. **PR #439 is open, not merged.** Merge it after (a) `just local-claude check` passes; the second run also missed: 871 s to the first answer, with swap still full. And (b) CI is green. CI's only failure, `test_delete_guard.py::test_allows[for f in a b; do rm -f /tmp/$f.txt; done]`, fails on origin/main 2501653 too, so it isn't from this PR: delete-guard now blocks a `/tmp/$f` loop variable.
+  6. mtw2-75 asks for agy's jail: bind-mount `~/.local/share/Steam/steamapps/common` read-only and give it a host-visible scratch dir instead of the tmpfs `/tmp`. Without that, the sim tests skip silently: agy shows "4 skipped" where the host shows 1.
+  7. Grok and Claude as delegate targets from a local session: `ask_openai` needs an xAI key (William's call); an `ask_claude` tool isn't built.
+
+## 2026-11-30 (b6) — START HERE: local LLM delegatable; #449, #453 still open
+
+- **#450 and #452 merged and deployed** (cb3fd42). Doctor `--fix` and `install_rules.py` ran, and Heretic was recreated. Restart sessions, or `/mcp` reconnect ask_local + delegate, to load them.
+- **GPU switched to `just gpu mtw2 --accept-klarheit-loss`** (William 11-30: local delegation is top priority; Klarheit is shelved). In shared mode Heretic got 3 GB of VRAM, with 7.3 GB held for an Ollama that had been stopped for 47 h. Most of the MoE then ran on the CPU against mtw2's 4-core training run: 2.2 tok/s, and a 7k-token `summarize_local` took 265 s. In mtw2 mode it has 9.2 GB and 2 slots: the same call took **21.5 s** (correct), and a short call 0.25 s. `state/gpu-mode` keeps the mode across `up` and reboots. Klarheit's cycle timer is disabled; to undo, run `just gpu shared`.
+- **jigsaw told:** /opt/proj/jigsaw/requests/inbox/2026-11-30-local-llm-all-clear.md.
+- **CI runner outage:** archive.ubuntu.com and GitHub were unreachable from the runner (~13:10-13:30 UTC). Re-running the failed jobs passes (`POST /actions/runs/{run}/jobs/{job}/rerun`; a rerun renumbers the job ids, and a run with a job in progress refuses with 400). gitea-7f asked for: `timeout-minutes` on every job, and moving jobs that don't need Ubuntu to the `mx-25` runner label once it confirms that label is live (gitea-infra #22, docs/reference/runner-labels.md). Both are accepted and next for CI.
+- **Still open:** #449 (agy no-capacity; its red CI is probably the same outage, so re-run before debugging) and #453 (tell mtw2 after merge). See the c2 entry below.
+
+## 2026-11-30 — local LLM first by task shape
+
+- **Landed** (CHANGELOG). The hook is live at merge (symlink). Run `scripts/refinery-doctor.sh --fix` and `features/antigravity/install_rules.py` to deploy the CLAUDE.md change; restart sessions or `/mcp` reconnect ask_local for the project field.
+- **Measure in a week:** local calls per project from `state/ask_local.jsonl` (`project`) plus `state/delegate.jsonl` (heretic). Baseline 11-23..30: 13 local text calls, 435 agy+Codex. If local stays near zero, the next lever is a PreToolUse nudge on `Read` of a large log or transcript (suggest `summarize_local(path=)`); bench it on transcripts first (memory: watch-the-agents-text).
+
+## 2026-11-30 — Heretic always loaded
+
+- **Landed** (CHANGELOG). Deployed at merge: `just heretic up -d --force-recreate` with no render running, then restart sessions or `/mcp` reconnect ask_local and delegate, and restart `just chat` if it's up. Tell jigsaw-fe the local all-clear with fresh latency numbers (it asked: chunking loaded, wake crash dealt with, known latency).
+- **Watch:** OOMs in direct ComfyUI web-UI renders (they bypass the lease), and gpu_watch log lines restarting Heretic.
+
+## 2026-11-30 (c2 session end) — START HERE: four open PRs, Heretic deploy, two promised messages
+
+Each PR's own HANDOFF/CHANGELOG entry has the details. Merge only after its Gitea CI is green (read runs via `/api/v1/repos/bill/Uncle-J-s-Refinery/actions/tasks`; memory: ci-red-behind-gitea).
+1. **#449** (agy: no-capacity 503 → next model; `agy-scratch-clean` cron 04:45; read-only jobs may write scratch): **CI red on c4dfd3c: "Lint shell scripts" and "pytest (full suite)"** (runs 3483/3486, run page /actions/runs/1000). Local full suite passed except the known delete_guard case, so suspect shellcheck on the new install.sh cron line (escaped quotes) and a CI-only test. Diagnose from the run page, fix, re-run. After merge: `features/antigravity/apply_permissions.py`, add the 04:45 cron line on this host (or rerun install.sh's cron step), `/mcp` reconnect delegate.
+2. **#450** (local LLM first by task shape: self-work-budget message, CLAUDE.md, `project` in ask_local log): green on 3f63a08; e2512ba (main merged in) was still running. After merge: `scripts/refinery-doctor.sh --fix` and `features/antigravity/install_rules.py`.
+3. **#452** (Heretic stays loaded, render lease): CI was running. After merge, with no render running (`docker ps | grep comfyui`, nvidia-smi): `just heretic up -d --force-recreate`, then reconnect ask_local/delegate. Then measure a warm `summarize_local` and **message jigsaw-fe the local all-clear** (promised: chunking loaded, wake crash avoided, latency; William asked for it).
+4. **#453** (delegate-trouble recovery notice per model): CI not started at session end. After merge, **tell mtw2** it's in.
+- Worktrees /opt/proj/uj-wt-{cap,heretic,local,recov} hold those branches; remove each after its PR merges. /opt/proj/uj-wt-docs is this docs branch.
+- Measured 11-30 for the local-first decision: 7 days of 13 local text calls vs 220 agy + 215 Codex; Heretic warm 3.9 s (5/5 correct, thinking off), cold wake 233 s.
+
+## 2026-11-30 — auto-maintain lands uv.lock by PR
+
+- **Landed** (CHANGELOG): the 03:00 job now opens (or adds to) one Gitea PR from an `auto/uv-lock-<date>` branch for any uv.lock it leaves dirty. **Merge those by hand after CI is green** (William 11-30: no auto-merge for now; revisit once a few have landed cleanly). Live from tonight's run, since cron runs the main checkout.
+- **After merging a lock PR:** the main checkout's dirty uv.lock blocks `git pull` (git refuses a fast-forward over a dirty file even when it's identical; tested). The next session start or 03:00 run heals it. To heal by hand: `python3 scripts/uv-lock-pr.py heal`.
+- **Corrected:** "stray files landed" below says auto-maintain writes skills. It doesn't; Part C only drafts untracked skills for a Telegram "promote <id>". Someone else writes them. The healthcheck hint now says so.
+- **Reviewed adversarially by Codex** (agy's review attempt failed on the scratch write-deny; c2 fixes that in #449). 7 of 10 findings fixed (CHANGELOG). The 3 accepted are listed there.
+- **Not proven live:** the first real PR comes from the first night with an upgrade. Check `state/auto-maintain.log` for `Part E` and the Telegram summary for "uv.lock PR".
+
+## 2026-11-30 — false "origin/main went BACKWARDS" alert fixed
+
+- **Landed** (CHANGELOG): the 07:14 alert (97eb807 -> 7f0a5da) was false; 97eb807 is an ancestor of origin/main. Cause: the remote head wasn't fetched yet. Live from the next session start, no restart needed.
+- c2 owns the agy capacity-503 fallback, scratch cleanup and local-LLM routing.
+
+## 2026-11-30 — agy paced like a person
+
+- **Landed** (CHANGELOG): 60 s gap, 12 an hour, one fallback hop. Restart sessions or `/mcp` reconnect delegate to load it. Until every session reconnects, the old servers aren't paced. Expect `agy_paced` replies in busy hours; Codex takes those jobs. Tune with the `AGY_PACE_*` env vars in the delegate server's MCP entry if 12 an hour starves real work.
+- **Watch:** `state/delegate.jsonl` for agy_paced counts per day, and agy logs for TOS_VIOLATION / account_suspended. If either suspension code appears, stop agy and tell William (memory: agy-tos-human-pace).
+- **Not done:** a client without progress tokens could hit its idle limit during a gap wait of up to 300 s (Claude Code sends progress, so it's fine).
+
+## 2026-11-30 — summarize_local chunks; agy kept at a human pace
+
+- **summarize_local chunking landed** (CHANGELOG; jigsaw's ask in requests/inbox/2026-11-30-agy-lint-and-server-commit.md "Added 11:30"). Restart sessions or `/mcp` reconnect ask_local to load it. The local-claude note in that section (Heretic back to 32k after a 131k session) is PR #439's to handle; Heretic is at 32k now.
+- **agy and Google's terms (William 11-30):** the Antigravity FAQ says wrapping `agy -p` in a third-party coding agent (Claude Code named) is a ToS breach on consumer plans that can suspend the account; ask_agy is exactly that. William's answer: keep agy, "use it like a human would while still working towards accomplishing our goals". Measured 11-29/30: 119 agy calls in 24 h, up to 29 an hour and 12 in 10 minutes. Pacing landed: see "agy paced like a person" above. No TOS_VIOLATION/account_suspended in the 50 agy logs kept on 11-30 (state/agy-logs is pruned; an earlier note said 697, which was the delegate.jsonl agy row count). If one appears, stop agy and tell William.
+- **The 11-30 Gemini "quota" marks were real 429s** (`RESOURCE_EXHAUSTED: Individual quota reached`, reset 13:14 UTC), not the zero-token rule, even though William's usage page showed 0%. Open lead: jailed jobs use their own `just agy-login` token, maybe a different account or bucket.
+
+## 2026-11-30 — agy jail: extras in sandbox-run, scratch folder (mtw2's ask)
+
+- **Landed** (CHANGELOG): mtw2's game-file tests should no longer skip under agy, and agy's throwaway scripts survive in `~/.cache/agy-scratch/<repo>-<hash>` (ask_agy returns it as `scratch`). The jail and sandbox-run changes are live for the next agy job after merge, since they run from the main checkout. The scratch folder itself comes from `scripts/ask_agy.py`, which the delegate server imports, so it needs a `/mcp` reconnect of delegate. Codex reviewed it adversarially (6 findings: 4 fixed with tests, 1 pre-existing (mask gaps for single-file extras and secret-named links, unchanged by this), 1 misleading comment fixed).
+- **Proven live (mtw2, 07:12 EST):** through agy, `sandbox-run .venv/bin/pytest -q -rs tests/` gave 2361 passed, 1 skipped, the same as the host (the skip is test_trends.py:426, local-only). The game-install tests ran. The run used the claude-sonnet-5-5-medium fallback; Gemini was exhausted until 13:14 UTC.
+- **Follow-ups:** `apply_permissions.py` gives read_file allows only for resolved paths, so agy's own read_file on the `~/.steam/steam/...` link path may be refused (python through sandbox-run is fine). Scratch is shared per repo name (two jobs at once can collide) and never cleaned.
+- **Wrapper false failure (mtw2 07:12):** agy's internal `schedule` tool refused ('another active schedule task ".../task-4" has a conflicting early termination condition "any"'), and the job finished anyway, but the wrapper returned ok:false because of that one tool error. An agy-internal tool error the job recovered from shouldn't fail the job; look at how `_ask` counts tool errors.
+
+## 2026-11-30 — inbox: agy lint hint + server_commit
+
+- **spore's request (requests/done/2026-11-30-agy-lint-and-server-commit.md):** items 2 and 3 landed (CHANGELOG). spore runs lint through agy by adding a `lint` recipe to its justfile and calling `just lint`; spore owns that. Restart sessions (or `/mcp` reconnect delegate) to load it.
+- **agy fallback gap (06:20 UTC):** a review job on gpt-oss-120b-medium got `503 UNAVAILABLE: No capacity available` and the wrapper ended the job (`status ERROR`, log `state/agy-logs/20261130-062028-*`) instead of trying the next model in the tier, like it does for quota. A capacity 503 should skip to the next model without marking it exhausted. The review went to Codex instead.
+- **Item 4 (mtw2's jail ask):** done in the next entry up (PR #444).
+
+## 2026-11-30 — stray files landed
+
+- The main checkout's uncommitted `config/preflight-trusted.txt` and `uv.lock` changes and the untracked `global-skills/{agent-incident-damage-audit,land-another-sessions-work,pin-upstream-gpu-tool}` were all legitimate, and they're committed now (CHANGELOG). Who made them isn't recorded; they were already present when the local-claude session started (git status at its start).
+- **Root cause still open:** auto-maintain edits `uv.lock` and writes skills, but it never commits and pushes them through a PR (memories auto-maintain-commits-without-pushing, auto-maintain-release-trigger). The healthcheck's hint ("auto-maintain.sh will commit these tonight") is wrong in practice: these waited 2 days. Fix: auto-maintain opens a PR for what it changes, or the hint names the real fix.
+- `test_delete_guard` fails on main (`/tmp/$f` loop case), and two more cases fail when the repo is checked out under `/tmp`. That's a delete-guard bug, not this change.
+
+## 2026-11-30 — agy sandbox fixed
+
+- **agy's command sandbox loads again** (CHANGELOG). Already live: `apply_permissions.py` was run against `~/.gemini/antigravity-cli/settings.json` (backup `settings.json.bak`). **The jail's extras mask goes live only when the main checkout is back on main**, because jobs run the jail from there and it's on `feat/local-claude`.
+- **Now unnecessary:** the `BypassSandbox: true` line in `rules-block.md`, and the wrapper's sandbox-error check (keep that one as a guard). Removing the line frees characters under agy's 24,000-character cap; it needs `install_rules.py` after.
+- **The other agy failures on 11-30 are separate:** 4 print timeouts, 2 auto-denied actions, 2 brief_lint. This fix covers only the sandbox share of the 5 tool-call failures.
+## 2026-11-30 — evolution tools parked; agy wrapper next
+
+- **OpenEvolve / ShinkaEvolve / GEPA / Nevergrad** are in `docs/research-later.md` (William: research later). First test there: GEPA on one hook bench.
+- **agy wrapper fix** (William 11-30: "ok to #3"): done, see "agy sandbox fixed" above.
+
+## 2026-11-30 — index_local wording
+
+- **CLAUDE.md index_local line reworded** (CHANGELOG). After merge, run `scripts/refinery-doctor.sh --fix` and `features/antigravity/install_rules.py` to deploy.
+- **agy hit the "globs not supported" sandbox error again** (lanscout 11-30 05:13 local) despite the BypassSandbox rule; the run_command args it sent weren't checked. The wrapper failed the job loudly, as intended. Only 4 of 17 agy jobs were `ok` on 11-30 by 10:15Z (5 tool-call failures, 4 print timeouts, 2 auto-denied, 2 brief_lint). The rules-only fix isn't holding for Gemini Flash; the next step is mechanical (keep `**` globs out of agy's sandbox config, or set the bypass in the wrapper).
+## 2026-11-30 — ask_local wake retry
+
+- **ask_local now waits out a Heretic wake crash** (CHANGELOG). Restart sessions (or `/mcp` reconnect ask_local) to load it. The stopgap now exists twice (`local_chat._ask_heretic`, `ask_local`); the real fix (no idle sleep, or a llama.cpp fix for #30528) is still William's call (memory: heretic-wake-refit-watch).
+- **Not measured:** how long Heretic takes to become healthy after a wake crash. The container restarted 2 s after it; the 240 s wait assumes the ~107 s wake measured 11-25.
+
+## 2026-11-30 — writing-docs skill
+
+- **`writing-docs` landed** (CHANGELOG). After merge, run `just skills` from the main checkout to link it for every agent.
+- **Open on the skill:** no negative-control run yet (a CLAUDE.md edit shouldn't take it), one rep per scenario. The GREEN lanscout README and pages are only in the 11-30 session scratchpad; lanscout's session decides whether it wants them.
+- **Later (William):** projects reaching each other's skills, the way they use each other's tools (ROADMAP).
+
+## 2026-11-30 — delegate crash found; agy runs tests in other jails
+
+- **Delegate "Connection closed" was a cancelled call finishing late** (CHANGELOG). Any TaskStop or Esc on a long `ask_agy`/`ask_codex` armed it; the server died when that job ended, up to minutes later. Fixed with a regression test. **Restart sessions (or `/mcp` reconnect delegate) to load it.** A cancelled job still holds the agy/codex lock until it ends, so the next call waits (unchanged).
+- **Upstream candidate:** the MCP python SDK kills the whole server on a late reply after cancel (`mcp/shared/session.py` `assert not self._completed`). Worth an issue on modelcontextprotocol/python-sdk; not filed.
+- **agy in another project's jail** can now find `sandbox-run` and `uv` (spore's 11-30 failure). Not yet re-run from spore: ask spore to try `pytest` through agy again.
+- **Codex obeys AGENTS.md** and refused to read files because it has no jCodemunch. AGENTS.md now allows standard tools when the MCP tools are missing.
+- **Host-only test failure:** `tests/test_delete_guard.py::test_allows[for f in a b; do rm -f /tmp/$f.txt; done]` fails on dma64 but passes in CI (main 904a083 green). Not investigated.
+- **session-edit-guard false positive:** it blocked a write to this session's own scratchpad because another session's scratchpad is also under `/tmp`. It should compare session folders, not `/tmp` as a whole.
+
+## 2026-11-29 (late night) — agy fallback trouble: William's answers pending
+
+- **agy rules block** now says filler like `true` is denied, one bare command per call, never `bash -c`/`sh -c`, never `git -C` (CHANGELOG). That closes the rules-block half of the "one denied command kills a whole headless agy job" item below. The deployed rules are 23,829 of agy's 24,000 characters, counting William's own 490 (the size test checks this), so the next rule means trimming something. Run `features/antigravity/install_rules.py` after merge. Still open from that item: the unsafe `command(bash)` fix_cause hint, and letting a denial go back to the model instead of ending the run.
+- **William answered 11-29 ~22:00 UTC: "1. a 2 yes 3 accept all".** (1) `command(true)` is allowed and Sonnet stays in the code tier; (2) the jail extras get generated read_file allows (both CHANGELOG, Codex-reviewed; run `features/antigravity/apply_permissions.py` after merge); (3) the review guard's three MEDIUMs are accepted by name, so it can be built.
+- **gpt-oss-120b-medium shares the Third-party quota** (11-29 22:09 UTC, zero-token "Third-party quota reached" with the Claude pool already out). It joins the agy Claude quota pool, so agy's code tier is Gemini Flash only while that pool is out.
+- **Review guard landed** (CHANGELOG): `task=review` fails with `review_skipped_files` when agy didn't read a file the brief names. Restart sessions to load it. A false failure (file named only as context) keeps the response; accept it or re-brief.
+- **Sonnet-in-agy quirks seen 11-29:** omits `toolSummary` on `run_command` (schema rejection reads as "deny rule or tool error", `scripts/ask_agy.py:472`); runs `bash -c` and bare `true` despite briefs. Fix the error label only if Sonnet-in-agy stays allowed.
+- **The rules block didn't stop the bare `true`** (rhcsa-lab ch22, twice after #430 went live): GEMINI.md loaded, Sonnet still called the shell first, and agy itself cancels the run on a soft-deny in print mode (`Print mode: soft-denying tool confirmation "Bash"`), before the wrapper sees it. The same denial ended 3 Gemini Flash jobs (13:34–13:36 logs). Fixed by allowing `command(true)` (see above).
+- **agy's own sandbox and the truncated policy** (CHANGELOG; William 11-29: "use your suggestions"). agy's per-command sandbox refused our `**` deny globs, so some commands never ran (since 11-01) while jobs read `ok`. `enableTerminalSandbox: false` did nothing (tested, reverted). The rules now tell agy to set `BypassSandbox: true`, and the wrapper fails a job that hits the error. The rules include a trimmed policy copy at `~/.gemini/uncle-j-policy.md`, so agy stops truncating (was 24,389 of 24,000 characters) and jobs outside Refinery get the policy, which closes the old "never get the full CLAUDE.md" item. Run `features/antigravity/install_rules.py` after merge. Watch: a model that ignores the BypassSandbox rule now fails loudly instead of silently. Upstream report candidate: agy's sandbox rejects globs its own deny list accepts.
+- **Next, wrapper:** `fix_cause` blames the first word of a compound command: `ls -d / ; rm --version` (refused for `rm`) got the hint "add command(ls) to allow". Check each part against the deny list.
+- **Next, credential-guard false positive** (rhcsa-lab, 11-29 ~22:05 UTC): a bare `/root` in CHANGELOG prose inside a python heredoc was blocked as a secret path. Same class as #424's heredoc fix, for python heredocs. It loosens a guard, so pre-mortem first.
+- **Sonnet-in-agy is billed to agy's "Third-party quota"** (spore, 11-29 ~20:01: "Third-party quota reached. Please switch to Gemini models"), not William's Anthropic plan. Relevant to question (1) above. Restart sessions so their delegate servers load the third-party-quota fix (CHANGELOG); until then `state/agy-quota.json` was marked by hand (Claude pool until 23:49:44 UTC).
+
+## 2026-11-29 (night) — spore handed off; delegate reset fix
+
+- **spore** now lives in its own repo, `/opt/proj/spore`, and its own session; start there with its HANDOFF. Its private profiles are in `/opt/proj/spore-profiles`. Nothing is built yet. The next steps are a Codex design review, then the build plan.
+- **jscrub project rules** landed (CHANGELOG): `precommit-scan.sh --rules FILE [--pathspec FILE]` runs a repo's own deny/allow/require rules over the staged blobs. spore uses it through `--rules` for its privacy check, and its rules file stays in spore.
+- **Delegate Codex reset** fixed (CHANGELOG). The running delegate MCP server keeps the old code until its session restarts.
+- **Delegate trouble** (CHANGELOG): failed delegate calls are logged and reported to this session; recoveries are announced. Deployed 11-29: hooks wired, CLAUDE.md copied, live test fired. agy's review found 7 bugs in the first version, all fixed. After merge, run `scripts/refinery-doctor.sh --fix` (or `install-reliability.sh`) so the hooks get wired into settings.json. Open: Windows wiring (`scripts/win/hook.sh`) doesn't have it yet; `scripts/ask_agy.py:332` has the same over-blaming "already had uncommitted changes" note for agy jobs; the delegate MCP servers keep old code until their sessions restart. Local models barely run (4 calls in 7 days): Heretic doesn't come back after reboot.
+- **credential-guard heredocs** fixed (CHANGELOG): card text naming guarded files no longer blocks; Codex's review found six parser bypasses in the first version, all closed with tests. Open: the `Read(**/*credentials*)` deny rule was edited by hand in `~/.claude/settings.json`; whatever installs that rule (claude-guardrails?) may restore `*credential*` on reinstall. Find it and patch it durably.
+- **Next: one denied command kills a whole headless agy job.** 11-29: spore's job died on `git -C <dir> rev-parse`, rhcsa-lab's on `git grep` and then on `bash scripts/practice.sh tasks` (logs in `state/agy-logs/20261129-1334*` and `-133643-*`). fix_cause suggested allowing `command(git -C)` and `command(bash)`; the second would make the allowlist meaningless, so the generic "add command(X) to allow" hint itself is the bug. Fix: add "use grep -rn, never git grep; run git from cwd, never git -C" to `features/antigravity/rules-block.md` (CLAUDE.md + block is 23,880 of agy's 24,000 bytes, so keep it to one line or trim elsewhere). Stop the wrapper's fix_cause suggesting `command(git -C)`: an allow on `git -C` may let `git -C x push` past the deny list (how agy matches rules is unverified). Look at whether a denial can go back to the model instead of ending the run.
+- **Delegation order** is now agy → Codex → local → Claude (CHANGELOG; William 11-29). The self-work-budget hook says so.
+- **Next: agy review returned ok without reviewing** (spore, 11-29 ~19:00 UTC, gpt-oss-120b-medium, conversation c9c0773f). It echoed the brief's template, wrote no report file, and resolved relative paths against its brain dir, not cwd. Fix in the wrapper: fail when a file the brief names as output wasn't written, and resolve relative paths in briefs against cwd. Until then, put absolute paths in agy briefs.
+- **Next: brief_lint refuses briefs that only mention system paths** (rhcsa-lab, 11-29 ~19:05 UTC: /etc/modprobe.d, /proc/cmdline as flashcard text). It treats every absolute path as a file agy must read. Fix: paths inside a fenced `content` block in the brief count as text, not reads. rhcsa-lab is stripping the leading slash until then.
+- **Next: workaround-scan false positive.** The Stop hook flagged plain status lines ("I'm waiting on the run for … before merging") as routing around a block, three times on 11-29. Add replies like these to its replay bench as false hits, then narrow the pattern.
+- **Start the next session with** the agy wrapper items above (headless denials + unsafe fix_cause, silent non-review, brief_lint paths). They block rhcsa-lab and spore. Restart sessions to load the 11-29 delegate code.
+- **William to delete** the Gitea token `claude-spore-repo-create-2026-11-29` (Settings → Applications).
+- Lesson from this session: the method for creating a Gitea repo (admin-CLI token) is in memory. I told William to click it instead of searching memory first.
+
+
+## 2026-11-29 (night) — RAM: langfuse hook fixed, gate leases next
+
+- **Skill router** missed a design ask (CHANGELOG). The model also trusted the router's short list instead of scanning the skill list itself. Open: the router can only add phrasings after a miss. A cheap local classifier pass on prompts with no hit would catch the next new phrasing.
+- **langfuse hook** peak 1,361 → 69 MB (CHANGELOG). Watch `~/.claude/state/langfuse_hook.log` for turn counts dropping to 0 across sessions or ERROR lines; rollback = `bash install-langfuse.sh` minus the patch, or the backup in the 11-29 session scratchpad. Upstream report candidate (claude-code-langfuse-template has the same reads). AGENT_ROLE patch 2's anchor no longer matches upstream (old WARN, unchanged).
+- **Rikketh LoRA: training started 11-29 ~10:0x EST** (detached; log `/opt/outputs/ai-toolkit/rikketh_flux3_v1-train.log`, output `/opt/outputs/ai-toolkit/rikketh_flux3_v1/`). First attempt died on the read-only dataset mount (fixed, CHANGELOG). Earlier note: write-well holds the 15 approved images at `/opt/proj/write_well/image_work/lora_datasets/rikketh/picks/` (checked 11-29: 15 png + 15 one-line `r1kketh, ` captions, no alpha). It copies them to `/opt/datasets/lora/rikketh/` after its klein + z-image peak renders, then messages Uncle J. Next session: confirm ComfyUI's queue is empty, `just comfy down`, `just lora train docker/ai-toolkit/flux3-klein-lora.yaml`; after it, `just comfy up -d` (picks up the character-loras mount from #417) and run the grid.
+- **Codex quota (11-29):** ran dry 08:59 EST (reset 10:10) with all sessions on "Codex first": mtw2 `codex exec` ~15.2M input tokens, rhcsa-lab 14 + autark 9 `ask_codex` calls. Gap: `state/delegate.jsonl` logs no token counts for Codex; `ask_codex` returns `usage`, so log input/cached/output there to answer "who used it".
+- **Next: RAM-gate leases for every comfy_job model.** `RAM_LEASE_GIB` covers only qwen. flux3/flux3-base measured ~12.6 GiB ComfyUI RSS; write-well is sending klein and z-image peaks; video unmeasured. Then renders that don't fit are refused at start, and other sessions see them.
+- grep-guard false positive (state/hook-blocks.log 08:54:09): `cat "$t"` in a loop over `.txt` captions in /opt/proj/write_well/... was blocked as "repo source", likely because `$t` is unresolved at check time. Out-of-repo, non-source reads are meant to pass; worked around with a scratchpad script. Fix: treat an unresolvable `$var` path as unknown (allow), not as repo source, and add the case to the grep-guard test matrix.
+- Docker address pools: CI broke at 31 networks; 16 unused compose networks pruned. Lasting fix `default-address-pools` in daemon.json waits on William (Docker restart).
+- Stopped for RAM on 11-29 at William's ask: Immich (`docker compose start` in /opt/proj/immich-app), Steam, Discord. Chrome: 5.1 GB, 19 tab processes up 2 days, no Memory Saver; William to restart Chrome / enable it.
+
+## 2026-11-29 (evening) — ai-toolkit installed: start here
+
+- **`just lora build | check | train <config>`** (STACK.md "LoRA training (ai-toolkit)"). Image `uncle-j/ai-toolkit:d6a18ad` is 7.65 GB; `just lora check` printed `torch 2.13.0+cu130 cuda True NVIDIA GeForce RTX 3060`. No training run yet.
+- **Next:** write-well puts William's 10-15 approved Rikketh images, captioned `r1kketh …`, in `/opt/datasets/lora/rikketh/`. Then stop ComfyUI (`train` refuses while comfyui/heretic/ollama run), run `just lora train docker/ai-toolkit/flux3-klein-lora.yaml` (the template already carries Rikketh's name, trigger and folder). The Qwen3-VL text encoder was pre-fetched on 11-29: the resolver picked `qwen3vl_4b_fp8_scaled.safetensors` (5.2 GB) in `/opt/models/ai-toolkit/text_encoders/`, not the bf16 file (the template's comment still says bf16 ~8 GB). If it OOMs: `layer_offloading: true`, then `resolution: [512]`. After that, the base/distilled × 0.8/1.0/1.2 grid in ComfyUI, twice on a warm server: `just image "r1kketh …" --model flux3-base --lora rikketh_flux3_v1/<file>.safetensors --lora-strength 0.8` (needs the `feat/flux3-lora` PR and one `just comfy down`/`up`).
+- Trigger words from write-well: `r1kketh`, `v3kki`, `st0at`, `w0rg`.
+- Build warning to watch: upstream pins `setuptools==69.5.1`, torch 2.13 asks for ≥77. pip warned and the imports passed; if a JIT/triton step fails, drop that pin first.
+- **Quota (11-29):** Claude runs out Tuesday afternoon before the Wednesday 9 PM reset. All six live sessions were told: Codex (`ask_codex`) first, local second, Claude only for edits, checks and final calls. The self-work-budget hook now counts `ask_codex` / `codex exec` as delegation and names Codex first in its nag (it hadn't counted them at all). Check `~/.claude/state/self-work.jsonl` for `delegate` lines after Wednesday to see whether sessions actually shifted.
+
+## 2026-11-29 — tool-owner rule: start here
+
+- **Rule (CLAUDE.md "Another project's tools"):** other sessions use the Refinery's tools freely; they change them only through a PR from their own worktree, or a request (SendMessage when Uncle J is live, else `requests/inbox/*.md`, listed at session start). Uncle J reviews and merges, and answers requests by building, never "(a) or (b)?". session-edit-guard blocks outside edits to the main checkout (`.claude/tool-owner`; kill switch: delete that file).
+- Deployed 11-29 (`refinery-doctor.sh --fix`); the global `~/.claude/CLAUDE.md` has the section.
+- **Next: character LoRAs** (Vekki, Rikketh, the stoat, the worg; write-well's request). Decided from the scan `review/alternatives/2026-11-29-lora-trainer.md` (recorded for the download gate): trainer **ostris/ai-toolkit** (MIT; the only one with FLUX 3 Klein, trains on the base, int8 `convrot8`); fallback base FLUX.2 klein-base-4B (BFL: trains on a 3060). FLUX 3 on 12 GB is unproven. To do: install ai-toolkit pinned in Docker (no Microsoft deps; diffusion-pipe and OneTrainer were excluded for DeepSpeed/onnxruntime), then the first test: one Rikketh LoRA (10-15 images, ~1000 steps), rendered on base-int8 and distilled-int8 at strengths 0.8/1.0/1.2, twice on a warm server (ComfyUI #16731, silent corruption). write-well is rendering 30 Rikketh candidates; William picks 10-15; write-well captions (trigger `r1kketh`) and sends the folder path. Minimum per character 10, comfortable 15-20; no flips for the stoat.
+- flux3-base with the upsampler and 1 ref failed after 661 s on 11-29, reason not captured; write-well re-runs it with full stderr.
+
+## 2026-11-28 (late) — ComfyUI v0.45.0 + FLUX 3: start here
+
+- **ComfyUI runs v0.45.0** with FLUX 3 Klein (`--model flux3` / `flux3-base`, docs/STACK.md). Work came from the write-well session; Uncle J reviewed, added the HF token-file fallback, tests and docs. Rollback: set `image: uncle-j/comfyui:v0.39.0` in `docker/comfyui/compose.yaml` (still built locally).
+- **11-29:** FLUX 3 reference edits wired (`--ref` with `--model flux3`/`flux3-base`); written by write-well in a worktree, reviewed and merged by Uncle J. Watch: one recolour laid a faint scaly texture over the whole picture.
+- Open: `~/.cache/huggingface/token` is mode 664 (group-readable); `chmod 600` it.
+- pi and tc-vmh-03 have no `/opt/models/flux3-klein`; `just comfy-models flux3-klein` there after accepting the licence.
+- **jcodemunch-mcp breaking change**: `check_edit_safe` (1.108.500) no longer counts a bare file import as a caller and returns the new unsettled verdict `file_import_only` instead, so anything switching on `safe_to_edit` must handle it as not-a-green-light.
+
+## 2026-11-28 — desktop CPU boost off: start here
+
+- **This desktop now boots with CPU boost off** (`/etc/tmpfiles.d/cpu-noboost.conf`, host config, not in the repo). Clocks cap at 3.59 GHz instead of 4.09, so timings and tok/s measured from 11-28 on run ~12% slower than earlier ones. Check `cat /sys/devices/system/cpu/cpufreq/boost` before comparing a bench. Why: Tctl hit 92 °C with the fans at 100% under mtw2 training (8 workers) + 2 VMs; the cooler is the limit. Now 67 °C under the same load at 4 workers (mtw2 PR #761, `~/.config/mtw2/sim-workers`).
+- `/etc/modules-load.d/nct6775.conf` loads the fan sensor driver at boot, so `sensors` shows fan RPM.
+- **delete-guard live since #407:** no false blocks logged yet; one `DELETE_OK` (rhcsa-lab history reset, William-approved). Still open: pi and tc-vmh-03 need the pull + `install-reliability.sh`; William re-downloads the RHEL ISO.
+
+## 2026-11-27 (late) — delete-guard: start here
+
+- **Merged as #407:** the delete-guard hook and the pre-mortem citation gate (CHANGELOG 11-27 late), wired into `~/.claude/settings.json` by `install-reliability.sh`; new sessions pick it up.
+- **Token call changed:** `write-clearance-token.sh <token> <analysis-file>`. A session still running the old SKILL.md text gets a usage error, not a token. Other hosts (pi, tc-vmh-03) need the pull and the installer run.
+- **Watch:** `grep 'delete-guard' state/hook-blocks.log` weekly for false hits and for `ALLOWED … DELETE_OK` lines whose reason doesn't name William for something that can't be recreated. `token-guard.sh` and `edit-surface-guard.sh` still show the old one-argument writer usage in their messages (the writer's own usage error corrects it).
+- **Lesson:** a pre-mortem is the model grading itself; the rhcsa ISO went because a plausible CLEAR was never checked. Guard the action mechanically; make the CLEAR say what was looked at.
+- **jcodemunch-mcp breaking change**: since 1.108.498 `check_references` lists at most 50 importing files per name, `get_call_hierarchy` at most 100 callers and 100 callees, and `get_blast_radius` / `get_endpoint_impact` at most 100 callers, each flagged as capped, so callers must treat a capped list as partial and use serena when they need every caller.
+
 ## 2026-11-27 — Docs plain-language pass
 
 - **Branch `docs/feynman-pass`:** 21 reader-facing docs rewritten, the SKILLS.md credit fix, and the README skills section (CHANGELOG 11-27). 16 generator tests pass.

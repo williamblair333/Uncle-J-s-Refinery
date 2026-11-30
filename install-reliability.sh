@@ -222,6 +222,25 @@ else
             ok "credential-guard PreToolUse hook already wired in settings.json"
         fi
 
+        # Wire delegate-trouble on its own keys: PostToolUse on the delegate tools (a failed call
+        # is logged and the session told to report it) and UserPromptSubmit (--recovered: tell a
+        # session once when a backend that failed it works again). `|| exit 0`: it never blocks.
+        # Each event is checked on its own, so a half-wired host gets the missing half, not a duplicate.
+        _tmp=$(mktemp)
+        jq '
+          def has_dt(ev): [.hooks[ev][]?.hooks[]?.command // ""] | any(contains("delegate-trouble"));
+          (if has_dt("PostToolUse") then . else .hooks.PostToolUse += [
+            {"matcher":"mcp__delegate__.*|mcp__ask_local__.*","hooks":[{"type":"command","command":"bash ~/.claude/hooks/discipline/delegate-trouble.sh || exit 0","timeout":10}]}
+          ] end)
+          | (if has_dt("UserPromptSubmit") then . else .hooks.UserPromptSubmit += [
+            {"hooks":[{"type":"command","command":"bash ~/.claude/hooks/discipline/delegate-trouble.sh --recovered || exit 0","timeout":5}]}
+          ] end)
+        ' "$_settings" > "$_tmp" \
+          && jq -e '.hooks.PostToolUse | length > 0' "$_tmp" >/dev/null \
+          && { cmp -s "$_tmp" <(jq . "$_settings") && { rm -f "$_tmp"; ok "delegate-trouble hooks already wired in settings.json"; } \
+               || { mv "$_tmp" "$_settings" && ok "delegate-trouble hooks wired into settings.json"; }; } \
+          || { warn "jq transform failed — settings.json unchanged"; rm -f "$_tmp"; }
+
         # Wire offload-check (Agent tool) on its own key, for the same reason as credential-guard.
         # `|| exit 1` keeps a broken script (bash exit 2 = block) from denying every subagent.
         _offload_already=$(jq '[.hooks.PreToolUse[]?.hooks[]?.command // ""] | map(select(contains("offload-check"))) | length' "$_settings" 2>/dev/null || echo 0)
@@ -275,6 +294,27 @@ else
               || { warn "jq transform failed — settings.json unchanged"; rm -f "$_tmp"; }
         else
             ok "ram-gate PreToolUse hook already wired in settings.json"
+        fi
+
+        # Wire delete-guard (Bash): blocks deletes outside the repo and temp dirs (rm of ~ paths,
+        # virsh --remove-all-storage, git reset --hard, docker volume rm, just recipes running
+        # those). Exit 2 blocks, so no `|| exit 1`; the wrapper falls back to a regex rather
+        # than failing open. 15 s: it may run `just --show` (5 s cap). Added 2026-11-27 after
+        # `just vm-destroy` deleted the RHEL ISO attached to a lab VM.
+        _delguard_already=$(jq '[.hooks.PreToolUse[]?.hooks[]?.command // ""] | map(select(contains("delete-guard"))) | length' "$_settings" 2>/dev/null || echo 0)
+        if [ "$_delguard_already" -eq 0 ]; then
+            _tmp=$(mktemp)
+            jq '
+              .hooks.PreToolUse += [
+                {"matcher":"Bash","hooks":[{"type":"command","command":"bash ~/.claude/hooks/discipline/delete-guard.sh","timeout":15}]}
+              ]
+            ' "$_settings" > "$_tmp" \
+              && jq -e '.hooks.PreToolUse | length > 0' "$_tmp" >/dev/null \
+              && mv "$_tmp" "$_settings" \
+              && ok "delete-guard PreToolUse hook wired into settings.json" \
+              || { warn "jq transform failed — settings.json unchanged"; rm -f "$_tmp"; }
+        else
+            ok "delete-guard PreToolUse hook already wired in settings.json"
         fi
 
         # Wire self-work-budget on its own key, for the same reason as credential-guard.
@@ -438,6 +478,24 @@ else
               || { warn "jq transform failed — settings.json unchanged"; rm -f "$_tmp"; }
         else
             ok "ask-gate Stop hook already wired in settings.json"
+        fi
+
+        # Wire tool-pick-gate Stop hook: a reply recommending tools that no recent alternatives
+        # scan covers gets one forced retry (scripts/tool_pick_gate.py). Same shape as ask-gate.
+        _tp_already=$(jq '[.hooks.Stop[]?.hooks[]?.command // ""] | map(select(contains("tool-pick-gate.sh"))) | length' "$_settings" 2>/dev/null || echo 0)
+        if [ "$_tp_already" -eq 0 ]; then
+            _tmp=$(mktemp)
+            jq '
+              .hooks.Stop += [
+                {"hooks":[{"type":"command","command":"bash ~/.claude/hooks/discipline/tool-pick-gate.sh || exit 0","timeout":10}]}
+              ]
+            ' "$_settings" > "$_tmp" \
+              && jq -e '.hooks.Stop | length > 0' "$_tmp" >/dev/null \
+              && mv "$_tmp" "$_settings" \
+              && ok "tool-pick-gate Stop hook wired into settings.json" \
+              || { warn "jq transform failed — settings.json unchanged"; rm -f "$_tmp"; }
+        else
+            ok "tool-pick-gate Stop hook already wired in settings.json"
         fi
     else
         warn "settings.json not found — run install-guardrails.sh first, then re-run this script"

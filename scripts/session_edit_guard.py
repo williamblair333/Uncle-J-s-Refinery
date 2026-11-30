@@ -15,6 +15,14 @@ a pid counts when it is alive, its argv[0] is `claude`, and it is not this hook'
 Its folder is /proc/<pid>/cwd. That socket path is undocumented: `--selftest` prints what the
 guard sees, so a CLI update that moves it shows up as "no sessions" instead of silence.
 
+Tool-owner rule (2026-11-29): a repo whose tools other projects use carries a committed
+`.claude/tool-owner` (one line: the owner's name). Its main checkout (where .git is a directory)
+is edited only by sessions working in that same repo, live or not; any other session is denied
+and told to work in its own worktree and send a PR, or to ask the owner (SendMessage when its
+session is live, else a request file under requests/inbox/, which stays writable). Why: on 11-28
+write-well upgraded ComfyUI straight in the Refinery's main checkout, beside other sessions'
+uncommitted work. Worktrees of the repo carry the marker too but are never blocked by it.
+
 Override: a file `.claude/allow-cross-session-edits` in the target checkout (William's call).
 
 Failure posture: settings entry `bash <wrapper> || exit 1`; a deny is JSON on exit 0; anything
@@ -31,6 +39,8 @@ from pathlib import Path
 
 PATH_KEYS = ("file_path", "notebook_path", "path")
 ALLOW_MARKER = Path(".claude") / "allow-cross-session-edits"
+OWNER_MARKER = Path(".claude") / "tool-owner"
+INBOX = Path("requests") / "inbox"
 LOG = Path(__file__).resolve().parent.parent / "state" / "hook-blocks.log"
 
 
@@ -44,6 +54,68 @@ def checkout_root(path: str | Path) -> Path | None:
         if (d / ".git").exists():
             return d
     return None
+
+
+def git_common_dir(root: Path | None) -> Path | None:
+    """The repository a checkout belongs to: its .git dir, or for a worktree the dir its
+    .git file's gitdir names, followed through `commondir` (as git writes it)."""
+    if root is None:
+        return None
+    dot = root / ".git"
+    try:
+        if dot.is_dir():
+            return dot.resolve()
+        line = dot.read_text().strip()
+    except OSError:
+        return None
+    if not line.startswith("gitdir:"):
+        return None
+    gitdir = Path(line[len("gitdir:"):].strip())
+    if not gitdir.is_absolute():
+        gitdir = root / gitdir
+    try:
+        common = (gitdir / "commondir").read_text().strip()
+        return (gitdir / common).resolve()
+    except OSError:
+        # No commondir file: .../<repo>/.git/worktrees/<id> → .../<repo>/.git
+        return gitdir.parent.parent.resolve() if gitdir.parent.name == "worktrees" else gitdir.resolve()
+
+
+def tool_owner_reason(full: str, root: Path, own: Path | None) -> str | None:
+    """Deny reason when `full` is in a tool-owner repo's main checkout and this session isn't
+    working in that repo; None otherwise."""
+    marker = root / OWNER_MARKER
+    if not marker.is_file() or not (root / ".git").is_dir():
+        return None
+    if own is not None and git_common_dir(own) == git_common_dir(root):
+        return None
+    inbox = (root / INBOX).resolve()
+    if Path(full).resolve().is_relative_to(inbox):
+        return None
+    try:
+        owner = marker.read_text().strip().splitlines()[0]
+    except (OSError, IndexError):
+        owner = root.name
+    return (f"Blocked by session-edit-guard (tool-owner): {full} is in the main checkout of "
+            f"{root}, whose tools {owner} owns. Other projects use these tools freely but don't edit "
+            "this checkout.\n\nTo fix or extend a tool, do it in your own worktree and send a PR:\n"
+            f"  git -C {root} worktree add ../{root.name}-<topic> -b <branch> origin/main\n"
+            "then edit there, run its `just test`, open a Gitea PR and tell the owner its number; the "
+            f"owner reviews and merges. For a bigger ask, message the owner's session (ListAgents, "
+            f"then SendMessage) or, if it isn't live, write the request to {root / INBOX}/"
+            "<YYYY-MM-DD>-<project>-<topic>.md.")
+
+
+def inbox_notice(root: Path) -> str:
+    """SessionStart line for a tool-owner repo: the open requests other projects left, or ''."""
+    if not (root / OWNER_MARKER).is_file():
+        return ""
+    reqs = sorted(p.name for p in (root / INBOX).glob("*.md") if p.name != "README.md")
+    if not reqs:
+        return ""
+    return (f"tool requests: {len(reqs)} open in {INBOX}/ from other projects: "
+            + ", ".join(reqs) + ". Answer each (build it, or reply why not), then move it to "
+            "requests/done/.\n")
 
 
 def ancestors(pid: int, proc: Path) -> set[int]:
@@ -98,6 +170,8 @@ def decide(data: dict, sock_dir: Path, proc: Path, me: int) -> str | None:
         root = checkout_root(full)
         if root is None or root == own or (root / ALLOW_MARKER).exists():
             continue
+        if reason := tool_owner_reason(full, root, own):
+            return reason
         if sessions is None:
             sessions = live_sessions(sock_dir, proc, me)
         owners = [(pid, c) for pid, c in sessions if checkout_root(c) == root]
@@ -116,6 +190,9 @@ def main(stdin=sys.stdin, sock_dir: Path | None = None, proc: Path = Path("/proc
          me: int | None = None) -> int:
     sock_dir = sock_dir or Path(f"/run/user/{os.getuid()}/cc-socks")
     me = os.getpid() if me is None else me
+    if len(sys.argv) > 2 and sys.argv[1] == "--inbox":
+        print(inbox_notice(Path(sys.argv[2])), end="")
+        return 0
     if len(sys.argv) > 1 and sys.argv[1] == "--selftest":
         for pid, cwd in live_sessions(sock_dir, proc, me):
             print(pid, cwd, checkout_root(cwd))

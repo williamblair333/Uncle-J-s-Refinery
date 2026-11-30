@@ -2,15 +2,16 @@
 # No prebuilt third-party image: every byte comes from upstream ComfyUI, PyPI and the
 # PyTorch wheel index, at the versions below.
 #
-# Pins (each at least two weeks old when chosen, 2026-10-23):
-#   ComfyUI v0.39.0 (2026-10-05)        Comfy-Org/ComfyUI, GPL-3.0
+# Pins (each at least two weeks old when chosen; ComfyUI re-pinned 2026-11-28):
+#   ComfyUI v0.45.0 (2026-11-10)        Comfy-Org/ComfyUI, GPL-3.0; FLUX 3 Klein needs >= 0.41.0
 #   ComfyUI-GGUF 6ea2651 (2026-01-12)   city96/ComfyUI-GGUF, Apache-2.0
 #   torch 2.11.0 + torchvision 0.26.0, CUDA 12.8 wheels (host driver: CUDA 13.0)
 # Dependencies checked for Microsoft-owned packages (onnxruntime, DeepSpeed, playwright,
 # azure-*): none in either requirements file.
 FROM python:3.12-slim-bookworm
 
-ARG COMFYUI_COMMIT=b0b743566f65daafc423b4fea8a2fbda94b3384a
+# Rollback: v0.39.0 (b0b743566f65daafc423b4fea8a2fbda94b3384a).
+ARG COMFYUI_COMMIT=989d93d0d968e704c589ce0146bb18c77f6b50cc
 ARG GGUF_COMMIT=6ea2651e7df66d7585f6ffee804b20e92fb38b8a
 ARG TORCH=2.11.0
 ARG TORCHVISION=0.26.0

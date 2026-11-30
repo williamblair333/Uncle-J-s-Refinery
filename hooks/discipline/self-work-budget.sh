@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # PreToolUse hook for self-work budget — nudges Claude sessions to delegate
-# to agy / Heretic / local models instead of doing all work themselves.
+# to Codex / agy / Heretic / local models instead of doing all work themselves.
 # FAIL OPEN: no jq, unparseable stdin, unwritable state -> allow.
 set -uo pipefail
 
@@ -17,7 +17,7 @@ readarray -t PARSED < <(
     (.session_id // ""),
     (.cwd // ""),
     (if (.tool_name == "Bash" and ((.tool_input.command // "") | contains("CLAUDE-ONLY:"))) then "1" else "0" end),
-    (if (.tool_name == "Bash" and (((.tool_input.command // "") | try test("(^|[\n;&|])\\s*([A-Za-z_][A-Za-z0-9_]*=\\S*\\s+)*((\\S*python[0-9.]*|uv\\s+run)\\s+([^\n;&|]*\\s+)?\\S*scripts/(ask_agy|referee)\\.py|just\\s+([^\n;&|]*\\s+)?(agy|referee|\\S*scripts/(ask_agy|referee)\\.py)|(\\./|/\\S*/)?scripts/(ask_agy|referee)\\.py)\\b") catch false))) then "1" else "0" end),
+    (if (.tool_name == "Bash" and (((.tool_input.command // "") | try test("(^|[\n;&|])\\s*([A-Za-z_][A-Za-z0-9_]*=\\S*\\s+)*((\\S*python[0-9.]*|uv\\s+run)\\s+([^\n;&|]*\\s+)?\\S*scripts/(ask_agy|referee)\\.py|just\\s+([^\n;&|]*\\s+)?(agy|referee|\\S*scripts/(ask_agy|referee)\\.py)|(\\./|/\\S*/)?scripts/(ask_agy|referee)\\.py|(\\S*/)?codex\\s+exec)\\b") catch false))) then "1" else "0" end),
     ((.tool_input.file_path // .tool_input.path // .tool_input.notebook_path // "") | tostring | gsub("[\r\n]"; " ")),
     (if .tool_name == "Bash" then ((.tool_input.command // "") | tostring | gsub("[\r\n]"; " ")) else "" end)
   ' 2>/dev/null
@@ -124,7 +124,7 @@ local_only_work() {
 # 1. Delegation tool or Bash running delegation scripts: reset counter to 0, log delegate, allow
 is_delegation=0
 case "$TOOL_NAME" in
-  mcp__delegate__ask_agy|mcp__delegate__ask_agy_packet|mcp__delegate__ask_heretic|mcp__delegate__ask_openai|\
+  mcp__delegate__ask_codex|mcp__delegate__ask_agy|mcp__delegate__ask_agy_packet|mcp__delegate__ask_heretic|mcp__delegate__ask_openai|\
   mcp__ask_local__ask_local|mcp__ask_local__summarize_local|mcp__ask_local__extract_local)
     is_delegation=1
     ;;
@@ -178,7 +178,7 @@ case "$TOOL_NAME" in
         exit 0
       fi
       log_decision deny
-      printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"Self-work budget: %d tool calls without delegating. Hand the next bounded piece to ask_agy(task=light|code|hard|review) or ask_heretic/ask_local; keep only review and edits mid-conversation. Retry to continue if this genuinely needs Claude."}}\n' "$count"
+      printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"Self-work budget: %d tool calls without delegating. Hand the next bounded piece off, picked by its shape. Local first (free, private, no quota): skim or summarize a file with summarize_local(path=) instead of reading it, pull fields or lists out as JSON with extract_local, classify/label/triage or first-draft prose (commit/PR text, notes) with ask_local; local output is a draft, so check it before acting, and never for code changes, review or a final answer. Everything else: ask_agy(task=code|hard|review), then ask_codex when agy is paced or exhausted. Keep only review and edits mid-conversation. Retry to continue if this genuinely needs Claude."}}\n' "$count"
       exit 0
     fi
 
