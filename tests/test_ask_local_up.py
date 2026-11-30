@@ -17,6 +17,8 @@ def _tree(tmp_path, config=None, gguf=True, dcup=True):
     root = tmp_path / "proj"
     (root / "scripts").mkdir(parents=True)
     shutil.copy(SCRIPT, root / "scripts" / "ask-local-up.sh")
+    for name in ("heretic.sh", "render_gpu.py"):
+        shutil.copy(SCRIPT.with_name(name), root / "scripts" / name)
     log = tmp_path / "calls.log"
     (root / "scripts" / "ollama-up.sh").write_text(
         f'echo "ollama-up URL=$ASK_LOCAL_URL MODEL=$ASK_LOCAL_MODEL" >> {log}\n')
@@ -43,6 +45,7 @@ def _tree(tmp_path, config=None, gguf=True, dcup=True):
 def _run(root, bin_dir, **extra):
     env = {k: v for k, v in os.environ.items() if not k.startswith("ASK_LOCAL_")}
     env["PATH"] = f"{bin_dir}:/usr/bin:/bin"
+    env["UNCLE_J_RENDER_GPU_STATE"] = str(root / "lease")
     env.update(extra)
     return subprocess.run(["bash", str(root / "scripts" / "ask-local-up.sh")], env=env,
                           text=True, capture_output=True)
@@ -107,4 +110,18 @@ def test_unknown_backend_is_refused(tmp_path):
     r = _run(root, bin_dir)
     assert r.returncode == 1
     assert "vllm is not ollama or openai" in r.stderr
+    assert _calls(log) == []
+
+
+def test_openai_start_refuses_during_render(tmp_path):
+    import fcntl
+
+    root, bin_dir, log = _tree(tmp_path, "ASK_LOCAL_BACKEND=openai\n")
+    lease = root / "lease"
+    lease.mkdir()
+    with (lease / "render-gpu.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_SH)
+        result = _run(root, bin_dir)
+    assert result.returncode == 1
+    assert "Retry after the render" in result.stderr
     assert _calls(log) == []

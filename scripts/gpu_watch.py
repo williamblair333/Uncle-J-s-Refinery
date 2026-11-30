@@ -19,6 +19,8 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
+import render_gpu
+
 ROOT = Path(__file__).resolve().parents[1]
 STATE = ROOT / "state" / "gpu-watch.json"
 
@@ -158,8 +160,14 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     mode = ap.add_mutually_exclusive_group()
     mode.add_argument("--check", action="store_true", help="print findings only (default)")
-    mode.add_argument("--cron", action="store_true", help="also alert on change")
+    mode.add_argument("--cron", action="store_true", help="also recover stale render leases and alert on change")
     args = ap.parse_args(argv)
+    if args.cron:
+        try:
+            if render_gpu.recover():
+                print("gpu-watch: restarted llama-heretic after an interrupted render")
+        except (render_gpu.GPUError, OSError) as exc:
+            print(f"gpu-watch: render recovery failed: {exc}", file=sys.stderr)
     res = check()
     # Under cron, log only when something changed (it runs 288 times a day).
     if args.cron and not alert_on_change(res, STATE, telegram):

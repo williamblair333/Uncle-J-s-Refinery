@@ -163,6 +163,11 @@ ALT_SCAN = re.compile(
     # dma64 2026-11-29: "see if tools already exist to do this" went unrouted.
     r"|\bsee\s+if\s+(?:any\s+)?(?:tools?|something|anything)\s+(?:already\s+)?exists?\b"
     r"|\bis\s+there\s+(?:already\s+)?(?:a|any)\s+tool\b"
+    # Refinery 2026-11-30: picking a stand-in went unrouted ("can I load up codex and run through
+    # uncle j's tools", "replace claude code as alt"), and opencode/Goose got named from memory.
+    r"|\b(?:can|could)\s+(?:I|we)\s+(?:load\s+up|swap\s+in|plug\s+in|switch\s+to|swap\s+to)\b"
+    r"|\b(?:as|for)\s+(?:an?\s+|the\s+)?(?:alt|alternative|fallback|backup|replacement|stand-?in)\b"
+    r"|\b(?:top|best|other)\s+(?:candidates?|contenders?|picks?)\b"
     # "under review folder ... ssh tools" (bench 2026-11-03): review/ the folder, not the verb
     r"|\b(?:analy[sz]e|evaluate|assess|review(?!\s+folder|/)|look\s+(?:at|into)|check\s+out"
     r"|thoughts\s+on)\b.{0,60}?"

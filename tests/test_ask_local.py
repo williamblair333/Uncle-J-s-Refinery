@@ -515,6 +515,18 @@ def test_test_call_never_writes_to_real_log(tmp_path):
     assert lines[0]["tool"] == "ask"
 
 
+def test_log_names_the_calling_project(tmp_path, monkeypatch):
+    # 11-30: "no one even considers using local llm"; without a project field nobody could say who.
+    proj = tmp_path / "some-project"
+    proj.mkdir()
+    monkeypatch.chdir(proj)
+    c = _client(lambda r: httpx.Response(200, json={"message": {"content": "ok"}, "prompt_eval_count": 1,
+                                                    "eval_count": 1}), tmp_path)
+    server.ask(c, "hi")
+    [rec] = [json.loads(line) for line in c.log_path.read_text().splitlines()]
+    assert rec["project"] == "some-project"
+
+
 def test_ask_local_log_env_redirects_default_client(tmp_path, monkeypatch):
     custom = tmp_path / "custom.jsonl"
     monkeypatch.setenv("ASK_LOCAL_LOG", str(custom))
@@ -756,3 +768,42 @@ def test_live_status_round_trip():
     out = server.status(c)
     assert "error" not in out
     assert "version" in out
+
+
+def test_ask_local_fails_fast_while_heretic_is_parked(tmp_path, monkeypatch):
+    gpu = server.render_gpu
+    monkeypatch.setattr(gpu, "STATE", tmp_path)
+    monkeypatch.setattr(gpu, "docker", lambda *args: "")
+    monkeypatch.delenv("RAM_GATE_OFF")
+
+    def unexpected_http(request):
+        pytest.fail(f"request must fail before HTTP: {request.url}")
+
+    with gpu.lease(), httpx.Client(
+            base_url="http://fake-heretic", transport=httpx.MockTransport(unexpected_http)) as http:
+        result = server.ask(server.LocalClient(http, backend="openai"), "hello")
+    assert result["error"] == "gpu_busy_render"
+    assert "Retry after the render" in result["detail"]
+
+
+@pytest.mark.parametrize("failure", ["timeout", "unreachable", "503"])
+def test_ask_local_rechecks_lease_after_post_fails(tmp_path, monkeypatch, failure):
+    from contextlib import ExitStack
+
+    gpu = server.render_gpu
+    monkeypatch.setattr(gpu, "STATE", tmp_path)
+    monkeypatch.setattr(gpu, "docker", lambda *args: "")
+
+    def post(request):
+        assert request.url.path == "/v1/chat/completions"
+        stack.enter_context(gpu.lease())
+        if failure == "timeout":
+            raise httpx.ReadTimeout("timed out")
+        if failure == "unreachable":
+            raise httpx.ConnectError("connection refused")
+        return httpx.Response(503)
+
+    with ExitStack() as stack, httpx.Client(
+            base_url="http://fake-heretic", transport=httpx.MockTransport(post)) as http:
+        result = server.ask(server.LocalClient(http, backend="openai"), "hello")
+    assert result["error"] == "gpu_busy_render"

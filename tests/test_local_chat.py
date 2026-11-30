@@ -411,3 +411,78 @@ def test_prune_speech_removes_only_old_chat_wavs(tmp_path):
     os.utime(sample, (long_ago, long_ago))
     assert lc.prune_speech(tmp_path, days=7, now=long_ago + 8 * 86400) == 1
     assert not old.exists() and new.exists() and sample.exists()
+
+
+def test_ask_heretic_fails_fast_during_render(tmp_path, monkeypatch):
+    gpu = lc.render_gpu
+    monkeypatch.setattr(gpu, "STATE", tmp_path)
+    monkeypatch.setattr(gpu, "docker", lambda *args: "")
+
+    def unexpected_http(*args, **kwargs):
+        pytest.fail("Heretic request must fail before HTTP")
+
+    monkeypatch.setattr(lc.urllib.request, "urlopen", unexpected_http)
+    with gpu.lease():
+        result = lc.ask_heretic([{"role": "user", "content": "hello"}])
+    assert result["ok"] is False
+    assert result["error"] == "gpu_busy_render"
+
+
+@pytest.mark.parametrize("attempt", [1, 2])
+@pytest.mark.parametrize("failure", ["timeout", "unreachable", "503"])
+def test_ask_heretic_rechecks_lease_after_post_fails(tmp_path, monkeypatch, attempt, failure):
+    from contextlib import ExitStack
+
+    gpu = lc.render_gpu
+    monkeypatch.setattr(gpu, "STATE", tmp_path)
+    monkeypatch.setattr(gpu, "docker", lambda *args: "")
+    monkeypatch.setenv("RAM_GATE_OFF", "1")
+    monkeypatch.setattr(lc, "_wait_for_health", lambda *a: True)
+    posts = 0
+
+    def post(*args, **kwargs):
+        nonlocal posts
+        posts += 1
+        unavailable = urllib.error.HTTPError(lc.LLAMA_URL, 503, "loading", {}, None)
+        if posts < attempt:
+            raise unavailable
+        stack.enter_context(gpu.lease())
+        if failure == "timeout":
+            raise TimeoutError("timed out")
+        if failure == "unreachable":
+            raise urllib.error.URLError(ConnectionRefusedError())
+        raise unavailable
+
+    monkeypatch.setattr(lc.urllib.request, "urlopen", post)
+    with ExitStack() as stack:
+        result = lc.ask_heretic([{"role": "user", "content": "hello"}])
+    assert posts == attempt
+    assert result["ok"] is False and result["error"] == "gpu_busy_render"
+
+
+def test_start_button_respects_render_lease(tmp_path, monkeypatch):
+    import io
+    import os
+
+    gpu = lc.render_gpu
+    monkeypatch.setattr(gpu, "STATE", tmp_path / "lease")
+    monkeypatch.setattr(gpu, "docker", lambda *args: "")
+    monkeypatch.setenv("UNCLE_J_RENDER_GPU_STATE", str(gpu.STATE))
+    monkeypatch.setenv("DCUP_FALLBACK", str(tmp_path / "missing"))
+    monkeypatch.setenv("PATH", f"{tmp_path}:/usr/bin:/bin")
+    for name in ("docker", "dcup"):
+        stub = tmp_path / name
+        stub.write_text('#!/bin/sh\necho "unexpected start"\n')
+        os.chmod(stub, 0o755)
+
+    handler = object.__new__(lc.Handler)
+    handler.path = "/api/start"
+    handler.rfile = io.BytesIO(b"{}")
+    handler.headers = {"Content-Length": "2"}
+    handler._trusted = lambda: True
+    replies = []
+    handler._send = lambda *args: replies.append(args)
+
+    with gpu.lease():
+        handler.do_POST()
+    assert replies == [(200, {"ok": False, "output": gpu.busy_error()["detail"]})]
