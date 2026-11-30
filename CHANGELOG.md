@@ -2,6 +2,10 @@
 
 ---
 
+## 2026-11-30 — summarize_local splits what doesn't fit
+
+- **Fixed:** `summarize_local` sent any file up to 256 KB to the model whole, whatever its context (jigsaw 11-30: a 48 KB file while Heretic was at 131k context, then the wake crash). It now reads the context size from llama-server's `/props` (32768 on Heretic, checked live), else `ASK_LOCAL_CTX_TOKENS` (default 8192). Input that fits takes one call as before. Larger input is split on paragraph breaks, each part is summarized, and the parts are combined; the result gets `chunks: N`. Over `ASK_LOCAL_MAX_CHUNKS` (default 12) it refuses with `too_large` before calling the model. A failed part returns that error and its index, never a partial summary. `extract_local` refuses input over its budget instead of letting the model truncate it. Only a real `/props` answer is cached, so a lookup during Heretic's wake doesn't pin the 8k fallback. Written by Codex, reviewed and run here: 61 passed.
+
 ## 2026-11-30 — agy's code sees the game files; jobs get a scratch folder
 
 - **Fixed:** the jail mounted its read-only extras, but `sandbox-run`, which the python/pytest shims use, started from an empty home and `/tmp` and hid them again. mtw2's 11-30 05:45 job got FileNotFoundError on the M2TW files, and its game-file tests skipped silently under agy (4 skipped vs 1 on the host). The jail now passes its extras to sandbox-run (`AGY_JAIL_RO`, honoured only inside the jail). They're bound from the jail's own view, so the secret masks come along and a path the jail hides can't be named back in. An extra inside the job folder stays read-only.

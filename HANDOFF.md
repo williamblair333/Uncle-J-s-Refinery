@@ -1,5 +1,11 @@
 # Handoff — Uncle J's Refinery
 
+## 2026-11-30 — summarize_local chunks; agy kept at a human pace
+
+- **summarize_local chunking landed** (CHANGELOG; jigsaw's ask in requests/inbox/2026-11-30-agy-lint-and-server-commit.md "Added 11:30"). Restart sessions or `/mcp` reconnect ask_local to load it. The local-claude note in that section (Heretic back to 32k after a 131k session) is PR #439's to handle; Heretic is at 32k now.
+- **agy and Google's terms (William 11-30):** the Antigravity FAQ says wrapping `agy -p` in a third-party coding agent (Claude Code named) is a ToS breach on consumer plans that can suspend the account; ask_agy is exactly that. William's answer: keep agy, "use it like a human would while still working towards accomplishing our goals". Measured 11-29/30: 119 agy calls in 24 h, up to 29 an hour and 12 in 10 minutes. **Next: pacing in the wrapper** (one job at a time across sessions, a minimum gap between starts, an hourly cap that routes to Codex, no rapid model-hopping after a 429). No TOS_VIOLATION/account_suspended in 697 logs as of 11-30. If one appears, stop agy and tell William.
+- **The 11-30 Gemini "quota" marks were real 429s** (`RESOURCE_EXHAUSTED: Individual quota reached`, reset 13:14 UTC), not the zero-token rule, even though William's usage page showed 0%. Open lead: jailed jobs use their own `just agy-login` token, maybe a different account or bucket.
+
 ## 2026-11-30 — agy jail: extras in sandbox-run, scratch folder (mtw2's ask)
 
 - **Landed** (CHANGELOG): mtw2's game-file tests should no longer skip under agy, and agy's throwaway scripts survive in `~/.cache/agy-scratch/<repo>-<hash>` (ask_agy returns it as `scratch`). The jail and sandbox-run changes are live for the next agy job after merge, since they run from the main checkout. The scratch folder itself comes from `scripts/ask_agy.py`, which the delegate server imports, so it needs a `/mcp` reconnect of delegate. Codex reviewed it adversarially (6 findings: 4 fixed with tests, 1 pre-existing (mask gaps for single-file extras and secret-named links, unchanged by this), 1 misleading comment fixed).
