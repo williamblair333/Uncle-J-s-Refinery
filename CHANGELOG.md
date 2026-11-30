@@ -2,6 +2,11 @@
 
 ---
 
+## 2026-11-30 — local LLM first for the work it can do
+
+- **Changed:** William 11-30: "no one even considers using local llm". In 7 days there were 13 local text calls against 220 agy and 215 Codex; only write-well used the local image tools. The cause: the self-work-budget hook (the one thing that changes what sessions do) named local models last, after agy and Codex, which are rarely both out. Its message now routes by the job's shape, local first. Skimming or summarizing a file goes to `summarize_local(path=)`, pulling fields to `extract_local`, classify/label/first-draft prose to `ask_local`; local output is a draft to check, never for code changes, review or a final answer. Code, research and review go to agy, then Codex. CLAUDE.md's routing row and ask_local paragraph say the same (paragraph shortened to stay under agy's 24,000-character rules cap).
+- **Added:** `state/ask_local.jsonl` rows carry `project`, so local use per project can be counted.
+
 ## 2026-11-30 — Heretic stays loaded; renders park it
 
 - **Changed:** Heretic (the local LLM, llama-heretic) no longer sleeps when idle (William 11-30: "keep it loaded"). Measured that morning: waking took 233 s, while a warm call took 3.9 s and got 5/5 right on a classification test. Wake is also where it crashed (CUDA alloc, llama.cpp #30528). It now holds ~7.2 GB of VRAM all the time.
