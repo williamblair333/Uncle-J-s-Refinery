@@ -6,6 +6,13 @@
 
 - **Fixed:** the delegate-trouble hook said "agy is working again" when only a fallback model answered (mtw2 11-30: argon still failed 4 minutes later). Failures now log the model. "Working again" needs a success by that same model; until then the session gets one note: "<backend> answered on fallback model(s) X since your <model> failure, but <model> hasn't succeeded yet". Failures without a model keep the backend-level check. Written by Codex; an empty-fallback-list bug found in review was fixed here, with a test.
 
+## 2026-11-30 — agy tries the next model when one has no capacity; scratch cleanup job
+
+- **Fixed:** a "503 UNAVAILABLE: No capacity available" / "high traffic" reply ended the whole agy call (06:20 UTC review on gpt-oss-120b-medium). It now skips that model ("no capacity" in `skipped`) and tries the next one, without marking quota, since it's momentary. It counts as the one pacing hop. An explicit `model=` still gets its own result.
+- **Added:** `scripts/agy-scratch-clean.py` (`just agy-scratch-clean [--dry-run] [--days N]`), daily at 04:45 from install.sh's cron list (after repo scout's 04:15), logging to `state/agy-scratch-clean.log`. It deletes files in `~/.cache/agy-scratch` older than 14 days (`AGY_SCRATCH_DAYS`), then empty folders that were already old, so a job that just started keeps its fresh folder. Symlinks are never followed and nothing outside the root is touched.
+- **Fixed:** read-only (`edits=False`) agy jobs couldn't write their scratch folder: "headless mode auto-denied" (Refinery-96 11-30, a review writing notes), and fix_cause called it "outside /opt/proj". `apply_permissions.py` now generates read and write allows for the scratch root (computed from `$HOME`, no host path committed), and fix_cause counts the scratch root as inside. Run `features/antigravity/apply_permissions.py` after merge.
+- **Tests:** `tests/conftest.py` now gives every test its own agy log folders. A failing fake agy call used to copy the host's newest real agy log into the repo's `state/agy-logs`. Written by Codex; the fresh-folder rule and log isolation were done here after review.
+
 ## 2026-11-30 — local-claude; tool-pick gate
 
 - **Fixed:** tool-pick gate tests bring their own word list. Gitea CI has no `/usr/share/dict/words`, so 3 false-hit cases failed there while passing on this host.

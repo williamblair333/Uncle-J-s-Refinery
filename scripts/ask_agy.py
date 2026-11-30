@@ -132,10 +132,12 @@ _SECRET_RE = re.compile(
 
 
 def _is_outside_opt_proj(inp: str) -> bool:
+    # The jobs' scratch root is inside the walls too: the jail binds it and apply_permissions allows it.
+    scratch = os.path.realpath(Path.home() / ".cache" / "agy-scratch")
     for m in _PATH_RE.findall(inp):
         m = m.rstrip(".?!:\"'")
         norm = os.path.normpath(m)
-        if norm == "/opt/proj" or norm.startswith("/opt/proj/"):
+        if norm == "/opt/proj" or norm.startswith("/opt/proj/") or norm.startswith(scratch + "/"):
             continue
         return True
     return False

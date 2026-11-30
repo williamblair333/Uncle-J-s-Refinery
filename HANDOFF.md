@@ -4,6 +4,12 @@
 
 - **Landed** (CHANGELOG): live at merge (the hook is a symlink). Tell mtw2-75 it's in.
 
+## 2026-11-30 — capacity fall-through; scratch cleanup job; CI note
+
+- **Landed** (CHANGELOG). The capacity fix needs a `/mcp` reconnect of delegate. The cron line (04:45) is installed by `install.sh`; it was also added to this host's crontab by hand at merge (same line). Run `features/antigravity/apply_permissions.py` so read-only agy jobs can write their scratch folder.
+- **CI exists:** Gitea Actions (`.gitea/workflows/ci.yml`, since #403). The 11-25 line below saying "no CI anywhere" is stale. Read runs with `/api/v1/repos/bill/Uncle-J-s-Refinery/actions/tasks` (memory: ci-red-behind-gitea). Main's "Package install smoke" failed once at 4eca116 (run 3400) and passed at the next commit; watch for a flake.
+- **William 11-30 on the Gemini 429s:** not a second login; his guess is that agy knows it's being delegated and throttles. The pacing (#446) is the answer to that for now.
+
 ## 2026-11-30 — local-claude + tool-pick gate
 
 - **`just local-claude check` passes** (11-30 b6, after the GPU went to `just gpu mtw2`): from 2 × 32k the launcher resized Heretic to 2 × 131072 and answered in 262 s (871 s / timeouts before, when Heretic had 3 GB of GPU). State lives per checkout: run it from the main checkout, or copy `state/gpu-mode` into a worktree, or it restarts Heretic in shared mode. CI's 3 tool-pick-gate failures were the missing CI dictionary; the tests now bring their own word list.
