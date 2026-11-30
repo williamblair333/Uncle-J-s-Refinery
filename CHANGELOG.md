@@ -2,6 +2,11 @@
 
 ---
 
+## 2026-11-27 — brief_lint: two false positives pinned as strict xfails
+
+- **Why:** in rhcsa-lab, a brief asking agy to *write* a Kickstart file was refused twice. Once for `/etc/fstab` (a path inside the file's content, read as a read target) and once for `subscription-manager config --rhsm.manage_repos=0` (a `%post` line, read as a run request). Claude wrote the file itself instead.
+- **Added:** `test_file_content_path_is_not_a_read_target` and `test_file_content_command_is_not_a_run_request` in `tests/test_brief_lint.py`, both `xfail(strict=True)`. Each reproduces the exact refusal text. No lint change yet: when the lint learns that content quoted for a file is not a request, both tests XPASS and strict mode forces the markers off.
+
 ## 2026-11-29 (autark) — delegation hints name Codex
 
 - **Fixed:** the self-work-budget hook and every delegate fall-back hint named only agy, Heretic and the local model. An autark session found agy spent and Heretic down, then did the work itself without trying Codex. Both now name `ask_codex`; `tests/test_delegate_hints.py` and `tests/test_self_work_budget.py` fail without it.
