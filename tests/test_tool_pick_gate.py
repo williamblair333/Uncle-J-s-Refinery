@@ -22,6 +22,13 @@ MISS = ("My recommendation: don't force Codex onto Heretic. Run a different agen
 def _env(tmp_path, monkeypatch):
     monkeypatch.setenv("ALT_SCAN_STATE", str(tmp_path / "scans"))
     monkeypatch.setattr(tpg, "LOG", tmp_path / "tpg.jsonl")
+    # Own word list: CI images have no /usr/share/dict/words, and the gate treats every
+    # word as a possible tool name without one (3 false-hit cases failed on Gitea CI 11-30).
+    words = tmp_path / "words"
+    words.write_text("router\nswitch\nignored\ntool\n")
+    monkeypatch.setenv("TOOL_PICK_DICT", str(words))
+    monkeypatch.setattr(tpg, "_DICT_PATH", words)
+    monkeypatch.setattr(tpg, "_dict_cache", None)
     for var in ("TOOL_PICK_GATE", "CLAUDE_CODE_ENTRYPOINT"):
         monkeypatch.delenv(var, raising=False)
     return tmp_path
