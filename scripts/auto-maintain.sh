@@ -195,9 +195,15 @@ run_upgrade() {
 
 # ── Part A: threshold-based upgrade ──────────────────────────────────────────
 info "=== Part A: Package freshness check ==="
+# Hold state/uv-lock.lock for the whole run (fd 9 stays open until exit). A session
+# starting while `uv lock` rewrites uv.lock runs heal, and heal must not compare or
+# restore a lock mid-upgrade; it takes this lock and skips while it is held. Our own
+# calls pass UV_LOCK_HELD=1 because this process already holds it.
+exec 9>>"$PROJ_ROOT/state/uv-lock.lock"
+flock -w 120 9 || warn "uv.lock guard busy for 120 s; continuing without it"
 LOCK_PR_ARGS=(--repo "$PROJ_ROOT")
 [[ "$DRY_RUN" -eq 1 ]] && LOCK_PR_ARGS+=(--dry-run)
-LOCK_HEAL_OUT=$(python3 "$PROJ_ROOT/scripts/uv-lock-pr.py" heal "${LOCK_PR_ARGS[@]}" 2>&1)
+LOCK_HEAL_OUT=$(UV_LOCK_HELD=1 python3 "$PROJ_ROOT/scripts/uv-lock-pr.py" heal "${LOCK_PR_ARGS[@]}" 2>&1)
 info "uv.lock heal: $LOCK_HEAL_OUT"
 PACKAGES_TO_UPGRADE=()
 
@@ -559,7 +565,7 @@ fi
 # ── Part E: land uv.lock through a PR ─────────────────────────────────────────
 info "=== Part E: uv.lock PR ==="
 LOCK_PR_NOTE=""
-if LOCK_PR_OUT=$(python3 "$PROJ_ROOT/scripts/uv-lock-pr.py" open "${LOCK_PR_ARGS[@]}" 2>&1); then
+if LOCK_PR_OUT=$(UV_LOCK_HELD=1 python3 "$PROJ_ROOT/scripts/uv-lock-pr.py" open "${LOCK_PR_ARGS[@]}" 2>&1); then
     case "$LOCK_PR_OUT" in
         OPENED\ *|UPDATED\ *) LOCK_PR_NOTE="uv.lock PR: ${LOCK_PR_OUT#* }. " ;;
     esac

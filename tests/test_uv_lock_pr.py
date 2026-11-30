@@ -6,6 +6,7 @@ from pathlib import Path
 import subprocess
 import sys
 from threading import Thread
+import time
 
 import pytest
 
@@ -31,7 +32,8 @@ def repo(tmp_path):
     git(root, "remote", "add", "origin", str(bare))
     (root / "uv.lock").write_bytes(b"initial\n")
     (root / "other.txt").write_bytes(b"tracked\n")
-    git(root, "add", "uv.lock", "other.txt")
+    (root / ".gitignore").write_bytes(b"state/\n")  # as in the real repo (.gitignore:54)
+    git(root, "add", "uv.lock", "other.txt", ".gitignore")
     git(root, "commit", "-m", "Initial")
     git(root, "push", "origin", "main")
     return root, bare
@@ -39,7 +41,8 @@ def repo(tmp_path):
 
 @pytest.fixture
 def gitea(monkeypatch):
-    state = {"gets": [], "posts": [], "prs": [], "status": 200}
+    state = {"gets": [], "posts": [], "prs": [], "status": 200, "post_status": 201,
+             "redirect": False}
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *args):
@@ -53,7 +56,13 @@ def gitea(monkeypatch):
 
         def do_GET(self):
             state["gets"].append(self.path)
-            if self.headers.get("Authorization") != f"token {TOKEN}":
+            if self.path.startswith("/leak"):
+                self.respond(200, [])
+            elif state["redirect"]:
+                self.send_response(302)
+                self.send_header("Location", f"http://127.0.0.1:{self.server.server_port}/leak")
+                self.end_headers()
+            elif self.headers.get("Authorization") != f"token {TOKEN}":
                 self.respond(401, {})
             elif state["status"] != 200:
                 self.respond(state["status"], {"error": TOKEN})
@@ -66,7 +75,11 @@ def gitea(monkeypatch):
                 return
             payload = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             state["posts"].append((self.path, payload))
-            pr = {"head": {"ref": payload["head"]}, "html_url": state["url"]}
+            if state["post_status"] != 201:
+                self.respond(state["post_status"], {})
+                return
+            pr = {"head": {"ref": payload["head"]}, "base": {"ref": payload["base"]},
+                  "html_url": state["url"]}
             state["prs"].append(pr)
             self.respond(201, pr)
 
@@ -209,9 +222,10 @@ def test_heal_reports_refused_fast_forward(repo, tmp_path):
     head = git(root, "rev-parse", "HEAD")
     dirty(root)
     assert run(root, "heal") == (
-        "HEALED uv.lock matches origin/main; restored; fast-forward refused"
+        "OK uv.lock matches origin/main but fast-forward refused; left as it was"
     )
     assert git(root, "rev-parse", "HEAD") == head
+    assert (root / "uv.lock").read_bytes() == b"upgraded\n"
 
 
 def test_staged_lock_counts_as_changed(repo, gitea):
@@ -253,3 +267,80 @@ def test_open_cleans_up_after_rejected_push(repo, gitea):
     assert run(root, "open", status=1) == "FAIL push rejected"
     assert len(git(root, "worktree", "list").splitlines()) == 1
     assert not gitea["posts"]
+
+
+# ── review findings (Codex, 2026-11-30) ─────────────────────────────────────
+
+def test_heal_leaves_staged_lock_that_is_not_on_main(repo, tmp_path):
+    """Staged C, work tree B == origin/main: restoring from HEAD would lose C."""
+    root, bare = repo
+    advance_main(tmp_path, bare)
+    dirty(root, b"staged only\n")
+    git(root, "add", "uv.lock")
+    dirty(root)  # work tree now equals origin/main
+    assert run(root, "heal") == "OK uv.lock index differs from origin/main; left alone"
+    assert git(root, "show", ":uv.lock") == "staged only"
+
+
+def test_refused_fast_forward_puts_merged_lock_back(repo, tmp_path):
+    """Restoring the old pin without moving main brings back the nightly re-upgrade."""
+    root, bare = repo
+    incoming = tmp_path / "incoming"
+    git(tmp_path, "clone", str(bare), str(incoming))
+    git(incoming, "config", "user.email", "t@t")
+    git(incoming, "config", "user.name", "t")
+    dirty(incoming)
+    (incoming / "other.txt").write_bytes(b"upstream edit\n")
+    git(incoming, "commit", "-qam", "lock and other")
+    git(incoming, "push", "-q", "origin", "main")
+    (root / "other.txt").write_bytes(b"overlapping local edit\n")
+    dirty(root)
+    head = git(root, "rev-parse", "HEAD")
+    assert run(root, "heal") == (
+        "OK uv.lock matches origin/main but fast-forward refused; left as it was"
+    )
+    assert (root / "uv.lock").read_bytes() == b"upgraded\n"
+    assert (root / "other.txt").read_bytes() == b"overlapping local edit\n"
+    assert git(root, "rev-parse", "HEAD") == head
+
+
+def test_heal_skips_while_the_lockfile_lock_is_held(repo, tmp_path):
+    """auto-maintain holds state/uv-lock.lock across `uv lock`; heal must not race it."""
+    import fcntl
+    root, bare = repo
+    advance_main(tmp_path, bare)
+    dirty(root)
+    (root / "state").mkdir()
+    with open(root / "state" / "uv-lock.lock", "w") as held:
+        fcntl.flock(held, fcntl.LOCK_EX)
+        assert run(root, "heal") == "SKIP uv.lock is being upgraded (lock held)"
+    assert (root / "uv.lock").read_bytes() == b"upgraded\n"
+
+
+def test_redirect_is_refused_so_the_token_stays_put(repo, gitea):
+    root, _ = repo
+    dirty(root)
+    gitea["redirect"] = True
+    assert run(root, "open", status=1).startswith("FAIL Gitea GET pulls returned HTTP 302")
+    assert not any(p.startswith("/leak") for p in gitea["gets"])
+
+
+def test_retry_after_failed_post_reuses_todays_branch(repo, gitea):
+    root, bare = repo
+    dirty(root)
+    gitea["post_status"] = 503
+    assert run(root, "open", status=1) == "FAIL Gitea POST pulls returned HTTP 503"
+    time.sleep(1.1)  # a new commit timestamp, so a fresh commit can't match by hash
+    gitea["post_status"] = 201
+    assert run(root, "open") == f"OPENED {gitea['url']}"
+    branch = gitea["posts"][-1][1]["head"]
+    assert git(bare, "rev-list", "--count", f"main..{branch}") == "1"
+
+
+def test_lock_pr_against_another_base_is_ignored(repo, gitea):
+    root, _ = repo
+    gitea["prs"].append({"head": {"ref": "auto/uv-lock-20260101"},
+                         "base": {"ref": "release"}, "html_url": "http://x/release-pr"})
+    dirty(root)
+    assert run(root, "open") == f"OPENED {gitea['url']}"
+    assert gitea["posts"][0][1]["base"] == "main"

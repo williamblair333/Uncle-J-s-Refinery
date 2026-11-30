@@ -5,6 +5,7 @@
 - **Landed** (CHANGELOG): the 03:00 job now opens (or adds to) one Gitea PR from an `auto/uv-lock-<date>` branch for any uv.lock it leaves dirty. **Merge those by hand after CI is green** (William 11-30: no auto-merge for now; revisit once a few have landed cleanly). Live from tonight's run, since cron runs the main checkout.
 - **After merging a lock PR:** the main checkout's dirty uv.lock blocks `git pull` (git refuses a fast-forward over a dirty file even when it's identical; tested). The next session start or 03:00 run heals it. To heal by hand: `python3 scripts/uv-lock-pr.py heal`.
 - **Corrected:** "stray files landed" below says auto-maintain writes skills. It doesn't; Part C only drafts untracked skills for a Telegram "promote <id>". Someone else writes them. The healthcheck hint now says so.
+- **Reviewed adversarially by Codex** (agy's review attempt failed on the scratch write-deny; c2 fixes that in #449). 7 of 10 findings fixed (CHANGELOG). The 3 accepted are listed there.
 - **Not proven live:** the first real PR comes from the first night with an upgrade. Check `state/auto-maintain.log` for `Part E` and the Telegram summary for "uv.lock PR".
 
 ## 2026-11-30 — false "origin/main went BACKWARDS" alert fixed
