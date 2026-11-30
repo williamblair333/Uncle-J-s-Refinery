@@ -2,6 +2,11 @@
 
 ---
 
+## 2026-11-30 — agy's fix hint never says "allow bash"; delegate_status names its commit
+
+- **Fixed:** when agy was denied `bash scripts/lint.sh` (spore 11-30), `fix_cause` said `add "command(bash)" to allow`, which would let agy run any script. A denied shell or launcher (bash, sh, zsh, dash, ksh, fish, env, eval, exec, source, `.`) now gets: add a just recipe and run `just <recipe>`. `command(just)` was already allowed, so `permissions.json` is unchanged.
+- **Added:** `delegate_status` returns `server_commit` and `server_branch`, read from git once when the server loads. A session can check that a reconnect loaded a fix without asking William (spore's request). Both are `null` if git can't answer within 5 s.
+
 ## 2026-11-30 — agy's command sandbox works again
 
 - **Fixed:** agy built its per-command sandbox from our deny list and refused every command when an entry was a glob ("globs not supported", the seven `**` secret-name rules) or relative ("deny .git/: non-absolute file path", `write_file(.git/)`). 11-29's answer was a rule telling agy to set `BypassSandbox`; Gemini Flash didn't always follow it (lanscout 11-30). `apply_permissions.py` now writes only sandbox-loadable denies into agy's `settings.json` (command, mcp, and file rules on absolute glob-free paths). `permissions.json` keeps the globs, because delegate's packet guard reads them. Live test with BypassSandbox off: before, 3 of 3 commands refused; after, 3 of 3 ran, and their output matched the real output.

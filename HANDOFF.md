@@ -1,5 +1,10 @@
 # Handoff — Uncle J's Refinery
 
+## 2026-11-30 — inbox: agy lint hint + server_commit
+
+- **spore's request (requests/done/2026-11-30-agy-lint-and-server-commit.md):** items 2 and 3 landed (CHANGELOG). spore runs lint through agy by adding a `lint` recipe to its justfile and calling `just lint`; spore owns that. Restart sessions (or `/mcp` reconnect delegate) to load it.
+- **Item 4 (mtw2's jail ask) is the next PR.** Cause found: `sandbox-run`, which the python/pytest shims call, mounts an empty tmpfs on `$HOME` and binds only `/usr`, `/etc`, uv and cwd, so the jail's read-only extras (the M2TW folder, partikus, jscrub, rhcsa-lab's simulator) aren't visible to code run through it. mtw2's 11-30 05:45 job got FileNotFoundError on the game files that way. Plan: the jail hands sandbox-run its mounted extras list through a read-only file; recreate only the `~/.steam/steam` symlink (the folder `~/.steam` holds `steam.token`, so never mount it); and add a host-visible per-project scratch dir (`~/.cache/agy-scratch/<project>`) that agy's ad-hoc scripts survive in, named in the prompt preamble.
+
 ## 2026-11-30 — agy sandbox fixed
 
 - **agy's command sandbox loads again** (CHANGELOG). Already live: `apply_permissions.py` was run against `~/.gemini/antigravity-cli/settings.json` (backup `settings.json.bak`). **The jail's extras mask goes live only when the main checkout is back on main**, because jobs run the jail from there and it's on `feat/local-claude`.
