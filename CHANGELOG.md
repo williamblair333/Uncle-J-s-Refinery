@@ -7,6 +7,10 @@
 - **Changed:** William 11-30: "no one even considers using local llm". In 7 days there were 13 local text calls against 220 agy and 215 Codex; only write-well used the local image tools. The cause: the self-work-budget hook (the one thing that changes what sessions do) named local models last, after agy and Codex, which are rarely both out. Its message now routes by the job's shape, local first. Skimming or summarizing a file goes to `summarize_local(path=)`, pulling fields to `extract_local`, classify/label/first-draft prose to `ask_local`; local output is a draft to check, never for code changes, review or a final answer. Code, research and review go to agy, then Codex. CLAUDE.md's routing row and ask_local paragraph say the same (paragraph shortened to stay under agy's 24,000-character rules cap).
 - **Added:** `state/ask_local.jsonl` rows carry `project`, so local use per project can be counted.
 
+## 2026-11-30 — session-end handoff (c2)
+
+- **Docs:** HANDOFF lists the four PRs left open at session end (#449 CI red, #450, #452, #453) with their deploy steps and the two messages owed (jigsaw-fe local all-clear, mtw2 recovery notice).
+
 ## 2026-11-30 — auto-maintain lands uv.lock through a PR
 
 - **Added:** `scripts/uv-lock-pr.py`. `open` commits only `uv.lock` in a temporary worktree and pushes it to `auto/uv-lock-YYYYMMDD`, then opens a Gitea PR. If a lock PR is already open, it adds a fast-forward commit to that branch instead. It never force-pushes, never pushes to main, never merges, and never touches the main checkout's files or branch. `heal` restores the checkout's dirty uv.lock only when its bytes equal `origin/main`'s, then fast-forwards main (`--ff-only`, only on main) so the merged pin is in place. Without that, the 03:00 run would read the old pin and re-upgrade every night. The token comes from `git credential fill` and is never printed.

@@ -5,6 +5,16 @@
 - **Landed** (CHANGELOG). The hook is live at merge (symlink). Run `scripts/refinery-doctor.sh --fix` and `features/antigravity/install_rules.py` to deploy the CLAUDE.md change; restart sessions or `/mcp` reconnect ask_local for the project field.
 - **Measure in a week:** local calls per project from `state/ask_local.jsonl` (`project`) plus `state/delegate.jsonl` (heretic). Baseline 11-23..30: 13 local text calls, 435 agy+Codex. If local stays near zero, the next lever is a PreToolUse nudge on `Read` of a large log or transcript (suggest `summarize_local(path=)`); bench it on transcripts first (memory: watch-the-agents-text).
 
+## 2026-11-30 (c2 session end) — START HERE: four open PRs, Heretic deploy, two promised messages
+
+Each PR's own HANDOFF/CHANGELOG entry has the details. Merge only after its Gitea CI is green (read runs via `/api/v1/repos/bill/Uncle-J-s-Refinery/actions/tasks`; memory: ci-red-behind-gitea).
+1. **#449** (agy: no-capacity 503 → next model; `agy-scratch-clean` cron 04:45; read-only jobs may write scratch): **CI red on c4dfd3c: "Lint shell scripts" and "pytest (full suite)"** (runs 3483/3486, run page /actions/runs/1000). Local full suite passed except the known delete_guard case, so suspect shellcheck on the new install.sh cron line (escaped quotes) and a CI-only test. Diagnose from the run page, fix, re-run. After merge: `features/antigravity/apply_permissions.py`, add the 04:45 cron line on this host (or rerun install.sh's cron step), `/mcp` reconnect delegate.
+2. **#450** (local LLM first by task shape: self-work-budget message, CLAUDE.md, `project` in ask_local log): green on 3f63a08; e2512ba (main merged in) was still running. After merge: `scripts/refinery-doctor.sh --fix` and `features/antigravity/install_rules.py`.
+3. **#452** (Heretic stays loaded, render lease): CI was running. After merge, with no render running (`docker ps | grep comfyui`, nvidia-smi): `just heretic up -d --force-recreate`, then reconnect ask_local/delegate. Then measure a warm `summarize_local` and **message jigsaw-fe the local all-clear** (promised: chunking loaded, wake crash avoided, latency; William asked for it).
+4. **#453** (delegate-trouble recovery notice per model): CI not started at session end. After merge, **tell mtw2** it's in.
+- Worktrees /opt/proj/uj-wt-{cap,heretic,local,recov} hold those branches; remove each after its PR merges. /opt/proj/uj-wt-docs is this docs branch.
+- Measured 11-30 for the local-first decision: 7 days of 13 local text calls vs 220 agy + 215 Codex; Heretic warm 3.9 s (5/5 correct, thinking off), cold wake 233 s.
+
 ## 2026-11-30 — auto-maintain lands uv.lock by PR
 
 - **Landed** (CHANGELOG): the 03:00 job now opens (or adds to) one Gitea PR from an `auto/uv-lock-<date>` branch for any uv.lock it leaves dirty. **Merge those by hand after CI is green** (William 11-30: no auto-merge for now; revisit once a few have landed cleanly). Live from tonight's run, since cron runs the main checkout.
