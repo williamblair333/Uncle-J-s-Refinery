@@ -360,9 +360,10 @@ def changed_since(saved: list[tuple[Path, Path | None]]) -> list[dict]:
 
 
 def ask(prompt: str, agy_bin: str = None, cwd: str = None, edits: bool = False,
-        timeout: int = 300, model: str = None) -> dict:
+        timeout: int = 300, model: str = None, *, before_launch=None) -> dict:
+    launch_options = {"before_launch": before_launch} if before_launch is not None else {}
     if not edits:
-        return _ask(prompt, agy_bin, cwd, edits, timeout, model)
+        return _ask(prompt, agy_bin, cwd, edits, timeout, model, **launch_options)
     errors: list = []
     try:
         BACKUPS.mkdir(parents=True, exist_ok=True)
@@ -372,10 +373,10 @@ def ask(prompt: str, agy_bin: str = None, cwd: str = None, edits: bool = False,
     except (OSError, subprocess.SubprocessError, ValueError) as exc:
         if "dest" in locals():
             shutil.rmtree(dest, ignore_errors=True)
-        out = _ask(prompt, agy_bin, cwd, edits, timeout, model)
+        out = _ask(prompt, agy_bin, cwd, edits, timeout, model, **launch_options)
         out["snapshot_error"] = str(exc)[:300]
         return out
-    out = _ask(prompt, agy_bin, cwd, edits, timeout, model)
+    out = _ask(prompt, agy_bin, cwd, edits, timeout, model, **launch_options)
     if errors:
         out["snapshot_error"] = "; ".join(errors)[:600]
     hits = changed_since(saved)
@@ -390,7 +391,7 @@ def ask(prompt: str, agy_bin: str = None, cwd: str = None, edits: bool = False,
 
 
 def _ask(prompt: str, agy_bin: str = None, cwd: str = None, edits: bool = False,
-         timeout: int = 300, model: str = None) -> dict:
+         timeout: int = 300, model: str = None, *, before_launch=None) -> dict:
     if cwd and not os.path.isdir(cwd):  # subprocess would raise FileNotFoundError, which reads as a missing agy
         return {"ok": False, "error": "cwd_missing", "detail": f"no such directory: {cwd}"}
     agy = agy_bin or os.environ.get("AGY_BIN") or "agy"
@@ -413,9 +414,12 @@ def _ask(prompt: str, agy_bin: str = None, cwd: str = None, edits: bool = False,
         if cmd is None:  # never fall back to running agy unjailed
             return {"ok": False, "error": "agy_jail_unavailable",
                     "detail": f"needs bubblewrap and {JAIL}; refusing to run agy outside the jail"}
+    cmd = capped(cmd)
+    if before_launch is not None and (refusal := before_launch()) is not None:
+        return refusal
     try:
         # stdin closed: under the delegate MCP server, inherited stdin is the JSON-RPC stream
-        proc = subprocess.run(capped(cmd), cwd=cwd, capture_output=True, text=True, timeout=timeout + 60,
+        proc = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, timeout=timeout + 60,
                               env=env, stdin=subprocess.DEVNULL)
     except FileNotFoundError:
         return {"ok": False, "error": f"agy not found: {agy}"}

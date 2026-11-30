@@ -1,5 +1,11 @@
 # Handoff — Uncle J's Refinery
 
+## 2026-11-30 — agy paced like a person
+
+- **Landed** (CHANGELOG): 60 s gap, 12 an hour, one fallback hop. Restart sessions or `/mcp` reconnect delegate to load it. Until every session reconnects, the old servers aren't paced. Expect `agy_paced` replies in busy hours; Codex takes those jobs. Tune with the `AGY_PACE_*` env vars in the delegate server's MCP entry if 12 an hour starves real work.
+- **Watch:** `state/delegate.jsonl` for agy_paced counts per day, and agy logs for TOS_VIOLATION / account_suspended. If either suspension code appears, stop agy and tell William (memory: agy-tos-human-pace).
+- **Not done:** a client without progress tokens could hit its idle limit during a gap wait of up to 300 s (Claude Code sends progress, so it's fine).
+
 ## 2026-11-30 — stray files landed
 
 - The main checkout's uncommitted `config/preflight-trusted.txt` and `uv.lock` changes and the untracked `global-skills/{agent-incident-damage-audit,land-another-sessions-work,pin-upstream-gpu-tool}` were all legitimate, and they're committed now (CHANGELOG). Who made them isn't recorded; they were already present when the local-claude session started (git status at its start).
