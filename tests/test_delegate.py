@@ -3,7 +3,11 @@ import importlib.util
 import io
 import json
 import os
+import subprocess
 import time
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
+from types import SimpleNamespace
 from pathlib import Path
 
 import pytest
@@ -38,6 +42,214 @@ def routing(tmp_path, monkeypatch):
     monkeypatch.setattr(d, "_heretic_raw", no_network)
     monkeypatch.setattr(d, "run_ask_local", no_network)
     return f
+
+
+@pytest.fixture(autouse=True)
+def pace_state(tmp_path, monkeypatch):
+    monkeypatch.setattr(d, "PACE_PATH", tmp_path / "agy-pace.json")
+    for name in ("OFF", "MAX_WAIT_S", "PER_HOUR", "MAX_HOPS"):
+        monkeypatch.delenv(f"AGY_PACE_{name}", raising=False)
+    monkeypatch.setenv("AGY_PACE_MIN_GAP_S", "0")
+
+
+@pytest.fixture
+def pace(tmp_path, monkeypatch):
+    now = 1700000000
+    sleeps = []
+    calls = []
+
+    def sleep(seconds):
+        nonlocal now
+        sleeps.append(seconds)
+        now += seconds
+
+    def run(ask=None, **kwargs):
+        def fake(prompt, **options):
+            calls.append(options["model"])
+            return ask() if ask else {"ok": True}
+
+        return d.run_agy("hi", cwd=str(tmp_path), ask=fake, **kwargs)
+
+    monkeypatch.setattr(time, "time", lambda: now)
+    monkeypatch.setattr(d, "_pace_sleep", sleep)
+    monkeypatch.setattr(d, "QUOTA_PATH", tmp_path / "quota.json")
+    monkeypatch.setattr(d, "LOG_PATH", tmp_path / "delegate.jsonl")
+    monkeypatch.delenv("AGY_PACE_MIN_GAP_S")
+    return run, calls, sleeps
+
+
+def test_pace_waits_then_runs(pace):
+    run, calls, sleeps = pace
+    assert run()["ok"]
+    assert run()["ok"]
+    assert sleeps == [60]
+    assert len(calls) == 2
+
+
+def test_pace_rejects_gap_beyond_wait_budget(pace, monkeypatch):
+    run, calls, sleeps = pace
+    assert run()["ok"]
+    monkeypatch.setenv("AGY_PACE_MAX_WAIT_S", "59")
+    out = run()
+    assert out == {"ok": False, "error": "agy_paced", "retry_after": 60,
+                   "reason": "agy minimum start gap exceeds remaining wait budget",
+                   "hint": "use ask_codex, or retry after retry_after"}
+    assert len(calls) == 1
+    assert sleeps == []
+    assert json.loads(d.LOG_PATH.read_text().splitlines()[-1])["error"] == "agy_paced"
+
+
+def test_pace_hourly_cap(pace, monkeypatch):
+    run, calls, sleeps = pace
+    monkeypatch.setenv("AGY_PACE_PER_HOUR", "2")
+    assert run()["ok"]
+    assert run()["ok"]
+    out = run()
+    assert out["error"] == "agy_paced"
+    assert out["retry_after"] == 3540
+    assert len(calls) == 2
+    assert sleeps == [60]
+    d._pace_sleep(3540)
+    assert run()["ok"]
+
+
+def test_pace_limits_quota_hops(pace, routing):
+    run, calls, sleeps = pace
+    routing.write_text(json.dumps({"default": "code", "tiers": {"code": ["one", "two", "three"]}}))
+
+    def exhausted():
+        return {"ok": False, "error": "status ERROR", "response": "Resource exhausted. Resets in 1h"}
+
+    out = run(ask=exhausted)
+    assert out["error"] == "agy_paced"
+    assert "hop limit" in out["reason"]
+    assert calls == ["one", "two"]
+    assert sleeps == [60]
+
+
+@pytest.mark.parametrize("field, message", [
+    ("detail", "UNAVAILABLE (code 503): No capacity available for model"),
+    ("error", "unAVAILABLE"),
+    ("detail", "CoDe 503"),
+    ("error", "NO CAPACITY AVAILABLE"),
+    ("detail", "High Traffic"),
+])
+def test_capacity_falls_through_without_writing_quota(pace, field, message):
+    run, calls, _ = pace
+
+    def ask():
+        if len(calls) == 1:
+            return {"ok": False, "error": "status ERROR", field: message}
+        return {"ok": True, "response": "answer"}
+
+    out = run(task="light", ask=ask)
+    assert out["ok"] and out["response"] == "answer"
+    assert calls == AGY_ONLY["tiers"]["light"]
+    assert out["skipped"] == [{"model": calls[0], "reason": "no capacity"}]
+    assert not d.QUOTA_PATH.exists()
+
+
+def test_explicit_model_returns_capacity_result(pace):
+    run, calls, _ = pace
+    failure = {"ok": False, "error": "status ERROR", "detail": "No capacity available"}
+    out = run(model="one", ask=lambda: failure)
+    assert out == {**failure, "model": "one", "hint": d._STATUS_ERROR_HINT}
+    assert calls == ["one"]
+    assert not d.QUOTA_PATH.exists()
+
+
+def test_capacity_counts_as_a_hop(pace, routing):
+    run, calls, sleeps = pace
+    routing.write_text(json.dumps({"default": "code", "tiers": {"code": ["one", "two", "three"]}}))
+    out = run(ask=lambda: {"ok": False, "error": "status ERROR", "detail": "High traffic"})
+    assert out["error"] == "agy_paced"
+    assert "hop limit" in out["reason"]
+    assert calls == ["one", "two"]
+    assert sleeps == [60]
+    assert not d.QUOTA_PATH.exists()
+
+
+def test_all_models_skipped_for_capacity(pace):
+    run, calls, _ = pace
+    out = run(task="light", ask=lambda: {"ok": False, "error": "code 503"})
+    assert out["error"] == "all models in tier light exhausted"
+    assert out["skipped"] == [{"model": model, "reason": "no capacity"} for model in calls]
+    assert calls == AGY_ONLY["tiers"]["light"]
+
+
+def test_success_with_capacity_text_keeps_result(pace):
+    run, calls, _ = pace
+    out = run(task="light", ask=lambda: {"ok": True, "detail": "No capacity available"})
+    assert out["ok"] and "skipped" not in out
+    assert calls == AGY_ONLY["tiers"]["light"][:1]
+
+
+def test_pace_does_not_count_light_local_answer(pace, routing):
+    run, calls, _ = pace
+    routing.write_text(json.dumps({"default": "light", "tiers": {"light": ["local:heretic", "agy"]}}))
+    assert run(local={"local:heretic": lambda _: {"ok": True, "response": "local"}})["ok"]
+    assert calls == []
+    assert d._agy_pace_status()["starts_last_hour"] == 0
+
+
+def test_pace_serializes_concurrent_starts(pace, monkeypatch):
+    run, _, sleeps = pace
+    monkeypatch.setenv("AGY_PACE_MAX_WAIT_S", "0")
+    ready = Barrier(2)
+
+    def caller():
+        ready.wait(timeout=5)
+        return run()
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first, second = (pool.submit(caller) for _ in range(2))
+        results = [first.result(timeout=5), second.result(timeout=5)]
+
+    assert sorted(out["ok"] for out in results) == [False, True]
+    assert next(out for out in results if not out["ok"])["retry_after"] == 60
+    assert d._agy_pace_status()["starts_last_hour"] == 1
+    assert sleeps == []
+
+
+def test_pace_escape_hatch(pace, routing, monkeypatch):
+    run, calls, sleeps = pace
+    assert run()["ok"]
+    routing.write_text(json.dumps({"default": "code", "tiers": {"code": ["one", "two"]}}))
+    monkeypatch.setenv("AGY_PACE_OFF", "1")
+    monkeypatch.setenv("AGY_PACE_PER_HOUR", "1")
+    monkeypatch.setenv("AGY_PACE_MAX_WAIT_S", "0")
+    monkeypatch.setenv("AGY_PACE_MAX_HOPS", "0")
+
+    def fake():
+        if calls[-1] == "one":
+            return {"ok": False, "error": "status ERROR", "response": "Resource exhausted"}
+        return {"ok": True}
+
+    assert run(ask=fake)["ok"]
+    assert calls[-2:] == ["one", "two"]
+    assert sleeps == []
+    assert d._agy_pace_status() == {"starts_last_hour": 1, "per_hour": 1, "next_start_ok_in": 0}
+
+
+def test_status_shows_agy_pace(pace, monkeypatch):
+    monkeypatch.setattr(d, "local_chat", lambda: SimpleNamespace(LLAMA_URL="http://localhost"))
+
+    def offline(*args, **kwargs):
+        raise OSError("offline")
+
+    monkeypatch.setattr(d.urllib.request, "urlopen", offline)
+    run, _, _ = pace
+    assert run()["ok"]
+    assert d.status()["agy_pace"] == {"starts_last_hour": 1, "per_hour": 12, "next_start_ok_in": 60}
+
+
+def test_pace_does_not_count_unavailable_jail(pace, tmp_path, monkeypatch):
+    monkeypatch.setattr(d.ask_agy.shutil, "which", lambda *args, **kwargs: "/fake/agy")
+    monkeypatch.setattr(d.ask_agy, "_sync_policy", lambda: None)
+    monkeypatch.setattr(d.ask_agy, "jailed", lambda *args: None)
+    out = d.run_agy("hi", cwd=str(tmp_path))
+    assert out["error"] == "agy_jail_unavailable"
+    assert d._agy_pace_status()["starts_last_hour"] == 0
 
 
 def test_roots_file_and_env(tmp_path):
@@ -219,6 +431,24 @@ def test_all_exhausted_error(tmp_path, monkeypatch):
     assert "hint" in out
 
 
+def test_status_reports_the_commit_the_server_loaded():
+    # Sessions check a reconnect picked up a fix by comparing this to the merge commit.
+    want = subprocess.run(["git", "-C", str(REPO), "rev-parse", "--short", "HEAD"],
+                          capture_output=True, text=True).stdout.strip()
+    branch = subprocess.run(["git", "-C", str(REPO), "branch", "--show-current"],
+                            capture_output=True, text=True).stdout.strip() or None
+    assert want and d.status()["server_commit"] == want
+    assert d.status()["server_branch"] == branch
+
+
+def test_an_inherited_git_dir_cant_make_status_name_another_checkout(tmp_path, monkeypatch):
+    # Codex review 11-30: GIT_DIR set by a caller made git answer for the main checkout.
+    other = tmp_path / "other"
+    subprocess.run(["git", "init", "-q", "-b", "elsewhere", str(other)], check=True)
+    monkeypatch.setenv("GIT_DIR", str(other / ".git"))
+    assert d._git_at_load("rev-parse", "--show-toplevel") == str(REPO.resolve())
+
+
 def test_status_shows_agy_models(tmp_path, monkeypatch):
     quota_file = tmp_path / "quota.json"
     now = 1700000000.0
@@ -304,6 +534,31 @@ def test_is_exhausted_cases():
     assert d._is_exhausted({"ok": False, "error": "status ERROR", "response": "", "usage": {"total_tokens": 0}}) is True
     assert d._is_exhausted({"ok": False, "error": "status ERROR", "response": "", "usage": {"total_tokens": 15}}) is False
     assert d._is_exhausted({"ok": True, "response": "quota"}) is False
+    # 11-29 spore: Sonnet-in-agy hit "Third-party quota" after 26 edits (tokens > 0) and wasn't marked
+    tp = "Third-party quota reached. Please switch to Gemini models or upgrade your subscription. Resets in 3h48m13s."
+    assert d._is_exhausted({"ok": False, "error": "status ERROR", "detail": tp, "usage": {"total_tokens": 9000}}) is True
+    # only agy's own failure status counts; a tool's text that mentions it does not
+    assert d._is_exhausted({"ok": False, "error": "a tool call failed (deny rule or tool error)", "detail": tp}) is False
+    # An expired login is not quota, even as a zero-token status ERROR (2026-11-29).
+    assert d._is_exhausted({"ok": False, "error": "status ERROR", "detail": "authentication failed or timed out",
+                            "usage": {"total_tokens": 0}}) is False
+
+
+def test_auth_failure_sets_no_skip_and_says_log_in(monkeypatch, tmp_path):
+    monkeypatch.setenv("DELEGATE_LOCAL_ONLY", "")
+    monkeypatch.setattr(d, "LOG_PATH", tmp_path / "log.jsonl")
+    monkeypatch.setattr(d, "QUOTA_PATH", tmp_path / "quota.json")
+    calls = []
+
+    def fake(prompt, **kw):
+        calls.append(kw["model"])
+        return {"ok": False, "response": "", "tool_errors": [], "denied": [], "error": "status ERROR",
+                "detail": "authentication failed or timed out", "usage": {"total_tokens": 0}}
+
+    out = d.run_agy("hi", task="code", cwd=str(tmp_path), ask=fake)
+    assert out["error"] == "agy_login_expired" and "just agy-login" in out["hint"]
+    assert len(calls) == 1                      # no fallback: every model shares the login
+    assert d.read_quota() == {}                 # and no hour-long skip of any model
 
 
 def test_exhaustion_individual_quota_with_detail_records_7200s(tmp_path, monkeypatch):
@@ -808,6 +1063,46 @@ def test_codex_usage_limit_marks_quota_and_skips_next(tmp_path, codex):
     assert again["error"] == "quota exhausted" and len(calls) == 1
 
 
+def _local(y, mo, dd, h, mi):
+    import datetime
+    return datetime.datetime(y, mo, dd, h, mi).timestamp()
+
+
+def test_codex_try_again_at_clock_time_is_the_reset():
+    # 2026-11-29: limit hit 08:59 local, "try again at 10:10 AM"; the old code skipped 1 h.
+    msg = "You've hit your usage limit. Upgrade to Pro ... or try again at 10:10 AM."
+    assert d.reset_seconds(msg, _local(2026, 11, 29, 8, 59)) == 71 * 60
+    assert d.reset_seconds(msg.replace("10:10 AM", "9:05 pm"), _local(2026, 11, 29, 8, 59)) \
+        == (12 * 60 + 6) * 60
+
+
+def test_codex_try_again_at_passed_time_means_tomorrow():
+    msg = "try again at 8:00 AM"
+    assert d.reset_seconds(msg, _local(2026, 11, 29, 9, 0)) == 23 * 3600
+
+
+def test_codex_try_again_at_dated_weekly_reset():
+    msg = "usage limit ... try again at Dec 2nd, 2026 9:00 PM."
+    assert d.reset_seconds(msg, _local(2026, 11, 29, 9, 0)) == (3 * 24 + 12) * 3600
+
+
+def test_codex_try_again_at_far_or_bad_falls_back_to_default():
+    now = _local(2026, 11, 29, 9, 0)
+    assert d.reset_seconds("try again at Jan 5th, 2027 9:00 PM", now) == d.DEFAULT_QUOTA_SECONDS
+    assert d.reset_seconds("try again at Feb 31st, 2027 9:00 PM", now) == d.DEFAULT_QUOTA_SECONDS
+    assert d.reset_seconds("Resets in 2h try again at 10:10 AM", now) == 7200
+
+
+def test_codex_limit_with_clock_time_marks_until_then(tmp_path, codex, monkeypatch):
+    calls, runner = codex
+    now = _local(2026, 11, 29, 8, 59)
+    monkeypatch.setattr(d.time, "time", lambda: now)
+    limit = json.dumps({"type": "turn.failed",
+                        "error": {"message": "You've hit your usage limit. try again at 10:10 AM."}})
+    d.run_codex("hi", cwd=str(tmp_path), run=runner(Proc(limit, "", 1)))
+    assert d.read_quota(now)[d.CODEX_QUOTA_KEY] == now + 71 * 60
+
+
 def test_codex_timeout_and_missing_login(tmp_path, codex, monkeypatch):
     import subprocess
     calls, runner = codex
@@ -866,4 +1161,123 @@ def test_codex_tool_uses_its_own_lock(monkeypatch):
     asyncio.run(d._agy_tool(FakeCtx(), d.run_codex, None, "hi", None, None,
                             lock=d._CODEX_LOCK, label="codex"))
     assert seen == {"lock": d._CODEX_LOCK, "label": "codex"} and d._CODEX_LOCK is not d._AGY_LOCK
+
+
+# --- 11-29: task=review must read every file the brief names ---
+
+REVIEW = {"default": "code", "tiers": {"review": ["gpt-oss-120b-medium"], "code": ["gemini-3.8-flash-medium"]}}
+
+
+@pytest.fixture
+def review_env(tmp_path, monkeypatch, routing):
+    routing.write_text(json.dumps(REVIEW))
+    monkeypatch.setattr(d, "QUOTA_PATH", tmp_path / "quota.json")
+    monkeypatch.setattr(d, "LOCAL_ONLY_FILE", tmp_path / "none.txt")
+    monkeypatch.setattr(d, "LOG_PATH", None)
+    monkeypatch.setattr(d, "_copy_agy_log", lambda *a, **k: None)
+    diff, report = tmp_path / "task.diff", tmp_path / "report.md"
+    diff.write_text("+x\n")
+    report.write_text("done\n")
+    return diff, report
+
+
+def test_review_that_skips_a_named_file_fails(tmp_path, review_env):
+    diff, report = review_env
+
+    def fake(prompt, **kw):
+        return {"ok": True, "response": "Critical: ci.yml missing", "read_paths": [str(report)]}
+
+    out = d.run_agy(f"Review {diff} against {report}.", task="review", cwd=str(tmp_path), ask=fake)
+    assert out["ok"] is False
+    assert out["error"] == "review_skipped_files"
+    assert out["unread"] == [str(diff)]
+    assert out["response"]  # kept, so the caller can see what was claimed
+
+
+def test_review_that_reads_every_named_file_passes(tmp_path, review_env):
+    diff, report = review_env
+
+    def fake(prompt, **kw):
+        return {"ok": True, "response": "fine", "read_paths": [str(diff), str(report)]}
+
+    out = d.run_agy(f"Review {diff} against {report}.", task="review", cwd=str(tmp_path), ask=fake)
+    assert out["ok"] is True
+
+
+def test_review_ignores_paths_that_are_not_files(tmp_path, review_env):
+    def fake(prompt, **kw):
+        return {"ok": True, "response": "fine"}
+
+    out = d.run_agy(f"Review the change in {tmp_path} (see /no/such/file.md).", task="review",
+                    cwd=str(tmp_path), ask=fake)
+    assert out["ok"] is True
+
+
+def test_code_task_is_not_checked_for_reads(tmp_path, review_env):
+    diff, _ = review_env
+
+    def fake(prompt, **kw):
+        return {"ok": True, "response": "done"}
+
+    out = d.run_agy(f"Fix {diff}.", task="code", cwd=str(tmp_path), ask=fake)
+    assert out["ok"] is True
+
+
+def test_review_unread_matches_home_and_absolute_forms(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    f = tmp_path / ".cache" / "sim" / "tasks.yml"
+    f.parent.mkdir(parents=True)
+    f.write_text("x")
+    assert d.review_unread("Review ~/.cache/sim/tasks.yml.", str(tmp_path), [str(f)]) == []
+    assert d.review_unread(f"Review {f}:", str(tmp_path), []) == [str(f)]
+    assert d.review_unread(f"See {f}:42 and {f}:7:3.", str(tmp_path), []) == [str(f)]
+
+
+def test_review_unread_ignores_the_tail_of_a_relative_path(tmp_path, monkeypatch):
+    # "src/app.py" must not be read as "/app.py" (Codex review, 11-29)
+    monkeypatch.setattr(d.os.path, "isfile", lambda p: True)
+    assert d.review_unread("Review src/app.py now", str(tmp_path), []) == []
+
+
+def test_cancelled_call_finishing_late_does_not_kill_server(monkeypatch):
+    """2026-11-30: a cancelled ask_codex/ask_agy whose worker thread finished later made the SDK
+    reply twice; its `assert not self._completed` took the whole server down."""
+    import anyio
+    from mcp import types
+    from mcp.shared.memory import create_connected_server_and_client_session
+
+    calls = []
+
+    def slow_codex(prompt, cwd=None, model=None, edits=False, **kw):
+        calls.append(prompt)
+        if prompt == "slow":
+            time.sleep(1.0)
+        return {"ok": True, "response": prompt}
+
+    monkeypatch.setattr(d, "run_codex", slow_codex)
+    server = d.build_server()
+
+    async def scenario():
+        async with create_connected_server_and_client_session(server._mcp_server) as client:
+            first = {}
+
+            async def call_slow():
+                try:
+                    first["result"] = await client.call_tool("ask_codex", {"prompt": "slow"})
+                except Exception as e:  # the cancelled call may surface as an error
+                    first["error"] = e
+
+            async with anyio.create_task_group() as tg:
+                tg.start_soon(call_slow)
+                await anyio.sleep(0.3)
+                await client.send_notification(types.ClientNotification(types.CancelledNotification(
+                    params=types.CancelledNotificationParams(requestId=1, reason="test"))))
+            await anyio.sleep(1.5)  # the orphaned worker thread finishes in here
+            with anyio.fail_after(10):
+                after = await client.call_tool("ask_codex", {"prompt": "fast"})
+            return after
+
+    after = anyio.run(scenario)
+    assert calls == ["slow", "fast"]
+    assert not after.isError and "fast" in after.content[0].text
 

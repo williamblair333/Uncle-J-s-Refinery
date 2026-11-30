@@ -177,3 +177,29 @@ def test_unjudgeable_baseline_is_logged_not_swallowed(repo):
     assert rc == 0 and out.startswith("CANNOT-COMPARE"), out
     assert "cannot-compare" in repo["log"].read_text()
     assert repo["seen"].read_text().strip() == repo["shas"][2]
+
+
+def test_advance_pushed_from_another_clone_is_not_a_regression(repo, tmp_path):
+    """
+    Another clone (or a Gitea PR merge) advances origin/main and this clone has not
+    fetched yet. `ls-remote` names a commit this clone doesn't have, so
+    `is-ancestor` can't see it. That false 'went BACKWARDS' alert fired on
+    2026-11-30 (97eb807 -> 7f0a5da, '? commit(s) dropped'): the script must fetch
+    the remote head before it judges direction.
+    """
+    _run(repo)
+    other = tmp_path / "other"
+    subprocess.run(["git", "clone", "-q", str(repo["bare"]), str(other)], check=True,
+                   capture_output=True)
+    _git(other, "config", "user.email", "t@t")
+    _git(other, "config", "user.name", "t")
+    (other / "elsewhere.txt").write_text("x")
+    _git(other, "add", "-A")
+    _git(other, "commit", "-m", "merged elsewhere")
+    _git(other, "push", "-q", "origin", "main")
+    new = _git(other, "rev-parse", "HEAD").stdout.strip()
+
+    rc, out = _run(repo)
+    assert rc == 0 and out.startswith("OK advanced"), out
+    assert not repo["log"].exists() or "REGRESSED" not in repo["log"].read_text()
+    assert repo["seen"].read_text().strip() == new

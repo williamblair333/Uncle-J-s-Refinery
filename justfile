@@ -61,6 +61,9 @@ agy *args:
 agy-login:
     features/antigravity/agy-jail --login
 
+agy-scratch-clean *args:
+    python3 scripts/agy-scratch-clean.py {{args}}
+
 # offload report: work sent to agy/Heretic/local vs Claude (default 7 days)
 offload *args:
     .venv/bin/python scripts/offload_report.py {{args}}
@@ -72,6 +75,10 @@ workaround-bench *args:
 # ask-gate bench: permission questions at turn end on real transcripts, and what William replied (default 30 days)
 ask-gate-bench *args:
     python3 scripts/ask_gate.py --replay {{args}}
+
+# tool-pick-gate bench: replies that recommend named tools, on real transcripts (default 30 days)
+tool-pick-gate-bench *args:
+    python3 scripts/tool_pick_gate.py --replay {{args}}
 
 # chance-check bench: labelled cases by default; --replay N checks N random real turn ends and prints every flag
 chance-bench *args:
@@ -171,6 +178,11 @@ ask-local-up:
 heretic *args:
     ./scripts/heretic.sh {{args}}
 
+# Claude Code on local Heretic, all hooks/skills/MCP intact (when Claude is out of usage): just local-claude [claude args] | check | proxy | stop
+[positional-arguments]
+local-claude *args:
+    cd {{quote(invocation_directory())}} && {{quote(source_directory() / "scripts/local-claude.sh")}} "$@"
+
 # who gets the GPU: just gpu mtw2 --accept-klarheit-loss (Heretic takes it; Klarheit loses its slots) | shared | status
 gpu *args:
     ./scripts/gpu-mode.sh {{args}}
@@ -183,8 +195,13 @@ comfy *args:
 comfy-models *args:
     ./scripts/comfy-models.sh {{args}}
 
+# LoRA training (ai-toolkit, CLI): just lora build | check | train <config.yaml> (template: docker/ai-toolkit/flux3-klein-lora.yaml)
+lora *args:
+    ./scripts/lora.sh {{args}}
+
 # one image → /opt/outputs/comfyui: just image "prompt" [--seed N] [--width W --height H] [--ref pic.png ...] (refs → FLUX.2 klein edit; --model z-image --ref → img2img)
 # fix one box only: just image "prompt" --ref scene.png --ref face.png --region X,Y,W,H (Qwen; outside pixels kept exactly; writes scene.region-<seed>.png)
+# image and video accept --keep-loaded to skip model unload and --keep-heretic as an ignored compatibility flag
 image prompt *args:
     python3 scripts/comfy_job.py image "{{prompt}}" {{args}}
 

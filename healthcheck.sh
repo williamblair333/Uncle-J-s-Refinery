@@ -868,9 +868,42 @@ check_untracked_skills() {
         printf '%s\n' "$untracked" | while IFS= read -r line; do
             printf '        %s\n' "$line"
         done >&2
-        hint "auto-maintain.sh will commit these tonight, or run it now: bash $REPO_ROOT/scripts/auto-maintain.sh"
+        hint 'Reply "promote <id>" to the Telegram draft from auto-maintain, or land the skill via branch -> PR -> merge.'
         record_fail "untracked-skills"
     fi
+}
+
+# ----- 9j2. delegate failures in the last 24 h ---------------------------------
+# A warning, never a fail: quota runs out by design. It exists so failures reach the Refinery
+# even when the session that hit them gave up quietly (William, 2026-11-29: agy's login had
+# been expired for a week, read as quota). Reads the delegate server's own log, so it still
+# works if the delegate-trouble hook stops seeing results.
+check_delegate_trouble() {
+    step "delegate — failures in the last 24 h"
+    local log="$REPO_ROOT/state/delegate.jsonl" hooklog="$REPO_ROOT/state/delegate-trouble.jsonl"
+    if [[ ! -f "$log" ]] || ! command -v jq >/dev/null 2>&1; then
+        na "no state/delegate.jsonl (or no jq)"
+        return
+    fi
+    local since summary sessions
+    since=$(( $(date +%s) - 86400 ))
+    # Line by line (fromjson?), so one malformed line can't blank the whole summary.
+    summary=$(tail -n 2000 "$log" | jq -Rr --argjson s "$since" '
+        fromjson? | select(.ts >= $s and .ok == false)
+        | "\(.backend): \(.error // "?" | tostring | gsub("\\s+"; " ") | .[0:60])"' 2>/dev/null \
+        | sort | uniq -c | sort -rn | sed -E 's/^ *([0-9]+) /\1x /' || true)
+    if [[ -z "$summary" ]]; then
+        ok "no failed delegate calls"
+        return
+    fi
+    warn "failed delegate calls (state/delegate.jsonl):"
+    printf '%s\n' "$summary" | head -n 12 | sed 's/^/        /' >&2
+    if [[ -f "$hooklog" ]]; then
+        sessions=$(jq -Rr --argjson s "$since" 'fromjson? | select(.ts >= $s and .kind == "backend") | .project' \
+            "$hooklog" 2>/dev/null | sort -u | paste -sd, - | sed 's/,/, /g' || true)
+        [[ -n "$sessions" ]] && printf '        projects that hit backend failures: %s\n' "$sessions" >&2
+    fi
+    hint "find the cause (login? container down? quota?); sessions are told to report to this one"
 }
 
 # ----- 9k. skills portability: reference current, ~/.agents/skills linked ----
@@ -1270,10 +1303,25 @@ check_ask_local_backend() {
 # ----- 9n-3. ask_local openai backend: llama-heretic answering -------------
 # Opt-in per host (docker/llama-heretic/compose.yaml): no container is n/a, unless
 # this host's ask_local uses the openai backend, where it's a real fault.
-# /health answers 200 while the server sleeps, so an idle model still passes.
 check_llama_heretic_backend() {
     step "ask_local — llama-heretic backend"
-    local running
+    local running render_status command
+    if grep -Eq '^[[:space:]]*-.*--sleep-idle-seconds' \
+            "$REPO_ROOT/docker/llama-heretic/compose.yaml"; then
+        warn "Heretic compose enables idle sleep"
+    fi
+    command="$(docker inspect -f '{{json .Config.Cmd}}' llama-heretic 2>/dev/null)" || command=
+    if [[ "$command" == *--sleep-idle-seconds* ]]; then
+        warn "deployed llama-heretic has an idle sleep flag"
+    fi
+    if ! render_status="$(timeout 250 python3 "$REPO_ROOT/scripts/render_gpu.py" 2>&1)"; then
+        warn "Heretic render recovery failed: $render_status"
+    elif [[ "$render_status" == "render active" ]]; then
+        na "Heretic parked for a ComfyUI render"
+        return
+    elif [[ -n "$render_status" ]]; then
+        warn "$render_status"
+    fi
     running="$(docker inspect -f '{{.State.Running}}' llama-heretic 2>/dev/null)" || running=missing
     if [[ "$running" == "missing" ]]; then
         if grep -q '"ask_local"' "$HOME/.claude.json" 2>/dev/null \
@@ -1287,7 +1335,7 @@ check_llama_heretic_backend() {
         return
     fi
     if [[ "$running" == "false" ]]; then
-        na "llama-heretic stopped — an openai-backend ask_local returns backend_unreachable"
+        warn "llama-heretic stopped with no active render; run: just heretic up -d"
         return
     fi
     if curl -sf --max-time 3 http://127.0.0.1:8090/health >/dev/null 2>&1; then
@@ -1498,6 +1546,7 @@ check_clean_room_wall
 check_jcodemunch_index_fresh
 check_local_main_unpushed
 check_untracked_skills
+check_delegate_trouble
 check_skills_portability
 check_auto_maintain_cron
 check_embedding_canary

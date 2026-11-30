@@ -20,9 +20,11 @@ applied with features/antigravity/apply_permissions.py. `--edits` adds
 `--mode accept-edits` so the agent may write files inside --cwd.
 """
 import argparse
+import hashlib
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -47,6 +49,22 @@ READ_TOOLS = {"read_file", "view_file", "list_dir", "grep_search", "find_by_name
 _DENY_ERROR = re.compile(r"permission denied|deny rule|permission check failed", re.I)
 # agy reports status SUCCESS with this refusal as the response
 _FILTER_REFUSAL = re.compile(r"blocked by Gemini\S* filters", re.I)
+# agy's own line, at the start of the step output (after its Created/Completed At header), so a
+# `cat` or diff of code quoting the message doesn't match (agy review of the first version, 11-29).
+_SANDBOX_ERROR = re.compile(r"\A(?:[A-Z][a-z]+ At: [^\n]*\n)*Command failed to run: (sandbox configuration error: [^\n]{0,160})")
+
+
+def _sync_policy() -> None:
+    """Refresh agy's trimmed copy of CLAUDE.md when its content differs (install_rules.sync_policy)."""
+    try:
+        import importlib.util
+        spec = importlib.util.spec_from_file_location(
+            "install_rules", _REPO / "features" / "antigravity" / "install_rules.py")
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        mod.sync_policy()
+    except Exception as e:  # a stale policy copy must never stop a job
+        print(f"ask_agy: policy copy not refreshed: {e}", file=sys.stderr)
 
 
 def fatal_tool_error(err: dict) -> bool:
@@ -58,6 +76,20 @@ def agy_env() -> dict:
     env = dict(os.environ)
     env["PATH"] = f"{SHIMS}{os.pathsep}{env.get('PATH', '')}"
     return env
+
+
+def scratch_dir(cwd: str = None) -> Path:
+    """The host folder a jailed job keeps throwaway files in: ~/.cache/agy-scratch/<repo name>-<hash>.
+    The hash of the repo's full path keeps two repos with the same name apart."""
+    where = cwd or os.getcwd()
+    try:
+        top = subprocess.run(["git", "-C", where, "rev-parse", "--show-toplevel"],
+                             capture_output=True, text=True, timeout=10).stdout.rstrip("\n")
+    except (OSError, subprocess.TimeoutExpired):
+        top = ""
+    top = top or os.path.realpath(where)
+    tag = hashlib.sha256(top.encode()).hexdigest()[:8]
+    return Path.home() / ".cache" / "agy-scratch" / f"{Path(top).name}-{tag}"
 
 
 def jailed(cmd: list, cwd: str = None) -> list | None:
@@ -100,10 +132,12 @@ _SECRET_RE = re.compile(
 
 
 def _is_outside_opt_proj(inp: str) -> bool:
+    # The jobs' scratch root is inside the walls too: the jail binds it and apply_permissions allows it.
+    scratch = os.path.realpath(Path.home() / ".cache" / "agy-scratch")
     for m in _PATH_RE.findall(inp):
         m = m.rstrip(".?!:\"'")
         norm = os.path.normpath(m)
-        if norm == "/opt/proj" or norm.startswith("/opt/proj/"):
+        if norm == "/opt/proj" or norm.startswith("/opt/proj/") or norm.startswith(scratch + "/"):
             continue
         return True
     return False
@@ -137,12 +171,28 @@ def _is_command_denied(cmd_spec: str, inp: str) -> bool:
     return False
 
 
+# Launchers that run whatever they are handed: allowing one makes the allow list meaningless.
+_LAUNCHERS = {"bash", "sh", "zsh", "dash", "ksh", "fish", "env", "eval", "exec", "source", "."}
+
+
+def _first_word(inp: str) -> str:
+    try:
+        words = shlex.split(inp)
+    except ValueError:  # unbalanced quotes: the plain split is still a fair guess
+        words = inp.split()
+    return words[0] if words else ""
+
+
 def _compute_fix(tool: str | None, inp: str | None) -> str:
     if inp and (_is_outside_opt_proj(inp) or _is_secret_like(inp)):
         return "ask William before allowing: outside /opt/proj or secret-like"
 
     is_command = bool(tool and tool.lower() in ("run_command", "runcommand", "command", "bash", "sh"))
     if is_command and inp:
+        launcher = os.path.basename(_first_word(inp))
+        if launcher in _LAUNCHERS:
+            return (f"command({launcher}) runs any script, so it stays off the allow list; have the "
+                    "project add a just recipe for it and run `just <recipe>` (command(just) is allowed)")
         words = inp.strip().split()
         if words:
             if words[0] in ("git", "uv", "just") and len(words) >= 2:
@@ -190,6 +240,41 @@ def fix_cause(out: dict) -> list[dict]:
 
 _PATHISH = re.compile(r"/|\.\w{1,8}$")
 _PATH_KEY = re.compile(r"path|file|target", re.I)
+
+
+_UNFINISHED = {"ERROR", "ACTIVE", "RUNNING", "PENDING", "WAITING", "CANCELED", "CANCELLED"}  # ACTIVE: seen 11-29
+_METADATA_ONLY = {"ls", "stat", "file", "realpath", "readlink", "basename", "dirname", "which", "find", "tree"}
+
+
+def _read_paths(steps, cwd: str | None, cap: int = 2000) -> list[str]:
+    """Files agy read: finished read-tool targets plus paths in run_command lines (cat, sed...).
+
+    The caller checks these (task=review must read the files its brief names): on 11-29 gpt-oss
+    "reviewed" a diff it never opened. Paths are absolute, ~ expanded, relative ones resolved
+    against cwd. Commands that only look at metadata (ls, stat...) don't count as reads.
+    """
+    base = cwd or os.getcwd()
+    seen = set()
+    for s in steps:
+        if s.get("state") in _UNFINISHED:
+            continue
+        name = s.get("tool_name")
+        if name in READ_TOOLS:
+            seen |= _targets(s, cwd)
+        elif name == "run_command":
+            line = ((s.get("tool_info") or {}).get("parameters") or {}).get("CommandLine")
+            if not isinstance(line, str):
+                continue
+            try:
+                words = shlex.split(line)
+            except ValueError:
+                words = line.split()
+            if not words or os.path.basename(words[0]) in _METADATA_ONLY:
+                continue
+            for word in words[1:]:
+                if word and not word.startswith("-") and _PATHISH.search(word):
+                    seen.add(word)
+    return sorted({os.path.normpath(os.path.join(base, os.path.expanduser(p))) for p in seen})[:cap]
 
 
 def _targets(step: dict, cwd: str | None) -> set[str]:
@@ -308,9 +393,10 @@ def changed_since(saved: list[tuple[Path, Path | None]]) -> list[dict]:
 
 
 def ask(prompt: str, agy_bin: str = None, cwd: str = None, edits: bool = False,
-        timeout: int = 300, model: str = None) -> dict:
+        timeout: int = 300, model: str = None, *, before_launch=None) -> dict:
+    launch_options = {"before_launch": before_launch} if before_launch is not None else {}
     if not edits:
-        return _ask(prompt, agy_bin, cwd, edits, timeout, model)
+        return _ask(prompt, agy_bin, cwd, edits, timeout, model, **launch_options)
     errors: list = []
     try:
         BACKUPS.mkdir(parents=True, exist_ok=True)
@@ -320,10 +406,10 @@ def ask(prompt: str, agy_bin: str = None, cwd: str = None, edits: bool = False,
     except (OSError, subprocess.SubprocessError, ValueError) as exc:
         if "dest" in locals():
             shutil.rmtree(dest, ignore_errors=True)
-        out = _ask(prompt, agy_bin, cwd, edits, timeout, model)
+        out = _ask(prompt, agy_bin, cwd, edits, timeout, model, **launch_options)
         out["snapshot_error"] = str(exc)[:300]
         return out
-    out = _ask(prompt, agy_bin, cwd, edits, timeout, model)
+    out = _ask(prompt, agy_bin, cwd, edits, timeout, model, **launch_options)
     if errors:
         out["snapshot_error"] = "; ".join(errors)[:600]
     hits = changed_since(saved)
@@ -338,7 +424,7 @@ def ask(prompt: str, agy_bin: str = None, cwd: str = None, edits: bool = False,
 
 
 def _ask(prompt: str, agy_bin: str = None, cwd: str = None, edits: bool = False,
-         timeout: int = 300, model: str = None) -> dict:
+         timeout: int = 300, model: str = None, *, before_launch=None) -> dict:
     if cwd and not os.path.isdir(cwd):  # subprocess would raise FileNotFoundError, which reads as a missing agy
         return {"ok": False, "error": "cwd_missing", "detail": f"no such directory: {cwd}"}
     agy = agy_bin or os.environ.get("AGY_BIN") or "agy"
@@ -349,6 +435,11 @@ def _ask(prompt: str, agy_bin: str = None, cwd: str = None, edits: bool = False,
     if edits:  # write_file wants absolute paths; a brief with relative ones failed then recovered (11-06)
         prompt = (f"Your working folder is {os.path.abspath(cwd or os.getcwd())}. "
                   f"Tools that write files need absolute paths inside it.\n\n{prompt}")
+    if not agy_bin:  # jailed (below): /tmp is wiped when the job ends, so name a folder that isn't
+        scratch = scratch_dir(cwd)
+        env["AGY_SCRATCH"] = str(scratch)
+        prompt = (f"Put throwaway scripts and notes in {scratch} (it is kept after the job; /tmp is not). "
+                  f"Give them names that say what they are.\n\n{prompt}")
     cmd = [resolved, "-p", prompt, "--output-format", "stream-json", "--print-timeout", f"{timeout}s"]
     if edits:
         cmd += ["--mode", "accept-edits"]
@@ -356,19 +447,25 @@ def _ask(prompt: str, agy_bin: str = None, cwd: str = None, edits: bool = False,
         cmd += ["--model", model]
     # An explicit agy_bin is a caller's test double; AGY_BIN and the default both get the jail.
     if not agy_bin:
+        _sync_policy()
         cmd = jailed(cmd, cwd)
         if cmd is None:  # never fall back to running agy unjailed
             return {"ok": False, "error": "agy_jail_unavailable",
                     "detail": f"needs bubblewrap and {JAIL}; refusing to run agy outside the jail"}
+    cmd = capped(cmd)
+    if before_launch is not None and (refusal := before_launch()) is not None:
+        return refusal
     try:
-        proc = subprocess.run(capped(cmd), cwd=cwd, capture_output=True, text=True, timeout=timeout + 60,
-                              env=env)
+        # stdin closed: under the delegate MCP server, inherited stdin is the JSON-RPC stream
+        proc = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, timeout=timeout + 60,
+                              env=env, stdin=subprocess.DEVNULL)
     except FileNotFoundError:
         return {"ok": False, "error": f"agy not found: {agy}"}
     except subprocess.TimeoutExpired:
         return {"ok": False, "error": f"agy did not finish within {timeout + 60}s"}
 
     tool_errors, tool_steps, final, error_steps = [], {}, None, []
+    response_deltas = []
     tool_by_index = {}
     conversation_id = None
     for line in proc.stdout.splitlines():
@@ -384,6 +481,8 @@ def _ask(prompt: str, agy_bin: str = None, cwd: str = None, edits: bool = False,
             if cid:
                 conversation_id = str(cid)
         step = event.get("step_update") or {}
+        if isinstance(delta := step.get("text_delta"), str):
+            response_deltas.append(delta)
         if step.get("step_type") == "tool":
             s_idx = step.get("step_index")
             tool_steps[s_idx] = step
@@ -417,6 +516,15 @@ def _ask(prompt: str, agy_bin: str = None, cwd: str = None, edits: bool = False,
         tool_counts[k] = tool_counts.get(k, 0) + 1
 
     tool_errors, recovered = split_recovered(tool_errors, error_steps, tool_steps, cwd)
+    # agy's own sandbox failing to start is reported as a DONE step whose output says so; the
+    # command never ran (11-29: 23 of 135 commands, all looked like success).
+    # Only run_command steps count, so a file that merely quotes the message (a review of this
+    # code) doesn't fail the job.
+    for s in tool_steps.values():
+        output = (s.get("tool_info") or {}).get("output")
+        if s.get("tool_name") == "run_command" and isinstance(output, str) and (m := _SANDBOX_ERROR.search(output)):
+            tool_errors.append({"tool": "run_command", "message": m.group(1),
+                                "input": ((s.get("tool_info") or {}).get("parameters") or {}).get("CommandLine")})
     out = {"ok": False, "response": "", "tool_errors": tool_errors, "denied": [], "tools": tool_counts}
     if recovered:
         out["recovered_errors"] = recovered
@@ -426,33 +534,34 @@ def _ask(prompt: str, agy_bin: str = None, cwd: str = None, edits: bool = False,
                 for s in tool_steps.values() if s.get("tool_name") == "run_command"]
     if commands := [c[:200] for c in commands if isinstance(c, str) and c][:30]:
         out["commands"] = commands
+    if read_paths := _read_paths(tool_steps.values(), cwd):
+        out["read_paths"] = read_paths
     if conversation_id:
         out["conversation_id"] = conversation_id
     stderr_tail = (proc.stderr or "").strip()[-600:]
     if "authentication" in (proc.stderr or "").lower():
         out["hint"] = _LOGIN_HINT
     timed_out = "print timeout" in (proc.stderr or "")
-    if final is None:
-        out["error"] = (f"agy hit its print timeout ({timeout}s); the response is partial"
-                        if timed_out else
-                        f"no result event (agy exit {proc.returncode}): {proc.stderr.strip()[-400:]}")
+    if final is not None:
+        out["response"] = (final.get("response") or "").strip()
+        # an auto-deny ends the turn, so the denied actions are the last tool steps
+        denied, steps = final.get("denied_actions") or [], list(tool_steps.values())
+        recent = ([None] * len(denied) + steps)[len(steps):]
+        out["denied"] = [describe_denied(a, s) for a, s in zip(denied, recent)]
+        out["usage"] = final.get("usage")
+    if timed_out:
+        out["error"] = (f"agy hit its print timeout ({timeout}s); the response is partial. "
+                        "Split the job into smaller prompts.")
+        if partial := out["response"] or "".join(response_deltas).strip():
+            out["partial_response"] = partial
         if stderr_tail:
             out["detail"] = stderr_tail
-        if causes := fix_cause(out):
-            out["fix_cause"] = causes
-        return out
-    out["response"] = (final.get("response") or "").strip()
-    # an auto-deny ends the turn, so the denied actions are the last tool steps
-    denied, steps = final.get("denied_actions") or [], list(tool_steps.values())
-    recent = ([None] * len(denied) + steps)[len(steps):]
-    out["denied"] = [describe_denied(a, s) for a, s in zip(denied, recent)]
-    out["usage"] = final.get("usage")
-    if _FILTER_REFUSAL.search(out["response"]):
+    elif final is None:
+        out["error"] = f"no result event (agy exit {proc.returncode}): {stderr_tail[-400:]}"
+        if stderr_tail:
+            out["detail"] = stderr_tail
+    elif _FILTER_REFUSAL.search(out["response"]):
         out["error"] = "blocked by the model's safety filter; nothing was done, rephrase the prompt"
-    elif timed_out:
-        out["error"] = f"agy hit its print timeout ({timeout}s); the response is partial"
-        if stderr_tail:
-            out["detail"] = stderr_tail
     elif final.get("status") != "SUCCESS":
         out["error"] = f"status {final.get('status')}"
         err = final.get("error")
@@ -489,6 +598,8 @@ def _ask(prompt: str, agy_bin: str = None, cwd: str = None, edits: bool = False,
                               "(see recovered_errors); check the files")
     if causes := fix_cause(out):
         out["fix_cause"] = causes
+    if not agy_bin:
+        out["scratch"] = str(scratch)  # where agy's kept files are, for the caller
     return out
 
 

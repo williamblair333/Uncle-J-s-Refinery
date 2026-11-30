@@ -60,9 +60,12 @@ def test_a_habitual_python3_runs_sandboxed(tmp_path):
 def test_every_shim_name_is_allowed_and_links_to_the_one_shim():
     import json
     allow = json.loads((SCRIPT.parent / "permissions.json").read_text())["allow"]
-    names = [p.name for p in SHIMS.iterdir() if p.name not in ("_shim", "local-health")]
+    names = [p.name for p in SHIMS.iterdir() if p.name not in ("_shim", "local-health", "sandbox-run")]
     assert names and all(f"command({n})" in allow for n in names)
     assert all((SHIMS / n).resolve() == (SHIMS / "_shim").resolve() for n in names)
+    # sandbox-run sits in shims/ so a jail that mounts only shims/ still finds the real script
+    assert "command(sandbox-run)" in allow
+    assert (SHIMS / "sandbox-run").resolve() == SCRIPT.resolve()
     assert "command(local-health)" in allow
     assert (SHIMS / "local-health").is_file()
     assert os.access(SHIMS / "local-health", os.X_OK)

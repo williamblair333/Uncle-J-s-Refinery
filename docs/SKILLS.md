@@ -17,7 +17,7 @@ runs when you type `/name`.
 (AskUserQuestion, hooks, ~/.claude paths), so another agent can follow it with those steps
 adapted; `Refinery stack`: also needs this stack's MCP servers. Heuristic, from the text.
 
-Totals: 85 repo, 1 workflows.
+Totals: 86 repo, 1 workflows.
 
 
 ## In this repo (backed up)
@@ -28,6 +28,7 @@ Totals: 85 repo, 1 workflows.
 |---|---|---|---|---|
 | `agent-harness-backend-adoption-eval` | Evaluate a proposed library or backend as a replacement for an existing one. | auto | Refinery stack | repo |
 | `agent-harness-competitive-analysis` | Structured competitive analysis of an AI agent harness or framework — maps the product against direct/indirect competitors, produces a comparison table, and id… | auto | Refinery stack | repo |
+| `agent-incident-damage-audit` | After an agent session deleted or damaged something, assess the full blast radius, check whether the loss can be recovered, verify the session's own fix, and propose mechanical gua… | auto | Refinery stack | repo |
 | `alternatives-scan` | Use when the user asks you to look at, review, analyze or evaluate a tool, library, engine, model, app, service or a plan that commits to one; asks "is X good"… | auto | any agent | repo |
 | `astropy` | Core Python library for astronomy and astrophysics workflows that need Astropy APIs, including units/quantities, coordinates, FITS I/O, tables, time systems, W… | auto | any agent | vendored: K-Dense-AI/scientific-agent-skills |
 | `audit-pipeline-fabrication-risk` | Systematically audit an AI pipeline for hallucination/fabrication propagation paths — where model-generated content (especially URLs, issue numbers, citations)… | auto | Refinery stack | repo |
@@ -54,6 +55,7 @@ Totals: 85 repo, 1 workflows.
 | `judge` | Before any Edit or Write lands, spawn an independent code-reviewer subagent that cross-checks the proposed change against structural evidence from jcodemunch (… | auto | Refinery stack | repo |
 | `just-answer` | Use on every question: answer exactly what was asked and stop; give reasons, risks, or alternatives only when the user asks for them. | auto | any agent | repo |
 | `just-do-it` | Use when the user asks for work to move forward — "now what", "what's next", "go", "get it done", "do it", "handle it" — or when you are about to end a turn wi… | auto | any agent | repo |
+| `land-another-sessions-work` | Take uncommitted work another project session left in this repo and land it as a reviewed, CI-green PR, without disturbing that session's live job or other sessions' stray edits. | auto | Refinery stack | repo |
 | `library-backend-adoption-eval` | Structured evaluation of a new library as a potential backend replacement. | auto | Refinery stack | repo |
 | `live-preview` | Use when building something visual step by step — a CAD part, 3D model, diagram, web page, game scene, character, generated image — or when agents act in a gam… | auto | any agent | repo |
 | `markitdown` | Converts heterogeneous documents and selected URIs to Markdown with Microsoft MarkItDown for text analysis, search, and LLM/RAG ingestion. | auto | any agent | vendored: K-Dense-AI/scientific-agent-skills |
@@ -65,6 +67,7 @@ Totals: 85 repo, 1 workflows.
 | `outcomes` | Rubric-aware grader agent — evaluates working agent output against a rubric in a fresh context and produces a structured gap report | auto | any agent | repo |
 | `patch-upstream-hook-durably` | Make a local fix to a hook or script owned by an upstream installer (e.g. | auto | Claude Code | repo |
 | `per-task-review-cycle` | Implement → spec review → quality review → targeted fix → re-review cycle for multi-task subagent development. | auto | Claude Code | repo |
+| `pin-upstream-gpu-tool` | Add an upstream GPU tool (e.g. a trainer like ai-toolkit) to the stack as a pinned Docker service with a template config, wrapper script, just recipe and docs. Use when integrating a third-par… | auto | Refinery stack | repo |
 | `platform-removal-cleanup` | Use when dropping support for a platform (OS, runtime, environment) and need to scrub all artifacts: scripts, binaries, docs, template placeholders, config com… | auto | any agent | repo |
 | `polling-bot-age-filter-fix` | Apply a stale-message age gate to a Python Telegram polling bot to prevent a message backlog from exhausting the hourly rate-limit budget. | auto | Refinery stack | repo |
 | `polling-bot-backlog-diagnosis` | Diagnose and fix message backlog and notification-spam issues in cron-based polling bots — covers per-run deduplication flags and stale-message age filters | auto | any agent | repo |
@@ -108,6 +111,7 @@ Totals: 85 repo, 1 workflows.
 | `vintage-pulp-fantasy-style` | Use when writing an image-generation prompt (Midjourney, Stable Diffusion, Flux, DALL-E) for art in the style of 1980s classic fantasy oil painting, pulp illus… | auto | any agent | repo |
 | `wait-what` | Stop. That last message did not land: re-pitch it. | you | any agent | vendored: mattpocock/skills |
 | `wizard` | Generate an interactive bash wizard that walks a human through steps only they can perform. | auto | any agent | vendored: mattpocock/skills |
+| `writing-docs` | Use when writing, rewriting, splitting or reviewing documentation people read — a README, guide, how-to, tutorial, reference page, runbook, troubleshooting pag… | auto | Refinery stack | repo |
 | `writing-for-agents` | Writing documents agents consume. | auto | Claude Code | vendored: mattpocock/skills |
 | `dream-synthesizer` | Analyze Claude Code session traces and extract recurring mistakes and proven playbooks for future sessions | auto | any agent | feature: dreaming |
 | `gemini-auto-skill` | Monitors Gemini CLI sessions for reusable workflows and drafts native Gemini skills. | auto | any agent | feature: gemini-integration |

@@ -20,6 +20,7 @@ def _run(tmp_path, args, dcup=True):
         stub.write_text(f'#!/usr/bin/env bash\necho "{name} $*" >> {log}\n')
         stub.chmod(0o755)
     env = {**os.environ, "PATH": f"{bin_dir}:/usr/bin:/bin",
+           "UNCLE_J_RENDER_GPU_STATE": str(tmp_path / "lease"),
            "DCUP_FALLBACK": str(tmp_path / "no-dcup")}
     subprocess.run(["bash", str(SCRIPT), *args], env=env, check=True)
     return log.read_text().splitlines()
@@ -36,3 +37,18 @@ def test_other_subcommands_use_docker_compose(tmp_path):
 
 def test_up_without_dcup_falls_back_to_compose(tmp_path):
     assert _run(tmp_path, ["up", "-d"], dcup=False) == [f"docker compose -f {COMPOSE} up -d"]
+
+
+def test_up_refuses_during_render(tmp_path):
+    import fcntl
+
+    import pytest
+
+    lease = tmp_path / "lease"
+    lease.mkdir()
+    with (lease / "render-gpu.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_SH)
+        with pytest.raises(subprocess.CalledProcessError) as error:
+            _run(tmp_path, ["up", "-d"])
+    assert error.value.returncode == 1
+    assert not (tmp_path / "calls.log").exists()

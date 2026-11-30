@@ -12,6 +12,11 @@ wan2_2:
   text_encoders: text_encoders
   vae: vae
   loras: loras
+
+# ai-toolkit (just lora train) writes LoRAs here, one folder per run.
+character_loras:
+  base_path: /models/character-loras
+  loras: .
 flux2_klein:
   base_path: /models/flux2-klein
   diffusion_models: diffusion_models

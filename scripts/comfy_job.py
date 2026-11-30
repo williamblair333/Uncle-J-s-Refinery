@@ -42,9 +42,11 @@ import urllib.request
 import uuid
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import render_gpu  # noqa: E402
+
 DEFAULT_URL = "http://127.0.0.1:8188"
 OUTPUT_ROOT = Path("/opt/outputs/comfyui")
-HERETIC_CONTAINER = "llama-heretic"
 COMFY_SH = Path(__file__).resolve().parent / "comfy.sh"
 PARK_MARKER = Path(__file__).resolve().parent.parent / "state" / "comfy-parked.json"
 
@@ -180,7 +182,8 @@ def image_workflow(prompt: str, seed: int, width: int | None = None, height: int
 
 def flux3_workflow(prompt: str, seed: int, model: str, width: int | None = None,
                    height: int | None = None, steps: int | None = None, upsample: bool = True,
-                   refs: list[str] | None = None) -> dict:
+                   refs: list[str] | None = None, lora: str | None = None,
+                   lora_strength: float = 1.0) -> dict:
     """API graph from ComfyUI's image_flux3_klein(_distilled)_t2i templates.
 
     upsample=False skips the 9B prompt upsampler (nodes 4-5) and encodes the prompt as given:
@@ -196,6 +199,8 @@ def flux3_workflow(prompt: str, seed: int, model: str, width: int | None = None,
     width and height the output takes the first reference's scaled size (the node's
     empty_latent); with both, an EmptyFlux2LatentImage of that size. The edit templates carry no
     upsampler; it still runs here unless upsample=False, and then sees only the text.
+
+    lora names a file in ComfyUI's loras folder. lora_strength sets its model strength.
     """
     unet, default_steps, cfg = FLUX3_MODELS[model]
     sized = bool(width and height)
@@ -229,6 +234,12 @@ def flux3_workflow(prompt: str, seed: int, model: str, width: int | None = None,
         "10": {"class_type": "VAEDecode", "inputs": {"samples": ["9", 0], "vae": ["3", 0]}},
         "11": {"class_type": "SaveImage", "inputs": {"images": ["10", 0], "filename_prefix": model}},
     }
+    if lora is not None:
+        wf["1l"] = {"class_type": "LoraLoaderModelOnly",
+                    "inputs": {"model": ["1", 0], "lora_name": lora,
+                               "strength_model": lora_strength}}
+        wf["9"]["inputs"]["model"] = ["1l", 0]
+        wf["11"]["inputs"]["filename_prefix"] = f"{model}-lora{lora_strength:g}"
     if not upsample:
         del wf["4"], wf["5"]
         wf["6"]["inputs"]["text"] = prompt
@@ -455,13 +466,15 @@ def region_out_path(scene: Path, seed: int) -> Path:
 
 # One comfy_job at a time. Two runs waiting on the same Klarheit trial both passed the RAM
 # gate together and shared one ComfyUI; the one that started it stopped it under the other.
-LOCK_PATH = Path(os.environ.get("XDG_RUNTIME_DIR") or "/tmp") / "comfy_job.lock"
+LOCK_PATH = render_gpu.STATE / "comfy_job.lock"
 
 
 def hold_lock(path: Path | None = None):
     """Block until no other comfy_job run holds the lock; the returned file keeps it (the
     kernel releases it when this process exits, however it exits)."""
-    f = open(path or LOCK_PATH, "a")
+    path = path or LOCK_PATH
+    path.parent.mkdir(parents=True, exist_ok=True)
+    f = path.open("a")
     try:
         fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
@@ -997,22 +1010,9 @@ def container_pid(name: str = "comfyui") -> int | None:
 
 
 def gpu_warnings(apps: dict[int, tuple[str, int]]) -> list[str]:
-    """What else holds the GPU. Heretic can be stopped; Ollama serves Klarheit — leave it.
-
-    (Qwen jobs may unload Ollama's idle model to free RAM — see free_ram_for — but never
-    stop the service.)"""
-    notes = []
-    for name, mib in apps.values():
-        if "llama-server" in name:
-            notes.append(f"llama-heretic is awake on the GPU ({mib} MiB); it auto-fits to "
-                         "free VRAM, so it is parked for this job and restarted after.")
-        elif "ollama" in name:
-            notes.append(f"Ollama holds {mib} MiB (Klarheit's trials); ComfyUI offloads around it.")
-    return notes
-
-
-def heretic_on_gpu(apps: dict[int, tuple[str, int]]) -> bool:
-    return any("llama-server" in name for name, _ in apps.values())
+    """Report Ollama's GPU use while it serves Klarheit."""
+    return [f"Ollama holds {mib} MiB (Klarheit's trials); ComfyUI offloads around it."
+            for name, mib in apps.values() if "ollama" in name]
 
 
 def _docker(*args: str) -> bool:
@@ -1049,6 +1049,10 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--no-upsample", action="store_true",
                     help="flux3/flux3-base: skip the 9B prompt upsampler and use the prompt as "
                          "written (5-10 min faster per image on a 3060)")
+    ap.add_argument("--lora", metavar="NAME",
+                    help="flux3/flux3-base only: file name as listed in ComfyUI's loras folder")
+    ap.add_argument("--lora-strength", metavar="F", type=float,
+                    help="flux3/flux3-base only: LoRA model strength (default: 1.0)")
     ap.add_argument("--frames", type=int, default=81, help="video only; 81 = 5 s at 16 fps")
     ap.add_argument("--ref", type=Path, action="append", default=[],
                     help=f"image only, repeatable (up to {MAX_REFS}): reference picture(s). With "
@@ -1079,22 +1083,22 @@ def main(argv: list[str] | None = None) -> int:
                          "--ref as <name>.region-<seed>.png); never overwrites")
     ap.add_argument("--url", default=DEFAULT_URL)
     ap.add_argument("--timeout", type=float, default=3600, help="seconds to wait for the job")
-    ap.add_argument("--keep-loaded", action="store_true",
-                    help="leave the models in VRAM after the job (default: unload them, so an "
-                         "idle ComfyUI doesn't crowd out Heretic and Ollama)")
     ap.add_argument("--ignore-klarheit", action="store_true",
                     help="start even if it would overlap a Klarheit trial (can make its "
                          "Ollama calls time out)")
-    ap.add_argument("--keep-heretic", action="store_true",
-                    help="don't stop llama-heretic for the job (it auto-fits to free VRAM, "
-                         "so the job usually fails for lack of memory)")
     ap.add_argument("--keep-up", action="store_true",
                     help="leave ComfyUI running after the job if this job started it")
+    ap.add_argument("--keep-loaded", action="store_true",
+                    help="skip asking ComfyUI to unload its models after the job")
+    ap.add_argument("--keep-heretic", action="store_true",
+                    help="ignored: Heretic is managed by the render lease")
     ap.add_argument("--no-autostart", action="store_true",
                     help="exit 2 instead of starting ComfyUI when it isn't running")
     ap.add_argument("--restore-parked", action="store_true",
                     help="restart containers left parked by a killed comfy_job run and exit")
     args = ap.parse_args(argv)
+    if args.keep_heretic:
+        print("ignored: Heretic is managed by the render lease", file=sys.stderr)
 
     seed = args.seed if args.seed is not None else random.randint(0, 2**32 - 1)
     sizes = {k: v for k, v in (("width", args.width), ("height", args.height),
@@ -1141,6 +1145,12 @@ def main(argv: list[str] | None = None) -> int:
     if args.feather is not None and args.feather < 0:
         problems.append(f"--feather {args.feather}: must be 0 or more")
     model = pick_model(args.model, args.ref)
+    if model not in FLUX3_MODELS:
+        if args.lora is not None:
+            problems.append("--lora works with --model flux3 or flux3-base only")
+        if args.lora_strength is not None:
+            problems.append("--lora-strength works with --model flux3 or flux3-base only")
+    lora_strength = 1.0 if args.lora_strength is None else args.lora_strength
     if args.ref:
         if args.kind != "image":
             problems.append("--ref works for images only")
@@ -1166,7 +1176,8 @@ def main(argv: list[str] | None = None) -> int:
             return video_workflow(args.prompt, seed, frames=args.frames, prefix="video", **sizes)
         if model in FLUX3_MODELS and not args.ref:
             return flux3_workflow(args.prompt, seed, model, **sizes,
-                                  upsample=not args.no_upsample)
+                                  upsample=not args.no_upsample, lora=args.lora,
+                                  lora_strength=lora_strength)
         if not args.ref:
             return image_workflow(args.prompt, seed, prefix="image", **sizes)
         uploads = list(args.ref)
@@ -1180,7 +1191,8 @@ def main(argv: list[str] | None = None) -> int:
         if model in FLUX3_MODELS:
             print(f"{model} edit from {len(names)} reference(s)", file=sys.stderr)
             return flux3_workflow(args.prompt, seed, model, **sizes,
-                                  upsample=not args.no_upsample, refs=names)
+                                  upsample=not args.no_upsample, refs=names, lora=args.lora,
+                                  lora_strength=lora_strength)
         if model == "qwen":
             print(f"qwen edit from {len(names)} reference(s)", file=sys.stderr)
             return qwen_workflow(args.prompt, seed, names, prefix="qwen", **sizes)
@@ -1194,7 +1206,23 @@ def main(argv: list[str] | None = None) -> int:
     if args.no_autostart and not comfy_up(args.url):
         print(f"ComfyUI is not answering at {args.url}; start it: just comfy up -d", file=sys.stderr)
         return 2
-    lock = hold_lock()  # noqa: F841 — held until this process exits
+    for sig in (signal.SIGTERM, signal.SIGHUP):
+        signal.signal(sig, _exit_on_signal)
+    try:
+        with render_gpu.lease():
+            lock = hold_lock()
+            try:
+                render_gpu.clear_interrupted_render()
+                return _run_queued(args, build, seed, region, model)
+            finally:
+                if lock is not None:
+                    lock.close()
+    except (render_gpu.GPUError, OSError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+
+
+def _run_queued(args, build, seed, region, model):
     restored = restore_stale_park()
     if restored:
         print(f"restarted {' '.join(restored)}", file=sys.stderr)
@@ -1206,9 +1234,6 @@ def main(argv: list[str] | None = None) -> int:
                                            max_wait=3600):
         print("gave up after an hour waiting for Klarheit's trials", file=sys.stderr)
         return 1
-    # Only after the Klarheit wait: unloading Ollama's model is safe while no trial is due.
-    for sig in (signal.SIGTERM, signal.SIGHUP):
-        signal.signal(sig, _exit_on_signal)  # so `finally` restarts parked containers
     parked: list[str] = []
     try:
         low_ram = free_ram_for(model, parked=parked)
@@ -1315,17 +1340,12 @@ def _with_gpu(args: argparse.Namespace, wf: dict, seed: int) -> int:
     apps = gpu_apps()
     for note in gpu_warnings(apps):
         print(f"note: {note}", file=sys.stderr)
-    parked = False
-    if not args.keep_heretic and heretic_on_gpu(apps):
-        for sig in (signal.SIGTERM, signal.SIGHUP):
-            signal.signal(sig, _exit_on_signal)
-        parked = _docker("stop", HERETIC_CONTAINER)
+    render_gpu.mark(render_gpu.COMFY_PENDING)
     try:
         return run_job(args, wf, seed)
     finally:
-        if parked and not _docker("start", HERETIC_CONTAINER):
-            print(f"could not restart {HERETIC_CONTAINER}; run: just heretic up -d",
-                  file=sys.stderr)
+        # A timeout, signal or lost HTTP connection can leave the prompt running.
+        render_gpu.clear_interrupted_render()
 
 
 def run_job(args: argparse.Namespace, wf: dict, seed: int) -> int:
@@ -1356,12 +1376,12 @@ def run_job(args: argparse.Namespace, wf: dict, seed: int) -> int:
             return 1
     else:
         sampler.stop()
-        print(f"timed out after {args.timeout:.0f} s; the job may still be running", file=sys.stderr)
+        print(f"timed out after {args.timeout:.0f} s", file=sys.stderr)
         return 1
     elapsed = time.monotonic() - t0
     sampler.stop()
-    if not args.keep_loaded:
-        free_vram(args.url)
+    if args.keep_loaded or free_vram(args.url):
+        (render_gpu.STATE / render_gpu.COMFY_PENDING).unlink(missing_ok=True)
 
     err = job_error(history, prompt_id)
     if err:

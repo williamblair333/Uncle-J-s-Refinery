@@ -34,9 +34,11 @@ Every call is logged to state/delegate.jsonl (backend, model, seconds, ok; no co
 """
 import datetime
 import difflib
+import fcntl
 import fnmatch
 import importlib.util
 import json
+import math
 import os
 import re
 import shutil
@@ -54,6 +56,21 @@ sys.path.insert(0, str(_REPO / "scripts"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import ask_agy  # noqa: E402
 import brief_lint  # noqa: E402
+
+
+def _git_at_load(*args: str) -> str | None:
+    """What git says about this checkout when the server loaded; None if git can't answer."""
+    try:
+        env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}  # GIT_DIR would name another checkout
+        r = subprocess.run(["git", "-C", str(_REPO), *args], capture_output=True, text=True, timeout=5, env=env)
+        return (r.stdout.strip() or None) if r.returncode == 0 else None
+    except Exception:  # noqa: BLE001 — no git, a slow disk or a bare copy all mean "unknown"
+        return None
+
+
+# Lets a session check a reconnect loaded a fix: compare with the merge commit (spore, 11-30).
+SERVER_COMMIT = _git_at_load("rev-parse", "--short", "HEAD")
+SERVER_BRANCH = _git_at_load("branch", "--show-current")
 
 AGY_MODEL = os.environ.get("DELEGATE_AGY_MODEL", "gemini-3.8-flash-medium")
 AGY_TIMEOUT = int(os.environ.get("DELEGATE_AGY_TIMEOUT", "300"))
@@ -83,12 +100,43 @@ PERMISSIONS_FILE = _REPO / "features" / "antigravity" / "permissions.json"
 PACKET_ROOT = Path(os.environ.get("DELEGATE_PACKET_ROOT") or f"/tmp/claude-{os.getuid()}/agy-packets")
 PACKET_MAX_BYTES = 500_000
 QUOTA_PATH = Path(os.environ.get("DELEGATE_QUOTA_FILE") or _REPO / "state" / "agy-quota.json")
+PACE_PATH = _REPO / "state" / "agy-pace.json"
+PACE_WINDOW_S = 3600
 DEFAULT_QUOTA_SECONDS = 3600
 _RESET_RE = re.compile(r"resets?\s+in\s+(?:(\d+)h)?\s*(?:(\d+)m)?\s*(?:(\d+)s)?", re.I)
+# Codex states its reset as a local clock time: "try again at 10:10 AM", or with a date for the
+# weekly window. 2026-11-29: without this the wrapper skipped Codex a flat hour from the failure
+# (until 11:04) though Codex reset at 10:10.
+_TRY_AT_RE = re.compile(
+    r"try\s+again\s+at\s+(?:([A-Za-z]{3,9})\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(\d{4}),?\s+)?"
+    r"(\d{1,2}):(\d{2})\s*([AP]M)\b", re.I)
+_MAX_AT_SECONDS = 8 * 86400
 _log_env = os.environ.get("DELEGATE_LOG")
 LOG_PATH = None if _log_env == "" else Path(_log_env or _REPO / "state" / "delegate.jsonl")
 _PATHLIKE = re.compile(r"(?:~|/)[^\s'\"`<>|;,)]+")
 LOCAL_PREFIX = "local:"
+_REVIEW_HINT = ("a review must read every existing file its brief names; rerun it, or accept the response "
+                "if the unread files were named only as context. Empty read_paths on every review may "
+                "mean agy renamed its read tool's path parameter (scripts/ask_agy.py _read_paths).")
+
+
+def review_unread(prompt: str, cwd: str | None, read_paths) -> list[str]:
+    """Existing files named (absolute or ~) in a review brief that agy never read.
+
+    11-29: gpt-oss returned ok on a review of a diff it never opened. Both sides are
+    expanded and resolved, so ~/x and /home/<user>/x compare equal.
+    """
+    def norm(p):
+        return os.path.realpath(os.path.join(cwd or os.getcwd(), os.path.expanduser(p)))
+    read = {norm(p) for p in read_paths or []}
+    named = {}
+    # ask_agy's _PATH_RE needs a path to start a word, so "src/app.py" doesn't yield "/app.py".
+    # Relative paths in a brief aren't checked; "x.py:42" and a sentence's full stop are trimmed.
+    for raw in ask_agy._PATH_RE.findall(prompt):
+        p = re.sub(r"(?::\d+)+$", "", raw.rstrip(".:!?")).rstrip(".:!?")
+        if p and os.path.isfile(os.path.expanduser(p)):
+            named.setdefault(norm(p), p)
+    return sorted(p for n, p in named.items() if n not in read)
 _local_chat = None
 _ask_local = None
 
@@ -218,13 +266,40 @@ def read_quota(now: float | None = None) -> dict[str, float]:
             and u > now}
 
 
-def reset_seconds(text: str) -> int:
-    """Seconds from a "Resets in 97h54m55s" message; DEFAULT_QUOTA_SECONDS if absent."""
+def _try_again_at_seconds(text: str, now: float) -> int | None:
+    """Seconds until Codex's "try again at 10:10 AM" (or "at Dec 2nd, 2026 9:00 PM"), read as
+    local wall-clock time. A time already passed today means tomorrow. None if absent or
+    more than _MAX_AT_SECONDS away."""
+    m = _TRY_AT_RE.search(text or "")
+    if not m:
+        return None
+    mon, day, year, hh, mm, ampm = m.groups()
+    hour = int(hh) % 12 + (12 if ampm.upper() == "PM" else 0)
+    base = datetime.datetime.fromtimestamp(now)
+    try:
+        if mon:
+            target = datetime.datetime.strptime(f"{mon[:3]} {int(day)} {year}", "%b %d %Y").replace(
+                hour=hour, minute=int(mm))
+        else:
+            target = base.replace(hour=hour, minute=int(mm), second=0, microsecond=0)
+            if target <= base:
+                target += datetime.timedelta(days=1)
+    except ValueError:
+        return None
+    secs = int(target.timestamp() - now)
+    return secs if 0 < secs <= _MAX_AT_SECONDS else None
+
+
+def reset_seconds(text: str, now: float | None = None) -> int:
+    """Seconds from a "Resets in 97h54m55s" or Codex's "try again at 10:10 AM" message;
+    DEFAULT_QUOTA_SECONDS if neither is present."""
     m = _RESET_RE.search(text or "")
     if m and any(m.groups()):
         h, mi, s = (int(g or 0) for g in m.groups())
         if total := h * 3600 + mi * 60 + s:
             return total
+    if (at := _try_again_at_seconds(text, time.time() if now is None else now)) is not None:
+        return at
     return DEFAULT_QUOTA_SECONDS
 
 
@@ -232,7 +307,7 @@ def mark_exhausted(model: str, text: str = "", now: float | None = None,
                    pools: list[list[str]] | None = None) -> float:
     """Record model as exhausted until the reset time in text; atomic write. Returns until."""
     now = time.time() if now is None else now
-    until = now + reset_seconds(text)
+    until = now + reset_seconds(text, now)
     if pools is None:
         pools = load_routing().get("quota_pools", [])
     models_to_mark = [model]
@@ -263,19 +338,45 @@ def mark_exhausted(model: str, text: str = "", now: float | None = None,
     return until
 
 
+_AUTH_HINT = ("agy's login has expired: William runs `just agy-login` in a real terminal (a `!` "
+              "command can't take the pasted code). Until then use ask_codex, then ask_heretic.")
+
+
+def _is_auth_failure(out: dict) -> bool:
+    """A failed agy result whose own detail says the login failed."""
+    if out.get("ok"):
+        return False
+    return "authentication failed" in f"{out.get('error', '')} {out.get('detail', '')}".lower()
+
+
 def _is_exhausted(out: dict) -> bool:
     """A failed agy result that means the model's quota is spent, not that the task failed."""
     if out.get("ok"):
         return False
     # agy's own error text only: a response that merely discusses quota is not exhaustion
     text = f"{out.get('error', '')} {out.get('detail', '')}".lower()
+    # An expired login is not quota. Read as quota, it hid a week-long logout behind hour-long
+    # skips of every model (2026-11-22..29; detail "authentication failed or timed out").
+    if _is_auth_failure(out):
+        return False
     if "resource_exhausted" in text or "individual quota reached" in text:
+        return True
+    # "Third-party quota reached" (agy's non-Gemini models, 11-29) comes after real work, so tokens > 0;
+    # match the shared "quota reached" tail, but only on agy's own failure status, not a tool's text.
+    if out.get("error") == "status ERROR" and "quota reached" in text:
         return True
     usage = out.get("usage")
     tokens = (usage.get("total_tokens") or usage.get("totalTokens") or 0) if isinstance(usage, dict) else 0
     if out.get("error") == "status ERROR" and not tokens:
         return True
     return False
+
+
+def _is_capacity_failure(out: dict) -> bool:
+    text = f"{out.get('error', '')} {out.get('detail', '')}".lower()
+    return not out.get("ok") and bool(
+        re.search(r"\bunavailable\b|\bcode 503\b|no capacity available|high traffic", text)
+    )
 
 
 def _copy_agy_log(model: str, started: float, conversation_id: str | None = None) -> str | None:
@@ -411,8 +512,94 @@ def _call_local(name: str, prompt: str, local: dict, cwd: str | None = None) -> 
     return out
 
 
+def _pace_setting(name: str, default: int) -> int:
+    try:
+        return max(0, int(os.environ.get(f"AGY_PACE_{name}", default)))
+    except ValueError:
+        return default
+
+
+def _pace_off() -> bool:
+    return os.environ.get("AGY_PACE_OFF") == "1"
+
+
+def _pace_state(gap: int, cap: int, *, reserve: bool = False) -> tuple[int, float, float]:
+    """Read the rolling count and delays, optionally reserving an eligible start."""
+    # Read at call time, so tests (tests/conftest.py) can point every loaded copy of this module
+    # away from the live file that all sessions share.
+    pace_path = Path(os.environ.get("DELEGATE_PACE_FILE") or PACE_PATH)
+    pace_path.parent.mkdir(parents=True, exist_ok=True)
+    # Keep the lock inode stable while replacing the JSON atomically.
+    with pace_path.with_suffix(".lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        try:
+            starts = json.loads(pace_path.read_text())
+        except FileNotFoundError:
+            starts = []
+        if not isinstance(starts, list) or any(
+            type(start) not in (int, float) or not math.isfinite(start) for start in starts
+        ):
+            raise ValueError("invalid agy start history")
+        now = time.time()
+        recent = sorted(start for start in starts if start > now - PACE_WINDOW_S)
+        gap_wait = max(0, max(starts) + gap - now) if starts and gap else 0
+        if cap == 0:
+            hour_wait = PACE_WINDOW_S
+        else:
+            hour_wait = recent[-cap] + PACE_WINDOW_S - now if len(recent) >= cap else 0
+        if reserve and not (gap_wait or hour_wait):
+            fd, tmp = tempfile.mkstemp(dir=pace_path.parent, prefix=".agy-pace.")
+            try:
+                with os.fdopen(fd, "w") as f:
+                    json.dump([*recent, now], f)
+                os.replace(tmp, pace_path)
+            finally:
+                Path(tmp).unlink(missing_ok=True)
+        return len(recent), gap_wait, hour_wait
+
+
+def _paced(reason: str, retry_after: float) -> dict:
+    return {"ok": False, "error": "agy_paced", "retry_after": math.ceil(retry_after),
+            "reason": reason, "hint": "use ask_codex, or retry after retry_after"}
+
+
+def _agy_pace_status() -> dict:
+    cap = _pace_setting("PER_HOUR", 12)
+    try:
+        count, gap, hour = _pace_state(_pace_setting("MIN_GAP_S", 60), cap)
+    except (OSError, ValueError, OverflowError):
+        count, gap, hour = 0, 0, PACE_WINDOW_S
+    return {"starts_last_hour": count, "per_hour": cap,
+            "next_start_ok_in": 0 if _pace_off() else math.ceil(max(gap, hour))}
+
+
+_pace_sleep = time.sleep
+
+
+def _reserve_agy_start() -> dict | None:
+    gap = _pace_setting("MIN_GAP_S", 60)
+    cap = _pace_setting("PER_HOUR", 12)
+    remaining = _pace_setting("MAX_WAIT_S", 300)
+    while True:
+        try:
+            _, gap_wait, hour_wait = _pace_state(gap, cap, reserve=True)
+        except (OSError, ValueError, OverflowError):
+            return _paced("agy pace state unavailable", 60)
+        if hour_wait:
+            return _paced("agy hourly start cap reached", max(gap_wait, hour_wait))
+        if not gap_wait:
+            return None
+        if gap_wait > remaining:
+            return _paced("agy minimum start gap exceeds remaining wait budget", gap_wait)
+        _pace_sleep(gap_wait)
+        remaining -= gap_wait
+
+
+_REAL_AGY_ASK = ask_agy.ask
+
+
 def run_agy(prompt: str, cwd: str | None = None, model: str | None = None,
-            timeout: int | None = None, edits: bool = False, ask=ask_agy.ask,
+            timeout: int | None = None, edits: bool = False, ask=_REAL_AGY_ASK,
             task: str | None = None, local: dict | None = None) -> dict:
     cwd = cwd or os.getcwd()
     if local is None:
@@ -444,6 +631,9 @@ def run_agy(prompt: str, cwd: str | None = None, model: str | None = None,
                 "detail": f"use one of: {', '.join(routing['tiers'])}"}
     quota = read_quota()
     skipped = []
+    pace_off = _pace_off()
+    max_hops = _pace_setting("MAX_HOPS", 1)
+    exhausted_starts = 0
     for m in models:
         if m.startswith(LOCAL_PREFIX):
             if edits or _PATHLIKE.search(prompt):
@@ -462,18 +652,41 @@ def run_agy(prompt: str, cwd: str | None = None, model: str | None = None,
             skipped.append({"model": m, "reason": f"exhausted until {_iso(quota[m])}"})
             continue
         started = time.time()
-        out = ask(prompt, cwd=cwd, edits=edits, timeout=timeout or AGY_TIMEOUT, model=m)
+        kwargs = dict(cwd=cwd, edits=edits, timeout=timeout or AGY_TIMEOUT, model=m)
+        if not pace_off and exhausted_starts > max_hops:
+            out = _paced("agy quota fallback hop limit reached", _agy_pace_status()["next_start_ok_in"])
+        elif pace_off:
+            out = ask(prompt, **kwargs)
+        elif ask is _REAL_AGY_ASK:
+            out = ask(prompt, before_launch=_reserve_agy_start, **kwargs)
+        else:
+            # Injected ask callables stand in for an actual launch.
+            out = _reserve_agy_start() or ask(prompt, **kwargs)
+        if out.get("error") == "agy_paced":
+            _log("agy", m, started, out, cwd=cwd)
+            return out
         if isinstance(out, dict):
             ask_agy.log_denials(out, os.path.basename(os.path.normpath(cwd or os.getcwd())))
         out = {k: v for k, v in out.items() if v is not None and v != [] and v != {} and v != ""}
         out["ok"] = bool(out.get("ok"))
         out["model"] = m
+        capacity_failure = _is_capacity_failure(out)
         if not out["ok"]:
             log_path = _copy_agy_log(m, started, out.get("conversation_id"))
             if log_path:
                 out["log"] = log_path
+        if _is_auth_failure(out):  # before _log, so the log and reports say what it was
+            out["error"] = "agy_login_expired"
+            out["hint"] = _AUTH_HINT
+        if out["ok"] and tier == "review" and (unread := review_unread(prompt, cwd, out.get("read_paths"))):
+            out.update(ok=False, error="review_skipped_files", unread=unread, hint=_REVIEW_HINT)
         _log("agy", m, started, out, cwd=cwd)
-        if _is_exhausted(out):
+        if capacity_failure:
+            if not model:
+                exhausted_starts += 1
+                skipped.append({"model": m, "reason": "no capacity"})
+                continue
+        elif _is_exhausted(out):
             pools = routing.get("quota_pools", [])
             until = mark_exhausted(m, f"{out.get('error', '')} {out.get('detail', '')} {out.get('response', '')}",
                                    pools=pools)
@@ -485,6 +698,7 @@ def run_agy(prompt: str, cwd: str | None = None, model: str | None = None,
             if model:  # explicit model: report its own result, no fallback
                 out["hint"] = _STATUS_ERROR_HINT
                 return out
+            exhausted_starts += 1
             skipped.append({"model": m, "reason": "quota exhausted"})
             continue
         if out.get("error") == "status ERROR":
@@ -792,8 +1006,11 @@ def run_codex(prompt: str, cwd: str | None = None, model: str | None = None,
         hits = ask_agy.changed_since(saved) if saved else []
         if hits:
             out["overwrote_uncommitted"] = hits
-            out["warning"] = (f"Codex changed {len(hits)} file(s) that already had uncommitted changes; "
-                              "if you didn't ask it to, restore from the backups in overwrote_uncommitted")
+            # Compared with the backup taken at the start, so a hand edit or another job writing
+            # the same file during the run shows up here too (autark-69, 2026-11-29).
+            out["warning"] = (f"{len(hits)} file(s) that had uncommitted changes were changed during this "
+                              "run, by Codex or by another writer (you, another job). Diff each against "
+                              "its backup in overwrote_uncommitted before restoring anything")
         elif dest:
             shutil.rmtree(dest, ignore_errors=True)
     _log("codex", label, started, out, cwd=cwd)
@@ -869,6 +1086,7 @@ def status() -> dict:
         "agy": {"installed": bool(shutil.which(os.environ.get("AGY_BIN") or "agy")),
                 "model": AGY_MODEL},
         "agy_models": agy_models(),
+        "agy_pace": _agy_pace_status(),
         "heretic": heretic,
         "codex": {"installed": bool(codex_bin()), "logged_in": codex_logged_in(),
                   "model": CODEX_MODEL or "codex-default",
@@ -876,6 +1094,8 @@ def status() -> dict:
         "openai": "configured" if os.environ.get(OPENAI_KEY_ENV) and OPENAI_MODEL else "not_configured",
         "cwd": cwd,
         "local_only": local_only_block(cwd),
+        "server_commit": SERVER_COMMIT,
+        "server_branch": SERVER_BRANCH,
     }
 
 
@@ -930,6 +1150,11 @@ async def keep_alive(ctx, pinging: bool, fn, *args, lock=None, label: str = "agy
             box["error"] = e
         finally:
             done.set()
+    # The worker thread can't be interrupted, so a call the client cancelled still ends here with a
+    # result. The SDK already answered "Request cancelled"; replying again trips its
+    # `assert not self._completed` and kills the whole server (2026-11-30, twice). Raise the
+    # pending cancel instead, which the SDK drops quietly.
+    await anyio.lowlevel.checkpoint_if_cancelled()
     if "error" in box:
         raise box["error"]
     return box["result"]

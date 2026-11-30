@@ -5,6 +5,7 @@ shapes are copied from real agy 1.3.5 runs (2026-10-15)."""
 import importlib.util
 import json
 import os
+import re
 import shutil
 import stat
 import subprocess
@@ -33,6 +34,7 @@ perms = load("apply_permissions", "features/antigravity/apply_permissions.py")
 def no_jail(monkeypatch):
     """These test output parsing with a fake agy; tests/test_agy_jail.py tests the jail."""
     monkeypatch.setattr(ask, "jailed", lambda cmd, cwd=None: cmd)
+    monkeypatch.setattr(ask, "_sync_policy", lambda: None)
 
 
 def test_missing_cwd_is_not_reported_as_missing_agy(tmp_path):
@@ -53,9 +55,23 @@ def test_missing_cwd_is_not_reported_as_missing_agy(tmp_path):
     ("printenv", "ask William"),
     ("cat /opt/proj/x/README.md", 'add "command(cat)"'),
     ("git grep x", "command(git grep) is denied on purpose"),
+    ("bash scripts/lint.sh", "command(bash) runs any script"),
+    ("sh -c 'ls; rm x'", "command(sh) runs any script"),
+    ("env FOO=1 make", "command(env) runs any script"),
+    ('"bash" -c true', "command(bash) runs any script"),        # Codex review: quotes hid the launcher
+    ("bash -c 'ls /tmp'", "ask William"),                       # outside /opt/proj still asks first
+    ("bash -c 'cat stack.env'", "ask William"),
+    ("bash -c 'unbalanced", "command(bash) runs any script"),  # shlex fails: plain split
 ])
 def test_fix_cause_advice(cmd, fix):
     assert ask._compute_fix("RunCommand", cmd).startswith(fix)
+
+
+@pytest.mark.parametrize("cmd", ["bash scripts/lint.sh", "zsh x.sh", "dash -c true", "'sh' x", "/bin/bash x",
+                                 "bash -c 'ls /tmp'"])
+def test_fix_cause_never_suggests_allowing_a_shell(cmd):
+    # 11-30 (spore): the hint said add command(bash), which would let agy run any script.
+    assert "to allow in" not in ask._compute_fix("RunCommand", cmd)
 sync = load("sync_mcp", "features/antigravity/sync_mcp.py")
 rules_mod = load("install_rules", "features/antigravity/install_rules.py")
 
@@ -286,6 +302,8 @@ def test_log_denials_writes_and_disabled_by_empty_env(tmp_path, monkeypatch):
 
 def test_delegate_run_agy_logs_denials(tmp_path, monkeypatch):
     del_server = load("delegate_server", "scripts/delegate/server.py")
+    monkeypatch.setattr(del_server, "PACE_PATH", tmp_path / "agy-pace.json")
+    monkeypatch.delenv("AGY_PACE_PER_HOUR", raising=False)
     denials_log = tmp_path / "agy-denials-del.jsonl"
     monkeypatch.setenv("AGY_DENIALS_LOG", str(denials_log))
     fake_ask = lambda *a, **kw: {
@@ -395,6 +413,22 @@ def test_tool_tally_and_mcp_attribution(tmp_path):
     assert out["tools"] == {"run_command": 2, "mcp:jcodemunch": 1, "mcp": 1}
 
 
+# Refinery-96 11-30: a read-only review job wrote notes to its scratch folder and was auto-denied,
+# and fix_cause blamed it on "outside /opt/proj".
+def test_scratch_rules_cover_only_the_scratch_root(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    root = os.path.realpath(tmp_path / ".cache" / "agy-scratch")
+    assert perms.scratch_rules() == [f"read_file({root}/)", f"write_file({root}/)"]
+    assert all(perms._sandbox_loadable(r) for r in perms.scratch_rules())
+
+
+def test_fix_cause_does_not_call_the_scratch_folder_outside(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    note = tmp_path / ".cache" / "agy-scratch" / "repo-1234abcd" / "notes.txt"
+    assert not ask._is_outside_opt_proj(f"write {note}")
+    assert ask._is_outside_opt_proj(f"write {tmp_path / '.cache' / 'other' / 'x'}")
+
+
 # ── apply_permissions: merge without clobbering agy's own keys ──────────────
 
 def test_merge_keeps_other_keys_and_is_idempotent(tmp_path):
@@ -408,6 +442,45 @@ def test_merge_keeps_other_keys_and_is_idempotent(tmp_path):
     assert oct(settings.stat().st_mode & 0o777) == "0o600"
     assert perms.apply(settings, rules) is False          # unchanged: no rewrite
     assert (tmp_path / "settings.json.bak").exists()
+
+
+def _shipped_rules():
+    return json.loads((REPO / "features/antigravity/permissions.json").read_text())
+
+
+def test_agy_settings_carry_no_glob_read_file_rules():
+    # 11-29/11-30: agy's command sandbox refuses "deny **/.env: globs not supported" and the job dies
+    # ... and "deny .git/: non-absolute file path" (11-30 live test): file rules must be absolute
+    out = perms.for_agy(_shipped_rules())
+    files = [r for r in out["deny"] if not r.startswith(("command(", "mcp("))]
+    assert files and all(r[r.index("(") + 1:].startswith("/") and "*" not in r for r in files), files
+    assert "command(rm)" in out["deny"] and "mcp(memweave/*)" in out["deny"]   # other denies stay
+    assert "read_file(/opt/proj/business)" in out["deny"]
+
+
+def test_permissions_json_keeps_secret_globs_for_the_packet_guard():
+    # delegate/server.py _secret_globs() reads these; removing them would let packets carry secrets
+    deny = _shipped_rules()["deny"]
+    assert {"read_file(**/.env)", "read_file(**/*secret*)", "read_file(**/id_rsa*)"} <= set(deny)
+
+
+def test_every_stripped_glob_is_masked_by_the_jail():
+    # the jail is the wall once the globs are gone: each glob's name pattern must be in its find
+    jail = (REPO / "features/antigravity/agy-jail").read_text()
+    names = set(re.findall(r"-i?name '?([^' )\\]+)'?", jail))
+    for r in _shipped_rules()["deny"]:
+        if r.startswith("read_file(") and "*" in r:
+            pat = r[len("read_file("):-1].removeprefix("**/")
+            assert pat in names, f"{r} is stripped from agy's settings but the jail doesn't mask {pat}"
+
+
+def test_local_only_paths_keep_an_exact_deny_in_agys_settings():
+    deny = perms.for_agy(_shipped_rules())["deny"]
+    rules = [r[len("read_file("):-1].rstrip("/") for r in deny if r.startswith("read_file(")]
+    for raw in (REPO / "config/delegate-local-only.txt").read_text().splitlines():
+        path = raw.split("#", 1)[0].strip().rstrip("/")
+        if path:
+            assert any(path == r or path.startswith(r + "/") for r in rules), f"{path} lost its deny"
 
 
 def test_merge_creates_missing_file(tmp_path):
@@ -429,10 +502,57 @@ def test_shipped_rules_have_no_wildcards_and_deny_destructive():
     assert "mcp(serena/*)" not in rules["allow"] and "mcp(duckdb/*)" not in rules["allow"]
 
 
+def test_extra_reads_follow_the_jail_list(tmp_path):
+    # rhcsa-lab's simulator cache was mounted by the jail but had no read allow (2026-11-29)
+    mounted, private, nested = tmp_path / "sim", tmp_path / "priv", tmp_path / "priv" / "inner"
+    nested.mkdir(parents=True)
+    mounted.mkdir()
+    one_file = tmp_path / "tasks.yml"
+    one_file.write_text("x")
+    extra = tmp_path / "extra.txt"
+    extra.write_text(f"# comment\n{mounted}   # trailing comment\n\n{nested}\n{tmp_path}/missing\n{one_file}\n")
+    local = tmp_path / "local.txt"
+    local.write_text(f"{private}\n")
+    reads = perms.extra_reads(extra, local, env={})
+    assert reads == [f"read_file({mounted}/)", f"read_file({one_file})"]   # local-only and missing skipped
+    env_dir = tmp_path / "env"
+    env_dir.mkdir()
+    assert f"read_file({env_dir}/)" in perms.extra_reads(extra, local, env={"AGY_JAIL_EXTRA": str(env_dir)})
+    assert perms.extra_reads(extra, local, env={"DELEGATE_LOCAL_ONLY": str(mounted)}) == [f"read_file({one_file})"]
+    # no local-only list: fail closed, like the jail
+    assert perms.extra_reads(extra, tmp_path / "nope.txt", env={}) == []
+    # listed in the file and in AGY_JAIL_EXTRA: one rule (Codex review, 11-29)
+    assert perms.extra_reads(extra, local, env={"AGY_JAIL_EXTRA": str(mounted)}).count(f"read_file({mounted}/)") == 1
+    # unreadable local-only list: fail closed, don't crash
+    local.chmod(0)
+    try:
+        assert perms.extra_reads(extra, local, env={}) == [] or os.geteuid() == 0
+    finally:
+        local.chmod(0o644)
+
+
+def test_extra_reads_expand_home(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    (tmp_path / ".cache" / "x").mkdir(parents=True)
+    extra, local = tmp_path / "extra.txt", tmp_path / "local.txt"
+    extra.write_text("~/.cache/x\n")
+    local.write_text("/nowhere\n")
+    assert perms.extra_reads(extra, local, env={}) == [f"read_file({tmp_path}/.cache/x/)"]
+
+
+def test_with_extras_appends_without_duplicates():
+    rules = {"allow": ["command(ls)", "read_file(/a/)"], "deny": ["command(rm)"], "ask": []}
+    out = perms.with_extras(rules, ["read_file(/a/)", "read_file(/b/)"])
+    assert out["allow"] == ["command(ls)", "read_file(/a/)", "read_file(/b/)"]
+    assert out["deny"] == ["command(rm)"] and rules["allow"] == ["command(ls)", "read_file(/a/)"]
+
+
 def test_read_only_lookups_are_allowed():
     # a Gemini job died on `which sandbox-run`, its first look at PATH (2026-10-26)
+    # Sonnet and Flash probe the shell with `true` and agy cancels the run on it (2026-11-29, 7 jobs)
     rules = json.loads((REPO / "features/antigravity/permissions.json").read_text())
-    for cmd in ("which", "basename", "dirname", "realpath", "readlink", "date", "sleep", "ps", "local-health"):
+    for cmd in ("which", "basename", "dirname", "realpath", "readlink", "date", "sleep", "ps", "local-health",
+                "true"):
         assert f"command({cmd})" in rules["allow"]
     assert "command(git grep)" not in rules["allow"]
     assert "command(git grep -O)" in rules["deny"]
@@ -491,9 +611,72 @@ def test_rules_block_appends_then_replaces_only_its_block(tmp_path):
 
 
 def test_shipped_rules_block_includes_claude_md_and_fits():
-    block = (REPO / "features/antigravity/rules-block.md").read_text()
-    assert "@[" in block and "CLAUDE.md)" in block
-    assert len((REPO / "CLAUDE.md").read_bytes()) + len(block.encode()) < 24_000  # agy per-file cap
+    # agy counts characters of GEMINI.md plus the included policy; 11-29 it logged "Global rule
+    # truncated from 24389 characters to 24002" while the old byte check passed. 500 is room for
+    # the user's own text above the block (~490 on the desktop), 100 for agy's include overhead.
+    block = rules_mod.render_block((REPO / "features/antigravity/rules-block.md").read_text())
+    assert f"@[Routing policy]({rules_mod.POLICY})" in block
+    policy = rules_mod.render_policy((REPO / "CLAUDE.md").read_text())
+    assert "<!--" not in policy and "Install / verify" not in policy and "## Operating rules" in policy
+    assert len(block) + len(policy) + 500 + 100 <= rules_mod.CAP
+
+
+def test_policy_copy_follows_content_not_mtime(tmp_path):
+    src, dst = tmp_path / "CLAUDE.md", tmp_path / "g" / "uncle-j-policy.md"
+    src.write_text("# P\n<!-- note -->\nrule\n\n*Install / verify: x.\n**Edit the repo copy; y are reverted.***\n")
+    assert rules_mod.sync_policy(src, dst) is True
+    assert dst.read_text() == "# P\n\nrule\n"
+    assert rules_mod.sync_policy(src, dst) is False                # same content: no rewrite
+    src.write_text("# P\nolder worktree\n")
+    os.utime(src, (1, 1))                                          # older than the copy, still differs
+    assert rules_mod.sync_policy(src, dst) is True and "older worktree" in dst.read_text()
+    assert rules_mod.sync_policy(tmp_path / "missing.md", tmp_path / "x.md") is False   # no crash
+
+
+def test_install_rules_keeps_the_policy_next_to_its_target(tmp_path):
+    target = tmp_path / "GEMINI.md"
+    rules_mod.main(["--target", str(target)])
+    assert (tmp_path / "uncle-j-policy.md").is_file()
+    assert f"@[Routing policy]({tmp_path / 'uncle-j-policy.md'})" in target.read_text()
+    rules_mod.main(["--target", str(target), "--uninstall"])
+    assert not (tmp_path / "uncle-j-policy.md").exists()
+
+
+def test_code_quoting_the_sandbox_error_does_not_fail_the_job(tmp_path):
+    # agy review, 11-29: `cat scripts/ask_agy.py` prints the pattern; only agy's own line counts
+    code = 'x = 1\n_SANDBOX_ERROR = "Command failed to run: sandbox configuration error: ..."\n'
+    events = [{"event": "step_update", "step_update": {"step_index": 1, "step_type": "tool",
+               "tool_name": "run_command", "state": "DONE",
+               "tool_info": {"parameters": {"CommandLine": "cat scripts/ask_agy.py"},
+                             "output": "Created At: x\nCompleted At: y\n" + code}}},
+              result("read it")]
+    out, _ = run(tmp_path, events)
+    assert out["ok"] is True
+
+
+def test_sandbox_configuration_error_fails_the_job(tmp_path):
+    # 11-29: agy's own sandbox refused our ** deny globs; the step was DONE and the job "ok"
+    msg = "Command failed to run: sandbox configuration error: deny **/.env: globs not supported."
+    output = f"Created At: 2026-11-29T17:33:55-05:00\nCompleted At: 2026-11-29T17:33:55-05:00\n{msg}\n\nNo output from the command."
+    events = [{"event": "step_update", "step_update": {"step_index": 1, "step_type": "tool",
+               "tool_name": "run_command", "state": "DONE",
+               "tool_info": {"parameters": {"CommandLine": "ls -d /"}, "output": output}}},
+              result(msg)]
+    out, _ = run(tmp_path, events)
+    assert out["ok"] is False
+    assert any("sandbox configuration error" in e["message"] for e in out["tool_errors"])
+
+
+def test_sandbox_message_in_a_read_file_does_not_fail_the_job(tmp_path):
+    events = [read_step(1, "DONE", "/opt/proj/x/ask_agy.py"),
+              result("The wrapper matches 'sandbox configuration error: ...' in run_command steps.")]
+    out, _ = run(tmp_path, events)
+    assert out["ok"] is True
+
+
+def test_rules_tell_agy_to_bypass_its_own_sandbox():
+    text = (REPO / "features/antigravity/rules-block.md").read_text()
+    assert "Set `BypassSandbox: true` on every run_command" in text
 
 
 def test_sync_mcp_never_gives_agy_delegate_or_memweave(tmp_path):
@@ -532,9 +715,36 @@ def test_sync_mcp_always_gives_agy_a_pinned_fetch_server(tmp_path):
 
 # ── shims: sandboxed habitual commands ──────────────────────────────────────
 
-def test_shimmed_pytest_resolves_to_local_venv(tmp_path):
-    if bwrap_unusable_reason() is not None:
-        pytest.skip(bwrap_unusable_reason())
+@pytest.fixture
+def offline_bwrap():
+    if reason := bwrap_unusable_reason():
+        pytest.skip(reason)
+    probe = subprocess.run(["bwrap", "--unshare-net", "--ro-bind", "/", "/", "/bin/true"],
+                           capture_output=True, text=True, timeout=20)
+    if probe.returncode:
+        pytest.skip(f"bubblewrap cannot start an offline sandbox: {probe.stderr.strip()}")
+
+
+def test_agy_jail_resolves_sandbox_run_from_its_own_checkout(tmp_path):
+    if reason := bwrap_unusable_reason():
+        pytest.skip(reason)
+    home = tmp_path / "home"
+    bin_dir = home / ".local" / "bin"
+    bin_dir.mkdir(parents=True)
+    (bin_dir / "sandbox-run").symlink_to(tmp_path / "other-checkout" / "sandbox-run")
+    job = tmp_path / "job"
+    (job / ".venv" / "bin").mkdir(parents=True)
+    env = {"HOME": str(home), "PATH": f"{ask.SHIMS}:{bin_dir}:/usr/bin:/bin"}
+    out = subprocess.run(
+        [str(ask.JAIL), str(job), "/bin/sh", "-ec",
+         'test -d .venv/bin; test -x "$(command -v sandbox-run)"; command -v sandbox-run'],
+        env=env, capture_output=True, text=True, timeout=20,
+    )
+    assert out.returncode == 0, out.stderr
+    assert out.stdout.strip() == str(ask.SHIMS / "sandbox-run")
+
+
+def test_shimmed_pytest_resolves_to_local_venv(tmp_path, offline_bwrap):
     venv_bin = tmp_path / ".venv" / "bin"
     venv_bin.mkdir(parents=True)
     fake_pytest = venv_bin / "pytest"
@@ -565,9 +775,7 @@ def test_shimmed_pytest_resolves_to_local_venv(tmp_path):
     assert out.stdout.strip() == "local-venv-pytest"
 
 
-def test_shimmed_command_never_reenters_shim(tmp_path):
-    if bwrap_unusable_reason() is not None:
-        pytest.skip(bwrap_unusable_reason())
+def test_shimmed_command_never_reenters_shim(tmp_path, offline_bwrap):
     sandbox_script = REPO / "features" / "antigravity" / "sandbox-run"
     shims_dir = REPO / "features" / "antigravity" / "shims"
 
@@ -615,11 +823,28 @@ def test_print_timeout_with_lookup_error_is_named(tmp_path):
 def test_print_timeout_with_partial_response_is_failure(tmp_path):
     out, _ = run(tmp_path, [step("DONE"), result("half a report\n")], stderr=TIMEOUT_STDERR)
     assert not out["ok"] and "print timeout" in out["error"]
+    assert out["partial_response"] == "half a report"
+
+
+def test_print_timeout_preserves_streamed_partial_response(tmp_path):
+    events = [{"event": "step_update", "step_update": {"step_type": "text", "text_delta": text}}
+              for text in ("half ", "a report\n")]
+    out, _ = run(tmp_path, events, exit_code=1, stderr=TIMEOUT_STDERR)
+    assert out["ok"] is False
+    assert out["partial_response"] == "half a report"
+    assert "Split the job into smaller prompts" in out["error"]
+
+
+def test_print_timeout_omits_partial_response_when_no_text_was_captured(tmp_path):
+    out, _ = run(tmp_path, [step("DONE"), result(" \n")], stderr=TIMEOUT_STDERR)
+    assert out["ok"] is False
+    assert "partial_response" not in out
 
 
 def test_print_timeout_without_result_event_is_named(tmp_path):
     out, _ = run(tmp_path, [step("DONE")], exit_code=1, stderr=TIMEOUT_STDERR)
     assert not out["ok"] and "print timeout" in out["error"]
+    assert "partial_response" not in out
 
 
 # ── CLI runs land in delegate.jsonl so `just offload` counts them ─────────────
@@ -825,3 +1050,50 @@ def test_a_read_only_job_takes_no_snapshot(dirty_repo, monkeypatch):
 def test_the_rules_block_says_denied_means_stop():
     text = (REPO / "features/antigravity/rules-block.md").read_text()
     assert "never reach the same effect another way" in text and "Never revert changes" in text
+
+
+def test_the_rules_block_forbids_shell_wrappers_and_filler():
+    # 11-29: Sonnet-in-agy wrapped commands in `bash -c` and ran a bare `true`; each denial ended the run
+    text = (REPO / "features/antigravity/rules-block.md").read_text()
+    assert "never wrap it in `bash -c` or `sh -c`" in text
+    assert " date true`" in text  # `true` is allowed since #432, so it's listed, not called filler
+    assert "never `git -C`" in text  # spore's 11-29 job died on `git -C <dir> rev-parse`
+
+
+# --- 11-29: a review must read the files it was given (gpt-oss reviewed a diff it never opened) ---
+
+def read_step(idx, state, path, tool="view_file"):
+    return {"event": "step_update", "step_update": {"step_index": idx, "step_type": "tool", "tool_name": tool,
+                                                    "state": state,
+                                                    "tool_info": {"parameters": {"AbsolutePath": path}}}}
+
+
+def test_read_paths_lists_files_read_and_catted(tmp_path):
+    events = [read_step(1, "DONE", "/opt/proj/x/brief.md"),
+              read_step(2, "ERROR", "/opt/proj/x/missing.md"),
+              {"event": "step_update", "step_update": {"step_index": 3, "step_type": "tool",
+                                                       "tool_name": "run_command", "state": "DONE",
+                                                       "tool_info": {"parameters": {"CommandLine": "cat /opt/proj/x/diff.patch"}}}},
+              result("looks fine")]
+    out, _ = run(tmp_path, events)
+    assert out["read_paths"] == ["/opt/proj/x/brief.md", "/opt/proj/x/diff.patch"]
+
+
+def test_read_paths_resolve_relative_and_home(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", "/home/someone")
+    steps = [{"tool_name": "view_file", "state": "DONE", "tool_info": {"parameters": {"AbsolutePath": "notes/a.md"}}},
+             {"tool_name": "run_command", "state": "DONE",
+              "tool_info": {"parameters": {"CommandLine": "sed -n 1,40p '~/.cache/sim/tasks.yml'"}}},
+             {"tool_name": "run_command", "state": "DONE", "tool_info": {"parameters": {"CommandLine": "ls -la"}}}]
+    assert ask._read_paths(steps, str(tmp_path)) == sorted(
+        [f"{tmp_path}/notes/a.md", "/home/someone/.cache/sim/tasks.yml"])
+
+
+def test_read_paths_skip_metadata_unfinished_and_keep_quoted(tmp_path):
+    # Codex review of the first version, 11-29
+    def cmd(line, state="DONE"):
+        return {"tool_name": "run_command", "state": state, "tool_info": {"parameters": {"CommandLine": line}}}
+    steps = [cmd("ls -l /tmp/task.diff"), cmd("stat /tmp/b.md"),
+             {"tool_name": "view_file", "state": "RUNNING", "tool_info": {"parameters": {"AbsolutePath": "/tmp/c.md"}}},
+             cmd("cat '/tmp/review files/task.diff'")]
+    assert ask._read_paths(steps, str(tmp_path)) == ["/tmp/review files/task.diff"]
