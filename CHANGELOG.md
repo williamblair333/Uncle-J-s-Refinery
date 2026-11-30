@@ -2,6 +2,11 @@
 
 ---
 
+## 2026-11-30 — agy's fix hint never says "allow bash"; delegate_status names its commit
+
+- **Fixed:** when agy was denied `bash scripts/lint.sh` (spore 11-30), `fix_cause` said `add "command(bash)" to allow`, which would let agy run any script. A denied shell or launcher (bash, sh, zsh, dash, ksh, fish, env, eval, exec, source, `.`) now gets: add a just recipe and run `just <recipe>`. `command(just)` was already allowed, so `permissions.json` is unchanged.
+- **Added:** `delegate_status` returns `server_commit` and `server_branch`, read from git once when the server loads. A session can check that a reconnect loaded a fix without asking William (spore's request). Both are `null` if git can't answer within 5 s.
+
 ## 2026-11-30 — stray skills, lock and preflight list committed
 
 - **Fixed:** three global skills had been live since Nov 28–29 (symlinked into `~/.claude/skills`) but were never committed: `agent-incident-damage-audit`, `land-another-sessions-work`, `pin-upstream-gpu-tool`. The healthcheck failed on `untracked-skills` the whole time; its hint says auto-maintain commits these, but auto-maintain never pushes. They're now committed and listed in `docs/SKILLS.md`.

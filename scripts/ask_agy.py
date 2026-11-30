@@ -154,12 +154,28 @@ def _is_command_denied(cmd_spec: str, inp: str) -> bool:
     return False
 
 
+# Launchers that run whatever they are handed: allowing one makes the allow list meaningless.
+_LAUNCHERS = {"bash", "sh", "zsh", "dash", "ksh", "fish", "env", "eval", "exec", "source", "."}
+
+
+def _first_word(inp: str) -> str:
+    try:
+        words = shlex.split(inp)
+    except ValueError:  # unbalanced quotes: the plain split is still a fair guess
+        words = inp.split()
+    return words[0] if words else ""
+
+
 def _compute_fix(tool: str | None, inp: str | None) -> str:
     if inp and (_is_outside_opt_proj(inp) or _is_secret_like(inp)):
         return "ask William before allowing: outside /opt/proj or secret-like"
 
     is_command = bool(tool and tool.lower() in ("run_command", "runcommand", "command", "bash", "sh"))
     if is_command and inp:
+        launcher = os.path.basename(_first_word(inp))
+        if launcher in _LAUNCHERS:
+            return (f"command({launcher}) runs any script, so it stays off the allow list; have the "
+                    "project add a just recipe for it and run `just <recipe>` (command(just) is allowed)")
         words = inp.strip().split()
         if words:
             if words[0] in ("git", "uv", "just") and len(words) >= 2:

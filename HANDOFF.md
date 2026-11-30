@@ -1,5 +1,11 @@
 # Handoff — Uncle J's Refinery
 
+## 2026-11-30 — inbox: agy lint hint + server_commit
+
+- **spore's request (requests/done/2026-11-30-agy-lint-and-server-commit.md):** items 2 and 3 landed (CHANGELOG). spore runs lint through agy by adding a `lint` recipe to its justfile and calling `just lint`; spore owns that. Restart sessions (or `/mcp` reconnect delegate) to load it.
+- **agy fallback gap (06:20 UTC):** a review job on gpt-oss-120b-medium got `503 UNAVAILABLE: No capacity available` and the wrapper ended the job (`status ERROR`, log `state/agy-logs/20261130-062028-*`) instead of trying the next model in the tier, like it does for quota. A capacity 503 should skip to the next model without marking it exhausted. The review went to Codex instead.
+- **Item 4 (mtw2's jail ask) is the next PR.** Cause found: `sandbox-run`, which the python/pytest shims call, mounts an empty tmpfs on `$HOME` and binds only `/usr`, `/etc`, uv and cwd, so the jail's read-only extras (the M2TW folder, partikus, jscrub, rhcsa-lab's simulator) aren't visible to code run through it. mtw2's 11-30 05:45 job got FileNotFoundError on the game files that way. Plan: the jail hands sandbox-run its mounted extras list through a read-only file; recreate only the `~/.steam/steam` symlink (the folder `~/.steam` holds `steam.token`, so never mount it); and add a host-visible per-project scratch dir (`~/.cache/agy-scratch/<project>`) that agy's ad-hoc scripts survive in, named in the prompt preamble.
+
 ## 2026-11-30 — stray files landed
 
 - The main checkout's uncommitted `config/preflight-trusted.txt` and `uv.lock` changes and the untracked `global-skills/{agent-incident-damage-audit,land-another-sessions-work,pin-upstream-gpu-tool}` were all legitimate, and they're committed now (CHANGELOG). Who made them isn't recorded; they were already present when the local-claude session started (git status at its start).
