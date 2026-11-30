@@ -94,6 +94,13 @@ TIMEOUT_S = float(_setting("ASK_LOCAL_TIMEOUT", "300"))
 # over a 107 s wake. Lease windows: Ollama loaded the 9B in 29 s; Heretic woke in 107 s.
 WAKE_GIB = float(_setting("ASK_LOCAL_WAKE_GIB", "2.5"))
 LOAD_TTL_S = {"ollama": 120, "openai": 240}
+# llama-server can abort its reload on wake from sleep (llama.cpp #30528, closed unmerged)
+# and Docker restarts it. A dropped connection or a 503 then means "wait for /health and
+# retry once", like local_chat._ask_heretic. 2026-11-30: Docker restarted it 2 s after the crash; reload time unmeasured.
+WAKE_WAIT_S = 240
+WAKE_POLL_S = 2
+_sleep = time.sleep
+_clock = time.monotonic
 _log_env = _setting("ASK_LOCAL_LOG")
 LOG_PATH = None if _log_env == "" else Path(_log_env or _REPO / "state" / "ask_local.jsonl")
 _DEFAULT_LOG = object()
@@ -222,13 +229,32 @@ class LocalClient:
                 "tokens_in": data.get("prompt_eval_count"),
                 "tokens_out": data.get("eval_count")}
 
+    def _wait_for_health(self) -> bool:
+        t0 = _clock()
+        while True:
+            try:
+                if self.http.get("/health", timeout=5).status_code == 200:
+                    return True
+            except httpx.HTTPError:
+                pass
+            if _clock() - t0 >= WAKE_WAIT_S:
+                return False
+            _sleep(WAKE_POLL_S)
+
     def _post_openai(self, body: dict, model: str) -> dict:
-        try:
-            r = self.http.post("/v1/chat/completions", json=body, timeout=TIMEOUT_S)
-        except httpx.TimeoutException as e:
-            return {"error": "timeout", "detail": f"no reply within {TIMEOUT_S:.0f}s ({e})"}
-        except httpx.HTTPError as e:
-            return {"error": "backend_unreachable", "detail": f"{OLLAMA_URL}: {e}"}
+        for attempt in (1, 2):
+            try:
+                r = self.http.post("/v1/chat/completions", json=body, timeout=TIMEOUT_S)
+            except httpx.TimeoutException as e:
+                return {"error": "timeout", "detail": f"no reply within {TIMEOUT_S:.0f}s ({e})"}
+            except httpx.HTTPError as e:
+                if attempt == 1 and self._wait_for_health():
+                    continue
+                waited = f" (waited {WAKE_WAIT_S}s for /health)" if attempt == 1 else ""
+                return {"error": "backend_unreachable", "detail": f"{OLLAMA_URL}: {e}{waited}"}
+            if r.status_code == 503 and attempt == 1 and self._wait_for_health():
+                continue
+            break
         if r.status_code >= 400:
             return {"error": "backend_error", "detail": f"HTTP {r.status_code}: {_err_text(r)}"}
         data = r.json()

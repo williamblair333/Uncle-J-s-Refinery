@@ -5,6 +5,9 @@
 ## 2026-11-30 — index_local wording
 
 - **Fixed:** CLAUDE.md said "`index_local` needs explicit `paths=`", and agy read it as `paths` instead of `path`. lanscout's agy job got "'path' is a required property". The line now says `path=` (root) is required and `paths=[…]` is added on top (jdocmunch 1.151.6 schema). Same note in ROUTING-REFERENCE.
+## 2026-11-30 — ask_local survives a Heretic wake crash
+
+- **Fixed:** `ask_local` (on the llama-server backend at :8090) returned `backend_unreachable` when Heretic crashed reloading after idle sleep (llama.cpp #30528; CUDA OOM on wake, Docker restarted the container 2 s later). lanscout's `summarize_local` hit it at 10:11Z. `ask_heretic` already waited for `/health` and retried once; `ask_local` now does the same on a dropped connection or a 503 (up to 240 s). Timeouts aren't retried. Five tests added.
 
 ## 2026-11-30 — writing-docs skill
 
