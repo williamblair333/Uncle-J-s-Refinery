@@ -198,19 +198,127 @@ def test_timeout_is_a_structured_error(tmp_path):
 def test_summarize_reads_file_server_side(tmp_path):
     doc = tmp_path / "notes.md"
     doc.write_text("The deploy failed because the disk was full.")
-    seen = {}
+    calls = []
 
     def handler(request):
-        seen["body"] = json.loads(request.content)
+        calls.append(json.loads(request.content))
         return httpx.Response(200, json=_chat_reply("Disk full broke the deploy."))
 
     out = server.summarize(_client(handler, tmp_path), path=str(doc), focus="root cause")
 
     assert out["text"] == "Disk full broke the deploy."
-    prompt = seen["body"]["messages"][-1]["content"]
+    assert len(calls) == 1
+    assert "chunks" not in out
+    prompt = calls[0]["messages"][-1]["content"]
     assert "disk was full" in prompt
     assert "root cause" in prompt
     assert out["input_chars"] == len(doc.read_text())
+
+
+def test_summarize_chunks_and_combines(tmp_path, monkeypatch):
+    monkeypatch.setenv("ASK_LOCAL_CTX_TOKENS", "8192")
+    calls = []
+
+    def handler(request):
+        calls.append(request.url.path)
+        if request.url.path == "/props":
+            return httpx.Response(200, json={"default_generation_settings": {"n_ctx": 1024}})
+        body = json.loads(request.content)
+        prompts.append(body["messages"][-1]["content"])
+        assert len(prompts[-1]) + body["max_tokens"] * 3 <= 1024 * 3 // 4 * 3
+        if len(prompts) == 5:
+            return httpx.Response(200, json=_oai_reply("word " * 40 + "extra"))
+        return httpx.Response(200, json=_oai_reply(f"summary {len(prompts)}"))
+
+    prompts = []
+    client = _oai_client(handler, tmp_path)
+    paragraphs = ["A" * 850, "B" * 850, "C" * 1500]
+    content = "\n\n".join(paragraphs)
+    out = server.summarize(client, text=content, max_words=40, focus="timeline")
+
+    assert out["chunks"] == 4
+    assert out["text"] == " ".join(["word"] * 40)
+    assert out["input_chars"] == len(content)
+    assert calls == ["/props"] + ["/v1/chat/completions"] * 5
+    assert all("Focus on: timeline." in prompt for prompt in prompts)
+    documents = [prompt.split("<document>\n")[1].split("\n</document>")[0] for prompt in prompts]
+    assert documents[:2] == [p + "\n\n" for p in paragraphs[:2]]
+    assert "".join(documents[:4]) == content
+    assert documents[4] == "\n\n".join(f"summary {i}" for i in range(1, 5))
+    assert client.context_tokens() == 1024
+    assert calls.count("/props") == 1
+
+
+def test_summarize_reports_failing_chunk(tmp_path, monkeypatch):
+    monkeypatch.setenv("ASK_LOCAL_CTX_TOKENS", "1024")
+    calls = []
+
+    def handler(request):
+        calls.append(request)
+        if len(calls) == 2:
+            return httpx.Response(500, json={"error": "failed"})
+        return httpx.Response(200, json=_chat_reply("partial"))
+
+    out = server.summarize(_client(handler, tmp_path), text="a" * 4000, max_words=40)
+    assert out["error"] == "ollama_error"
+    assert out["chunk"] == 2
+    assert "Chunk 2" in out["detail"]
+    assert "text" not in out
+    assert len(calls) == 2
+
+
+def test_summarize_refuses_more_than_chunk_cap(tmp_path, monkeypatch):
+    monkeypatch.setenv("ASK_LOCAL_CTX_TOKENS", "1024")
+    monkeypatch.setenv("ASK_LOCAL_MAX_CHUNKS", "2")
+    calls = []
+
+    def handler(request):
+        calls.append(request)
+        return httpx.Response(200, json=_chat_reply("unexpected"))
+
+    out = server.summarize(_client(handler, tmp_path), text="a" * 3500, max_words=40)
+    assert out["error"] == "too_large"
+    assert out["chunks"] == 3
+    assert "3 chunks" in out["detail"]
+    assert calls == []
+
+
+def test_summarize_refuses_oversized_combine_prompt(tmp_path, monkeypatch):
+    monkeypatch.setenv("ASK_LOCAL_CTX_TOKENS", "1024")
+    calls = []
+
+    def handler(request):
+        calls.append(request)
+        return httpx.Response(200, json=_chat_reply("long summary " * 80))
+
+    out = server.summarize(_client(handler, tmp_path), text="a" * 2500, max_words=40)
+    assert out["error"] == "too_large"
+    assert "Combined partial summaries" in out["detail"]
+    assert len(calls) == 2
+
+
+@pytest.mark.parametrize("configured, expected", [(None, 8192), ("4096", 4096)])
+def test_unreachable_props_uses_the_fallback_until_props_answers(tmp_path, monkeypatch, configured, expected):
+    # A fallback taken while Heretic wakes must not stick: ask again, cache only a real answer.
+    if configured is None:
+        monkeypatch.delenv("ASK_LOCAL_CTX_TOKENS", raising=False)
+    else:
+        monkeypatch.setenv("ASK_LOCAL_CTX_TOKENS", configured)
+    calls, up = [], []
+
+    def handler(request):
+        calls.append(request.url.path)
+        if not up:
+            raise httpx.ConnectError("refused", request=request)
+        return httpx.Response(200, json={"default_generation_settings": {"n_ctx": 32768}})
+
+    client = _oai_client(handler, tmp_path)
+    assert client.context_tokens() == expected
+    assert client.context_tokens() == expected
+    up.append(1)
+    assert client.context_tokens() == 32768
+    assert client.context_tokens() == 32768
+    assert calls == ["/props"] * 3
 
 
 def test_summarize_requires_exactly_one_source(tmp_path):
@@ -284,6 +392,19 @@ SCHEMA = {
     "properties": {"name": {"type": "string"}, "age": {"type": "integer"}},
     "required": ["name", "age"],
 }
+
+
+def test_extract_refuses_over_budget(tmp_path, monkeypatch):
+    monkeypatch.setenv("ASK_LOCAL_CTX_TOKENS", "4096")
+    calls = []
+
+    def handler(request):
+        calls.append(request)
+        return httpx.Response(200, json=_chat_reply("unexpected"))
+
+    out = server.extract(_client(handler, tmp_path), "Get the person.", SCHEMA, text="a" * 3500)
+    assert out["error"] == "too_large"
+    assert calls == []
 
 
 def test_extract_constrains_output_to_schema(tmp_path):

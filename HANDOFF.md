@@ -1,5 +1,11 @@
 # Handoff — Uncle J's Refinery
 
+## 2026-11-30 — summarize_local chunks; agy kept at a human pace
+
+- **summarize_local chunking landed** (CHANGELOG; jigsaw's ask in requests/inbox/2026-11-30-agy-lint-and-server-commit.md "Added 11:30"). Restart sessions or `/mcp` reconnect ask_local to load it. The local-claude note in that section (Heretic back to 32k after a 131k session) is PR #439's to handle; Heretic is at 32k now.
+- **agy and Google's terms (William 11-30):** the Antigravity FAQ says wrapping `agy -p` in a third-party coding agent (Claude Code named) is a ToS breach on consumer plans that can suspend the account; ask_agy is exactly that. William's answer: keep agy, "use it like a human would while still working towards accomplishing our goals". Measured 11-29/30: 119 agy calls in 24 h, up to 29 an hour and 12 in 10 minutes. **Next: pacing in the wrapper** (one job at a time across sessions, a minimum gap between starts, an hourly cap that routes to Codex, no rapid model-hopping after a 429). No TOS_VIOLATION/account_suspended in 697 logs as of 11-30. If one appears, stop agy and tell William.
+- **The 11-30 Gemini "quota" marks were real 429s** (`RESOURCE_EXHAUSTED: Individual quota reached`, reset 13:14 UTC), not the zero-token rule, even though William's usage page showed 0%. Open lead: jailed jobs use their own `just agy-login` token, maybe a different account or bucket.
+
 ## 2026-11-30 — stray files landed
 
 - The main checkout's uncommitted `config/preflight-trusted.txt` and `uv.lock` changes and the untracked `global-skills/{agent-incident-damage-audit,land-another-sessions-work,pin-upstream-gpu-tool}` were all legitimate, and they're committed now (CHANGELOG). Who made them isn't recorded; they were already present when the local-claude session started (git status at its start).

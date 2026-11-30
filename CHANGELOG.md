@@ -2,6 +2,10 @@
 
 ---
 
+## 2026-11-30 — summarize_local splits what doesn't fit
+
+- **Fixed:** `summarize_local` sent any file up to 256 KB to the model whole, whatever its context (jigsaw 11-30: a 48 KB file while Heretic was at 131k context, then the wake crash). It now reads the context size from llama-server's `/props` (32768 on Heretic, checked live), else `ASK_LOCAL_CTX_TOKENS` (default 8192). Input that fits takes one call as before. Larger input is split on paragraph breaks, each part is summarized, and the parts are combined; the result gets `chunks: N`. Over `ASK_LOCAL_MAX_CHUNKS` (default 12) it refuses with `too_large` before calling the model. A failed part returns that error and its index, never a partial summary. `extract_local` refuses input over its budget instead of letting the model truncate it. Only a real `/props` answer is cached, so a lookup during Heretic's wake doesn't pin the 8k fallback. Written by Codex, reviewed and run here: 61 passed.
+
 ## 2026-11-30 — stray skills, lock and preflight list committed
 
 - **Fixed:** three global skills had been live since Nov 28–29 (symlinked into `~/.claude/skills`) but were never committed: `agent-incident-damage-audit`, `land-another-sessions-work`, `pin-upstream-gpu-tool`. The healthcheck failed on `untracked-skills` the whole time; its hint says auto-maintain commits these, but auto-maintain never pushes. They're now committed and listed in `docs/SKILLS.md`.
