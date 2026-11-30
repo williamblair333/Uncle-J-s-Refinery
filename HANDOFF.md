@@ -1,5 +1,9 @@
 # Handoff — Uncle J's Refinery
 
+## 2026-11-30 — index_local wording
+
+- **CLAUDE.md index_local line reworded** (CHANGELOG). After merge, run `scripts/refinery-doctor.sh --fix` and `features/antigravity/install_rules.py` to deploy.
+- **agy hit the "globs not supported" sandbox error again** (lanscout 11-30 05:13 local) despite the BypassSandbox rule; the run_command args it sent weren't checked. The wrapper failed the job loudly, as intended. Only 4 of 17 agy jobs were `ok` on 11-30 by 10:15Z (5 tool-call failures, 4 print timeouts, 2 auto-denied, 2 brief_lint). The rules-only fix isn't holding for Gemini Flash; the next step is mechanical (keep `**` globs out of agy's sandbox config, or set the bypass in the wrapper).
 ## 2026-11-30 — ask_local wake retry
 
 - **ask_local now waits out a Heretic wake crash** (CHANGELOG). Restart sessions (or `/mcp` reconnect ask_local) to load it. The stopgap now exists twice (`local_chat._ask_heretic`, `ask_local`); the real fix (no idle sleep, or a llama.cpp fix for #30528) is still William's call (memory: heretic-wake-refit-watch).
