@@ -1,5 +1,15 @@
 # Handoff — Uncle J's Refinery
 
+## 2026-11-30 (b6 session end) — START HERE: no open PRs; local AI is the fallback
+
+- **Every Refinery PR is merged** (Gitea shows none open): #439, #449, #450, #452, #453, #455, #456, #457, then #416 and #406 from earlier sessions, each after green CI. #416's self-work-budget message was already superseded by #450, so only its two `server.py` hints landed.
+- **Deployed on this host:** `refinery-doctor.sh --fix` (CLAUDE.md for #450 and #416), `install_rules.py`, `apply_permissions.py` (agy may read/write `~/.cache/agy-scratch/`, tested with an edits=True job), `install-reliability.sh` (tool-pick-gate Stop hook), and the 04:45 `uncle-j-agy-scratch-clean` cron line, added by hand (crontab backup in the b6 scratchpad). **Sessions need `/mcp` reconnect of ask_local and delegate**, or a restart, to load the server changes.
+- **GPU is in `just gpu mtw2` mode** (`state/gpu-mode`): Heretic has the whole GPU, Ollama is stopped, Klarheit's timers are off. `just gpu shared` undoes it. The human rebuild guide is `docs/LOCAL-AI.md`.
+- **At session end jigsaw's local-claude session was running in the Refinery folder** (it started before #457's recipe fix) with Heretic at 2 × 128k. Once it's done: `just heretic up -d --force-recreate` to get the faster 2 × 32k back.
+- **Told:** jigsaw (`/opt/proj/jigsaw/requests/inbox/2026-11-30-local-llm-all-clear.md`), mtw2 (`/opt/proj/games/mtw2/requests/inbox/2026-11-30-delegate-recovery-notice.md`), gitea-7f (CI) and gitea-40 (agy scratch).
+- **Next, small fixes filed below:** `gpu-mode.sh` fails without an Ollama container; the source-read guard blocks reads under `/opt/models`; `scripts/gen-skills-reference.py` cuts a description at "e.g." (`pin-upstream-gpu-tool`), so `docs/SKILLS.md` was left un-regenerated (it would also bump totals 86 → 89).
+- **Untracked in the main checkout, not this session's:** empty files `Motion` and `VHS_VideoCombine` (11-28, probably a stray ComfyUI redirect), `.serena/`, and two new `scout/finds/` pages for the scout to commit.
+
 ## 2026-11-27 — brief_lint false positives (from rhcsa-lab)
 
 - **Branch `test/brief-lint-quoted-content`:** two strict-xfail tests reproduce brief_lint reading file content a brief tells agy to write as read/run requests (CHANGELOG 11-27). 19 pass, 2 xfail.

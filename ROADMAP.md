@@ -408,6 +408,11 @@ Completed items age out after ~4 weeks.
   `openai-compatible` is not in `_EMBED_AUTO_DETECT_ORDER` and is never auto-selected.
   Corrected in SECURITY.md with the evidence. If the narrower version is worth tracking,
   it needs its own issue.
+## Recently completed (2026-11-30 — local AI is a real fallback)
+
+- **Local first, and usable** (PRs #450, #452, #439, #457): ask_local goes before agy/Codex for summaries, extraction and drafts. Heretic stays loaded with the whole GPU (`just gpu mtw2`). `just local-claude` runs all of Uncle J on Heretic when cloud quota is out. `docs/LOCAL-AI.md` is the from-scratch guide.
+- **CI on the MX runner** (#456): every job on `mx-25` with `timeout-minutes`, after the 11-30 Ubuntu mirror outage.
+
 ## Recently completed (2026-10-26 — offload first)
 
 - **agy and Heretic do the work** (PRs #218–#225): task tiers with quota fallback and correct
