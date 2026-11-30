@@ -1,5 +1,14 @@
 # Handoff — Uncle J's Refinery
 
+## 2026-11-30 — delegate crash found; agy runs tests in other jails
+
+- **Delegate "Connection closed" was a cancelled call finishing late** (CHANGELOG). Any TaskStop or Esc on a long `ask_agy`/`ask_codex` armed it; the server died when that job ended, up to minutes later. Fixed with a regression test. **Restart sessions (or `/mcp` reconnect delegate) to load it.** A cancelled job still holds the agy/codex lock until it ends, so the next call waits (unchanged).
+- **Upstream candidate:** the MCP python SDK kills the whole server on a late reply after cancel (`mcp/shared/session.py` `assert not self._completed`). Worth an issue on modelcontextprotocol/python-sdk; not filed.
+- **agy in another project's jail** can now find `sandbox-run` and `uv` (spore's 11-30 failure). Not yet re-run from spore: ask spore to try `pytest` through agy again.
+- **Codex obeys AGENTS.md** and refused to read files because it has no jCodemunch. AGENTS.md now allows standard tools when the MCP tools are missing.
+- **Host-only test failure:** `tests/test_delete_guard.py::test_allows[for f in a b; do rm -f /tmp/$f.txt; done]` fails on dma64 but passes in CI (main 904a083 green). Not investigated.
+- **session-edit-guard false positive:** it blocked a write to this session's own scratchpad because another session's scratchpad is also under `/tmp`. It should compare session folders, not `/tmp` as a whole.
+
 ## 2026-11-29 (late night) — agy fallback trouble: William's answers pending
 
 - **agy rules block** now says filler like `true` is denied, one bare command per call, never `bash -c`/`sh -c`, never `git -C` (CHANGELOG). That closes the rules-block half of the "one denied command kills a whole headless agy job" item below. The deployed rules are 23,829 of agy's 24,000 characters, counting William's own 490 (the size test checks this), so the next rule means trimming something. Run `features/antigravity/install_rules.py` after merge. Still open from that item: the unsafe `command(bash)` fix_cause hint, and letting a denial go back to the model instead of ending the run.

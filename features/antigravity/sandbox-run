@@ -20,8 +20,8 @@ args=(--ro-bind /usr /usr --symlink usr/bin /bin --symlink usr/lib /lib --symlin
       --symlink usr/sbin /sbin --ro-bind /etc /etc --dev /dev --proc /proc --tmpfs /tmp
       --tmpfs "$HOME" --dir /run --dir /run/sandbox-run-inside)
 # uv itself (wherever it is installed), the Pythons it manages, and its cache (uv locks it)
-if uv="$(command -v uv)"; then
-    # System PATH for these two: the caller's PATH may shim them, and a shim comes back here.
+if uv="$(PATH="$HOME/.local/bin:$HOME/.cargo/bin:/usr/local/bin:/usr/bin:/bin" command -v uv)"; then
+    # Resolve uv outside the shim PATH. The inner sandbox cannot execute the outer shim.
     real="$(PATH=/usr/bin:/bin readlink -f "$uv")"
     tool="$(PATH=/usr/bin:/bin dirname "$(PATH=/usr/bin:/bin dirname "$real")")"        # .../venvs/uv for a pipx install
     case "$tool" in "$HOME"/*) args+=(--ro-bind "$tool" "$tool") ;; esac

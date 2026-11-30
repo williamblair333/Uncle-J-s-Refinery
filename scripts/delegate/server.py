@@ -1013,6 +1013,11 @@ async def keep_alive(ctx, pinging: bool, fn, *args, lock=None, label: str = "agy
             box["error"] = e
         finally:
             done.set()
+    # The worker thread can't be interrupted, so a call the client cancelled still ends here with a
+    # result. The SDK already answered "Request cancelled"; replying again trips its
+    # `assert not self._completed` and kills the whole server (2026-11-30, twice). Raise the
+    # pending cancel instead, which the SDK drops quietly.
+    await anyio.lowlevel.checkpoint_if_cancelled()
     if "error" in box:
         raise box["error"]
     return box["result"]

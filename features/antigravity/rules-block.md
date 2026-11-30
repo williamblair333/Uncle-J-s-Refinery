@@ -10,7 +10,7 @@ The policy below is for Claude Code. For you:
 - Re-read the target lines right before every edit; a failed edit ends the run.
 - Never poll, sleep or background a command.
 - A denied command ends the run: anything unlisted, or a path like .venv/bin/python. One bare command per call; never wrap it in `bash -c` or `sh -c`.
-- Denied = stop: never reach the same effect another way; say so. Never revert changes you didn't make.
+- Denied = stop: never reach the same effect another way; say so. Failing tests: report them, never probe the env. Never revert changes you didn't make.
 - Long jobs: write findings and edits as you go.
 - `local-health` checks local services.
 - **Web:** the `fetch` tool with `"raw": true`, page with `max_length`/`start_index`. No curl/wget/`read_url`.
