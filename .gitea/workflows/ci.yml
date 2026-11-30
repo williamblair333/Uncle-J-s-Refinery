@@ -1,8 +1,11 @@
 name: CI
 
-# Runs on the self-hosted Gitea runner, label ubuntu-24.04 = catthehacker/ubuntu:act-24.04
-# job containers. Not ubuntu-latest (act-22.04 there): tests run /usr/bin/python3 directly
-# and need 3.11+ (tomllib), PyYAML and a Pillow with getbbox(alpha_only=), like GitHub's 24.04.
+# Runs on the self-hosted Gitea runner, label mx-25 = local/mx-runner:25 (Debian 13 trixie +
+# MX 25 repo + node 22, python3 3.13; see gitea-infra docs/reference/runner-labels.md).
+# Policy (William, 2026-11-30): MX first, Debian second, Ubuntu last resort. Jobs run as root
+# and the image has no sudo. tests run /usr/bin/python3 directly and need 3.11+ (tomllib),
+# PyYAML and a Pillow with getbbox(alpha_only=) — Debian 13 has all three.
+# Every job has timeout-minutes: on 2026-11-30 an unreachable apt archive hung a job for 45+ min.
 # Moved here from .github/workflows on 2026-11-22; GitHub Actions is off for this repo.
 # The Gitea stack is on-demand: CI runs while it is up, and PRs are opened on Gitea,
 # so a PR gets its run when it is opened. scripts/ci_red_alert.py reads main's status here.
@@ -28,7 +31,8 @@ jobs:
   # ── 1. Bash syntax + static analysis ───────────────────────────────────────
   lint:
     name: Lint shell scripts
-    runs-on: ubuntu-24.04
+    runs-on: mx-25
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
 
@@ -38,15 +42,16 @@ jobs:
       # Job containers start with empty apt lists, hence the update.
       - name: shellcheck
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y shellcheck
+          apt-get update -qq
+          apt-get install -y shellcheck
           find . -name '*.sh' ! -path './.venv/*' ! -path './_review/*' \
             | xargs shellcheck --severity=error --exclude=SC1091
 
   # ── 2. Python package installation on a fresh Debian/Ubuntu image ──────────
   install-smoke:
     name: Package install smoke test
-    runs-on: ubuntu-24.04
+    runs-on: mx-25
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
 
@@ -68,7 +73,8 @@ jobs:
   # ── 3. Auxiliary installer syntax (reliability, guardrails, langfuse) ──────
   aux-syntax:
     name: Auxiliary installer syntax
-    runs-on: ubuntu-24.04
+    runs-on: mx-25
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
 
@@ -85,7 +91,8 @@ jobs:
   # Needs uv (full sync: httpx, mcp, the munch packages), git and jq.
   test-suite:
     name: pytest (full suite)
-    runs-on: ubuntu-24.04
+    runs-on: mx-25
+    timeout-minutes: 30   # usually 4-8 min
     permissions:
       contents: read
     steps:
@@ -111,9 +118,9 @@ jobs:
       # Pillow: the tests/test_comfy.py region test runs `just image --region` under /usr/bin/python3.
       - name: apt packages (bubblewrap, jq, Pillow)
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y bubblewrap jq python3-pil python3-yaml
-          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+          apt-get update -qq
+          apt-get install -y bubblewrap jq python3-pil python3-yaml
+          sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
 
       - name: git identity (tests build real repos and commit)
         run: |
@@ -137,17 +144,17 @@ jobs:
   # gate tests run in test-suite above.
   jscrub-audit:
     name: jscrub unit tests + audit
-    runs-on: ubuntu-24.04
+    runs-on: mx-25
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
 
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.11"
+      # No actions/setup-python: its CPython builds target Ubuntu. The image's python3 is 3.13.
+      - name: Python version
+        run: python3 --version
 
       - name: jscrub unit tests
-        run: python scripts/jscrub/test_cli.py
+        run: python3 scripts/jscrub/test_cli.py
 
       - name: jscrub check-vendor + canary + audit
         run: ./scripts/jscrub/audit-repo.sh

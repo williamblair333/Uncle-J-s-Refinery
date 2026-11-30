@@ -479,6 +479,24 @@ else
         else
             ok "ask-gate Stop hook already wired in settings.json"
         fi
+
+        # Wire tool-pick-gate Stop hook: a reply recommending tools that no recent alternatives
+        # scan covers gets one forced retry (scripts/tool_pick_gate.py). Same shape as ask-gate.
+        _tp_already=$(jq '[.hooks.Stop[]?.hooks[]?.command // ""] | map(select(contains("tool-pick-gate.sh"))) | length' "$_settings" 2>/dev/null || echo 0)
+        if [ "$_tp_already" -eq 0 ]; then
+            _tmp=$(mktemp)
+            jq '
+              .hooks.Stop += [
+                {"hooks":[{"type":"command","command":"bash ~/.claude/hooks/discipline/tool-pick-gate.sh || exit 0","timeout":10}]}
+              ]
+            ' "$_settings" > "$_tmp" \
+              && jq -e '.hooks.Stop | length > 0' "$_tmp" >/dev/null \
+              && mv "$_tmp" "$_settings" \
+              && ok "tool-pick-gate Stop hook wired into settings.json" \
+              || { warn "jq transform failed — settings.json unchanged"; rm -f "$_tmp"; }
+        else
+            ok "tool-pick-gate Stop hook already wired in settings.json"
+        fi
     else
         warn "settings.json not found — run install-guardrails.sh first, then re-run this script"
     fi

@@ -6,6 +6,48 @@
 - **CI exists:** Gitea Actions (`.gitea/workflows/ci.yml`, since #403). The 11-25 line below saying "no CI anywhere" is stale. Read runs with `/api/v1/repos/bill/Uncle-J-s-Refinery/actions/tasks` (memory: ci-red-behind-gitea). Main's "Package install smoke" failed once at 4eca116 (run 3400) and passed at the next commit; watch for a flake.
 - **William 11-30 on the Gemini 429s:** not a second login; his guess is that agy knows it's being delegated and throttles. The pacing (#446) is the answer to that for now.
 
+## 2026-11-30 — local-claude + tool-pick gate
+
+- **`just local-claude check` passes** (11-30 b6, after the GPU went to `just gpu mtw2`): from 2 × 32k the launcher resized Heretic to 2 × 131072 and answered in 262 s (871 s / timeouts before, when Heretic had 3 GB of GPU). State lives per checkout: run it from the main checkout, or copy `state/gpu-mode` into a worktree, or it restarts Heretic in shared mode. CI's 3 tool-pick-gate failures were the missing CI dictionary; the tests now bring their own word list.
+- **After a local-claude session** Heretic stays at 2 × 128k, which makes ask_local 3-4× slower while the CPU is busy. `just heretic up -d --force-recreate` restores 2 × 32k.
+- **After merge, deploy:** run `./install-reliability.sh` to wire the tool-pick-gate Stop hook into settings.json (the discipline/ symlink is picked up by its glob). Session d8 also asked for `scripts/refinery-doctor.sh --fix` and `features/antigravity/install_rules.py` for #437/#438.
+- **Open follow-ups:**
+  1. session-edit-guard treated local-claude check's headless `claude` (cwd `/tmp/tmp.*`) as a live session and blocked all of `/tmp`, scratchpads included. It should key on that process's own directory.
+  2. agy (Gemini Flash) is still auto-denied `python3 -c` and `bash scripts/lint.sh` in headless mode (2 of today's runs here; spore reported the same).
+  3. Test Qwen Code as the local backup (cheapest test in the alternatives report).
+  4. Codex review (2026-11-30) known limits, not fixed: the gate misses a plain-text name with no bold and no "X or Y" ("I recommend the opencode agent"); scan coverage reuses the download gate's substring matcher (a scan of "OpenCode" covers "OpenCode Router"; 3-letter names never match); the proxy doesn't decode chunked request bodies (Claude Code sends Content-Length); the installer's "already wired" check matches any command containing the hook name, like ask-gate's.
+  5. **PR #439 is open, not merged.** Merge it after (a) `just local-claude check` passes; the second run also missed: 871 s to the first answer, with swap still full. And (b) CI is green. CI's only failure, `test_delete_guard.py::test_allows[for f in a b; do rm -f /tmp/$f.txt; done]`, fails on origin/main 2501653 too, so it isn't from this PR: delete-guard now blocks a `/tmp/$f` loop variable.
+  6. mtw2-75 asks for agy's jail: bind-mount `~/.local/share/Steam/steamapps/common` read-only and give it a host-visible scratch dir instead of the tmpfs `/tmp`. Without that, the sim tests skip silently: agy shows "4 skipped" where the host shows 1.
+  7. Grok and Claude as delegate targets from a local session: `ask_openai` needs an xAI key (William's call); an `ask_claude` tool isn't built.
+
+## 2026-11-30 (b6) — START HERE: local LLM delegatable; #449, #453 still open
+
+- **#450 and #452 merged and deployed** (cb3fd42). Doctor `--fix` and `install_rules.py` ran, and Heretic was recreated. Restart sessions, or `/mcp` reconnect ask_local + delegate, to load them.
+- **GPU switched to `just gpu mtw2 --accept-klarheit-loss`** (William 11-30: local delegation is top priority; Klarheit is shelved). In shared mode Heretic got 3 GB of VRAM, with 7.3 GB held for an Ollama that had been stopped for 47 h. Most of the MoE then ran on the CPU against mtw2's 4-core training run: 2.2 tok/s, and a 7k-token `summarize_local` took 265 s. In mtw2 mode it has 9.2 GB and 2 slots: the same call took **21.5 s** (correct), and a short call 0.25 s. `state/gpu-mode` keeps the mode across `up` and reboots. Klarheit's cycle timer is disabled; to undo, run `just gpu shared`.
+- **jigsaw told:** /opt/proj/jigsaw/requests/inbox/2026-11-30-local-llm-all-clear.md.
+- **CI runner outage:** archive.ubuntu.com and GitHub were unreachable from the runner (~13:10-13:30 UTC). Re-running the failed jobs passes (`POST /actions/runs/{run}/jobs/{job}/rerun`; a rerun renumbers the job ids, and a run with a job in progress refuses with 400). gitea-7f asked for: `timeout-minutes` on every job, and moving jobs that don't need Ubuntu to the `mx-25` runner label once it confirms that label is live (gitea-infra #22, docs/reference/runner-labels.md). Both are accepted and next for CI.
+- **Still open:** #449 (agy no-capacity; its red CI is probably the same outage, so re-run before debugging) and #453 (tell mtw2 after merge). See the c2 entry below.
+
+## 2026-11-30 — local LLM first by task shape
+
+- **Landed** (CHANGELOG). The hook is live at merge (symlink). Run `scripts/refinery-doctor.sh --fix` and `features/antigravity/install_rules.py` to deploy the CLAUDE.md change; restart sessions or `/mcp` reconnect ask_local for the project field.
+- **Measure in a week:** local calls per project from `state/ask_local.jsonl` (`project`) plus `state/delegate.jsonl` (heretic). Baseline 11-23..30: 13 local text calls, 435 agy+Codex. If local stays near zero, the next lever is a PreToolUse nudge on `Read` of a large log or transcript (suggest `summarize_local(path=)`); bench it on transcripts first (memory: watch-the-agents-text).
+
+## 2026-11-30 — Heretic always loaded
+
+- **Landed** (CHANGELOG). Deployed at merge: `just heretic up -d --force-recreate` with no render running, then restart sessions or `/mcp` reconnect ask_local and delegate, and restart `just chat` if it's up. Tell jigsaw-fe the local all-clear with fresh latency numbers (it asked: chunking loaded, wake crash dealt with, known latency).
+- **Watch:** OOMs in direct ComfyUI web-UI renders (they bypass the lease), and gpu_watch log lines restarting Heretic.
+
+## 2026-11-30 (c2 session end) — START HERE: four open PRs, Heretic deploy, two promised messages
+
+Each PR's own HANDOFF/CHANGELOG entry has the details. Merge only after its Gitea CI is green (read runs via `/api/v1/repos/bill/Uncle-J-s-Refinery/actions/tasks`; memory: ci-red-behind-gitea).
+1. **#449** (agy: no-capacity 503 → next model; `agy-scratch-clean` cron 04:45; read-only jobs may write scratch): **CI red on c4dfd3c: "Lint shell scripts" and "pytest (full suite)"** (runs 3483/3486, run page /actions/runs/1000). Local full suite passed except the known delete_guard case, so suspect shellcheck on the new install.sh cron line (escaped quotes) and a CI-only test. Diagnose from the run page, fix, re-run. After merge: `features/antigravity/apply_permissions.py`, add the 04:45 cron line on this host (or rerun install.sh's cron step), `/mcp` reconnect delegate.
+2. **#450** (local LLM first by task shape: self-work-budget message, CLAUDE.md, `project` in ask_local log): green on 3f63a08; e2512ba (main merged in) was still running. After merge: `scripts/refinery-doctor.sh --fix` and `features/antigravity/install_rules.py`.
+3. **#452** (Heretic stays loaded, render lease): CI was running. After merge, with no render running (`docker ps | grep comfyui`, nvidia-smi): `just heretic up -d --force-recreate`, then reconnect ask_local/delegate. Then measure a warm `summarize_local` and **message jigsaw-fe the local all-clear** (promised: chunking loaded, wake crash avoided, latency; William asked for it).
+4. **#453** (delegate-trouble recovery notice per model): CI not started at session end. After merge, **tell mtw2** it's in.
+- Worktrees /opt/proj/uj-wt-{cap,heretic,local,recov} hold those branches; remove each after its PR merges. /opt/proj/uj-wt-docs is this docs branch.
+- Measured 11-30 for the local-first decision: 7 days of 13 local text calls vs 220 agy + 215 Codex; Heretic warm 3.9 s (5/5 correct, thinking off), cold wake 233 s.
+
 ## 2026-11-30 — auto-maintain lands uv.lock by PR
 
 - **Landed** (CHANGELOG): the 03:00 job now opens (or adds to) one Gitea PR from an `auto/uv-lock-<date>` branch for any uv.lock it leaves dirty. **Merge those by hand after CI is green** (William 11-30: no auto-merge for now; revisit once a few have landed cleanly). Live from tonight's run, since cron runs the main checkout.
