@@ -515,6 +515,18 @@ def test_test_call_never_writes_to_real_log(tmp_path):
     assert lines[0]["tool"] == "ask"
 
 
+def test_log_names_the_calling_project(tmp_path, monkeypatch):
+    # 11-30: "no one even considers using local llm"; without a project field nobody could say who.
+    proj = tmp_path / "some-project"
+    proj.mkdir()
+    monkeypatch.chdir(proj)
+    c = _client(lambda r: httpx.Response(200, json={"message": {"content": "ok"}, "prompt_eval_count": 1,
+                                                    "eval_count": 1}), tmp_path)
+    server.ask(c, "hi")
+    [rec] = [json.loads(line) for line in c.log_path.read_text().splitlines()]
+    assert rec["project"] == "some-project"
+
+
 def test_ask_local_log_env_redirects_default_client(tmp_path, monkeypatch):
     custom = tmp_path / "custom.jsonl"
     monkeypatch.setenv("ASK_LOCAL_LOG", str(custom))

@@ -50,19 +50,17 @@ WebSearch/WebFetch for third-party library docs and say that you fell back.
 | Bounded work another model can do (see below) | **delegate** `ask_agy` (Gemini) | `ask_heretic`, then do it yourself |
 | Private / local-only material | **delegate** `ask_heretic` | ask_local, then do it yourself |
 | Images, video, speech | **delegate** `make_image` / `make_video` / `speak` | — |
-| Bulk, low-stakes grunt work (see below) | **ask_local** (local Ollama) | do it yourself |
+| Skim/summarize a file, extract fields, classify, first-draft prose (see below) | **ask_local** — *before* agy/Codex | do it yourself |
 
 If the first choice is unavailable, try the fallback and note it. Do **not**
 reach for `Read`, `Grep`, `Glob`, or `Bash` on files that any of the above
 tools can answer structurally.
 
-**ask_local** (`scripts/ask_local/server.py`, Ollama in `/opt/docker/ollama`) hands work to a
-~9B local model: `summarize_local` / `extract_local` on a file you'd otherwise read just to
-skim (pass `path=`, so the content never enters your context), `ask_local` for first drafts
-and classification. **Never for the final answer, code review, or anything where a wrong result
-gets acted on — verify what it returns.** It refuses credential-like paths and only ever
-returns `{"error": ...}` on failure, never raises. Each call is logged to
-`state/ask_local.jsonl` (counts and latency only) so its value can be measured.
+**ask_local** (`scripts/ask_local/server.py`) goes **before** agy/Codex for what it can do
+(William 11-30): skim a file you'd otherwise read (`summarize_local(path=)`; the content stays
+out of your context), pull fields out (`extract_local`), classify or first-draft prose
+(`ask_local`). **Never for the final answer, code review, or anything acted on unchecked.**
+Fails only as `{"error": ...}`; calls are logged to `state/ask_local.jsonl` with the project.
 
 ### Delegate by default — Claude tokens are the scarce resource
 **delegate** (`scripts/delegate/server.py`, user scope) offloads work off Claude:

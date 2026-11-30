@@ -2,6 +2,11 @@
 
 ---
 
+## 2026-11-30 — local LLM first for the work it can do
+
+- **Changed:** William 11-30: "no one even considers using local llm". In 7 days there were 13 local text calls against 220 agy and 215 Codex; only write-well used the local image tools. The cause: the self-work-budget hook (the one thing that changes what sessions do) named local models last, after agy and Codex, which are rarely both out. Its message now routes by the job's shape, local first. Skimming or summarizing a file goes to `summarize_local(path=)`, pulling fields to `extract_local`, classify/label/first-draft prose to `ask_local`; local output is a draft to check, never for code changes, review or a final answer. Code, research and review go to agy, then Codex. CLAUDE.md's routing row and ask_local paragraph say the same (paragraph shortened to stay under agy's 24,000-character rules cap).
+- **Added:** `state/ask_local.jsonl` rows carry `project`, so local use per project can be counted.
+
 ## 2026-11-30 — agy runs at a human pace
 
 - **Added:** agy starts are paced across every session on the host (William 11-30: keep agy but "use it like a human would"; Google's Antigravity FAQ bars wrapping `agy -p` in Claude Code on consumer plans). There's a 60 s minimum gap between real agy launches (a call waits up to 300 s for it), at most 12 launches in any rolling hour, and at most one fallback model after a quota failure within one call. A paced call returns `agy_paced` with `retry_after` and hint "use ask_codex". Local models, Codex, and calls refused before launch don't count. Shared state lives in `state/agy-pace.json` (flock + atomic replace; delete it to reset). `delegate_status` shows `agy_pace`. Knobs: `AGY_PACE_MIN_GAP_S`, `AGY_PACE_MAX_WAIT_S`, `AGY_PACE_PER_HOUR`, `AGY_PACE_MAX_HOPS`; `AGY_PACE_OFF=1` turns it off. Measured before: 119 launches in 24 h, up to 29 an hour and 12 in 10 minutes. No automation is disguised; this is pacing only.

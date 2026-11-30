@@ -169,7 +169,9 @@ class LocalClient:
     def _log(self, rec: dict) -> None:
         if self.log_path is None:
             return
-        rec = {"ts": datetime.now(timezone.utc).isoformat(timespec="seconds"), **rec}
+        # The server runs in the calling session's folder, so its name says which project used it.
+        rec = {"ts": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+               "project": os.path.basename(os.getcwd()), **rec}
         try:
             self.log_path.parent.mkdir(parents=True, exist_ok=True)
             with self.log_path.open("a") as f:
