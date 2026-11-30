@@ -27,17 +27,20 @@ slot_ctx() {  # smallest per-slot context Heretic serves, or empty if it is down
         | python3 -c 'import sys,json; s=json.load(sys.stdin); print(min(x["n_ctx"] for x in s))' 2>/dev/null || true
 }
 
-heretic_busy() {
+heretic_idle() {  # true only when a probe answers and every slot is idle; a failed probe is "busy"
     curl -s -m5 "$HERETIC/slots" 2>/dev/null \
-        | python3 -c 'import sys,json; sys.exit(0 if any(x.get("is_processing") for x in json.load(sys.stdin)) else 1)'
+        | python3 -c 'import sys,json; s=json.load(sys.stdin); sys.exit(0 if s and not any(x.get("is_processing") for x in s) else 1)' \
+        2>/dev/null
 }
 
-wait_heretic() {
+wait_heretic() {  # until the slot is big enough: the old container may still answer at first
+    local have=""
     for _ in $(seq 1 60); do
-        [[ -n "$(slot_ctx)" ]] && return 0
+        have="$(slot_ctx)"
+        [[ -n "$have" && "$have" -ge "$CTX" ]] && return 0
         sleep 3
     done
-    die "Heretic did not come up on $HERETIC (just heretic logs)"
+    die "Heretic did not come up with a ${CTX}-token slot on $HERETIC (last seen: ${have:-down}; just heretic logs)"
 }
 
 ensure_heretic() {
@@ -49,18 +52,24 @@ ensure_heretic() {
     if [[ "$(cat "$PROJ_ROOT/state/gpu-mode" 2>/dev/null)" == mtw2 ]]; then
         die "GPU is in mtw2 mode (Heretic ${have:-down}, 2 slots). Run 'just gpu shared' first, or set LOCAL_CLAUDE_CTX lower."
     fi
-    if [[ -n "$have" ]] && heretic_busy; then
-        die "Heretic is serving another request at ${have} ctx. Retry when it's idle, or run: HERETIC_CTX=$CTX just heretic up -d"
+    if [[ -n "$have" ]] && ! heretic_idle; then
+        die "Heretic is busy (or didn't answer) at ${have} ctx. Retry when it's idle, or run: HERETIC_CTX=$CTX just heretic up -d"
     fi
     echo "local-claude: starting Heretic with a ${CTX}-token slot (was ${have:-down})" >&2
     HERETIC_CTX="$CTX" HERETIC_NP=1 "$PROJ_ROOT/scripts/heretic.sh" up -d >&2
     wait_heretic
 }
 
-proxy_up() { curl -s -m3 "http://127.0.0.1:$PORT/local-claude/health" 2>/dev/null | grep -q '"ok": true'; }
+proxy_health() { curl -s -m3 "http://127.0.0.1:$PORT/local-claude/health" 2>/dev/null; }
+proxy_up() { proxy_health | grep -q '"ok": true'; }
 
 ensure_proxy() {
-    proxy_up && return 0
+    if proxy_up; then
+        local up
+        up="$(proxy_health | python3 -c 'import sys,json; print(json.load(sys.stdin).get("upstream",""))' 2>/dev/null)"
+        [[ "$up" == "${HERETIC%/}" ]] && return 0
+        die "the proxy on :$PORT forwards to $up, not $HERETIC. Run 'just local-claude stop' first."
+    fi
     mkdir -p "$PROJ_ROOT/state"
     nohup python3 "$PROJ_ROOT/scripts/local-claude/proxy.py" --port "$PORT" --upstream "$HERETIC" \
         >>"$PROXY_LOG" 2>&1 &
@@ -99,7 +108,8 @@ run_claude() {
 
 case "${1:-}" in
     stop)
-        pkill -f "scripts/local-claude/proxy.py" && echo "proxy stopped" || echo "proxy was not running"
+        if pkill -f "scripts/local-claude/proxy.py --port $PORT( |$)"; then echo "proxy on :$PORT stopped"
+        else echo "no proxy running on :$PORT"; fi
         ;;
     proxy)
         ensure_heretic; ensure_proxy
@@ -113,7 +123,7 @@ case "${1:-}" in
         out="$(cd "$tmp" && run_claude timeout 900 claude --settings "$SETTINGS" -p --max-turns 2 --output-format json \
             "Reply with exactly the word PONG and nothing else." 2>/dev/null || true)"
         if result="$(printf '%s' "$out" | python3 "$PROJ_ROOT/scripts/local-claude/proxy.py" --parse-result)" \
-            && [[ "$result" == *PONG* ]]; then
+            && [[ "$result" =~ ^[[:space:]\"\'\`*]*PONG[[:punct:]]*\ \( ]]; then  # the answer itself, not "I cannot say PONG"
             echo "PASS: $result"
         else
             echo "FAIL: $result" >&2

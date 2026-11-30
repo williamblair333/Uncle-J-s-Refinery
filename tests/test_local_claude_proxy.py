@@ -1,6 +1,9 @@
 """scripts/local-claude/proxy.py: fold mid-conversation system messages, keep the system prefix."""
 import importlib.util
 import json
+import subprocess
+
+import pytest
 import threading
 import time
 import urllib.error
@@ -67,6 +70,12 @@ def test_system_after_assistant_starts_a_user_turn_that_absorbs_the_tool_result(
     assert roles == ["user", "assistant", "user"]
     types = [b["type"] for b in out["messages"][2]["content"]]
     assert types == ["tool_result", "text"]  # tool_result must lead the turn after tool_use
+
+
+@pytest.mark.parametrize("d", [{"messages": None}, {"messages": "x"}, {"messages": [1, 2]}, {}])
+def test_malformed_messages_pass_through(d):
+    # Codex review 2026-11-30: {"messages": null} raised TypeError and dropped the connection
+    assert proxy.fix_request(d) == (d, 0)
 
 
 def test_roles_alternate_after_fix():
@@ -153,6 +162,18 @@ def test_parse_result_reports_error_and_missing_result():
     ok, summary = proxy.parse_result(err)
     assert not ok and "Prompt is too long" in summary
     assert proxy.parse_result("") == (False, "no result object in claude output")
+
+
+@pytest.mark.parametrize("result,ok", [
+    ("PONG (12 s, 1 turns)", True), ("**PONG** (12 s, 1 turns)", True), ('"PONG." (3 s, 1 turns)', True),
+    ("I cannot say PONG (3 s, 1 turns)", False), ("PONGO (3 s, 1 turns)", False),
+])
+def test_check_accepts_only_the_answer_itself(result, ok):
+    # the regex local-claude.sh's `check` applies to parse_result's summary (Codex review 2026-11-30)
+    src = (ROOT / "scripts" / "local-claude.sh").read_text()
+    pattern = src.split('[[ "$result" =~ ', 1)[1].split(" ]]", 1)[0]
+    r = subprocess.run(["bash", "-c", f'result="$1"; [[ "$result" =~ {pattern} ]]', "_", result])
+    assert (r.returncode == 0) is ok
 
 
 def test_health_endpoint():

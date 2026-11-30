@@ -51,6 +51,7 @@ def test_the_real_miss_fires():
     "**Ignored** — I'd try the tool later.",                                   # bold dictionary word
     "**Ignored.** I'd try the tool later.",                                    # ... with a period
     '| "Turn off" (suggested apps) | Obeyed | **Ignored.** Enterprise only |', # bench 2026-11-30: table row
+    "I don't recommend the **opencode** agent here.",                          # advice against (Codex review)
 ])
 def test_no_false_hit(text):
     assert tpg.picked_names(text) == []

@@ -59,6 +59,9 @@ RECOMMEND = re.compile(
     r"|(?:options?|alternatives?|choices?)\s*(?:are|include|:)"
     r"|instead[,:]?\s+(?:use|run|try)|use\s+(?:a\s+|an\s+)?(?:different|another|other)"
     r"|run\s+(?:a\s+|an\s+)?(?:different|another|other)|worth\s+(?:a\s+)?(?:look|trying|testing))\b", re.I)
+# Advice against a tool isn't a pick (Codex review 2026-11-30: "I don't recommend **opencode**").
+NEGATED = re.compile(r"\b(?:don['’]?t|do\s+not|wouldn['’]?t|would\s+not|never|not)\s+"
+                     r"(?:recommend|suggest|use|try|pick|go\s+with|switch\s+to)\b", re.I)
 TOOLISH = re.compile(
     r"\b(?:tools?|agents?|harness(?:es)?|clis?|librar(?:y|ies)|frameworks?|engines?|apps?|packages?"
     r"|plugins?|extensions?|servers?|services?|runtimes?|routers?|backends?|ides?|editors?"
@@ -108,7 +111,7 @@ def picked_names(text: str) -> list[str]:
         return []
     out: list[str] = []
     for sent in _SENTENCES.split(_MENTION.sub(" ", text)):
-        if not (RECOMMEND.search(sent) and TOOLISH.search(sent)):
+        if not (RECOMMEND.search(sent) and TOOLISH.search(sent)) or NEGATED.search(sent):
             continue
         cands = []
         for body, colon in BOLD.findall(sent):

@@ -49,9 +49,12 @@ def _text(content) -> str:
 
 def fix_request(d: dict) -> tuple[dict, int]:
     """Return (request with no system-role messages, how many were folded)."""
+    msgs = d.get("messages")
+    if not isinstance(msgs, list) or not all(isinstance(m, dict) for m in msgs):
+        return d, 0  # malformed: pass it through and let llama-server answer 400
     kept: list[dict] = []
     moved = 0
-    for m in d.get("messages", []):
+    for m in msgs:
         role = m.get("role")
         if role == "system":
             moved += 1
@@ -148,8 +151,8 @@ def make_handler(upstream: str):
                     d = None
                 if isinstance(d, dict):
                     d, moved = fix_request(d)
-                    rec.update(moved_system=moved, n_messages=len(d.get("messages", [])),
-                               n_tools=len(d.get("tools", [])))
+                    rec.update(moved_system=moved, n_messages=len(d.get("messages") or []),
+                               n_tools=len(d.get("tools") or []))
                     if moved:
                         body = json.dumps(d).encode()
             t0 = time.monotonic()

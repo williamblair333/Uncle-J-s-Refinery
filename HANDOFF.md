@@ -9,7 +9,8 @@
   1. session-edit-guard treated local-claude check's headless `claude` (cwd `/tmp/tmp.*`) as a live session and blocked all of `/tmp`, scratchpads included. It should key on that process's own directory.
   2. agy (Gemini Flash) is still auto-denied `python3 -c` and `bash scripts/lint.sh` in headless mode (2 of today's runs here; spore reported the same).
   3. Test Qwen Code as the local backup (cheapest test in the alternatives report).
-  4. Grok and Claude as delegate targets from a local session: `ask_openai` needs an xAI key (William's call); an `ask_claude` tool isn't built.
+  4. Codex review (2026-11-30) known limits, not fixed: the gate misses a plain-text name with no bold and no "X or Y" ("I recommend the opencode agent"); scan coverage reuses the download gate's substring matcher (a scan of "OpenCode" covers "OpenCode Router"; 3-letter names never match); the proxy doesn't decode chunked request bodies (Claude Code sends Content-Length); the installer's "already wired" check matches any command containing the hook name, like ask-gate's.
+  5. Grok and Claude as delegate targets from a local session: `ask_openai` needs an xAI key (William's call); an `ask_claude` tool isn't built.
 
 ## 2026-11-30 — index_local wording
 
