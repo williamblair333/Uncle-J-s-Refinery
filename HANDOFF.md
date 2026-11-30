@@ -1,5 +1,8 @@
 # Handoff — Uncle J's Refinery
 
+- **2026-11-29, from autark (PR `delegate-hints-name-codex`, for the owner to review):** the self-work hook and the
+  delegate fall-back hints now name `ask_codex`. Deploy with `refinery-doctor.sh --fix` once merged.
+
 ## 2026-11-30 (b6, late) — local AI documented for a human rebuild
 
 - **`docs/LOCAL-AI.md`** is the human guide; the cold reader answered 5/5 (CHANGELOG).
