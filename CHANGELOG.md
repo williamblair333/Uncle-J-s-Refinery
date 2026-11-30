@@ -2,6 +2,11 @@
 
 ---
 
+## 2026-11-30 — session end (b6): every PR merged, local AI deployed
+
+- **Changed (host, not repo):** GPU set to `just gpu mtw2 --accept-klarheit-loss` so Heretic has 9.2 GB instead of 3 GB. A 7k-token `summarize_local` went from 265 s to 21.5 s. Added the `uncle-j-agy-scratch-clean` cron line (04:45) from `install.sh` by hand.
+- **Merged:** #439, #449, #450, #452, #453, #455, #456, #457, #416 (server.py hints only; its hook message was superseded by #450) and #406. Each PR's own entry has the details.
+
 ## 2026-11-27 — brief_lint: two false positives pinned as strict xfails
 
 - **Why:** in rhcsa-lab, a brief asking agy to *write* a Kickstart file was refused twice. Once for `/etc/fstab` (a path inside the file's content, read as a read target) and once for `subscription-manager config --rhsm.manage_repos=0` (a `%post` line, read as a run request). Claude wrote the file itself instead.
