@@ -228,7 +228,7 @@ an audit; it validates every evidence ref against what this session retrieved.
 ### 3. Docs work — jDocMunch (mine), Context7 (theirs)
 - Ask for sections by heading, not whole files: `search_sections`, `search_titles`,
   `get_section`, `get_document_outline`, `describe_section`, `get_section_context`.
-- **`index_local` needs explicit `paths=`**; an argless refresh won't pick up new directories.
+- **`index_local`: `path=` (root) is required; add `paths=[…]`** or new directories are missed.
   **`truncated: false` ≠ everything indexed — read `coverage_complete`** and `skip_counts`.
   The `changes` list is capped; the `deleted` count is the authority. Check
   `corpus_selection_changed` — a silently shrunk corpus otherwise looks like success.

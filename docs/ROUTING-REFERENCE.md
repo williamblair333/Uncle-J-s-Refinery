@@ -638,7 +638,10 @@ tools can answer structurally.
   the parse being removed. A repo genuinely named e.g. `api.related` is readmitted via its own
   `.summary.json`. Read a repo missing from `doc_list_repos` as `degraded`, not absent — address
   it by handle or re-index it.
-- **`index_local` needs explicit paths as of v1.130.0.** An argless refresh no longer widens the
+- **`index_local` needs explicit paths as of v1.130.0.** `path=` (the root folder) is always
+  required; `paths=[…]` is an optional list on top of it, not a replacement (1.151.6 schema,
+  `server.py` index_local; agy passed only `paths` on 2026-11-30 and got "'path' is a required
+  property"). An argless refresh no longer widens the
   corpus, so newly added directories are not picked up unless you pass `paths=`. A refresh that
   silently shrinks the corpus looks identical to a successful one; check `corpus_selection_changed`
   and the `deleted` count in the result before trusting it.
