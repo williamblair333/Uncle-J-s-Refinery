@@ -768,3 +768,42 @@ def test_live_status_round_trip():
     out = server.status(c)
     assert "error" not in out
     assert "version" in out
+
+
+def test_ask_local_fails_fast_while_heretic_is_parked(tmp_path, monkeypatch):
+    gpu = server.render_gpu
+    monkeypatch.setattr(gpu, "STATE", tmp_path)
+    monkeypatch.setattr(gpu, "docker", lambda *args: "")
+    monkeypatch.delenv("RAM_GATE_OFF")
+
+    def unexpected_http(request):
+        pytest.fail(f"request must fail before HTTP: {request.url}")
+
+    with gpu.lease(), httpx.Client(
+            base_url="http://fake-heretic", transport=httpx.MockTransport(unexpected_http)) as http:
+        result = server.ask(server.LocalClient(http, backend="openai"), "hello")
+    assert result["error"] == "gpu_busy_render"
+    assert "Retry after the render" in result["detail"]
+
+
+@pytest.mark.parametrize("failure", ["timeout", "unreachable", "503"])
+def test_ask_local_rechecks_lease_after_post_fails(tmp_path, monkeypatch, failure):
+    from contextlib import ExitStack
+
+    gpu = server.render_gpu
+    monkeypatch.setattr(gpu, "STATE", tmp_path)
+    monkeypatch.setattr(gpu, "docker", lambda *args: "")
+
+    def post(request):
+        assert request.url.path == "/v1/chat/completions"
+        stack.enter_context(gpu.lease())
+        if failure == "timeout":
+            raise httpx.ReadTimeout("timed out")
+        if failure == "unreachable":
+            raise httpx.ConnectError("connection refused")
+        return httpx.Response(503)
+
+    with ExitStack() as stack, httpx.Client(
+            base_url="http://fake-heretic", transport=httpx.MockTransport(post)) as http:
+        result = server.ask(server.LocalClient(http, backend="openai"), "hello")
+    assert result["error"] == "gpu_busy_render"

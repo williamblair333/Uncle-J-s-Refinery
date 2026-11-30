@@ -5,6 +5,11 @@
 - **Landed** (CHANGELOG). The hook is live at merge (symlink). Run `scripts/refinery-doctor.sh --fix` and `features/antigravity/install_rules.py` to deploy the CLAUDE.md change; restart sessions or `/mcp` reconnect ask_local for the project field.
 - **Measure in a week:** local calls per project from `state/ask_local.jsonl` (`project`) plus `state/delegate.jsonl` (heretic). Baseline 11-23..30: 13 local text calls, 435 agy+Codex. If local stays near zero, the next lever is a PreToolUse nudge on `Read` of a large log or transcript (suggest `summarize_local(path=)`); bench it on transcripts first (memory: watch-the-agents-text).
 
+## 2026-11-30 — Heretic always loaded
+
+- **Landed** (CHANGELOG). Deployed at merge: `just heretic up -d --force-recreate` with no render running, then restart sessions or `/mcp` reconnect ask_local and delegate, and restart `just chat` if it's up. Tell jigsaw-fe the local all-clear with fresh latency numbers (it asked: chunking loaded, wake crash dealt with, known latency).
+- **Watch:** OOMs in direct ComfyUI web-UI renders (they bypass the lease), and gpu_watch log lines restarting Heretic.
+
 ## 2026-11-30 (c2 session end) — START HERE: four open PRs, Heretic deploy, two promised messages
 
 Each PR's own HANDOFF/CHANGELOG entry has the details. Merge only after its Gitea CI is green (read runs via `/api/v1/repos/bill/Uncle-J-s-Refinery/actions/tasks`; memory: ci-red-behind-gitea).

@@ -32,7 +32,6 @@ import ipaddress
 import json
 import os
 import re
-import shutil
 import socket
 import subprocess
 import sys
@@ -51,13 +50,12 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
 import ask_agy  # noqa: E402
 import ram_gate  # noqa: E402
+import render_gpu  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
 CHATS = ROOT / "state" / "local_chat"
 COMPOSE_FILE = str(ROOT / "docker" / "llama-heretic" / "compose.yaml")
 COMPOSE = ["docker", "compose", "-f", COMPOSE_FILE]
-DCUP = shutil.which("dcup") or next(
-    (p for p in ["/opt/lib/docker-port-registry/dcup"] if os.access(p, os.X_OK)), None)
 LLAMA_URL = os.environ.get("ASK_LOCAL_URL", "http://127.0.0.1:8090").rstrip("/")
 SEARX_URL = os.environ.get("SEARXNG_URL", "http://127.0.0.1:8086").rstrip("/")
 SEARCH_RESULTS = 5
@@ -238,7 +236,7 @@ def _is_wake_error(e):
 
 def _wait_for_health(sleep, clock):
     t0 = clock()
-    while True:
+    while not render_gpu.busy():
         try:
             with urllib.request.urlopen(f"{LLAMA_URL}/health", timeout=5) as resp:
                 status = getattr(resp, "status", getattr(resp, "code", None))
@@ -251,6 +249,7 @@ def _wait_for_health(sleep, clock):
         if clock() - t0 >= HERETIC_WAKE_WAIT:
             return False
         sleep(HERETIC_WAKE_POLL)
+    return False
 
 
 def heretic_sleeping() -> bool:
@@ -266,6 +265,8 @@ def heretic_sleeping() -> bool:
 def ask_heretic(messages, think=False, sleep=None, clock=None):
     """One chat turn with Heretic. A wake from idle sleep first takes a RAM-gate lease, so it
     can't land on top of another session's VM start or model load."""
+    if render_gpu.busy():
+        return {"ok": False, **render_gpu.busy_error()}
     gib = HERETIC_WAKE_GIB if ram_gate.enabled() and heretic_sleeping() else 0
     try:
         with ram_gate.lease(gib, "heretic wake", HERETIC_WAKE_WAIT):
@@ -290,18 +291,28 @@ def _ask_heretic(messages, think=False, sleep=None, clock=None):
         with urllib.request.urlopen(req, timeout=TIMEOUT) as resp:
             return json.load(resp)
 
+    if render_gpu.busy():
+        return {"ok": False, **render_gpu.busy_error()}
     try:
         data = _post()
     except (urllib.error.URLError, OSError, http.client.HTTPException) as e:
         # Heretic sleeps when idle and can abort reload on wake if GPU memory is tighter
         # than at boot (upstream llama.cpp #30528; review/2026-10-26-from-mtw2-heretic-wake-oom.md).
         # On 503, dropped connection, or connection refused: wait for /health and retry once.
+        if render_gpu.busy():
+            return {"ok": False, **render_gpu.busy_error()}
         if _is_wake_error(e):
             if not _wait_for_health(sleep, clock):
+                if render_gpu.busy():
+                    return {"ok": False, **render_gpu.busy_error()}
                 return {"ok": False, "error": f"heretic unreachable: {e} (waited {HERETIC_WAKE_WAIT}s for health)"}
             try:
+                if render_gpu.busy():
+                    return {"ok": False, **render_gpu.busy_error()}
                 data = _post()
             except (urllib.error.URLError, OSError, http.client.HTTPException) as retry_e:
+                if render_gpu.busy():
+                    return {"ok": False, **render_gpu.busy_error()}
                 return {"ok": False, "error": f"heretic unreachable: {retry_e}"}
             except (json.JSONDecodeError, ValueError) as retry_e:
                 return {"ok": False, "error": f"heretic bad json: {retry_e}"}
@@ -552,7 +563,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(400, {"error": "bad json"})
         try:
             if self.path == "/api/start":
-                up = [DCUP, "-f", COMPOSE_FILE, "up", "-d"] if DCUP else COMPOSE + ["up", "-d"]
+                up = [str(ROOT / "scripts" / "heretic.sh"), "up", "-d"]
                 return self._send(200, _run(up, timeout=300))
             if self.path == "/api/stop":
                 return self._send(200, _run(COMPOSE + ["down"], timeout=120))

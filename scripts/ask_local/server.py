@@ -37,6 +37,7 @@ import importlib.util
 import json
 import os
 import re
+import sys
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -45,6 +46,8 @@ from threading import Lock
 import httpx
 
 _REPO = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(_REPO / "scripts"))
+import render_gpu  # noqa: E402
 
 
 def _load_ram_gate():
@@ -183,6 +186,8 @@ class LocalClient:
              model: str | None = None, max_tokens: int = 1024,
              fmt: dict | None = None, temperature: float | None = None,
              input_chars: int | None = None) -> dict:
+        if self.backend == "openai" and render_gpu.busy():
+            return render_gpu.busy_error()
         model = model or self.model
         messages = ([{"role": "system", "content": system}] if system else [])
         messages.append({"role": "user", "content": prompt})
@@ -267,7 +272,7 @@ class LocalClient:
 
     def _wait_for_health(self) -> bool:
         t0 = _clock()
-        while True:
+        while not render_gpu.busy():
             try:
                 if self.http.get("/health", timeout=5).status_code == 200:
                     return True
@@ -276,20 +281,34 @@ class LocalClient:
             if _clock() - t0 >= WAKE_WAIT_S:
                 return False
             _sleep(WAKE_POLL_S)
+        return False
 
     def _post_openai(self, body: dict, model: str) -> dict:
         for attempt in (1, 2):
+            if render_gpu.busy():
+                return render_gpu.busy_error()
             try:
                 r = self.http.post("/v1/chat/completions", json=body, timeout=TIMEOUT_S)
             except httpx.TimeoutException as e:
+                if render_gpu.busy():
+                    return render_gpu.busy_error()
                 return {"error": "timeout", "detail": f"no reply within {TIMEOUT_S:.0f}s ({e})"}
             except httpx.HTTPError as e:
+                if render_gpu.busy():
+                    return render_gpu.busy_error()
                 if attempt == 1 and self._wait_for_health():
                     continue
+                if render_gpu.busy():
+                    return render_gpu.busy_error()
                 waited = f" (waited {WAKE_WAIT_S}s for /health)" if attempt == 1 else ""
                 return {"error": "backend_unreachable", "detail": f"{OLLAMA_URL}: {e}{waited}"}
-            if r.status_code == 503 and attempt == 1 and self._wait_for_health():
-                continue
+            if r.status_code == 503:
+                if render_gpu.busy():
+                    return render_gpu.busy_error()
+                if attempt == 1 and self._wait_for_health():
+                    continue
+                if render_gpu.busy():
+                    return render_gpu.busy_error()
             break
         if r.status_code >= 400:
             return {"error": "backend_error", "detail": f"HTTP {r.status_code}: {_err_text(r)}"}

@@ -21,6 +21,7 @@ def tree(tmp_path):
     (tmp_path / "bin").mkdir()
     (tmp_path / "state").mkdir()
     shutil.copy(REPO / "scripts" / "gpu-mode.sh", tmp_path / "scripts" / "gpu-mode.sh")
+    shutil.copy(REPO / "scripts" / "render_gpu.py", tmp_path / "scripts")
     calls = tmp_path / "calls.log"
     for name in COMMANDS:
         _script(tmp_path / "bin" / name, f'echo "{name} $*" >> "{calls}"\n')
@@ -37,6 +38,7 @@ def _script(path, body):
 
 def _run(tree, *args):
     env = {**os.environ, "PATH": f"{tree / 'bin'}:{os.environ['PATH']}"}
+    env["UNCLE_J_RENDER_GPU_STATE"] = str(tree / "lease")
     return subprocess.run(
         ["bash", str(tree / "scripts" / "gpu-mode.sh"), *args], env=env, capture_output=True, text=True, timeout=30
     )
@@ -83,6 +85,7 @@ def test_failed_alert_does_not_stop_the_switch(tree):
 def test_missing_telegram_credentials_warn_instead_of_silently_skipping(tree):
     (tree / ".env").write_text("")
     env = {k: v for k, v in os.environ.items() if not k.startswith("TELEGRAM_")}
+    env["UNCLE_J_RENDER_GPU_STATE"] = str(tree / "lease")
     env["PATH"] = f"{tree / 'bin'}:{env['PATH']}"
     result = subprocess.run(
         ["bash", str(tree / "scripts" / "gpu-mode.sh"), "mtw2", FLAG], env=env, capture_output=True, text=True, timeout=30
@@ -131,3 +134,18 @@ def test_shared_when_already_shared_sends_no_alert(tree):
     result = _run(tree, "shared")
     assert result.returncode == 0, result.stderr
     assert "ALERT" not in _calls(tree)
+
+
+@pytest.mark.parametrize("mode", ["mtw2", "shared"])
+def test_switch_refuses_before_touching_mode_or_timers(tree, mode):
+    import fcntl
+
+    lease = tree / "lease"
+    lease.mkdir()
+    with (lease / "render-gpu.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_SH)
+        result = _run(tree, mode, FLAG)
+    assert result.returncode == 1
+    assert "Retry after the render" in result.stderr
+    assert not (tree / "state" / "gpu-mode").exists()
+    assert _calls(tree) == ""
