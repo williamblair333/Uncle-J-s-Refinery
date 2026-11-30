@@ -1,5 +1,11 @@
 # Handoff — Uncle J's Refinery
 
+## 2026-11-30 — writing-docs skill
+
+- **`writing-docs` landed** (CHANGELOG). After merge, run `just skills` from the main checkout to link it for every agent.
+- **Open on the skill:** no negative-control run yet (a CLAUDE.md edit shouldn't take it), one rep per scenario. The GREEN lanscout README and pages are only in the 11-30 session scratchpad; lanscout's session decides whether it wants them.
+- **Later (William):** projects reaching each other's skills, the way they use each other's tools (ROADMAP).
+
 ## 2026-11-30 — delegate crash found; agy runs tests in other jails
 
 - **Delegate "Connection closed" was a cancelled call finishing late** (CHANGELOG). Any TaskStop or Esc on a long `ask_agy`/`ask_codex` armed it; the server died when that job ended, up to minutes later. Fixed with a regression test. **Restart sessions (or `/mcp` reconnect delegate) to load it.** A cancelled job still holds the agy/codex lock until it ends, so the next call waits (unchanged).
