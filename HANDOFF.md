@@ -1,5 +1,11 @@
 # Handoff — Uncle J's Refinery
 
+## 2026-11-30 — stray files landed
+
+- The main checkout's uncommitted `config/preflight-trusted.txt` and `uv.lock` changes and the untracked `global-skills/{agent-incident-damage-audit,land-another-sessions-work,pin-upstream-gpu-tool}` were all legitimate, and they're committed now (CHANGELOG). Who made them isn't recorded; they were already present when the local-claude session started (git status at its start).
+- **Root cause still open:** auto-maintain edits `uv.lock` and writes skills, but it never commits and pushes them through a PR (memories auto-maintain-commits-without-pushing, auto-maintain-release-trigger). The healthcheck's hint ("auto-maintain.sh will commit these tonight") is wrong in practice: these waited 2 days. Fix: auto-maintain opens a PR for what it changes, or the hint names the real fix.
+- `test_delete_guard` fails on main (`/tmp/$f` loop case), and two more cases fail when the repo is checked out under `/tmp`. That's a delete-guard bug, not this change.
+
 ## 2026-11-30 — agy sandbox fixed
 
 - **agy's command sandbox loads again** (CHANGELOG). Already live: `apply_permissions.py` was run against `~/.gemini/antigravity-cli/settings.json` (backup `settings.json.bak`). **The jail's extras mask goes live only when the main checkout is back on main**, because jobs run the jail from there and it's on `feat/local-claude`.
