@@ -2,6 +2,10 @@
 
 ---
 
+## 2026-11-30 — recovery notices name the model
+
+- **Fixed:** the delegate-trouble hook said "agy is working again" when only a fallback model answered (mtw2 11-30: argon still failed 4 minutes later). Failures now log the model. "Working again" needs a success by that same model; until then the session gets one note: "<backend> answered on fallback model(s) X since your <model> failure, but <model> hasn't succeeded yet". Failures without a model keep the backend-level check. Written by Codex; an empty-fallback-list bug found in review was fixed here, with a test.
+
 ## 2026-11-30 — agy tries the next model when one has no capacity; scratch cleanup job
 
 - **Fixed:** a "503 UNAVAILABLE: No capacity available" / "high traffic" reply ended the whole agy call (06:20 UTC review on gpt-oss-120b-medium). It now skips that model ("no capacity" in `skipped`) and tries the next one, without marking quota, since it's momentary. It counts as the one pacing hop. An explicit `model=` still gets its own result.

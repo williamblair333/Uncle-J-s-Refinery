@@ -57,6 +57,7 @@ def test_backend_failure_in_content_blocks_is_logged_and_reported(root):
     assert "Report it to the Refinery session" in ctx and "quota exhausted" in ctx
     [rec] = logged(root)
     assert rec["kind"] == "backend" and rec["backend"] == "codex" and rec["error"] == "quota exhausted"
+    assert rec["model"] == "codex-default"
     assert rec["session"] == "s1" and "prompt" not in rec
 
 
@@ -124,14 +125,65 @@ def _delegate_log(root, *rows):
     (state(root) / "delegate.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
 
 
-def test_recovery_is_announced_once(root):
+def test_failure_without_model_recovers_at_backend_level_once(root):
     run(root, {"tool_name": "mcp__delegate__ask_agy",
                "tool_response": {"ok": False, "error": "status ERROR", "detail": "authentication failed"}})
-    fail_ts = logged(root)[0]["ts"]
+    [failure] = logged(root)
+    assert "model" not in failure
+    fail_ts = failure["ts"]
     _delegate_log(root, {"ts": fail_ts + 60, "backend": "agy", "model": "m", "ok": True})
     ctx = _recovered(root)
     assert ctx and "agy is working again" in ctx
     assert _recovered(root) is None          # once per failure
+
+
+def test_no_note_when_nothing_else_answered(root):
+    # Review 11-30: jq prints an empty fallback line, which read as "answered on fallback model(s)  since".
+    run(root, {"tool_name": "mcp__delegate__ask_agy", "tool_response": {
+        "ok": False, "error": "status ERROR", "detail": "Individual quota reached", "model": "argon"}})
+    f = logged(root)[0]["ts"]
+    _delegate_log(root, {"ts": f + 60, "backend": "agy", "model": "argon", "ok": False},
+                  {"ts": f + 70, "backend": "agy", "model": "flash", "ok": False})
+    assert _recovered(root) is None
+
+
+def test_agy_fallback_is_announced_once_before_pinned_model_recovers(root):
+    argon = "gemini-4-argon-high"
+    flash = "gemini-flash"
+    run(root, {"tool_name": "mcp__delegate__ask_agy", "tool_response": {
+        "ok": False, "error": "status ERROR", "detail": "Individual quota reached", "model": argon,
+    }})
+    [failure] = logged(root)
+    assert failure["model"] == argon
+    f = failure["ts"]
+    flash_success = {"ts": f + 60, "backend": "agy", "model": flash, "ok": True}
+    _delegate_log(root, flash_success, {**flash_success, "ts": f + 70})
+    failed_at = time.strftime("%H:%M", time.localtime(f))
+    ctx = _recovered(root)
+    assert (
+        f"agy answered on fallback model(s) {flash} since your {argon} failure at {failed_at}, "
+        f"but {argon} hasn't succeeded yet; keep pinned work elsewhere."
+    ) in ctx
+    assert "working again" not in ctx
+    assert _recovered(root) is None
+
+    argon_success = {"ts": f + 120, "backend": "agy", "model": argon, "ok": True}
+    _delegate_log(root, flash_success, argon_success, {**flash_success, "ts": f + 180, "ok": False})
+    assert f"agy ({argon}) is working again" in _recovered(root)
+    assert _recovered(root) is None
+
+
+def test_model_recovery_requires_latest_matching_call_and_groups_failures(root):
+    for model in ("a", "b"):
+        run(root, {"tool_name": "mcp__delegate__ask_agy",
+                   "tool_response": {"error": "status ERROR", "model": model}})
+    f = max(failure["ts"] for failure in logged(root))
+    _delegate_log(root, {"ts": f + 10, "backend": "agy", "model": "a", "ok": True},
+                  {"ts": f + 20, "backend": "agy", "model": "a", "ok": False},
+                  {"ts": f + 30, "backend": "agy", "model": "b", "ok": True})
+    ctx = _recovered(root)
+    assert "agy (b) is working again" in ctx
+    assert "agy (a) is working again" not in ctx
 
 
 def test_no_recovery_without_a_later_success(root):
