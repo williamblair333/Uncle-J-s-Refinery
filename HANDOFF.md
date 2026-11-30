@@ -6,6 +6,19 @@
 - **CI exists:** Gitea Actions (`.gitea/workflows/ci.yml`, since #403). The 11-25 line below saying "no CI anywhere" is stale. Read runs with `/api/v1/repos/bill/Uncle-J-s-Refinery/actions/tasks` (memory: ci-red-behind-gitea). Main's "Package install smoke" failed once at 4eca116 (run 3400) and passed at the next commit; watch for a flake.
 - **William 11-30 on the Gemini 429s:** not a second login; his guess is that agy knows it's being delegated and throttles. The pacing (#446) is the answer to that for now.
 
+## 2026-11-30 — auto-maintain lands uv.lock by PR
+
+- **Landed** (CHANGELOG): the 03:00 job now opens (or adds to) one Gitea PR from an `auto/uv-lock-<date>` branch for any uv.lock it leaves dirty. **Merge those by hand after CI is green** (William 11-30: no auto-merge for now; revisit once a few have landed cleanly). Live from tonight's run, since cron runs the main checkout.
+- **After merging a lock PR:** the main checkout's dirty uv.lock blocks `git pull` (git refuses a fast-forward over a dirty file even when it's identical; tested). The next session start or 03:00 run heals it. To heal by hand: `python3 scripts/uv-lock-pr.py heal`.
+- **Corrected:** "stray files landed" below says auto-maintain writes skills. It doesn't; Part C only drafts untracked skills for a Telegram "promote <id>". Someone else writes them. The healthcheck hint now says so.
+- **Reviewed adversarially by Codex** (agy's review attempt failed on the scratch write-deny; c2 fixes that in #449). 7 of 10 findings fixed (CHANGELOG). The 3 accepted are listed there.
+- **Not proven live:** the first real PR comes from the first night with an upgrade. Check `state/auto-maintain.log` for `Part E` and the Telegram summary for "uv.lock PR".
+
+## 2026-11-30 — false "origin/main went BACKWARDS" alert fixed
+
+- **Landed** (CHANGELOG): the 07:14 alert (97eb807 -> 7f0a5da) was false; 97eb807 is an ancestor of origin/main. Cause: the remote head wasn't fetched yet. Live from the next session start, no restart needed.
+- c2 owns the agy capacity-503 fallback, scratch cleanup and local-LLM routing.
+
 ## 2026-11-30 — agy paced like a person
 
 - **Landed** (CHANGELOG): 60 s gap, 12 an hour, one fallback hop. Restart sessions or `/mcp` reconnect delegate to load it. Until every session reconnects, the old servers aren't paced. Expect `agy_paced` replies in busy hours; Codex takes those jobs. Tune with the `AGY_PACE_*` env vars in the delegate server's MCP entry if 12 an hour starves real work.
@@ -15,14 +28,15 @@
 ## 2026-11-30 — summarize_local chunks; agy kept at a human pace
 
 - **summarize_local chunking landed** (CHANGELOG; jigsaw's ask in requests/inbox/2026-11-30-agy-lint-and-server-commit.md "Added 11:30"). Restart sessions or `/mcp` reconnect ask_local to load it. The local-claude note in that section (Heretic back to 32k after a 131k session) is PR #439's to handle; Heretic is at 32k now.
-- **agy and Google's terms (William 11-30):** the Antigravity FAQ says wrapping `agy -p` in a third-party coding agent (Claude Code named) is a ToS breach on consumer plans that can suspend the account; ask_agy is exactly that. William's answer: keep agy, "use it like a human would while still working towards accomplishing our goals". Measured 11-29/30: 119 agy calls in 24 h, up to 29 an hour and 12 in 10 minutes. Pacing landed: see "agy paced like a person" above. No TOS_VIOLATION/account_suspended in 697 logs as of 11-30. If one appears, stop agy and tell William.
+- **agy and Google's terms (William 11-30):** the Antigravity FAQ says wrapping `agy -p` in a third-party coding agent (Claude Code named) is a ToS breach on consumer plans that can suspend the account; ask_agy is exactly that. William's answer: keep agy, "use it like a human would while still working towards accomplishing our goals". Measured 11-29/30: 119 agy calls in 24 h, up to 29 an hour and 12 in 10 minutes. Pacing landed: see "agy paced like a person" above. No TOS_VIOLATION/account_suspended in the 50 agy logs kept on 11-30 (state/agy-logs is pruned; an earlier note said 697, which was the delegate.jsonl agy row count). If one appears, stop agy and tell William.
 - **The 11-30 Gemini "quota" marks were real 429s** (`RESOURCE_EXHAUSTED: Individual quota reached`, reset 13:14 UTC), not the zero-token rule, even though William's usage page showed 0%. Open lead: jailed jobs use their own `just agy-login` token, maybe a different account or bucket.
 
 ## 2026-11-30 — agy jail: extras in sandbox-run, scratch folder (mtw2's ask)
 
 - **Landed** (CHANGELOG): mtw2's game-file tests should no longer skip under agy, and agy's throwaway scripts survive in `~/.cache/agy-scratch/<repo>-<hash>` (ask_agy returns it as `scratch`). The jail and sandbox-run changes are live for the next agy job after merge, since they run from the main checkout. The scratch folder itself comes from `scripts/ask_agy.py`, which the delegate server imports, so it needs a `/mcp` reconnect of delegate. Codex reviewed it adversarially (6 findings: 4 fixed with tests, 1 pre-existing (mask gaps for single-file extras and secret-named links, unchanged by this), 1 misleading comment fixed).
-- **Not proven live yet:** ask mtw2 to rerun its suite through agy and compare skip counts (host: 1).
+- **Proven live (mtw2, 07:12 EST):** through agy, `sandbox-run .venv/bin/pytest -q -rs tests/` gave 2361 passed, 1 skipped, the same as the host (the skip is test_trends.py:426, local-only). The game-install tests ran. The run used the claude-sonnet-5-5-medium fallback; Gemini was exhausted until 13:14 UTC.
 - **Follow-ups:** `apply_permissions.py` gives read_file allows only for resolved paths, so agy's own read_file on the `~/.steam/steam/...` link path may be refused (python through sandbox-run is fine). Scratch is shared per repo name (two jobs at once can collide) and never cleaned.
+- **Wrapper false failure (mtw2 07:12):** agy's internal `schedule` tool refused ('another active schedule task ".../task-4" has a conflicting early termination condition "any"'), and the job finished anyway, but the wrapper returned ok:false because of that one tool error. An agy-internal tool error the job recovered from shouldn't fail the job; look at how `_ask` counts tool errors.
 
 ## 2026-11-30 — inbox: agy lint hint + server_commit
 

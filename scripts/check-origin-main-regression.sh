@@ -99,6 +99,26 @@ if ! git -C "$REPO_ROOT" cat-file -e "${LAST}^{commit}" 2>/dev/null; then
     exit 0
 fi
 
+# The remote head must be in this clone before direction can be judged. A PR merged
+# on the server, or a push from another clone, names a commit this clone has never
+# fetched; `is-ancestor` then fails and the old code reported it as a regression
+# ("? commit(s) dropped", 2026-11-30 97eb807 -> 7f0a5da). Fetch it; if that fails,
+# keep the baseline so the next run judges, rather than alarm or adopt blindly.
+if ! git -C "$REPO_ROOT" cat-file -e "${REMOTE}^{commit}" 2>/dev/null; then
+    if command -v timeout >/dev/null 2>&1; then
+        GIT_TERMINAL_PROMPT=0 GIT_SSH_COMMAND="$SSH_BATCH" \
+            timeout 20 git -C "$REPO_ROOT" fetch -q origin "refs/heads/$BRANCH" >/dev/null 2>&1
+    else
+        GIT_TERMINAL_PROMPT=0 GIT_SSH_COMMAND="$SSH_BATCH" \
+            git -C "$REPO_ROOT" fetch -q origin "refs/heads/$BRANCH" >/dev/null 2>&1
+    fi
+    if ! git -C "$REPO_ROOT" cat-file -e "${REMOTE}^{commit}" 2>/dev/null; then
+        note "cannot-compare  remote head $REMOTE not fetchable; baseline $LAST kept"
+        echo "CANNOT-COMPARE remote head ${REMOTE:0:7} not fetchable; baseline kept"
+        exit 0
+    fi
+fi
+
 if git -C "$REPO_ROOT" merge-base --is-ancestor "$LAST" "$REMOTE" 2>/dev/null; then
     echo "OK advanced ${LAST:0:7} -> ${REMOTE:0:7}"
     stamp "$REMOTE"
