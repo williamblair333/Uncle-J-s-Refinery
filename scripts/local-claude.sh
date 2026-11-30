@@ -10,7 +10,8 @@
 #
 # Heretic needs a single 128k slot: the first request from this repo is ~37k tokens
 # (CLAUDE.md, MEMORY.md, hook context, tool schemas). When Heretic runs with less, this
-# restarts it at LOCAL_CLAUDE_CTX, but only while it is idle and not in mtw2 GPU mode.
+# restarts it at LOCAL_CLAUDE_CTX, but only while it is idle. In mtw2 GPU mode it keeps
+# 2 slots and grows each to LOCAL_CLAUDE_CTX.
 # Docs: docs/LOCAL-CLAUDE.md.
 set -euo pipefail
 
@@ -49,14 +50,17 @@ ensure_heretic() {
     if [[ -n "$have" && "$have" -ge "$CTX" ]]; then
         return 0
     fi
-    if [[ "$(cat "$PROJ_ROOT/state/gpu-mode" 2>/dev/null)" == mtw2 ]]; then
-        die "GPU is in mtw2 mode (Heretic ${have:-down}, 2 slots). Run 'just gpu shared' first, or set LOCAL_CLAUDE_CTX lower."
-    fi
+    # mtw2 mode keeps its 2 slots (one stays free for ask_local) and its full-GPU fit; each
+    # slot grows to CTX. That costs ask_local speed under CPU load (11-30: 21 s -> 56-83 s
+    # for a 7k-token summary), so the way back to 2 x 32k is printed below.
+    local np=1
+    [[ "$(cat "$PROJ_ROOT/state/gpu-mode" 2>/dev/null)" == mtw2 ]] && np=2
     if [[ -n "$have" ]] && ! heretic_idle; then
-        die "Heretic is busy (or didn't answer) at ${have} ctx. Retry when it's idle, or run: HERETIC_CTX=$CTX just heretic up -d"
+        die "Heretic is busy (or didn't answer) at ${have} ctx. Retry when it's idle, or run: HERETIC_CTX=$((CTX * np)) HERETIC_NP=$np just heretic up -d"
     fi
-    echo "local-claude: starting Heretic with a ${CTX}-token slot (was ${have:-down})" >&2
-    HERETIC_CTX="$CTX" HERETIC_NP=1 "$PROJ_ROOT/scripts/heretic.sh" up -d >&2
+    echo "local-claude: starting Heretic with ${np} x ${CTX}-token slots (was ${have:-down})." >&2
+    echo "local-claude: afterwards, 'just heretic up -d --force-recreate' restores the faster default slots." >&2
+    HERETIC_CTX="$((CTX * np))" HERETIC_NP="$np" "$PROJ_ROOT/scripts/heretic.sh" up -d >&2
     wait_heretic
 }
 

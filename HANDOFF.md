@@ -2,8 +2,8 @@
 
 ## 2026-11-30 — local-claude + tool-pick gate
 
-- **local-claude works end to end (MCP lookup in 4 turns, 225 s), but the final `just local-claude check` hasn't passed yet.** It timed out at 900 s because RAM was under pressure (swap 6/6 GB, load 12), which dropped Heretic's prefill from about 600 to 33 tok/s. Rerun it when the host is quiet. If it still fails, read `state/local-claude.jsonl`.
-- **Heretic is running at a 131072 context** (restarted by hand for testing). A plain `just heretic up -d` returns it to 32k; `just local-claude` raises it again when idle.
+- **`just local-claude check` passes** (11-30 b6, after the GPU went to `just gpu mtw2`): from 2 × 32k the launcher resized Heretic to 2 × 131072 and answered in 262 s (871 s / timeouts before, when Heretic had 3 GB of GPU). State lives per checkout: run it from the main checkout, or copy `state/gpu-mode` into a worktree, or it restarts Heretic in shared mode.
+- **After a local-claude session** Heretic stays at 2 × 128k, which makes ask_local 3-4× slower while the CPU is busy. `just heretic up -d --force-recreate` restores 2 × 32k.
 - **After merge, deploy:** run `./install-reliability.sh` to wire the tool-pick-gate Stop hook into settings.json (the discipline/ symlink is picked up by its glob). Session d8 also asked for `scripts/refinery-doctor.sh --fix` and `features/antigravity/install_rules.py` for #437/#438.
 - **Open follow-ups:**
   1. session-edit-guard treated local-claude check's headless `claude` (cwd `/tmp/tmp.*`) as a live session and blocked all of `/tmp`, scratchpads included. It should key on that process's own directory.

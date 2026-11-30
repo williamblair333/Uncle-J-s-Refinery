@@ -16,7 +16,9 @@ just local-claude stop            stop the shim proxy
 
 ## How it works
 
-Heretic needs one 128k slot because the first request from this repo is about 37k tokens. If the slot is too small, the launcher restarts Heretic at `LOCAL_CLAUDE_CTX` only when it's idle and outside `mtw2` GPU mode.
+Heretic needs one 128k slot because the first request from this repo is about 37k tokens. If the slot is too small, the launcher restarts Heretic at `LOCAL_CLAUDE_CTX`, but only when it's idle. In `mtw2` GPU mode it keeps both slots, so `ask_local` still has one, and grows each to 128k.
+
+The bigger slots slow `ask_local` while the CPU is busy. On 2026-11-30, with mtw2's training on all cores, a 7k-token `summarize_local` took 56-83 s at 2 × 128k against 21.5 s at 2 × 32k. When you're done with local-claude, `just heretic up -d --force-recreate` restores the faster default.
 
 The proxy listens on `127.0.0.1:8094` by default. It folds mid-conversation system messages into the user turn because Qwen's template rejects them. It keeps the top-level system prompt identical so the prompt cache survives.
 
