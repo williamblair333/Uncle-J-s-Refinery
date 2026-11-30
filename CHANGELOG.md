@@ -2,6 +2,11 @@
 
 ---
 
+## 2026-11-30 — origin/main check no longer cries wolf after a server-side merge
+
+- **Fixed:** the session-start check `scripts/check-origin-main-regression.sh` reported "origin/main went BACKWARDS: ? commit(s) dropped (97eb807 -> 7f0a5da)" when nothing had been dropped. A PR merged on Gitea (or a push from another clone) left `origin/main` at a commit this clone hadn't fetched, so `merge-base --is-ancestor` failed and fell through to the alert. The check now fetches the remote head (20 s limit, no prompts) before judging direction. If the fetch fails, it logs `cannot-compare`, keeps the old baseline and stays quiet, so the next run decides. The 2026-10-23 "? commit(s) dropped" entry in `state/origin-main-regressions.log` has the same signature and was most likely the same false alarm.
+- **Tests:** `test_advance_pushed_from_another_clone_is_not_a_regression` reproduces it (failed before the fix, passes after); 11 passed.
+
 ## 2026-11-30 — agy runs at a human pace
 
 - **Added:** agy starts are paced across every session on the host (William 11-30: keep agy but "use it like a human would"; Google's Antigravity FAQ bars wrapping `agy -p` in Claude Code on consumer plans). There's a 60 s minimum gap between real agy launches (a call waits up to 300 s for it), at most 12 launches in any rolling hour, and at most one fallback model after a quota failure within one call. A paced call returns `agy_paced` with `retry_after` and hint "use ask_codex". Local models, Codex, and calls refused before launch don't count. Shared state lives in `state/agy-pace.json` (flock + atomic replace; delete it to reset). `delegate_status` shows `agy_pace`. Knobs: `AGY_PACE_MIN_GAP_S`, `AGY_PACE_MAX_WAIT_S`, `AGY_PACE_PER_HOUR`, `AGY_PACE_MAX_HOPS`; `AGY_PACE_OFF=1` turns it off. Measured before: 119 launches in 24 h, up to 29 an hour and 12 in 10 minutes. No automation is disguised; this is pacing only.

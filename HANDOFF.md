@@ -1,5 +1,10 @@
 # Handoff — Uncle J's Refinery
 
+## 2026-11-30 — false "origin/main went BACKWARDS" alert fixed
+
+- **Landed** (CHANGELOG): the 07:14 alert (97eb807 -> 7f0a5da) was false; 97eb807 is an ancestor of origin/main. Cause: the remote head wasn't fetched yet. Live from the next session start, no restart needed.
+- **Next (this session, refinery-96):** auto-maintain opens a PR for the `uv.lock`/skills changes it leaves uncommitted (see "stray files landed" below). c2 owns the agy capacity-503 fallback, scratch cleanup and local-LLM routing.
+
 ## 2026-11-30 — agy paced like a person
 
 - **Landed** (CHANGELOG): 60 s gap, 12 an hour, one fallback hop. Restart sessions or `/mcp` reconnect delegate to load it. Until every session reconnects, the old servers aren't paced. Expect `agy_paced` replies in busy hours; Codex takes those jobs. Tune with the `AGY_PACE_*` env vars in the delegate server's MCP entry if 12 an hour starves real work.
