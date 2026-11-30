@@ -3,6 +3,7 @@ import importlib.util
 import io
 import json
 import os
+import subprocess
 import time
 from pathlib import Path
 
@@ -217,6 +218,24 @@ def test_all_exhausted_error(tmp_path, monkeypatch):
     assert out["error"] == "all models in tier light exhausted"
     assert len(out["skipped"]) == 2
     assert "hint" in out
+
+
+def test_status_reports_the_commit_the_server_loaded():
+    # Sessions check a reconnect picked up a fix by comparing this to the merge commit.
+    want = subprocess.run(["git", "-C", str(REPO), "rev-parse", "--short", "HEAD"],
+                          capture_output=True, text=True).stdout.strip()
+    branch = subprocess.run(["git", "-C", str(REPO), "branch", "--show-current"],
+                            capture_output=True, text=True).stdout.strip() or None
+    assert want and d.status()["server_commit"] == want
+    assert d.status()["server_branch"] == branch
+
+
+def test_an_inherited_git_dir_cant_make_status_name_another_checkout(tmp_path, monkeypatch):
+    # Codex review 11-30: GIT_DIR set by a caller made git answer for the main checkout.
+    other = tmp_path / "other"
+    subprocess.run(["git", "init", "-q", "-b", "elsewhere", str(other)], check=True)
+    monkeypatch.setenv("GIT_DIR", str(other / ".git"))
+    assert d._git_at_load("rev-parse", "--show-toplevel") == str(REPO.resolve())
 
 
 def test_status_shows_agy_models(tmp_path, monkeypatch):

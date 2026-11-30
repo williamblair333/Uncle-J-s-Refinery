@@ -6,6 +6,12 @@
 - **Not proven live yet:** ask mtw2 to rerun its suite through agy and compare skip counts (host: 1).
 - **Follow-ups:** `apply_permissions.py` gives read_file allows only for resolved paths, so agy's own read_file on the `~/.steam/steam/...` link path may be refused (python through sandbox-run is fine). Scratch is shared per repo name (two jobs at once can collide) and never cleaned.
 
+## 2026-11-30 — inbox: agy lint hint + server_commit
+
+- **spore's request (requests/done/2026-11-30-agy-lint-and-server-commit.md):** items 2 and 3 landed (CHANGELOG). spore runs lint through agy by adding a `lint` recipe to its justfile and calling `just lint`; spore owns that. Restart sessions (or `/mcp` reconnect delegate) to load it.
+- **agy fallback gap (06:20 UTC):** a review job on gpt-oss-120b-medium got `503 UNAVAILABLE: No capacity available` and the wrapper ended the job (`status ERROR`, log `state/agy-logs/20261130-062028-*`) instead of trying the next model in the tier, like it does for quota. A capacity 503 should skip to the next model without marking it exhausted. The review went to Codex instead.
+- **Item 4 (mtw2's jail ask):** done in the next entry up (PR #444).
+
 ## 2026-11-30 — stray files landed
 
 - The main checkout's uncommitted `config/preflight-trusted.txt` and `uv.lock` changes and the untracked `global-skills/{agent-incident-damage-audit,land-another-sessions-work,pin-upstream-gpu-tool}` were all legitimate, and they're committed now (CHANGELOG). Who made them isn't recorded; they were already present when the local-claude session started (git status at its start).

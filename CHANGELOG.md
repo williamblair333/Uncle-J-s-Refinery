@@ -9,6 +9,11 @@
 - **Added:** each agy job gets `~/.cache/agy-scratch/<repo name>-<8-hex hash of its path>` (returned as `scratch`; the hash keeps same-named repos apart), writable in the jail and in sandbox-run, and kept after the job. Its path opens agy's prompt (mtw2: a replay script in `/tmp` vanished with the job). The jail refuses an `AGY_SCRATCH` that resolves outside `~/.cache/agy-scratch`.
 - Tests: 9 new bwrap tests (extras and masks through sandbox-run, from home and /tmp; an unmounted path stays hidden; read-only extra inside cwd; the link path without Steam's secrets; scratch survives; scratch outside the root refused ×3; ask_agy names it). Pre-mortem: 2 MEDIUM (mitigated by those tests), 2 LOW.
 
+## 2026-11-30 — agy's fix hint never says "allow bash"; delegate_status names its commit
+
+- **Fixed:** when agy was denied `bash scripts/lint.sh` (spore 11-30), `fix_cause` said `add "command(bash)" to allow`, which would let agy run any script. A denied shell or launcher (bash, sh, zsh, dash, ksh, fish, env, eval, exec, source, `.`) now gets: add a just recipe and run `just <recipe>`. `command(just)` was already allowed, so `permissions.json` is unchanged.
+- **Added:** `delegate_status` returns `server_commit` and `server_branch`, read from git once when the server loads. A session can check that a reconnect loaded a fix without asking William (spore's request). Both are `null` if git can't answer within 5 s.
+
 ## 2026-11-30 — stray skills, lock and preflight list committed
 
 - **Fixed:** three global skills had been live since Nov 28–29 (symlinked into `~/.claude/skills`) but were never committed: `agent-incident-damage-audit`, `land-another-sessions-work`, `pin-upstream-gpu-tool`. The healthcheck failed on `untracked-skills` the whole time; its hint says auto-maintain commits these, but auto-maintain never pushes. They're now committed and listed in `docs/SKILLS.md`.
