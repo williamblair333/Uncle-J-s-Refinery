@@ -217,7 +217,7 @@ just comfy up -d / down           # only to keep it running between jobs (it bui
 `just image` / `just video` start ComfyUI themselves when it's down (after any Klarheit wait)
 and stop it when the job ends; `--keep-up` leaves it running, `--no-autostart` exits instead.
 The web UI is at http://127.0.0.1:8188. `just image` / `just video` print the output path,
-the wall time and the peak VRAM, then unload the models (`--keep-loaded` to skip that).
+the wall time and the peak VRAM, then unload the models.
 
 **Measured 2026-10-23** (RTX 3060 12 GB, Heretic awake at 4.8 GB, a game holding 0.5 GB):
 
@@ -260,8 +260,20 @@ touch-up that must keep the original's resolution, pass its size: `--width 1536 
 
 `just image` and `just video` wait for an active `klarheit-rv` or `klarheit-m12` run to finish. They also wait if the media job would overlap the next trial (:05 hourly, plus 10:35 and 20:35). Use `--ignore-klarheit` to skip the wait.
 
-Heretic adjusts to the GPU memory it finds. On an idle card it took 9.8 of 12 GB, leaving so little for ComfyUI that `just image` failed with `VRAM grow failed`. Media jobs now run `docker stop
-llama-heretic` before starting and `docker start` afterward, even if the job fails or receives SIGTERM, a request to shut down. During that time, `ask_local` returns errors. Use `--keep-heretic` to leave Heretic running. If SIGKILL force-stops the job before cleanup, run `just heretic up -d`.
+Heretic stays loaded between renders. Use `just image`, `just video`, or delegate's
+`make_image` and `make_video` to park Heretic automatically. During the render lease,
+Heretic requests return `gpu_busy_render`. The last overlapping job starts Heretic again.
+The five-minute GPU watch cron and `just health` recover stale leases after a job is
+killed or the host reboots. They stop orphaned ComfyUI work and restart Heretic if the
+lease parked it. The lease lives in `$XDG_STATE_HOME/uncle-j/render-gpu` (default
+`~/.local/state/uncle-j/render-gpu`). If you set `UNCLE_J_RENDER_GPU_STATE`, use the same
+absolute path on persistent storage for every checkout, server, and cron on the host.
+The supported Heretic start commands refuse while a render holds the lease.
+
+`--keep-loaded` skips the ComfyUI model unload request and can leave less VRAM for Heretic
+when ComfyUI stays up. `--keep-heretic` is accepted for compatibility and prints
+`ignored: Heretic is managed by the render lease`. Direct ComfyUI web UI submissions
+bypass the lease. A SIGSTOPped holder retains its lease.
 
 ### LoRA training (ai-toolkit)
 

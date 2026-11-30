@@ -27,9 +27,11 @@ import pytest  # noqa: E402
 
 
 @pytest.fixture(autouse=True)
-def _no_live_ram_gate(monkeypatch):
+def _no_live_ram_gate(monkeypatch, tmp_path):
     """Never take a lease in the live store (~/.claude/state/ram-gate) from the tests."""
     monkeypatch.setenv("RAM_GATE_OFF", "1")
+    monkeypatch.setattr(cj.render_gpu, "STATE", tmp_path / "gpu-state")
+    monkeypatch.setattr(cj.render_gpu, "docker", lambda *args: "")
 
 
 # ── comfy.sh ──────────────────────────────────────────────────────────────
@@ -354,37 +356,85 @@ def test_output_files_and_errors():
     assert cj.job_finished(err, "p1") and cj.job_error(err, "p1") == "KSampler: OOM"
 
 
-def test_gpu_warnings_name_heretic_and_ollama():
+def test_gpu_warnings_report_ollama_use():
     notes = cj.gpu_warnings({1: ("/app/llama-server", 4800), 2: ("/usr/bin/ollama", 5000),
                              3: ("python", 100)})
-    assert len(notes) == 2 and "parked" in notes[0] and "Klarheit" in notes[1]
+    assert len(notes) == 1 and "Klarheit" in notes[0]
 
 
-def test_heretic_on_gpu_spots_llama_server_only():
-    assert cj.heretic_on_gpu({1: ("/app/llama-server", 9842), 2: ("python", 192)})
-    assert not cj.heretic_on_gpu({2: ("python", 192), 3: ("/usr/bin/ollama", 5000)})
-    assert not cj.heretic_on_gpu({})
-
-
-def test_main_parks_heretic_and_restarts_it_even_on_failure(monkeypatch):
+@pytest.mark.parametrize("outcome", ["success", "failure", "timeout"])
+def test_main_parks_heretic_until_comfy_is_done(monkeypatch, outcome):
     calls = []
     monkeypatch.setattr(cj, "_http", lambda *a, **k: {})
     monkeypatch.setattr(cj, "wait_for_klarheit", lambda *a, **k: True)
-    monkeypatch.setattr(cj, "gpu_apps", lambda: {1: ("/app/llama-server", 9842)})
-    monkeypatch.setattr(cj, "_docker", lambda *a: calls.append(a) or True)
+    monkeypatch.setattr(cj, "gpu_apps", lambda: {})
+    monkeypatch.setattr(cj.render_gpu, "running", lambda name: True)
+    monkeypatch.setattr(cj.render_gpu, "docker", lambda *a: calls.append(a))
 
-    def boom(*a):
-        raise RuntimeError("job blew up")
-    monkeypatch.setattr(cj, "run_job", boom)
-    try:
-        cj.main(["image", "x"])
-    except RuntimeError:
-        pass
-    assert calls == [("stop", "llama-heretic"), ("start", "llama-heretic")]
+    def run(*args):
+        assert cj.render_gpu.busy()
+        if outcome == "failure":
+            raise RuntimeError("job blew up")
+        if outcome == "timeout":
+            return 1
+        (cj.render_gpu.STATE / cj.render_gpu.COMFY_PENDING).unlink()
+        return 0
 
-    calls.clear()
-    monkeypatch.setattr(cj, "run_job", lambda *a: 0)
-    assert cj.main(["image", "x", "--keep-heretic"]) == 0 and calls == []
+    monkeypatch.setattr(cj, "run_job", run)
+    if outcome == "failure":
+        with pytest.raises(RuntimeError, match="job blew up"):
+            cj.main(["image", "x"])
+    else:
+        assert cj.main(["image", "x"]) == (outcome == "timeout")
+    expected = [("stop", "llama-heretic")]
+    if outcome != "success":
+        expected.append(("stop", "comfyui"))
+    assert calls == [*expected, ("start", "llama-heretic")]
+    assert not cj.render_gpu.busy()
+
+
+def test_overlapping_renders_restart_only_after_last_lease(monkeypatch):
+    gpu = cj.render_gpu
+    events = []
+    monkeypatch.setattr(gpu, "running", lambda name: not events)
+    monkeypatch.setattr(gpu, "docker", lambda *args: events.append(args))
+    with gpu.lease():
+        with gpu.lease():
+            assert gpu.busy()
+        assert events == [("stop", "llama-heretic")]
+    assert events == [("stop", "llama-heretic"), ("start", "llama-heretic")]
+
+
+def test_dead_render_lock_holder_is_recovered(monkeypatch):
+    gpu = cj.render_gpu
+    assert not gpu.busy()
+    script = """
+import os, sys
+from pathlib import Path
+import render_gpu as gpu
+gpu.STATE = Path(sys.argv[1])
+gpu.running = lambda name: True
+gpu.docker = lambda *args: None
+with gpu.lease():
+    (gpu.STATE / gpu.COMFY_PENDING).touch()
+    os._exit(17)
+"""
+    import sys
+    result = subprocess.run([sys.executable, "-c", script, str(gpu.STATE)],
+                            cwd=REPO / "scripts", timeout=10)
+    assert result.returncode == 17
+    assert not gpu.busy()
+    events = []
+    monkeypatch.setattr(gpu, "running", lambda name: name == "comfyui")
+    monkeypatch.setattr(gpu, "docker", lambda *args: events.append(args))
+    assert gpu.recover()
+    assert not gpu.recover()
+    assert events == [("stop", "comfyui"), ("start", "llama-heretic")]
+
+
+def test_heretic_compose_has_no_idle_sleep_flag():
+    compose = (REPO / "docker" / "llama-heretic" / "compose.yaml").read_text()
+    assert "--sleep-idle-seconds" not in compose
 
 
 def test_next_trial_hourly_and_m12():
@@ -1042,6 +1092,8 @@ spec = importlib.util.spec_from_file_location("cj", sys.argv[1])
 cj = importlib.util.module_from_spec(spec); spec.loader.exec_module(cj)
 tmp = Path(sys.argv[2])
 cj.LOCK_PATH = tmp / "comfy_job.lock"
+cj.render_gpu.STATE = tmp / "gpu-state"
+cj.render_gpu.docker = lambda *args: ""
 scene = tmp / "scene.png"
 im = Image.new("RGB", (640, 480))
 im.putdata([((x * 7) % 256, (y * 3) % 256, (x + y) % 256) for y in range(480) for x in range(640)])
@@ -1142,3 +1194,41 @@ def test_run_job_kills_comfyui_when_the_guard_trips(monkeypatch, capsys):
     assert cj.run_job(args, {}, 7) == 1
     assert calls == [("kill", "comfyui")]
     assert "free RAM fell to 2.5 GiB" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("keep_loaded", [False, True])
+def test_legacy_flags_run_job(monkeypatch, capsys, keep_loaded):
+    class Sampler:
+        peak_proc = peak_total = 0
+        def __init__(self, pid): pass
+        def start(self): pass
+        def stop(self): pass
+
+    calls = []
+    history = {"p1": {"status": {"completed": True, "status_str": "success"},
+                      "outputs": {"1": {"images": [{"filename": "x.png", "type": "output"}]}}}}
+
+    def http(url, payload=None, **kwargs):
+        if url.endswith("/prompt"):
+            return {"prompt_id": "p1"}
+        if "/history/" in url:
+            return history
+        return {}
+
+    monkeypatch.setattr(cj, "_http", http)
+    monkeypatch.setattr(cj, "wait_for_klarheit", lambda *a, **k: True)
+    monkeypatch.setattr(cj, "gpu_apps", lambda: {})
+    monkeypatch.setattr(cj, "VramSampler", Sampler)
+    monkeypatch.setattr(cj, "container_pid", lambda: None)
+    monkeypatch.setattr(cj, "free_vram", lambda url: calls.append("unload") or True)
+    monkeypatch.setattr(cj.render_gpu, "running", lambda name: name == cj.render_gpu.HERETIC)
+    monkeypatch.setattr(cj.render_gpu, "docker", lambda command, name: calls.append(command))
+
+    args = ["image", "x", "--keep-heretic"]
+    if keep_loaded:
+        args.append("--keep-loaded")
+    assert cj.main(args) == 0
+    assert calls == (["stop", "start"] if keep_loaded else ["stop", "unload", "start"])
+    assert capsys.readouterr().err.splitlines().count(
+        "ignored: Heretic is managed by the render lease") == 1
+    assert not (cj.render_gpu.STATE / cj.render_gpu.COMFY_PENDING).exists()

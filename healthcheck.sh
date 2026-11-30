@@ -1303,10 +1303,25 @@ check_ask_local_backend() {
 # ----- 9n-3. ask_local openai backend: llama-heretic answering -------------
 # Opt-in per host (docker/llama-heretic/compose.yaml): no container is n/a, unless
 # this host's ask_local uses the openai backend, where it's a real fault.
-# /health answers 200 while the server sleeps, so an idle model still passes.
 check_llama_heretic_backend() {
     step "ask_local — llama-heretic backend"
-    local running
+    local running render_status command
+    if grep -Eq '^[[:space:]]*-.*--sleep-idle-seconds' \
+            "$REPO_ROOT/docker/llama-heretic/compose.yaml"; then
+        warn "Heretic compose enables idle sleep"
+    fi
+    command="$(docker inspect -f '{{json .Config.Cmd}}' llama-heretic 2>/dev/null)" || command=
+    if [[ "$command" == *--sleep-idle-seconds* ]]; then
+        warn "deployed llama-heretic has an idle sleep flag"
+    fi
+    if ! render_status="$(timeout 250 python3 "$REPO_ROOT/scripts/render_gpu.py" 2>&1)"; then
+        warn "Heretic render recovery failed: $render_status"
+    elif [[ "$render_status" == "render active" ]]; then
+        na "Heretic parked for a ComfyUI render"
+        return
+    elif [[ -n "$render_status" ]]; then
+        warn "$render_status"
+    fi
     running="$(docker inspect -f '{{.State.Running}}' llama-heretic 2>/dev/null)" || running=missing
     if [[ "$running" == "missing" ]]; then
         if grep -q '"ask_local"' "$HOME/.claude.json" 2>/dev/null \
@@ -1320,7 +1335,7 @@ check_llama_heretic_backend() {
         return
     fi
     if [[ "$running" == "false" ]]; then
-        na "llama-heretic stopped — an openai-backend ask_local returns backend_unreachable"
+        warn "llama-heretic stopped with no active render; run: just heretic up -d"
         return
     fi
     if curl -sf --max-time 3 http://127.0.0.1:8090/health >/dev/null 2>&1; then

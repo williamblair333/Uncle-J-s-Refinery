@@ -1,5 +1,10 @@
 # Handoff — Uncle J's Refinery
 
+## 2026-11-30 — Heretic always loaded
+
+- **Landed** (CHANGELOG). Deployed at merge: `just heretic up -d --force-recreate` with no render running, then restart sessions or `/mcp` reconnect ask_local and delegate, and restart `just chat` if it's up. Tell jigsaw-fe the local all-clear with fresh latency numbers (it asked: chunking loaded, wake crash dealt with, known latency).
+- **Watch:** OOMs in direct ComfyUI web-UI renders (they bypass the lease), and gpu_watch log lines restarting Heretic.
+
 ## 2026-11-30 — false "origin/main went BACKWARDS" alert fixed
 
 - **Landed** (CHANGELOG): the 07:14 alert (97eb807 -> 7f0a5da) was false; 97eb807 is an ancestor of origin/main. Cause: the remote head wasn't fetched yet. Live from the next session start, no restart needed.

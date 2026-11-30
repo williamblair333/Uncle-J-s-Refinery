@@ -2,6 +2,12 @@
 
 ---
 
+## 2026-11-30 — Heretic stays loaded; renders park it
+
+- **Changed:** Heretic (the local LLM, llama-heretic) no longer sleeps when idle (William 11-30: "keep it loaded"). Measured that morning: waking took 233 s, while a warm call took 3.9 s and got 5/5 right on a classification test. Wake is also where it crashed (CUDA alloc, llama.cpp #30528). It now holds ~7.2 GB of VRAM all the time.
+- **Added:** `scripts/render_gpu.py`, a host-wide render lease (`~/.local/state/uncle-j/render-gpu`, or `UNCLE_J_RENDER_GPU_STATE`). Image and video jobs (`just image`/`video`, delegate `make_image`/`make_video`) stop Heretic before they render, and the last overlapping job starts it again. A crashed render is recovered by the */5 GPU-watch cron. While a render holds the lease, `ask_local`/`ask_heretic` return `gpu_busy_render` at once, also when a call fails mid-render. `just heretic up`, gpu-mode switches, ask-local-up and local chat's Start refuse during a render. The healthcheck warns if idle sleep returns or Heretic is stopped with no render. `--keep-loaded` keeps its meaning; `--keep-heretic` is accepted and ignored with a notice.
+- **Known limits:** prompts submitted straight to ComfyUI's web UI bypass the lease; a SIGSTOPped render holds it. Written by Codex in two rounds; a separate Codex review found 10 issues in round 1, and the 5 that mattered were fixed in round 2 with tests. Reviewed here; full suite passes except the known delete_guard case.
+
 ## 2026-11-30 — origin/main check no longer cries wolf after a server-side merge
 
 - **Fixed:** the session-start check `scripts/check-origin-main-regression.sh` reported "origin/main went BACKWARDS: ? commit(s) dropped (97eb807 -> 7f0a5da)" when nothing had been dropped. A PR merged on Gitea (or a push from another clone) left `origin/main` at a commit this clone hadn't fetched, so `merge-base --is-ancestor` failed and fell through to the alert. The check now fetches the remote head (20 s limit, no prompts) before judging direction. If the fetch fails, it logs `cannot-compare`, keeps the old baseline and stays quiet, so the next run decides. The 2026-10-23 "? commit(s) dropped" entry in `state/origin-main-regressions.log` has the same signature and was most likely the same false alarm.
