@@ -6,12 +6,14 @@ import os
 import subprocess
 from pathlib import Path
 
+import pytest
+
 _REPO = Path(__file__).resolve().parent.parent
 SCRIPT = _REPO / "scripts" / "heretic.sh"
 COMPOSE = _REPO / "docker" / "llama-heretic" / "compose.yaml"
 
 
-def _run(tmp_path, args, dcup=True):
+def _run(tmp_path, args, dcup=True, *, freeplay_status=None, freeplay_ignore=False):
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir(exist_ok=True)
     log = tmp_path / "calls.log"
@@ -22,6 +24,18 @@ def _run(tmp_path, args, dcup=True):
     env = {**os.environ, "PATH": f"{bin_dir}:/usr/bin:/bin",
            "UNCLE_J_RENDER_GPU_STATE": str(tmp_path / "lease"),
            "DCUP_FALLBACK": str(tmp_path / "no-dcup")}
+    if freeplay_status is not None:
+        stub = bin_dir / "freeplay"
+        stub.write_text(
+            '#!/usr/bin/env bash\n'
+            f'echo "freeplay $*" >> "{tmp_path / "freeplay.log"}"\n'
+            '[[ "$#" == 1 && "$1" == active ]] || exit 2\n'
+            f'exit {freeplay_status}\n'
+        )
+        stub.chmod(0o755)
+        env.pop("FREEPLAY_IGNORE", None)
+    if freeplay_ignore:
+        env["FREEPLAY_IGNORE"] = "1"
     subprocess.run(["bash", str(SCRIPT), *args], env=env, check=True)
     return log.read_text().splitlines()
 
@@ -52,3 +66,29 @@ def test_up_refuses_during_render(tmp_path):
             _run(tmp_path, ["up", "-d"])
     assert error.value.returncode == 1
     assert not (tmp_path / "calls.log").exists()
+
+
+@pytest.mark.parametrize("args", [["up", "-d"], ["start"], ["restart"]])
+def test_start_commands_refuse_during_freeplay(tmp_path, capfd, args):
+    with pytest.raises(subprocess.CalledProcessError) as error:
+        _run(tmp_path, args, freeplay_status=0)
+    assert error.value.returncode == 1
+    assert not (tmp_path / "calls.log").exists()
+    assert (tmp_path / "freeplay.log").read_text().splitlines() == ["freeplay active"]
+    assert "freeplay restore" in capfd.readouterr().err
+
+
+def test_up_goes_through_dcup_when_freeplay_inactive(tmp_path):
+    assert _run(tmp_path, ["up", "-d"], freeplay_status=1) == [f"dcup up -f {COMPOSE} -d"]
+    assert (tmp_path / "freeplay.log").read_text().splitlines() == ["freeplay active"]
+
+
+def test_up_goes_through_dcup_when_freeplay_ignored(tmp_path):
+    assert _run(tmp_path, ["up", "-d"], freeplay_status=0, freeplay_ignore=True) == [
+        f"dcup up -f {COMPOSE} -d"
+    ]
+
+
+@pytest.mark.parametrize("command", ["logs", "down"])
+def test_logs_and_down_proceed_during_freeplay(tmp_path, command):
+    assert _run(tmp_path, [command], freeplay_status=0) == [f"docker compose -f {COMPOSE} {command}"]

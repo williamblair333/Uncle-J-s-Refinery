@@ -2,6 +2,13 @@
 
 ---
 
+## 2026-12-01 — `just game`: free the PC for a game
+
+- **Added:** `just game` runs `freeplay` (new tool, `/opt/proj/freeplay`): a pick-list of containers, active user timers, named processes and the power profile; stops the ticked ones, journals them, and `just game restore` brings back exactly those, databases first, then checks each one really came back. Config on dma64: `~/.config/freeplay/config.toml` keeps gitea, gitea-runner, portainer and Klarheit's timers.
+- **Changed:** `scripts/heretic.sh` refuses `up`/`start`/`restart` while a game session is open, so ask_local, local-claude and `just gpu` can't reload Heretic mid-game. `FREEPLAY_IGNORE=1` overrides. Hosts without freeplay behave as before.
+- **Changed:** the healthcheck says "stopped for a game session" instead of advising `just heretic up -d` while a session is open.
+- **Alternatives scan:** `review/alternatives/2026-12-01-game-mode.md` (gpu-game-guard, gamefocus, Berth, GameMode; none covers the whole box with a pick-list and exact restore).
+
 ## 2026-12-01 — session end: three PRs merged, decisions recorded
 
 - **Merged:** #461 (PCB engine stowed), #463 (SearXNG blocks and the host timer change), #464 (refusal bench).

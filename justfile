@@ -187,6 +187,10 @@ heretic *args:
 local-claude *args:
     cd {{quote(invocation_directory())}} && {{quote(source_directory() / "scripts/local-claude.sh")}} "$@"
 
+# free GPU/RAM/CPU for a game (pick-list, then stop): just game | game restore | game plan | game status
+game *args:
+    freeplay {{args}}
+
 # who gets the GPU: just gpu mtw2 --accept-klarheit-loss (Heretic takes it; Klarheit loses its slots) | shared | status
 gpu *args:
     ./scripts/gpu-mode.sh {{args}}
