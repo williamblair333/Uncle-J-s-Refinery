@@ -112,6 +112,7 @@ Next, check it from inside Claude Code. In a new session, ask Claude to run `loc
 | Chat in a browser | Run `just chat` (it stays in the foreground) and open http://127.0.0.1:8091 |
 | Ask from a shell | Send a request to `http://127.0.0.1:8090/v1/chat/completions` with model `heretic`. Any OpenAI-compatible CLI works if you set its base URL to `http://127.0.0.1:8090/v1`. |
 | Keep working when every cloud model is out of quota | In your project folder: `just -f /opt/proj/Uncle-J-s-Refinery/justfile local-claude`. That's Claude Code, with every hook, skill and tool, running on Heretic. Details: [LOCAL-CLAUDE.md](LOCAL-CLAUDE.md). |
+| Free the GPU and RAM for a game, then bring Heretic back | `just game`, play, `just game restore`. Heretic, ComfyUI and image jobs wait while a game session is open. Details: [GAME-MODE.md](GAME-MODE.md). |
 
 Don't start `llama-cli` inside the container to chat. It would load a second copy of the model onto a GPU that's already full.
 

@@ -1,5 +1,16 @@
 # Handoff — Uncle J's Refinery
 
+## 2026-12-01 (game-mode session end) — START HERE
+
+- **Open:** this branch `docs/game-mode` (pushed, no PR yet). Its PR was held so CI wouldn't run on dma64 while William played. Open the PR once `freeplay active` exits 1, wait for CI, merge.
+- **After William's `just game restore`:** reinstall freeplay from `/opt/proj/freeplay` main (`cd /opt/proj/freeplay && just install`). The installed copy is 0.2.0 from before freeplay PR #3, which fixed "keep beats remembered picks" and "`active` ignores the config".
+- **Next jobs, in order:** (1) the SearXNG switch below; (2) delegate falls through to Codex by itself; (3) freeplay: CI workflow and a release tag (its STANDARDS.md lists what's open).
+- Merged today for game mode: Refinery #466, #467; freeplay #1-#3 (`bill/freeplay`, private). Nothing waits on William except deleting the Gitea token `claude-freeplay-repo-create-2026-12-01`, which he said not to worry about.
+
+## 2026-12-01 — delegate: tiers exhausted, Codex not tried automatically
+
+- autark-16 and this session both hit `all models in tier … exhausted` from ask_agy today (Gemini's 5-hour window spent; the other two models blocked until 2026-12-06 18:49 UTC). ask_codex worked all day. Next: have the wrapper fall through to Codex itself when a tier is empty, instead of returning a hint. During a freeplay game session ask_heretic/ask_local fail too (Heretic is stopped on purpose).
+
 ## 2026-12-01 — `just game` (freeplay) and the Heretic guard
 
 - `just game` frees the GPU/RAM/CPU for a game; `just game restore` afterwards. The tool lives in `/opt/proj/freeplay` (own repo, standards in its STANDARDS.md).

@@ -2,6 +2,12 @@
 
 ---
 
+## 2026-12-01 — game mode documented for people
+
+- **Added:** `docs/GAME-MODE.md`, how to set up `just game` on this or a new machine, play and restore, what waits during a session (heretic.sh, comfy.sh, render_gpu restore) with their exact messages, `FREEPLAY_IGNORE=1`, fixes and files. Linked from `docs/LOCAL-AI.md`. Cold-read tested by a fresh agent; its gaps fixed.
+- **freeplay (own repo, PRs #2-#3):** v0.2.0 (swap per container, remembered picks, "not stopped by freeplay" list, restore holds back when GPU or RAM is short, ad-hoc containers unticked, power item only if the profile exists); full human docs (tutorial, how-to, reference, explanation); `keep` beats remembered picks; `freeplay active` ignores the config; `just install` installs a copy, not `--editable`.
+- **First real run:** William's game session, 09:39: GPU memory free 0.8 → 9.9 GiB, RAM available about 16 → 30.4 GiB.
+
 ## 2026-12-01 — game sessions also hold off ComfyUI and render restarts
 
 - **Changed:** `scripts/comfy.sh` refuses `up`/`start`/`restart` while `freeplay active` reports an open game session, so `make_image` and the chat page's `/image` can't load ComfyUI onto the GPU mid-game. `FREEPLAY_IGNORE=1` overrides.
