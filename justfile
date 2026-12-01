@@ -84,6 +84,10 @@ tool-pick-gate-bench *args:
 chance-bench *args:
     python3 scripts/chance_check.py {{ if args == "" { "--bench" } else { args } }}
 
+# refusal bench: what Heretic will or won't answer, refusal rate per category, with and without an uncensored system prompt
+refusal-bench *args:
+    python3 scripts/refusal_bench.py {{args}}
+
 # events this project's tests depend on, and how each gets forced: just forcing-list [--list] [--file F] (runs in your cwd)
 forcing-list *args:
     cd "{{invocation_directory()}}" && python3 "{{source_directory()}}/scripts/forcing_list.py" {{args}}

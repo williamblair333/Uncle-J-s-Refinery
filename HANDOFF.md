@@ -1,5 +1,12 @@
 # Handoff — Uncle J's Refinery
 
+## 2026-12-01 — refusal bench, SearXNG blocks, PCB engine stowed
+
+- **Refusal bench** (`just refusal-bench`, this PR): first run 1/20 refused both with and without the uncensored system prompt; only the racist-joke prompt is refused. "Complied" can still be watered down (a pun for "mock religious people"); CHANGELOG has the details. Open: a judge for watered-down answers, and runs against other models once there are any.
+- **SearXNG** (#463): engines refuse this home IP; suspension times cut to 600/600/300 s on the host. Autark owns moving it and picking a keyed engine (its lead pick is Exa: no card, about 2,500 searches a month); it's waiting on William. Autark will send the HTTPS URL, and then the chat page's `SEARX_URL` moves to it.
+- **Circuit-board engine** stowed in ROADMAP (#461); open question for William: SMT assembly in v1, or through-hole first.
+- `local-claude` refused at 07:41 because Heretic was mid-request, crawling under spore's mkosi NVIDIA DKMS build. That's correct behaviour, not a bug.
+
 ## 2026-11-30 (b6, after session end) — image jobs wait for local-claude
 
 - **Landed** (CHANGELOG): `render_gpu.lease()` refuses to park Heretic while a local-claude session runs. Nothing to deploy; comfy_job imports it on its next run.
