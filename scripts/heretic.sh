@@ -19,6 +19,14 @@ DCUP_FALLBACK="${DCUP_FALLBACK:-/opt/lib/docker-port-registry/dcup}"
 
 case "${1:-}" in
     up|start|restart)
+        # A freeplay game session freed the GPU on purpose; an on-demand start (ask_local,
+        # local-claude, gpu-mode) would load 9 GB back onto the card mid-game.
+        if [[ -z "${FREEPLAY_IGNORE:-}" ]] && command -v freeplay >/dev/null \
+                && freeplay active 2>/dev/null; then
+            echo "heretic: a game session is open (freeplay status); not starting Heretic." >&2
+            echo "  When the game is over: freeplay restore. To start it anyway: FREEPLAY_IGNORE=1" >&2
+            exit 1
+        fi
         if [[ "$1" == up && -n "$DCUP" ]]; then
             shift
             exec python3 "$PROJ_ROOT/scripts/render_gpu.py" start "$DCUP" up -f "$COMPOSE" "$@"

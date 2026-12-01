@@ -1334,6 +1334,11 @@ check_llama_heretic_backend() {
         fi
         return
     fi
+    if [[ "$running" == "false" ]] && command -v freeplay >/dev/null && freeplay active 2>/dev/null; then
+        # heretic.sh refuses to start it during a session, so don't advise `heretic up`.
+        warn "llama-heretic stopped for a game session (freeplay status); when done: just game restore"
+        return
+    fi
     if [[ "$running" == "false" ]]; then
         warn "llama-heretic stopped with no active render; run: just heretic up -d"
         return

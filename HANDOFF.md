@@ -1,5 +1,11 @@
 # Handoff — Uncle J's Refinery
 
+## 2026-12-01 — `just game` (freeplay) and the Heretic guard
+
+- `just game` frees the GPU/RAM/CPU for a game; `just game restore` afterwards. The tool lives in `/opt/proj/freeplay` (own repo, standards in its STANDARDS.md).
+- While a session is open, `scripts/heretic.sh` refuses to start Heretic. If ask_local fails with "a game session is open", that's why: `freeplay status`.
+- Waiting: the Gitea repo `bill/freeplay` can't be created by a session (token lacks `write:user`); request filed in `/opt/proj/gitea/requests/inbox/2026-12-01-create-repos-without-a-human.md`.
+
 ## 2026-12-01 session end — START HERE: no open PRs; nothing waiting on this repo
 
 - Merged today: #461 (PCB engine stowed), #463 (SearXNG blocks), #464 (refusal bench). William's calls at session end: Autark owns the search engine choice (don't chase it); the PCB engine stays stowed until there's more usage; he'll retry `local-claude` himself.
