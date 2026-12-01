@@ -3,8 +3,9 @@
 ## 2026-12-01 — `just game` (freeplay) and the Heretic guard
 
 - `just game` frees the GPU/RAM/CPU for a game; `just game restore` afterwards. The tool lives in `/opt/proj/freeplay` (own repo, standards in its STANDARDS.md).
-- While a session is open, `scripts/heretic.sh` refuses to start Heretic. If ask_local fails with "a game session is open", that's why: `freeplay status`.
-- Waiting: the Gitea repo `bill/freeplay` can't be created by a session (token lacks `write:user`); request filed in `/opt/proj/gitea/requests/inbox/2026-12-01-create-repos-without-a-human.md`.
+- While a session is open, `scripts/heretic.sh` and `scripts/comfy.sh` refuse to start, and `render_gpu.restore()` leaves Heretic parked. If ask_local or make_image fails with "a game session is open", that's why: `freeplay status`.
+- Repo `bill/freeplay` exists (created with an admin-minted token; the durable `just new-repo` fix is requested in `/opt/proj/gitea/requests/inbox/2026-12-01-create-repos-without-a-human.md`).
+- Next: switch the chat page to Autark's SearXNG (`https://search.home.arpa`); details in memory note `project_searxng-autark-switch.md`. Tell autark-16 when done.
 
 ## 2026-12-01 session end — START HERE: no open PRs; nothing waiting on this repo
 

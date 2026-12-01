@@ -2,6 +2,7 @@
 import contextlib
 import fcntl
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -149,9 +150,28 @@ def clear_interrupted_render():
         dirty.unlink()
 
 
+def game_session_open() -> bool:
+    """True while a freeplay game session is open (`freeplay active` exits 0).
+
+    The session stopped GPU services on purpose; restarting Heretic would load ~9 GB onto the
+    card mid-game. FREEPLAY_IGNORE=1 overrides, as in heretic.sh and comfy.sh.
+    """
+    if os.environ.get("FREEPLAY_IGNORE") or not shutil.which("freeplay"):
+        return False
+    try:
+        return subprocess.run(["freeplay", "active"], capture_output=True,
+                              timeout=15).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
 def restore():
     clear_interrupted_render()
     parked = STATE / HERETIC_PARKED
+    if parked.exists() and game_session_open():
+        # Keep the marker: the restart happens on the first restore after the session ends.
+        print("render_gpu: a game session is open; leaving Heretic parked", file=sys.stderr)
+        return False
     if parked.exists():
         docker("start", HERETIC)
         clear_parked_marker()

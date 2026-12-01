@@ -2,6 +2,12 @@
 
 ---
 
+## 2026-12-01 — game sessions also hold off ComfyUI and render restarts
+
+- **Changed:** `scripts/comfy.sh` refuses `up`/`start`/`restart` while `freeplay active` reports an open game session, so `make_image` and the chat page's `/image` can't load ComfyUI onto the GPU mid-game. `FREEPLAY_IGNORE=1` overrides.
+- **Changed:** `render_gpu.restore()` leaves Heretic parked (marker kept) during a session instead of `docker start`ing it past heretic.sh's guard; it restarts on the first restore after the session.
+- **Tests:** `tests/test_render_gpu.py` (8).
+
 ## 2026-12-01 — `just game`: free the PC for a game
 
 - **Added:** `just game` runs `freeplay` (new tool, `/opt/proj/freeplay`): a pick-list of containers, active user timers, named processes and the power profile; stops the ticked ones, journals them, and `just game restore` brings back exactly those, databases first, then checks each one really came back. Config on dma64: `~/.config/freeplay/config.toml` keeps gitea, gitea-runner, portainer and Klarheit's timers.
