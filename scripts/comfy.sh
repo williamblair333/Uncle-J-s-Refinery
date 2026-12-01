@@ -12,6 +12,19 @@ DCUP="$(command -v dcup || true)"
 DCUP_FALLBACK="${DCUP_FALLBACK:-/opt/lib/docker-port-registry/dcup}"
 [[ -n "$DCUP" || ! -x "$DCUP_FALLBACK" ]] || DCUP="$DCUP_FALLBACK"
 
+# A freeplay game session freed the GPU on purpose; an image job (make_image, the chat page's
+# /image) would otherwise load ComfyUI onto the card mid-game. Same check as heretic.sh.
+case "${1:-}" in
+    up|start|restart)
+        if [[ -z "${FREEPLAY_IGNORE:-}" ]] && command -v freeplay >/dev/null \
+                && freeplay active 2>/dev/null; then
+            echo "comfy: a game session is open (freeplay status); not starting ComfyUI." >&2
+            echo "  When the game is over: freeplay restore. To start it anyway: FREEPLAY_IGNORE=1" >&2
+            exit 1
+        fi
+        ;;
+esac
+
 if [[ "${1:-}" == up ]]; then
     # Docker would create a missing bind source as root; make it as the user first.
     mkdir -p "$OUTPUTS"
