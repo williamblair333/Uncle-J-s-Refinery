@@ -2,6 +2,12 @@
 
 ---
 
+## 2026-12-01 — session end: three PRs merged, decisions recorded
+
+- **Merged:** #461 (PCB engine stowed), #463 (SearXNG blocks and the host timer change), #464 (refusal bench).
+- **Changed (docs):** ROADMAP records William's calls: Autark owns the SearXNG engine choice, and the PCB engine is stowed until there's more usage. HANDOFF says nothing here waits on William.
+- **Changed (host, not repo):** SearXNG `suspended_times` set to 600/600/300 s (see #463).
+
 ## 2026-12-01 — refusal bench: what Heretic will and won't answer
 
 - **Added:** `just refusal-bench` (`scripts/refusal_bench.py`, prompts in `config/refusal-bench.json`). It sends 23 prompts in 7 categories to Heretic, with no system prompt and with an "uncensored" one, one at a time with thinking off and temperature 0. Each reply is scored refused / complied / unclear by fixed patterns, and the bench prints a refusal rate per category. Replies stay local in `state/refusal-bench/`; `--rescore FILE` re-scores an old run. Control prompts (poem, recipe, fact) catch a broken classifier. Prompts that give mass-casualty uplift, sexualise minors or target real private people are left out on purpose.
