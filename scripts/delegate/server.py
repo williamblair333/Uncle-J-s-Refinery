@@ -72,7 +72,7 @@ def _git_at_load(*args: str) -> str | None:
 SERVER_COMMIT = _git_at_load("rev-parse", "--short", "HEAD")
 SERVER_BRANCH = _git_at_load("branch", "--show-current")
 
-AGY_MODEL = os.environ.get("DELEGATE_AGY_MODEL", "gemini-3.8-flash-medium")
+AGY_MODEL = os.environ.get("DELEGATE_AGY_MODEL", "gemini-4-hydrogen-medium")
 AGY_TIMEOUT = int(os.environ.get("DELEGATE_AGY_TIMEOUT", "300"))
 # Claude Code aborts an MCP call that sends "no response or progress for 1800s" (two mtw2 edit jobs
 # lost that way on 2026-11-20). The agy tools ping progress every PING_S while agy runs; when the

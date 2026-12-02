@@ -2,6 +2,11 @@
 
 ---
 
+## 2026-12-02 — agy model names: Flash/Argon/gpt-oss retired, Hydrogen and Neon take over
+
+- **Fixed:** Google dropped `gemini-3.8-flash-*`, `gemini-4-argon-*` and `gpt-oss-120b-*` from agy (`agy models`, 12-02), so every ask_agy tier and the `just agy-login` sign-in test failed with "model … is not recognized". New mapping: Hydrogen (fast tier) replaces Flash, and Neon (daily coding/review tier) replaces Argon. `light`: Heretic, ask_local, hydrogen-low. `code`: hydrogen-medium, neon-medium, sonnet-medium. `hard`: opus-high, neon-high, sonnet-high, hydrogen-high. `review`: neon-high, hydrogen-high. Defaults: delegate `gemini-4-hydrogen-medium`, referee `gemini-4-neon-high`, sign-in test `gemini-4-hydrogen-low`. Carbon is left out because it needs an Ultra or Enterprise plan.
+- **Still open:** projects that pin an old name (mtw2's `gemini-4-argon-high`) must switch. No check yet flags routing names missing from `agy models`.
+
 ## 2026-12-02 — agy jobs can resolve DNS when /etc/resolv.conf points into /run
 
 - **Fixed:** `features/antigravity/agy-jail` mounts a tmpfs on `/run`, so where `/etc/resolv.conf` is a symlink into `/run` (NetworkManager, systemd-resolved) it dangled inside the jail. Lookups fell back to `[::1]:53` and every agy job and `just agy-login` failed as "auth timed out" / `agy_login_expired`. The jail now binds the symlink's target read-only. Found on tc-vmh-02.
