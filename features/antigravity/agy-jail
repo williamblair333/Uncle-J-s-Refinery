@@ -85,6 +85,11 @@ a=(--unshare-pid --unshare-ipc --unshare-uts --die-with-parent --new-session
    --proc /proc --dev /dev --tmpfs /tmp --tmpfs /run --dir "$HOME"
    --ro-bind /usr /usr --ro-bind /etc /etc)
 for l in bin sbin lib lib64; do [[ -e "/usr/$l" ]] && a+=(--symlink "usr/$l" "/$l"); done
+# /etc/resolv.conf is often a symlink into /run (NetworkManager, systemd-resolved). The tmpfs on
+# /run leaves it dangling, so lookups fall back to [::1]:53 and every network call fails.
+# Bind its target back, read-only.
+r=$(readlink -f /etc/resolv.conf 2>/dev/null) || r=
+[[ "$r" == /run/* && -f "$r" ]] && a+=(--ro-bind "$r" "$r")
 
 a+=(--ro-bind-try "$HOME/.gitconfig" "$HOME/.gitconfig")
 

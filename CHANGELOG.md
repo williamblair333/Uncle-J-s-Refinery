@@ -2,6 +2,10 @@
 
 ---
 
+## 2026-12-02 — agy jobs can resolve DNS when /etc/resolv.conf points into /run
+
+- **Fixed:** `features/antigravity/agy-jail` mounts a tmpfs on `/run`, so where `/etc/resolv.conf` is a symlink into `/run` (NetworkManager, systemd-resolved) it dangled inside the jail. Lookups fell back to `[::1]:53` and every agy job and `just agy-login` failed as "auth timed out" / `agy_login_expired`. The jail now binds the symlink's target read-only. Found on tc-vmh-02.
+
 ## 2026-12-02 — README: three fixes for installing on a restored machine
 
 - **Docs:** README Troubleshooting now covers a missing `~/.profile` (so `~/.local/bin` isn't on PATH), `install.sh` stopping at `crontab: ... mkstemp: Permission denied` (crontab lost its group and setgid bit), and hooks that ask for MCP tools before Claude Code has restarted. All three came up on tc-vmh-02.
