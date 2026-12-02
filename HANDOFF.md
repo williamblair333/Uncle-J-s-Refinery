@@ -1,5 +1,11 @@
 # Handoff — Uncle J's Refinery
 
+## 2026-12-02 — install-guardrails.sh fix (from a second machine)
+
+- `install-guardrails.sh` exited 127 at its first `ok` call because `step`/`ok`/`warn` were never defined, so nothing got installed. This branch defines them. It was found during a fresh install on another host.
+- Still broken: the scan-commit digest repair can't find its anchor in upstream `scan-commit.sh`, so the hook runs unpatched. Needs a new anchor in the patch script.
+- Also seen there: `install.sh` aborts outright when `crontab` can't write (here a restore had dropped the binary's setgid/crontab group), so every later step is skipped. A preflight check would name the cause.
+
 ## 2026-12-01 — `just game` (freeplay) and the Heretic guard
 
 - `just game` frees the GPU/RAM/CPU for a game; `just game restore` afterwards. The tool lives in `/opt/proj/freeplay` (own repo, standards in its STANDARDS.md).

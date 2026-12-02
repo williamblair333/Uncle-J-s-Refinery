@@ -2,6 +2,11 @@
 
 ---
 
+## 2026-12-01 — install-guardrails.sh no longer dies on its first line of output
+
+- **Fixed:** `install-guardrails.sh` called `step`/`ok`/`warn` without defining them, so it exited 127 ("ok: command not found") before installing anything. It now defines them like `finish-install.sh` does.
+- **Known:** the scan-commit digest repair still can't apply — upstream `scan-commit.sh` changed and the anchor is gone; the hook runs unpatched.
+
 ## 2026-12-01 — game sessions also hold off ComfyUI and render restarts
 
 - **Changed:** `scripts/comfy.sh` refuses `up`/`start`/`restart` while `freeplay active` reports an open game session, so `make_image` and the chat page's `/image` can't load ComfyUI onto the GPU mid-game. `FREEPLAY_IGNORE=1` overrides.
