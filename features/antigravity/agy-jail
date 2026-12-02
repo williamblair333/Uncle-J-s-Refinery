@@ -36,7 +36,7 @@ EXTRA="$R/config/agy-jail-extra.txt"
 if [[ "$1" == --login ]]; then
     mkdir -p "$ST/login"
     PATH="$HOME/.npm-global/bin:$HOME/.local/bin:$JOB_PATH" exec "$SELF" "$ST/login" agy -p "reply ok" \
-        --print-timeout 300s --model "${AGY_LOGIN_MODEL:-gemini-3.8-flash-low}"
+        --print-timeout 300s --model "${AGY_LOGIN_MODEL:-gemini-4-hydrogen-low}"
 fi
 
 [[ $# -ge 2 ]] || die "no command given"

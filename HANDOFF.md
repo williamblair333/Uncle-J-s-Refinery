@@ -1,5 +1,13 @@
 # Handoff — Uncle J's Refinery
 
+## 2026-12-02 — tc-vmh-02 install, agy model names, jail logins
+
+- **Why tc-vmh-02 broke:** spore's rootless image build left every system group as root (crontab, shadow, _ssh, tty, mail), a half-empty home and no sshd, behind a deny-incoming UFW. Filed in `/opt/proj/spore/requests/inbox/2026-12-02-system-groups-lost-in-image.md`. Hand-fixed there: crontab, ~/.profile, ~/.bashrc PATH, environment.d, openssh-server.
+- **Merged today:** #468 (install-guardrails helpers + restored-machine README), #469 (jail DNS when resolv.conf links into /run).
+- **This branch:** Google retired Flash/Argon/gpt-oss in agy; Hydrogen and Neon take over (see CHANGELOG).
+- **Open, William:** `just agy-login` on dma64 too — its jail token is rejected ("You are not logged into Antigravity", 08:31), so ask_agy fails here for every project.
+- **Open, Uncle J:** installer bugs 2-6 in `requests/inbox/2026-12-02-tc-vmh-02-install-handback.md` (scan-commit anchor, install.sh aborts on broken cron, hooks before restart, agy install/verify + delegate PATH fallback, missing ~/.profile check); a healthcheck that flags routing names missing from `agy models`; tell mtw2 to drop `gemini-4-argon-high`.
+
 ## 2026-12-02 — install-guardrails.sh fix (from a second machine)
 
 - `install-guardrails.sh` exited 127 at its first `ok` call because `step`/`ok`/`warn` were never defined, so nothing got installed. This branch defines them. It was found during a fresh install on another host.
