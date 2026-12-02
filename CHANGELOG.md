@@ -2,6 +2,10 @@
 
 ---
 
+## 2026-12-02 — README: three fixes for installing on a restored machine
+
+- **Docs:** README Troubleshooting now covers a missing `~/.profile` (so `~/.local/bin` isn't on PATH), `install.sh` stopping at `crontab: ... mkstemp: Permission denied` (crontab lost its group and setgid bit), and hooks that ask for MCP tools before Claude Code has restarted. All three came up on tc-vmh-02.
+
 ## 2026-12-01 — install-guardrails.sh no longer dies on its first line of output
 
 - **Fixed:** `install-guardrails.sh` called `step`/`ok`/`warn` without defining them, so it exited 127 ("ok: command not found") before installing anything. It now defines them like `finish-install.sh` does.

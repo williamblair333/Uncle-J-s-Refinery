@@ -815,6 +815,33 @@ Run `echo $PATH`. It must include `~/.local/bin`, where `uv` and the MCP program
 export PATH="$HOME/.local/bin:$PATH"
 ```
 
+If `~/.profile` doesn't exist (common on a restored or hand-built machine), no startup file adds `~/.local/bin`, and commands like `dcup` aren't found. On Debian, copy the default one, which already adds it, then open a new terminal. (`-n` never overwrites a `~/.profile` that exists.)
+
+```bash
+cp -n /etc/skel/.profile ~/.profile
+bash -lc 'command -v dcup'   # expect: /home/<you>/.local/bin/dcup
+```
+
+### `install.sh` stops at `crontab: ... mkstemp: Permission denied`
+
+The crontab program has lost its permissions, so it can't write to `/var/spool/cron/`. `install.sh` stops right there, and every step after the cron jobs is skipped. Check it:
+
+```bash
+ls -l /usr/bin/crontab   # expect: -rwxr-sr-x 1 root crontab
+```
+
+If the group isn't `crontab` or the `s` is missing, put them back and rerun `install.sh`:
+
+```bash
+sudo chgrp crontab /usr/bin/crontab && sudo chmod g+s /usr/bin/crontab
+```
+
+The rerun picks up the skipped steps. Run `./verify.sh` afterwards; it should end with "All checks passed".
+
+### Hooks demand jcodemunch or ask_local during the install session
+
+Some hooks ask Claude to use the MCP tools (jcodemunch, ask_local, ask_agy). Those tools only load when Claude Code starts, so the session that ran `install.sh` can't use them. Finish the install, restart Claude Code, then carry on in the new session. If the tools are still missing after the restart, run `claude mcp list` and follow [MCP servers show ✗ Failed to connect](#mcp-servers-show--failed-to-connect).
+
 ### MCP servers show ✗ Failed to connect
 
 Check that the timeout is set:
