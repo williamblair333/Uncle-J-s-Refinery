@@ -13,6 +13,7 @@
 - **Fixed (review of PR #474, PR gate override):** `PRODUCT_GATE_OVERRIDE=1` covers only the PR command it prefixes; with several PR commands in one call, each needs it (or the hook's environment). Tests: three two-command cases.
 - **Fixed (review of PR #474, PR gate parsing):** `<` and `>` end a word (`gh pr create>out` matches again; redirection targets dropped), and the hook's JSON reaches Python on stdin, so a command over 128 KiB no longer makes the hook fail open. Tests: seven redirection forms, a 200 KB command.
 - **Fixed (review of PR #474, retrofit owner):** a given `--owner`/`PRODUCT_AUDIT_OWNER` keeps its documented meaning (a substring of the origin); the host/owner parsing is the default only. Tests: substring cases; default still audits `10.0.0.100:3000/bill/…`, `--owner ''` everything.
+- **Fixed (review of PR #474 round 2, PR gate here-documents):** the parser read a here-document body as shell code, so `gh pr create --body-file - <<'EOF'` with an apostrophe in the body was an unterminated quote and the gate was skipped (main's regex caught it). Bodies after `<<`/`<<-` (not `<<<`) are now skipped as data up to the delimiter line, and a command that still cannot be parsed falls back to main's line-by-line match (plus `VAR=value`/`sudo`/`env` prefixes) instead of failing open. Known limit: a PR command in `$(...)` inside a body is not seen. Tests: 21 new in `tests/test_pr_gate_guard.py`.
 
 ## 2026-12-03 — break-glass: no false restore failure on an empty status list
 

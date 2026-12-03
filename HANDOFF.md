@@ -13,6 +13,7 @@
 - **Review, fixed:** the PR gate ends words at `<`/`>` and takes the command on stdin (no fail-open past 128 KiB).
 - **Review, fixed:** `retrofit.sh --owner STR` is a substring again, as documented; host/owner parsing is the default only.
 - **Left as is (reviewed):** workflow-wide pipefail, failing on a missing installer, here-document lines that start with a PR command.
+- **Review round 2, fixed:** the PR gate skips here-document bodies as data (an apostrophe in a PR body no longer skips the gate) and never fails open on a parse error (falls back to main's line match). Follow-up, not in #474: `trusted_roots()` resolves the allowlisted paths, so a trusted checkout replaced by a symlink trusts its target (predates the PR).
 
 ## 2026-12-03 — Quality framework: plan approved, Stage 1 not started
 

@@ -30,24 +30,40 @@ INPUT="$(cat)"
 # VAR=value words, `sudo` and `env` are skipped, so `FOO=1 gh pr create` matches.
 # Until 2026-12-03 a regex did this: any env prefix skipped the gate, and
 # `echo "x; gh pr create"` or `true # ; gh pr create` matched.
+# Here-documents (`<<WORD`, `<<-WORD`; not the `<<<` here-string): the body, from the next
+# line to a line equal to WORD with quotes removed (leading tabs allowed for `<<-`), is data
+# and is skipped; parsing goes on after it. No terminator: the body runs to the end, as in bash.
 # Prints `match`, `override` (PRODUCT_GATE_OVERRIDE=1 prefixes every PR command in the
 # call: an override covers only its own command) or nothing.
-# An unparseable command (unterminated quote) prints nothing: fail open.
+# A command that cannot be parsed (unterminated quote) never fails open: it falls back to
+# main's line-by-line regex, VAR=value, sudo and env prefixes allowed, and a hit there is
+# `match` (an override written in it is not honoured).
+# Known limit: a PR command inside `$(...)` in an unquoted-delimiter here-document body runs
+# but is not seen (nor was it before).
 # The hook's JSON goes to Python on stdin, never as an argument: a command longer than
 # the kernel's single-argument limit (128 KiB) kept Python from starting (fail open).
 PARSER="$(cat <<'PY'
 import json, re, sys
 
 ASSIGN = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
+# Fallback when the command cannot be parsed: main's regex, line by line, plus env prefixes.
+FALLBACK = re.compile(
+    r"(^|[;&|])[ \t]*((sudo|env)[ \t]+|[A-Za-z_][A-Za-z0-9_]*=[^ \t]*[ \t]+)*"
+    r"(gh[ \t]+pr|tea[ \t]+(pr|pulls))[ \t]+create\b", re.MULTILINE)
 
 
 def simple_commands(s):
     cmds, words, word, i, n = [], [], None, 0, len(s)
-    target = False  # the next word is a redirection's target, not part of the command
+    # the next word is a redirection's target, not part of the command: True, or for a
+    # here-document ("heredoc", strip_tabs), whose word is the body's delimiter
+    target = False
+    heredocs = []  # (delimiter, strip_tabs) whose bodies start after the next newline
 
     def end_word():
         nonlocal word, target
         if word is not None:
+            if isinstance(target, tuple):
+                heredocs.append(("".join(word), target[1]))
             if target:
                 target = False
             else:
@@ -100,11 +116,29 @@ def simple_commands(s):
             if word is not None and "".join(word).isdigit():  # the fd in 2>err
                 word = None
             end_word()
+            if s.startswith("<<", i) and not s.startswith("<<<", i):
+                i += 2
+                strip = s.startswith("-", i)
+                i += strip
+                target = ("heredoc", strip)
+                continue
             i += 1
-            while i < n and s[i] in "<>&|":  # >> >& >| <<
+            while i < n and s[i] in "<>&|":  # >> >& >| <<<
                 i += 1
             target = True
-        elif c in ";&|\n()":
+        elif c == "\n":
+            end_cmd()
+            i += 1
+            for delim, strip in heredocs:  # skip each body in turn: data, not code
+                while i < n:
+                    j = s.find("\n", i)
+                    j = n if j < 0 else j
+                    line = s[i:j]
+                    i = j + 1
+                    if (line.lstrip("\t") if strip else line) == delim:
+                        break
+            heredocs.clear()
+        elif c in ";&|()":
             end_cmd()
             i += 1
         else:
@@ -122,8 +156,13 @@ def is_pr_create(words):
 
 try:
     command = json.load(sys.stdin)["tool_input"]["command"]
-    commands = simple_commands(command)
 except (ValueError, KeyError, TypeError):
+    raise SystemExit
+try:
+    commands = simple_commands(command)
+except (ValueError, TypeError):
+    if isinstance(command, str) and FALLBACK.search(command):
+        print("match")
     raise SystemExit
 overrides = []  # one per PR command: does PRODUCT_GATE_OVERRIDE=1 prefix it?
 for words in commands:

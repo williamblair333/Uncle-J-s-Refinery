@@ -157,10 +157,72 @@ def test_gate_pass_report_allows(project):
     assert r.returncode == 0, r.stderr
 
 
-def test_unparseable_command_fails_open(project):
-    # An unterminated quote is not a PR we can see; the guard fails open by design.
-    r = _hook(project, 'echo "unterminated; gh pr create')
-    assert r.returncode == 0
+# Here-documents (PR #474 review round 2): the parser read the body as shell code, so an
+# apostrophe in a PR body was an unterminated quote, the parser printed nothing and the gate
+# was skipped. main's regex hook caught the same command. The body is data now.
+HEREDOC_GATED = [
+    "gh pr create --title t --body-file - <<'EOF'\nIt doesn't matter\nEOF",
+    "gh pr create --title t --body-file - <<-'EOF'\n\tIt doesn't matter\n\tEOF",
+    "gh pr create --title t --body-file - <<EOF\nIt doesn't matter\nEOF",
+    'gh pr create --body-file - <<"EOF"\nIt doesn\'t matter\nEOF',
+    "gh pr create --title t --body-file - << EOF\nIt doesn't matter\nEOF\n",
+    # two here-documents on one line; the PR command after both bodies
+    "cat <<A >a; cat <<'B' >b\nit's a\nA\nb\nB\ngh pr create --body-file a",
+    # the line after a terminator is code again
+    "cat <<'EOF' >body\nIt doesn't matter\nEOF\ngh pr create --body-file body",
+    # a line that only starts with the delimiter does not end the body
+    "cat <<EOF >body\nEOF is not the end\nEOF\ngh pr create --body-file body",
+    # <<< is a here-string, not a here-document: the next line is code
+    "cat <<<'x' >body\ngh pr create --body-file body",
+    "gh pr create --body-file - <<< \"it's here\"",
+]
+
+HEREDOC_NOT_GATED = [
+    "cat <<'EOF'\ngh pr create\nEOF",
+    "cat <<EOF > notes.md\nthen run: gh pr create; tea pr create\nEOF",
+    "cat <<-EOF\n\tgh pr create\n\tEOF",
+    "cat <<A <<B\ngh pr create\nA\ntea pr create\nB",
+    # no terminator: the body runs to the end, as in bash
+    "cat <<EOF\ngh pr create",
+]
+
+
+@pytest.mark.parametrize("command", HEREDOC_GATED)
+def test_here_document_body_is_data_and_pr_still_gated(project, command):
+    r = _hook(project, command)
+    assert r.returncode == 2, (command, r.stderr)
+    assert "BLOCKED by product-quality gate" in r.stderr
+
+
+@pytest.mark.parametrize("command", HEREDOC_NOT_GATED)
+def test_pr_command_inside_here_document_body_is_not_gated(project, command):
+    r = _hook(project, command)
+    assert r.returncode == 0, (command, r.stderr)
+    assert "BLOCKED" not in r.stderr
+
+
+@pytest.mark.parametrize("command", [
+    'echo "unterminated; gh pr create',
+    "gh pr create --title 'unterminated",
+    "FOO=1 env sudo gh pr create --body \"x",
+    "echo 'x\ntea pulls create",
+])
+def test_unparseable_command_falls_back_to_line_match_not_open(project, command):
+    # A parse error used to print nothing: fail open. It now falls back to main's line-by-line
+    # match (with VAR=value, sudo and env prefixes), whose answer is "match", never "override".
+    r = _hook(project, command)
+    assert r.returncode == 2, (command, r.stderr)
+    assert "BLOCKED by product-quality gate" in r.stderr
+
+
+def test_unparseable_command_without_pr_still_allowed(project):
+    r = _hook(project, 'echo "unterminated; gh pr list')
+    assert r.returncode == 0 and "BLOCKED" not in r.stderr
+
+
+def test_unparseable_override_is_not_honoured(project):
+    r = _hook(project, 'PRODUCT_GATE_OVERRIDE=1 gh pr create --title "x')
+    assert r.returncode == 2, r.stderr
 
 
 def test_command_longer_than_one_exec_argument_is_still_gated(project):
