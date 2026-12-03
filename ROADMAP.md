@@ -7,6 +7,10 @@ Completed items age out after ~4 weeks.
 
 ## In Progress
 
+- **Quality framework, Stage 1** (opened 2026-12-03). Plan, status and build order: `docs/quality-framework/PLAN.md`.
+  Items 1-5 done (item 3's backlog parked); item 6 (trusted runner, floor gates, required statuses) is planned and
+  waits for William's approval. Then the cutover (PLAN.md "Cutover").
+
 - **Live Partikus build demo, with William watching** (opened 2026-10-17). live_preview and the
   `partikus` MCP server shipped, but William hasn't seen a part being built: the only session
   was a batch published after the fact. Open `partikus_watch` first, give the URL alone,
