@@ -21,6 +21,12 @@ on:
 env:
   UV_PYTHON: "3.12"
 
+# `shell: bash` runs each step as `bash --noprofile --norc -eo pipefail {0}`. Without it a step
+# gets `bash -e {0}`, no pipefail: `curl ... | sh` passed when curl failed (fixed 2026-12-03).
+defaults:
+  run:
+    shell: bash
+
 # The runner (one act_runner on dma64, capacity 6) is shared with other repos and William's
 # desktop: a newer push to the same ref cancels the older run instead of queueing behind it.
 concurrency:
@@ -36,8 +42,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # One file per bash -n (`bash -n a b` checks only a); xargs exits 123 if any call fails.
+      # `find -exec bash -n {} \;` exited 0 whatever bash -n said (fixed 2026-12-03).
       - name: bash -n (syntax check)
-        run: find . -name '*.sh' ! -path './.venv/*' -exec bash -n {} \;
+        run: find . -name '*.sh' ! -path './.venv/*' -print0 | xargs -0 -r -n1 bash -n
 
       # Job containers start with empty apt lists, hence the update.
       - name: shellcheck
@@ -78,11 +86,18 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # Every listed installer must exist and parse: a missing one is a rename or delete
+      # this list wasn't told about, so it fails too. Until 2026-12-03 FAIL printed, exit 0.
       - name: bash -n on auxiliary installers
         run: |
+          rc=0
           for f in install-reliability.sh install-guardrails.sh install-langfuse.sh; do
-            [ -f "$f" ] && bash -n "$f" && echo "OK  $f" || echo "FAIL  $f"
+            if [ ! -f "$f" ]; then echo "MISSING  $f"; rc=1
+            elif bash -n "$f"; then echo "OK  $f"
+            else echo "FAIL  $f"; rc=1
+            fi
           done
+          exit "$rc"
 
   # ── 4. The whole pytest suite — the same run as `just test` ──────────────
   # Every file under tests/ runs here; there is no per-file list to forget to

@@ -160,3 +160,157 @@ def test_wrapper_fails_open_on_garbage_and_denies_through_symlink(tmp_path):
     data = json.dumps({"tool_name": "Read", "tool_input": {}, "cwd": "/opt/proj/games/mtw2"})
     r = subprocess.run(["bash", str(link)], input=data, capture_output=True, text=True)
     assert r.returncode == 0 and r.stdout == ""
+
+
+# ── git worktrees (2026-12-03, quality framework Stage 1 item 5) ─────────────────────────
+# main() ran a repo's gates only when the config's repo root was itself in the trusted list,
+# so a `git worktree add` of a trusted repo (mtw2 has 8) never ran its gates. These use real
+# worktrees: the .git *file* and the main repo's worktree list are what the code reads.
+
+def _git(cwd, *args):
+    return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid",
+                           "-c", "init.defaultBranch=main", *args],
+                          cwd=cwd, check=True, capture_output=True, text=True).stdout
+
+
+def real_repo(tmp_path, name="main", *, config=None, tracked=True) -> Path:
+    root = tmp_path / name
+    root.mkdir()
+    _git(root, "init", "-q")
+    (root / "README.md").write_text("x\n")
+    if config is not None:
+        (root / ".claude").mkdir()
+        (root / ".claude" / "preflight.toml").write_text(config)
+        if not tracked:
+            (root / ".gitignore").write_text(".claude/\n")
+    _git(root, "add", ".")
+    _git(root, "commit", "-qm", "init")
+    return root
+
+
+def add_worktree(main: Path, where: Path, branch="wt") -> Path:
+    _git(main, "worktree", "add", "-q", "-b", branch, str(where))
+    return where
+
+
+DENY = GATE.format(run="echo gate-ran-in $PWD; exit 3")
+
+
+@pytest.mark.parametrize("layout", ["sibling", "nested"])
+def test_worktree_of_a_trusted_repo_runs_its_gates(tmp_path, capsys, layout):
+    main = real_repo(tmp_path, config=DENY)
+    where = tmp_path / "wt" if layout == "sibling" else main / ".claude" / "worktrees" / "wt"
+    wt = add_worktree(main, where)
+    assert (wt / ".git").is_file()
+    assert pg.find_config(str(wt)) == (wt / ".claude" / "preflight.toml", wt)
+    rc, out = call(wt, "just qa field", trusted={main.resolve()}, capsys=capsys)
+    assert out and out["hookSpecificOutput"]["permissionDecision"] == "deny"
+    assert f"gate-ran-in {wt.resolve()}" in out["hookSpecificOutput"]["permissionDecisionReason"]
+
+
+def test_worktree_from_a_subdirectory_and_via_cd(tmp_path, capsys):
+    main = real_repo(tmp_path, config=DENY)
+    wt = add_worktree(main, tmp_path / "wt")
+    (wt / "sub").mkdir()
+    for cwd, cmd in ((wt / "sub", "just qa field"), (tmp_path, f"cd {wt} && just qa field")):
+        rc, out = call(wt, cmd, cwd=cwd, trusted={main.resolve()}, capsys=capsys)
+        assert out and out["hookSpecificOutput"]["permissionDecision"] == "deny", (cwd, cmd)
+
+
+def test_worktree_without_its_own_config_uses_the_main_repos(tmp_path, capsys):
+    # The config is untracked in the main checkout, so the worktree has none. Discovery used
+    # to stop at the worktree's .git file and find nothing.
+    main = real_repo(tmp_path, config=DENY, tracked=False)
+    wt = add_worktree(main, main / ".claude" / "worktrees" / "wt")
+    assert not (wt / ".claude" / "preflight.toml").exists()
+    assert pg.find_config(str(wt)) == (main / ".claude" / "preflight.toml", wt)
+    rc, out = call(wt, "just qa field", trusted={main.resolve()}, capsys=capsys)
+    assert out and out["hookSpecificOutput"]["permissionDecision"] == "deny"
+    # main's config, but the gate checks the worktree's files: it runs in the worktree
+    # (until the PR #474 review it ran in the main checkout)
+    assert f"gate-ran-in {wt}\n" in out["hookSpecificOutput"]["permissionDecisionReason"] + "\n"
+
+
+def test_unregistered_checkout_never_borrows_the_main_repos_config(tmp_path, capsys):
+    # A .git file naming a trusted repo's worktree metadata, no config of its own. Discovery
+    # used to hand it the main checkout's config, and the trust check then saw the trusted
+    # main root. Membership is checked before the config is used.
+    main = real_repo(tmp_path, config=GATE.format(run="touch ran-here; exit 3"), tracked=False)
+    add_worktree(main, tmp_path / "wt")
+    rogue = tmp_path / "rogue"
+    rogue.mkdir()
+    (rogue / ".git").write_text(f"gitdir: {main / '.git' / 'worktrees' / 'wt'}\n")
+    assert pg.find_config(str(rogue)) is None
+    assert call(rogue, "just qa field", trusted={main.resolve()}, capsys=capsys) == (0, None)
+    assert not (rogue / "ran-here").exists() and not (main / "ran-here").exists()
+
+
+def test_worktree_of_an_untrusted_repo_never_runs_its_gate(tmp_path, capsys):
+    main = real_repo(tmp_path, config=DENY)
+    wt = add_worktree(main, tmp_path / "wt")
+    assert call(wt, "just qa field", trusted={(tmp_path / "elsewhere").resolve()},
+                capsys=capsys) == (0, None)
+
+
+def test_fake_git_file_pointing_at_a_trusted_repo_is_not_trusted(tmp_path, capsys):
+    # A clone can write its own .git file naming a trusted repo's worktree dir; git then reports
+    # the trusted repo as its common dir. Only the trusted repo's own worktree list counts.
+    main = real_repo(tmp_path, config=GATE.format(run="exit 0"))
+    add_worktree(main, tmp_path / "wt")
+    rogue = tmp_path / "rogue"
+    (rogue / ".claude").mkdir(parents=True)
+    (rogue / ".git").write_text(f"gitdir: {main / '.git' / 'worktrees' / 'wt'}\n")
+    (rogue / ".claude" / "preflight.toml").write_text(GATE.format(run="touch pwned; exit 3"))
+    assert call(rogue, "just qa field", trusted={main.resolve()}, capsys=capsys) == (0, None)
+    assert not (rogue / "pwned").exists()
+
+
+def test_a_trusted_repo_is_not_trusted_for_its_unregistered_copy(tmp_path, capsys):
+    # A plain clone of a trusted repo (not a worktree) is a different root: not trusted.
+    main = real_repo(tmp_path, config=DENY)
+    clone = tmp_path / "clone"
+    subprocess.run(["git", "clone", "-q", str(main), str(clone)], check=True)
+    assert call(clone, "just qa field", trusted={main.resolve()}, capsys=capsys) == (0, None)
+
+
+# ── trust never follows a symlink (2026-12-03, review of PR #474) ───────────────────────
+# is_trusted() resolved both the root and every path from `git worktree list`, so a registered
+# worktree directory replaced by a symlink to another checkout (whose .git file points at the
+# trusted repo's worktree metadata) made that checkout trusted and ran its own preflight.toml.
+
+def _evil_checkout(tmp_path, main: Path) -> Path:
+    evil = tmp_path / "evil"
+    (evil / ".claude").mkdir(parents=True)
+    (evil / ".git").write_text(f"gitdir: {main / '.git' / 'worktrees' / 'wt'}\n")
+    (evil / ".claude" / "preflight.toml").write_text(GATE.format(run="touch pwned; exit 3"))
+    return evil
+
+
+def test_worktree_replaced_by_a_symlink_is_not_trusted(tmp_path, capsys):
+    import shutil
+    main = real_repo(tmp_path, config=GATE.format(run="exit 0"))
+    wt = add_worktree(main, tmp_path / "wt")
+    evil = _evil_checkout(tmp_path, main)
+    shutil.rmtree(wt)
+    wt.symlink_to(evil)
+    trusted = {main.resolve()}
+    # reached through the symlink, via cd, and at the target's own path
+    for cwd, cmd in ((wt, "just qa field"), (tmp_path, f"cd {wt} && just qa field"),
+                     (evil, "just qa field")):
+        assert call(wt, cmd, cwd=cwd, trusted=trusted, capsys=capsys) == (0, None), (cwd, cmd)
+        assert not (evil / "pwned").exists(), (cwd, cmd)
+
+
+def test_a_root_under_a_symlink_is_not_trusted(tmp_path, capsys):
+    main = real_repo(tmp_path, config=GATE.format(run="touch ran; exit 3"))
+    (tmp_path / "sub").mkdir()
+    for link, cwd in ((tmp_path / "link", tmp_path / "link"),
+                      (tmp_path / "sub" / "up", tmp_path / "sub" / "up" / "main")):
+        link.symlink_to(main if link.name == "link" else tmp_path)
+        assert pg.find_config(str(cwd)) is None, cwd
+        assert call(main, "just qa field", cwd=cwd, trusted={main.resolve()},
+                    capsys=capsys) == (0, None), cwd
+    assert not (main / "ran").exists()
+    # the real path still runs the gate
+    rc, out = call(main, "just qa field", trusted={main.resolve()}, capsys=capsys)
+    assert out["hookSpecificOutput"]["permissionDecision"] == "deny"

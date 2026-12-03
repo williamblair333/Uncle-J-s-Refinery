@@ -45,7 +45,8 @@ For the full rules and instructions for setting up `.session-end.yml`, see
 ## Code style
 
 - Bash scripts must pass the `bash -n` syntax check. Check all shell scripts with
-  `find . -name '*.sh' -exec bash -n {} \;`.
+  `find . -name '*.sh' -print0 | xargs -0 -n1 bash -n`, one file per call
+  (`find -exec bash -n {} \;` exits 0 even when a check fails).
 - Follow PEP 8, the Python style guide. Find the tests in `tests/` and run them
   with `uv run pytest`.
 - Add `set -euo pipefail` at the top of shell scripts.

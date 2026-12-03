@@ -1,8 +1,21 @@
 # Handoff — Uncle J's Refinery
 
+## 2026-12-03 — Stage 1 item 5: three guard fixes (the PR-gate change was dropped) (branch `fix/guard-fixes`, agent-bot fork)
+
+- **Done on the branch, one commit each with its tests:** CI syntax checks that couldn't fail (plus `shell: bash` for pipefail on every step), `retrofit.sh` owners (William's Gitea counts as his), preflight in git worktrees. Details in CHANGELOG.
+- **Merge needs break-glass:** the PR touches `.gitea/workflows/ci.yml`, a protected file (`docs/quality-framework/BREAK-GLASS.md`).
+- **Decided:** a missing auxiliary installer now fails CI (the list names files, so a rename must update it).
+- **After merge:** nothing to deploy for the hooks (they run from the checkout); `.github/workflows/ci.yml` (GitHub Actions is off) still has the old `find -exec` step and was left alone.
+- **Review of PR #474 (Codex), fixed on the branch:** preflight trust never follows a symlink.
+- **Review, fixed:** a worktree borrowing main's preflight config runs the gates in the worktree, after its membership is checked.
+- **Review, fixed:** `retrofit.sh --owner STR` is a substring again, as documented; host/owner parsing is the default only.
+- **Left as is (reviewed):** workflow-wide pipefail, failing on a missing installer.
+- pr-gate-guard change dropped from this PR (William, 2026-12-03); the hook is listed for removal in Stage 4.
+- **Follow-up, not in #474:** `trusted_roots()` resolves the allowlisted paths, so a trusted checkout replaced by a symlink trusts its target (predates the PR).
+
 ## 2026-12-03 — Quality framework: plan approved, Stage 1 in progress
 
-- **Cutover PR open (12-03):** adds Stage 1's exit condition (sessions run as `agent`) and the merge-credential proposal. It touches the plan, so it waits for William's approval, then merges with break-glass.
+- **Cutover merged (#473, 12-03):** adds Stage 1's exit condition (sessions run as `agent`) and the merge-credential proposal. Merged by William with break-glass.
 
 - **Break-glass first real use (12-03):** PR #471 (plan + records) merged through `break_glass.py` after CI passed; normal and forced merges were refused first ("Changed protected files"). Its exit 3 was a false alarm (null vs [] status list), fixed on `fix/break-glass-null-list`.
 
