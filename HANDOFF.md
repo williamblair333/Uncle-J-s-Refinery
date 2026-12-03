@@ -1,5 +1,14 @@
 # Handoff — Uncle J's Refinery
 
+## 2026-12-03 session end — START HERE: item 6 plan waits for William's approval
+
+- **Quality framework Stage 1:** items 1, 2, 4 and 5 done; item 3 done except its parked backlog. #471-#474 all merged by break-glass (RESTORED OK each time).
+- **Waiting on William:** approval of the item 6 plan and four decisions (runner-down meaning, a Code-write status account as a recorded deviation, who sets spore's time budget, order). Plan and Codex's 13 findings: `council/item6-plan.md` (git-excluded, local only).
+- **Confirmed live (read-only):** CI job containers get the host's `/var/run/docker.sock` (task 3920, `docker inspect`). Until item 6 closes it, don't approve CI runs on agent PRs.
+- **Backlog:** one small agent PR with #474's four follow-ups (`council/item3-plan.md`, "Item 5 closed"). agent's local `fix/guard-fixes` is behind its fork; start from upstream main.
+- **Cutover list and backlog:** PLAN.md "Cutover"; `council/item3-plan.md`. Freeze on new hooks/skills/guards until Stage 4.
+- **Every report in this effort:** Codex (or agy) reviews it against PLAN.md before William sees it; commands as numbered one-liners.
+
 ## 2026-12-03 — Stage 1 item 5: three guard fixes (the PR-gate change was dropped) (branch `fix/guard-fixes`, agent-bot fork)
 
 - **Done on the branch, one commit each with its tests:** CI syntax checks that couldn't fail (plus `shell: bash` for pipefail on every step), `retrofit.sh` owners (William's Gitea counts as his), preflight in git worktrees. Details in CHANGELOG.

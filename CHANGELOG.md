@@ -2,6 +2,10 @@
 
 ---
 
+## 2026-12-03 — Session end: item 5 merged, item 6 planned
+
+- **Changed (docs):** HANDOFF records the session end: #474 merged (break-glass), the item 6 plan awaiting approval, the CI Docker-socket exposure confirmed on a live job.
+
 ## 2026-12-03 — Stage 1 item 5: three guard fixes (the PR-gate change was dropped)
 
 - **Fixed (CI):** `.gitea/workflows/ci.yml`'s shell syntax checks could not fail. `find -exec bash -n {} \;` exits 0 whatever bash -n says; now `find -print0 | xargs -0 -r -n1 bash -n` (xargs exits 123 on any failure). The auxiliary-installer loop printed FAIL and exited 0; now any syntax error or missing installer fails the step (a missing one means the list is stale). Every step now runs with `shell: bash` (`-eo pipefail`), so `curl … | sh` fails when curl does. CONTRIBUTING.md gave the same broken command. Tests: `tests/test_ci_workflow.py` runs the steps' own scripts.
