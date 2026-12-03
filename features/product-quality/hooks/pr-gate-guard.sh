@@ -6,12 +6,17 @@
 # cannot establish results in an allow-with-warning — never a block.
 #
 # Blocks only when ALL of these hold:
-#   - the tool call is `gh pr create`
+#   - the tool call runs `gh pr create`, `tea pr create` or `tea pulls create`
 #   - the project has a PRODUCT.md (no brief yet = warn, so retrofit is possible)
 #   - the diff vs the base branch touches something other than docs/tests
 #   - .first-run-gate/report.json is missing, failed, or older than HEAD
 #
-# Override: PRODUCT_GATE_OVERRIDE=1 (recorded in the message, not silent).
+# Override: PRODUCT_GATE_OVERRIDE=1 as a prefix of the PR command itself
+# (`PRODUCT_GATE_OVERRIDE=1 gh pr create`), or in the hook's environment. Either way it
+# is recorded in the message, not silent.
+#
+# Known limit: a PR opened another way (curl to the Gitea API, `bash -c '...'`, a script,
+# command substitution) never reaches this match. The forge gates cover those.
 set -uo pipefail
 
 INPUT="$(cat)"
@@ -24,18 +29,118 @@ print((data.get("tool_input") or {}).get("command", ""))' 2>/dev/null)"
 
 # Match an actual invocation, not a mention. `echo "gh pr create"` or a comment
 # about it is not a PR; blocking those trains people to reach for the override.
-printf '%s' "$command_text" | grep -Eq '(^|[;&|]|&&|\|\|)[[:space:]]*(sudo[[:space:]]+)?gh[[:space:]]+pr[[:space:]]+create\b' || exit 0
+# The command is split into simple commands the way the shell would: quotes and
+# backslashes respected, `#` comments dropped, split on ; & | newline ( ). Leading
+# VAR=value words, `sudo` and `env` are skipped, so `FOO=1 gh pr create` matches.
+# Until 2026-12-03 a regex did this: any env prefix skipped the gate, and
+# `echo "x; gh pr create"` or `true # ; gh pr create` matched.
+# Prints `match`, `override` (PRODUCT_GATE_OVERRIDE=1 prefixes that same command) or
+# nothing. An unparseable command (unterminated quote) prints nothing: fail open.
+verdict="$(python3 - "$command_text" <<'PY' 2>/dev/null
+import re, sys
+
+ASSIGN = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
+
+
+def simple_commands(s):
+    cmds, words, word, i, n = [], [], None, 0, len(s)
+
+    def end_word():
+        nonlocal word
+        if word is not None:
+            words.append("".join(word))
+            word = None
+
+    def end_cmd():
+        nonlocal words
+        end_word()
+        if words:
+            cmds.append(words)
+            words = []
+
+    while i < n:
+        c = s[i]
+        if c == "'":
+            j = s.find("'", i + 1)
+            if j < 0:
+                raise ValueError("unterminated '")
+            word = (word or []) + list(s[i + 1:j])
+            i = j + 1
+        elif c == '"':
+            buf, i = [], i + 1
+            while True:
+                if i >= n:
+                    raise ValueError('unterminated "')
+                ch = s[i]
+                if ch == "\\" and i + 1 < n and s[i + 1] in '"\\$`\n':
+                    buf.append(s[i + 1])
+                    i += 2
+                elif ch == '"':
+                    i += 1
+                    break
+                else:
+                    buf.append(ch)
+                    i += 1
+            word = (word or []) + buf
+        elif c == "\\":
+            if i + 1 < n and s[i + 1] != "\n":
+                word = (word or []) + [s[i + 1]]
+            i += 2
+        elif c == "#" and word is None:
+            j = s.find("\n", i)
+            i = n if j < 0 else j
+        elif c in " \t\r":
+            end_word()
+            i += 1
+        elif c in ";&|\n()":
+            end_cmd()
+            i += 1
+        else:
+            word = (word or []) + [c]
+            i += 1
+    end_cmd()
+    return cmds
+
+
+def is_pr_create(words):
+    return (words[:3] == ["gh", "pr", "create"]
+            or (len(words) >= 3 and words[0] == "tea" and words[1] in ("pr", "pulls")
+                and words[2] == "create"))
+
+
+try:
+    commands = simple_commands(sys.argv[1])
+except ValueError:
+    raise SystemExit
+for words in commands:
+    env, k = {}, 0
+    while k < len(words):
+        if ASSIGN.match(words[k]):
+            name, _, value = words[k].partition("=")
+            env[name] = value
+        elif words[k] not in ("sudo", "env"):
+            break
+        k += 1
+    if is_pr_create(words[k:]):
+        print("override" if env.get("PRODUCT_GATE_OVERRIDE") == "1" else "match")
+        break
+PY
+)"
+[ -n "$verdict" ] || exit 0
 
 allow_with_note() { printf '%s\n' "product-quality: $*" >&2; exit 0; }
 block() {
   printf '%s\n' "BLOCKED by product-quality gate: $*" >&2
   printf '%s\n' "Run: python3 \$STACK_ROOT/features/product-quality/first_run_gate.py ." >&2
-  printf '%s\n' "Override (recorded): PRODUCT_GATE_OVERRIDE=1" >&2
+  printf '%s\n' "Override (recorded): PRODUCT_GATE_OVERRIDE=1 gh pr create ..." >&2
   exit 2
 }
 
+if [ "$verdict" = "override" ]; then
+  allow_with_note "override in effect (PRODUCT_GATE_OVERRIDE=1 in the command) — PR created without a gate pass"
+fi
 if [ "${PRODUCT_GATE_OVERRIDE:-0}" = "1" ]; then
-  allow_with_note "override in effect — PR created without a gate pass"
+  allow_with_note "override in effect (PRODUCT_GATE_OVERRIDE=1 in the hook environment) — PR created without a gate pass"
 fi
 
 repo_root="$(git rev-parse --show-toplevel 2>/dev/null)" || allow_with_note "not a git repo — gate skipped"
