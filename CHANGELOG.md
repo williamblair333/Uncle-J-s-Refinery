@@ -2,6 +2,13 @@
 
 ---
 
+## 2026-12-03 — Stage 1 item 5: four guard fixes
+
+- **Fixed (CI):** `.gitea/workflows/ci.yml`'s shell syntax checks could not fail. `find -exec bash -n {} \;` exits 0 whatever bash -n says; now `find -print0 | xargs -0 -r -n1 bash -n` (xargs exits 123 on any failure). The auxiliary-installer loop printed FAIL and exited 0; now any syntax error or missing installer fails the step (a missing one means the list is stale). Every step now runs with `shell: bash` (`-eo pipefail`), so `curl … | sh` fails when curl does. CONTRIBUTING.md gave the same broken command. Tests: `tests/test_ci_workflow.py` runs the steps' own scripts.
+- **Fixed (PR gate):** `features/product-quality/hooks/pr-gate-guard.sh` missed any prefixed `gh pr create` (`FOO=1 …`, and its own `PRODUCT_GATE_OVERRIDE=1 …`), never saw `tea pr create`/`tea pulls create`, and matched separators inside quotes or after `#`. It now splits the command like the shell does (quotes, comments, separators), skips `VAR=value`, `sudo`, `env`, and honours `PRODUCT_GATE_OVERRIDE=1` written as a prefix of the PR command, with a message saying where it came from. Known limit: PRs opened with curl to the Gitea API, `bash -c` or a script never reach the hook. Tests: `tests/test_pr_gate_guard.py` (38).
+- **Fixed (retrofit):** `features/product-quality/retrofit.sh` matched `williamblair333` as a substring of the origin, so every repo on William's Gitea (`10.0.0.100:3000/bill/…`) was skipped as third-party. Origins are now parsed to host and owner and compared exactly; default owners `github.com/williamblair333 10.0.0.100/bill`. Tests: `tests/test_retrofit.py` (throwaway repos with set origins).
+- **Fixed (preflight):** `scripts/preflight_gate.py` ran gates only when the config's root was itself listed, so git worktrees of a trusted repo (mtw2's 8) skipped preflight. A worktree is now trusted when `git rev-parse --git-common-dir` names a trusted repo and that repo's `worktree list` includes it; a worktree with no config of its own uses the main checkout's. Tests: 7 new in `tests/test_preflight_gate.py` with real `git worktree add`.
+
 ## 2026-12-03 — break-glass: no false restore failure on an empty status list
 
 - **Fixed:** `break_glass.py` reported RESTORE FAILED (exit 3) on its first real use (PR #471) although the rule was restored: Gitea returns `null` for a status list it never stored and `[]` after a PATCH. The verify step now treats those as the same empty list; any real difference still fails. Two regression tests.

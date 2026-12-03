@@ -1,5 +1,13 @@
 # Handoff — Uncle J's Refinery
 
+## 2026-12-03 — Stage 1 item 5: the four guard fixes (branch `fix/guard-fixes`, agent-bot fork)
+
+- **Done on the branch, one commit each with its tests:** CI syntax checks that couldn't fail (plus `shell: bash` for pipefail on every step), the PR gate's command match (prefixes, `tea`, quoted/commented mentions, override as a command prefix), `retrofit.sh` owners (William's Gitea counts as his), preflight in git worktrees. Details in CHANGELOG.
+- **Merge needs break-glass:** the PR touches `.gitea/workflows/ci.yml`, a protected file (`docs/quality-framework/BREAK-GLASS.md`).
+- **Decided:** a missing auxiliary installer now fails CI (the list names files, so a rename must update it).
+- **Known limit:** a PR opened through the Gitea API with curl (or `bash -c`, a script) never reaches `pr-gate-guard.sh`; the forge gates in PLAN.md cover that.
+- **After merge:** nothing to deploy for the hooks (they run from the checkout); `.github/workflows/ci.yml` (GitHub Actions is off) still has the old `find -exec` step and was left alone.
+
 ## 2026-12-03 — Quality framework: plan approved, Stage 1 not started
 
 - **Break-glass first real use (12-03):** PR #471 (plan + records) merged through `break_glass.py` after CI passed; normal and forced merges were refused first ("Changed protected files"). Its exit 3 was a false alarm (null vs [] status list), fixed on `fix/break-glass-null-list`.
