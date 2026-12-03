@@ -151,21 +151,31 @@ enough to see a false-block rate below 1 per week.)
 **Exit condition: cutover.** Interactive and headless agent sessions for governed repos run as `agent`, not as
 William. Until then the forge locks bind only `agent`. A session running as William holds his token and can merge,
 relax a rule or run break-glass. On 2026-12-03 a Claude session did exactly that: it merged PRs #471 and #472 with
-break-glass as William. That's the gap the cutover closes. Stage 1 doesn't pass until it's done.
+break-glass as William. That's the gap the cutover closes. Stage 1 doesn't pass until every item below is done:
 
-**Merge credential (proposal, needs William's approval).** After cutover, merging and break-glass need a
-credential that no session can read:
+- interactive agent sessions for governed repos start as `agent`;
+- the six headless Claude jobs (Telegram gateway, stack-alerts poll and send, auto-maintain, scout, dreaming) run
+  as `agent` or hold their own scoped tokens;
+- no write token for William is stored on disk; sessions hold only agent-bot's token (read and fork), which can't
+  merge or change protection;
+- the `automation` token on William's Gitea account (all permissions, last used 2026-12-03 13:50) is traced to
+  what holds it and replaced with a scoped token.
 
-1. **No write token for William on disk.** Remove his token from git's credential store. Sessions run as `agent`
-   and hold only agent-bot's token (read and fork), which can't merge or change protection.
-2. **Merges happen in William's own web session.** Gitea's web login with TOTP two-factor turned on for his
-   account. Branch protection adds one required approval, allowlisted to `bill`. His approve-and-merge click is the
-   credential, and no file holds it.
-3. **Break-glass asks for a token each time.** `break_glass.py` reads it with a hidden prompt, from William's
-   password manager, never from a file.
-4. **The runner's status token** lives where `agent` can't read it, and it can only post statuses (item 6).
-5. **Cost:** Claude can no longer merge its own PRs. Every merge is William's click (spore alone runs about
-   48 PRs a week). Gitea's "merge when checks succeed" lets him approve once and leave the merge to the gates.
+**Merge credential (proposal, needs William's approval).** After cutover, merging needs a credential that no
+session can read:
+
+1. **`sketch` and `tool` tiers: the runner merges.** When every required gate passes on the PR's exact commit,
+   the runner merges it. It uses its own Gitea account, the only one besides `bill` on the merge allowlist. Its
+   token lives in a file only the runner's own Unix user can read; `agent` can't read it. No click from William.
+2. **`critical` tier: William's approval first.** The branch rule requires one approval, allowlisted to `bill`.
+   He approves in his own web session, with TOTP two-factor turned on for his account; then the runner merges once
+   the gates pass. His click is the credential, and no file holds it.
+3. **PRs touching protected files** (workflows, gate config, `.quality/tier`, this plan): Gitea refuses them for
+   everyone, the runner included. William merges them with break-glass, which asks for his token with a hidden
+   prompt each time (pasted from his password manager, never read from a file).
+4. **The runner's status token** is separate from its merge token and can only post statuses (item 6).
+5. **Cost:** Claude can't merge its own PRs. Most PRs merge on their own when the gates pass; William's click is
+   needed only for `critical` repos and for protected-file changes.
 
 ### Stage 2: The method on the next new software project
 

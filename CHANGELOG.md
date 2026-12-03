@@ -4,7 +4,7 @@
 
 ## 2026-12-03 — Quality framework: cutover exit condition and merge-credential proposal
 
-- **Plan (William's approval needed to merge):** Stage 1 now has an exit condition: agent sessions for governed repos run as `agent`, not as William, because until then the forge locks bind only `agent` (two break-glass merges on 12-03 were run by a session as William). Also a proposal for a merge credential no session can read (no write token on disk, merges in William's 2FA web session, break-glass prompts for a token), and the stale status line fixed.
+- **Plan (William's approval needed to merge):** Stage 1 now has an exit condition: agent sessions for governed repos run as `agent`, not as William, because until then the forge locks bind only `agent` (two break-glass merges on 12-03 were run by a session as William). Also a proposal for a merge credential no session can read (sketch/tool PRs merged by the runner with its own credential; critical PRs need William's 2FA approval; protected-file PRs need his break-glass with a typed token), and the stale status line fixed.
 
 ## 2026-12-03 — break-glass: no false restore failure on an empty status list
 
