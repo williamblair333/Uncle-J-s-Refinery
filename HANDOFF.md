@@ -2,18 +2,16 @@
 
 ## 2026-12-03 — Stage 1 item 5: the four guard fixes (branch `fix/guard-fixes`, agent-bot fork)
 
-- **Done on the branch, one commit each with its tests:** CI syntax checks that couldn't fail (plus `shell: bash` for pipefail on every step), the PR gate's command match (prefixes, `tea`, quoted/commented mentions, override as a command prefix), `retrofit.sh` owners (William's Gitea counts as his), preflight in git worktrees. Details in CHANGELOG.
+- **Done on the branch, one commit each with its tests:** CI syntax checks that couldn't fail (plus `shell: bash` for pipefail on every step), `retrofit.sh` owners (William's Gitea counts as his), preflight in git worktrees. Details in CHANGELOG.
 - **Merge needs break-glass:** the PR touches `.gitea/workflows/ci.yml`, a protected file (`docs/quality-framework/BREAK-GLASS.md`).
 - **Decided:** a missing auxiliary installer now fails CI (the list names files, so a rename must update it).
-- **Known limit:** a PR opened through the Gitea API with curl (or `bash -c`, a script) never reaches `pr-gate-guard.sh`; the forge gates in PLAN.md cover that.
 - **After merge:** nothing to deploy for the hooks (they run from the checkout); `.github/workflows/ci.yml` (GitHub Actions is off) still has the old `find -exec` step and was left alone.
 - **Review of PR #474 (Codex), fixed on the branch:** preflight trust never follows a symlink.
 - **Review, fixed:** a worktree borrowing main's preflight config runs the gates in the worktree, after its membership is checked.
-- **Review, fixed:** a PR-gate override covers only the PR command it prefixes.
-- **Review, fixed:** the PR gate ends words at `<`/`>` and takes the command on stdin (no fail-open past 128 KiB).
 - **Review, fixed:** `retrofit.sh --owner STR` is a substring again, as documented; host/owner parsing is the default only.
-- **Left as is (reviewed):** workflow-wide pipefail, failing on a missing installer, here-document lines that start with a PR command.
-- **Review round 2, fixed:** the PR gate skips here-document bodies as data (an apostrophe in a PR body no longer skips the gate) and never fails open on a parse error (falls back to main's line match). Follow-up, not in #474: `trusted_roots()` resolves the allowlisted paths, so a trusted checkout replaced by a symlink trusts its target (predates the PR).
+- **Left as is (reviewed):** workflow-wide pipefail, failing on a missing installer.
+- pr-gate-guard change dropped from this PR (William, 2026-12-03); the hook is listed for removal in Stage 4.
+- **Follow-up, not in #474:** `trusted_roots()` resolves the allowlisted paths, so a trusted checkout replaced by a symlink trusts its target (predates the PR).
 
 ## 2026-12-03 — Quality framework: plan approved, Stage 1 not started
 
