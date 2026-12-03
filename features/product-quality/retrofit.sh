@@ -9,10 +9,10 @@
 #   retrofit.sh [--root DIR] [--owner STR] [--run] [--out FILE]
 #
 #   --root DIR   where to look for git repos (default /opt/proj)
-#   --owner STR  space-separated owners whose repos are audited, each HOST/OWNER
-#                (any port, any URL form) or a bare OWNER (any host). Default:
-#                "github.com/williamblair333 10.0.0.100/bill" (GitHub and his Gitea).
-#                Pass an empty string to audit everything.
+#   --owner STR  only audit repos whose origin contains STR (also PRODUCT_AUDIT_OWNER;
+#                pass an empty string to audit everything). Without it, repos whose
+#                origin owner is github.com/williamblair333 or 10.0.0.100/bill (his
+#                Gitea; any port, any URL form) are audited.
 #   --run        actually execute the first-run gate for repos that have a
 #                PRODUCT.md — slow, pulls images, writes .first-run-gate/
 #   --out FILE   audit destination (default <root>/PRODUCT-AUDIT.md)
@@ -24,11 +24,17 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="/opt/proj"
 RUN_GATE=0
 OUT=""
-# Repos whose origin owner is not listed here are treated as third-party clones
-# and skipped. Set --owner '' to audit everything under the root.
-# Until 2026-12-03 this was a substring of the origin URL ("williamblair333"), so
-# every repo on William's Gitea (http://10.0.0.100:3000/bill/...) was skipped.
-OWNER="${PRODUCT_AUDIT_OWNER:-github.com/williamblair333 10.0.0.100/bill}"
+# Repos that aren't William's are treated as third-party clones and skipped. Set
+# --owner '' to audit everything under the root.
+# Default: the origin's host and owner must be one of DEFAULT_OWNERS exactly. Until
+# 2026-12-03 the default was the substring "williamblair333", so every repo on his
+# Gitea (http://10.0.0.100:3000/bill/...) was skipped.
+# A given --owner or PRODUCT_AUDIT_OWNER keeps its documented meaning: a substring of
+# the origin URL.
+DEFAULT_OWNERS="github.com/williamblair333 10.0.0.100/bill"
+OWNER="${PRODUCT_AUDIT_OWNER:-}"
+OWNER_GIVEN=0
+[[ -n "$OWNER" ]] && OWNER_GIVEN=1
 
 # "host owner" from an origin URL (https://[user@]host[:port]/owner/repo,
 # ssh://git@host[:port]/owner/repo, git@host:owner/repo), lowercased; nothing for
@@ -45,13 +51,13 @@ origin_host_owner() {
   printf '%s %s\n' "${hostpart,,}" "$(printf '%s' "${path%%/*}" | tr '[:upper:]' '[:lower:]')"
 }
 
-# 0 when the origin's owner is one of OWNER's entries.
-is_own_origin() {
+# 0 when the origin's host and owner are one of DEFAULT_OWNERS.
+is_default_owner() {
   local ho host owner entry ehost eowner
   ho="$(origin_host_owner "$1")"
   [[ -n "$ho" ]] || return 1
   host=${ho% *}; owner=${ho#* }
-  for entry in $OWNER; do
+  for entry in $DEFAULT_OWNERS; do
     entry=${entry,,}
     if [[ "$entry" == */* ]]; then
       ehost=${entry%%/*}; ehost=${ehost%%:*}; eowner=${entry#*/}
@@ -63,11 +69,20 @@ is_own_origin() {
   return 1
 }
 
+# 0 when the repo with this origin is audited.
+is_own_origin() {
+  if [[ "$OWNER_GIVEN" = 1 ]]; then
+    [[ -z "$OWNER" || "$1" == *"$OWNER"* ]]
+  else
+    is_default_owner "$1"
+  fi
+}
+
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --root) ROOT="$2"; shift 2 ;;
     --run) RUN_GATE=1; shift ;;
-    --owner) OWNER="$2"; shift 2 ;;
+    --owner) OWNER="$2"; OWNER_GIVEN=1; shift 2 ;;
     --out) OUT="$2"; shift 2 ;;
     -h|--help) sed -n '2,20p' "${BASH_SOURCE[0]}"; exit 0 ;;
     *) printf 'unknown argument: %s\n' "$1" >&2; exit 2 ;;
@@ -89,7 +104,7 @@ while IFS= read -r gitdir; do
   # Someone else's clone is not your product. Judging yt-dlp for lacking a brief
   # buries the repos you are actually responsible for.
   origin_url="$(git -C "$repo" remote get-url origin 2>/dev/null || true)"
-  if [[ -n "$origin_url" && -n "${OWNER// /}" ]] && ! is_own_origin "$origin_url"; then
+  if [[ -n "$origin_url" ]] && ! is_own_origin "$origin_url"; then
     printf '    -- %s (third-party clone: %s)\n' "$name" "${origin_url##*/}"
     continue
   fi

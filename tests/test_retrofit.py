@@ -100,3 +100,24 @@ def test_bare_owner_entry_matches_any_host(root):
     skipped, audited = _run(root, env_extra={"PRODUCT_AUDIT_OWNER": "bill"})
     assert {"gitea-http", "gh-bill", "other-gitea"} <= audited
     assert "gh-https" in skipped
+
+
+# ── an explicit owner keeps its documented meaning (PR #474 review) ─────────────────────
+# The help says `--owner STR` audits repos "whose origin contains STR". The host/owner
+# parsing is the default only; a given --owner or PRODUCT_AUDIT_OWNER is a plain substring.
+
+def test_owner_option_is_a_substring_of_the_origin(root):
+    skipped, audited = _run(root, "--owner", "williamblair333")
+    assert {"gh-https", "gh-scp", "lookalike", "lookalike-host", "no-origin"} <= audited
+    assert {"gitea-http", "yt-dlp", "gh-bill"} <= skipped
+
+
+def test_owner_from_the_environment_is_a_substring_too(root):
+    skipped, audited = _run(root, env_extra={"PRODUCT_AUDIT_OWNER": "10.0.0.100:3000/bill"})
+    assert {"gitea-http", "gitea-nogit", "gitea-user"} <= audited
+    assert {"gitea-ssh", "gh-https", "other-gitea", "bot-fork"} <= skipped
+
+
+def test_help_states_both_meanings():
+    r = subprocess.run(["bash", str(SCRIPT), "--help"], capture_output=True, text=True)
+    assert "whose origin contains STR" in r.stdout
