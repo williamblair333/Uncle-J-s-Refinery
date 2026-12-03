@@ -66,6 +66,14 @@ GATED = [
     "tea pulls create --title x",
     "FOO=1 tea pulls create",
     "true # comment\ngh pr create",
+    # `<` and `>` end a word (PR #474 review: `gh pr create>out` kept `>` in the word)
+    "gh pr create>out",
+    "gh pr create --title x>out",
+    "gh pr create 2>err",
+    "gh pr create</dev/null",
+    "gh pr create>>log 2>&1",
+    ">out gh pr create",
+    "2>/dev/null gh pr create",
 ]
 
 NOT_GATED = [
@@ -153,3 +161,12 @@ def test_unparseable_command_fails_open(project):
     # An unterminated quote is not a PR we can see; the guard fails open by design.
     r = _hook(project, 'echo "unterminated; gh pr create')
     assert r.returncode == 0
+
+
+def test_command_longer_than_one_exec_argument_is_still_gated(project):
+    # The command reached Python as one argv element; past the kernel's single-argument limit
+    # (128 KiB) Python could not start and the hook failed open. It goes on stdin now.
+    command = "gh pr create --title x --body '" + "x" * 200_000 + "'"
+    r = _hook(project, command)
+    assert r.returncode == 2, r.stderr[-500:]
+    assert "BLOCKED by product-quality gate" in r.stderr

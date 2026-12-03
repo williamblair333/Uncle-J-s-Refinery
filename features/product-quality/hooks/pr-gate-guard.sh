@@ -21,40 +21,43 @@
 set -uo pipefail
 
 INPUT="$(cat)"
-command_text="$(printf '%s' "$INPUT" | python3 -c 'import json,sys
-try:
-    data = json.load(sys.stdin)
-except Exception:
-    print(""); raise SystemExit
-print((data.get("tool_input") or {}).get("command", ""))' 2>/dev/null)"
 
 # Match an actual invocation, not a mention. `echo "gh pr create"` or a comment
 # about it is not a PR; blocking those trains people to reach for the override.
 # The command is split into simple commands the way the shell would: quotes and
-# backslashes respected, `#` comments dropped, split on ; & | newline ( ). Leading
+# backslashes respected, `#` comments dropped, split on ; & | newline ( ), `<` and `>`
+# end a word and the redirection's target is dropped (`gh pr create>out`). Leading
 # VAR=value words, `sudo` and `env` are skipped, so `FOO=1 gh pr create` matches.
 # Until 2026-12-03 a regex did this: any env prefix skipped the gate, and
 # `echo "x; gh pr create"` or `true # ; gh pr create` matched.
 # Prints `match`, `override` (PRODUCT_GATE_OVERRIDE=1 prefixes every PR command in the
-# call: an override covers only its own command) or nothing. An unparseable command (unterminated quote) prints nothing: fail open.
-verdict="$(python3 - "$command_text" <<'PY' 2>/dev/null
-import re, sys
+# call: an override covers only its own command) or nothing.
+# An unparseable command (unterminated quote) prints nothing: fail open.
+# The hook's JSON goes to Python on stdin, never as an argument: a command longer than
+# the kernel's single-argument limit (128 KiB) kept Python from starting (fail open).
+PARSER="$(cat <<'PY'
+import json, re, sys
 
 ASSIGN = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
 
 
 def simple_commands(s):
     cmds, words, word, i, n = [], [], None, 0, len(s)
+    target = False  # the next word is a redirection's target, not part of the command
 
     def end_word():
-        nonlocal word
+        nonlocal word, target
         if word is not None:
-            words.append("".join(word))
+            if target:
+                target = False
+            else:
+                words.append("".join(word))
             word = None
 
     def end_cmd():
-        nonlocal words
+        nonlocal words, target
         end_word()
+        target = False
         if words:
             cmds.append(words)
             words = []
@@ -93,6 +96,14 @@ def simple_commands(s):
         elif c in " \t\r":
             end_word()
             i += 1
+        elif c in "<>":
+            if word is not None and "".join(word).isdigit():  # the fd in 2>err
+                word = None
+            end_word()
+            i += 1
+            while i < n and s[i] in "<>&|":  # >> >& >| <<
+                i += 1
+            target = True
         elif c in ";&|\n()":
             end_cmd()
             i += 1
@@ -110,8 +121,9 @@ def is_pr_create(words):
 
 
 try:
-    commands = simple_commands(sys.argv[1])
-except ValueError:
+    command = json.load(sys.stdin)["tool_input"]["command"]
+    commands = simple_commands(command)
+except (ValueError, KeyError, TypeError):
     raise SystemExit
 overrides = []  # one per PR command: does PRODUCT_GATE_OVERRIDE=1 prefix it?
 for words in commands:
@@ -129,6 +141,7 @@ if overrides:
     print("override" if all(overrides) else "match")
 PY
 )"
+verdict="$(printf '%s' "$INPUT" | python3 -c "$PARSER" 2>/dev/null)"
 [ -n "$verdict" ] || exit 0
 
 allow_with_note() { printf '%s\n' "product-quality: $*" >&2; exit 0; }
