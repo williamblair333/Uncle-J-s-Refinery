@@ -1,7 +1,7 @@
 # Quality framework: the plan
 
-Status: **approved 2026-12-03 (two rounds of edits). Stage 1 not started; next session does
-Stage 1 item 1 (baselines) only.**
+Status: **approved 2026-12-03 (two rounds of edits). Stage 1 in progress: items 1, 2 and 4 done (item 4's required statuses come with the runner in item 6);
+item 3 done except its parked backlog (sandbox layer, more repos, the headless jobs); item 5 next.**
 Written 2026-12-03. Supersedes the research synthesis and gap list (kept in the gitignored `review/quality-framework/`).
 
 ## The ask
@@ -147,6 +147,25 @@ enough to see a false-block rate below 1 per week.)
 - framework maintenance under 1 hour per week;
 - spore's build attempts within budget;
 - William's correction count and review minutes no higher than baseline.
+
+**Exit condition: cutover.** Interactive and headless agent sessions for governed repos run as `agent`, not as
+William. Until then the forge locks bind only `agent`. A session running as William holds his token and can merge,
+relax a rule or run break-glass. On 2026-12-03 a Claude session did exactly that: it merged PRs #471 and #472 with
+break-glass as William. That's the gap the cutover closes. Stage 1 doesn't pass until it's done.
+
+**Merge credential (proposal, needs William's approval).** After cutover, merging and break-glass need a
+credential that no session can read:
+
+1. **No write token for William on disk.** Remove his token from git's credential store. Sessions run as `agent`
+   and hold only agent-bot's token (read and fork), which can't merge or change protection.
+2. **Merges happen in William's own web session.** Gitea's web login with TOTP two-factor turned on for his
+   account. Branch protection adds one required approval, allowlisted to `bill`. His approve-and-merge click is the
+   credential, and no file holds it.
+3. **Break-glass asks for a token each time.** `break_glass.py` reads it with a hidden prompt, from William's
+   password manager, never from a file.
+4. **The runner's status token** lives where `agent` can't read it, and it can only post statuses (item 6).
+5. **Cost:** Claude can no longer merge its own PRs. Every merge is William's click (spore alone runs about
+   48 PRs a week). Gitea's "merge when checks succeed" lets him approve once and leave the merge to the gates.
 
 ### Stage 2: The method on the next new software project
 
