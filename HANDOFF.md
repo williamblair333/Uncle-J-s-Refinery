@@ -1,5 +1,18 @@
 # Handoff — Uncle J's Refinery
 
+## 2026-12-03 — Quality framework: plan approved, Stage 1 not started
+
+- **Plan:** `docs/quality-framework/PLAN.md` (approved by William after two rounds of edits). Research, council pilot, synthesis and gap list stay in the gitignored `review/quality-framework/` and `council/` folders on dma64.
+- **What it is:** one method for any project in any domain; domain packs built on demand; enforcement at the forge (trusted runner posts statuses, agents on a bot account and a separate Unix user, no sudo). Tiers `sketch`/`tool`/`critical` plus stakes tags (`physical`, `destructive`, `legal`, `ip`, `money`, `local-only`, `private`, `public`, `people`).
+- **Decisions:** pilot is spore for Foundation and floor gates; the exemplar/design-review method waits for the next new software project; bot account plus separate Unix user, dma64 first; plain template, no Spec Kit/BMAD; floor gates never need the internet; review gates go cloud, then local, then block, by tier; William approves any PR touching gate code, runner config or the plan, at every tier; break-glass path with every use audited; thresholds checked after two weeks or 20 spore PRs, whichever is later; Stage 2 review budget 3 cloud calls per PR, 40 per week.
+- **Freeze (binding):** no new hooks, skills or guards anywhere until Stage 4. If Stage 1 misses its thresholds: fix or roll back, never add gates. The installer hook-wiring fix waits for Stage 4.
+- **Next session does Stage 1 item 1 only: baselines** (spore's time per build attempt, defects reaching main, William's review/fix minutes per week, his "why didn't you…" count via `scripts/meta_questions.py`). Then it stops and reports. Nothing else starts without William's approval.
+- **Baselines (Stage 1 item 1, done 12-03):** `docs/quality-framework/BASELINES.md`, accepted by William. Stage 2's review budget (40/week) must be revisited: spore alone runs about 48 PRs a week.
+- **Item 2 closed (12-03):** encrypted off-machine Gitea copy, restore-tested on tc-vmh-03; record in `docs/quality-framework/ITEM2-BACKUP.md`. No cron yet (waits on autark #218 and gitea-infra #34).
+- **Item 3 (12-03):** agent user, rootless Docker and the agent-bot fork flow pass; first real spore session gave PR #36, closed (fix of record is spore's `fix/full-id-build`). The rest of item 3 is parked as a backlog in the private item 3 plan.
+- **Item 4 (12-03):** branch protection live on spore and Refinery `main` (push off, merges by bill only, admins follow the rules, protected files incl. `.gitea/workflows/**`). **A PR touching a CI workflow or `docs/quality-framework/` now merges only through `python3 docs/quality-framework/break_glass.py`** (see BREAK-GLASS.md). Required statuses come with the runner (item 6). The audit that flags each break-glass use isn't built; Stage 1 can't close without it.
+- **Lesson:** the research brief said "software projects" and narrowed the scope for a whole day. Scope now comes from principles plus a check against example projects, never from the brief's author.
+
 ## 2026-12-02 — tc-vmh-02 install, agy model names, jail logins
 
 - **Why tc-vmh-02 broke:** spore's rootless image build left every system group as root (crontab, shadow, _ssh, tty, mail), a half-empty home and no sshd, behind a deny-incoming UFW. Filed in `/opt/proj/spore/requests/inbox/2026-12-02-system-groups-lost-in-image.md`. Hand-fixed there: crontab, ~/.profile, ~/.bashrc PATH, environment.d, openssh-server.

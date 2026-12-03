@@ -2,6 +2,11 @@
 
 ---
 
+## 2026-12-03 — Quality framework plan (docs only)
+
+- **Added:** `docs/quality-framework/PLAN.md`, the approved plan for holding every project, in any domain, to its field's professional bar with forge-level enforcement. Docs only: no hooks, gates or code changed. Also `docs/quality-framework/BASELINES.md`: the four Stage 1 baselines and how each was measured. Also `ITEM2-BACKUP.md`: the closed record of Stage 1 item 2 (off-machine Gitea backup and its restore test). A freeze on new hooks, skills and guards is in force until Stage 4 of the plan.
+- **Added (Stage 1 item 4):** `docs/quality-framework/BREAK-GLASS.md` and `break_glass.py` (with unit tests), William's one way to merge when branch protection blocks it: saves the rule, records a `break-glass` status on the PR head, relaxes only required statuses and protected files, merges, restores and verifies the rule; it refuses when a required check failed (break-glass covers a missing check, never a failed one). Tested on the scratch repo `bill/qf-restore-canary`. Branch protection is now on for `main` on spore and the Refinery: push off, merges by `bill` only, admins follow the rules, protected files `.gitea/workflows/**`, `.github/workflows/**`, `.quality/**` (and `docs/quality-framework/**` on the Refinery). PRs touching those now need break-glass. PLAN.md: required statuses and the break-glass check move to item 6, with the runner.
+
 ## 2026-12-02 — agy model names: Flash/Argon/gpt-oss retired, Hydrogen and Neon take over
 
 - **Fixed:** Google dropped `gemini-3.8-flash-*`, `gemini-4-argon-*` and `gpt-oss-120b-*` from agy (`agy models`, 12-02), so every ask_agy tier and the `just agy-login` sign-in test failed with "model … is not recognized". New mapping: Hydrogen (fast tier) replaces Flash, and Neon (daily coding/review tier) replaces Argon. `light`: Heretic, ask_local, hydrogen-low. `code`: hydrogen-medium, neon-medium, sonnet-medium. `hard`: opus-high, neon-high, sonnet-high, hydrogen-high. `review`: neon-high, hydrogen-high. Defaults: delegate `gemini-4-hydrogen-medium`, referee `gemini-4-neon-high`, sign-in test `gemini-4-hydrogen-low`. Carbon is left out because it needs an Ultra or Enterprise plan.

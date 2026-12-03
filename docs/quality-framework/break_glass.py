@@ -1,0 +1,433 @@
+#!/usr/bin/env python3
+"""Break-glass merge helper for Gitea repos with branch protection."""
+
+import argparse
+from datetime import datetime, timezone
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+
+DEFAULT_GITEA_URL = "http://10.0.0.100:3000"
+
+RESTORE_KEYS = (
+    "enable_push",
+    "enable_push_whitelist",
+    "push_whitelist_usernames",
+    "push_whitelist_teams",
+    "push_whitelist_deploy_keys",
+    "enable_force_push",
+    "enable_force_push_allowlist",
+    "force_push_allowlist_usernames",
+    "force_push_allowlist_teams",
+    "force_push_allowlist_deploy_keys",
+    "enable_merge_whitelist",
+    "merge_whitelist_usernames",
+    "merge_whitelist_teams",
+    "enable_bypass_allowlist",
+    "bypass_allowlist_usernames",
+    "bypass_allowlist_teams",
+    "enable_status_check",
+    "status_check_contexts",
+    "required_approvals",
+    "enable_approvals_whitelist",
+    "approvals_whitelist_username",
+    "approvals_whitelist_teams",
+    "block_on_rejected_reviews",
+    "block_on_official_review_requests",
+    "block_on_outdated_branch",
+    "dismiss_stale_approvals",
+    "ignore_stale_approvals",
+    "require_signed_commits",
+    "protected_file_patterns",
+    "unprotected_file_patterns",
+    "block_admin_merge_override",
+    "priority",
+)
+
+_BASE_URL = DEFAULT_GITEA_URL
+_TOKEN = ""
+_CRED_USER = ""
+
+
+def get_base_url() -> str:
+    return os.environ.get("GITEA_URL", DEFAULT_GITEA_URL).rstrip("/")
+
+
+def get_token(base_url: str) -> str:
+    """Retrieve Gitea token via `git credential fill`. Never expose token in errors."""
+    parsed = urllib.parse.urlparse(base_url)
+    scheme = parsed.scheme
+    host = parsed.netloc
+    if not scheme or not host:
+        raise RuntimeError("Invalid GITEA_URL: missing scheme or host")
+
+    cred_input = f"protocol={scheme}\nhost={host}\n\n"
+    try:
+        proc = subprocess.run(
+            ["git", "credential", "fill"],
+            input=cred_input,
+            text=True,
+            capture_output=True,
+            check=True,
+        )
+    except subprocess.SubprocessError as exc:
+        raise RuntimeError(f"git credential fill failed (exit {getattr(exc, 'returncode', 'unknown')})") from None
+
+    global _CRED_USER
+    for line in proc.stdout.splitlines():
+        if line.startswith("username="):
+            _CRED_USER = line.split("=", 1)[1]
+    for line in proc.stdout.splitlines():
+        if line.startswith("password="):
+            token = line.split("=", 1)[1]
+            if token:
+                return token
+    raise RuntimeError("git credential fill did not return a password")
+
+
+def api(method: str, path: str, body=None):
+    """Perform an HTTP request to Gitea, returning (status, parsed_json_or_None)."""
+    url = f"{_BASE_URL}{path}"
+    data = json.dumps(body).encode("utf-8") if body is not None else None
+    headers = {
+        "Authorization": f"token {_TOKEN}",
+        "Accept": "application/json",
+    }
+    if data is not None:
+        headers["Content-Type"] = "application/json"
+
+    req = urllib.request.Request(url, data=data, headers=headers, method=method)
+    try:
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            raw = resp.read().decode("utf-8", errors="replace")
+            return resp.status, _parse_json_or_none(raw)
+    except urllib.error.HTTPError as exc:
+        raw = exc.read().decode("utf-8", errors="replace")
+        return exc.code, _parse_json_or_none(raw)
+
+
+def _parse_json_or_none(raw: str):
+    if not raw or not raw.strip():
+        return None
+    try:
+        return json.loads(raw)
+    except json.JSONDecodeError:
+        return None
+
+
+def _state_root() -> Path:
+    return Path.home() / ".local" / "state" / "quality-framework"
+
+
+def _ensure_private_dir(path: Path) -> None:
+    path.mkdir(parents=True, exist_ok=True)
+    os.chmod(path, 0o700)
+
+
+def _save_rule(owner: str, repo: str, pr_number: int, rule: dict) -> Path:
+    root = _state_root()
+    _ensure_private_dir(root)
+    bg_dir = root / "break-glass"
+    _ensure_private_dir(bg_dir)
+
+    ts = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    saved_path = bg_dir / f"{ts}-{owner}-{repo}-{pr_number}.json"
+    fd = os.open(saved_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump(rule, fh, indent=2)
+            fh.write("\n")
+    finally:
+        os.chmod(saved_path, 0o600)
+    return saved_path
+
+
+def _append_log(entry: dict) -> None:
+    root = _state_root()
+    _ensure_private_dir(root)
+    log_path = root / "break-glass.log"
+    fd = os.open(log_path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(json.dumps(entry) + "\n")
+    finally:
+        os.chmod(log_path, 0o600)
+
+
+def _build_restore_body(saved_rule: dict) -> dict:
+    return {k: saved_rule[k] for k in RESTORE_KEYS if k in saved_rule}
+
+
+def _values_equal(a, b) -> bool:
+    if isinstance(a, list) and isinstance(b, list):
+        try:
+            return sorted(a) == sorted(b)
+        except TypeError:
+            return sorted(a, key=str) == sorted(b, key=str)
+    return a == b
+
+
+def _restore_and_verify(
+    owner: str,
+    repo: str,
+    rule_name: str,
+    saved_rule: dict,
+    saved_path: Path,
+) -> bool:
+    encoded_rule = urllib.parse.quote(rule_name, safe="")
+    bp_path = f"/api/v1/repos/{owner}/{repo}/branch_protections"
+    patch_path = f"{bp_path}/{encoded_rule}"
+    restore_body = _build_restore_body(saved_rule)
+
+    patch_ok = False
+    patch_status = None
+    try:
+        patch_status, _ = api("PATCH", patch_path, restore_body)
+        patch_ok = 200 <= patch_status < 300
+    except Exception as exc:
+        print(f"RESTORE FAILED: PATCH error ({type(exc).__name__}); saved rule at {saved_path}", file=sys.stderr)
+        return False
+
+    try:
+        get_status, rules = api("GET", bp_path)
+    except Exception as exc:
+        print(f"RESTORE FAILED: verify GET error ({type(exc).__name__}); saved rule at {saved_path}", file=sys.stderr)
+        return False
+
+    if not (200 <= get_status < 300) or not isinstance(rules, list):
+        print(f"RESTORE FAILED: verify GET returned {get_status}; saved rule at {saved_path}", file=sys.stderr)
+        return False
+
+    current_rule = next((r for r in rules if isinstance(r, dict) and r.get("rule_name") == rule_name), None)
+    if current_rule is None:
+        print(f"RESTORE FAILED: rule {rule_name!r} missing after restore; saved rule at {saved_path}", file=sys.stderr)
+        return False
+
+    diff_keys = [
+        k for k, expected in restore_body.items()
+        if k not in current_rule or not _values_equal(expected, current_rule[k])
+    ]
+
+    if patch_ok and not diff_keys:
+        print("RESTORED OK", file=sys.stderr)
+        return True
+
+    reasons = diff_keys if diff_keys else [f"PATCH HTTP {patch_status}"]
+    print(f"RESTORE FAILED: {', '.join(reasons)}; saved rule at {saved_path}", file=sys.stderr)
+    return False
+
+
+def _parse_args(argv=None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        description="Temporarily relax Gitea branch protection to merge a PR and restore it."
+    )
+    parser.add_argument("repo", help="Repository in <owner>/<repo> format")
+    parser.add_argument("pr_number", type=int, help="Pull request number")
+    parser.add_argument("reason", help="Reason for break-glass merge")
+    parser.add_argument("--dry-run", action="store_true", help="Inspect and save rule without changing anything")
+    return parser.parse_args(argv)
+
+
+def main(argv=None) -> int:
+    global _BASE_URL, _TOKEN
+
+    args = _parse_args(argv)
+    parts = args.repo.split("/")
+    if len(parts) != 2 or not parts[0] or not parts[1] or args.pr_number <= 0:
+        print("Usage error: repo must be <owner>/<repo> and pr_number must be positive", file=sys.stderr)
+        return 2
+    owner, repo = parts
+    pr_number = args.pr_number
+    reason = args.reason
+
+    _BASE_URL = get_base_url()
+    try:
+        _TOKEN = get_token(_BASE_URL)
+    except Exception as exc:
+        print(f"Precondition failed: {exc}", file=sys.stderr)
+        return 2
+
+    # Step 2: GET PR and user
+    try:
+        pr_status, pr_data = api("GET", f"/api/v1/repos/{owner}/{repo}/pulls/{pr_number}")
+    except Exception as exc:
+        print(f"Failed to fetch PR: {type(exc).__name__}", file=sys.stderr)
+        return 2
+
+    if not (200 <= pr_status < 300) or not isinstance(pr_data, dict):
+        print(f"PR #{pr_number} not found or inaccessible (HTTP {pr_status})", file=sys.stderr)
+        return 2
+
+    if pr_data.get("state") != "open" or pr_data.get("merged") is True:
+        print(f"PR #{pr_number} is not open and unmerged", file=sys.stderr)
+        return 2
+
+    base_ref = (pr_data.get("base") or {}).get("ref")
+    head_sha = (pr_data.get("head") or {}).get("sha")
+    if not base_ref or not head_sha:
+        print(f"PR #{pr_number} missing base.ref or head.sha", file=sys.stderr)
+        return 2
+
+    try:
+        user_status, user_data = api("GET", "/api/v1/user")
+    except Exception as exc:
+        print(f"Failed to fetch current user: {type(exc).__name__}", file=sys.stderr)
+        return 2
+
+    if 200 <= user_status < 300 and isinstance(user_data, dict) and user_data.get("login"):
+        login = user_data["login"]
+    elif _CRED_USER:
+        # A token without read:user can't call /user; the credential helper's username names the same account.
+        login = _CRED_USER
+    else:
+        print(f"Failed to resolve user login (HTTP {user_status})", file=sys.stderr)
+        return 2
+
+    # Step 3: GET branch_protections
+    try:
+        bp_status, rules = api("GET", f"/api/v1/repos/{owner}/{repo}/branch_protections")
+    except Exception as exc:
+        print(f"Failed to fetch branch protections: {type(exc).__name__}", file=sys.stderr)
+        return 2
+
+    if not (200 <= bp_status < 300) or not isinstance(rules, list):
+        print(f"Failed to list branch protections (HTTP {bp_status})", file=sys.stderr)
+        return 2
+
+    saved_rule = next((r for r in rules if isinstance(r, dict) and r.get("rule_name") == base_ref), None)
+    if saved_rule is None:
+        print(f"no protection rule on {base_ref}; merge normally")
+        return 2
+
+    # Break-glass covers a missing check (runner down) or an approved protected-file change, never a failed one.
+    required = (saved_rule.get("status_check_contexts") or []) if saved_rule.get("enable_status_check") else []
+    if required:
+        try:
+            cs_status, combined = api("GET", f"/api/v1/repos/{owner}/{repo}/commits/{head_sha}/status")
+        except Exception as exc:
+            print(f"Failed to read the PR's statuses: {type(exc).__name__}", file=sys.stderr)
+            return 2
+        if not (200 <= cs_status < 300) or not isinstance(combined, dict):
+            print(f"Failed to read the PR's statuses (HTTP {cs_status})", file=sys.stderr)
+            return 2
+        failed = sorted({
+            s.get("context") for s in (combined.get("statuses") or [])
+            if s.get("context") in required and s.get("status") in ("failure", "error")
+        })
+        if failed:
+            print(f"refused: required check failed ({', '.join(failed)}); fix it in the PR or waive it", file=sys.stderr)
+            return 2
+
+    # Step 4: Save whole rule JSON
+    saved_path = _save_rule(owner, repo, pr_number, saved_rule)
+    print(saved_path)
+
+    status_body = {
+        "context": "break-glass",
+        "state": "success",
+        "description": f"{login}: {reason}"[:140],
+    }
+    relax_body = {
+        "enable_status_check": False,
+        "status_check_contexts": [],
+        "protected_file_patterns": "",
+    }
+    merge_body = {"Do": "merge"}
+    restore_body = _build_restore_body(saved_rule)
+
+    if args.dry_run:
+        print("DRY RUN - would send:")
+        print(f"Step 5 POST /api/v1/repos/{owner}/{repo}/statuses/{head_sha}: {json.dumps(status_body)}")
+        print(f"Step 6 PATCH /api/v1/repos/{owner}/{repo}/branch_protections/{base_ref}: {json.dumps(relax_body)}")
+        print(f"Step 7 POST /api/v1/repos/{owner}/{repo}/pulls/{pr_number}/merge: {json.dumps(merge_body)}")
+        print(f"Step 8 PATCH /api/v1/repos/{owner}/{repo}/branch_protections/{base_ref}: {json.dumps(restore_body)}")
+        return 0
+
+    # Step 5: Record the use BEFORE relaxing
+    try:
+        st_code, _ = api("POST", f"/api/v1/repos/{owner}/{repo}/statuses/{head_sha}", status_body)
+    except Exception as exc:
+        print(f"Failed to record break-glass status: {type(exc).__name__}", file=sys.stderr)
+        return 2
+
+    if not (200 <= st_code < 300):
+        print(f"Failed to record break-glass status (HTTP {st_code})", file=sys.stderr)
+        return 2
+
+    # Steps 6-8: Relax, Merge, Restore in finally
+    encoded_rule = urllib.parse.quote(base_ref, safe="")
+    merged = False
+    last_http_code = None
+    last_message = ""
+    restore_ok = False
+
+    try:
+        relax_code, relax_resp = api(
+            "PATCH",
+            f"/api/v1/repos/{owner}/{repo}/branch_protections/{encoded_rule}",
+            relax_body,
+        )
+        last_http_code = relax_code
+        if not (200 <= relax_code < 300):
+            last_message = _extract_message(relax_resp)
+        else:
+            for attempt in range(6):
+                m_code, m_resp = api(
+                    "POST",
+                    f"/api/v1/repos/{owner}/{repo}/pulls/{pr_number}/merge",
+                    merge_body,
+                )
+                last_http_code = m_code
+                last_message = _extract_message(m_resp)
+                if 200 <= m_code < 300:
+                    merged = True
+                    break
+                if m_code == 405 and attempt < 5:
+                    time.sleep(2)
+                    continue
+                break
+    except Exception as exc:
+        last_message = f"exception: {type(exc).__name__}"
+    finally:
+        restore_ok = _restore_and_verify(owner, repo, base_ref, saved_rule, saved_path)
+        _append_log(
+            {
+                "utc_time": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "login": login,
+                "repo": f"{owner}/{repo}",
+                "pr": pr_number,
+                "head_sha": head_sha,
+                "reason": reason,
+                "merge_result": {
+                    "merged": merged,
+                    "last_http_code": last_http_code,
+                    "message": last_message,
+                },
+                "restore_ok": restore_ok,
+                "saved_path": str(saved_path),
+            }
+        )
+
+    if not restore_ok:
+        return 3
+    if merged:
+        return 0
+    return 1
+
+
+def _extract_message(resp) -> str:
+    if isinstance(resp, dict):
+        return str(resp.get("message", ""))
+    if resp is not None:
+        return str(resp)
+    return ""
+
+
+if __name__ == "__main__":
+    sys.exit(main())
