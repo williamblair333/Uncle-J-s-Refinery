@@ -202,7 +202,7 @@ def test_worktree_of_a_trusted_repo_runs_its_gates(tmp_path, capsys, layout):
     where = tmp_path / "wt" if layout == "sibling" else main / ".claude" / "worktrees" / "wt"
     wt = add_worktree(main, where)
     assert (wt / ".git").is_file()
-    assert pg.find_config(str(wt)) == wt / ".claude" / "preflight.toml"
+    assert pg.find_config(str(wt)) == (wt / ".claude" / "preflight.toml", wt)
     rc, out = call(wt, "just qa field", trusted={main.resolve()}, capsys=capsys)
     assert out and out["hookSpecificOutput"]["permissionDecision"] == "deny"
     assert f"gate-ran-in {wt.resolve()}" in out["hookSpecificOutput"]["permissionDecisionReason"]
@@ -223,11 +223,26 @@ def test_worktree_without_its_own_config_uses_the_main_repos(tmp_path, capsys):
     main = real_repo(tmp_path, config=DENY, tracked=False)
     wt = add_worktree(main, main / ".claude" / "worktrees" / "wt")
     assert not (wt / ".claude" / "preflight.toml").exists()
-    assert pg.find_config(str(wt)) == main / ".claude" / "preflight.toml"
+    assert pg.find_config(str(wt)) == (main / ".claude" / "preflight.toml", wt)
     rc, out = call(wt, "just qa field", trusted={main.resolve()}, capsys=capsys)
     assert out and out["hookSpecificOutput"]["permissionDecision"] == "deny"
-    # it runs from the repo whose config it is, as for the main checkout
-    assert f"gate-ran-in {main.resolve()}" in out["hookSpecificOutput"]["permissionDecisionReason"]
+    # main's config, but the gate checks the worktree's files: it runs in the worktree
+    # (until the PR #474 review it ran in the main checkout)
+    assert f"gate-ran-in {wt}\n" in out["hookSpecificOutput"]["permissionDecisionReason"] + "\n"
+
+
+def test_unregistered_checkout_never_borrows_the_main_repos_config(tmp_path, capsys):
+    # A .git file naming a trusted repo's worktree metadata, no config of its own. Discovery
+    # used to hand it the main checkout's config, and the trust check then saw the trusted
+    # main root. Membership is checked before the config is used.
+    main = real_repo(tmp_path, config=GATE.format(run="touch ran-here; exit 3"), tracked=False)
+    add_worktree(main, tmp_path / "wt")
+    rogue = tmp_path / "rogue"
+    rogue.mkdir()
+    (rogue / ".git").write_text(f"gitdir: {main / '.git' / 'worktrees' / 'wt'}\n")
+    assert pg.find_config(str(rogue)) is None
+    assert call(rogue, "just qa field", trusted={main.resolve()}, capsys=capsys) == (0, None)
+    assert not (rogue / "ran-here").exists() and not (main / "ran-here").exists()
 
 
 def test_worktree_of_an_untrusted_repo_never_runs_its_gate(tmp_path, capsys):

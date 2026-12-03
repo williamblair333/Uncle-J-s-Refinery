@@ -27,7 +27,8 @@ Paths are compared as found, never resolved: a directory reached through a symli
 any ancestor) is not trusted, and a worktree must be at exactly the path git lists, so a
 registered worktree replaced by a symlink to another checkout earns nothing either.
 A worktree with no preflight.toml of its own (the main checkout's is untracked) uses the main
-checkout's, run from the main checkout as there.
+checkout's, once the main repo lists it as a worktree, and its gates run in the worktree, so
+they check the worktree's files.
 
 Failure posture (settings entry: `bash <wrapper> || exit 1`, timeout 120; a deny is JSON on
 exit 0):
@@ -99,20 +100,21 @@ def main_checkout(root: Path) -> Path | None:
     return common_dir.parent
 
 
-def find_config(cwd: str) -> Path | None:
-    """The nearest .claude/preflight.toml from cwd up to the git root (never above it). At a
-    linked worktree's root with none of its own, the main checkout's config."""
+def find_config(cwd: str) -> tuple[Path, Path] | None:
+    """(config, root): the nearest .claude/preflight.toml from cwd up to the git root (never
+    above it) and the root its gates run in. At a linked worktree's root with none of its own,
+    the main checkout's config with the worktree as root, if the main repo lists the worktree."""
     d = symlink_free(cwd)
     if d is None:
         return None
     for p in (d, *d.parents):
         cand = p / CONFIG
         if cand.is_file():
-            return cand
+            return cand, p
         if (p / ".git").exists():
             main = main_checkout(p)
-            if main is not None and (main / CONFIG).is_file():
-                return main / CONFIG
+            if main is not None and (main / CONFIG).is_file() and registered_worktree(p, main):
+                return main / CONFIG, p
             return None
     return None
 
@@ -125,14 +127,16 @@ def is_trusted(root: Path, trusted: set[Path]) -> bool:
     if root in trusted:
         return True
     main = main_checkout(root)
-    if main is None or main not in trusted:
-        return False
+    return main is not None and main in trusted and registered_worktree(root, main)
+
+
+def registered_worktree(root: Path, main: Path) -> bool:
+    """`main`'s own `git worktree list` names `root`, exactly as written."""
     listed = _git(["worktree", "list", "--porcelain"], main)
     if listed is None:
         return False
-    worktrees = {Path(line[len("worktree "):])
-                 for line in listed.splitlines() if line.startswith("worktree ")}
-    return root in worktrees
+    return root in {Path(line[len("worktree "):])
+                    for line in listed.splitlines() if line.startswith("worktree ")}
 
 
 def trusted_roots(path: Path = TRUSTED) -> set[Path]:
@@ -231,20 +235,20 @@ def main(stdin=sys.stdin, trusted: set[Path] | None = None) -> int:
     if not command:
         return 0
     trusted = trusted_roots() if trusted is None else trusted
-    seen: set[Path] = set()
+    seen: set[tuple[Path, Path]] = set()
     for d in command_dirs(command, data.get("cwd") or os.getcwd()):
-        config = find_config(d)
-        if config is None or config in seen:
+        found = find_config(d)
+        if found is None or found in seen:
             continue
-        seen.add(config)
-        if is_trusted(config.parent.parent, trusted) and check_config(config, command, session):
+        seen.add(found)
+        config, root = found
+        if is_trusted(root, trusted) and check_config(config, root, command, session):
             return 0
     return 0
 
 
-def check_config(config: Path, command: str, session: str) -> bool:
-    """Run one repo's gates against the command; True when it denied (the deny is printed)."""
-    root = config.parent.parent.resolve()
+def check_config(config: Path, root: Path, command: str, session: str) -> bool:
+    """Run one config's gates in `root` against the command; True when it denied (printed)."""
     try:
         gates = load_gates(config)
     except ValueError as exc:
