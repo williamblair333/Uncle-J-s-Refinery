@@ -113,6 +113,11 @@ def test_override_written_in_the_command_allows_and_is_recorded(project, command
     "PRODUCT_GATE_OVERRIDE=1 true; gh pr create",   # override belongs to `true`, not the PR
     "PRODUCT_GATE_OVERRIDE=0 gh pr create",
     'echo "PRODUCT_GATE_OVERRIDE=1"; gh pr create',
+    # an override covers only its own PR command (PR #474 review: the parser stopped at the
+    # first PR command, so the second one went through ungated)
+    "PRODUCT_GATE_OVERRIDE=1 gh pr create; gh pr create",
+    "PRODUCT_GATE_OVERRIDE=1 gh pr create --title a && tea pr create",
+    "gh pr create; PRODUCT_GATE_OVERRIDE=1 gh pr create",
 ])
 def test_override_must_prefix_the_pr_command_itself(project, command):
     r = _hook(project, command)
@@ -121,6 +126,16 @@ def test_override_must_prefix_the_pr_command_itself(project, command):
 
 def test_override_from_hook_environment_still_works(project):
     r = _hook(project, "gh pr create", {"PRODUCT_GATE_OVERRIDE": "1"})
+    assert r.returncode == 0 and "override in effect" in r.stderr
+
+
+def test_override_on_every_pr_command_allows(project):
+    r = _hook(project, "PRODUCT_GATE_OVERRIDE=1 gh pr create; PRODUCT_GATE_OVERRIDE=1 tea pr create")
+    assert r.returncode == 0 and "override in effect" in r.stderr
+
+
+def test_hook_environment_override_covers_every_pr_command(project):
+    r = _hook(project, "gh pr create; tea pr create", {"PRODUCT_GATE_OVERRIDE": "1"})
     assert r.returncode == 0 and "override in effect" in r.stderr
 
 

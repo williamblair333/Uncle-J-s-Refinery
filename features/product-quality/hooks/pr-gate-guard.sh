@@ -12,7 +12,8 @@
 #   - .first-run-gate/report.json is missing, failed, or older than HEAD
 #
 # Override: PRODUCT_GATE_OVERRIDE=1 as a prefix of the PR command itself
-# (`PRODUCT_GATE_OVERRIDE=1 gh pr create`), or in the hook's environment. Either way it
+# (`PRODUCT_GATE_OVERRIDE=1 gh pr create`; with several PR commands in one call, of
+# each one), or in the hook's environment. Either way it
 # is recorded in the message, not silent.
 #
 # Known limit: a PR opened another way (curl to the Gitea API, `bash -c '...'`, a script,
@@ -34,8 +35,8 @@ print((data.get("tool_input") or {}).get("command", ""))' 2>/dev/null)"
 # VAR=value words, `sudo` and `env` are skipped, so `FOO=1 gh pr create` matches.
 # Until 2026-12-03 a regex did this: any env prefix skipped the gate, and
 # `echo "x; gh pr create"` or `true # ; gh pr create` matched.
-# Prints `match`, `override` (PRODUCT_GATE_OVERRIDE=1 prefixes that same command) or
-# nothing. An unparseable command (unterminated quote) prints nothing: fail open.
+# Prints `match`, `override` (PRODUCT_GATE_OVERRIDE=1 prefixes every PR command in the
+# call: an override covers only its own command) or nothing. An unparseable command (unterminated quote) prints nothing: fail open.
 verdict="$(python3 - "$command_text" <<'PY' 2>/dev/null
 import re, sys
 
@@ -112,6 +113,7 @@ try:
     commands = simple_commands(sys.argv[1])
 except ValueError:
     raise SystemExit
+overrides = []  # one per PR command: does PRODUCT_GATE_OVERRIDE=1 prefix it?
 for words in commands:
     env, k = {}, 0
     while k < len(words):
@@ -122,8 +124,9 @@ for words in commands:
             break
         k += 1
     if is_pr_create(words[k:]):
-        print("override" if env.get("PRODUCT_GATE_OVERRIDE") == "1" else "match")
-        break
+        overrides.append(env.get("PRODUCT_GATE_OVERRIDE") == "1")
+if overrides:
+    print("override" if all(overrides) else "match")
 PY
 )"
 [ -n "$verdict" ] || exit 0
