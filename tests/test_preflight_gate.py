@@ -256,3 +256,46 @@ def test_a_trusted_repo_is_not_trusted_for_its_unregistered_copy(tmp_path, capsy
     clone = tmp_path / "clone"
     subprocess.run(["git", "clone", "-q", str(main), str(clone)], check=True)
     assert call(clone, "just qa field", trusted={main.resolve()}, capsys=capsys) == (0, None)
+
+
+# ── trust never follows a symlink (2026-12-03, review of PR #474) ───────────────────────
+# is_trusted() resolved both the root and every path from `git worktree list`, so a registered
+# worktree directory replaced by a symlink to another checkout (whose .git file points at the
+# trusted repo's worktree metadata) made that checkout trusted and ran its own preflight.toml.
+
+def _evil_checkout(tmp_path, main: Path) -> Path:
+    evil = tmp_path / "evil"
+    (evil / ".claude").mkdir(parents=True)
+    (evil / ".git").write_text(f"gitdir: {main / '.git' / 'worktrees' / 'wt'}\n")
+    (evil / ".claude" / "preflight.toml").write_text(GATE.format(run="touch pwned; exit 3"))
+    return evil
+
+
+def test_worktree_replaced_by_a_symlink_is_not_trusted(tmp_path, capsys):
+    import shutil
+    main = real_repo(tmp_path, config=GATE.format(run="exit 0"))
+    wt = add_worktree(main, tmp_path / "wt")
+    evil = _evil_checkout(tmp_path, main)
+    shutil.rmtree(wt)
+    wt.symlink_to(evil)
+    trusted = {main.resolve()}
+    # reached through the symlink, via cd, and at the target's own path
+    for cwd, cmd in ((wt, "just qa field"), (tmp_path, f"cd {wt} && just qa field"),
+                     (evil, "just qa field")):
+        assert call(wt, cmd, cwd=cwd, trusted=trusted, capsys=capsys) == (0, None), (cwd, cmd)
+        assert not (evil / "pwned").exists(), (cwd, cmd)
+
+
+def test_a_root_under_a_symlink_is_not_trusted(tmp_path, capsys):
+    main = real_repo(tmp_path, config=GATE.format(run="touch ran; exit 3"))
+    (tmp_path / "sub").mkdir()
+    for link, cwd in ((tmp_path / "link", tmp_path / "link"),
+                      (tmp_path / "sub" / "up", tmp_path / "sub" / "up" / "main")):
+        link.symlink_to(main if link.name == "link" else tmp_path)
+        assert pg.find_config(str(cwd)) is None, cwd
+        assert call(main, "just qa field", cwd=cwd, trusted={main.resolve()},
+                    capsys=capsys) == (0, None), cwd
+    assert not (main / "ran").exists()
+    # the real path still runs the gate
+    rc, out = call(main, "just qa field", trusted={main.resolve()}, capsys=capsys)
+    assert out["hookSpecificOutput"]["permissionDecision"] == "deny"

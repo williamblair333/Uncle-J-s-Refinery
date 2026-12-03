@@ -23,6 +23,9 @@ config/preflight-trusted.txt (one absolute path per line, # comments). Clones fr
 or review/ never run their own preflight.toml. A linked git worktree of a listed repo counts
 too: git names the repo (`rev-parse --git-common-dir`), and that repo's own `worktree list`
 must include the worktree, so a .git file that merely points at a trusted repo earns nothing.
+Paths are compared as found, never resolved: a directory reached through a symlink (itself or
+any ancestor) is not trusted, and a worktree must be at exactly the path git lists, so a
+registered worktree replaced by a symlink to another checkout earns nothing either.
 A worktree with no preflight.toml of its own (the main checkout's is untracked) uses the main
 checkout's, run from the main checkout as there.
 
@@ -64,6 +67,24 @@ def _git(args: list[str], cwd: Path) -> str | None:
     return r.stdout.strip() if r.returncode == 0 else None
 
 
+def symlink_free(path: str) -> Path | None:
+    """`path` made absolute with `.` and `..` applied, or None if it or any ancestor is a
+    symlink. Walks the path as written, before anything resolves it."""
+    if not os.path.isabs(path):
+        path = os.path.join(os.getcwd(), path)
+    cur = "/"
+    for part in path.split("/"):
+        if part in ("", "."):
+            continue
+        if part == "..":  # every prefix so far is a real directory, so this is its real parent
+            cur = os.path.dirname(cur)
+            continue
+        cur = os.path.join(cur, part)
+        if os.path.islink(cur):
+            return None
+    return Path(cur)
+
+
 def main_checkout(root: Path) -> Path | None:
     """The main working tree of the repository that `root` (a linked worktree, `.git` is a
     file) belongs to, as git reports it. Unverified: see is_trusted."""
@@ -81,9 +102,8 @@ def main_checkout(root: Path) -> Path | None:
 def find_config(cwd: str) -> Path | None:
     """The nearest .claude/preflight.toml from cwd up to the git root (never above it). At a
     linked worktree's root with none of its own, the main checkout's config."""
-    try:
-        d = Path(cwd).resolve()
-    except OSError:
+    d = symlink_free(cwd)
+    if d is None:
         return None
     for p in (d, *d.parents):
         cand = p / CONFIG
@@ -98,8 +118,10 @@ def find_config(cwd: str) -> Path | None:
 
 
 def is_trusted(root: Path, trusted: set[Path]) -> bool:
-    """`root` is listed, or is a linked worktree of a listed repo, confirmed by that repo."""
-    root = root.resolve()
+    """`root` is listed, or is a linked worktree of a listed repo, confirmed by that repo.
+    Exact paths: a root under a symlink, or not at the very path git lists, is not trusted."""
+    if symlink_free(str(root)) != root:
+        return False
     if root in trusted:
         return True
     main = main_checkout(root)
@@ -108,7 +130,7 @@ def is_trusted(root: Path, trusted: set[Path]) -> bool:
     listed = _git(["worktree", "list", "--porcelain"], main)
     if listed is None:
         return False
-    worktrees = {Path(line[len("worktree "):]).resolve()
+    worktrees = {Path(line[len("worktree "):])
                  for line in listed.splitlines() if line.startswith("worktree ")}
     return root in worktrees
 
