@@ -2,6 +2,10 @@
 
 ---
 
+## 2026-12-03 — break-glass: no false restore failure on an empty status list
+
+- **Fixed:** `break_glass.py` reported RESTORE FAILED (exit 3) on its first real use (PR #471) although the rule was restored: Gitea returns `null` for a status list it never stored and `[]` after a PATCH. The verify step now treats those as the same empty list; any real difference still fails. Two regression tests.
+
 ## 2026-12-03 — Quality framework plan (docs only)
 
 - **Added:** `docs/quality-framework/PLAN.md`, the approved plan for holding every project, in any domain, to its field's professional bar with forge-level enforcement. Docs only: no hooks, gates or code changed. Also `docs/quality-framework/BASELINES.md`: the four Stage 1 baselines and how each was measured. Also `ITEM2-BACKUP.md`: the closed record of Stage 1 item 2 (off-machine Gitea backup and its restore test). A freeze on new hooks, skills and guards is in force until Stage 4 of the plan.

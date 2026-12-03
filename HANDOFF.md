@@ -2,6 +2,8 @@
 
 ## 2026-12-03 — Quality framework: plan approved, Stage 1 not started
 
+- **Break-glass first real use (12-03):** PR #471 (plan + records) merged through `break_glass.py` after CI passed; normal and forced merges were refused first ("Changed protected files"). Its exit 3 was a false alarm (null vs [] status list), fixed on `fix/break-glass-null-list`.
+
 - **Plan:** `docs/quality-framework/PLAN.md` (approved by William after two rounds of edits). Research, council pilot, synthesis and gap list stay in the gitignored `review/quality-framework/` and `council/` folders on dma64.
 - **What it is:** one method for any project in any domain; domain packs built on demand; enforcement at the forge (trusted runner posts statuses, agents on a bot account and a separate Unix user, no sudo). Tiers `sketch`/`tool`/`critical` plus stakes tags (`physical`, `destructive`, `legal`, `ip`, `money`, `local-only`, `private`, `public`, `people`).
 - **Decisions:** pilot is spore for Foundation and floor gates; the exemplar/design-review method waits for the next new software project; bot account plus separate Unix user, dma64 first; plain template, no Spec Kit/BMAD; floor gates never need the internet; review gates go cloud, then local, then block, by tier; William approves any PR touching gate code, runner config or the plan, at every tier; break-glass path with every use audited; thresholds checked after two weeks or 20 spore PRs, whichever is later; Stage 2 review budget 3 cloud calls per PR, 40 per week.
