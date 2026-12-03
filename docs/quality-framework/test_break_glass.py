@@ -1,0 +1,375 @@
+"""Unit tests for break_glass.py (standard library only, no network)."""
+
+import contextlib
+import io
+import json
+import os
+from pathlib import Path
+import stat
+import subprocess
+import tempfile
+import unittest
+from unittest import mock
+import urllib.error
+
+import break_glass
+
+FAKE_TOKEN = "SECRET_BREAK_GLASS_TOKEN_987654"
+
+
+def _sample_rule(**overrides):
+    rule = {
+        "rule_name": "main",
+        "enable_push": False,
+        "enable_push_whitelist": False,
+        "push_whitelist_usernames": [],
+        "enable_merge_whitelist": True,
+        "merge_whitelist_usernames": ["alice", "bob"],
+        "enable_status_check": True,
+        "status_check_contexts": ["ci/test", "ci/lint"],
+        "protected_file_patterns": "council/*.md",
+        "block_admin_merge_override": True,
+        "extra_server_field": "should-not-be-sent",
+        "created_at": "2026-01-01T00:00:00Z",
+    }
+    rule.update(overrides)
+    return rule
+
+
+class BreakGlassTests(unittest.TestCase):
+    def setUp(self):
+        self.tmpdir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmpdir.cleanup)
+        self.home_path = Path(self.tmpdir.name)
+        self.calls = []
+
+    def _run_main(self, argv, fake_api):
+        stdout = io.StringIO()
+        stderr = io.StringIO()
+
+        def with_no_statuses(method, path, body=None):
+            # Tests that don't model the PR's statuses see none (the runner-down case).
+            try:
+                return fake_api(method, path, body)
+            except AssertionError:
+                if method == "GET" and "/commits/" in path and path.endswith("/status"):
+                    return 200, {"statuses": []}
+                raise
+
+        with (
+            mock.patch.object(break_glass, "api", side_effect=with_no_statuses),
+            mock.patch.object(break_glass, "get_token", return_value=FAKE_TOKEN),
+            mock.patch.object(Path, "home", return_value=self.home_path),
+            mock.patch("time.sleep") as mock_sleep,
+            contextlib.redirect_stdout(stdout),
+            contextlib.redirect_stderr(stderr),
+        ):
+            rc = break_glass.main(argv)
+        out = stdout.getvalue()
+        err = stderr.getvalue()
+        self.assertNotIn(FAKE_TOKEN, out)
+        self.assertNotIn(FAKE_TOKEN, err)
+        return rc, out, err, mock_sleep
+
+    def test_happy_path_status_before_relax_and_sorted_list_verify(self):
+        saved_rule = _sample_rule()
+        # Return status_check_contexts in reverse order on verify GET to test sorted-list comparison.
+        restored_rule = _sample_rule(status_check_contexts=["ci/lint", "ci/test"])
+        rules_calls = 0
+
+        def fake_api(method, path, body=None):
+            nonlocal rules_calls
+            self.calls.append((method, path, body))
+            if method == "GET" and path == "/api/v1/repos/bill/demo/pulls/42":
+                return 200, {"state": "open", "merged": False, "base": {"ref": "main"}, "head": {"sha": "deadbeef"}}
+            if method == "GET" and path == "/api/v1/user":
+                return 200, {"login": "bill"}
+            if method == "GET" and path == "/api/v1/repos/bill/demo/branch_protections":
+                rules_calls += 1
+                return 200, [saved_rule if rules_calls == 1 else restored_rule]
+            if method == "POST" and path == "/api/v1/repos/bill/demo/statuses/deadbeef":
+                return 201, {"state": "success"}
+            if method == "PATCH" and path == "/api/v1/repos/bill/demo/branch_protections/main":
+                return 200, {}
+            if method == "POST" and path == "/api/v1/repos/bill/demo/pulls/42/merge":
+                return 200, {"merged": True}
+            raise AssertionError(f"Unexpected call: {method} {path}")
+
+        rc, out, err, _ = self._run_main(["bill/demo", "42", "runner down"], fake_api)
+        self.assertEqual(rc, 0)
+        self.assertIn("RESTORED OK", err)
+
+        post_status_idx = next(
+            i for i, (m, p, _) in enumerate(self.calls)
+            if m == "POST" and p.endswith("/statuses/deadbeef")
+        )
+        patch_relax_idx = next(
+            i for i, (m, p, b) in enumerate(self.calls)
+            if m == "PATCH" and p.endswith("/branch_protections/main") and b.get("enable_status_check") is False
+        )
+        self.assertLess(post_status_idx, patch_relax_idx)
+
+        # Check saved rule file and log permissions
+        saved_path = Path(out.strip().splitlines()[0])
+        self.assertTrue(saved_path.exists())
+        self.assertEqual(stat.S_IMODE(saved_path.stat().st_mode), 0o600)
+        self.assertEqual(stat.S_IMODE(saved_path.parent.stat().st_mode), 0o700)
+
+        log_path = self.home_path / ".local" / "state" / "quality-framework" / "break-glass.log"
+        self.assertTrue(log_path.exists())
+        self.assertEqual(stat.S_IMODE(log_path.stat().st_mode), 0o600)
+        log_entry = json.loads(log_path.read_text(encoding="utf-8").strip())
+        self.assertTrue(log_entry["merge_result"]["merged"])
+        self.assertTrue(log_entry["restore_ok"])
+
+    def test_merge_405_six_times_restores_and_exits_1(self):
+        saved_rule = _sample_rule()
+        merge_attempts = 0
+
+        def fake_api(method, path, body=None):
+            nonlocal merge_attempts
+            self.calls.append((method, path, body))
+            if method == "GET" and path.endswith("/pulls/7"):
+                return 200, {"state": "open", "merged": False, "base": {"ref": "main"}, "head": {"sha": "abc123"}}
+            if method == "GET" and path == "/api/v1/user":
+                return 200, {"login": "bill"}
+            if method == "GET" and path.endswith("/branch_protections"):
+                return 200, [saved_rule]
+            if method == "POST" and "/statuses/" in path:
+                return 201, {}
+            if method == "PATCH" and path.endswith("/branch_protections/main"):
+                return 200, {}
+            if method == "POST" and path.endswith("/pulls/7/merge"):
+                merge_attempts += 1
+                return 405, {"message": "not mergeable yet"}
+            raise AssertionError(f"Unexpected call: {method} {path}")
+
+        rc, _, err, mock_sleep = self._run_main(["bill/demo", "7", "retry test"], fake_api)
+        self.assertEqual(rc, 1)
+        self.assertEqual(merge_attempts, 6)
+        self.assertEqual(mock_sleep.call_count, 5)
+        self.assertIn("RESTORED OK", err)
+
+        patch_calls = [b for m, p, b in self.calls if m == "PATCH" and p.endswith("/branch_protections/main")]
+        self.assertEqual(len(patch_calls), 2)
+        self.assertTrue(patch_calls[1]["enable_status_check"])
+
+    def test_merge_raises_restore_ok_exits_1_and_restore_fail_exits_3(self):
+        saved_rule = _sample_rule()
+
+        def make_fake_api(verify_matches: bool):
+            rules_calls = 0
+
+            def fake_api(method, path, body=None):
+                nonlocal rules_calls
+                self.calls.append((method, path, body))
+                if method == "GET" and path.endswith("/pulls/9"):
+                    return 200, {"state": "open", "merged": False, "base": {"ref": "main"}, "head": {"sha": "abc123"}}
+                if method == "GET" and path == "/api/v1/user":
+                    return 200, {"login": "bill"}
+                if method == "GET" and path.endswith("/branch_protections"):
+                    rules_calls += 1
+                    if rules_calls == 1 or verify_matches:
+                        return 200, [saved_rule]
+                    return 200, [_sample_rule(enable_status_check=False)]
+                if method == "POST" and "/statuses/" in path:
+                    return 201, {}
+                if method == "PATCH" and path.endswith("/branch_protections/main"):
+                    return 200, {}
+                if method == "POST" and path.endswith("/pulls/9/merge"):
+                    raise urllib.error.URLError(f"connection reset ({FAKE_TOKEN})")
+                raise AssertionError(f"Unexpected call: {method} {path}")
+
+            return fake_api
+
+        rc_ok, _, err_ok, _ = self._run_main(["bill/demo", "9", "network blip"], make_fake_api(True))
+        self.assertEqual(rc_ok, 1)
+        self.assertIn("RESTORED OK", err_ok)
+
+        self.calls.clear()
+        rc_fail, _, err_fail, _ = self._run_main(["bill/demo", "9", "network blip"], make_fake_api(False))
+        self.assertEqual(rc_fail, 3)
+        self.assertIn("RESTORE FAILED", err_fail)
+
+    def test_verify_mismatch_exits_3_and_prints_restore_failed(self):
+        saved_rule = _sample_rule()
+        rules_calls = 0
+
+        def fake_api(method, path, body=None):
+            nonlocal rules_calls
+            self.calls.append((method, path, body))
+            if method == "GET" and path.endswith("/pulls/5"):
+                return 200, {"state": "open", "merged": False, "base": {"ref": "main"}, "head": {"sha": "sha5"}}
+            if method == "GET" and path == "/api/v1/user":
+                return 200, {"login": "bill"}
+            if method == "GET" and path.endswith("/branch_protections"):
+                rules_calls += 1
+                if rules_calls == 1:
+                    return 200, [saved_rule]
+                return 200, [_sample_rule(protected_file_patterns="")]
+            if method == "POST" and "/statuses/" in path:
+                return 201, {}
+            if method == "PATCH" and path.endswith("/branch_protections/main"):
+                return 200, {}
+            if method == "POST" and path.endswith("/pulls/5/merge"):
+                return 200, {"merged": True}
+            raise AssertionError(f"Unexpected call: {method} {path}")
+
+        rc, _, err, _ = self._run_main(["bill/demo", "5", "check mismatch"], fake_api)
+        self.assertEqual(rc, 3)
+        self.assertIn("RESTORE FAILED", err)
+        self.assertIn("protected_file_patterns", err)
+
+    def test_failed_required_check_refused_before_any_change(self):
+        def fake_api(method, path, body=None):
+            self.calls.append((method, path, body))
+            if method == "GET" and path.endswith("/pulls/12"):
+                return 200, {"state": "open", "merged": False, "base": {"ref": "main"}, "head": {"sha": "sha12"}}
+            if method == "GET" and path == "/api/v1/user":
+                return 200, {"login": "bill"}
+            if method == "GET" and path.endswith("/branch_protections"):
+                return 200, [_sample_rule()]
+            if method == "GET" and path.endswith("/commits/sha12/status"):
+                return 200, {"statuses": [{"context": "ci/test", "status": "failure"},
+                                          {"context": "other", "status": "error"}]}
+            raise AssertionError(f"Unexpected call: {method} {path}")
+
+        rc, _, err, _ = self._run_main(["bill/demo", "12", "failed check"], fake_api)
+        self.assertEqual(rc, 2)
+        self.assertIn("required check failed (ci/test)", err)
+        self.assertFalse(any(m in ("POST", "PATCH") for m, _, _ in self.calls))
+
+    def test_no_matching_rule_exits_2_no_post_or_patch(self):
+        def fake_api(method, path, body=None):
+            self.calls.append((method, path, body))
+            if method == "GET" and path.endswith("/pulls/3"):
+                return 200, {"state": "open", "merged": False, "base": {"ref": "main"}, "head": {"sha": "sha3"}}
+            if method == "GET" and path == "/api/v1/user":
+                return 200, {"login": "bill"}
+            if method == "GET" and path.endswith("/branch_protections"):
+                return 200, [_sample_rule(rule_name="release")]
+            raise AssertionError(f"Unexpected call: {method} {path}")
+
+        rc, out, _, _ = self._run_main(["bill/demo", "3", "no rule"], fake_api)
+        self.assertEqual(rc, 2)
+        self.assertIn("no protection rule on main; merge normally", out)
+        self.assertFalse(any(m in ("POST", "PATCH") for m, _, _ in self.calls))
+
+    def test_closed_pr_exits_2_no_post_or_patch(self):
+        def fake_api(method, path, body=None):
+            self.calls.append((method, path, body))
+            if method == "GET" and path.endswith("/pulls/4"):
+                return 200, {"state": "closed", "merged": False, "base": {"ref": "main"}, "head": {"sha": "sha4"}}
+            raise AssertionError(f"Unexpected call: {method} {path}")
+
+        rc, _, _, _ = self._run_main(["bill/demo", "4", "closed pr"], fake_api)
+        self.assertEqual(rc, 2)
+        self.assertFalse(any(m in ("POST", "PATCH") for m, _, _ in self.calls))
+
+    def test_dry_run_no_post_or_patch(self):
+        saved_rule = _sample_rule()
+
+        def fake_api(method, path, body=None):
+            self.calls.append((method, path, body))
+            if method == "GET" and path.endswith("/pulls/8"):
+                return 200, {"state": "open", "merged": False, "base": {"ref": "main"}, "head": {"sha": "sha8"}}
+            if method == "GET" and path == "/api/v1/user":
+                return 200, {"login": "bill"}
+            if method == "GET" and path.endswith("/branch_protections"):
+                return 200, [saved_rule]
+            raise AssertionError(f"Unexpected call: {method} {path}")
+
+        rc, out, _, _ = self._run_main(["bill/demo", "8", "dry run", "--dry-run"], fake_api)
+        self.assertEqual(rc, 0)
+        self.assertIn("DRY RUN", out)
+        self.assertFalse(any(m in ("POST", "PATCH") for m, _, _ in self.calls))
+
+    def test_restore_body_only_contains_keys_present_in_saved_rule(self):
+        # Minimal saved rule with only a subset of RESTORE_KEYS plus unknown keys
+        minimal_rule = {
+            "rule_name": "main",
+            "enable_status_check": True,
+            "status_check_contexts": ["ci/test"],
+            "protected_file_patterns": "*.md",
+            "unknown_extra_key": 123,
+        }
+
+        def fake_api(method, path, body=None):
+            self.calls.append((method, path, body))
+            if method == "GET" and path.endswith("/pulls/11"):
+                return 200, {"state": "open", "merged": False, "base": {"ref": "main"}, "head": {"sha": "sha11"}}
+            if method == "GET" and path == "/api/v1/user":
+                return 200, {"login": "bill"}
+            if method == "GET" and path.endswith("/branch_protections"):
+                return 200, [minimal_rule]
+            if method == "POST" and "/statuses/" in path:
+                return 201, {}
+            if method == "PATCH" and path.endswith("/branch_protections/main"):
+                return 200, {}
+            if method == "POST" and path.endswith("/pulls/11/merge"):
+                return 200, {"merged": True}
+            raise AssertionError(f"Unexpected call: {method} {path}")
+
+        rc, _, _, _ = self._run_main(["bill/demo", "11", "subset keys"], fake_api)
+        self.assertEqual(rc, 0)
+        restore_patch = [
+            b for m, p, b in self.calls
+            if m == "PATCH" and p.endswith("/branch_protections/main")
+        ][1]
+        self.assertEqual(
+            set(restore_patch.keys()),
+            {"enable_status_check", "status_check_contexts", "protected_file_patterns"},
+        )
+        self.assertNotIn("unknown_extra_key", restore_patch)
+        self.assertNotIn("enable_push", restore_patch)
+
+    def test_token_never_in_output_when_get_token_fails(self):
+        stdout = io.StringIO()
+        stderr = io.StringIO()
+        with (
+            mock.patch.object(break_glass, "get_token", side_effect=RuntimeError("git credential fill failed")),
+            contextlib.redirect_stdout(stdout),
+            contextlib.redirect_stderr(stderr),
+        ):
+            rc = break_glass.main(["bill/demo", "1", "reason"])
+        self.assertEqual(rc, 2)
+        self.assertNotIn(FAKE_TOKEN, stdout.getvalue())
+        self.assertNotIn(FAKE_TOKEN, stderr.getvalue())
+
+    def test_get_token_parses_git_credential_fill(self):
+        fake_proc = subprocess.CompletedProcess(
+            args=["git", "credential", "fill"],
+            returncode=0,
+            stdout=f"protocol=http\nhost=10.0.0.100:3000\nusername=bill\npassword={FAKE_TOKEN}\n",
+            stderr="",
+        )
+        with mock.patch("subprocess.run", return_value=fake_proc) as mock_run:
+            tok = break_glass.get_token("http://10.0.0.100:3000")
+        self.assertEqual(tok, FAKE_TOKEN)
+        self.assertEqual(break_glass._CRED_USER, "bill")
+        self.assertEqual(
+            mock_run.call_args.kwargs["input"],
+            "protocol=http\nhost=10.0.0.100:3000\n\n",
+        )
+
+    def test_api_helper_returns_status_on_http_error_and_raises_on_network_error(self):
+        err_body = io.BytesIO(b'{"message": "not found"}')
+        http_err = urllib.error.HTTPError(
+            url="http://10.0.0.100:3000/api/v1/test",
+            code=404,
+            msg="Not Found",
+            hdrs=None,
+            fp=err_body,
+        )
+        with mock.patch("urllib.request.urlopen", side_effect=http_err):
+            status, parsed = break_glass.api("GET", "/api/v1/test")
+        self.assertEqual(status, 404)
+        self.assertEqual(parsed, {"message": "not found"})
+
+        with mock.patch("urllib.request.urlopen", side_effect=urllib.error.URLError("timed out")):
+            with self.assertRaises(urllib.error.URLError):
+                break_glass.api("GET", "/api/v1/test")
+
+
+if __name__ == "__main__":
+    unittest.main()
