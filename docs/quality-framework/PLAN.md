@@ -159,7 +159,9 @@ break-glass as William. That's the gap the cutover closes. Stage 1 doesn't pass 
 - no write token for William is stored on disk; sessions hold only agent-bot's token (read and fork), which can't
   merge or change protection;
 - the `automation` token on William's Gitea account (all permissions, last used 2026-12-03 13:50) is traced to
-  what holds it and replaced with a scoped token.
+  what holds it and replaced with a scoped token;
+- no agent process runs as William, or NOPASSWD sudo is removed from his account; otherwise the runner's token
+  file is readable via sudo.
 
 **Merge credential (proposal, needs William's approval).** After cutover, merging needs a credential that no
 session can read:
