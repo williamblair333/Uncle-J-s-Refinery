@@ -1,6 +1,8 @@
 # Handoff — Uncle J's Refinery
 
-## 2026-12-03 — Quality framework: plan approved, Stage 1 not started
+## 2026-12-03 — Quality framework: plan approved, Stage 1 in progress
+
+- **Cutover PR open (12-03):** adds Stage 1's exit condition (sessions run as `agent`) and the merge-credential proposal. It touches the plan, so it waits for William's approval, then merges with break-glass.
 
 - **Break-glass first real use (12-03):** PR #471 (plan + records) merged through `break_glass.py` after CI passed; normal and forced merges were refused first ("Changed protected files"). Its exit 3 was a false alarm (null vs [] status list), fixed on `fix/break-glass-null-list`.
 

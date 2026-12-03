@@ -2,6 +2,10 @@
 
 ---
 
+## 2026-12-03 — Quality framework: cutover exit condition and merge-credential proposal
+
+- **Plan (William's approval needed to merge):** Stage 1 now has an exit condition: agent sessions for governed repos run as `agent`, not as William, because until then the forge locks bind only `agent` (two break-glass merges on 12-03 were run by a session as William). Also a proposal for a merge credential no session can read (sketch/tool PRs merged by the runner with its own credential; critical PRs need William's 2FA approval; protected-file PRs need his break-glass with a typed token). The cutover list also requires that no agent process runs as William or that his NOPASSWD sudo is removed, since sudo would expose the runner's token file, and the stale status line fixed.
+
 ## 2026-12-03 — break-glass: no false restore failure on an empty status list
 
 - **Fixed:** `break_glass.py` reported RESTORE FAILED (exit 3) on its first real use (PR #471) although the rule was restored: Gitea returns `null` for a status list it never stored and `[]` after a PATCH. The verify step now treats those as the same empty list; any real difference still fails. Two regression tests.
