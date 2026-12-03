@@ -20,7 +20,11 @@ A non-zero exit denies the call, and its output is the reason the model reads.
 
 Trust: a gate runs shell, so a config counts only when its repo root is listed in
 config/preflight-trusted.txt (one absolute path per line, # comments). Clones from the scout
-or review/ never run their own preflight.toml.
+or review/ never run their own preflight.toml. A linked git worktree of a listed repo counts
+too: git names the repo (`rev-parse --git-common-dir`), and that repo's own `worktree list`
+must include the worktree, so a .git file that merely points at a trusted repo earns nothing.
+A worktree with no preflight.toml of its own (the main checkout's is untracked) uses the main
+checkout's, run from the main checkout as there.
 
 Failure posture (settings entry: `bash <wrapper> || exit 1`, timeout 120; a deny is JSON on
 exit 0):
@@ -51,8 +55,32 @@ LOG = STACK / "state" / "hook-blocks.log"
 TRUSTED = STACK / "config" / "preflight-trusted.txt"
 
 
+def _git(args: list[str], cwd: Path) -> str | None:
+    try:
+        r = subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True, timeout=5,
+                           stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return r.stdout.strip() if r.returncode == 0 else None
+
+
+def main_checkout(root: Path) -> Path | None:
+    """The main working tree of the repository that `root` (a linked worktree, `.git` is a
+    file) belongs to, as git reports it. Unverified: see is_trusted."""
+    if not (root / ".git").is_file():
+        return None
+    common = _git(["rev-parse", "--path-format=absolute", "--git-common-dir"], root)
+    if not common:
+        return None
+    common_dir = Path(common).resolve()
+    if common_dir.name != ".git":  # a bare repository has no main checkout to trust
+        return None
+    return common_dir.parent
+
+
 def find_config(cwd: str) -> Path | None:
-    """The nearest .claude/preflight.toml from cwd up to the git root (never above it)."""
+    """The nearest .claude/preflight.toml from cwd up to the git root (never above it). At a
+    linked worktree's root with none of its own, the main checkout's config."""
     try:
         d = Path(cwd).resolve()
     except OSError:
@@ -62,8 +90,27 @@ def find_config(cwd: str) -> Path | None:
         if cand.is_file():
             return cand
         if (p / ".git").exists():
+            main = main_checkout(p)
+            if main is not None and (main / CONFIG).is_file():
+                return main / CONFIG
             return None
     return None
+
+
+def is_trusted(root: Path, trusted: set[Path]) -> bool:
+    """`root` is listed, or is a linked worktree of a listed repo, confirmed by that repo."""
+    root = root.resolve()
+    if root in trusted:
+        return True
+    main = main_checkout(root)
+    if main is None or main not in trusted:
+        return False
+    listed = _git(["worktree", "list", "--porcelain"], main)
+    if listed is None:
+        return False
+    worktrees = {Path(line[len("worktree "):]).resolve()
+                 for line in listed.splitlines() if line.startswith("worktree ")}
+    return root in worktrees
 
 
 def trusted_roots(path: Path = TRUSTED) -> set[Path]:
@@ -168,7 +215,7 @@ def main(stdin=sys.stdin, trusted: set[Path] | None = None) -> int:
         if config is None or config in seen:
             continue
         seen.add(config)
-        if config.parent.parent.resolve() in trusted and check_config(config, command, session):
+        if is_trusted(config.parent.parent, trusted) and check_config(config, command, session):
             return 0
     return 0
 
