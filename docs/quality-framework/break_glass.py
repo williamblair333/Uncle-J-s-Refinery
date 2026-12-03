@@ -165,6 +165,9 @@ def _build_restore_body(saved_rule: dict) -> dict:
 
 
 def _values_equal(a, b) -> bool:
+    # Gitea returns null for a list it has never stored and [] once a PATCH has stored it: the same empty list.
+    if a is None and b == [] or a == [] and b is None:
+        return True
     if isinstance(a, list) and isinstance(b, list):
         try:
             return sorted(a) == sorted(b)

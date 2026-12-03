@@ -239,6 +239,41 @@ class BreakGlassTests(unittest.TestCase):
         self.assertIn("required check failed (ci/test)", err)
         self.assertFalse(any(m in ("POST", "PATCH") for m, _, _ in self.calls))
 
+    def test_null_list_saved_equals_empty_list_restored(self):
+        # Seen live on PR #471: the saved rule had null, Gitea returned [] after the restore.
+        self.assertTrue(break_glass._values_equal(None, []))
+        self.assertTrue(break_glass._values_equal([], None))
+        self.assertFalse(break_glass._values_equal(None, ["ci/test"]))
+        self.assertFalse(break_glass._values_equal(["ci/test"], []))
+        self.assertFalse(break_glass._values_equal(None, ""))
+
+    def test_null_saved_list_restores_ok_end_to_end(self):
+        saved_rule = _sample_rule(enable_status_check=False, status_check_contexts=None)
+        rules_calls = 0
+
+        def fake_api(method, path, body=None):
+            nonlocal rules_calls
+            self.calls.append((method, path, body))
+            if method == "GET" and path.endswith("/pulls/13"):
+                return 200, {"state": "open", "merged": False, "base": {"ref": "main"}, "head": {"sha": "sha13"}}
+            if method == "GET" and path == "/api/v1/user":
+                return 200, {"login": "bill"}
+            if method == "GET" and path.endswith("/branch_protections"):
+                rules_calls += 1
+                return 200, [saved_rule if rules_calls == 1 else _sample_rule(enable_status_check=False,
+                                                                              status_check_contexts=[])]
+            if method == "POST" and "/statuses/" in path:
+                return 201, {}
+            if method == "PATCH" and path.endswith("/branch_protections/main"):
+                return 200, {}
+            if method == "POST" and path.endswith("/pulls/13/merge"):
+                return 200, {"merged": True}
+            raise AssertionError(f"Unexpected call: {method} {path}")
+
+        rc, _, err, _ = self._run_main(["bill/demo", "13", "null list"], fake_api)
+        self.assertEqual(rc, 0)
+        self.assertIn("RESTORED OK", err)
+
     def test_no_matching_rule_exits_2_no_post_or_patch(self):
         def fake_api(method, path, body=None):
             self.calls.append((method, path, body))
