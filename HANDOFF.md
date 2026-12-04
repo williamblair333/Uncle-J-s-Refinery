@@ -8,6 +8,7 @@
 - **Backlog:** one small agent PR with #474's four follow-ups (`council/item3-plan.md`, "Item 5 closed"). agent's local `fix/guard-fixes` is behind its fork; start from upstream main.
 - **Cutover list and backlog:** PLAN.md "Cutover"; `council/item3-plan.md`. Freeze on new hooks/skills/guards until Stage 4.
 - **Every report in this effort:** Codex (or agy) reviews it against PLAN.md before William sees it; commands as numbered one-liners.
+- **jcodemunch-mcp breaking change**: compact `get_dependency_graph` output moved from `enc=dg1` (which silently dropped every edge) to `dg2`, where edges ride as `p,` from/to rows, so MUNCH parsers must read the `p` table and any dg1 graph fetched earlier should be re-fetched.
 
 ## 2026-12-03 — Stage 1 item 5: three guard fixes (the PR-gate change was dropped) (branch `fix/guard-fixes`, agent-bot fork)
 
