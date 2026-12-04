@@ -10,6 +10,24 @@
   - 10: after `claude-md-sync`, the doctor also applies `jcodemunch-sessionstart` (compaction-restore SessionStart hook) and `keybindings` (alt+v image paste), each non-fatal.
 - 4 static tests in `tests/test_install_wiring.py` (all fail on the old install.sh). Drafted by Codex from a spec; reviewed and rerun here.
 
+## 2026-12-04 — verify.sh reports a missing agy
+
+- **Fixed:** nothing installs the Antigravity CLI, yet `verify.sh` passed without it while the delegate server and offload hooks sent work to `ask_agy` (tc-vmh-02 hand-back, bug 5: every call failed "agy not found"). verify.sh now checks for agy (`AGY_BIN` first, then PATH, then `~/.local/bin/agy`, like the delegate wrapper). Missing: FAIL when the user-scope delegate server and an offload hook (`offload-check.sh` / `self-work-budget.sh`) are both set up, otherwise WARN. 5 tests in `tests/test_verify_agy.py`. Written by Codex from a spec, reviewed and rerun here.
+
+## 2026-12-04 — crontab preflight; install.sh no longer dies on an unwritable crontab
+
+- **Fixed:** a crontab binary without setgid/setuid (lost in a restore on tc-vmh-02) made `install.sh` exit at its first cron job ("mkstemp: Permission denied") and skip every later step (hand-back bug 3). New `scripts/check-crontab.sh` (read-only: binary present, setgid or setuid, or root) names the fix. `prerequisites.sh` runs it as a preflight; `install.sh` runs it before the cron step and skips only that step, with a warning. 5 tests in `tests/test_check_crontab.py` (the install-guard one fails on the old install.sh).
+
+## 2026-12-04 — fix-guardrails-digest: recognise upstream's own sha256 exemption
+
+- **Fixed:** current upstream claude-guardrails (e6c89b9, 2026-11-24) rewrote `scan-commit.sh` and now masks the hex after `sha256:` itself, so our anchor is gone and `install-guardrails.sh` warned "anchor not found, patch by hand" (tc-vmh-02 hand-back, bug 2). The script now reports OK when the hook already carries upstream's `<sha256>` masking, still patches the old shape, and still refuses an unknown one. 3 tests (`test_fix_guardrails_digest_upstream.py`, synthetic hook shapes; 1 fails on the old script); checked against the real upstream file too.
+
+## 2026-12-04 — stack-alerts-send and dreaming: text-only Claude
+
+- **Changed:** new `scripts/lib/claude_text.sh` runs `claude --print --tools "" --strict-mcp-config --setting-sources "" --no-session-persistence` from an empty temp dir, prompt on stdin. `stack-alerts-send.sh` (was: user MCP and settings loaded) and `dream.sh` (was: `claude -p @file --dangerously-skip-permissions`) use it.
+- **Fixed:** dream.sh merged stderr into the synthesis and ignored the exit code, so a failed call could be stored as a dream and advance the last-run timestamp; now it exits 2 and leaves the timestamp alone.
+- **Checked:** replay on the same inputs, old vs new: stack-alerts gives the same JSON verdict (relevant, `jcodemunch-mcp`); dreaming's new output has both sections the filter parses, like the 12-04 09:00 run. Helper: relative `CLAUDE_BIN` and a missing binary handled. One Codex round.
+
 ## 2026-12-04 — break_glass.py: a merge that landed reads as merged
 
 - **Fixed:** `docs/quality-framework/break_glass.py` logged `merged=false` and exited 1 on #477, though the PR had merged: the merge POST timed out client-side and the retry got 405. Now an exception from the merge call (timeout, network error, a reply cut off mid-read), or a refusal after an earlier POST, re-reads the PR and takes `merged` from Gitea; after a lost reply it polls up to 3 times, 10 s apart, since Gitea may still be merging. A failed re-read still counts as not merged. The first 405 (the relaxed rule still settling) costs no extra request. 5 new tests in `test_break_glass.py` (4 fail on the old code); 20 pass.

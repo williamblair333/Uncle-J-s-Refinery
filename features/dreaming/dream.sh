@@ -30,6 +30,10 @@ step() { printf '\n==> %s\n' "$*"; }
 ok()   { printf '    OK  %s\n' "$*"; }
 warn() { printf '    !!  %s\n' "$*" >&2; }
 log_entry() { printf '%s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*" >> "$LOG_FILE"; }
+# Text-only Claude: the synthesis turns traces into text and needs no tools, MCP, settings or hooks. It used to run
+# `claude -p @file --dangerously-skip-permissions`, i.e. with William's full shell for a text task.
+# shellcheck source=../../scripts/lib/claude_text.sh
+source "$STACK_ROOT/scripts/lib/claude_text.sh"
 
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -135,7 +139,7 @@ printf '<skill>\n%s\n</skill>\n\n<session-traces>\n%s\n</session-traces>\n' \
     "$SKILL_CONTENT" "$FORMATTED" > "$TMP"
 
 if [ "$DRY_RUN" -eq 1 ]; then
-    ok "[dry-run] would invoke: claude -p @$TMP --dangerously-skip-permissions"
+    ok "[dry-run] would invoke: claude_text < $TMP (no tools, no MCP, no settings)"
     SYNTHESIS="## Recurring Mistakes
 
 (dry-run placeholder)
@@ -144,7 +148,16 @@ if [ "$DRY_RUN" -eq 1 ]; then
 
 (dry-run placeholder)"
 else
-    SYNTHESIS="$(claude -p "@$TMP" --dangerously-skip-permissions 2>&1 || true)"
+    # A failed call is a failed run: stderr stays out of SYNTHESIS (it used to be merged in with `|| true`, so an
+    # error message could pass the empty check, land in the memory store and advance the last-run timestamp).
+    SYNTH_ERR="$(mktemp)"
+    if ! SYNTHESIS="$(claude_text < "$TMP" 2>"$SYNTH_ERR")"; then
+        warn "Synthesis call failed: $(tail -c 300 "$SYNTH_ERR")"
+        log_entry "fail: claude_text exited non-zero ($TRACE_COUNT traces); last-run not advanced"
+        rm -f "$TMP" "$SYNTH_ERR"
+        exit 2
+    fi
+    rm -f "$SYNTH_ERR"
 fi
 rm -f "$TMP"
 
