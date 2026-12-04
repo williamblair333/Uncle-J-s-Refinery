@@ -250,6 +250,39 @@ class BreakGlassTests(unittest.TestCase):
         self.assertEqual(len(merge_posts), 2)
         self.assertTrue(self._log_entry()["merge_result"]["merged"])
 
+    def test_merge_timeout_while_gitea_still_merging_polls_until_merged(self):
+        # The likely #477 case: the client times out while Gitea is still merging. The first read-back says
+        # unmerged, the second says merged: that is success, after one poll delay.
+        saved_rule = _sample_rule()
+        pr_gets = 0
+
+        def fake_api(method, path, body=None):
+            nonlocal pr_gets
+            self.calls.append((method, path, body))
+            if method == "GET" and path.endswith("/pulls/16"):
+                pr_gets += 1
+                merged = pr_gets >= 3  # 1: main()'s initial read; 2: first read-back; 3: second read-back
+                return 200, {"state": "closed" if merged else "open", "merged": merged,
+                             "base": {"ref": "main"}, "head": {"sha": "abc123"}}
+            if method == "GET" and path == "/api/v1/user":
+                return 200, {"login": "bill"}
+            if method == "GET" and path.endswith("/branch_protections"):
+                return 200, [saved_rule]
+            if method == "POST" and "/statuses/" in path:
+                return 201, {}
+            if method == "PATCH" and path.endswith("/branch_protections/main"):
+                return 200, {}
+            if method == "POST" and path.endswith("/pulls/16/merge"):
+                raise TimeoutError("timed out")
+            raise AssertionError(f"Unexpected call: {method} {path}")
+
+        rc, _, err, mock_sleep = self._run_main(["bill/demo", "16", "still merging"], fake_api)
+        self.assertEqual(rc, 0)
+        self.assertEqual(pr_gets, 3)
+        mock_sleep.assert_called_once_with(break_glass.MERGE_READBACK_DELAY_S)
+        self.assertIn("RESTORED OK", err)
+        self.assertTrue(self._log_entry()["merge_result"]["merged"])
+
     def test_merge_reply_cut_off_mid_read_reads_back_merged(self):
         # urlopen's resp.read() can raise http.client.IncompleteRead, which is not an OSError.
         def outcome(n):

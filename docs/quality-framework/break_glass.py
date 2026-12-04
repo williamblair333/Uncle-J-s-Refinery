@@ -392,7 +392,8 @@ def main(argv=None) -> int:
                     # the PR itself is the authority, never the lost reply.
                     last_http_code = None
                     last_message = f"exception: {type(exc).__name__}"
-                    merged = _pr_merged(owner, repo, pr_number)
+                    # A client timeout can mean Gitea is still merging, so one immediate read isn't enough.
+                    merged = _pr_merged_within(owner, repo, pr_number)
                     if merged:
                         last_message += "; PR read back as merged"
                     break
@@ -448,6 +449,20 @@ def _pr_merged(owner: str, repo: str, pr_number: int) -> bool:
     except Exception:
         return False
     return 200 <= code < 300 and isinstance(pr, dict) and pr.get("merged") is True
+
+
+MERGE_READBACK_TRIES = 3     # after a lost merge reply: read the PR up to 3 times ...
+MERGE_READBACK_DELAY_S = 10  # ... 10 s apart, so the restore waits at most ~20 s plus the reads
+
+
+def _pr_merged_within(owner: str, repo: str, pr_number: int) -> bool:
+    """Poll _pr_merged a few times: True as soon as Gitea says merged, False after the last try."""
+    for i in range(MERGE_READBACK_TRIES):
+        if i:
+            time.sleep(MERGE_READBACK_DELAY_S)
+        if _pr_merged(owner, repo, pr_number):
+            return True
+    return False
 
 
 def _extract_message(resp) -> str:
