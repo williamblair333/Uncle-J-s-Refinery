@@ -2,6 +2,10 @@
 
 ---
 
+## 2026-12-04 — fix-guardrails-digest: recognise upstream's own sha256 exemption
+
+- **Fixed:** current upstream claude-guardrails (e6c89b9, 2026-11-24) rewrote `scan-commit.sh` and now masks the hex after `sha256:` itself, so our anchor is gone and `install-guardrails.sh` warned "anchor not found, patch by hand" (tc-vmh-02 hand-back, bug 2). The script now reports OK when the hook already carries upstream's `<sha256>` masking, still patches the old shape, and still refuses an unknown one. 3 tests (`test_fix_guardrails_digest_upstream.py`, synthetic hook shapes; 1 fails on the old script); checked against the real upstream file too.
+
 ## 2026-12-04 — stack-alerts-send and dreaming: text-only Claude
 
 - **Changed:** new `scripts/lib/claude_text.sh` runs `claude --print --tools "" --strict-mcp-config --setting-sources "" --no-session-persistence` from an empty temp dir, prompt on stdin. `stack-alerts-send.sh` (was: user MCP and settings loaded) and `dream.sh` (was: `claude -p @file --dangerously-skip-permissions`) use it.

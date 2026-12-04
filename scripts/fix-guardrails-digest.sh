@@ -24,6 +24,13 @@ if grep -qF "$MARK" "$HOOK"; then
   echo "    OK  scan-commit digest carve-out present"
   exit 0
 fi
+# Upstream added its own carve-out (claude-guardrails e6c89b9, 2026-11-24, "exempt lockfile and sha256
+# digests"): it masks the hex after `sha256:` to "<sha256>" before the 64-hex pattern runs, and the old anchor
+# below is gone from that rewrite. Nothing to patch then (tc-vmh-02 hit "anchor not found" on 12-01 here).
+if grep -qF '<sha256>' "$HOOK"; then
+  echo "    OK  scan-commit exempts sha256 digests upstream; no carve-out needed"
+  exit 0
+fi
 # The anchor: the guard that runs right after ADDED is built.
 if ! grep -qE '^if \[\[ -z "\$ADDED" \]\]; then$' "$HOOK"; then
   echo "    X   scan-commit.sh changed upstream; anchor not found — patch $HOOK by hand" >&2
