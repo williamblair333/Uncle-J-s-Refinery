@@ -4,7 +4,23 @@
 
 - `verify.sh` reports a missing `agy`: FAIL when the delegate server and offload hooks would send work to it, WARN otherwise.
 
+## 2026-12-04 — tc-vmh-02 hand-back bug 3 (this PR)
+
+- `scripts/check-crontab.sh` preflight in `prerequisites.sh`; `install.sh` skips only its cron step when crontab can't be written, instead of ending the install.
+
+## 2026-12-04 — tc-vmh-02 hand-back bug 2 (this PR)
+
+- `scripts/fix-guardrails-digest.sh` accepts upstream's own sha256 exemption (upstream rewrote scan-commit.sh on 11-24). dma64's installed hook is still the 11-21 copy with our carve-out; a reinstall now gets upstream's version and reports OK instead of warning.
+
 ## 2026-12-04 — break_glass.py merge read-back (this PR)
+
+## 2026-12-04 — text-only Claude for stack-alerts-send and dreaming (this PR)
+
+- **Changed:** the two cron jobs that only turn text into text (`scripts/stack-alerts-send.sh`, `features/dreaming/dream.sh`) call Claude through `scripts/lib/claude_text.sh`: no tools, no MCP, no settings or hooks, a fresh empty cwd, prompt on stdin. dream.sh no longer runs with `--dangerously-skip-permissions`, and a failed synthesis call now fails the run instead of being stored. Step 2 of the headless-jobs plan (git-ignored `council/headless-jobs-plan.md`).
+- **Open:** `--setting-sources ""` drops any model pinned in `~/.claude/settings.json`; set `CLAUDE_TEXT_MODEL` if one should apply. Not checked (reading that file was denied).
+- **Lesson (12-04, item 2):** Google's `drive.file` scope is per Cloud **project**, not per OAuth client: a second client in Autark's project saw Autark's Drive files, and the isolation check deleted its token. The gitea-offsite copy needs its own project.
+
+## 2026-12-04 — break_glass.py merge read-back
 
 - **Fixed:** a merge whose reply was lost (timeout, cut-off read) or refused after an earlier POST is now re-read from the PR, so #477's false `merged=false` can't recur. `docs/quality-framework/test_break_glass.py` isn't in CI (`just test` runs `tests/` only): run it by hand, `cd docs/quality-framework && python3 -m unittest test_break_glass` (20 pass). This PR touches `docs/quality-framework/`, so it merges through break-glass.
 
