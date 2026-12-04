@@ -2,6 +2,10 @@
 
 ---
 
+## 2026-12-04 — crontab preflight; install.sh no longer dies on an unwritable crontab
+
+- **Fixed:** a crontab binary without setgid/setuid (lost in a restore on tc-vmh-02) made `install.sh` exit at its first cron job ("mkstemp: Permission denied") and skip every later step (hand-back bug 3). New `scripts/check-crontab.sh` (read-only: binary present, setgid or setuid, or root) names the fix. `prerequisites.sh` runs it as a preflight; `install.sh` runs it before the cron step and skips only that step, with a warning. 5 tests in `tests/test_check_crontab.py` (the install-guard one fails on the old install.sh).
+
 ## 2026-12-04 — break_glass.py: a merge that landed reads as merged
 
 - **Fixed:** `docs/quality-framework/break_glass.py` logged `merged=false` and exited 1 on #477, though the PR had merged: the merge POST timed out client-side and the retry got 405. Now an exception from the merge call (timeout, network error, a reply cut off mid-read), or a refusal after an earlier POST, re-reads the PR and takes `merged` from Gitea; after a lost reply it polls up to 3 times, 10 s apart, since Gitea may still be merging. A failed re-read still counts as not merged. The first 405 (the relaxed rule still settling) costs no extra request. 5 new tests in `test_break_glass.py` (4 fail on the old code); 20 pass.
