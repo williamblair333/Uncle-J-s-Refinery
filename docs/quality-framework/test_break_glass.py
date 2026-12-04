@@ -1,6 +1,7 @@
 """Unit tests for break_glass.py (standard library only, no network)."""
 
 import contextlib
+import http.client
 import io
 import json
 import os
@@ -190,6 +191,133 @@ class BreakGlassTests(unittest.TestCase):
         rc_fail, _, err_fail, _ = self._run_main(["bill/demo", "9", "network blip"], make_fake_api(False))
         self.assertEqual(rc_fail, 3)
         self.assertIn("RESTORE FAILED", err_fail)
+
+    def _merge_landed_fake_api(self, pr, merge_outcome):
+        """The PR reads open/unmerged until the merge POST has been called once; after that it reads merged.
+        merge_outcome(n) is called on the n-th merge POST and returns or raises like api()."""
+        saved_rule = _sample_rule()
+        state = {"posts": 0}
+
+        def fake_api(method, path, body=None):
+            self.calls.append((method, path, body))
+            if method == "GET" and path.endswith(f"/pulls/{pr}"):
+                return 200, {"state": "closed" if state["posts"] else "open", "merged": bool(state["posts"]),
+                             "base": {"ref": "main"}, "head": {"sha": "abc123"}}
+            if method == "GET" and path == "/api/v1/user":
+                return 200, {"login": "bill"}
+            if method == "GET" and path.endswith("/branch_protections"):
+                return 200, [saved_rule]
+            if method == "POST" and "/statuses/" in path:
+                return 201, {}
+            if method == "PATCH" and path.endswith("/branch_protections/main"):
+                return 200, {}
+            if method == "POST" and path.endswith(f"/pulls/{pr}/merge"):
+                state["posts"] += 1
+                return merge_outcome(state["posts"])
+            raise AssertionError(f"Unexpected call: {method} {path}")
+
+        return fake_api
+
+    def _log_entry(self):
+        log_path = self.home_path / ".local" / "state" / "quality-framework" / "break-glass.log"
+        return json.loads(log_path.read_text(encoding="utf-8").strip().splitlines()[-1])
+
+    def test_merge_timeout_but_landed_reads_back_merged(self):
+        # Refinery PR #477, 2026-12-04: the merge POST timed out client-side, yet the PR merged (8cd6e1f).
+        # The old code logged merged=False and exited 1.
+        def outcome(n):
+            raise TimeoutError("timed out")
+
+        rc, _, err, _ = self._run_main(["bill/demo", "11", "timeout"], self._merge_landed_fake_api(11, outcome))
+        self.assertEqual(rc, 0)
+        self.assertIn("RESTORED OK", err)
+        entry = self._log_entry()
+        self.assertTrue(entry["merge_result"]["merged"])
+        self.assertIn("PR read back as merged", entry["merge_result"]["message"])
+
+    def test_merge_405_after_earlier_attempt_landed_reads_back_merged(self):
+        # The first POST merged the PR but came back 405 (the fake marks it merged from the first POST on);
+        # the retry is refused 405 as well (the shape of #477's retry). After the second refusal the PR is
+        # re-read, reads merged, and that is success: no third POST.
+        def outcome(n):
+            return 405, {"message": "pull request already merged"}
+
+        rc, _, err, mock_sleep = self._run_main(["bill/demo", "12", "lost reply"],
+                                                self._merge_landed_fake_api(12, outcome))
+        self.assertEqual(rc, 0)
+        self.assertEqual(mock_sleep.call_count, 1)
+        merge_posts = [c for c in self.calls if c[0] == "POST" and c[1].endswith("/pulls/12/merge")]
+        self.assertEqual(len(merge_posts), 2)
+        self.assertTrue(self._log_entry()["merge_result"]["merged"])
+
+    def test_merge_reply_cut_off_mid_read_reads_back_merged(self):
+        # urlopen's resp.read() can raise http.client.IncompleteRead, which is not an OSError.
+        def outcome(n):
+            raise http.client.IncompleteRead(b"{\"mer")
+
+        rc, _, _, _ = self._run_main(["bill/demo", "14", "cut off"], self._merge_landed_fake_api(14, outcome))
+        self.assertEqual(rc, 0)
+        self.assertTrue(self._log_entry()["merge_result"]["merged"])
+
+    def test_first_405_does_not_reread_the_pr(self):
+        # The usual path (405 while the relaxed rule settles, then 200) costs no extra GET.
+        saved_rule = _sample_rule()
+        pr_gets = 0
+        posts = 0
+
+        def fake_api(method, path, body=None):
+            nonlocal pr_gets, posts
+            self.calls.append((method, path, body))
+            if method == "GET" and path.endswith("/pulls/15"):
+                pr_gets += 1
+                return 200, {"state": "open", "merged": False, "base": {"ref": "main"}, "head": {"sha": "abc123"}}
+            if method == "GET" and path == "/api/v1/user":
+                return 200, {"login": "bill"}
+            if method == "GET" and path.endswith("/branch_protections"):
+                return 200, [saved_rule]
+            if method == "POST" and "/statuses/" in path:
+                return 201, {}
+            if method == "PATCH" and path.endswith("/branch_protections/main"):
+                return 200, {}
+            if method == "POST" and path.endswith("/pulls/15/merge"):
+                posts += 1
+                return (405, {"message": "not yet"}) if posts == 1 else (200, {})
+            raise AssertionError(f"Unexpected call: {method} {path}")
+
+        rc, _, _, _ = self._run_main(["bill/demo", "15", "settling"], fake_api)
+        self.assertEqual(rc, 0)
+        self.assertEqual(posts, 2)
+        self.assertEqual(pr_gets, 1)  # only main()'s initial read
+
+    def test_merge_reread_error_counts_as_not_merged(self):
+        # If the re-read itself fails, the result stays "not merged" (exit 1): never claim a merge unseen.
+        saved_rule = _sample_rule()
+        pr_gets = 0
+
+        def fake_api(method, path, body=None):
+            nonlocal pr_gets
+            self.calls.append((method, path, body))
+            if method == "GET" and path.endswith("/pulls/13"):
+                pr_gets += 1
+                if pr_gets == 1:
+                    return 200, {"state": "open", "merged": False, "base": {"ref": "main"}, "head": {"sha": "abc123"}}
+                raise urllib.error.URLError("still down")
+            if method == "GET" and path == "/api/v1/user":
+                return 200, {"login": "bill"}
+            if method == "GET" and path.endswith("/branch_protections"):
+                return 200, [saved_rule]
+            if method == "POST" and "/statuses/" in path:
+                return 201, {}
+            if method == "PATCH" and path.endswith("/branch_protections/main"):
+                return 200, {}
+            if method == "POST" and path.endswith("/pulls/13/merge"):
+                raise TimeoutError("timed out")
+            raise AssertionError(f"Unexpected call: {method} {path}")
+
+        rc, _, err, _ = self._run_main(["bill/demo", "13", "down"], fake_api)
+        self.assertEqual(rc, 1)
+        self.assertIn("RESTORED OK", err)
+        self.assertFalse(self._log_entry()["merge_result"]["merged"])
 
     def test_verify_mismatch_exits_3_and_prints_restore_failed(self):
         saved_rule = _sample_rule()

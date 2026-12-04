@@ -1,5 +1,9 @@
 # Handoff — Uncle J's Refinery
 
+## 2026-12-04 — break_glass.py merge read-back (this PR)
+
+- **Fixed:** a merge whose reply was lost (timeout, cut-off read) or refused after an earlier POST is now re-read from the PR, so #477's false `merged=false` can't recur. `docs/quality-framework/test_break_glass.py` isn't in CI (`just test` runs `tests/` only): run it by hand, `cd docs/quality-framework && python3 -m unittest test_break_glass` (19 pass). This PR touches `docs/quality-framework/`, so it merges through break-glass.
+
 ## 2026-12-04 session end — START HERE: item 6 step 1 done; next is cutover step 2
 
 - **State:** three rootless Docker daemons live and verified on dma64 (`ci-hearth`, `ci-moneymaker`, `ci-foc`; William ran install + verify, all PASS incl. every cross-repo deny; 103 GiB free). **Nothing registered**; the live runner `dma64-docker` is untouched, so CI jobs still get the host's root Docker socket. Don't approve CI on agent PRs until the cutover.
