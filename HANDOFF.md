@@ -1,5 +1,9 @@
 # Handoff — Uncle J's Refinery
 
+## 2026-12-04 — tc-vmh-02 hand-back bug 3 (this PR)
+
+- `scripts/check-crontab.sh` preflight in `prerequisites.sh`; `install.sh` skips only its cron step when crontab can't be written, instead of ending the install.
+
 ## 2026-12-04 — tc-vmh-02 hand-back bug 2 (this PR)
 
 - `scripts/fix-guardrails-digest.sh` accepts upstream's own sha256 exemption (upstream rewrote scan-commit.sh on 11-24). dma64's installed hook is still the 11-21 copy with our carve-out; a reinstall now gets upstream's version and reports OK instead of warning.

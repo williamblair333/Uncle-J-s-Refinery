@@ -522,6 +522,11 @@ case "$(uname -s 2>/dev/null || echo unknown)" in
     ;;
   *)
 step "Setting up maintenance cron jobs"
+# A crontab that can't be written used to end the whole install here (set -e on `crontab -`): skip only this
+# step, say why, and go on (tc-vmh-02 hand-back, bug 3).
+if ! bash "$STACK_ROOT/scripts/check-crontab.sh"; then
+    warn "cron jobs NOT registered: fix crontab (above), then re-run ./install.sh"
+else
 for entry in \
     "uncle-j-jcodemunch-reindex|0 1 * * * PATH=/home/bill/.local/bin:/usr/local/bin:/usr/bin:/bin bash $STACK_ROOT/scripts/jcodemunch-reindex.sh >> $STACK_ROOT/state/jcodemunch-reindex.log 2>&1" \
     "uncle-j-auto-maintain|0 3 * * * PATH=/home/bill/.local/bin:/usr/local/bin:/usr/bin:/bin CLAUDE_BIN=/home/bill/.local/bin/claude bash $STACK_ROOT/scripts/auto-maintain.sh >> $STACK_ROOT/state/auto-maintain.log 2>&1" \
@@ -536,6 +541,7 @@ do
     install_cron "$tag" "$line"
     ok "cron registered: $tag"
 done
+fi
 
 # Real-time reindex between the nightly crons. jcodemunch writes and enables its own
 # systemd user unit (~/.config/systemd/user/jcodemunch-watch.service); linger keeps it

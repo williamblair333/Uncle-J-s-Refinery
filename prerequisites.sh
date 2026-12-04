@@ -139,6 +139,11 @@ else
     warn "docker not installed. Langfuse (install-langfuse.sh) will prompt you to install it."
 fi
 
+# ── 5. crontab check (the maintenance jobs need it) ──────────────────────
+step "Checking crontab"
+bash "$(dirname "$0")/scripts/check-crontab.sh" \
+    || warn "install.sh will skip its cron jobs until crontab works (fix above), then re-run it"
+
 step "Prerequisites phase complete"
 cat <<EOF
 
