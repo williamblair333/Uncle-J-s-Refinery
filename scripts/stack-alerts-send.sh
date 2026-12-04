@@ -19,6 +19,8 @@ log() { printf '[%s] %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*" >> "$LOG_FILE"; }
 
 # Source notify abstraction
 source "$PROJ_ROOT/lib/notify.sh"
+# Text-only Claude (no tools, no MCP, no settings/hooks): this job only reads the freshness output and answers JSON.
+source "$SCRIPT_DIR/lib/claude_text.sh"
 
 # Idempotency guard â€” don't send if a pitch is already pending
 if [[ -f "$STATE_FILE" ]]; then
@@ -50,7 +52,7 @@ bug fixes that could affect us, breaking changes), respond with ONLY this JSON â
 If nothing is meaningfully relevant (trivial internals, unrelated platforms, cosmetic), respond ONLY:
 {\"relevant\":false}"
 
-analysis=$("$CLAUDE_BIN" -p "$prompt" 2>/dev/null) || {
+analysis=$(printf '%s' "$prompt" | claude_text 2>/dev/null) || {
   log "ERROR: claude -p invocation failed. No pitch sent."
   exit 0
 }

@@ -6,6 +6,12 @@
 
 - **Fixed:** current upstream claude-guardrails (e6c89b9, 2026-11-24) rewrote `scan-commit.sh` and now masks the hex after `sha256:` itself, so our anchor is gone and `install-guardrails.sh` warned "anchor not found, patch by hand" (tc-vmh-02 hand-back, bug 2). The script now reports OK when the hook already carries upstream's `<sha256>` masking, still patches the old shape, and still refuses an unknown one. 3 tests (`test_fix_guardrails_digest_upstream.py`, synthetic hook shapes; 1 fails on the old script); checked against the real upstream file too.
 
+## 2026-12-04 — stack-alerts-send and dreaming: text-only Claude
+
+- **Changed:** new `scripts/lib/claude_text.sh` runs `claude --print --tools "" --strict-mcp-config --setting-sources "" --no-session-persistence` from an empty temp dir, prompt on stdin. `stack-alerts-send.sh` (was: user MCP and settings loaded) and `dream.sh` (was: `claude -p @file --dangerously-skip-permissions`) use it.
+- **Fixed:** dream.sh merged stderr into the synthesis and ignored the exit code, so a failed call could be stored as a dream and advance the last-run timestamp; now it exits 2 and leaves the timestamp alone.
+- **Checked:** replay on the same inputs, old vs new: stack-alerts gives the same JSON verdict (relevant, `jcodemunch-mcp`); dreaming's new output has both sections the filter parses, like the 12-04 09:00 run. Helper: relative `CLAUDE_BIN` and a missing binary handled. One Codex round.
+
 ## 2026-12-04 — break_glass.py: a merge that landed reads as merged
 
 - **Fixed:** `docs/quality-framework/break_glass.py` logged `merged=false` and exited 1 on #477, though the PR had merged: the merge POST timed out client-side and the retry got 405. Now an exception from the merge call (timeout, network error, a reply cut off mid-read), or a refusal after an earlier POST, re-reads the PR and takes `merged` from Gitea; after a lost reply it polls up to 3 times, 10 s apart, since Gitea may still be merging. A failed re-read still counts as not merged. The first 405 (the relaxed rule still settling) costs no extra request. 5 new tests in `test_break_glass.py` (4 fail on the old code); 20 pass.
