@@ -437,6 +437,13 @@ if [ -x "${EXE[jcodemunch]}" ]; then
     ok "JCODEMUNCH_EMBED_MODEL=all-MiniLM-L6-v2 set in .env"
 fi
 
+step "Pinning jcodemunch embedding canary"
+if bash "$STACK_ROOT/scripts/pin-canary.sh"; then
+    ok "embedding canary pinned"
+else
+    warn "embedding canary pin failed (non-fatal) — run: bash \"$STACK_ROOT/scripts/pin-canary.sh\""
+fi
+
 # --- 5. Optional auto-registration with Claude Code -------------------------
 # Note: `claude mcp add -s user <name>` silently skips when the name is
 # already registered. `jcodemunch-mcp init` registers itself as
@@ -618,6 +625,14 @@ if [ -f "$_DOCTOR" ]; then
         1) ok "routing policy updated → $_CLAUDE_DEST (Dreaming Notes preserved)" ;;
         *) warn "refinery-doctor exited $_doctor_rc — routing policy NOT updated" ;;
     esac
+    for _doctor_check in jcodemunch-sessionstart keybindings; do
+        _doctor_rc=0
+        bash "$_DOCTOR" --fix --check "$_doctor_check" || _doctor_rc=$?
+        case "$_doctor_rc" in
+            0|1) ;;
+            *) warn "refinery-doctor exited $_doctor_rc — check $_doctor_check failed" ;;
+        esac
+    done
 else
     # No doctor: install only when there is nothing to destroy. Falling back to a
     # wholesale copy would reintroduce the exact data loss described above.
@@ -651,16 +666,27 @@ else
     warn "tool recipes install failed — run: bash $STACK_ROOT/features/tool-recipes/install.sh"
 fi
 
-# --- 6c. Wire git post-merge hook (opt-in) ----------------------------------
+# --- 6c. Wire git post-merge hook ------------------------------------------
 step "Optional features"
 echo ""
 if [[ -d "$STACK_ROOT/.git" ]]; then
     _HOOK_SRC="$STACK_ROOT/scripts/post-merge-hook.sh"
     _HOOK_DEST="$STACK_ROOT/.git/hooks/post-merge"
-    if prompt_yes_no "Wire git post-merge hook (alerts on stack changes after git pull)?" n; then
-        chmod +x "$_HOOK_SRC"
-        ln -sfn "$_HOOK_SRC" "$_HOOK_DEST"
-        ok "post-merge hook installed"
+    if [[ "$NON_INTERACTIVE" == "1" ]] ||
+        prompt_yes_no "Wire git post-merge hook (reindexes and alerts after git pull)?" y; then
+        if [[ "$_HOOK_DEST" -ef "$_HOOK_SRC" ]]; then
+            if chmod +x "$_HOOK_SRC"; then
+                ok "post-merge hook already installed"
+            else
+                warn "could not make post-merge hook executable: $_HOOK_SRC"
+            fi
+        elif [[ -e "$_HOOK_DEST" || -L "$_HOOK_DEST" ]]; then
+            warn "existing post-merge hook preserved: $_HOOK_DEST"
+        elif chmod +x "$_HOOK_SRC" && ln -sT "$_HOOK_SRC" "$_HOOK_DEST"; then
+            ok "post-merge hook installed"
+        else
+            warn "could not install post-merge hook: $_HOOK_DEST"
+        fi
     else
         ok "skipped post-merge hook"
     fi
@@ -673,6 +699,8 @@ if [[ -d "$STACK_ROOT/.git" ]]; then
         "$STACK_ROOT/scripts/jscrub/precommit-scan.sh"
     ln -sfn "$_PRECOMMIT_SRC" "$_PRECOMMIT_DEST"
     ok "pre-commit hook installed (session-end docs gate + jscrub staged scan)"
+else
+    ok "skipped post-merge hook (.git directory absent)"
 fi
 
 _tg_configured=0

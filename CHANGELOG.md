@@ -2,6 +2,14 @@
 
 ---
 
+## 2026-12-04 — install.sh does gaps 7, 9 and 10 itself
+
+- **Fixed (tc-vmh-02 hand-back, gaps 7/9/10):** a fresh `install.sh --non-interactive` passed verify.sh but failed health on three things it should do itself.
+  - 7: the git post-merge hook (reindex after `git pull`) is wired by default when non-interactive (interactive now defaults to yes); an existing custom hook is kept with a warning; no `.git` dir is a skip.
+  - 9: `scripts/pin-canary.sh` runs right after the embedding model is set up (it embeds fixed sample strings; an existing baseline is kept). Non-fatal.
+  - 10: after `claude-md-sync`, the doctor also applies `jcodemunch-sessionstart` (compaction-restore SessionStart hook) and `keybindings` (alt+v image paste), each non-fatal.
+- 4 static tests in `tests/test_install_wiring.py` (all fail on the old install.sh). Drafted by Codex from a spec; reviewed and rerun here.
+
 ## 2026-12-04 — verify.sh reports a missing agy
 
 - **Fixed:** nothing installs the Antigravity CLI, yet `verify.sh` passed without it while the delegate server and offload hooks sent work to `ask_agy` (tc-vmh-02 hand-back, bug 5: every call failed "agy not found"). verify.sh now checks for agy (`AGY_BIN` first, then PATH, then `~/.local/bin/agy`, like the delegate wrapper). Missing: FAIL when the user-scope delegate server and an offload hook (`offload-check.sh` / `self-work-budget.sh`) are both set up, otherwise WARN. 5 tests in `tests/test_verify_agy.py`. Written by Codex from a spec, reviewed and rerun here.

@@ -1,5 +1,9 @@
 # Handoff — Uncle J's Refinery
 
+## 2026-12-04 — tc-vmh-02 hand-back gaps 7, 9, 10 (this PR)
+
+- install.sh wires the post-merge hook (non-interactive default), pins the embedding canary, and applies the doctor's jcodemunch-sessionstart and keybindings migrations. Static tests only: the install itself wasn't rerun here.
+
 ## 2026-12-04 — tc-vmh-02 hand-back bug 5 (this PR)
 
 - `verify.sh` reports a missing `agy`: FAIL when the delegate server and offload hooks would send work to it, WARN otherwise.
