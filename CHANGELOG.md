@@ -2,6 +2,14 @@
 
 ---
 
+## 2026-12-04 — install.sh does gaps 7, 9 and 10 itself
+
+- **Fixed (tc-vmh-02 hand-back, gaps 7/9/10):** a fresh `install.sh --non-interactive` passed verify.sh but failed health on three things it should do itself.
+  - 7: the git post-merge hook (reindex after `git pull`) is wired by default when non-interactive (interactive now defaults to yes); an existing custom hook is kept with a warning; no `.git` dir is a skip.
+  - 9: `scripts/pin-canary.sh` runs right after the embedding model is set up (it embeds fixed sample strings; an existing baseline is kept). Non-fatal.
+  - 10: after `claude-md-sync`, the doctor also applies `jcodemunch-sessionstart` (compaction-restore SessionStart hook) and `keybindings` (alt+v image paste), each non-fatal.
+- 4 static tests in `tests/test_install_wiring.py` (all fail on the old install.sh). Drafted by Codex from a spec; reviewed and rerun here.
+
 ## 2026-12-04 — break_glass.py: a merge that landed reads as merged
 
 - **Fixed:** `docs/quality-framework/break_glass.py` logged `merged=false` and exited 1 on #477, though the PR had merged: the merge POST timed out client-side and the retry got 405. Now an exception from the merge call (timeout, network error, a reply cut off mid-read), or a refusal after an earlier POST, re-reads the PR and takes `merged` from Gitea; after a lost reply it polls up to 3 times, 10 s apart, since Gitea may still be merging. A failed re-read still counts as not merged. The first 405 (the relaxed rule still settling) costs no extra request. 5 new tests in `test_break_glass.py` (4 fail on the old code); 20 pass.

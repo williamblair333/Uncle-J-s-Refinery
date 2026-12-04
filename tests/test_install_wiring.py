@@ -1,0 +1,56 @@
+"""Check full-install wiring without executing the installer."""
+
+import os
+import re
+from pathlib import Path
+
+import pytest
+
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+@pytest.fixture(scope="module")
+def installer():
+    return Path(os.environ.get("INSTALL_SH_UNDER_TEST", ROOT / "install.sh")).read_text()
+
+
+def test_post_merge_hook_enabled_for_non_interactive_install(installer):
+    block = installer.split("# --- 6c. Wire git post-merge hook", 1)[1]
+    block = block.split("# Pre-commit hook", 1)[0]
+    assert re.search(
+        r'if \[\[ "\$NON_INTERACTIVE" == "1" \]\] \|\|\s+'
+        r'prompt_yes_no "[^"]+" y; then',
+        block,
+    ), "post-merge hook should bypass the prompt in non-interactive mode"
+    assert '"$STACK_ROOT/scripts/post-merge-hook.sh"' in block
+    assert '"$STACK_ROOT/.git/hooks/post-merge"' in block
+    assert re.search(r'\bln -\w+ "\$_HOOK_SRC" "\$_HOOK_DEST"', block)
+
+
+def test_canary_pinned_after_embedding_setup(installer):
+    pin = re.search(
+        r'^\s*if bash "\$STACK_ROOT/scripts/pin-canary\.sh"; then', installer, re.M
+    )
+    assert pin, "installer should run the canary pin script"
+    download = installer.index('"${EXE[jcodemunch]}" download-model')
+    configure = installer.index(
+        'write_env_var "$STACK_ROOT/.env" "JCODEMUNCH_EMBED_MODEL"'
+    )
+    assert download < configure < pin.start()
+
+
+@pytest.mark.parametrize("check", ["jcodemunch-sessionstart", "keybindings"])
+def test_doctor_applies_migration(installer, check):
+    doctor = (ROOT / "scripts/refinery-doctor.sh").read_text()
+    assert re.search(rf"^run_check {check}$", doctor, re.M)
+
+    migration_loop = re.search(
+        r"for _doctor_check in ([^;]+); do\s+"
+        r'_doctor_rc=0\s+bash "\$_DOCTOR" --fix --check "\$_doctor_check"'
+        r" \|\| _doctor_rc=\$\?",
+        installer,
+    )
+    assert migration_loop and check in migration_loop[1].split(), (
+        f"installer should run refinery-doctor --fix --check {check} and capture its status"
+    )

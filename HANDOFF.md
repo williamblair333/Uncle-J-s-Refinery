@@ -1,5 +1,9 @@
 # Handoff — Uncle J's Refinery
 
+## 2026-12-04 — tc-vmh-02 hand-back gaps 7, 9, 10 (this PR)
+
+- install.sh wires the post-merge hook (non-interactive default), pins the embedding canary, and applies the doctor's jcodemunch-sessionstart and keybindings migrations. Static tests only: the install itself wasn't rerun here.
+
 ## 2026-12-04 — break_glass.py merge read-back (this PR)
 
 - **Fixed:** a merge whose reply was lost (timeout, cut-off read) or refused after an earlier POST is now re-read from the PR, so #477's false `merged=false` can't recur. `docs/quality-framework/test_break_glass.py` isn't in CI (`just test` runs `tests/` only): run it by hand, `cd docs/quality-framework && python3 -m unittest test_break_glass` (20 pass). This PR touches `docs/quality-framework/`, so it merges through break-glass.
