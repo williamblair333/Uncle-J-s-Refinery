@@ -2,6 +2,10 @@
 
 ---
 
+## 2026-12-04 — break_glass.py: a merge that landed reads as merged
+
+- **Fixed:** `docs/quality-framework/break_glass.py` logged `merged=false` and exited 1 on #477, though the PR had merged: the merge POST timed out client-side and the retry got 405. Now an exception from the merge call (timeout, network error, a reply cut off mid-read), or a refusal after an earlier POST, re-reads the PR and takes `merged` from Gitea; after a lost reply it polls up to 3 times, 10 s apart, since Gitea may still be merging. A failed re-read still counts as not merged. The first 405 (the relaxed rule still settling) costs no extra request. 5 new tests in `test_break_glass.py` (4 fail on the old code); 20 pass.
+
 ## 2026-12-04 — Quality framework item 6, step 1: rootless CI daemons
 
 - **Changed (docs):** HANDOFF records item 6 step 1: three rootless Docker daemons (one per repo that runs Docker in CI) installed by William and verified; runner cutover not started; socket probes, baselines and the cutover order live in the git-ignored `council/` notes.

@@ -381,15 +381,33 @@ def main(argv=None) -> int:
             last_message = _extract_message(relax_resp)
         else:
             for attempt in range(6):
-                m_code, m_resp = api(
-                    "POST",
-                    f"/api/v1/repos/{owner}/{repo}/pulls/{pr_number}/merge",
-                    merge_body,
-                )
+                try:
+                    m_code, m_resp = api(
+                        "POST",
+                        f"/api/v1/repos/{owner}/{repo}/pulls/{pr_number}/merge",
+                        merge_body,
+                    )
+                except Exception as exc:  # timeouts, URLError, a reply cut off mid-read (IncompleteRead), ...
+                    # The merge may have landed even though no reply came back (PR #477, 2026-12-04):
+                    # the PR itself is the authority, never the lost reply.
+                    last_http_code = None
+                    last_message = f"exception: {type(exc).__name__}"
+                    # A client timeout can mean Gitea is still merging, so one immediate read isn't enough.
+                    merged = _pr_merged_within(owner, repo, pr_number)
+                    if merged:
+                        last_message += "; PR read back as merged"
+                    break
                 last_http_code = m_code
                 last_message = _extract_message(m_resp)
                 if 200 <= m_code < 300:
                     merged = True
+                    break
+                # A refusal after an earlier POST can mean that POST merged it: re-read before deciding. Not on
+                # the first attempt (nothing of ours can have landed yet), so the usual 405-while-the-relax-
+                # settles path costs no extra request and doesn't keep protection relaxed any longer.
+                if attempt > 0 and _pr_merged(owner, repo, pr_number):
+                    merged = True
+                    last_message += "; PR read back as merged"
                     break
                 if m_code == 405 and attempt < 5:
                     time.sleep(2)
@@ -422,6 +440,29 @@ def main(argv=None) -> int:
     if merged:
         return 0
     return 1
+
+
+def _pr_merged(owner: str, repo: str, pr_number: int) -> bool:
+    """Re-read the PR: True only when Gitea says merged. Any error reads as not merged."""
+    try:
+        code, pr = api("GET", f"/api/v1/repos/{owner}/{repo}/pulls/{pr_number}")
+    except Exception:
+        return False
+    return 200 <= code < 300 and isinstance(pr, dict) and pr.get("merged") is True
+
+
+MERGE_READBACK_TRIES = 3     # after a lost merge reply: read the PR up to 3 times ...
+MERGE_READBACK_DELAY_S = 10  # ... 10 s apart, so the restore waits at most ~20 s plus the reads
+
+
+def _pr_merged_within(owner: str, repo: str, pr_number: int) -> bool:
+    """Poll _pr_merged a few times: True as soon as Gitea says merged, False after the last try."""
+    for i in range(MERGE_READBACK_TRIES):
+        if i:
+            time.sleep(MERGE_READBACK_DELAY_S)
+        if _pr_merged(owner, repo, pr_number):
+            return True
+    return False
 
 
 def _extract_message(resp) -> str:
