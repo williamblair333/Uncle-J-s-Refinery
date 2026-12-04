@@ -17,9 +17,33 @@ esac
 fails=0
 pass() { printf '  \033[32mPASS\033[0m  %s\n' "$1"; }
 fail() { printf '  \033[31mFAIL\033[0m  %s -- %s\n' "$1" "$2"; fails=$((fails+1)); }
+warn() { printf '  \033[33mWARN\033[0m  %s -- %s\n' "$1" "$2"; }
 check() {
     local name="$1"; shift
     if "$@" >/dev/null 2>&1; then pass "$name"; else fail "$name" "exit $?"; fi
+}
+
+agy_bin() {
+    if [ "${AGY_BIN+x}" = x ]; then
+        case "$AGY_BIN" in
+            */*) [ -f "$AGY_BIN" ] && [ -x "$AGY_BIN" ] ;;
+            ?*) command -v -- "$AGY_BIN" >/dev/null ;;
+            *) return 1 ;;
+        esac
+    else
+        command -v agy >/dev/null ||
+            { [ -f "$HOME/.local/bin/agy" ] && [ -x "$HOME/.local/bin/agy" ]; }
+    fi
+}
+
+# Check the user-scope setup installed by install.sh and install-reliability.sh.
+delegate_offload_enabled() {
+    local config_dir="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
+    jq -e '.mcpServers.delegate != null' "${CLAUDE_CONFIG_DIR:-$HOME}/.claude.json" >/dev/null 2>&1 &&
+        jq -e '
+            .disableAllHooks != true and any(.hooks.PreToolUse[]?.hooks[]?;
+                (.command // "") | test("(offload-check|self-work-budget)\\.sh"))
+        ' "$config_dir/settings.json" >/dev/null 2>&1
 }
 
 printf '\n\033[36mVerifying Claude retrieval stack at %s\033[0m\n\n' "$STACK_ROOT"
@@ -37,6 +61,16 @@ check "node available"   node --version
 check "npx available"    npx  --version
 check "git available"    git  --version
 check "claude CLI"       claude --version
+if agy_bin; then
+    pass "agy (Antigravity CLI)"
+else
+    agy_help='not found: ask_agy calls will fail. Install it and run `just agy-login`'
+    if delegate_offload_enabled; then
+        fail "agy (Antigravity CLI)" "$agy_help"
+    else
+        warn "agy (Antigravity CLI)" "$agy_help, or ignore if this host does not use Gemini"
+    fi
+fi
 
 echo
 echo "uvx-managed servers (may download on first run):"

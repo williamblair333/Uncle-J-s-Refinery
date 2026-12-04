@@ -1,5 +1,9 @@
 # Handoff — Uncle J's Refinery
 
+## 2026-12-04 — tc-vmh-02 hand-back bug 5 (this PR)
+
+- `verify.sh` reports a missing `agy`: FAIL when the delegate server and offload hooks would send work to it, WARN otherwise.
+
 ## 2026-12-04 — tc-vmh-02 hand-back bug 3 (this PR)
 
 - `scripts/check-crontab.sh` preflight in `prerequisites.sh`; `install.sh` skips only its cron step when crontab can't be written, instead of ending the install.
