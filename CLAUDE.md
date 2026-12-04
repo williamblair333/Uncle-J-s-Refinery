@@ -273,6 +273,7 @@ an audit; it validates every evidence ref against what this session retrieved.
 - Pass `format="auto"` on jcodemunch calls that may return a lot; parse the MUNCH shape
   (`#MUNCH/1 …`, `@n=` back-refs, `t,` rows) when it comes back. A large response arriving
   as JSON is the encoder failing safe, not the argument being ignored.
+  `get_dependency_graph` compact edges are `p,` rows (`dg2`); a `dg1` one had none: re-fetch.
 - `get_ranked_context(compress=True)` fits more per budget; `get_symbol_source(verify=True)`
   for `content_hash`; a class returns an outline — `class_body="full"` for all.
 
