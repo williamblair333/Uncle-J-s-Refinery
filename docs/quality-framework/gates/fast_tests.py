@@ -126,17 +126,20 @@ def evaluate(argv, run):
                     ["python3", "-m", "pip", "download", "--isolated", "--only-binary=:all:", "--require-hashes",
                      "--no-deps", *target_args(section.get("target_python", DEFAULT_TARGET_PYTHON)),
                      "-r", str(requirements), "-d", str(wheels)],
-                    cwd=work, text=True, capture_output=True, env=env,
+                    cwd=work, text=True, capture_output=True, env=env, timeout=1800,   # agy 12-04: no unbounded fetch
                 )
                 if downloaded.returncode:
                     return FAIL, f"wheel download failed (exit {downloaded.returncode})"
 
             mounts = ["-v", f"{requirements}:/tmp/gate-requirements.txt:ro"]
+            # agy review 12-04: `python3 -m venv` run with cwd /work (the PR's files) imported a PR's own venv.py,
+            # which could stub pip/pytest into the venv and fake a PASS. Isolated mode (-I: no cwd/script dir on
+            # sys.path, no PYTHON* env) and cwd / for the setup steps.
             script += (
-                "python3 -m venv /tmp/gate-venv && "
+                "(cd / && python3 -I -m venv /tmp/gate-venv && "
+                "/tmp/gate-venv/bin/python -I -m pip install --no-index --find-links /wheels --require-hashes "
+                "--only-binary=:all: -r /tmp/gate-requirements.txt) && "
                 "export PATH=/tmp/gate-venv/bin:$PATH && "
-                "pip install --no-index --find-links /wheels --require-hashes "
-                "--only-binary=:all: -r /tmp/gate-requirements.txt && "
             )
 
         container = f"qf-fast-tests-{uuid4().hex}"
@@ -147,8 +150,13 @@ def evaluate(argv, run):
             "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--user", "65534:65534",
             "--pids-limit", "512", "--memory", "4g", "-e", "HOME=/tmp",
             "--tmpfs", "/work:exec,mode=1777", "--tmpfs", "/tmp:exec,mode=1777", "-v", f"{repo}:/src:ro",
+            # agy review 12-04: hide the checkout's .git (remote URLs or credentials in .git/config could leak
+            # through the failure tail); an empty tmpfs over it inside the read-only bind. A worktree's .git is a
+            # one-line gitdir file (no secrets), and a tmpfs can't be mounted over a file, so only a directory.
+            *(["--mount", "type=tmpfs,destination=/src/.git"] if (repo / ".git").is_dir() else []),
             "-v", f"{wheels}:/wheels:ro", *mounts, "-w", "/work", args.image,
-            "sh", "-c", script + command,
+            # The configured command is one unit: a ';' inside it can't run a clause after a failed setup step.
+            "sh", "-c", script + "{ " + command + "\n}",
         ]
         try:
             result = run(docker, timeout=timeout * 60, text=True,

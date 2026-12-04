@@ -2,6 +2,13 @@
 
 ---
 
+## 2026-12-04 — QF fast_tests: sandbox fixes from agy's review
+
+- **Fixed:** `fast_tests.py` built the venv with `python3 -m venv` from `/work`, the PR's files, so a PR's own `venv.py` could stub pip or pytest and fake a PASS. The venv and pip now run in isolated mode (`python3 -I`) from `/`.
+- **Fixed:** the configured test command now runs as one braced unit after the setup steps. The checkout's `.git` directory is hidden under an empty tmpfs, so remote URLs in `.git/config` can't reach the failure tail. The host wheel fetch now has a 30-minute timeout.
+- Known limit (inherent to the gate): the PR controls its own tests and `conftest.py`. The gate proves the tests run offline and pass. It doesn't prove they're the right tests; review gates cover that.
+- 46 tests.
+
 ## 2026-12-04 — QF floor gates and the nightly break-glass audit (Stage 1, item 6)
 
 - **Added:** `docs/quality-framework/gates/`, four floor gates the trusted runner calls on every PR of a governed repo. Each prints one `PASS`/`FAIL`/`NOT-CONFIGURED` line, exits 0 only on PASS, and fails closed on any exception. Config comes from the base branch's `.quality/gates.toml`, never from the PR.

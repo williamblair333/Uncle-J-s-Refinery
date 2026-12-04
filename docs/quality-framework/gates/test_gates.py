@@ -69,7 +69,13 @@ class FastTests(GateTestCase):
             self.assertEqual(args[args.index("--network") + 1], "none")
             self.assertEqual(kwargs["timeout"], 120)
             self.assertIn("--no-index --find-links /wheels --require-hashes", args[-1])
-            self.assertTrue(args[-1].endswith("just test"))
+            # agy review 12-04: the configured command runs as one braced unit after the setup steps; the venv is
+            # built and pip run in isolated mode from /, so PR files in /work can't shadow venv/pip.
+            self.assertTrue(args[-1].endswith("&& { just test\n}"))
+            self.assertIn("(cd / && python3 -I -m venv /tmp/gate-venv && ", args[-1])
+            self.assertIn("/tmp/gate-venv/bin/python -I -m pip install", args[-1])
+            git_mount = "type=tmpfs,destination=/src/.git"
+            self.assertEqual(git_mount in args, (self.repo / ".git").is_dir())
             # Hardening (review of #487): unprivileged, no caps, no privilege gain, bounded, tmpfs writable by 65534.
             self.assertEqual(args[args.index("--cap-drop") + 1], "ALL")
             self.assertEqual(args[args.index("--security-opt") + 1], "no-new-privileges")
@@ -92,6 +98,7 @@ class FastTests(GateTestCase):
         self.assertIn("--only-binary=:all:", args)
         self.assertIn("--require-hashes", args)
         self.assertIn("--no-deps", args)
+        self.assertEqual(kwargs["timeout"], 1800)
         self.requirements = Path(args[args.index("-r") + 1]).read_text(encoding="utf-8")
         return subprocess.CompletedProcess(args, 0, "", "")
 
@@ -100,6 +107,11 @@ class FastTests(GateTestCase):
                          (0, "PASS fast_tests: tests passed"))
         self.assertEqual(self.run.call_count, 1)
         self.assertIn(f"{self.base_wheels}:/wheels:ro", self.run.call_args.args[0])
+
+    def test_git_dir_hidden_from_sandbox(self):
+        (self.repo / ".git").mkdir()
+        self.assertEqual(self.invoke(fast_tests.main, self.args + ["--network-off"], runner=self.run)[0], 0)
+        self.assertIn("type=tmpfs,destination=/src/.git", self.run.call_args.args[0])
 
     def test_changed_lock_requires_network(self):
         self.lock.write_bytes(b"new lock")
