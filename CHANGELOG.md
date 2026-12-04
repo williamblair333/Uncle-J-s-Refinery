@@ -2,6 +2,13 @@
 
 ---
 
+## 2026-12-04 — QF fast_tests: sandbox fixes from agy's review
+
+- **Fixed:** `fast_tests.py` built the venv with `python3 -m venv` from `/work`, the PR's files, so a PR's own `venv.py` could stub pip or pytest and fake a PASS. The venv and pip now run in isolated mode (`python3 -I`) from `/`.
+- **Fixed:** the configured test command now runs as one braced unit after the setup steps. The checkout's `.git` directory is hidden under an empty tmpfs, so remote URLs in `.git/config` can't reach the failure tail. The host wheel fetch now has a 30-minute timeout.
+- Known limit (inherent to the gate): the PR controls its own tests and `conftest.py`. The gate proves the tests run offline and pass. It doesn't prove they're the right tests; review gates cover that.
+- 46 tests in `pytest -q docs/quality-framework` (test_gates.py now 24).
+
 ## 2026-12-04 — QF floor gates and the nightly break-glass audit (Stage 1, item 6)
 
 - **Added:** `docs/quality-framework/gates/`, four floor gates the trusted runner calls on every PR of a governed repo. Each prints one `PASS`/`FAIL`/`NOT-CONFIGURED` line, exits 0 only on PASS, and fails closed on any exception. Config comes from the base branch's `.quality/gates.toml`, never from the PR.
@@ -11,7 +18,7 @@
   - `waivers.py`: a waiver is valid only for one check, this PR and head SHA, a future expiry, and an APPROVED, not dismissed or stale review by `bill` at that head.
 - **Added:** `docs/quality-framework/break_glass_audit.py`, the nightly check. It flags merged PRs on governed repos that changed a protected file, lacked a success status for a required check at merge time, or have a break-glass record. First real run (12-04): it flags Refinery #476-#484 and #486 and leaves out #485 (closed unmerged).
 - Manager review fixes: wheels are fetched for the sandbox image's Python and platform (`target_python`, default 3.11), not the host's; the sandbox runs as uid 65534 with no capabilities, no-new-privileges, and process and memory limits; the scanner also catches Telegram bot tokens and Gitea tokens in an `Authorization` header.
-- 45 tests (`docs/quality-framework/gates/test_gates.py`, `docs/quality-framework/test_break_glass_audit.py`), no network or Docker. Drafted by Codex from a spec. A review probe (agy) found two ways PR content could run code on the host (uv reading the PR's config; pip options smuggled in as requirement lines); both are fixed, with regression tests.
+- 25 new tests (23 in `docs/quality-framework/gates/test_gates.py`, 2 plus 22 subtests in `docs/quality-framework/test_break_glass_audit.py`), no network or Docker; `pytest -q docs/quality-framework` runs 45 with the 20 in `test_break_glass.py`. Drafted by Codex from a spec. A review probe (agy) found two ways PR content could run code on the host (uv reading the PR's config; pip options smuggled in as requirement lines); both are fixed, with regression tests.
 
 ## 2026-12-04 — qf-alert.sh: Telegram ALERTs from Claude sessions
 
