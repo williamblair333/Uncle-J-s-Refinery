@@ -2,6 +2,10 @@
 
 ---
 
+## 2026-12-04 — fix-guardrails-digest: recognise upstream's own sha256 exemption
+
+- **Fixed:** current upstream claude-guardrails (e6c89b9, 2026-11-24) rewrote `scan-commit.sh` and now masks the hex after `sha256:` itself, so our anchor is gone and `install-guardrails.sh` warned "anchor not found, patch by hand" (tc-vmh-02 hand-back, bug 2). The script now reports OK when the hook already carries upstream's `<sha256>` masking, still patches the old shape, and still refuses an unknown one. 3 tests (`test_fix_guardrails_digest_upstream.py`, synthetic hook shapes; 1 fails on the old script); checked against the real upstream file too.
+
 ## 2026-12-04 — break_glass.py: a merge that landed reads as merged
 
 - **Fixed:** `docs/quality-framework/break_glass.py` logged `merged=false` and exited 1 on #477, though the PR had merged: the merge POST timed out client-side and the retry got 405. Now an exception from the merge call (timeout, network error, a reply cut off mid-read), or a refusal after an earlier POST, re-reads the PR and takes `merged` from Gitea; after a lost reply it polls up to 3 times, 10 s apart, since Gitea may still be merging. A failed re-read still counts as not merged. The first 405 (the relaxed rule still settling) costs no extra request. 5 new tests in `test_break_glass.py` (4 fail on the old code); 20 pass.

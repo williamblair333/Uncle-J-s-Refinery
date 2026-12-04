@@ -1,5 +1,9 @@
 # Handoff — Uncle J's Refinery
 
+## 2026-12-04 — tc-vmh-02 hand-back bug 2 (this PR)
+
+- `scripts/fix-guardrails-digest.sh` accepts upstream's own sha256 exemption (upstream rewrote scan-commit.sh on 11-24). dma64's installed hook is still the 11-21 copy with our carve-out; a reinstall now gets upstream's version and reports OK instead of warning.
+
 ## 2026-12-04 — break_glass.py merge read-back (this PR)
 
 - **Fixed:** a merge whose reply was lost (timeout, cut-off read) or refused after an earlier POST is now re-read from the PR, so #477's false `merged=false` can't recur. `docs/quality-framework/test_break_glass.py` isn't in CI (`just test` runs `tests/` only): run it by hand, `cd docs/quality-framework && python3 -m unittest test_break_glass` (20 pass). This PR touches `docs/quality-framework/`, so it merges through break-glass.
