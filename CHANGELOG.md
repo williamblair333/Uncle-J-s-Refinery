@@ -2,6 +2,16 @@
 
 ---
 
+## 2026-12-04 — QF floor gates and the nightly break-glass audit (Stage 1, item 6)
+
+- **Added:** `docs/quality-framework/gates/`, four floor gates the trusted runner calls on every PR of a governed repo. Each prints one `PASS`/`FAIL`/`NOT-CONFIGURED` line, exits 0 only on PASS, and fails closed on any exception. Config comes from the base branch's `.quality/gates.toml`, never from the PR.
+  - `fast_tests.py`: runs the repo's fast-test command in `docker run --network none --read-only`. Dependencies are installed offline from hash-pinned wheels. When `uv.lock` changed, a host-side fetch stage downloads only wheels named and hashed in the parsed lockfile (`pip download --isolated --only-binary=:all: --require-hashes --no-deps`); with the network off that case fails with "deps changed; needs network for the fetch stage".
+  - `leak_scan.py` (gate `qf/secret-scan`): scans the PR's added lines with the claude-guardrails patterns plus an entropy check and never prints the matched text. (Not named `secret_scan.py`: `.gitignore` ignores `*secret*`.)
+  - `budget.py`: the PR's build time against `[budget] max_min`; fails closed for spore until its figure is written, `NOT-CONFIGURED` (not a pass) elsewhere.
+  - `waivers.py`: a waiver is valid only for one check, this PR and head SHA, a future expiry, and an APPROVED, not dismissed or stale review by `bill` at that head.
+- **Added:** `docs/quality-framework/break_glass_audit.py`, the nightly check. It flags merged PRs on governed repos that changed a protected file, lacked a success status for a required check at merge time, or have a break-glass record. First real run (12-04): it flags Refinery #476-#484 and #486 and leaves out #485 (closed unmerged).
+- 43 tests (`docs/quality-framework/gates/test_gates.py`, `docs/quality-framework/test_break_glass_audit.py`), no network or Docker. Drafted by Codex from a spec. A review probe (agy) found two ways PR content could run code on the host (uv reading the PR's config; pip options smuggled in as requirement lines); both are fixed, with regression tests.
+
 ## 2026-12-04 — qf-alert.sh: Telegram ALERTs from Claude sessions
 
 - **Added:** `scripts/qf-alert.sh "<text>"` sends William one Telegram message through the stack's bot and prints SENT or FAIL. It reads only `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` from the stack `.env` itself (nothing else is sourced), so a calling session never reads `.env`; the token reaches curl as config on stdin, never argv, as in `session-end-check.sh`. Each call appends time, result, HTTP code and the text to `state/qf-alert.log`, without the token or chat id.
