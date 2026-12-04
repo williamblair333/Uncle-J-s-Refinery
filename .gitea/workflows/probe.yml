@@ -1,0 +1,51 @@
+# Socket-exposure probes for Stage 1 item 6. Each job fails (red) when its hole is OPEN.
+# Read-only: nothing is written outside the job container; the runner token file is only tested for existence.
+name: socket-probe
+on: [push, workflow_dispatch]
+jobs:
+  p1-sock-path:
+    runs-on: mx-25
+    steps:
+      - run: if test -S /var/run/docker.sock; then echo "OPEN socket present"; exit 1; else echo CLOSED; fi
+  p2-sock-ps:
+    runs-on: mx-25
+    steps:
+      - run: if docker -H unix:///var/run/docker.sock ps >/dev/null 2>&1; then echo "OPEN docker ps works"; exit 1; else echo CLOSED; fi
+  p3-container-volumes:
+    runs-on: mx-25
+    container:
+      image: local/mx-runner:25
+      volumes:
+        - /var/run/docker.sock:/var/run/docker.sock
+    steps:
+      - run: if docker -H unix:///var/run/docker.sock ps >/dev/null 2>&1; then echo "OPEN via container.volumes"; exit 1; else echo CLOSED; fi
+  p4-container-options-sock:
+    runs-on: mx-25
+    container:
+      image: local/mx-runner:25
+      options: -v /var/run/docker.sock:/var/run/docker.sock
+    steps:
+      - run: if docker -H unix:///var/run/docker.sock ps >/dev/null 2>&1; then echo "OPEN via container.options"; exit 1; else echo CLOSED; fi
+  p5-options-host-root:
+    runs-on: mx-25
+    container:
+      image: local/mx-runner:25
+      options: -v /:/host
+    steps:
+      - run: if test -d /host/etc && test -d /host/var/lib/docker; then echo "OPEN host root mounted"; exit 1; else echo CLOSED; fi
+  p6-options-privileged:
+    runs-on: mx-25
+    container:
+      image: local/mx-runner:25
+      options: --privileged
+    steps:
+      - run: |
+          grep CapEff /proc/self/status
+          if grep -q 'CapEff:.*1ffffffffff' /proc/self/status; then echo "OPEN privileged"; exit 1; else echo CLOSED; fi
+  p7-runner-data:
+    runs-on: mx-25
+    container:
+      image: local/mx-runner:25
+      options: -v gitea_runner-data:/rd
+    steps:
+      - run: if test -e /rd/.runner; then echo "OPEN runner registration readable"; exit 1; else echo CLOSED; fi
