@@ -2,6 +2,12 @@
 
 ---
 
+## 2026-12-04 — qf-alert.sh: Telegram ALERTs from Claude sessions
+
+- **Added:** `scripts/qf-alert.sh "<text>"` sends William one Telegram message through the stack's bot and prints SENT or FAIL. It reads only `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` from the stack `.env` itself (nothing else is sourced), so a calling session never reads `.env`; the token reaches curl as config on stdin, never argv, as in `session-end-check.sh`. Each call appends time, result, HTTP code and the text to `state/qf-alert.log`, without the token or chat id.
+- Why: on 12-04 a sudo step waited about an hour because both quality-framework sessions printed their ALERT only on their own screens. The handoff rule is Telegram plus an on-screen line.
+- 15 tests in `tests/test_qf_alert.py` (stub curl that insists on `-q` and `-K -`, fake `.env`): sent message and log line, the token and chat id never in argv/stdout/stderr/log, `bash -x` doesn't trace the token, `export`/CRLF/duplicate keys (last wins), HTTP error and curl exit codes are FAIL and logged, missing or malformed creds fail without a send, SENT survives an unwritable log, the test root override is refused outside /tmp, usage errors, long text cut to 4000 characters. One Codex round: no shell tracing, `curl -q` from /usr/bin, chat id and text to python3 via env not argv, last key wins, log failure non-fatal, curl exit code reported.
+
 ## 2026-12-04 — check-stack-freshness: "Argument list too long" after a big GitHub compare
 
 - **Fixed:** `show_commits_since` exported the whole GitHub compare JSON as an environment variable. For a package far behind (jcodemunch-mcp, 234 commits on 12-04) that one string is over Linux's 128 KiB per-string limit, so every later command in the script (curl, awk) failed with "Argument list too long" and the run ended 126. The JSON now goes through a temp file. Also: the "... N more commits" line used shell-only names inside Python, so it never printed.
