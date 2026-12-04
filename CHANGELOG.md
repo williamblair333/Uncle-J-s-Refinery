@@ -2,6 +2,10 @@
 
 ---
 
+## 2026-12-04 — verify.sh reports a missing agy
+
+- **Fixed:** nothing installs the Antigravity CLI, yet `verify.sh` passed without it while the delegate server and offload hooks sent work to `ask_agy` (tc-vmh-02 hand-back, bug 5: every call failed "agy not found"). verify.sh now checks for agy (`AGY_BIN` first, then PATH, then `~/.local/bin/agy`, like the delegate wrapper). Missing: FAIL when the user-scope delegate server and an offload hook (`offload-check.sh` / `self-work-budget.sh`) are both set up, otherwise WARN. 5 tests in `tests/test_verify_agy.py`. Written by Codex from a spec, reviewed and rerun here.
+
 ## 2026-12-04 — break_glass.py: a merge that landed reads as merged
 
 - **Fixed:** `docs/quality-framework/break_glass.py` logged `merged=false` and exited 1 on #477, though the PR had merged: the merge POST timed out client-side and the retry got 405. Now an exception from the merge call (timeout, network error, a reply cut off mid-read), or a refusal after an earlier POST, re-reads the PR and takes `merged` from Gitea; after a lost reply it polls up to 3 times, 10 s apart, since Gitea may still be merging. A failed re-read still counts as not merged. The first 405 (the relaxed rule still settling) costs no extra request. 5 new tests in `test_break_glass.py` (4 fail on the old code); 20 pass.
