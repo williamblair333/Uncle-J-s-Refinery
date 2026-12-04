@@ -16,6 +16,21 @@ else:
 
 
 DEFAULT_IMAGE = "python:3.11-slim"
+# The wheels are fetched on the host but installed in the sandbox image: fetch for the IMAGE's interpreter and
+# platform, not the host's (manager review of #487: a cp313 host would fetch wheels a cp311 image can't install).
+# [fast_tests] target_python ("3.11") overrides the version; the platform list fits python:*-slim on x86_64.
+DEFAULT_TARGET_PYTHON = "3.11"
+TARGET_PLATFORMS = ("manylinux2014_x86_64", "manylinux_2_17_x86_64", "manylinux_2_28_x86_64", "linux_x86_64", "any")
+
+
+def target_args(version):
+    if re.fullmatch(r"3\.\d{1,2}", version or "") is None:
+        raise ValueError("Invalid fast_tests target_python")
+    abi = "cp" + version.replace(".", "")
+    args = ["--python-version", version, "--implementation", "cp", "--abi", abi, "--abi", "abi3", "--abi", "none"]
+    for platform in TARGET_PLATFORMS:
+        args += ["--platform", platform]
+    return args
 NAME = r"[A-Za-z0-9][A-Za-z0-9._-]*"
 VERSION = r"[A-Za-z0-9][A-Za-z0-9.+!_-]*"
 WHEEL_HASH = r"sha256:[0-9a-f]{64}"
@@ -109,7 +124,8 @@ def evaluate(argv, run):
                 wheels.mkdir(parents=True, exist_ok=True)
                 downloaded = run(
                     ["python3", "-m", "pip", "download", "--isolated", "--only-binary=:all:", "--require-hashes",
-                     "--no-deps", "-r", str(requirements), "-d", str(wheels)],
+                     "--no-deps", *target_args(section.get("target_python", DEFAULT_TARGET_PYTHON)),
+                     "-r", str(requirements), "-d", str(wheels)],
                     cwd=work, text=True, capture_output=True, env=env,
                 )
                 if downloaded.returncode:
@@ -126,7 +142,11 @@ def evaluate(argv, run):
         container = f"qf-fast-tests-{uuid4().hex}"
         docker = [
             "docker", "run", "--rm", "--name", container, "--network", "none", "--read-only", "--pull", "never",
-            "--tmpfs", "/work:exec", "--tmpfs", "/tmp:exec", "-v", f"{repo}:/src:ro",
+            # Hardening (manager review of #487): unprivileged user, no capabilities, no privilege gain, bounded
+            # processes and memory; the tmpfs mounts are world-writable so uid 65534 can build its venv there.
+            "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--user", "65534:65534",
+            "--pids-limit", "512", "--memory", "4g", "-e", "HOME=/tmp",
+            "--tmpfs", "/work:exec,mode=1777", "--tmpfs", "/tmp:exec,mode=1777", "-v", f"{repo}:/src:ro",
             "-v", f"{wheels}:/wheels:ro", *mounts, "-w", "/work", args.image,
             "sh", "-c", script + command,
         ]

@@ -25,6 +25,9 @@ PATTERNS = tuple((name, re.compile(pattern)) for name, pattern in (
     ("Slack token", r"\bxox[abprs]-[A-Za-z0-9\-]{10,}\b"),
     ("Stripe key", r"\b(sk|pk|rk)_(live|test)_[A-Za-z0-9]{24,}\b"),
     ("1Password service token", r"\bops_[A-Za-z0-9+/=]{40,}\b"),
+    # The two secrets this stack actually holds (manager review of #487): the Telegram bot token and Gitea tokens.
+    ("Telegram bot token", r"\b\d{8,10}:[A-Za-z0-9_-]{35}\b"),
+    ("Gitea token in an Authorization header", r"(?i)authorization:\s*token\s+[0-9a-f]{40}\b"),
     ("PEM private key header", r"-----BEGIN\s+(RSA|DSA|EC|OPENSSH|PGP|ENCRYPTED|PRIVATE)(\s+PRIVATE)?\s+KEY-----"),
     ("Gitea/generic 40-hex token assigned to a token-like name", r"""(?i)(token|secret|password|passwd|api[_-]?key)\s*[:=]\s*['"]?[0-9a-f]{40}\b"""),
     ("secret-like assignment", r"""(?i)\b(api[_-]?key|api[_-]?secret|auth[_-]?token|access[_-]?token|secret[_-]?key|private[_-]?key|passphrase)\s*[:=]\s*['"][^'"\s]{12,}['"]"""),

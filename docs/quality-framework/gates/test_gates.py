@@ -49,6 +49,7 @@ class FastTests(GateTestCase):
         self.args = ["--repo-dir", str(self.repo), "--base-lock", str(self.base_lock),
                      "--cache-dir", str(self.cache), "--image", "local:tests"]
         self.run = Mock(side_effect=self.command)
+        self.target = "3.11"
 
     @staticmethod
     def package(name="demo", version="1.0", source='registry = "https://pypi.org/simple"', hashes=("a",)):
@@ -69,8 +70,23 @@ class FastTests(GateTestCase):
             self.assertEqual(kwargs["timeout"], 120)
             self.assertIn("--no-index --find-links /wheels --require-hashes", args[-1])
             self.assertTrue(args[-1].endswith("just test"))
+            # Hardening (review of #487): unprivileged, no caps, no privilege gain, bounded, tmpfs writable by 65534.
+            self.assertEqual(args[args.index("--cap-drop") + 1], "ALL")
+            self.assertEqual(args[args.index("--security-opt") + 1], "no-new-privileges")
+            self.assertEqual(args[args.index("--user") + 1], "65534:65534")
+            self.assertIn("--pids-limit", args)
+            self.assertIn("--memory", args)
+            self.assertIn("HOME=/tmp", args)
+            self.assertIn("/work:exec,mode=1777", args)
+            self.assertIn("/tmp:exec,mode=1777", args)
             return subprocess.CompletedProcess(args, 0, "hidden test output")
         self.assertEqual(args[:4], ["python3", "-m", "pip", "download"])
+        # Wheels for the sandbox image's interpreter and platform, not the host's (review of #487).
+        self.assertEqual(args[args.index("--python-version") + 1], self.target)
+        self.assertEqual(args[args.index("--implementation") + 1], "cp")
+        self.assertIn("cp" + self.target.replace(".", ""), args)
+        self.assertIn("manylinux2014_x86_64", args)
+        self.assertIn("any", args)
         self.assertIn("--isolated", args)
         self.assertEqual(kwargs["env"]["PIP_CONFIG_FILE"], "/dev/null")
         self.assertIn("--only-binary=:all:", args)
@@ -108,6 +124,20 @@ class FastTests(GateTestCase):
         self.assertEqual(self.requirements,
                          f"demo==1.0 --hash=sha256:{'a' * 64} --hash=sha256:{'b' * 64}\n"
                          f"other==2.0+local --hash=sha256:{'c' * 64}\n")
+
+    def test_target_python_from_config_and_validated(self):
+        self.lock.write_text(self.package(hashes=("a",)) + " ", encoding="utf-8")
+        self.config.write_text(
+            '[fast_tests]\ncommand = "just test"\ntimeout_min = 2\nlockfile = "uv.lock"\ntarget_python = "3.12"\n',
+            encoding="utf-8",
+        )
+        self.target = "3.12"
+        self.assertEqual(self.invoke(fast_tests.main, self.args, runner=self.run)[0], 0)
+        self.assertEqual(fast_tests.target_args("3.11")[:6], ["--python-version", "3.11", "--implementation", "cp",
+                                                              "--abi", "cp311"])
+        for bad in ("3", "3.11; rm -rf /", "--abi", ""):
+            with self.assertRaises(ValueError):
+                fast_tests.target_args(bad)
 
     def test_lock_rejects_sdist_and_non_registry_sources(self):
         for contents in (self.package(hashes=()),
@@ -192,6 +222,17 @@ class SecretScanTests(GateTestCase):
         self.assertIn("settings.txt:5 GitHub token", output)
         self.assertNotIn(aws, output)
         self.assertNotIn(github, output)
+
+    def test_finds_this_stacks_own_secret_kinds(self):
+        # Fakes built at runtime so this file itself doesn't carry a matching literal.
+        telegram = "1234567890:" + "A" * 20 + "b" * 15
+        gitea = "Authorization: token " + "0123456789abcdef" * 2 + "01234567"
+        code, output = self.run_diff(self.diff("notify.sh", f'TOKEN={telegram}', f"curl -H '{gitea}'"))
+        self.assertEqual(code, 1)
+        self.assertIn("notify.sh:4 Telegram bot token", output)
+        self.assertIn("notify.sh:5 Gitea token in an Authorization header", output)
+        self.assertNotIn(telegram, output)
+        self.assertNotIn("0123456789abcdef", output)
 
     def test_clean_diff_skips_removed_secrets_and_binary_files(self):
         diff = ("diff --git a/demo b/demo\n--- a/demo\n+++ b/demo\n@@ -2 +2 @@\n"
