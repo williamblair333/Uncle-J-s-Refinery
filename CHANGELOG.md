@@ -2,6 +2,12 @@
 
 ---
 
+## 2026-12-04 — QF nightly break-glass audit (Stage 1, item 6)
+
+- **Added:** `scripts/qf-break-glass-audit.sh` runs `break_glass_audit.py` nightly (05:40) over Refinery and spore with a 14-day look-back. It Telegrams William (`qf-alert.sh`) once for each newly flagged merge and whenever the audit can't run or exits non-zero. A merge is marked seen only after the alert is SENT, so an unsent alert is retried the next night. `--seed` marks the current flags seen without alerting, and `--install-cron` adds the tagged cron line idempotently. The Gitea token comes from `git credential fill` and reaches python only through the environment.
+- **Tests:** 9 for the wrapper (`tests/test_qf_break_glass_audit.py`) and 6 more audit cases: a status after merge, an absent required context, one of two contexts missing, the protected-file glob, and a malformed record (exit 2). Each was mutation-checked: breaking the matching logic fails a test.
+- A live dry run against Gitea (stub alert) flagged 24 merges in the last 14 days: 19 on Refinery (#379-#488) and 5 on spore.
+
 ## 2026-12-04 — QF fast_tests: sandbox fixes from agy's review
 
 - **Fixed:** `fast_tests.py` built the venv with `python3 -m venv` from `/work`, the PR's files, so a PR's own `venv.py` could stub pip or pytest and fake a PASS. The venv and pip now run in isolated mode (`python3 -I`) from `/`.

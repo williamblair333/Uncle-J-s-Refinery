@@ -78,6 +78,63 @@ class BreakGlassAuditTests(unittest.TestCase):
             for record in records
         ] + ["4 flagged PR(s)"])
 
+    def status_flags(self, statuses, required=("ci/test",)):
+        endpoint = "/api/v1/repos/bill/spore"
+        responses = {f"{endpoint}/commits/sha1/statuses?limit=50&page=1": statuses}
+        return break_glass_audit.flags_for(
+            responses.__getitem__, endpoint, self.pr(1),
+            {"enable_status_check": True, "status_check_contexts": list(required)},
+            break_glass_audit.timestamp(self.merged_at), set(),
+        )
+
+    def test_missing_status_when_required_check_succeeds_after_merge(self):
+        self.assertEqual(self.status_flags([
+            {"context": "ci/test", "state": "success", "created_at": "2026-12-01T12:00:01Z"},
+        ]), ["missing_status"])
+
+    def test_missing_status_when_required_context_is_absent(self):
+        self.assertEqual(self.status_flags([
+            {"context": "ci/lint", "state": "success", "created_at": "2026-12-01T11:59:59Z"},
+        ]), ["missing_status"])
+
+    def test_missing_status_when_one_of_two_required_contexts_is_absent(self):
+        # Every required context needs its own success; one passing context doesn't cover the other.
+        self.assertEqual(self.status_flags([
+            {"context": "ci/test", "state": "success", "created_at": "2026-12-01T11:59:59Z"},
+        ], required=("ci/test", "ci/lint")), ["missing_status"])
+
+    def test_no_missing_status_when_required_check_succeeds_before_merge(self):
+        self.assertEqual(self.status_flags([
+            {"context": "ci/test", "state": "success", "created_at": "2026-12-01T11:59:59Z"},
+        ]), [])
+
+    def test_protected_file_glob_flags_only_matching_paths(self):
+        endpoint = "/api/v1/repos/bill/spore"
+        responses = {
+            f"{endpoint}/pulls/1/files?limit=50&page=1": [
+                {"filename": ".gitea/workflows/ci.yml"},
+            ],
+            f"{endpoint}/pulls/2/files?limit=50&page=1": [
+                {"filename": ".gitea/workflows-backup/ci.yml"},
+            ],
+        }
+        rule = {"protected_file_patterns": ".gitea/workflows/**"}
+        for number, expected in ((1, ["protected_file"]), (2, [])):
+            with self.subTest(pr=number):
+                self.assertEqual(break_glass_audit.flags_for(
+                    responses.__getitem__, endpoint, self.pr(number), rule,
+                    break_glass_audit.timestamp(self.merged_at), set(),
+                ), expected)
+
+    def test_malformed_record_json_exits_two(self):
+        (self.records / "malformed.json").write_text('{"pr":', encoding="utf-8")
+        stdout = StringIO()
+        with redirect_stdout(stdout):
+            code = break_glass_audit.main(self.args, api=self.api)
+        self.assertEqual(code, 2)
+        self.assertEqual(stdout.getvalue(), "Audit failed: JSONDecodeError\n")
+        self.assertFalse(self.output.exists())
+
     def test_api_error_exits_two_and_hides_exception_details(self):
         stdout = StringIO()
         with redirect_stdout(stdout):

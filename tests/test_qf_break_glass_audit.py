@@ -1,0 +1,182 @@
+"""scripts/qf-break-glass-audit.sh: alert once per flagged merge and retry failed alerts.
+
+The audit stub writes JSON and records its argv. The alert stub records each message
+as a NUL-delimited argument so multiline text still counts as a single call.
+"""
+import json
+import os
+import pathlib
+import subprocess
+from datetime import date, timedelta
+
+REPO = pathlib.Path(__file__).resolve().parents[1]
+SCRIPT = REPO / "scripts" / "qf-break-glass-audit.sh"
+KEY = "bill/spore#5"
+FLAGGED = [{
+    "repo": "bill/spore",
+    "pr": 5,
+    "merged_at": "2026-12-04T10:00:00Z",
+    "merged_by": "bill",
+    "flags": ["break_glass_record"],
+}]
+
+
+def make(tmp_path, flagged=FLAGGED, audit_exit=0, alert_result="SENT"):
+    audit = tmp_path / "audit.sh"
+    audit.write_text("""printf '%s\\0' "$@" > "$AUDIT_ARGV"
+while [ "$#" -gt 0 ]; do
+    if [ "$1" = --json ]; then
+        printf '%s\\n' "$AUDIT_JSON" > "${2:?missing JSON path}" || exit 98
+        exit "$AUDIT_EXIT"
+    fi
+    shift
+done
+exit 99
+""")
+    alert = tmp_path / "alert.sh"
+    alert.write_text("""[ "$#" -eq 1 ] || exit 99
+printf '%s\\0' "$1" >> "$ALERT_LOG"
+printf '%s\\n' "$ALERT_RESULT"
+""")
+    env = dict(
+        PATH=os.environ["PATH"],
+        HOME=str(tmp_path),
+        QF_AUDIT_STATE=str(tmp_path / "state"),
+        QF_AUDIT_CMD=f"bash {audit}",
+        QF_AUDIT_ALERT=f"bash {alert}",
+        GITEA_TOKEN="dummy",
+        AUDIT_ARGV=str(tmp_path / "audit-argv"),
+        AUDIT_JSON=json.dumps(flagged),
+        AUDIT_EXIT=str(audit_exit),
+        ALERT_LOG=str(tmp_path / "alerts"),
+        ALERT_RESULT=alert_result,
+    )
+    if "TZ" in os.environ:
+        env["TZ"] = os.environ["TZ"]
+    return env
+
+
+def run(tmp_path, env, *args):
+    return subprocess.run(
+        ["bash", str(SCRIPT), *args],
+        cwd=tmp_path, env=env, capture_output=True, text=True, timeout=30,
+    )
+
+
+def alerts(tmp_path):
+    log = tmp_path / "alerts"
+    return log.read_text().split("\0")[:-1] if log.exists() else []
+
+
+def seen(tmp_path):
+    path = tmp_path / "state" / "break-glass-audit-seen.txt"
+    return path.read_text().splitlines() if path.exists() else []
+
+
+def test_flagged_merge_alerts_and_is_marked_seen(tmp_path):
+    env = make(tmp_path)
+    r = run(tmp_path, env)
+    assert r.returncode == 0, r.stdout + r.stderr
+    message, = alerts(tmp_path)
+    assert KEY in message and "break_glass_record" in message
+    assert KEY in seen(tmp_path)
+
+
+def test_seen_merge_does_not_alert_again(tmp_path):
+    env = make(tmp_path)
+    assert run(tmp_path, env).returncode == 0
+    message, = alerts(tmp_path)
+    r = run(tmp_path, env)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert alerts(tmp_path) == [message]
+
+
+def test_audit_nonzero_exit_alerts_failure(tmp_path):
+    env = make(tmp_path, flagged=[], audit_exit=2)
+    r = run(tmp_path, env)
+    assert r.returncode == 1, r.stdout + r.stderr
+    message, = alerts(tmp_path)
+    assert "FAILED" in message and "exit 2" in message
+
+
+def test_failed_alert_leaves_merge_unseen_and_retries(tmp_path):
+    env = make(tmp_path, alert_result="FAIL")
+    r = run(tmp_path, env)
+    assert r.returncode == 1, r.stdout + r.stderr
+    message, = alerts(tmp_path)
+    assert KEY in message
+    assert KEY not in seen(tmp_path)
+
+    env["ALERT_RESULT"] = "SENT"
+    r = run(tmp_path, env)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert alerts(tmp_path) == [message, message]
+    assert KEY in seen(tmp_path)
+
+
+def test_seed_marks_merge_seen_without_alerting(tmp_path):
+    env = make(tmp_path)
+    r = run(tmp_path, env, "--seed")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert alerts(tmp_path) == []
+    assert KEY in seen(tmp_path)
+
+
+def test_missing_gitea_token_alerts_failure(tmp_path):
+    env = make(tmp_path)
+    env.update(
+        GITEA_TOKEN="",
+        GIT_CONFIG_GLOBAL="/dev/null",
+        GIT_CONFIG_NOSYSTEM="1",
+        QF_AUDIT_GITEA="http://127.0.0.1:9",
+    )
+    r = run(tmp_path, env)
+    assert r.returncode == 1, r.stdout + r.stderr
+    message, = alerts(tmp_path)
+    assert "no Gitea token" in message
+    assert not (tmp_path / "audit-argv").exists()
+
+
+def test_bad_argument_exits_with_usage_error(tmp_path):
+    r = run(tmp_path, make(tmp_path), "--bad")
+    assert r.returncode == 2, r.stdout + r.stderr
+
+
+def test_audit_receives_lookback_date_and_default_repos(tmp_path):
+    env = make(tmp_path, flagged=[])
+    days = 3
+    env["QF_AUDIT_DAYS"] = str(days)
+    before = date.today()
+    r = run(tmp_path, env)
+    after = date.today()
+    assert r.returncode == 0, r.stdout + r.stderr
+    argv = (tmp_path / "audit-argv").read_text().split("\0")[:-1]
+    assert argv[argv.index("--since") + 1] in {
+        (today - timedelta(days=days)).isoformat() for today in (before, after)
+    }
+    assert argv[argv.index("--repos") + 1] == "Uncle-J-s-Refinery,spore"
+
+
+def test_install_cron_adds_tagged_line_once_and_keeps_other_jobs(tmp_path):
+    # A stub crontab on PATH: `crontab -l` prints the stored table, `crontab -` replaces it.
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    table = tmp_path / "crontab.txt"
+    table.write_text("0 7 * * * other job # keep\n")
+    stub = bin_dir / "crontab"
+    stub.write_text(f"""#!/bin/bash
+if [ "$1" = -l ]; then cat {table}; elif [ "$1" = - ]; then cat > {table}; else exit 99; fi
+""")
+    stub.chmod(0o755)
+    env = make(tmp_path)
+    env["PATH"] = f"{bin_dir}:{env['PATH']}"
+    first = run(tmp_path, env, "--install-cron")
+    assert first.returncode == 0, first.stdout + first.stderr
+    lines = table.read_text().splitlines()
+    assert lines[0] == "0 7 * * * other job # keep"
+    assert len(lines) == 2 and lines[1].endswith("# qf-break-glass-audit")
+    assert "scripts/qf-break-glass-audit.sh >> " in lines[1]
+    second = run(tmp_path, env, "--install-cron")
+    assert second.returncode == 0 and "already present" in second.stdout
+    assert table.read_text().splitlines() == lines
+    assert not (tmp_path / "alerts").exists()

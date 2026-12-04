@@ -1,0 +1,106 @@
+#!/usr/bin/env bash
+# qf-break-glass-audit.sh [--seed | --install-cron]: nightly run of docs/quality-framework/break_glass_audit.py over the governed repos.
+{ set +x; } 2>/dev/null   # never trace this script: the Gitea token is in the environment
+#
+# Telegrams William (scripts/qf-alert.sh) once for each newly flagged merge, and whenever the audit can't run or exits
+# non-zero. A flagged merge (break-glass use, a protected file, or no required status at merge time) is his to look at,
+# so this is a must-act alert under the QF alert rule.
+#
+# Each run looks back $QF_AUDIT_DAYS days (default 14), so a night the machine was off is covered by the next run. A
+# flagged merge is alerted once: its key (owner/repo#pr) goes into the seen-list only after qf-alert.sh prints SENT, so
+# an unsent alert is retried the next night. --seed marks every currently flagged merge as seen without alerting (used
+# once at install, for the break-glass merges William already knows about).
+#
+# The token comes from `git credential fill` (helper `store` on dma64) and reaches python only through GITEA_TOKEN in
+# the environment, never argv. An empty token is a FAIL with an alert, never a silent skip.
+#
+# Env (tests only): QF_AUDIT_STATE, QF_AUDIT_CMD (audit command), QF_AUDIT_ALERT (alert command).
+# Exit: 0 ok (flags alerted or none), 1 failure (alerted if possible), 2 usage.
+set -uo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+OWNER=bill
+REPOS=${QF_AUDIT_REPOS:-Uncle-J-s-Refinery,spore}
+DAYS=${QF_AUDIT_DAYS:-14}
+GITEA=${QF_AUDIT_GITEA:-http://10.0.0.100:3000}
+STATE=${QF_AUDIT_STATE:-$HOME/.local/state/quality-framework}
+SEEN=$STATE/break-glass-audit-seen.txt
+ALERT=${QF_AUDIT_ALERT:-bash $ROOT/scripts/qf-alert.sh}
+AUDIT=${QF_AUDIT_CMD:-python3 -E -s $ROOT/docs/quality-framework/break_glass_audit.py}
+
+TAG=qf-break-glass-audit
+SEED=0
+case "${1:-}" in
+  "") ;;
+  --seed) SEED=1 ;;
+  --install-cron)
+    # Idempotent: adds the tagged 05:40 line once, keeps every other job. Run --seed once by hand after the first
+    # install, or the first night alerts every merge flagged in the last $DAYS days.
+    current=$(crontab -l 2>/dev/null || true)
+    if grep -q "# $TAG\$" <<<"$current"; then echo "cron line already present"; exit 0; fi
+    line="40 5 * * * PATH=/usr/local/bin:/usr/bin:/bin bash $ROOT/scripts/qf-break-glass-audit.sh >> $ROOT/state/qf-break-glass-audit.log 2>&1 # $TAG"
+    { [ -n "$current" ] && printf '%s\n' "$current"; printf '%s\n' "$line"; } | crontab - || exit 1
+    echo "cron line added: $line"; exit 0 ;;
+  *) echo "usage: qf-break-glass-audit.sh [--seed | --install-cron]" >&2; exit 2 ;;
+esac
+[[ "$DAYS" =~ ^[0-9]{1,3}$ ]] || { echo "QF_AUDIT_DAYS must be a number of days" >&2; exit 2; }
+
+ts() { date '+%F %T'; }
+fail() {
+  echo "$(ts) FAIL $1"
+  $ALERT "QF break-glass audit FAILED: $1. Log: state/qf-break-glass-audit.log" || true
+  exit 1
+}
+
+mkdir -p "$STATE" || fail "can't create $STATE"
+touch "$SEEN" || fail "can't write $SEEN"
+exec 9>"$STATE/break-glass-audit.lock"
+flock -n 9 || { echo "$(ts) another run holds the lock; exiting"; exit 0; }
+
+if [ -z "${GITEA_TOKEN:-}" ]; then
+  proto=${GITEA%%://*}; host=${GITEA#*://}
+  GITEA_TOKEN=$(printf 'protocol=%s\nhost=%s\n\n' "$proto" "$host" | GIT_TERMINAL_PROMPT=0 git credential fill 2>/dev/null \
+    | sed -n 's/^password=//p')
+fi
+[ -n "$GITEA_TOKEN" ] || fail "no Gitea token from git credential fill"
+export GITEA_TOKEN GITEA_URL=$GITEA
+
+since=$(date -d "-$DAYS days" +%F)
+work=$(mktemp -d) || fail "mktemp failed"
+trap 'rm -rf "$work"' EXIT
+(cd / && $AUDIT --owner "$OWNER" --repos "$REPOS" --since "$since" --json "$work/flagged.json") > "$work/out.txt" 2>&1
+rc=$?
+if [ $rc -ne 0 ]; then
+  fail "exit $rc ($(tail -n1 "$work/out.txt" | cut -c1-200))"
+fi
+
+# New keys and the alert text; the JSON and the seen-list go in as argv paths (no secrets in them).
+python3 -I - "$work/flagged.json" "$SEEN" "$work/new.txt" "$work/text.txt" <<'PY' || fail "couldn't read the audit's JSON"
+import json, sys
+flagged, seen_path, new_path, text_path = sys.argv[1:]
+seen = set(open(seen_path, encoding="utf-8").read().split())
+new = [e for e in json.load(open(flagged, encoding="utf-8")) if f"{e['repo']}#{e['pr']}" not in seen]
+open(new_path, "w", encoding="utf-8").write("".join(f"{e['repo']}#{e['pr']}\n" for e in new))
+lines = [f"{e['repo']}#{e['pr']} merged {e['merged_at']} by {e['merged_by']}: {', '.join(e['flags'])}" for e in new]
+open(text_path, "w", encoding="utf-8").write(
+    f"QF break-glass audit: {len(new)} newly flagged merge(s), yours to review:\n" + "\n".join(lines))
+PY
+
+count=$(wc -l < "$work/new.txt")
+if [ "$count" -eq 0 ]; then
+  echo "$(ts) OK no new flags ($(tail -n1 "$work/out.txt"))"
+  exit 0
+fi
+if [ $SEED = 1 ]; then
+  cat "$work/new.txt" >> "$SEEN"
+  echo "$(ts) SEEDED $count: $(tr '\n' ' ' < "$work/new.txt")"
+  exit 0
+fi
+result=$($ALERT "$(cat "$work/text.txt")")
+if [ "$result" = SENT ]; then
+  cat "$work/new.txt" >> "$SEEN"
+  echo "$(ts) ALERTED $count: $(tr '\n' ' ' < "$work/new.txt")"
+  exit 0
+fi
+echo "$(ts) FAIL alert not sent ($result); $count flag(s) retried next run"
+exit 1

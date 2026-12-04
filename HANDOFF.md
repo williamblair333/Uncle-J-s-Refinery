@@ -4,7 +4,7 @@
 
 - Gates live in `docs/quality-framework/gates/` (protected path: break-glass merge). Not wired to a runner yet: that comes with the A2 canary after the Gitea 28.4.0 upgrade. Needed before they gate anything: `.quality/gates.toml` per governed repo, a base wheel cache per repo (built with the same pip target flags as `fast_tests.target_args()`, or the sandbox can't install it), spore's budget figure (request in spore's inbox, 45 min suggested), and a nightly timer for `break_glass_audit.py`. The PR controls its own tests and `conftest.py`, which is inherent to the gate: fast_tests proves the tests pass offline, not that they are the right tests (agy review 12-04; the venv/pip `-I` and `.git` fixes landed).
 - Review: agy's full review timed out; its probes led to two host-side fixes. The manager reviewed it in full; its three must-fixes are in.
-- `break_glass_audit.py` exits 0 even when it flags merges (2 on errors). The nightly cron wrapper, still to write, must alert William (Telegram is right here: a flagged merge is his to look at) when flagged > 0 or the exit code isn't 0.
+- `break_glass_audit.py` exits 0 even when it flags merges (2 on errors). `scripts/qf-break-glass-audit.sh` is its nightly wrapper: it Telegrams William once per newly flagged merge, and on any failure. Install: `bash scripts/qf-break-glass-audit.sh --install-cron`, then `--seed` once (it marks the merges already known as seen). State: `~/.local/state/quality-framework/break-glass-audit-seen.txt`; log: `state/qf-break-glass-audit.log`.
 - `missing_status` can only fire once a governed repo's branch rule has required status contexts, i.e. after the trusted runner exists. Today's run showing none is not coverage.
 
 ## 2026-12-04 — qf-alert.sh (this PR)
