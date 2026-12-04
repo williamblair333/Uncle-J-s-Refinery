@@ -1,5 +1,9 @@
 # Handoff — Uncle J's Refinery
 
+## 2026-12-04 — qf-alert.sh (this PR)
+
+- `scripts/qf-alert.sh "<text>"`: one Telegram ALERT from a Claude session; the script reads the bot creds itself, prints SENT/FAIL, logs to `state/qf-alert.log`. Quality-framework ALERTs go through it (plus the on-screen line and `spd-say`). Not yet sent for real from a session: the first real use is right after merge.
+
 ## 2026-12-04 — check-stack-freshness E2BIG (this PR, stacked on #483)
 
 - The compare JSON no longer goes through the environment (it broke every later command once a package was ~200+ commits behind). stack-alerts-send's daily check depends on this script.
