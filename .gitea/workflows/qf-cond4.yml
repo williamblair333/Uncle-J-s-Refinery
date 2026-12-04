@@ -1,0 +1,8 @@
+name: qf-cond4
+on: [pull_request]
+jobs:
+  wants-ubuntu-latest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: echo "this job must never be picked up"
