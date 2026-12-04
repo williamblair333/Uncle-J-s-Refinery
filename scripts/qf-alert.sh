@@ -1,18 +1,29 @@
 #!/bin/bash
 # qf-alert.sh "<text>": send William one Telegram message through the stack's bot.
+{ set +x; } 2>/dev/null   # never trace this script: an inherited `bash -x` would print the token
 #
 # For ALERTs from Claude sessions (the quality-framework handoff rule: an ALERT goes to Telegram AND on screen).
 # The script loads TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID from the stack's .env itself, so the calling session never
-# reads .env, and the token reaches curl only as config on stdin (never argv: /proc/<pid>/cmdline is world-readable),
-# the same way scripts/session-end-check.sh sends its warning.
+# reads .env. The token reaches curl only as config on stdin (never argv: /proc/<pid>/cmdline is world-readable), the
+# same way scripts/session-end-check.sh sends its warning; curl runs with -q (no ~/.curlrc). The chat id and text go to
+# python3 through its environment (/proc/<pid>/environ is owner-only), not argv.
 #
-# Prints SENT or FAIL (exit 0 / 1). Appends one line per call to state/qf-alert.log: time, result, HTTP code and the
-# text (newlines folded). The token and chat id are never printed or logged.
+# Prints SENT or FAIL (exit 0 / 1; 2 = usage). Appends one line per call to state/qf-alert.log: time, result, HTTP code
+# or curl exit code, and the text (newlines folded). The token and chat id are never printed or logged. A message that
+# was sent stays SENT/exit 0 even if the log can't be written.
 #
-# Env (tests only): QF_ALERT_ROOT overrides the stack root (default: this script's repo).
+# Env (tests only): QF_ALERT_ROOT overrides the stack root; it must be under ${TMPDIR:-/tmp}, and only then is curl
+# taken from PATH (a stub) instead of /usr/bin/curl.
 set -uo pipefail
 
-ROOT="${QF_ALERT_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
+CURL=/usr/bin/curl
+PY=/usr/bin/python3
+if [ -n "${QF_ALERT_ROOT:-}" ]; then
+  case "$QF_ALERT_ROOT" in "${TMPDIR:-/tmp}"/*) ;; *) echo "FAIL: QF_ALERT_ROOT is for tests (under ${TMPDIR:-/tmp})"; exit 1 ;; esac
+  ROOT=$QF_ALERT_ROOT; CURL=curl
+else
+  ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+fi
 LOG="$ROOT/state/qf-alert.log"
 MAX=4000   # Telegram's limit is 4096 characters
 
@@ -20,26 +31,36 @@ if [ $# -ne 1 ] || [ -z "$1" ]; then echo "usage: qf-alert.sh \"<text>\"" >&2; e
 text=$1
 [ "${#text}" -le $MAX ] || text="${text:0:$MAX}…"
 
-log() {   # result http_code
-  mkdir -p "$(dirname "$LOG")"
-  printf '%s\t%s\t%s\t%s\n' "$(date '+%F %T')" "$1" "$2" "$(printf '%s' "$text" | tr '\n\t' '  ')" >> "$LOG"
+log() {   # result code; never fatal
+  { mkdir -p "$(dirname "$LOG")" && printf '%s\t%s\t%s\t%s\n' "$(date '+%F %T')" "$1" "$2" \
+      "$(printf '%s' "$text" | tr '\n\t' '  ')" >> "$LOG"; } 2>/dev/null || true
 }
 fail() { echo "FAIL: $1"; log FAIL "${2:--}"; exit 1; }
 
-# Only the two keys are read from .env, line by line: nothing else in it is sourced or executed.
-env_get() { awk -F= -v k="$1" '$1==k {sub(/^[^=]*=/, ""); gsub(/^["\047]|["\047]$/, ""); print; exit}' "$ROOT/.env" 2>/dev/null; }
+# Only the two keys are read from .env, line by line; nothing in it is sourced or executed. The last assignment wins
+# (as when a shell sources it); an `export ` prefix, CRLF endings and one pair of matching quotes are accepted.
+env_get() {
+  awk -v k="$1" '{ sub(/\r$/, ""); sub(/^[ \t]*export[ \t]+/, "") }
+    index($0, k "=") == 1 { v = substr($0, length(k) + 2)
+      if (v ~ /^".*"$/ || v ~ /^\047.*\047$/) v = substr(v, 2, length(v) - 2)
+      last = v } END { if (last != "") print last }' "$ROOT/.env" 2>/dev/null
+}
 token=$(env_get TELEGRAM_BOT_TOKEN)
 chat=$(env_get TELEGRAM_CHAT_ID)
 if [ -z "$token" ] || [ -z "$chat" ]; then fail "TELEGRAM_BOT_TOKEN or TELEGRAM_CHAT_ID missing in the stack .env"; fi
 [[ "$token" =~ ^[0-9]+:[A-Za-z0-9_-]+$ ]] || fail "TELEGRAM_BOT_TOKEN has an unexpected format"
 [[ "$chat" =~ ^-?[0-9]+$ ]] || fail "TELEGRAM_CHAT_ID has an unexpected format"
 
-body=$(python3 -c 'import json,sys; print(json.dumps({"chat_id": sys.argv[1], "text": sys.argv[2], "disable_web_page_preview": True}))' "$chat" "$text") \
-  || fail "couldn't build the request body"
+body=$(QF_CHAT=$chat QF_TEXT=$text "$PY" -c 'import json, os
+print(json.dumps({"chat_id": os.environ["QF_CHAT"], "text": os.environ["QF_TEXT"], "disable_web_page_preview": True}))') \
+  || fail "couldn't build the request body (python3)"
+rc=0
 code=$(printf 'url = "https://api.telegram.org/bot%s/sendMessage"\n' "$token" \
-  | curl -sS -o /dev/null -w '%{http_code}' --max-time 20 -X POST -K - -H 'Content-Type: application/json' --data-binary @<(printf '%s' "$body") 2>/dev/null) \
-  || fail "curl failed (network?)" "${code:--}"
+  | "$CURL" -q -sS -o /dev/null -w '%{http_code}' --max-time 20 -X POST -K - -H 'Content-Type: application/json' \
+      --data-binary @<(printf '%s' "$body") 2>/dev/null) || rc=$?
 unset token
+[ "$rc" = 0 ] || fail "curl exit $rc (6 = DNS, 7 = connect, 28 = timeout, 35/60 = TLS)" "curl-$rc"
 [ "$code" = 200 ] || fail "Telegram answered HTTP $code" "$code"
 echo SENT
 log SENT "$code"
+exit 0

@@ -2,7 +2,7 @@
 
 ## 2026-12-04 — qf-alert.sh (this PR)
 
-- `scripts/qf-alert.sh "<text>"`: one Telegram ALERT from a Claude session; the script reads the bot creds itself, prints SENT/FAIL, logs to `state/qf-alert.log`. Quality-framework ALERTs go through it (plus the on-screen line and `spd-say`). Not yet sent for real from a session: the first real use is right after merge.
+- `scripts/qf-alert.sh "<text>"`: one Telegram ALERT from a Claude session; the script reads the bot creds itself, prints SENT/FAIL, logs to `state/qf-alert.log`. Quality-framework ALERTs go through it (plus the on-screen line and `spd-say`). Not yet sent for real from a session: the first real use is right after merge. One Codex round applied; known limit: a caller that controls PATH in test mode or can read its own processes' pipes could still see the token, so this protects against accidental exposure, not a hostile caller.
 
 ## 2026-12-04 — check-stack-freshness E2BIG (this PR, stacked on #483)
 
