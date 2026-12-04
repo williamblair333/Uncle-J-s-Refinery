@@ -1,5 +1,10 @@
 # Handoff — Uncle J's Refinery
 
+## 2026-12-04 — check-stack-freshness E2BIG (this PR, stacked on #483)
+
+- The compare JSON no longer goes through the environment (it broke every later command once a package was ~200+ commits behind). stack-alerts-send's daily check depends on this script.
+- Known, not fixed: a temp file can be left in /tmp if the script is interrupted mid-download; a pre-existing `xargs` path (line ~173) could fail on a pathological compose comment (Codex).
+
 ## 2026-12-04 — tc-vmh-02 hand-back gaps 7, 9, 10 (this PR)
 
 - install.sh wires the post-merge hook (non-interactive default), pins the embedding canary, and applies the doctor's jcodemunch-sessionstart and keybindings migrations. Static tests only: the install itself wasn't rerun here.

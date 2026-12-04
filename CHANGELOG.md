@@ -2,6 +2,11 @@
 
 ---
 
+## 2026-12-04 — check-stack-freshness: "Argument list too long" after a big GitHub compare
+
+- **Fixed:** `show_commits_since` exported the whole GitHub compare JSON as an environment variable. For a package far behind (jcodemunch-mcp, 234 commits on 12-04) that one string is over Linux's 128 KiB per-string limit, so every later command in the script (curl, awk) failed with "Argument list too long" and the run ended 126. The JSON now goes through a temp file. Also: the "... N more commits" line used shell-only names inside Python, so it never printed.
+- 1 regression test (`tests/test_check_stack_freshness_env.py`: stub curl serves a ~300 KiB compare; npm/uvx/docker/git stubbed), failing on the old script with the original two errors. One Codex round (cleanup made non-fatal).
+
 ## 2026-12-04 — install.sh does gaps 7, 9 and 10 itself
 
 - **Fixed (tc-vmh-02 hand-back, gaps 7/9/10):** a fresh `install.sh --non-interactive` passed verify.sh but failed health on three things it should do itself.
