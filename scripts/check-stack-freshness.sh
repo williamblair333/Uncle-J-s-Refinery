@@ -58,13 +58,17 @@ gh_compare_ahead() {
 
 # Print the commit messages between base_sha and HEAD (up to 15).
 show_commits_since() {
-  local repo=$1 base=$2
-  _GH_COMPARE=$(_gh_curl "https://api.github.com/repos/$repo/compare/${base}...HEAD" 2>/dev/null || true)
-  export _GH_COMPARE
-  python3 - << 'PYEOF' 2>/dev/null || true
-import sys, json, os
+  local repo=$1 base=$2 tmp
+  # The compare JSON goes through a temp file, never the environment. It used to be exported as _GH_COMPARE:
+  # for a package far behind (234 commits, 2026-12-04) that is one env string over Linux's 128 KiB per-string
+  # limit, so every later exec in this script (curl, awk, jq) failed with "Argument list too long".
+  tmp=$(mktemp) || return 0
+  _gh_curl "https://api.github.com/repos/$repo/compare/${base}...HEAD" > "$tmp" 2>/dev/null || true
+  python3 - "$tmp" << 'PYEOF' 2>/dev/null || true
+import sys, json
 try:
-    data = json.loads(os.environ.get('_GH_COMPARE', '{}'))
+    with open(sys.argv[1]) as f:
+        data = json.load(f)
     commits = data.get('commits', [])
     for c in commits[-15:]:
         sha  = c['sha'][:7]
@@ -72,10 +76,12 @@ try:
         msg  = c['commit']['message'].split('\n')[0][:80]
         print(f"    {sha}  ({date})  {msg}")
     if len(commits) > 15:
-        print(f"    {DIM}... {len(commits) - 15} more commits{NC}")
+        # Was f"{DIM}…{NC}": names that only exist in the shell, so the NameError hid this line.
+        print(f"    ... {len(commits) - 15} more commits")
 except Exception:
     pass
 PYEOF
+  rm -f "$tmp" || true   # cleanup must never stop the remaining checks (set -e)
 }
 
 # Check a git-tracked package: compare locked SHA against GitHub HEAD.
