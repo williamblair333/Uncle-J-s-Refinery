@@ -1,0 +1,134 @@
+"""Scan added diff lines for secrets and report locations without exposing values (gate qf/secret-scan).
+
+Named leak_scan.py because the repo's .gitignore ignores *secret* paths.
+"""
+
+import ast
+from collections import Counter
+from fnmatch import fnmatchcase
+from math import log2
+import re
+import subprocess
+
+if __package__:
+    from .common import FAIL, PASS, gate_parser, load_config, run_gate
+else:
+    from common import FAIL, PASS, gate_parser, load_config, run_gate
+
+
+PATTERNS = tuple((name, re.compile(pattern)) for name, pattern in (
+    ("AWS access key ID", r"\bAKIA[0-9A-Z]{16}\b"),
+    ("GitHub token", r"\bgh[pousr]_[A-Za-z0-9_]{36,}\b"),
+    ("Anthropic API key", r"\bsk-ant-[A-Za-z0-9\-_]{50,}\b"),
+    ("OpenAI API key", r"\bsk-(proj-)?[A-Za-z0-9\-_]{40,}\b"),
+    ("Google API key", r"\bAIza[0-9A-Za-z\-_]{35}\b"),
+    ("Slack token", r"\bxox[abprs]-[A-Za-z0-9\-]{10,}\b"),
+    ("Stripe key", r"\b(sk|pk|rk)_(live|test)_[A-Za-z0-9]{24,}\b"),
+    ("1Password service token", r"\bops_[A-Za-z0-9+/=]{40,}\b"),
+    # The two secrets this stack actually holds (manager review of #487): the Telegram bot token and Gitea tokens.
+    ("Telegram bot token", r"\b\d{8,10}:[A-Za-z0-9_-]{35}\b"),
+    ("Gitea token in an Authorization header", r"(?i)authorization:\s*token\s+[0-9a-f]{40}\b"),
+    ("PEM private key header", r"-----BEGIN\s+(RSA|DSA|EC|OPENSSH|PGP|ENCRYPTED|PRIVATE)(\s+PRIVATE)?\s+KEY-----"),
+    ("Gitea/generic 40-hex token assigned to a token-like name", r"""(?i)(token|secret|password|passwd|api[_-]?key)\s*[:=]\s*['"]?[0-9a-f]{40}\b"""),
+    ("secret-like assignment", r"""(?i)\b(api[_-]?key|api[_-]?secret|auth[_-]?token|access[_-]?token|secret[_-]?key|private[_-]?key|passphrase)\s*[:=]\s*['"][^'"\s]{12,}['"]"""),
+))
+HUNK = re.compile(r"^@@ -\d+(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
+CANDIDATE = re.compile(r"""(["'])([^"'\r\n]{24,})\1|\b[\w.-]+\s*[:=]\s*([^\s'"]{24,})""")
+HEX = re.compile(r"[0-9a-fA-F]+")
+PATH_OR_URL = re.compile(
+    r"(?:[a-zA-Z][a-zA-Z0-9+.-]*://|(?:[a-zA-Z]:)?[/\\]|(?:\.{1,2}|~)[/\\])\S+"
+    r"|[\w.-]+(?:[/\\][\w.-]+){2,}|[\w.-]+[/\\][\w.-]+\.[a-zA-Z0-9]{1,10}"
+)
+
+
+def added_lines(diff):
+    path = None
+    old_left = new_left = number = 0
+    for line in diff.split("\n"):
+        if old_left or new_left:
+            marker, content = line[:1], line[1:]
+            if marker == "+":
+                yield path, number, content
+            if marker in ("-", " "):
+                old_left -= 1
+            if marker in ("+", " "):
+                number += 1
+                new_left -= 1
+        elif line.startswith("diff --git "):
+            path = None
+        elif line.startswith("+++ "):
+            name = line[4:].removesuffix("\t")
+            if name.startswith('"'):
+                name = ast.literal_eval(name).encode("latin-1").decode("utf-8", errors="replace")
+            path = name.removeprefix("b/") if name != "/dev/null" else None
+        elif path and (match := HUNK.match(line)):
+            old_count, start, new_count = match.groups()
+            old_left = int(old_count or 1)
+            new_left = int(new_count or 1)
+            number = int(start)
+
+
+def high_entropy(line):
+    for match in CANDIDATE.finditer(line):
+        value = match[2] if match[2] is not None else match[3].rstrip(",;)]}")
+        # Source strings can encode several separate lines of fixture or config data.
+        for segment in re.split(r"\\[nr]", value):
+            if len(segment) < 24 or HEX.fullmatch(segment) or PATH_OR_URL.fullmatch(segment):
+                continue
+            counts = Counter(segment)
+            probabilities = (count / len(segment) for count in counts.values())
+            if -sum(p * log2(p) for p in probabilities) >= 4.5:
+                return True
+    return False
+
+
+def scan(diff, paths=(), regexes=()):
+    allowed = [re.compile(pattern) for pattern in regexes]
+    for path, number, line in added_lines(diff):
+        if any(fnmatchcase(path, pattern) for pattern in paths):
+            continue
+        if any(pattern.search(line) for pattern in allowed):
+            continue
+        names = [name for name, pattern in PATTERNS if pattern.search(line)]
+        if high_entropy(line) and not names:
+            names.append("high entropy")
+        for name in names:
+            yield f"{path}:{number} {name}"
+
+
+def evaluate(argv, run):
+    parser = gate_parser()
+    parser.add_argument("--repo-dir", required=True)
+    parser.add_argument("--base-sha", required=True)
+    parser.add_argument("--head-sha", required=True)
+    args = parser.parse_args(argv)
+    settings = load_config(args.config).get("secret_scan", {})
+    paths, regexes = settings.get("paths", []), settings.get("regexes", [])
+    for values in (paths, regexes):
+        if not isinstance(values, list) or not all(isinstance(value, str) and value for value in values):
+            raise ValueError("Invalid secret_scan allowlist")
+    if any(re.fullmatch(r"[0-9a-fA-F]{4,64}", sha) is None for sha in (args.base_sha, args.head_sha)):
+        raise ValueError("Expected Git commit SHAs")
+    diff = run(
+        ["git", "-C", args.repo_dir, "-c", "core.quotePath=true", "diff", "--unified=0",
+         "--no-color", "--no-ext-diff", "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/",
+         f"{args.base_sha}...{args.head_sha}", "--"],
+        capture_output=True,
+    )
+    if diff.returncode:
+        return FAIL, f"git diff failed (exit {diff.returncode})"
+    output = diff.stdout
+    if isinstance(output, bytes):
+        output = output.decode("utf-8", errors="replace")
+    findings = list(scan(output, paths, regexes))
+    if findings:
+        return FAIL, f"{len(findings)} finding(s): {', '.join(findings[:5])}"
+    return PASS, "no secrets found in added lines"
+
+
+def main(argv=None, runner=subprocess.run):
+    return run_gate("secret_scan", lambda: evaluate(argv, runner))
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

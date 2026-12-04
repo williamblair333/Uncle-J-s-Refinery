@@ -1,0 +1,91 @@
+"""Offline unit tests for the break-glass audit."""
+
+from contextlib import redirect_stdout
+from io import StringIO
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+from unittest.mock import Mock
+
+import break_glass_audit
+
+
+class BreakGlassAuditTests(unittest.TestCase):
+    def setUp(self):
+        temp = TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.directory = Path(temp.name)
+        self.output = self.directory / "report.json"
+        self.records = self.directory / "records"
+        self.records.mkdir()
+        self.args = ["--owner", "bill", "--repos", "spore,Uncle-J-s-Refinery",
+                     "--since", "2026-12-01", "--records", str(self.records),
+                     "--json", str(self.output)]
+        self.merged_at = "2026-12-01T12:00:00Z"
+
+    def pr(self, number, **overrides):
+        return {
+            "number": number, "merged": True, "merged_at": self.merged_at,
+            "merged_by": {"login": "merger"}, "base": {"ref": "main"},
+            "head": {"sha": f"sha{number}"}, **overrides,
+        }
+
+    def api(self, path):
+        prefix = "/api/v1/repos/bill/"
+        if path == prefix + "Uncle-J-s-Refinery/branch_protections":
+            return []
+        if path == prefix + "Uncle-J-s-Refinery/pulls?state=closed&limit=50&page=1":
+            return []
+        root = prefix + "spore"
+        if path == root + "/branch_protections":
+            return [
+                {"rule_name": "release", "protected_file_patterns": "*"},
+                {"branch_name": "main", "protected_file_patterns": "policy/*; *.lock",
+                 "enable_status_check": True, "status_check_contexts": ["ci/test"]},
+            ]
+        if path == root + "/pulls?state=closed&limit=50&page=1":
+            return [self.pr(1), self.pr(2), self.pr(3), self.pr(4),
+                    self.pr(5, merged=False, merged_at=None),
+                    self.pr(7, merged_at="2026-11-30T12:00:00Z")] + [
+                        self.pr(number, merged=False, merged_at=None) for number in range(100, 144)
+                    ]
+        if path == root + "/pulls?state=closed&limit=50&page=2":
+            return [self.pr(6)]
+        for number in (1, 2, 3, 4, 6):
+            if path == root + f"/pulls/{number}/files?limit=50&page=1":
+                return [{"filename": "uv.lock" if number == 1 else "ordinary.py"}]
+            if path == root + f"/commits/sha{number}/statuses?limit=50&page=1":
+                created_at = "2026-12-01T12:00:01Z" if number == 2 else self.merged_at
+                state_field = "status" if number == 4 else "state"
+                return [{"context": "ci/test", state_field: "success", "created_at": created_at}]
+        self.fail(f"Unexpected API request {path}")
+
+    def test_flags_separately_and_skips_clean_old_and_unmerged(self):
+        (self.records / "manual.json").write_text(json.dumps({"repo": "bill/spore", "pr": 3}))
+        (self.records / "20261201T120000Z-bill-spore-6.json").write_text('{"rule_name": "main"}')
+        stdout = StringIO()
+        with redirect_stdout(stdout):
+            code = break_glass_audit.main(self.args, api=self.api)
+        self.assertEqual(code, 0)
+        records = json.loads(self.output.read_text())
+        self.assertEqual([(record["pr"], record["flags"]) for record in records], [
+            (1, ["protected_file"]), (2, ["missing_status"]), (3, ["break_glass_record"]),
+            (6, ["break_glass_record"]),
+        ])
+        self.assertEqual(stdout.getvalue().splitlines(), [
+            f"bill/spore#{record['pr']} merged {self.merged_at} by merger: {record['flags'][0]}"
+            for record in records
+        ] + ["4 flagged PR(s)"])
+
+    def test_api_error_exits_two_and_hides_exception_details(self):
+        stdout = StringIO()
+        with redirect_stdout(stdout):
+            code = break_glass_audit.main(self.args, api=Mock(side_effect=OSError("sensitive detail")))
+        self.assertEqual(code, 2)
+        self.assertEqual(stdout.getvalue(), "Audit failed: OSError\n")
+        self.assertFalse(self.output.exists())
+
+
+if __name__ == "__main__":
+    unittest.main()

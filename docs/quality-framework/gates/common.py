@@ -1,0 +1,81 @@
+"""Shared CLI, configuration and Gitea helpers for the floor gates."""
+
+import argparse
+import json
+import os
+import tomllib
+from urllib.parse import quote
+from urllib.request import HTTPRedirectHandler, Request, build_opener
+
+DEFAULT_GITEA_URL = "http://10.0.0.100:3000"
+PASS = "PASS"
+FAIL = "FAIL"
+NOT_CONFIGURED = "NOT-CONFIGURED"
+
+
+class ArgumentParser(argparse.ArgumentParser):
+    def error(self, message):
+        raise ValueError(message)
+
+
+def gate_parser():
+    parser = ArgumentParser(add_help=False)
+    parser.add_argument("--config", required=True, help="Path to the base branch's gates.toml")
+    return parser
+
+
+def load_config(path):
+    with open(path, "rb") as source:
+        return tomllib.load(source)
+
+
+def run_gate(name, evaluate):
+    try:
+        status, reason = evaluate()
+    except Exception as exc:
+        status, reason = FAIL, type(exc).__name__
+    token = os.environ.get("GITEA_TOKEN")
+    if token:
+        reason = reason.replace(token, "[redacted]")
+    print(f"{status} {name}: {' '.join(reason.splitlines())}")
+    return 0 if status == PASS else 1
+
+
+class NoRedirects(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def gitea_get(path):
+    token = os.environ["GITEA_TOKEN"]
+    if not token.strip():
+        raise ValueError("Empty GITEA_TOKEN")
+    base_url = os.environ.get("GITEA_URL", DEFAULT_GITEA_URL).rstrip("/")
+    request = Request(
+        base_url + path,
+        headers={"Authorization": f"token {token}", "Accept": "application/json"},
+    )
+    with build_opener(NoRedirects()).open(request, timeout=30) as response:
+        return json.load(response)
+
+
+def repo_endpoint(owner, repo):
+    return f"/api/v1/repos/{quote(owner, safe='')}/{quote(repo, safe='')}"
+
+
+def get_list(get, path):
+    items = get(path)
+    if not isinstance(items, list) or not all(isinstance(item, dict) for item in items):
+        raise ValueError("Expected a list of objects from Gitea")
+    return items
+
+
+def paginated(get, path):
+    separator = "&" if "?" in path else "?"
+    page = 1
+    while True:
+        items = get_list(get, f"{path}{separator}limit=50&page={page}")
+        yield from items
+        if len(items) < 50:
+            return
+        page += 1
