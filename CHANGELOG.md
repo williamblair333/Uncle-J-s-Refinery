@@ -2,6 +2,11 @@
 
 ---
 
+## 2026-12-04 — Quality framework item 6, step 1: rootless CI daemons
+
+- **Changed (docs):** HANDOFF records item 6 step 1: three rootless Docker daemons (one per repo that runs Docker in CI) installed by William and verified; runner cutover not started; socket probes, baselines and the cutover order live in the git-ignored `council/` notes.
+- **Moved:** the 03:00 auto-maintain commit that landed on local main (6f90903) went to branch `chore/post-upgrade-sync-20261204`, PR #476, unpushed main reset to origin.
+
 ## 2026-12-03 — Session end: item 5 merged, item 6 planned
 
 - **Changed (docs):** HANDOFF records the session end: #474 merged (break-glass), the item 6 plan awaiting approval, the CI Docker-socket exposure confirmed on a live job.

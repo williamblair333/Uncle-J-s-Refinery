@@ -1,5 +1,15 @@
 # Handoff — Uncle J's Refinery
 
+## 2026-12-04 session end — START HERE: item 6 step 1 done; next is cutover step 2
+
+- **State:** three rootless Docker daemons live and verified on dma64 (`ci-hearth`, `ci-moneymaker`, `ci-foc`; William ran install + verify, all PASS incl. every cross-repo deny; 103 GiB free). **Nothing registered**; the live runner `dma64-docker` is untouched, so CI jobs still get the host's root Docker socket. Don't approve CI on agent PRs until the cutover.
+- **Next (cutover step 2):** jigsaw (inbox request) and agency-imaging (Gitea issue #29) move off `ubuntu-latest`, `debian-13` first, `ubuntu-24.04` only if CI fails there (reason recorded). Each needs green CI on the new label before cutover step 5. Then step 3: register the three runners with the test label `qf-rootless` (`council/item6-sudo.sh register`), run the full probe set (`council/probe-after.yml`, incl. c6) and Refinery's/spore's full CI on a socket-less test runner.
+- **Decisions (William, 12-03/04):** option B (one rootless user/daemon per Docker repo); status account = Code-write, recorded deviation; spore proposes its time budget; agency-imaging/jigsaw to a new label; gurl and M2TWEOP-library left (queue forever if triggered); PR and main jobs of one repo share its daemon (accepted, revisit at item 6 step 4); daily prune re-pulls most images (accepted).
+- **Open for William:** canary registration-token reset (click in the web UI; the API POST and CLI don't replace an active token — DB-checked); PR #476 (auto-maintain's 03:00 commit to main, moved to a branch); root daemon build cache (87.7 GB) prune after the after-baselines.
+- **Where it all is (git-ignored, dma64 only):** `council/item6-plan.md` (decisions, backlog), `council/item6-answers-2026-12-04.md` (all answers, cutover order, findings), `council/item6-sudo.sh` + `item6-sudo-test.sh` (27/27 stub test), `council/probe-after.yml`, `council/item6-baseline-durations.md`.
+- **The council files are also in** bill/gitea-infra PR #35 (`qf-item6/`, open).
+- **Every report in this effort:** Codex reviews it against PLAN.md before William sees it.
+
 ## 2026-12-03 session end — START HERE: item 6 plan waits for William's approval
 
 - **Quality framework Stage 1:** items 1, 2, 4 and 5 done; item 3 done except its parked backlog. #471-#474 all merged by break-glass (RESTORED OK each time).
