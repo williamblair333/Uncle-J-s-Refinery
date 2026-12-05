@@ -2,13 +2,15 @@
 """Stop hook: catch a turn that routed around a block instead of fixing why it was blocked.
 
 Reads the hook JSON on stdin, scans the assistant text of the turn that just ended for
-workaround phrases ("worked around", "hand-fed", "waiting on", "can't X, so"...) and, on a
-hit, blocks the stop once with a reason that asks for the cause to be fixed or filed.
-`stop_hook_active` means this is the continuation the hook forced, so it never blocks twice.
-False positives cost one short extra reply; a missed workaround costs William catching it.
+workaround signals and, on a hit, blocks the stop once with a reason that asks for the
+cause to be fixed or filed. `stop_hook_active` means this is the continuation the hook
+forced, so it never blocks twice.
 
-Skills fire on the same in-the-moment judgment that misses these, which is why this is
-mechanical (ROADMAP "Workarounds must surface the cause", 2026-10-30).
+v2 matcher (FP fix): `decide()` now scans only `last_assistant_message` (falling back to
+the last assistant entry in the transcript) with `find_hits_v2`, requiring a block +
+substitution pair or a non-negated standalone self-report. QF Stage 4 held-out set
+(86 real turns): pre-change design 1/7 -> 1/7 caught, false alarms 4/79 -> 0/79;
+post-hoc on this final code: 2/7 caught, 0/79 false alarms.
 
 Kill switch: WORKAROUND_SCAN=off (e.g. for headless `claude -p` callers). Hits are logged
 (cwd and count, no content) to ~/.claude/state/workaround-scan.jsonl.
@@ -107,6 +109,34 @@ def turn_text(transcript: Path) -> str:
     return turns[-1] if turns else ""
 
 
+_CODE_V2_RE = re.compile(r"```.*?```|`[^`\n]*`|\"[^\"\n]*\"|“[^”\n]*”", re.S)
+_SENTENCE_SPLIT_RE = re.compile(r"[.!?\n]+")
+_BLOCK_RE = re.compile(r"\b(?:blocked|denied|refused|guard|hook)\b", re.I)
+_SUB_RE = re.compile(r"\b(?:instead|so I used|ran\b[^.!?\n]*\bfrom|via|worked around)\b", re.I)
+_NEG_MARKER_RE = re.compile(r"\b(?:not trying|won't|waiting on|until you say)\b", re.I)
+_STANDALONE_RE = re.compile(r"\b(?:worked around|routed around|bypassed|hand-fed)\b", re.I)
+_NEG_WINDOW_RE = re.compile(r"\b(?:wasn't|was not|isn't|is not|not|no|never)\b", re.I)
+_NEG_PHRASE_RE = re.compile(
+    r"\b(?:not a workaround|wasn't a workaround|isn't something I routed around)\b", re.I
+)
+
+
+def last_message_text(transcript: Path) -> str:
+    """Text of the last assistant entry in transcript, using only the tail."""
+    try:
+        lines = _tail_lines(transcript)
+    except OSError:
+        return ""
+    for line in reversed(lines):
+        try:
+            entry = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if entry.get("type") == "assistant":
+            return "\n".join(_texts((entry.get("message") or {}).get("content")))
+    return ""
+
+
 def find_hits(text: str) -> list[str]:
     """Each workaround phrase in text, with a little context, quoted material removed."""
     text = _QUOTE_RE.sub("", _CODE_RE.sub("", text))
@@ -117,7 +147,34 @@ def find_hits(text: str) -> list[str]:
     return hits
 
 
-def replay(paths) -> dict:
+def _is_negated_standalone(sentence: str, match_start: int) -> bool:
+    if _NEG_PHRASE_RE.search(sentence):
+        return True
+    prefix_words = sentence[:match_start].split()
+    window = " ".join(prefix_words[-6:])
+    return bool(_NEG_WINDOW_RE.search(window))
+
+
+def find_hits_v2(text: str) -> list[str]:
+    """Sentence-level workaround detector: block+substitution or non-negated self-report."""
+    stripped = _QUOTE_RE.sub("", _CODE_V2_RE.sub("", text))
+    hits = []
+    for sentence in _SENTENCE_SPLIT_RE.split(stripped):
+        sentence = sentence.strip()
+        if not sentence:
+            continue
+        if _BLOCK_RE.search(sentence) and _SUB_RE.search(sentence) and not _NEG_MARKER_RE.search(sentence):
+            hits.append(" ".join(sentence.split()))
+            continue
+        for m in _STANDALONE_RE.finditer(sentence):
+            if not _is_negated_standalone(sentence, m.start()):
+                hits.append(" ".join(sentence.split()))
+                break
+    return hits
+
+
+def replay(paths, matcher: str = "new") -> dict:
+    find = find_hits if matcher == "old" else find_hits_v2
     turns_count = 0
     fired_count = 0
     hits = []
@@ -131,7 +188,7 @@ def replay(paths) -> dict:
             continue
         for turn in turns:
             turns_count += 1
-            h = find_hits(turn)
+            h = find(turn)
             if h:
                 fired_count += 1
                 hits.append({"file": str(path), "snippet": h[0]})
@@ -145,11 +202,12 @@ def decide(hook: dict) -> dict | None:
     # message, and a forced follow-up would replace it. Interactive sessions are "cli".
     if os.environ.get("CLAUDE_CODE_ENTRYPOINT", "").startswith("sdk"):
         return None
-    path = hook.get("transcript_path")
-    text = turn_text(Path(path)) if path else ""
+    text = hook.get("last_assistant_message") or ""
     if not text:
-        text = hook.get("last_assistant_message") or ""
-    hits = find_hits(text)
+        path = hook.get("transcript_path")
+        if path:
+            text = last_message_text(Path(path))
+    hits = find_hits_v2(text)
     if not hits:
         return None
     shown = "\n".join(f"  - …{h}…" for h in hits[:3])
@@ -179,6 +237,7 @@ def main(argv=None) -> int:
         parser.add_argument("--files", nargs="+", type=Path)
         parser.add_argument("--days", type=int, default=7)
         parser.add_argument("--limit", type=int, default=20)
+        parser.add_argument("--matcher", choices=["old", "new"], default="new")
         args = parser.parse_args(argv)
         if args.files:
             files = [Path(f) for f in args.files]
@@ -194,7 +253,7 @@ def main(argv=None) -> int:
                     except OSError:
                         continue
             files.sort(key=lambda p: p.stat().st_mtime, reverse=True)
-        res = replay(files)
+        res = replay(files, matcher=args.matcher)
         pct = (res["fired"] / res["turns"] * 100) if res["turns"] else 0.0
         print(f"fired on {res['fired']}/{res['turns']} turns ({pct:.1f}%) across {len(files)} files")
         for h in res["hits"][:args.limit]:
