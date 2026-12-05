@@ -7,6 +7,10 @@
 - Added a nightly audit of Gitea branch protection and runner inventory drift, including required file protection and push and admin-merge settings on `main`. Reports contain names and counts only.
 - **Not scheduled.** William runs `bash scripts/qf-drift-audit.sh --update-baseline` and `--check` manually before installing with `--install-cron`. After an approved change, only an explicit `--update-baseline` changes the baseline.
 
+## 2026-12-05 — tests ignore an open freeplay session on the host
+
+- **Fixed:** `tests/conftest.py` sets `FREEPLAY_IGNORE=1` for test_comfy, test_gpu_watch and test_render_gpu_local_claude. An open `freeplay` game session made `render_gpu.restore()` keep Heretic parked, so 10 tests failed locally while CI passed.
+
 ## 2026-12-05 — QF weekly digest
 
 - **Added:**

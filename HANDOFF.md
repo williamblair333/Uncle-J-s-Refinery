@@ -7,6 +7,11 @@
 - The baseline lives in `~/.local/state/quality-framework/drift-baseline` by default. Update it only after an approved change by running `--update-baseline` explicitly.
 - Live trial (2026-12-05, read-only, baseline in a scratch dir): both repos' `main` rules already meet the required-pattern, push, force-push and admin-override checks (`no drift`, exit 0). After flipping one key and dropping one runner from the copy, it reported `spore main: changed keys: enable_force_push` and `runners: +1 -0 (names: …)`, exit 1.
 
+## 2026-12-05 — GPU tests no longer depend on host freeplay state
+
+- 10 local-only failures (7 test_comfy, test_render_gpu_local_claude lease test, test_gpu_watch sigkilled-holder test) were a `freeplay` game session open since 2026-12-01: `render_gpu.restore()` leaves Heretic parked while one is open, by design. An autouse fixture in `tests/conftest.py` now sets `FREEPLAY_IGNORE=1` for those three modules only; the modules that test the game-session path (test_render_gpu.py, test_heretic_sh.py) still control it themselves.
+- The host session itself is William's: `freeplay status` showed llama-heretic, chatterbox, whisper, searxng and chesslab-overnight.timer stopped since 12-01; `freeplay restore` brings them back.
+
 ## 2026-12-05 — QF weekly digest (this PR)
 
 - `scripts/qf_weekly_digest.py` writes a **counts-only** weekly digest to `state/qf-weekly-digest/<YYYY-Www>.md` and `latest.md`. It covers guard blocks per guard with the change from the previous week, delegate calls per backend (ok and failed), workaround-scan hits, sequence flags and sudo handoffs (rolling 7 days, from the replay reports), meta-questions, and break-glass records. The Stage 2 review quota shows as "not measurable yet" until the runner-owned ledger exists.

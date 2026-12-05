@@ -20,3 +20,17 @@ def _private_agy_logs(tmp_path_factory, monkeypatch):
     (logs / "src").mkdir()
     monkeypatch.setenv("DELEGATE_AGY_LOG_SRC", str(logs / "src"))
     monkeypatch.setenv("DELEGATE_AGY_LOG_DIR", str(logs / "copies"))
+
+
+# Modules whose GPU tests assume no freeplay game session is open on the host.
+_FREEPLAY_BLIND = {"test_comfy", "test_gpu_watch", "test_render_gpu_local_claude"}
+
+
+@pytest.fixture(autouse=True)
+def _ignore_host_freeplay(request, monkeypatch):
+    # An open `freeplay` session on the host makes render_gpu.restore() leave Heretic parked on purpose,
+    # so these tests failed locally but passed in CI (2026-12-05: a session open since 12-01 broke 10).
+    # Tests that exercise the game-session path (test_render_gpu.py, test_heretic_sh.py) set or clear
+    # FREEPLAY_IGNORE themselves; a test here can still delenv it on top.
+    if request.module.__name__.rsplit(".", 1)[-1] in _FREEPLAY_BLIND:
+        monkeypatch.setenv("FREEPLAY_IGNORE", "1")
