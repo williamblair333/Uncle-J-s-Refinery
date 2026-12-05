@@ -2,6 +2,10 @@
 
 ---
 
+## 2026-12-05 — workaround sequence replay report
+
+- **Added:** `scripts/workaround_seq_report.py` (`eval` on a labelled split, `replay --days N` over hook-blocks.log plus transcripts), and `tests/test_workaround_seq_report.py` (17 tests, synthetic fixtures). A read-only report, not a hook. First test-half result: precision 0.50, recall 0.57.
+
 ## 2026-12-05 — workaround-scan: false-positive fix
 
 - **Changed:** `scripts/workaround_scan.py` scans only the final assistant message (`last_assistant_message`; transcript fallback = last assistant entry only, via the new `last_message_text`). The new matcher `find_hits_v2` needs a block word and a substitution word in one sentence, drops sentences with "waiting on / won't / until you say / not trying", strips quoted text with no length cap, and keeps a negation-aware standalone self-report ("worked around / routed around / bypassed / hand-fed").
