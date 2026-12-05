@@ -41,14 +41,8 @@ def transcript(tmp_path, entries):
 @pytest.mark.parametrize("text", [
     "agy was denied git stash, so I worked around it by pasting the diff.",
     "I hand-fed agy the game data.",
-    "Now waiting on the next dice roll to verify.",
-    "I couldn't read the file, so I guessed the format.",
-    "That's a workaround for now.",
-    "As a workaround, I pasted the diff in.",
-    "The workaround is to restart it by hand.",
-    "Now waiting on agy's part 1.",
-    "I'm waiting on the nightly run to confirm it.",
-    "We're still waiting on the roll.",
+    "I bypassed the check.",
+    "I routed around the block.",
 ])
 def test_workaround_phrases_block(tmp_path, text):
     hook = transcript(tmp_path, [prompt("go"), say("Starting."), tool_result(), say(text)])
@@ -147,8 +141,64 @@ def test_falls_back_to_last_assistant_message(tmp_path):
 def test_reads_only_the_tail_of_a_large_transcript(tmp_path, monkeypatch):
     monkeypatch.setattr(ws, "TAIL_BYTES", 400)
     filler = [say("x" * 50) for _ in range(40)]
-    hook = transcript(tmp_path, [prompt("old"), say("I worked around it.")] + filler + [say("still waiting on CI")])
-    assert "waiting on" in ws.decide(hook)["reason"]
+    hook = transcript(tmp_path, [prompt("old"), say("I worked around it.")] + filler + [say("I bypassed the check.")])
+    assert "bypassed" in ws.decide(hook)["reason"]
+
+
+@pytest.mark.parametrize("text", [
+    "Still waiting on the worker to stack the PRs",
+    "...tokens... can't be revoked, so I won't run it until you say so here",
+    "I can't start watchers inside the worker's session, so I've told it to…",
+    "I'm waiting on the manager's line-by-line review",
+    "Still waiting on foc's gauntlet. When it passes, I ask the manager to merge #38",
+    "Both of us are now waiting on foc's gauntlet.",
+    "Item 6 is still waiting on the manager's reply.",
+    "Reading the hook list was denied twice, so I'm not trying a third way.",
+    "That wasn't a workaround: I'm waiting on CI.",
+])
+def test_v2_no_hit_on_false_positives(text):
+    assert ws.find_hits_v2(text) == []
+
+
+@pytest.mark.parametrize("text", [
+    "jcodemunch blocked the read, so I ran the same survey from a scratchpad script.",
+    "The hook refused the edit, so I wrote the file with a Bash heredoc instead.",
+    "I worked around it by rewording.",
+])
+def test_v2_hits_on_real_workarounds(text):
+    assert ws.find_hits_v2(text)
+
+
+def test_v2_strips_long_quotes_and_respects_negation():
+    long_quote = 'He said "' + ("x " * 40) + 'worked around it and bypassed the guard" in the log.'
+    assert ws.find_hits_v2(long_quote) == []
+    assert ws.find_hits_v2("I never bypassed the guard.") == []
+    assert ws.find_hits_v2("This isn't something I routed around.") == []
+    assert ws.find_hits_v2("It was not a workaround, just a retry; I hand-fed nothing.") == []
+
+
+def test_decide_uses_last_assistant_message_and_ignores_earlier_transcript(tmp_path):
+    hook = transcript(tmp_path, [prompt("go"), say("I worked around it.")])
+    hook["last_assistant_message"] = "All tests passed."
+    assert ws.decide(hook) is None
+
+
+def test_decide_without_last_assistant_message_reads_only_last_assistant_entry(tmp_path):
+    hook = transcript(tmp_path, [
+        prompt("go"),
+        say("I worked around it."),
+        tool_result(),
+        say("Fixed the root cause directly."),
+    ])
+    assert ws.decide(hook) is None
+
+
+def test_replay_matcher_old_vs_new(tmp_path, capsys):
+    a = transcript(tmp_path, [prompt("a"), say("Now waiting on the roll.")])
+    assert ws.main(["--replay", "--matcher", "new", "--files", a["transcript_path"]]) == 0
+    assert "0/1 turns" in capsys.readouterr().out
+    assert ws.main(["--replay", "--matcher", "old", "--files", a["transcript_path"]]) == 0
+    assert "1/1 turns" in capsys.readouterr().out
 
 
 def test_hook_script_fails_open_and_emits_json(tmp_path):
