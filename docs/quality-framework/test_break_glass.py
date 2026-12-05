@@ -519,6 +519,38 @@ class BreakGlassTests(unittest.TestCase):
         self.assertNotIn("unknown_extra_key", restore_patch)
         self.assertNotIn("enable_push", restore_patch)
 
+    def test_restore_body_includes_block_on_codeowner_reviews(self):
+        saved_rule = {
+            "rule_name": "main",
+            "enable_status_check": True,
+            "status_check_contexts": ["ci/test"],
+            "block_on_codeowner_reviews": True,
+        }
+
+        def fake_api(method, path, body=None):
+            self.calls.append((method, path, body))
+            if method == "GET" and path.endswith("/pulls/17"):
+                return 200, {"state": "open", "merged": False, "base": {"ref": "main"}, "head": {"sha": "sha17"}}
+            if method == "GET" and path == "/api/v1/user":
+                return 200, {"login": "bill"}
+            if method == "GET" and path.endswith("/branch_protections"):
+                return 200, [saved_rule]
+            if method == "POST" and "/statuses/" in path:
+                return 201, {}
+            if method == "PATCH" and path.endswith("/branch_protections/main"):
+                return 200, {}
+            if method == "POST" and path.endswith("/pulls/17/merge"):
+                return 200, {"merged": True}
+            raise AssertionError(f"Unexpected call: {method} {path}")
+
+        rc, _, _, _ = self._run_main(["bill/demo", "17", "codeowner reviews"], fake_api)
+        self.assertEqual(rc, 0)
+        restore_patch = [
+            b for m, p, b in self.calls
+            if m == "PATCH" and p.endswith("/branch_protections/main")
+        ][1]
+        self.assertIs(restore_patch["block_on_codeowner_reviews"], True)
+
     def test_token_never_in_output_when_get_token_fails(self):
         stdout = io.StringIO()
         stderr = io.StringIO()
