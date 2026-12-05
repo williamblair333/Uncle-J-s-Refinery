@@ -666,6 +666,27 @@ else
     warn "tool recipes install failed — run: bash $STACK_ROOT/features/tool-recipes/install.sh"
 fi
 
+# --- 6b4/6b5. product-quality + prompt-triggers hooks (QF Stage 4) -----------
+# Both feature installers edit $HOME/.claude/settings.json idempotently (strip their own
+# marker, re-append, atomic write with a .bak). Skipped where they would wire the wrong place:
+# Windows (scripts/win/ has no dispatcher for these hooks yet) and a CLAUDE_HOME that isn't
+# $HOME/.claude (the feature installers don't honour CLAUDE_HOME).
+_feat_skip=""
+case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) _feat_skip="Windows: these hooks have no win dispatcher yet" ;; esac
+if [ -z "$_feat_skip" ] && [ -n "${CLAUDE_HOME:-}" ] && [ "$(cd "$CLAUDE_HOME" 2>/dev/null && pwd -P)" != "$(cd "$HOME/.claude" 2>/dev/null && pwd -P)" ]; then
+    _feat_skip="CLAUDE_HOME differs from \$HOME/.claude"
+fi
+for _feat in product-quality prompt-triggers; do
+    step "Installing $_feat hooks"
+    if [ -n "$_feat_skip" ]; then
+        warn "skipped $_feat hooks ($_feat_skip) — run by hand if wanted: bash $STACK_ROOT/features/$_feat/install.sh"
+    elif bash "$STACK_ROOT/features/$_feat/install.sh"; then
+        ok "$_feat hooks installed"
+    else
+        warn "$_feat install failed — run: bash $STACK_ROOT/features/$_feat/install.sh"
+    fi
+done
+
 # --- 6c. Wire git post-merge hook ------------------------------------------
 step "Optional features"
 echo ""
