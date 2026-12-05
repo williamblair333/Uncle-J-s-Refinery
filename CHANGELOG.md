@@ -2,6 +2,12 @@
 
 ---
 
+## 2026-12-05 — uj_paths: UJ_STATE_DIR and UJ_SECRETS_FILE overrides for cron jobs
+
+- **Added:** `scripts/lib/uj_paths.sh` (`uj_paths <root>`) resolves `UJ_STATE` (`${UJ_STATE_DIR:-<root>/state}`) and `UJ_SECRETS` (`${UJ_SECRETS_FILE:-<root>/.env}`), rejecting empty or relative overrides.
+- **Changed:** `scripts/stack-alerts-send.sh`, `scripts/stack-alerts-poll.sh`, and `features/dreaming/dream.sh` now honour `UJ_STATE_DIR` and `UJ_SECRETS_FILE` (defaults unchanged).
+- **Tests:** `tests/test_uj_paths.py` covers unset defaults, absolute overrides, empty/relative failures, and static wiring in the three scripts.
+
 ## 2026-12-04 — QF nightly break-glass audit (Stage 1, item 6)
 
 - **Added:** `scripts/qf-break-glass-audit.sh` runs `break_glass_audit.py` nightly (05:40) over Refinery and spore with a 14-day look-back. It Telegrams William (`qf-alert.sh`) once for each newly flagged merge and whenever the audit can't run or exits non-zero. A merge is marked seen only after the alert is SENT, so an unsent alert is retried the next night. `--seed` marks the current flags seen without alerting, and `--install-cron` adds the tagged cron line idempotently. The Gitea token comes from `git credential fill` and reaches python only through the environment.

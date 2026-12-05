@@ -1,5 +1,12 @@
 # Handoff — Uncle J's Refinery
 
+## 2026-12-05 — UJ_STATE_DIR / UJ_SECRETS_FILE for stack-alerts and dreaming (this PR)
+
+- QF Stage 1 exit, bundle 2a. `scripts/lib/uj_paths.sh` resolves the state dir and secrets file; stack-alerts send/poll and `features/dreaming/dream.sh` use it. Both variables unset (bill's crontab today) = paths unchanged. Nothing moves to `uj-notify` in this PR; that's the 2b sudo wrapper, which creates the clone and logins but moves no cron line yet.
+- Decided by the QF manager: send (#3) and poll (#2) move together, later (they share `stack-alerts-pending.json`; no shared group dir). Dreaming (#6) moves once a bill-side pull step copies its output in, read-only.
+- When a cron line moves, set `UJ_STATE_DIR` the same for send and poll, and point the cron `>>` redirections at the new state dir too (cron opens them before bash runs). Sourcing the secrets file trusts whoever controls the cron environment (Codex review).
+- Known limits: tests check resolution and wiring, not a full run of the three scripts with stubs (Codex med finding, follow-up).
+
 ## 2026-12-04 — QF floor gates + break-glass audit (this PR)
 
 - Gates live in `docs/quality-framework/gates/` (protected path: break-glass merge). Not wired to a runner yet: that comes with the A2 canary after the Gitea 28.4.0 upgrade. Needed before they gate anything: `.quality/gates.toml` per governed repo, a base wheel cache per repo (built with the same pip target flags as `fast_tests.target_args()`, or the sandbox can't install it), spore's budget figure (request in spore's inbox, 45 min suggested), and a nightly timer for `break_glass_audit.py`. The PR controls its own tests and `conftest.py`, which is inherent to the gate: fast_tests proves the tests pass offline, not that they are the right tests (agy review 12-04; the venv/pip `-I` and `.git` fixes landed).

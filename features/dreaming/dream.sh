@@ -16,10 +16,15 @@ export PATH="$HOME/.local/bin:$PATH"
 
 DREAM_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 STACK_ROOT="$(cd "$DREAM_DIR/../.." && pwd)"
+# shellcheck source=../../scripts/lib/uj_paths.sh
+source "$STACK_ROOT/scripts/lib/uj_paths.sh"
+uj_paths "$STACK_ROOT"
+# Freeze the validated override before dreaming.env is sourced (it must not redirect it).
+readonly UJ_SECRETS_OVERRIDE="$UJ_SECRETS"
 VENV_PY="$STACK_ROOT/.venv/bin/python"
 MEMWEAVE_STORE="$HOME/.uncle-j-memory/memory"
 SKILL_FILE="$DREAM_DIR/skills/dream-synthesizer/SKILL.md"
-STATE_DIR="$STACK_ROOT/state"
+STATE_DIR="$UJ_STATE"
 LAST_RUN_FILE="$STATE_DIR/dreaming-last-run.txt"
 LOG_FILE="$STATE_DIR/dreaming.log"
 ENV_FILE="$STATE_DIR/dreaming.env"
@@ -308,7 +313,9 @@ if [[ "$DRY_RUN" -eq 0 && "${TRACE_COUNT:-0}" -gt 0 ]]; then
     # Load Telegram credentials from .env (gitignored, main worktree). Sourced
     # late so it cannot shadow already-resolved Langfuse vars. notify-telegram.sh
     # expands ${TELEGRAM_BOT_TOKEN} at source time, so the caller must guard.
-    set -a; [ -f "$STACK_ROOT/.env" ] && source "$STACK_ROOT/.env"; set +a
+    # Unset UJ_SECRETS_FILE: the legacy late "$STACK_ROOT/.env" lookup, unchanged.
+    if [ -n "${UJ_SECRETS_FILE+x}" ]; then _dream_secrets="$UJ_SECRETS_OVERRIDE"; else _dream_secrets="$STACK_ROOT/.env"; fi
+    set -a; [ -f "$_dream_secrets" ] && source "$_dream_secrets"; set +a
     if [ -n "${TELEGRAM_BOT_TOKEN:-}" ]; then
         _DREAM_MSG="🌙 Dream run: ${TRACE_COUNT} trace(s) processed → playbooks promoted to the memweave store."
         [ "${HELD_COUNT:-0}" -gt 0 ] && \
