@@ -2,6 +2,10 @@
 
 ---
 
+## 2026-12-05 — break_glass.py: restore keeps block_on_codeowner_reviews
+
+- **Fixed:** `docs/quality-framework/break_glass.py` restore re-asserts `block_on_codeowner_reviews`, a branch-protection field Gitea 28.x added. Before, a break-glass restore left it to whatever the relaxing PATCH did (step 6 doesn't touch it, so no live harm was seen; the 12-05 dry run on #491 showed the gap). New test `test_restore_body_includes_block_on_codeowner_reviews` (red without the fix, green with it).
+
 ## 2026-12-05 — uj_paths: UJ_STATE_DIR and UJ_SECRETS_FILE overrides for cron jobs
 
 - **Added:** `scripts/lib/uj_paths.sh` (`uj_paths <root>`) resolves `UJ_STATE` (`${UJ_STATE_DIR:-<root>/state}`) and `UJ_SECRETS` (`${UJ_SECRETS_FILE:-<root>/.env}`), rejecting empty or relative overrides.

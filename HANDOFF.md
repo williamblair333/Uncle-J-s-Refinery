@@ -1,5 +1,9 @@
 # Handoff — Uncle J's Refinery
 
+## 2026-12-05 — break_glass.py restore keeps block_on_codeowner_reviews (this PR)
+
+- One key added to `RESTORE_KEYS`, plus a test. Found by the QF item 6b dry run on PR #491 after the Gitea 28.4.0 upgrade. This PR touches `docs/quality-framework/**` (protected), so it merges by break-glass or with William's approval.
+
 ## 2026-12-05 — UJ_STATE_DIR / UJ_SECRETS_FILE for stack-alerts and dreaming (this PR)
 
 - QF Stage 1 exit, bundle 2a. `scripts/lib/uj_paths.sh` resolves the state dir and secrets file; stack-alerts send/poll and `features/dreaming/dream.sh` use it. Both variables unset (bill's crontab today) = paths unchanged. Nothing moves to `uj-notify` in this PR; that's the 2b sudo wrapper, which creates the clone and logins but moves no cron line yet.

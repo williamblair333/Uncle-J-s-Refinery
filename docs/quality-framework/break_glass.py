@@ -41,6 +41,7 @@ RESTORE_KEYS = (
     "block_on_rejected_reviews",
     "block_on_official_review_requests",
     "block_on_outdated_branch",
+    "block_on_codeowner_reviews",
     "dismiss_stale_approvals",
     "ignore_stale_approvals",
     "require_signed_commits",
