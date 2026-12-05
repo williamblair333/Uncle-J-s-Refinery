@@ -1,5 +1,12 @@
 # Handoff — Uncle J's Refinery
 
+## 2026-12-05 — QF nightly drift audit
+
+- The audit checks branch protection rules and runner inventory against the approved baseline for the Refinery and spore. It also checks required file protection and push and admin-merge settings on `main`. Reports and alerts contain names and counts only. The run log is `state/qf-drift-audit.log`.
+- **Not scheduled.** William manually runs `bash scripts/qf-drift-audit.sh --update-baseline`, then `bash scripts/qf-drift-audit.sh --check`. Once the check passes, he installs the daily 05:30 job with `bash scripts/qf-drift-audit.sh --install-cron`.
+- The baseline lives in `~/.local/state/quality-framework/drift-baseline` by default. Update it only after an approved change by running `--update-baseline` explicitly.
+- Live trial (2026-12-05, read-only, baseline in a scratch dir): both repos' `main` rules already meet the required-pattern, push, force-push and admin-override checks (`no drift`, exit 0). After flipping one key and dropping one runner from the copy, it reported `spore main: changed keys: enable_force_push` and `runners: +1 -0 (names: …)`, exit 1.
+
 ## 2026-12-05 — GPU tests no longer depend on host freeplay state
 
 - 10 local-only failures (7 test_comfy, test_render_gpu_local_claude lease test, test_gpu_watch sigkilled-holder test) were a `freeplay` game session open since 2026-12-01: `render_gpu.restore()` leaves Heretic parked while one is open, by design. An autouse fixture in `tests/conftest.py` now sets `FREEPLAY_IGNORE=1` for those three modules only; the modules that test the game-session path (test_render_gpu.py, test_heretic_sh.py) still control it themselves.
