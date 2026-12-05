@@ -1,5 +1,11 @@
 # Handoff — Uncle J's Refinery
 
+## 2026-12-05 — workaround sequence replay report (this PR)
+
+- `scripts/workaround_seq_report.py` is a **report, not a hook**. It finds "blocked call A, then call B reaches the same goal by another path, not excused". `eval --labels <jsonl>` tunes on half of a labelled split and tests once on the other half. `replay --days N` runs over hook-blocks.log joined to transcripts. Read-only; excerpts are masked and shown only with `--show-excerpts`; `--out` refuses non-ignored paths inside a git worktree.
+- **First result** (QF Stage 4 split of 120 labelled blocks; labels and transcripts stay outside the repo): test half **precision 0.50, recall 0.57, F1 0.53** (n=4, overlap=0.2). That's below the design bar (precision 0.7, recall 0.6). Biggest error source: edit-surface-guard, 5 of 12 false alarms, where retries after a pre-mortem aren't excused. Fix on the tune half only; the test half has been used once.
+- Not wired to any hook or digest yet. QF Stage 4 decides that.
+
 ## 2026-12-05 — UJ_STATE_DIR / UJ_SECRETS_FILE for stack-alerts and dreaming (this PR)
 
 - QF Stage 1 exit, bundle 2a. `scripts/lib/uj_paths.sh` resolves the state dir and secrets file; stack-alerts send/poll and `features/dreaming/dream.sh` use it. Both variables unset (bill's crontab today) = paths unchanged. Nothing moves to `uj-notify` in this PR; that's the 2b sudo wrapper, which creates the clone and logins but moves no cron line yet.
