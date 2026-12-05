@@ -9,6 +9,7 @@
 - **It is friction and visibility, not a review gate.** A hash proves which file it is, not that anyone reviewed it (QF manager ruling 12-05). Real review stays with William's hash check; the weekly digest reports handoffs.
 - **Wiring:** `install-reliability.sh` adds the idempotent Stop entry (same shape as workaround-scan); the existing loop over `hooks/discipline/*.sh` links the wrapper. Takes effect on the next `install-reliability.sh` run after merge. Merge is William's call (a new hook, Stage 4).
 
+
 ## 2026-12-05 — sudo-handoff replay report (this PR)
 
 - `scripts/sudo_handoff_report.py replay --days N` is a **report, not a hook**. It lists final assistant messages that tell William to run something as root (sudo with an interpreter or installer) on a source file under /tmp, a scratchpad, ~/.cache or a git-ignored dir, without `sha256sum <path>` plus a hash, or `review sha256 <hash>`, in the same reply.
@@ -45,6 +46,7 @@
 - Gates live in `docs/quality-framework/gates/` (protected path: break-glass merge). Not wired to a runner yet: that comes with the A2 canary after the Gitea 28.4.0 upgrade. Needed before they gate anything: `.quality/gates.toml` per governed repo, a base wheel cache per repo (built with the same pip target flags as `fast_tests.target_args()`, or the sandbox can't install it), spore's budget figure (request in spore's inbox, 45 min suggested), and a nightly timer for `break_glass_audit.py`. The PR controls its own tests and `conftest.py`, which is inherent to the gate: fast_tests proves the tests pass offline, not that they are the right tests (agy review 12-04; the venv/pip `-I` and `.git` fixes landed).
 - Review: agy's full review timed out; its probes led to two host-side fixes. The manager reviewed it in full; its three must-fixes are in.
 - `break_glass_audit.py` exits 0 even when it flags merges (2 on errors). `scripts/qf-break-glass-audit.sh` is its nightly wrapper: it Telegrams William once per newly flagged merge, and on any failure. Install: `bash scripts/qf-break-glass-audit.sh --install-cron`, then `--seed` once (it marks the merges already known as seen). State: `~/.local/state/quality-framework/break-glass-audit-seen.txt`; log: `state/qf-break-glass-audit.log`.
+- **jdocmunch-mcp breaking change**: `index_local` called without `name=` on a root that has a named, shaped full-corpus index now refreshes that index (`reused_established_handle`, `established_handle`) or refuses with `ambiguous_corpus_identity` / `corpus_shape_unrecoverable` / `corpus_identity_unavailable` instead of creating a default-named index, so callers must read the returned handle and pass `name=` on those errors.
 - `missing_status` can only fire once a governed repo's branch rule has required status contexts, i.e. after the trusted runner exists. Today's run showing none is not coverage.
 
 ## 2026-12-04 — qf-alert.sh (this PR)
