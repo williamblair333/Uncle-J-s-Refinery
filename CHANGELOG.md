@@ -2,6 +2,12 @@
 
 ---
 
+## 2026-12-05 — QF weekly digest
+
+- **Added:**
+  - `scripts/qf_weekly_digest.py`: a counts-only weekly digest (markdown in the git-ignored state/; optional Telegram summary through qf-alert.sh; opt-in `--install-cron`, not installed);
+  - `tests/test_qf_weekly_digest.py` (8 tests, including a privacy canary across all feeds).
+
 ## 2026-12-05 — sudo-handoff-check Stop hook
 
 - **Added:**

@@ -1,5 +1,15 @@
 # Handoff — Uncle J's Refinery
 
+## 2026-12-05 — QF weekly digest (this PR)
+
+- `scripts/qf_weekly_digest.py` writes a **counts-only** weekly digest to `state/qf-weekly-digest/<YYYY-Www>.md` and `latest.md`. It covers guard blocks per guard with the change from the previous week, delegate calls per backend (ok and failed), workaround-scan hits, sequence flags and sudo handoffs (rolling 7 days, from the replay reports), meta-questions, and break-glass records. The Stage 2 review quota shows as "not measurable yet" until the runner-owned ledger exists.
+- **Not scheduled.**
+  - `--print-cron` shows the line (Monday 06:07).
+  - `--install-cron` adds it, idempotently. Nobody has run it yet: that's William's call.
+  - `--send` posts a summary of 10 lines or fewer through `scripts/qf-alert.sh`, once per week. There's a sent marker; `--force-send` overrides it.
+- **Privacy:** only counts, guard and backend names, and ISO weeks. A canary test seeds every feed and checks nothing reaches the markdown or the alert. A first real run (2026-W48) had 0 command, path or session strings in the output.
+- **Read the sequence-flag counts with care:** the detector behind them scored precision 0.50 / recall 0.57 on its test half. Treat them as a trend, not as a list of incidents.
+
 ## 2026-12-05 — sudo-handoff-check Stop hook (this PR; stacked on the replay report PR)
 
 - **What it does:** a new Stop hook, `hooks/discipline/sudo-handoff-check.sh` → `scripts/sudo_handoff_check.py`. It blocks a stop once when the final reply hands William a root command on a file in the temp dir, a scratchpad, the cache or a git-ignored dir, unless the SAME reply carries `review sha256 <hash>` (or `sha256sum <path>` plus the hash) and that hash matches the file as it is now.
