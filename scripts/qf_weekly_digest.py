@@ -1,0 +1,389 @@
+"""Build and optionally send the counts-only QF weekly digest."""
+
+import argparse
+from collections import Counter, defaultdict
+from datetime import date, datetime, time, timedelta
+import fcntl
+import json
+import math
+import os
+from pathlib import Path
+import re
+import shlex
+import subprocess
+import sys
+import tempfile
+
+
+NA = "N/A (no data)"
+NAME = r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}"
+HOOK = re.compile(
+    rf"([0-9]{{4}}-[0-9]{{2}}-[0-9]{{2}} [0-9]{{2}}:[0-9]{{2}}:[0-9]{{2}}) "
+    rf"(BLOCKED|ALLOWED) ({NAME}) .*session=\S+"
+)
+META_PREFIX = "Meta-questions last week: "
+META = re.compile(
+    rf"{META_PREFIX}[0-9]+ in [0-9]+ sessions \([0-9]+\.[0-9]{{2}}/session\)"
+    r"(?:; 4-week average [0-9]+\.[0-9]{2} — (?:up|down|flat))?\."
+)
+QUOTA = "review quota: not measurable yet (runner ledger pending), 40/week cap"
+
+
+def week_start(value):
+    if not re.fullmatch(r"[0-9]{4}-W[0-9]{2}", value):
+        raise argparse.ArgumentTypeError("expected ISO week YYYY-Www")
+    try:
+        monday = date.fromisocalendar(int(value[:4]), int(value[-2:]), 1)
+        monday - timedelta(days=7)
+        monday + timedelta(days=7)
+    except (ValueError, OverflowError):
+        raise argparse.ArgumentTypeError("invalid ISO week") from None
+    return monday
+
+
+def parse_hook(line):
+    match = HOOK.fullmatch(line)
+    if not match:
+        raise ValueError
+    timestamp, status, guard = match.groups()
+    return datetime.fromisoformat(timestamp).timestamp(), status, guard
+
+
+def parse_json(line):
+    record = json.loads(line)
+    timestamp = record["ts"]
+    if isinstance(timestamp, str):
+        timestamp = datetime.fromisoformat(timestamp.replace("Z", "+00:00")).timestamp()
+    if type(timestamp) not in (int, float) or not math.isfinite(timestamp):
+        raise ValueError
+    return timestamp, record
+
+
+def parse_delegate(line):
+    timestamp, record = parse_json(line)
+    backend, ok = record["backend"], record["ok"]
+    if not isinstance(backend, str) or not re.fullmatch(NAME, backend) or type(ok) is not bool:
+        raise ValueError
+    return timestamp, backend, ok
+
+
+def parse_workaround(line):
+    timestamp, record = parse_json(line)
+    hits = record["hits"]
+    if type(hits) is not int or hits < 0:
+        raise ValueError
+    return timestamp, hits
+
+
+def read_feed(path, parse, label, notes):
+    warnings = 0
+    try:
+        with path.open("rb") as feed:
+            for raw in feed:
+                try:
+                    yield parse(raw.decode("utf-8").rstrip("\r\n"))
+                except (ValueError, TypeError, KeyError, OverflowError, OSError, RecursionError):
+                    warnings += 1
+    except FileNotFoundError:
+        notes.append(f"{label} feed missing.")
+    except OSError:
+        notes.append(f"{label} feed unreadable.")
+    if warnings:
+        notes.append(f"{label} parse warnings ({warnings}).")
+
+
+def counts(rows):
+    return ", ".join(f"{name} {count}" for name, count in rows) or "0"
+
+
+def parse_sequence(output):
+    total, flagged = map(int, re.search(
+        r"^- \*\*Events\*\*: ([0-9]+), \*\*Flagged\*\*: ([0-9]+)$", output, re.M
+    ).groups())
+    section = output.split("\n## Counts Per Guard\n", 1)[1].split("\n## Flagged IDs\n", 1)[0]
+    guards = {}
+    events = 0
+    for line in section.splitlines():
+        if not line or line in ("| Guard | Total | Flagged |", "| --- | ---: | ---: |"):
+            continue
+        guard, size, hits = re.fullmatch(rf"\| ({NAME}) \| ([0-9]+) \| ([0-9]+) \|", line).groups()
+        if guard in guards or int(hits) > int(size):
+            raise ValueError
+        guards[guard] = int(hits)
+        events += int(size)
+    if events != total or sum(guards.values()) != flagged:
+        raise ValueError
+    return flagged, guards
+
+
+def parse_sudo(output):
+    hits, unexcused = (
+        int(re.search(rf"^{label}: ([0-9]+)$", output, re.M)[1])
+        for label in ("Total hits", "Total unexcused")
+    )
+    if unexcused > hits:
+        raise ValueError
+    return hits, unexcused
+
+
+def parse_meta(output):
+    line = output.rstrip("\r\n")
+    if line == META_PREFIX + "no sessions.":
+        return None
+    if not META.fullmatch(line):
+        raise ValueError
+    return line
+
+
+def report(root, env, script, args, parse, label, notes, inputs_available=True):
+    if not inputs_available or not (root / "scripts" / script).is_file():
+        notes.append(f"{label} feed missing.")
+        return None
+    try:
+        result = subprocess.run(
+            [sys.executable, str(root / "scripts" / script), *args],
+            cwd=root, env=env, capture_output=True, timeout=300, check=True,
+        )
+    except subprocess.TimeoutExpired:
+        notes.append(f"{label} timed out.")
+        return None
+    except (OSError, subprocess.CalledProcessError):
+        notes.append(f"{label} failed.")
+        return None
+    try:
+        value = parse(result.stdout.decode("utf-8"))
+    except (ValueError, AttributeError, IndexError, TypeError):
+        notes.append(f"{label} parse warnings (1).")
+        return None
+    if value is None:
+        notes.append(f"{label} found no sessions.")
+    return value
+
+
+def break_glass_records(directory, start, end, notes):
+    count = 0
+    warnings = 0
+    try:
+        for path in directory.iterdir():
+            if path.suffix != ".json":
+                continue
+            try:
+                if path.is_file() and start <= path.stat().st_mtime < end:
+                    count += 1
+            except OSError:
+                warnings += 1
+    except FileNotFoundError:
+        notes.append("Break-glass record directory missing.")
+        return NA
+    except OSError:
+        notes.append("Break-glass record directory unreadable.")
+        return NA
+    if warnings:
+        notes.append(f"Break-glass parse warnings ({warnings}).")
+    return str(count)
+
+
+def build_digest(root, home, monday, week, digest_path):
+    stop = monday + timedelta(days=7)
+    previous, start, end = (
+        datetime.combine(day, time.min).timestamp()
+        for day in (monday - timedelta(days=7), monday, stop)
+    )
+    notes = []
+    rows = []
+    state = root / "state"
+    hook_path = state / "hook-blocks.log"
+    current, prior = Counter(), Counter()
+    before = len(notes)
+    for ts, status, guard in read_feed(hook_path, parse_hook, "Hook blocks", notes):
+        if status == "BLOCKED":
+            if start <= ts < end:
+                current[guard] += 1
+            elif previous <= ts < start:
+                prior[guard] += 1
+
+    top = sorted(current.items(), key=lambda item: (-item[1], item[0]))[:3]
+    top_text = NA if feed_unavailable(notes, before) else counts(top)
+    rows.append(("Top guards by blocks", top_text))
+    for guard in sorted(current.keys() | prior.keys()):
+        delta = current[guard] - prior[guard]
+        rows.append((f"Guard blocks ({guard})",
+                     f"{current[guard]} this week, {prior[guard]} previous week, {delta:+d} change"))
+
+    backends = defaultdict(Counter)
+    before = len(notes)
+    for ts, backend, ok in read_feed(state / "delegate.jsonl", parse_delegate, "Delegate", notes):
+        if start <= ts < end:
+            backends[backend][ok] += 1
+    ok = sum(c[True] for c in backends.values())
+    failed = sum(c[False] for c in backends.values())
+    delegate = NA if feed_unavailable(notes, before) else delegate_counts(ok, failed)
+    rows.append(("Delegate totals", delegate))
+    rows.extend((f"Delegate ({name})", delegate_counts(c[True], c[False]))
+                for name, c in sorted(backends.items()))
+    rows.append(("Stage 2", QUOTA))
+
+    entries = hits = 0
+    before = len(notes)
+    for ts, n in read_feed(home / ".claude/state/workaround-scan.jsonl", parse_workaround,
+                           "Workaround scan", notes):
+        if start <= ts < end:
+            entries += 1
+            hits += n
+    scan = NA if feed_unavailable(notes, before) else f"{entries} lines, {hits} hits"
+    rows.append(("Workaround scan", scan))
+
+    env = dict(os.environ, HOME=str(home))
+    projects = (home / ".claude/projects").is_dir()
+    replay = ["replay", "--days", "7"]
+    sequence = report(root, env, "workaround_seq_report.py", replay, parse_sequence,
+                      "Sequence replay", notes, projects and hook_path.is_file())
+    sudo = report(root, env, "sudo_handoff_report.py", replay, parse_sudo,
+                  "Sudo replay", notes, projects)
+    meta = report(root, env, "meta_questions.py", ["--line", "--now", stop.isoformat()],
+                  parse_meta, "Meta-questions", notes, projects)
+    seq_total = NA if sequence is None else str(sequence[0])
+    rows.append(("Sequence flags (rolling 7 days)", seq_total))
+    if sequence is not None:
+        rows.extend((f"Sequence flags ({guard})", str(n)) for guard, n in sorted(sequence[1].items()))
+    rows.append(("Sudo handoffs (rolling 7 days)", NA if sudo is None else
+                 f"{sudo[0]} hits, {sudo[1]} unexcused"))
+    rows.append(("Meta-questions", meta or NA))
+    records = home / ".local/state/quality-framework/break-glass"
+    rows.append(("Break-glass records", break_glass_records(records, start, end, notes)))
+
+    markdown = [f"# QF weekly digest {week}", "", "| Metric | Count |", "| --- | --- |"]
+    markdown.extend(f"| {label} | {value} |" for label, value in rows)
+    markdown.extend(["", "## Notes", ""])
+    markdown.extend(f"- {note}" for note in notes)
+    markdown.append("- Sequence and sudo replays cover the rolling 7 days before the run.")
+    summary = [
+        f"QF weekly digest {week}",
+        f"Top guards: {top_text}",
+        f"Delegate: {delegate}",
+        f"Workaround hits: {NA if scan == NA else hits}",
+        f"Sequence flags: {seq_total}",
+        f"Unexcused sudo handoffs: {NA if sudo is None else sudo[1]}",
+        meta or f"Meta-questions: {NA}",
+    ]
+    path_line = str(digest_path).replace("\n", r"\n").replace("\r", r"\r")
+    # Keep the file path when the summary text needs shortening.
+    if len(path_line) >= 3500:
+        path_line = "…" + path_line[-3498:]
+    body = "\n".join(summary)
+    budget = 3499 - len(path_line)
+    if len(body) > budget:
+        body = body[:max(0, budget - 1)] + ("…" if budget else "")
+    return "\n".join(markdown) + "\n", f"{body}\n{path_line}"
+
+
+def feed_unavailable(notes, before):
+    return any(note.endswith(("feed missing.", "feed unreadable.")) for note in notes[before:])
+
+
+def delegate_counts(ok, failed):
+    return f"{ok + failed} calls, {ok} ok, {failed} failed"
+
+
+def atomic_write(path, content):
+    with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent,
+                                     delete=False) as output:
+        temp_path = Path(output.name)
+        try:
+            with output:
+                output.write(content)
+            os.replace(temp_path, path)
+        finally:
+            temp_path.unlink(missing_ok=True)
+
+
+def send_digest(root, home, out_dir, week, summary, force):
+    marker = home / ".local/state/quality-framework/digest-sent.txt"
+    with (out_dir / ".send.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        marker.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            sent = marker.read_text(encoding="utf-8").splitlines()
+        except FileNotFoundError:
+            sent = []
+        if week in sent and not force:
+            return 0
+        alert = os.environ.get("QF_DIGEST_ALERT") or str(root / "scripts/qf-alert.sh")
+        result = subprocess.run(
+            [alert, summary], cwd=root, env=dict(os.environ, HOME=str(home)),
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace",
+        )
+        message = result.stdout.strip()
+        print(message or f"FAIL alert exited {result.returncode}")
+        if result.returncode or message != "SENT":
+            return 1
+        with marker.open("a", encoding="utf-8") as file:
+            file.write(week + "\n")
+    return 0
+
+
+def cron_line(root):
+    # Cron interprets unescaped percent signs before invoking the shell.
+    script, log = (shlex.quote(str(root / path)).replace("%", r"\%") for path in
+                   ("scripts/qf_weekly_digest.py", "state/qf-weekly-digest.log"))
+    return (f"7 6 * * 1 PATH=/usr/local/bin:/usr/bin:/bin python3 {script} "
+            f">> {log} 2>&1 # qf-weekly-digest")
+
+
+def install_cron(line):
+    result = subprocess.run(["crontab", "-l"], capture_output=True, text=True)
+    if result.returncode and "no crontab for " not in result.stderr:
+        raise OSError("could not read crontab")
+    current = result.stdout
+    if any(job.rstrip().endswith("# qf-weekly-digest") for job in current.splitlines()):
+        print("cron line already present")
+        return
+    if current and not current.endswith("\n"):
+        current += "\n"
+    subprocess.run(["crontab", "-"], input=current + line + "\n", text=True, check=True)
+    print(f"cron line added: {line}")
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--week", type=week_start, metavar="YYYY-Www")
+    parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parents[1])
+    parser.add_argument("--home", type=Path, default=Path.home())
+    parser.add_argument("--out-dir", type=Path)
+    parser.add_argument("--send", action="store_true")
+    parser.add_argument("--force-send", action="store_true")
+    cron = parser.add_mutually_exclusive_group()
+    cron.add_argument("--install-cron", action="store_true")
+    cron.add_argument("--print-cron", action="store_true")
+    args = parser.parse_args(argv)
+
+    try:
+        root, home = args.root.resolve(), args.home.resolve()
+        if args.print_cron:
+            print(cron_line(root))
+            return 0
+        if args.install_cron:
+            install_cron(cron_line(root))
+            return 0
+
+        today = date.today()
+        monday = args.week or today - timedelta(days=today.weekday() + 7)
+        year, week_number, _ = monday.isocalendar()
+        week = f"{year:04d}-W{week_number:02d}"
+        out_dir = (args.out_dir or root / "state/qf-weekly-digest").resolve()
+        out_dir.mkdir(parents=True, exist_ok=True)
+        path = out_dir / f"{week}.md"
+        content, summary = build_digest(root, home, monday, week, path)
+        atomic_write(path, content)
+        atomic_write(out_dir / "latest.md", content)
+        print(path, flush=True)
+        if args.send or args.force_send:
+            return send_digest(root, home, out_dir, week, summary, args.force_send)
+    except (OSError, subprocess.SubprocessError, ValueError) as error:
+        print(f"QF weekly digest failed: {error}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

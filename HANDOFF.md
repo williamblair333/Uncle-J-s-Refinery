@@ -1,11 +1,21 @@
 # Handoff — Uncle J's Refinery
 
-## 2026-12-05 — install.sh wires the product-quality and prompt-triggers hooks (this PR)
+## 2026-12-05 — QF weekly digest (this PR)
+
+- `scripts/qf_weekly_digest.py` writes a **counts-only** weekly digest to `state/qf-weekly-digest/<YYYY-Www>.md` and `latest.md`. It covers guard blocks per guard with the change from the previous week, delegate calls per backend (ok and failed), workaround-scan hits, sequence flags and sudo handoffs (rolling 7 days, from the replay reports), meta-questions, and break-glass records. The Stage 2 review quota shows as "not measurable yet" until the runner-owned ledger exists.
+- **Not scheduled.**
+  - `--print-cron` shows the line (Monday 06:07).
+  - `--install-cron` adds it, idempotently. Nobody has run it yet: that's William's call.
+  - `--send` posts a summary of 10 lines or fewer through `scripts/qf-alert.sh`, once per week. There's a sent marker; `--force-send` overrides it.
+- **Privacy:** only counts, guard and backend names, and ISO weeks. A canary test seeds every feed and checks nothing reaches the markdown or the alert. A first real run (2026-W48) had 0 command, path or session strings in the output.
+- **Read the sequence-flag counts with care:** the detector behind them scored precision 0.50 / recall 0.57 on its test half. Treat them as a trend, not as a list of incidents.
+
+## 2026-12-05 — install.sh wires the product-quality and prompt-triggers hooks (#498, merged)
 
 - QF Stage 4 item (deferred from Stage 1): a fresh `bash install.sh` never ran `features/product-quality/install.sh` or `features/prompt-triggers/install.sh`, so 7 hooks stayed unwired unless someone ran them by hand: product-md-check, pr-gate-guard, skill-name-trigger, meta-trigger, skill-router, skill-gate, alternatives-gate. install.sh now runs both after the tool recipes (6b3).
 - **Skipped, with a warning and the manual command,** on Windows (scripts/win/ has no dispatcher for these hooks; follow-up needed for parity), and when `CLAUDE_HOME` isn't `$HOME/.claude` (the feature installers write `$HOME/.claude/settings.json`).
 - Hosts wired by hand: the installers strip their own `# product-quality:*` / `# prompt-triggers:*` marker before re-adding, so marked entries don't duplicate. An entry added by hand **without** the marker would. To check after install: `jq -r '[.hooks[][].hooks[].command] | .[]' ~/.claude/settings.json | grep -E 'product-md-check|pr-gate-guard|skill_(router|gate|name_trigger)|meta_trigger|alternatives_gate' | sort | uniq -c`. Any count above 1 is a duplicate.
-- Not run here: `just install-gate` (the clean-machine container gate). Run it before merging if you want the end-to-end proof.
+- `just install-gate` (clean-machine container gate) passed on the branch before merge: 85 s, both feature installers reported OK.
 
 ## 2026-12-05 — sudo-handoff-check Stop hook (this PR; stacked on the replay report PR)
 
