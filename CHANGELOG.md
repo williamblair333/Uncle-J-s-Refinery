@@ -8,6 +8,13 @@
   - `scripts/qf_weekly_digest.py`: a counts-only weekly digest (markdown in the git-ignored state/; optional Telegram summary through qf-alert.sh; opt-in `--install-cron`, not installed);
   - `tests/test_qf_weekly_digest.py` (8 tests, including a privacy canary across all feeds).
 
+## 2026-12-05 — install.sh wires product-quality + prompt-triggers hooks
+
+- **Fixed:**
+  - install.sh now runs `features/product-quality/install.sh` and `features/prompt-triggers/install.sh` (7 hooks) after the tool recipes;
+  - they're skipped with a warning on Windows and when `CLAUDE_HOME` differs from `$HOME/.claude`;
+  - new `tests/test_install_feature_wiring.py`: both installers idempotent against a temp HOME, unrelated hooks kept, and the install.sh block in place.
+
 ## 2026-12-05 — sudo-handoff-check Stop hook
 
 - **Added:**
