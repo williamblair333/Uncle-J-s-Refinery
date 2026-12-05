@@ -1,5 +1,12 @@
 # Handoff — Uncle J's Refinery
 
+## 2026-12-05 — install.sh wires the product-quality and prompt-triggers hooks (this PR)
+
+- QF Stage 4 item (deferred from Stage 1): a fresh `bash install.sh` never ran `features/product-quality/install.sh` or `features/prompt-triggers/install.sh`, so 7 hooks stayed unwired unless someone ran them by hand: product-md-check, pr-gate-guard, skill-name-trigger, meta-trigger, skill-router, skill-gate, alternatives-gate. install.sh now runs both after the tool recipes (6b3).
+- **Skipped, with a warning and the manual command,** on Windows (scripts/win/ has no dispatcher for these hooks; follow-up needed for parity), and when `CLAUDE_HOME` isn't `$HOME/.claude` (the feature installers write `$HOME/.claude/settings.json`).
+- Hosts wired by hand: the installers strip their own `# product-quality:*` / `# prompt-triggers:*` marker before re-adding, so marked entries don't duplicate. An entry added by hand **without** the marker would. To check after install: `jq -r '[.hooks[][].hooks[].command] | .[]' ~/.claude/settings.json | grep -E 'product-md-check|pr-gate-guard|skill_(router|gate|name_trigger)|meta_trigger|alternatives_gate' | sort | uniq -c`. Any count above 1 is a duplicate.
+- Not run here: `just install-gate` (the clean-machine container gate). Run it before merging if you want the end-to-end proof.
+
 ## 2026-12-05 — sudo-handoff-check Stop hook (this PR; stacked on the replay report PR)
 
 - **What it does:** a new Stop hook, `hooks/discipline/sudo-handoff-check.sh` → `scripts/sudo_handoff_check.py`. It blocks a stop once when the final reply hands William a root command on a file in the temp dir, a scratchpad, the cache or a git-ignored dir, unless the SAME reply carries `review sha256 <hash>` (or `sha256sum <path>` plus the hash) and that hash matches the file as it is now.
