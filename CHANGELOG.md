@@ -2,6 +2,11 @@
 
 ---
 
+## 2026-12-05 — freeplay session-age warning
+
+- A freeplay session open since 2026-12-01 kept Heretic, chatterbox, whisper, and searxng down for four days and broke 10 GPU tests locally.
+- SessionStart and healthcheck now warn when an open session reaches 24 hours or its age is unknown, and list the stopped items. Set `FREEPLAY_MAX_AGE_H` to a positive integer to override the threshold. The check is detection only. Run `freeplay restore` when the game is over.
+
 ## 2026-12-05 — QF weekly digest
 
 - **Added:**

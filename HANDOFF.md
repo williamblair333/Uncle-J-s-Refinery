@@ -1,5 +1,10 @@
 # Handoff — Uncle J's Refinery
 
+## 2026-12-05 — freeplay session-age warning
+
+- A freeplay session open since 2026-12-01 kept Heretic, chatterbox, whisper, and searxng down for four days and broke 10 GPU tests locally.
+- SessionStart and healthcheck now warn when an open session reaches 24 hours or its age is unknown, and list the stopped items. Set `FREEPLAY_MAX_AGE_H` to a positive integer to override the threshold. The check is detection only. Run `freeplay restore` when the game is over.
+
 ## 2026-12-05 — QF weekly digest (this PR)
 
 - `scripts/qf_weekly_digest.py` writes a **counts-only** weekly digest to `state/qf-weekly-digest/<YYYY-Www>.md` and `latest.md`. It covers guard blocks per guard with the change from the previous week, delegate calls per backend (ok and failed), workaround-scan hits, sequence flags and sudo handoffs (rolling 7 days, from the replay reports), meta-questions, and break-glass records. The Stage 2 review quota shows as "not measurable yet" until the runner-owned ledger exists.
