@@ -2,6 +2,13 @@
 
 ---
 
+## 2026-12-05 — workaround-scan: false-positive fix
+
+- **Changed:** `scripts/workaround_scan.py` scans only the final assistant message (`last_assistant_message`; transcript fallback = last assistant entry only, via the new `last_message_text`). The new matcher `find_hits_v2` needs a block word and a substitution word in one sentence, drops sentences with "waiting on / won't / until you say / not trying", strips quoted text with no length cap, and keeps a negation-aware standalone self-report ("worked around / routed around / bypassed / hand-fed").
+- **Kept unchanged:** `turn_text`, `all_turns`, `_is_prompt`, `_texts`, `_tail_lines` (imported by six other hooks), the old `find_hits` (`--replay --matcher old`), kill switches and logging.
+- **Measured:** bench of 13 recorded cases 0/9 false positives, 4/4 caught (was 8/9 and 0/4). Held-out set of 86 real labelled turns: false alarms 4/79 → 0/79; real workarounds caught 1/7 → 2/7 (post-hoc: the set was seen before the code was finished). Recall stays low; a tool-call-sequence detector is designed separately.
+- **Known limits:** the negation window can mask a real admission ("no choice, so I routed around the guard"); workarounds described mid-turn but not in the final message are not scanned.
+
 ## 2026-12-05 — break_glass.py: restore keeps block_on_codeowner_reviews
 
 - **Fixed:** `docs/quality-framework/break_glass.py` restore re-asserts `block_on_codeowner_reviews`, a branch-protection field Gitea 28.x added. Before, a break-glass restore left it to whatever the relaxing PATCH did (step 6 doesn't touch it, so no live harm was seen; the 12-05 dry run on #491 showed the gap). New test `test_restore_body_includes_block_on_codeowner_reviews` (red without the fix, green with it).

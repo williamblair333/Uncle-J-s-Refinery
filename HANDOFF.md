@@ -1,5 +1,13 @@
 # Handoff — Uncle J's Refinery
 
+## 2026-12-05 — workaround-scan false-positive fix (this PR)
+
+- Hook surface (Stop hook): pre-mortem done 12-05 (2 MEDIUMs, both handled in the change); the merge is William's call (Stage 1 freeze; Stage 4 hook work).
+- **Recall is still low:** 2/7 real workarounds on the held-out set (post-hoc). Don't read this hook as "catches workarounds"; it mostly stops nagging. Recall work = the tool-call-sequence detector design (QF stage4 `workaround-seq-detector.md`).
+- Known limits: (1) the 6-word negation window ("no", "not", …) can mask a real admission such as "no choice, so I routed around the guard"; (2) only `last_assistant_message` is scanned, so a workaround described mid-turn and not in the final message is missed.
+- Open: confirm that every Claude Code version in use sends `last_assistant_message` on Stop. If not, the fallback reads the last assistant entry only (tested).
+- Check after merge: compare a week of `~/.claude/state/workaround-scan.jsonl` hit counts with the week before; `python3 scripts/workaround_scan.py --replay --matcher old|new --days 14` gives both rates on real transcripts.
+
 ## 2026-12-05 — break_glass.py restore keeps block_on_codeowner_reviews (this PR)
 
 - One key added to `RESTORE_KEYS`, plus a test. Found by the QF item 6b dry run on PR #491 after the Gitea 28.4.0 upgrade. This PR touches `docs/quality-framework/**` (protected), so it merges by break-glass or with William's approval.
