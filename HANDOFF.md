@@ -1,5 +1,15 @@
 # Handoff — Uncle J's Refinery
 
+## 2026-12-05 — sudo-handoff-check Stop hook (this PR; stacked on the replay report PR)
+
+- **What it does:** a new Stop hook, `hooks/discipline/sudo-handoff-check.sh` → `scripts/sudo_handoff_check.py`. It blocks a stop once when the final reply hands William a root command on a file in the temp dir, a scratchpad, the cache or a git-ignored dir, unless the SAME reply carries `review sha256 <hash>` (or `sha256sum <path>` plus the hash) and that hash matches the file as it is now.
+  - Only regular files up to 10 MB are hashed, within a 2 s budget; anything else is "unverifiable" and blocked.
+  - It fails open on errors and stands down when `stop_hook_active` is set.
+  - Kill switch: `SUDO_HANDOFF_CHECK=off`. Log: `~/.claude/state/sudo-handoff.jsonl` (counts and reason classes only).
+- **It is friction and visibility, not a review gate.** A hash proves which file it is, not that anyone reviewed it (QF manager ruling 12-05). Real review stays with William's hash check; the weekly digest reports handoffs.
+- **Wiring:** `install-reliability.sh` adds the idempotent Stop entry (same shape as workaround-scan); the existing loop over `hooks/discipline/*.sh` links the wrapper. Takes effect on the next `install-reliability.sh` run after merge. Merge is William's call (a new hook, Stage 4).
+
+
 ## 2026-12-05 — sudo-handoff replay report (this PR)
 
 - `scripts/sudo_handoff_report.py replay --days N` is a **report, not a hook**. It lists final assistant messages that tell William to run something as root (sudo with an interpreter or installer) on a source file under /tmp, a scratchpad, ~/.cache or a git-ignored dir, without `sha256sum <path>` plus a hash, or `review sha256 <hash>`, in the same reply.

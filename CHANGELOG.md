@@ -2,6 +2,13 @@
 
 ---
 
+## 2026-12-05 — sudo-handoff-check Stop hook
+
+- **Added:**
+  - the `sudo-handoff-check` Stop hook (`hooks/discipline/sudo-handoff-check.sh`, `scripts/sudo_handoff_check.py`), wired by `install-reliability.sh`. It blocks once when a final reply hands over a root command on an unreviewed temp, scratchpad, cache or git-ignored file without a matching `review sha256 <hash>` for the live file;
+  - `tests/test_sudo_handoff_check.py` (18 tests).
+
+
 ## 2026-12-05 — sudo-handoff replay report
 
 - **Added:** `scripts/sudo_handoff_report.py` (`replay --days N`; read-only; ids by default, masked excerpts only with `--show-excerpts`; `--out` refuses non-ignored repo paths) and `tests/test_sudo_handoff_report.py` (21 tests, synthetic transcripts). First run: 4 unexcused hits in 14 days, including both known spore cases.
