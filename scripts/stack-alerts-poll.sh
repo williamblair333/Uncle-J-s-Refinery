@@ -5,9 +5,11 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJ_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
-STATE_FILE="$PROJ_ROOT/state/stack-alerts-pending.json"
-LOG_FILE="$PROJ_ROOT/state/stack-alerts.log"
-ENV_FILE="$PROJ_ROOT/.env"
+source "$SCRIPT_DIR/lib/uj_paths.sh"
+uj_paths "$PROJ_ROOT"
+STATE_FILE="$UJ_STATE/stack-alerts-pending.json"
+LOG_FILE="$UJ_STATE/stack-alerts.log"
+ENV_FILE="$UJ_SECRETS"
 CLAUDE_BIN="${CLAUDE_BIN:-$(command -v claude 2>/dev/null || echo "claude")}"
 
 log() { printf '[%s] %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*" >> "$LOG_FILE"; }
