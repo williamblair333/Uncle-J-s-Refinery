@@ -2,6 +2,11 @@
 
 ---
 
+## 2026-12-05 — QF nightly drift audit
+
+- Added a nightly audit of Gitea branch protection and runner inventory drift, including required file protection and push and admin-merge settings on `main`. Reports contain names and counts only.
+- **Not scheduled.** William runs `bash scripts/qf-drift-audit.sh --update-baseline` and `--check` manually before installing with `--install-cron`. After an approved change, only an explicit `--update-baseline` changes the baseline.
+
 ## 2026-12-05 — QF weekly digest
 
 - **Added:**
