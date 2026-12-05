@@ -230,7 +230,7 @@ an audit; it validates every evidence ref against what this session retrieved.
   **`truncated: false` ≠ everything indexed — read `coverage_complete`** and `skip_counts`.
   The `changes` list is capped; the `deleted` count is the authority. Check
   `corpus_selection_changed` (a shrunk corpus looks like success). Unnamed calls
-  may refresh the root's named index (`established_handle`) or refuse: pass `name=`.
+  may refresh the root's named index or refuse: pass `name=`.
 - Installing `fastembed` switches an unconfigured host's embedder; a model other than
   `all-MiniLM-L6-v2` forces a full re-embed.
 - `verify_index`: gate on `drift_count == 0` **and** `skipped_count == 0`; default
