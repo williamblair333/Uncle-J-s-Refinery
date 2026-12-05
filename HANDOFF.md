@@ -1,5 +1,11 @@
 # Handoff — Uncle J's Refinery
 
+## 2026-12-05 — sudo-handoff replay report (this PR)
+
+- `scripts/sudo_handoff_report.py replay --days N` is a **report, not a hook**. It lists final assistant messages that tell William to run something as root (sudo with an interpreter or installer) on a source file under /tmp, a scratchpad, ~/.cache or a git-ignored dir, without `sha256sum <path>` plus a hash, or `review sha256 <hash>`, in the same reply.
+- First 14-day run: **4 hits, 0 excused**. That's the 2 required spore cases (12-01: read-logs.sh and fix-home-owner.sh from a scratchpad), plus 2 QF manager handoffs of the reviewed bundle-2b script whose reply didn't carry the hash. The rule wants the hash in the reply William copies from.
+- Next: the hook PR (William approved, 12-05). Same rule, Stop hook, `stop_hook_active` only, using `last_assistant_message`.
+
 ## 2026-12-05 — workaround sequence replay report (this PR)
 
 - `scripts/workaround_seq_report.py` is a **report, not a hook**. It finds "blocked call A, then call B reaches the same goal by another path, not excused". `eval --labels <jsonl>` tunes on half of a labelled split and tests once on the other half. `replay --days N` runs over hook-blocks.log joined to transcripts. Read-only; excerpts are masked and shown only with `--show-excerpts`; `--out` refuses non-ignored paths inside a git worktree.

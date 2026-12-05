@@ -2,6 +2,10 @@
 
 ---
 
+## 2026-12-05 — sudo-handoff replay report
+
+- **Added:** `scripts/sudo_handoff_report.py` (`replay --days N`; read-only; ids by default, masked excerpts only with `--show-excerpts`; `--out` refuses non-ignored repo paths) and `tests/test_sudo_handoff_report.py` (21 tests, synthetic transcripts). First run: 4 unexcused hits in 14 days, including both known spore cases.
+
 ## 2026-12-05 — workaround sequence replay report
 
 - **Added:** `scripts/workaround_seq_report.py` (`eval` on a labelled split, `replay --days N` over hook-blocks.log plus transcripts), and `tests/test_workaround_seq_report.py` (17 tests, synthetic fixtures). A read-only report, not a hook. First test-half result: precision 0.50, recall 0.57.
