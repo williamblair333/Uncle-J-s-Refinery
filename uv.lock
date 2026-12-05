@@ -667,8 +667,8 @@ wheels = [
 
 [[package]]
 name = "jcodemunch-mcp"
-version = "1.108.528"
-source = { git = "https://github.com/jgravelle/jcodemunch-mcp.git#9a4598f6ff285ae7bbf9393335aba050bfd9585a" }
+version = "1.108.529"
+source = { git = "https://github.com/jgravelle/jcodemunch-mcp.git#836e4f2acc254431211455c5d98cc9248e5702fe" }
 dependencies = [
     { name = "httpx" },
     { name = "mcp" },
@@ -708,8 +708,8 @@ dependencies = [
 
 [[package]]
 name = "jdocmunch-mcp"
-version = "1.152.0"
-source = { git = "https://github.com/jgravelle/jdocmunch-mcp.git#baf5a45bd096278c9cfe82e92bbf464726aa110e" }
+version = "1.153.0"
+source = { git = "https://github.com/jgravelle/jdocmunch-mcp.git#38f2d9690ee06d2f1831a4f7b036cfbd57284bce" }
 dependencies = [
     { name = "httpx" },
     { name = "mcp" },
