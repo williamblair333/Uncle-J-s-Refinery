@@ -1,5 +1,13 @@
 # Handoff — Uncle J's Refinery
 
+## 2026-12-05 — qf-alert speaks local alerts
+
+- The alert script starts speech before loading the Telegram credentials. The detached process has its streams redirected and both Telegram credential variables removed from its environment.
+- Speech uses `qf-voice` when available and executable. The `spd-say` fallback receives up to 300 characters. Set `QF_ALERT_VOICE=0` to disable speech or use `mode = "off"` in the qf-voice config to silence qf-voice centrally.
+- Callers no longer need a separate `spd-say` step after an ALERT: qf-alert.sh speaks it once. The on-screen line and the Telegram result are unchanged.
+- **Cron callers speak too.** `scripts/qf-break-glass-audit.sh` alerts through this script, so a flagged merge found overnight is spoken aloud if audio is reachable. Quiet hours are still an open decision for William (qf-voice design, "Decisions for William"). Under cron, with no `XDG_RUNTIME_DIR` or session bus, speech usually fails silently; Telegram is unaffected.
+- The alert text is on the speech child's argv while it runs (about 0.1 s for qf-voice; up to 30 s for spd-say). It's the same text Telegram receives, and dma64 is single-user.
+
 ## 2026-12-05 — install.sh wires the product-quality and prompt-triggers hooks (this PR)
 
 - QF Stage 4 item (deferred from Stage 1): a fresh `bash install.sh` never ran `features/product-quality/install.sh` or `features/prompt-triggers/install.sh`, so 7 hooks stayed unwired unless someone ran them by hand: product-md-check, pr-gate-guard, skill-name-trigger, meta-trigger, skill-router, skill-gate, alternatives-gate. install.sh now runs both after the tool recipes (6b3).

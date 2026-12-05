@@ -12,6 +12,9 @@
 # or curl exit code, and the text (newlines folded). The token and chat id are never printed or logged. A message that
 # was sent stays SENT/exit 0 even if the log can't be written.
 #
+# Also speaks alerts through qf-voice, with spd-say as a fallback. Set QF_ALERT_VOICE=0 to disable speech.
+# Test mode defaults to silent unless QF_ALERT_VOICE=1. The qf-voice config setting mode = "off" silences it centrally.
+#
 # Env (tests only): QF_ALERT_ROOT overrides the stack root; it must be under ${TMPDIR:-/tmp}, and only then is curl
 # taken from PATH (a stub) instead of /usr/bin/curl.
 set -uo pipefail
@@ -30,6 +33,22 @@ MAX=4000   # Telegram's limit is 4096 characters
 if [ $# -ne 1 ] || [ -z "$1" ]; then echo "usage: qf-alert.sh \"<text>\"" >&2; exit 2; fi
 text=$1
 [ "${#text}" -le $MAX ] || text="${text:0:$MAX}…"
+
+speak() {
+  [ "${QF_ALERT_VOICE:-}" != 0 ] || return
+  if [ -n "${QF_ALERT_ROOT:-}" ] && [ "${QF_ALERT_VOICE:-}" != 1 ]; then return; fi
+
+  local voice
+  if voice=$(command -v qf-voice) && [ -x "$voice" ]; then
+    set -- timeout 10 "$voice" -- "$text"
+  elif voice=$(command -v spd-say); then
+    set -- timeout 30 "$voice" -- "${text:0:300}"
+  else
+    return
+  fi
+  ( env -u TELEGRAM_BOT_TOKEN -u TELEGRAM_CHAT_ID "$@" & )
+}
+speak </dev/null >/dev/null 2>&1 || true
 
 log() {   # result code; never fatal
   { mkdir -p "$(dirname "$LOG")" && printf '%s\t%s\t%s\t%s\n' "$(date '+%F %T')" "$1" "$2" \

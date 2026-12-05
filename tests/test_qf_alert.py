@@ -7,8 +7,11 @@ real credentials. The stub refuses to "send" unless it was called with -q and -K
 import json
 import os
 import pathlib
+import shlex
+import shutil
 import stat
 import subprocess
+import time
 
 import pytest
 
@@ -138,3 +141,97 @@ def test_long_text_is_cut(tmp_path):
     _, rec, env = make(tmp_path)
     assert run(env, "x" * 5000).returncode == 0
     assert len(json.loads((rec / "body").read_text())["text"]) == 4001
+
+
+def voice_env(tmp_path, env):
+    # Keep curl from make(), and expose only the system commands the tests need.
+    # In particular, a locally installed qf-voice must not take over the fallback test.
+    system_bin = tmp_path / "system-bin"
+    system_bin.mkdir()
+    for name in ("bash", "awk", "cat", "date", "dirname", "env", "mkdir",
+                 "mv", "python3", "sleep", "timeout", "tr"):
+        (system_bin / name).symlink_to(shutil.which(name))
+    env["PATH"] = f"{tmp_path / 'bin'}:{system_bin}"
+    env["QF_ALERT_VOICE"] = "1"
+
+
+def voice_stub(tmp_path, name, *, slow=False):
+    stub = tmp_path / "bin" / name
+    argv = tmp_path / f"{name}.argv"
+    pending = shlex.quote(str(argv.with_suffix(".pending")))
+    environ = shlex.quote(str(tmp_path / f"{name}.env"))
+    stub.write_text(f"""#!/bin/bash
+env > {environ}
+printf '%s\\n' "$@" > {pending}
+mv {pending} {shlex.quote(str(argv))}
+""" + ("exec sleep 20\n" if slow else ""))
+    stub.chmod(0o755)
+    return argv
+
+
+def read_voice_argv(argv):
+    deadline = time.monotonic() + 3
+    while not argv.exists() and time.monotonic() < deadline:
+        time.sleep(0.02)
+    assert argv.exists(), f"{argv.name} was not recorded within 3 seconds"
+    return argv.read_text().splitlines()
+
+
+def test_qf_voice_gets_alert_without_telegram_credentials(tmp_path):
+    _, _, env = make(tmp_path)
+    voice_env(tmp_path, env)
+    env.update(TELEGRAM_BOT_TOKEN=TOKEN, TELEGRAM_CHAT_ID=CHAT)
+    argv = voice_stub(tmp_path, "qf-voice")
+    text = "C6 needs you: bash x.sh"
+    r = run(env, text)
+    assert r.returncode == 0 and r.stdout == "SENT\n"
+    assert read_voice_argv(argv) == ["--", text]
+    environ = (tmp_path / "qf-voice.env").read_text()
+    assert TOKEN not in environ and CHAT not in environ
+    assert "TELEGRAM_BOT_TOKEN=" not in environ and "TELEGRAM_CHAT_ID=" not in environ
+
+
+@pytest.mark.parametrize("text", ["hello", "x" * 301])
+def test_spd_say_fallback(tmp_path, text):
+    _, _, env = make(tmp_path)
+    voice_env(tmp_path, env)
+    argv = voice_stub(tmp_path, "spd-say")
+    r = run(env, text)
+    assert r.returncode == 0 and r.stdout == "SENT\n"
+    assert read_voice_argv(argv) == ["--", text[:300]]
+
+
+@pytest.mark.parametrize("setting", [None, "0"])
+def test_voice_disabled(tmp_path, setting):
+    _, _, env = make(tmp_path)
+    voice_env(tmp_path, env)
+    if setting is None:
+        env.pop("QF_ALERT_VOICE")
+    else:
+        env["QF_ALERT_VOICE"] = setting
+    primary = voice_stub(tmp_path, "qf-voice")
+    fallback = voice_stub(tmp_path, "spd-say")
+    r = run(env, "hello")
+    assert r.returncode == 0 and r.stdout == "SENT\n"
+    time.sleep(0.5)
+    assert not primary.exists() and not fallback.exists()
+
+
+def test_voice_runs_when_telegram_credentials_are_missing(tmp_path):
+    _, _, env = make(tmp_path, env_text="")
+    voice_env(tmp_path, env)
+    argv = voice_stub(tmp_path, "qf-voice")
+    r = run(env, "hello")
+    assert r.returncode == 1 and r.stdout.startswith("FAIL")
+    assert read_voice_argv(argv) == ["--", "hello"]
+
+
+def test_voice_does_not_delay_alert(tmp_path):
+    _, _, env = make(tmp_path)
+    voice_env(tmp_path, env)
+    argv = voice_stub(tmp_path, "qf-voice", slow=True)
+    started = time.monotonic()
+    r = run(env, "hello")
+    assert time.monotonic() - started < 3
+    assert r.returncode == 0 and r.stdout == "SENT\n"
+    assert read_voice_argv(argv) == ["--", "hello"]

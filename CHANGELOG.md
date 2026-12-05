@@ -2,6 +2,10 @@
 
 ---
 
+## 2026-12-05 — qf-alert speaks local alerts
+
+- Alerts launch `qf-voice` in the background before reading Telegram credentials, with `spd-say` as the fallback. Set `QF_ALERT_VOICE=0` to disable speech. Test mode requires `QF_ALERT_VOICE=1` to enable it.
+
 ## 2026-12-05 — install.sh wires product-quality + prompt-triggers hooks
 
 - **Fixed:**
