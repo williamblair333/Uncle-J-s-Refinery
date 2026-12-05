@@ -2,6 +2,10 @@
 
 ---
 
+## 2026-12-05 — tests ignore an open freeplay session on the host
+
+- **Fixed:** `tests/conftest.py` sets `FREEPLAY_IGNORE=1` for test_comfy, test_gpu_watch and test_render_gpu_local_claude. An open `freeplay` game session made `render_gpu.restore()` keep Heretic parked, so 10 tests failed locally while CI passed.
+
 ## 2026-12-05 — QF weekly digest
 
 - **Added:**
