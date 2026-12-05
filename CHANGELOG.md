@@ -2,6 +2,10 @@
 
 ---
 
+## 2026-12-05 — sudo-handoff replay report
+
+- **Added:** `scripts/sudo_handoff_report.py` (`replay --days N`; read-only; ids by default, masked excerpts only with `--show-excerpts`; `--out` refuses non-ignored repo paths) and `tests/test_sudo_handoff_report.py` (21 tests, synthetic transcripts). First run: 4 unexcused hits in 14 days, including both known spore cases.
+
 ## 2026-12-05 — break_glass.py: restore keeps block_on_codeowner_reviews
 
 - **Fixed:** `docs/quality-framework/break_glass.py` restore re-asserts `block_on_codeowner_reviews`, a branch-protection field Gitea 28.x added. Before, a break-glass restore left it to whatever the relaxing PATCH did (step 6 doesn't touch it, so no live harm was seen; the 12-05 dry run on #491 showed the gap). New test `test_restore_body_includes_block_on_codeowner_reviews` (red without the fix, green with it).
