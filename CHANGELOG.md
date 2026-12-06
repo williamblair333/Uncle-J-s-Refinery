@@ -3,6 +3,10 @@
 ---
 
 
+## 2026-12-05 — weekly digest reads rotated hook-log archives
+
+- Fixed weekly guard-block counts and week-over-week changes across hook-log rotations. The digest and rate limits share archive discovery.
+
 ## 2026-12-05 — installer idempotence gate
 
 - Added `just idempotence-gate` to compare two clean-container installer passes for repository changes, Claude file changes, and duplicate hooks or cron lines. The gate records the second pass's Claude CLI calls and writes `state/idempotence-gate.log`.

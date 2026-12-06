@@ -1,6 +1,10 @@
 # Handoff — Uncle J's Refinery
 
 
+## 2026-12-05 — weekly digest reads rotated hook-log archives
+
+- The weekly digest and rate limits read the current hook log and dated rotation archives through the same helper. The digest regression test covers prior-week counts from an archive and verifies that backup files are ignored.
+
 ## 2026-12-05 — installer idempotence gate
 
 - The Docker run is pending. Use `just idempotence-gate --worktree` to include local edits or `just idempotence-gate` to test HEAD. Read `state/idempotence-gate.log` for installer output and snapshot diffs.
