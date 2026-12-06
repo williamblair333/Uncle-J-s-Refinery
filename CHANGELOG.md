@@ -2,6 +2,9 @@
 
 ---
 
+## 2026-12-06 — recall re-run after the jcodemunch 1.108.532 lock
+
+- **Added:** `bench/recall-history.jsonl`, one line per recall run with the stack versions. Re-run after #546: code 55%, docs 57.5%, memory 75% (down 2.5 from 77.5, within the 5-point bar; nightly corpus growth adds near-match transcripts), memory-paraphrase 53.3%. No tuning, and the baseline file is unchanged. The 2026-12-05 line carries no stack versions: they weren't recorded at the time.
 ## 2026-12-06 — hook bench replays SessionStart
 
 - **Added:** `scripts/hook_bench.py --event SessionStart` (report-only, sandboxed): one startup event per recent session and one per compaction point, replayed through every SessionStart hook; reports fire rate, errors, runtime and bytes of injected context, and keeps masked samples via `--samples-out` (outside the repo only). First run, 14 days: 259 sessions; product-md-check fires on 88% (median 1,026 bytes), tool-recipes 10.8% (238 bytes), 0 errors.
