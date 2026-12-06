@@ -44,7 +44,13 @@ import yaml, os, sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(sys.argv[1]).resolve().parent))
-from doc_fragments import docs_with_fragments
+try:
+    from doc_fragments import docs_with_fragments
+except ImportError:
+    # A copy of this script without its sibling module (an old install, a test tree) keeps
+    # the old rule: the doc itself must be staged. Fragments never loosen it by accident.
+    def docs_with_fragments(*_args, **_kwargs):
+        return set()
 
 config    = yaml.safe_load(open(os.environ["SESSION_END_CONFIG"]))
 changed   = set(f.strip() for f in os.environ["SESSION_END_CHANGED"].splitlines() if f.strip())
