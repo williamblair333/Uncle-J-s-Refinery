@@ -574,6 +574,15 @@ def _has_python_main_guard(content: str) -> bool:
     return False
 
 
+def _unit_values(content: str, directive: str) -> set[str]:
+    values = set()
+    for line in content.splitlines():
+        key, equals, value = line.partition("=")
+        if equals and key.strip() == directive:
+            values.add(value.strip())
+    return values
+
+
 def _runbook_triggers(
     base: str, head: str, changed: dict[str, str], renamed: dict[str, str],
 ) -> tuple[list[tuple[str, str]], set[str], dict[str, set[str]]]:
@@ -617,6 +626,31 @@ def _runbook_triggers(
         mentions_crontab = False
         service = path.endswith(".service")
         timer = path.endswith(".timer")
+        drop_in_dir = parts[-2] if len(parts) > 1 and filename.endswith(".conf") else ""
+        directive = ""
+        if service or drop_in_dir.endswith(".service.d"):
+            directive = "ExecStart"
+        elif timer or drop_in_dir.endswith(".timer.d"):
+            directive = "OnCalendar"
+        if directive:
+            old_path = renamed.get(path, path)
+            old = "" if status == "A" else _runbook_git("show", f"{merge_base}:{old_path}")
+            new = _runbook_git("show", f"{head}:{path}")
+            new_values = _unit_values(new, directive) - _unit_values(old, directive)
+            if new_values:
+                has_schedule = True
+                if directive == "ExecStart":
+                    for value in new_values:
+                        schedule_names |= _cron_command_names(value.lstrip("@-:+!|"))
+                else:
+                    schedule_names.add(path if timer else drop_in_dir.removesuffix(".d"))
+
+        lower_filename = filename.lower()
+        skip_cron_line = (
+            lower_filename.startswith(("changelog", "handoff"))
+            or lower_filename.endswith(".txt")
+            or any(part.lower() in {"changelog.d", "handoff.d"} for part in parts[:-1])
+        )
         crontab = filename in {"cron", "crontab"} or filename.endswith(".cron") or "cron.d" in parts
         for line in patch.split("\n"):
             if line.startswith("@@ "):
@@ -624,18 +658,11 @@ def _runbook_triggers(
             if not in_hunk or not line.startswith("+"):
                 continue
             addition = line[1:].rstrip("\r")
-            unit_key, equals, unit_value = addition.partition("=")
-            if service and equals and unit_key.strip() == "ExecStart":
-                has_schedule = True
-                schedule_names |= _cron_command_names(unit_value.strip().lstrip("@-:+!|"))
-                continue
-            if timer and equals and unit_key.strip() == "OnCalendar":
-                has_schedule = True
-                # The directive sets the timing. The timer unit identifies the job.
-                schedule_names.add(path)
+            unit_key, equals, _ = addition.partition("=")
+            if directive and equals and unit_key.strip() == directive:
                 continue
             marker = RUNBOOK_SCHEDULE_MARKER.search(addition)
-            cron = RUNBOOK_CRON.search(addition)
+            cron = None if skip_cron_line else RUNBOOK_CRON.search(addition)
             mentions_crontab |= bool(RUNBOOK_CRONTAB.search(addition))
             if marker:
                 has_schedule = True

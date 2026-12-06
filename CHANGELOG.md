@@ -5,7 +5,8 @@
 
 ## 2026-12-06 — runbook gate: bare cron commands, touched docs, new entry points in existing files (q66)
 
-- **Fixed:** three gaps an honest PR could slip through. A cron line whose command is a bare program (`0 3 * * * new-tool`, `$(get-tool)`) now counts as a schedule. A changed README or docs page satisfies the gate only if its Runbook names every new command, like an untouched doc. A new `ExecStart=`/`OnCalendar=` line in an existing .service/.timer, or an existing script that gains a main guard or shebang, now triggers the gate. Known limits are listed in docs/RUNBOOKS.md. 9 tests red before the fix; 192 pass.
+- **Fixed:** three gaps an honest PR could slip through. A cron line whose command is a bare program (`0 3 * * * new-tool`, `$(get-tool)`) now counts as a schedule. A changed README or docs page satisfies the gate only if its Runbook names every new command, like an untouched doc. A new `ExecStart=`/`OnCalendar=` line in an existing .service/.timer, or an existing script that gains a main guard or shebang, now triggers the gate. Known limits are listed in docs/RUNBOOKS.md. 9 tests red before the fix; 192 pass. Final review: cron detection skips CHANGELOG/HANDOFF, their fragment dirs and .txt notes; ExecStart=/OnCalendar= trigger only on a new value (reformatting doesn't); systemd drop-ins (*.service.d/*.conf, *.timer.d/*.conf) are scanned. 10 more tests red before; 202 pass.
+
 ## 2026-12-06 — regression tests for a fourth set of past incidents
 
 - **Added:** `tests/test_past_incidents_4.py`, five tests (local-claude cwd, Stop-hook dedup, scratchpad edits, gateway poll parsing, the Windows job check). Review fix: the scratchpad test now runs the session from a git checkout and writes to a non-git scratchpad, so it fails if the `root is None` allow is removed (it passed vacuously before).

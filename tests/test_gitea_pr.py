@@ -1019,16 +1019,16 @@ def test_runbook_schedule_requires_command_in_section(tmp_path: Path, line: str,
     ("$(get-tool)", "$(get-tool)"),
 ])
 def test_runbook_detects_bare_cron_command(tmp_path: Path, line: str, command: str, open_runbook) -> None:
-    clone, _ = _make_repo_with_branch(tmp_path, {"deploy/notes.txt": f"0 3 * * * {line}\n"})
+    clone, _ = _make_repo_with_branch(tmp_path, {"deploy/jobs": f"0 3 * * * {line}\n"})
     proc, posts = open_runbook(clone)
-    assert proc.returncode == 1 and "deploy/notes.txt (schedule)" in proc.stdout
+    assert proc.returncode == 1 and "deploy/jobs (schedule)" in proc.stdout
     assert not posts
 
     (clone / "README.md").write_text(COMPLETE_RUNBOOK)
     _git(clone, "add", "README.md")
     _git(clone, "commit", "-m", "Add unrelated runbook")
     proc, posts = open_runbook(clone)
-    assert proc.returncode == 1 and "deploy/notes.txt (schedule)" in proc.stdout
+    assert proc.returncode == 1 and "deploy/jobs (schedule)" in proc.stdout
     assert not posts
 
     (clone / "README.md").write_text(COMPLETE_RUNBOOK.replace("Run it", f"Run `{command}`"))
@@ -1076,6 +1076,51 @@ def test_runbook_detects_new_entry_in_existing_file(
     (clone / "README.md").write_text(COMPLETE_RUNBOOK.replace("Run it", f"Run `{command}`"))
     _git(clone, "add", "README.md")
     _git(clone, "commit", "-m", "Document new entry point")
+    proc, posts = open_runbook(clone)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert len(posts) == 1
+
+
+@pytest.mark.parametrize("path, section, directive, original, changed", [
+    ("job.service", "Service", "ExecStart", "/x", "/y"),
+    ("job.timer", "Timer", "OnCalendar", "daily", "weekly"),
+    ("job.service.d/override.conf", "Service", "ExecStart", "/x", "/y"),
+    ("job.timer.d/override.conf", "Timer", "OnCalendar", "daily", "weekly"),
+])
+def test_runbook_requires_new_systemd_value(
+    tmp_path: Path, path: str, section: str, directive: str, original: str, changed: str,
+    open_runbook,
+) -> None:
+    clone, _ = _make_repo_with_branch(
+        tmp_path, {path: f"[{section}]\n{directive} = {original}  \n"},
+        base_files={path: f"[{section}]\n{directive}={original}\n"},
+    )
+    proc, posts = open_runbook(clone)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert len(posts) == 1
+
+    (clone / path).write_text(f"[{section}]\n{directive} = {changed}\n")
+    _git(clone, "commit", "-am", "Change the directive value")
+    proc, posts = open_runbook(clone)
+    assert proc.returncode == 1 and f"{path} (schedule)" in proc.stdout
+    assert not posts
+
+
+@pytest.mark.parametrize("path, content, reference", [
+    ("job.service.d/override.conf", "[Service]\nExecStart=/usr/bin/nightly\n", "/usr/bin/nightly"),
+    ("job.timer.d/override.conf", "[Timer]\nOnCalendar=daily\n", "job.timer"),
+])
+def test_runbook_requires_documentation_for_new_systemd_drop_in(
+    tmp_path: Path, path: str, content: str, reference: str, open_runbook,
+) -> None:
+    clone, _ = _make_repo_with_branch(tmp_path, {path: content})
+    proc, posts = open_runbook(clone)
+    assert proc.returncode == 1 and f"{path} (schedule)" in proc.stdout
+    assert not posts
+
+    (clone / "README.md").write_text(COMPLETE_RUNBOOK.replace("Run it", f"Check `{reference}`"))
+    _git(clone, "add", "README.md")
+    _git(clone, "commit", "-m", "Document the systemd drop-in")
     proc, posts = open_runbook(clone)
     assert proc.returncode == 0, proc.stdout + proc.stderr
     assert len(posts) == 1
@@ -1204,6 +1249,29 @@ def test_runbook_distinguishes_cron_from_numeric_text(
     assert proc.returncode == int(is_schedule)
     assert ("jobs (schedule)" in proc.stdout) == is_schedule
     assert len(posts) == int(not is_schedule)
+
+
+@pytest.mark.parametrize("paths", [
+    ("CHANGELOG.md", "changelog.d/x.md", "notes.txt"),
+    ("ChangeLog.local",),
+    ("HaNdOfF",),
+    ("notes/handoff.d/x.conf",),
+])
+def test_runbook_skips_cron_lines_in_release_notes_and_text_files(
+    tmp_path: Path, paths: tuple[str, ...], open_runbook,
+) -> None:
+    line = "1 2 3 4 5 jobs completed\n"
+    clone, _ = _make_repo_with_branch(tmp_path, dict.fromkeys(paths, line))
+    proc, posts = open_runbook(clone)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert len(posts) == 1
+
+    (clone / "jobs").write_text(line)
+    _git(clone, "add", "jobs")
+    _git(clone, "commit", "-m", "Add standalone job")
+    proc, posts = open_runbook(clone)
+    assert proc.returncode == 1 and "jobs (schedule)" in proc.stdout
+    assert not posts
 
 
 @pytest.mark.parametrize("content, executable", [

@@ -390,7 +390,7 @@ For `open`, the clean-machine gate checks changes against the local origin base 
 
 The `open` runbook gate requires a Runbook section in the top-level README, a Markdown page under `docs/`, or a changed nested README. That section must name each new entry point, recipe, and scheduled command, or name the timer unit for an `OnCalendar=` schedule. Use a changed document for schedules with no identifiable command. Include Get inputs, Install, Configure, Verify, and Undo. Set `GITEA_PR_NO_RUNBOOK` to a reason to override this gate and record the reason in the PR body.
 
-**Known limits.** The cron parser does not inspect commands inside `$(...)` in arguments, and command matching can distinguish `"$HOME"/x` from `$HOME/x` when quoting differs. Escaped backticks combined with HTML comments can confuse the Markdown parser. For the companion push hook, `jq` can return junk with exit status 0, and an stdin payload of `{}` supplies no `tool_input` for the hook to inspect.
+**Known limits.** The cron parser does not inspect commands inside `$(...)` in arguments, and command matching can distinguish `"$HOME"/x` from `$HOME/x` when quoting differs. The gate cannot see a cron line that a script echoes into `/etc/cron.d` at run time. Shebang scripts outside `scripts/`, `bin/`, and `features/*/` (for example, under `tools/`) do not count as executable entry points. Escaped backticks combined with HTML comments can confuse the Markdown parser. For the companion push hook, `jq` can return junk with exit status 0, and an stdin payload of `{}` supplies no `tool_input` for the hook to inspect.
 
 #### Verify
 
