@@ -1,5 +1,18 @@
 # Handoff — Uncle J's Refinery
 
+## 2026-12-05 — publish-guard (QF Stage 3: invention figures are never published by an agent)
+
+- **What it blocks** (guarded root default `/opt/proj/anatomy-lab`; `PUBLISH_GUARD_ROOTS`, colon-separated):
+  - `publish.mjs` run from or on the root;
+  - every claude-artifacts tool except the read-only ones (so a new write tool is covered), Claude Docs create/batch/update, Drive create/update/copy/share, Gmail send/draft/reply/forward, when the session's cwd is in the root or the input names a path there;
+  - scp/sftp/rsync/rclone with a remote target and a local operand in the root; curl `-T`/`-F @`/`-F <`/`-d @`/`--data* @`/`--json @`, `@-` from the root, wget `--post-file`/`--body-file`; `gh gist create` / `gh release upload`; `python -c` / `node -e` lines mentioning the root and http.
+- **Allowed:** local copies (`cp`, local `rsync`), `just patent`/`cad`, local http (curl without upload flags), all reads.
+- **No override prefix**, by design: William publishes by hand after the filing decision. To disable: remove the settings.json entry.
+- **Never fails open:** if the judge exits other than 0/2, a bash regex blocks any call that touches the root and looks like publishing or an upload (tested with no python3 on PATH).
+- **What it does not catch:** an uploader inside a script it can't see, an encoded path, a copy to another dir followed by an upload from there. It's defence in depth: the repo is private and the agent holds no publishing credentials.
+- **Replay (14 days, 182 transcripts, 15,238 Bash calls): 0 blocks**; 338 calls the judge can't parse (heredocs, odd quoting) go to the fallback, and 0 of those would be blocked. No anatomy-lab session and no publish-tool call in the window, so the replay mainly shows no false positives; the block paths are covered by the tests.
+- **Goes live** when William merges and runs `bash install-reliability.sh` (new sessions). Pre-mortem: MEDIUM bundle (fail-open, false positives, bypassable): each mitigated in code and tests; William acknowledges at merge.
+
 ## 2026-12-05 — push-runs-tests preflight gate
 
 - After two failing pushes on 2026-12-05 (3c09143, e58ecc6), the push preflight now runs tests touching branch and tracked working-tree changes. A selected test failure or timeout blocks the push.

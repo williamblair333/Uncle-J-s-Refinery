@@ -2,6 +2,10 @@
 
 ---
 
+## 2026-12-05 — publish-guard hook (QF Stage 3)
+
+- **Added:** `hooks/discipline/publish-guard.sh` + `publish_guard.py`, a PreToolUse guard (Bash and publishing MCP tools) that stops an agent publishing or uploading anatomy-lab invention material: Anatomy's `publish.mjs`, claude.ai artifact/Docs publishing, Drive uploads, Gmail sends, scp/sftp/rsync/rclone to a remote, curl/wget/gh uploads of files under the guarded root. No override. It never fails open (regex fallback). Wired by `install-reliability.sh`; `tests/test_publish_guard.py` (52 tests with hook-log).
+
 ## 2026-12-05 — push-runs-tests preflight gate
 
 - Added a push preflight that runs tests touching changed files and blocks the push on failure or timeout.
