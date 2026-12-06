@@ -2,6 +2,9 @@
 """Standard-library CLI for Gitea pull request workflows.
 
 Use --no-ci only when the PR base and head have no workflows and the head has no statuses.
+The repository must be listed in config/gitea-no-ci-repos.txt.
+Known limit: a CI status that lands between the last status read and the merge POST
+can't be caught client-side; Gitea's merge endpoint has no atomic zero-status check.
 """
 
 from __future__ import annotations
@@ -457,6 +460,18 @@ def _head_status_count(base_url: str, token: str, repo: str, sha: str) -> int:
 def _merge_without_ci(
     base_url: str, token: str, repo: str, pr: str, pr_data: dict[str, Any], sha: str
 ) -> int:
+    allowlist_path = Path(__file__).resolve().parent.parent / "config" / "gitea-no-ci-repos.txt"
+    try:
+        allowed_repos = {
+            line.partition("#")[0].strip().casefold()
+            for line in allowlist_path.read_text(encoding="utf-8").splitlines()
+        }
+    except (OSError, UnicodeError):
+        allowed_repos = set()
+    if repo.casefold() not in allowed_repos:
+        print(f"STOP: --no-ci is not allowed for {repo}; add it to config/gitea-no-ci-repos.txt")
+        return 1
+
     base = pr_data.get("base")
     base_ref = base.get("ref") if isinstance(base, dict) else None
     if not isinstance(base_ref, str) or not base_ref.strip():
@@ -475,7 +490,7 @@ def _merge_without_ci(
         return 1
 
     try:
-        # Re-read immediately before the POST in case a status has just arrived.
+        # Re-read in case a status has just arrived.
         for _ in range(2):
             count = _head_status_count(base_url, token, repo, sha)
             if count:
@@ -483,6 +498,15 @@ def _merge_without_ci(
                 return 1
     except (GiteaAPIError, ValueError, OSError, http.client.HTTPException) as exc:
         print(f"STOP: could not check head statuses: {exc}")
+        return 1
+
+    try:
+        current_base_sha = _base_commit_sha(base_url, token, repo, base_ref)
+    except (GiteaAPIError, ValueError, OSError, http.client.HTTPException) as exc:
+        print(f"STOP: could not recheck base {base_ref}: {exc}")
+        return 1
+    if current_base_sha != base_sha:
+        print(f"STOP: base {base_ref} moved from {base_sha[:7]} to {current_base_sha[:7]} during the check; run again")
         return 1
 
     print("CI was skipped because the PR base and head have no workflows")

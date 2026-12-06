@@ -2,6 +2,10 @@
 
 ---
 
+
+## 2026-12-06 — gitea_pr --no-ci: per-repo allowlist and base re-check (review r3)
+
+- **Changed:** `--no-ci` now works only for repos listed in the tracked `config/gitea-no-ci-repos.txt` (bill/autark, bill/qf-voice), with no per-call override, because workflow detection is path-only and can't see scoped workflows, custom WORKFLOW_DIRS, `pull_request_target` or webhook CI. After the status reads the base branch is re-read, and a base that moved stops the merge. Known limit, documented in RUNBOOKS: a status landing between the last read and the merge POST can't be caught client-side. 5 new tests red on the old code; 49 pass.
 ## 2026-12-06 — gitea_pr merge --no-ci
 
 - **Added:** `merge --no-ci` (and `merge-when-ready --no-ci`) for repos with no CI files on the PR's base ref or head commit and no statuses on the head (live Gitea's `statuses: null` included). Statuses are re-checked just before the POST. Otherwise it refuses with `STOP:` and the reason. Six new tests in `tests/test_gitea_pr.py`.
