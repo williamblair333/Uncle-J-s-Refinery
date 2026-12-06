@@ -1,5 +1,11 @@
 # Handoff — Uncle J's Refinery
 
+## 2026-12-05 — drift audit covers the 34 locked repos
+
+- `config/qf-drift-repos.txt` sets the default audit scope to the 34 repos with forge locks. `QF_DRIFT_REPOS` overrides the file.
+- Rerun `bash scripts/qf-drift-audit.sh --update-baseline` once after the file changes. New repos report “no baseline” until their baselines are saved.
+- Expect the first check after the baseline update to flag jigsaw. It will keep flagging jigsaw until `qf-drop/council/jigsaw-protection-fix.sh` is applied.
+
 ## 2026-12-05 — push-runs-tests preflight gate
 
 - After two failing pushes on 2026-12-05 (3c09143, e58ecc6), the push preflight now runs tests touching branch and tracked working-tree changes. A selected test failure or timeout blocks the push.

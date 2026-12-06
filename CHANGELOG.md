@@ -2,6 +2,12 @@
 
 ---
 
+## 2026-12-05 — drift audit covers the 34 locked repos
+
+- The drift audit reads the 34 locked repos from `config/qf-drift-repos.txt` by default. `QF_DRIFT_REPOS` overrides the file.
+- After the file changes, rerun `bash scripts/qf-drift-audit.sh --update-baseline` once so new repos have a baseline. Otherwise the audit reports “no baseline”.
+- The first check after updating the baseline will flag jigsaw until `qf-drop/council/jigsaw-protection-fix.sh` is applied.
+
 ## 2026-12-05 — push-runs-tests preflight gate
 
 - Added a push preflight that runs tests touching changed files and blocks the push on failure or timeout.

@@ -4,6 +4,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 from pathlib import Path
+import re
+import runpy
 import shlex
 import shutil
 import subprocess
@@ -272,3 +274,59 @@ def test_main_wins_over_master_and_missing_names_all_targets(audit, gitea):
     result = audit.run("--check")
     assert result.returncode == 1
     assert "spore main: missing protection rule (looked for main, master, trunk)" in result.stdout
+
+
+def test_config_file_selects_baseline_repos(audit, gitea):
+    config = audit.root / "config"
+    config.mkdir()
+    (config / "qf-drift-repos.txt").write_text("# locked repos\nspore\njigsaw # note\n")
+    audit.env.pop("QF_DRIFT_REPOS", None)
+    audit.rules["jigsaw"] = [dict(audit.rules["spore"][0])]
+
+    audit.seed()
+
+    assert {path.name for path in (audit.baseline / "protections").iterdir()} == {
+        "spore.json", "jigsaw.json",
+    }
+    assert sorted(path for _, path, _ in audit.requests) == [
+        "/api/v1/repos/bill/jigsaw/branch_protections",
+        "/api/v1/repos/bill/spore/branch_protections",
+    ]
+
+
+def test_env_repo_list_overrides_config_file(audit, gitea):
+    config = audit.root / "config"
+    config.mkdir()
+    (config / "qf-drift-repos.txt").write_text("jigsaw\n")
+    audit.rules["jigsaw"] = [dict(audit.rules["spore"][0])]
+    audit.env["QF_DRIFT_REPOS"] = f"{REFINERY},spore"
+
+    audit.seed()
+
+    assert {path.name for path in (audit.baseline / "protections").iterdir()} == {
+        f"{REFINERY}.json", "spore.json",
+    }
+
+
+def test_comments_only_config_falls_back_to_default_repos(audit, gitea):
+    config = audit.root / "config"
+    config.mkdir()
+    (config / "qf-drift-repos.txt").write_text("# locked repos\n  # no entries\n")
+    audit.env.pop("QF_DRIFT_REPOS", None)
+
+    audit.seed()
+
+    assert {path.name for path in (audit.baseline / "protections").iterdir()} == {
+        f"{REFINERY}.json", "spore.json",
+    }
+
+
+def test_real_config_lists_34_unique_valid_repos(monkeypatch):
+    monkeypatch.delenv("QF_DRIFT_REPOS", raising=False)
+    configured_repos = runpy.run_path(str(ROOT / "scripts" / "qf_drift_audit.py"))["configured_repos"]
+
+    repos = configured_repos()
+
+    assert len(repos) == len(set(repos)) == 34
+    assert all(re.fullmatch(r"[A-Za-z0-9_.-]+", repo) for repo in repos)
+    assert {REFINERY, "spore", "jigsaw"} <= set(repos)
