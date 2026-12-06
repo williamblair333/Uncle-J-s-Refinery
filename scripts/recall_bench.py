@@ -26,6 +26,9 @@ TARGETS = {
     "code": ("jcodemunch", "search_symbols", "resolve_repo", "file"),
     "docs": ("jdocmunch", "search_sections", "doc_resolve_repo", "doc_path"),
     "memory": ("memweave", "memory_search", None, "path"),
+    # Hand-written paraphrases of memory chunks (no shared rare phrase), scored beside the seeded exact phrases so a
+    # change to memweave's hybrid weights can't trade one kind of query for the other unseen (2026-12-06).
+    "memory-paraphrase": ("memweave", "memory_search", None, "path"),
 }
 TRACKED = {
     "code": (":(glob)scripts/**/*.py",),
@@ -37,7 +40,7 @@ WORD_SPAN = re.compile(WORD)
 
 def probe_path(root, target):
     filename = f"recall-probes-{target}.json"
-    if target == "memory":
+    if target.startswith("memory"):
         return Path.home() / ".local/state/quality-framework" / filename
     return root / "bench" / filename
 
@@ -152,7 +155,7 @@ def tool_call(client, name, arguments):
 
 def normalize_path(root, target, path):
     path = Path(path.replace("\\", "/"))
-    if target == "memory":
+    if target.startswith("memory"):
         return path.name
     absolute = Path(os.path.abspath(root / path))
     return absolute.relative_to(root).as_posix() if absolute.is_relative_to(root) else None
@@ -240,8 +243,8 @@ def run(args, root, commands):
             missed = score_target(root, target, probes, args.k, commands, index_root)
         except (OSError, ValueError, KeyError, TypeError, StopIteration,
                 subprocess.CalledProcessError) as error:
-            if target == "memory":
-                print("memory: could not score probes. Check the private seed file and Memweave index.",
+            if target.startswith("memory"):
+                print(f"{target}: could not score probes. Check the private seed file and Memweave index.",
                       file=sys.stderr)
             else:
                 print(f"{target}: could not score probes ({error})", file=sys.stderr)
@@ -270,7 +273,7 @@ def main(argv=None, *, root=ROOT, commands=None):
     parser = argparse.ArgumentParser(description=__doc__)
     subparsers = parser.add_subparsers(dest="command", required=True)
     seed = subparsers.add_parser("seed")
-    seed.add_argument("--target", choices=TARGETS, required=True)
+    seed.add_argument("--target", choices=[t for t in TARGETS if t != "memory-paraphrase"], required=True)
     seed.add_argument("--n", type=positive_int, default=50)
     seed.add_argument("--seed", type=int, default=20261205)
     seed.add_argument("--corpus", type=Path, default=Path("~/.uncle-j-memory/memory"))
