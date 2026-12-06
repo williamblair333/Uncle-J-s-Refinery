@@ -383,6 +383,7 @@ python3 scripts/gitea_pr.py merge-when-ready "<pr>" "<pr>"
 `merge` and `merge-when-ready` accept `--no-ci` for repositories listed in `config/gitea-no-ci-repos.txt`. The helper checks the PR base and head for workflows and requires zero head statuses.
 
 Known limit: a CI status that lands between the last status read and the merge POST can't be caught client-side; Gitea's merge endpoint has no atomic zero-status check.
+The allowlist is matched on owner/name only, so a different forge reached through GITEA_URL or origin with the same owner/name would also pass.
 
 All four accept `--repo`, defaulting to unset. It takes precedence over `GITEA_REPO`, which falls back to origin. `GITEA_URL` falls back to the URL derived from origin. `GITEA_TOKEN` falls back to the credential helper. `GITEA_TIMEOUT` defaults to 60 seconds per API request. `GITEA_REREAD_PAUSE` defaults to 5 seconds between recovery reads after a merge request gets no answer.
 
