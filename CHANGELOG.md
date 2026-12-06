@@ -7,6 +7,9 @@
 
 - **Fixed:** `just gpu mtw2` ran `docker stop ollama` under `set -e`; on a host with no Ollama container it stopped there, after turning the Klarheit timers off and before starting Heretic. `just gpu shared` had the same stop at `docker start ollama`, before the timers came back. Both now warn and carry on. 2 tests, red before the fix (found by the q57 incident tests). Review fix: only a missing container is skipped. If the container exists and won't stop (or still reports running), mtw2 exits before starting Heretic, since both together overflowed RAM on 11-24. 3 more tests red before.
 
+## 2026-12-06 — regression tests for a fourth set of past incidents
+
+- **Added:** `tests/test_past_incidents_4.py`, five tests (local-claude cwd, Stop-hook dedup, scratchpad edits, gateway poll parsing, the Windows job check). Review fix: the scratchpad test now runs the session from a git checkout and writes to a non-git scratchpad, so it fails if the `root is None` allow is removed (it passed vacuously before).
 ## 2026-12-06 — gitea_pr: one token re-read after a 401/403 while waiting
 
 - **Fixed:** a single HTTP 401 ended `merge-when-ready`. Waiting reads now re-resolve the token and retry once (counted in the output); a merge POST is never retried. New `GiteaAuthError`. A busy merge 405 ("try again later") is re-read, then re-POSTed up to 3 times with the same pinned head; other 405s stay final. The new tests are red against the old script, apart from the other-405-stays-final cases. Review fix (after #579): one token refresh per PR wait (a second 401/403 stops), every token seen in the process is redacted from printed errors, `--no-ci` checks use the refreshed token, and a busy-405 re-POST re-runs the no-CI guard (status count and base re-read) first. 10 new tests red on the previous head.
