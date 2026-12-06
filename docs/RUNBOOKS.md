@@ -12,6 +12,7 @@ For operators setting up, checking, or removing the Refinery’s quality-framewo
 - [Break-glass audit](#break-glass-audit)
 - [Rate limits](#rate-limits)
 - [State rotation](#state-rotation)
+- [Worktree cleanup](#worktree-cleanup)
 - [QF off switches](#qf-off-switches)
 - [Cron catch-up](#cron-catch-up)
 - [gitea_pr](#gitea_pr)
@@ -22,6 +23,7 @@ For operators setting up, checking, or removing the Refinery’s quality-framewo
 - [Hook bench](#hook-bench)
 - [Lock drift](#lock-drift)
 - [Doc claims](#doc-claims)
+- [Changelog and handoff fragments](#changelog-and-handoff-fragments)
 - [Clean-install gate](#clean-install-gate)
 - [Idempotence gate](#idempotence-gate)
 - [sudo-handoff-check Stop hook](#sudo-handoff-check-stop-hook)
@@ -295,6 +297,7 @@ Put one tag on each line. Use bare tags with no indentation or inline comments s
 | `qf-break-glass-audit` | Normal break-glass audit and alerts |
 | `uncle-j-ci-red-alert` | Live CI red alert |
 | `host-report` | Host report |
+| `recall-bench` | Post-upgrade recall bench in auto-maintain |
 | `dreaming` | Nightly dreaming and its health/verify expectations |
 | `session-stats` | Healthcheck’s session-stats check and cron expectation |
 | `healthcheck-notify` | Healthcheck’s notification cron expectation |
@@ -353,6 +356,16 @@ Run `bash features/cron-catchup/install.sh --uninstall`. It removes both the mar
 
 ## gitea_pr
 
+**Merge rule.** Use `scripts/gitea_pr.py` (`merge` or `merge-when-ready`) for PR merges. Use `break_glass.py` for the documented break-glass procedure. `gitea_pr` checks CI, refuses stale or unmergeable PRs, and never re-sends a merge POST blindly. A direct `POST` to `/api/v1/repos/<owner>/<repo>/pulls/<n>/merge` or a merge through the web UI skips those checks.
+
+The audit checks only PRs merged into `main` at or after `2026-12-07T00:00:00Z` for `raw_merge`. It flags merges without either marker line, `Merged-by: gitea_pr.py` or `Merged-by: break_glass.py`. Break-glass merges still receive their usual audit flags. The `raw_merge` flag serves as an honest-mistake detector and is not a control. Anyone can type a marker into a merge message, and a rebase or squash can carry the marker over.
+
+To merge a PR by hand, run the following command.
+
+```sh
+python3 scripts/gitea_pr.py merge <n>
+```
+
 ### Runbook
 
 #### Get inputs
@@ -379,9 +392,18 @@ python3 scripts/gitea_pr.py merge-when-ready "<pr>" "<pr>"
 | `merge` | Required PR number. Allows a success or empty CI state. |
 | `merge-when-ready` | One or more PR numbers. Waits for a mergeable PR with successful CI. `--interval` defaults to 30 seconds and `--deadline` to 3600 seconds. |
 
+`merge` and `merge-when-ready` accept `--no-ci` for repositories listed in `config/gitea-no-ci-repos.txt`. The helper checks the PR base and head for workflows and requires zero head statuses.
+
+Known limit: a CI status that lands between the last status read and the merge POST can't be caught client-side; Gitea's merge endpoint has no atomic zero-status check.
+The allowlist is matched on owner/name only, so a different forge reached through GITEA_URL or origin with the same owner/name would also pass.
+
 All four accept `--repo`, defaulting to unset. It takes precedence over `GITEA_REPO`, which falls back to origin. `GITEA_URL` falls back to the URL derived from origin. `GITEA_TOKEN` falls back to the credential helper. `GITEA_TIMEOUT` defaults to 60 seconds per API request. `GITEA_REREAD_PAUSE` defaults to 5 seconds between recovery reads after a merge request gets no answer.
 
 For `open`, the clean-machine gate checks changes against the local origin base ref. If installer, hook or settings files match the source’s gate patterns, the helper requires `.first-run-gate/report.json` with JSON fields `state` equal to `pass` and `git_head` equal to the full current HEAD. Produce this report with `python3 features/product-quality/first_run_gate.py .` (the clean-install gate, `just install-gate`, does not write it). `GITEA_PR_GATE_OVERRIDE` defaults to empty. A value of 1 permits opening without the matching pass and records the override in the PR body. The helper refuses empty and duplicate PRs.
+
+The `open` runbook gate requires a Runbook section in the top-level README, a Markdown page under `docs/`, or a changed nested README. That section must name each new entry point, recipe, and scheduled command, or name the timer unit for an `OnCalendar=` schedule. Use a changed document for schedules with no identifiable command. Include Get inputs, Install, Configure, Verify, and Undo. Set `GITEA_PR_NO_RUNBOOK` to a reason to override this gate and record the reason in the PR body.
+
+**Known limits.** The cron parser does not inspect commands inside `$(...)` in arguments, and command matching can distinguish `"$HOME"/x` from `$HOME/x` when quoting differs. The gate cannot see a cron line that a script echoes into `/etc/cron.d` at run time. Shebang scripts outside `scripts/`, `bin/`, and `features/*/` (for example, under `tools/`) do not count as executable entry points. Escaped backticks combined with HTML comments can confuse the Markdown parser. For the companion push hook, `jq` can return junk with exit status 0, and an stdin payload of `{}` supplies no `tool_input` for the hook to inspect.
 
 #### Verify
 
@@ -421,25 +443,33 @@ Nothing installed; delete any captured stdout if you want. The scanner writes no
 
 #### Get inputs
 
-Have Python 3 and Git, a checkout and the local origin/main ref for divergence counts. A fetch also needs access to the configured origin using Git’s normal credentials.
+Use a Refinery checkout with Python 3, Git, and a user crontab. Fetch needs access to the configured origin. Push and fleet reads need access to the private Gitea repository `bill/host-status` through the Git credential helper or `GITEA_TOKEN`. Confirm the credential is available to the account that runs cron.
 
 #### Install
 
-Nothing to install; run: `python3 scripts/host_report.py`.
+On dma64 first, run `python3 scripts/host_report.py --print-cron` from the checkout. Check the checkout path, the daily 03:17 entry, and the reboot entry with its three-minute delay. Then run `python3 scripts/host_report.py --install-cron`. Both jobs use the absolute path to the Python interpreter used for installation, fetch and push, and append output to `state/host-report.log`. The reboot job uses an absolute `sleep` path. Run the installer from the checkout's `scripts/host_report.py`.
+
+After `git pull`, have William run these two commands by hand from the checkout on lvo-330, tc-vmh-03, and any other host with a Refinery checkout. Check the printed entries before running the second command. The installer creates or replaces the block between `# >>> uncle-j-host-report` and `# <<< uncle-j-host-report`.
+
+```sh
+python3 scripts/host_report.py --print-cron
+python3 scripts/host_report.py --install-cron
+```
 
 #### Configure
 
-- **Off switch:** add the line `host-report` to `state/disabled-features` (one tag per line, in this checkout). It stops every run, including `--print`, which the Verify step below uses; remove the tag before verifying.
-
-`--fetch` runs `git fetch -q origin main` with a 20-second timeout. `--print` prints JSON without saving it. Both default to false. `HOST_REPORT_ROOT` defaults to the script’s checkout and selects the Git worktree and state directory. There is no tool-specific config file.
+- Set `HOST_STATUS_REPO` to override `bill/host-status` and `GITEA_URL` to override the base URL derived from Git origin. Make any overrides available in the cron environment for scheduled runs.
+- Edit `config/hosts.txt` to set the fleet read list. Use one hostname per line and `#` for comments.
+- Add the `host-report` off-switch tag to `state/disabled-features` to skip runs, including Gitea requests. Remove it before verifying.
+- Use `--fetch` to refresh `origin/main` with a 20-second timeout and `--print` to inspect JSON without writing it. `HOST_REPORT_ROOT` overrides the default checkout root. The `just host-report` recipe passes flags through to the script.
 
 #### Verify
 
-Run `python3 scripts/host_report.py --print`. Success prints a JSON object with keys `host`, `head`, `branch`, `time`, `behind`, `ahead`, `origin_main_as_of`, `dirty` and `unpushed`. Check `fetch` for `ok` or `failed` if requested. JSON output and the off-switch message exit 0. Invalid checkout prints `not a git repo: {root}` and exits 2, as do argument errors.
+On each host, run `python3 scripts/host_report.py --push` to save `state/host-reports/<host>.json` and publish it. Then run `python3 scripts/host_report.py --read-all` and check that the host shows `OK`. Fleet warnings, including individual unreadable host reports, are advisory and exit 0. An unreadable repository exits 2. A missing `config/hosts.txt` exits 1. A failed push exits 1 and keeps the local report.
 
 #### Undo
 
-Add `host-report` to the off-switch file. Nothing installed; delete `state/host-reports/<host>.json` if you want. This clears the saved input to healthcheck. Fetch can update Git refs and objects. There is no built-in fetch undo.
+Use `crontab -e` to remove the host-report block, including its begin and end markers. If wanted, delete the host's JSON file in `bill/host-status` and its local copy in `state/host-reports/`.
 
 ## Offline smoke
 
@@ -482,7 +512,9 @@ Nothing to install; run: `python3 scripts/recall_bench.py run --target code`. To
 #### Configure
 
 - `seed` requires `--target` with code, docs or memory. `--n` defaults to 50, `--seed` to 20261205, and `--corpus` to `~/.uncle-j-memory/memory`. `--output` is an optional override for memory only and must be outside repositories.
-- `run` accepts `--target` with code, docs, memory or memory-paraphrase, and defaults to all four. `--k` defaults to 5. `--index-root` defaults to the main checkout resolved for the index. `--update-baseline` defaults to false and requires k=5.
+- `run` accepts `--target` with code, docs, memory or memory-paraphrase, and defaults to all four. `--k` defaults to 5. `--index-root` defaults to the main checkout resolved for the index. `--update-baseline` defaults to false and requires k=5. `--record-history` (all targets, k=5 only) appends the four scores to gitignored `state/recall-history.jsonl` and prints `history: recorded <date>`. The tracked `bench/recall-history.jsonl` is a historical record.
+- `compare` reads the latest entries in `state/recall-history.jsonl`. It prints a one-line summary and exits 3 if any target drops more than `--max-drop` from the previous run (default 5 percentage points) or scores more than 10 percentage points below its pinned value in `bench/recall-baseline.json`. The pinned check works from the first recorded run and reports “below baseline.” Exit 0 means no regression was found, including when no history exists. Exit 2 means available history or baseline data could not be read or interpreted.
+- After a stack upgrade, `scripts/auto-maintain.sh` runs `recall_bench.py run --record-history` right after re-indexing. It runs `compare` only after that invocation confirms an append. Set `RECALL_BENCH_TIMEOUT` to change the per-command limit in seconds (default 1800). Exit 124 logs “Recall bench timed out” and maintenance continues. A comparison regression logs a WARN and sends an HTML-escaped alert when Telegram is configured. Bench failures are non-fatal. In DRY_RUN it only logs “would run recall bench.” To disable it, add the line `recall-bench` to `state/disabled-features`.
 - No environment settings are read by the benchmark. Probe files are bench/recall-probes-{target}.json for code and docs and ~/.local/state/quality-framework/recall-probes-{target}.json for memory targets. Probe objects contain an ID, a phrase and expected paths. `bench/recall-baseline.json` maps targets to recall, probe count and date.
 
 #### Verify
@@ -491,7 +523,7 @@ Run `python3 scripts/recall_bench.py run --target code`. The scorer prints `{tar
 
 #### Undo
 
-Nothing installed; delete generated memory probes if you want. Restore earlier copies of any probe or baseline JSON overwritten by seeding or a baseline update. There is no cron, feature tag or index mutation by the benchmark.
+Nothing installed; delete generated memory probes if you want. Restore earlier copies of any probe or baseline JSON overwritten by seeding or a baseline update. The benchmark mutates no index. To stop the post-upgrade run, add `recall-bench` to `state/disabled-features`; to drop a recorded run, delete its line from `state/recall-history.jsonl`. By hand after an upgrade: `python3 scripts/recall_bench.py run --record-history`, then `python3 scripts/recall_bench.py compare`.
 
 ## Hook bench
 
@@ -570,6 +602,31 @@ Run `python3 scripts/doc_claims.py --baseline bench/doc-claims-baseline.txt --js
 #### Undo
 
 Nothing installed; delete a newly generated baseline or captured report if you want. Restore the earlier baseline if you overwrote it. There is no cron or feature tag.
+
+## Changelog and handoff fragments
+
+### Get inputs
+
+Use the date, a short topic, and the full changelog or handoff entry for the PR.
+
+### Install
+
+Use Python 3 and Just from the checkout root. The compiler comes with the checkout.
+
+### Configure
+
+The `mandatory` list in `.session-end.yml` names the documents the guards check when code changes.
+
+1. Write each full entry in `changelog.d/` or `handoff.d/` as `YYYY-MM-DD-<topic>.md`. Start with `## YYYY-MM-DD — title` and stage the fragment with your PR.
+2. To roll up pending entries, run `just changelog` and commit the updated documents and fragment deletions.
+
+### Verify
+
+Run `just changelog-check`. It exits 1 while fragments are pending and 0 once they have been compiled. Review the inserted entries and deletions with `git diff` before committing the rollup.
+
+### Undo
+
+Revert the PR to undo its changes. Fragments are plain files. Reverting a rollup restores its fragments and removes the compiled entries.
 
 ## Clean-install gate
 
@@ -669,3 +726,35 @@ Run `.venv-memweave/bin/python scripts/memweave/mw_wal.py --check`. A store usin
 #### Undo
 
 Stop indexers and search clients that automatically request WAL, then run `.venv-memweave/bin/python scripts/memweave/mw_wal.py --undo`. Success prints `delete`. A later index or search can re-enable WAL because there is no persistent off switch in this helper. Preserve the index and its SQLite sidecar files. Let SQLite manage them when changing modes, since committed pages may still be in the WAL.
+
+## Worktree cleanup
+
+### Runbook
+
+#### Get inputs
+
+Have Python 3.9 or later and Git, a checkout to inspect, and access to its `origin` remote for apply mode.
+
+#### Install
+
+Run `just worktree-cleanup` or `python3 scripts/worktree_cleanup.py` from the checkout. The script is ready to use from the repository.
+
+#### Configure
+
+`--base` selects the commit or ref that must contain each candidate's tip and defaults to `origin/main`. `--repo` selects the checkout and defaults to the current directory. The script protects the main worktree and the selected checkout.
+
+#### Verify
+
+Review the dry run's `KEEP` and `REMOVE` lines and save the printed tip SHAs. Pass `--apply` to fetch from origin and perform cleanup. A fetch failure stops cleanup before any removal. Review the results and confirm the remaining checkouts with `git worktree list`.
+
+`--apply` refuses while other login users' processes can't be inspected. Running with `sudo` is supported. The `/proc` scan runs as root, and Git runs as the owner of the repository's common Git directory.
+
+```bash
+sudo python3 scripts/worktree_cleanup.py --repo /opt/proj/Uncle-J-s-Refinery --apply 2>&1 | tee -a ~/.local/state/quality-framework/william-run.log
+```
+
+To do this by hand, run `git fetch -q origin` and `git worktree list --porcelain`. For each candidate outside the main and current checkouts, confirm it is unlocked and review `git -C <path> status --porcelain --untracked-files=all`. Clear any verified tool leftovers at the root (the untracked `.venv` symlink and untracked files in `.first-run-gate/`). Record the tip SHA and confirm `git merge-base --is-ancestor <sha> <base>` exits zero. Run `git worktree remove <path>` and, after it succeeds, `git branch -d <branch>` if the worktree had a branch.
+
+#### Undo
+
+While the branch exists, recreate its worktree with `git worktree add <path> <branch>`. If `git branch -d` deleted the merged branch, restore it with `git branch <name> <sha>` using the recorded tip SHA, then recreate the worktree. For a detached worktree, use `git worktree add --detach <path> <sha>`.

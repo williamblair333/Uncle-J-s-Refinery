@@ -329,6 +329,53 @@ def test_gate_passes_when_docs_staged(gated):
     assert _guard("git commit -m 'feat: x'", repo, repo) is None
 
 
+def test_gate_passes_when_fragments_staged(gated):
+    repo, _, _ = gated
+    for folder in ("changelog.d", "handoff.d"):
+        (repo / folder).mkdir()
+        path = Path(folder, "2026-12-06-entry.md")
+        (repo / path).write_text("## Entry\n")
+        _git(repo, "add", str(path))
+        (repo / path).write_text(" ")
+    assert _guard("git commit -m 'feat: x'", repo, repo) is None
+
+
+@pytest.mark.parametrize("content", ["", " \t\n", None], ids=["empty", "blank", "deleted"])
+def test_gate_blocks_invalid_fragment(gated, content):
+    repo, _, _ = gated
+    (repo / "changelog.d").mkdir()
+    path = "changelog.d/2026-12-06-entry.md"
+    if content is None:
+        (repo / path).write_text("## Entry\n")
+        _git(repo, "add", path)
+        _git(repo, "commit", "-qm", "add fragment")
+        _git(repo, "rm", path)
+        (repo / "code.py").write_text("x = 2\n")
+        _git(repo, "add", "code.py")
+    else:
+        (repo / path).write_text(content)
+        _git(repo, "add", path)
+    (repo / "HANDOFF.md").write_text("updated\n")
+    _git(repo, "add", "HANDOFF.md")
+    reason = _denied(_guard("git commit -m 'feat: x'", repo, repo))
+    assert "missing docs: CHANGELOG.md." in reason
+    assert "Add a fragment (changelog.d/<date>-<topic>.md, handoff.d/<date>-<topic>.md) or stage the doc." in reason
+
+
+@pytest.mark.parametrize("name", ["README.md", "link.md", "invalid.md"])
+def test_commit_guard_rejects_uncompilable_staged_fragments(gated, name):
+    repo, _, _ = gated
+    (repo / "HANDOFF.md").write_text("updated\n")
+    path = repo / "changelog.d" / name
+    path.parent.mkdir()
+    if name == "link.md":
+        path.symlink_to("../HANDOFF.md")
+    else:
+        path.write_bytes(b"\xff" if name == "invalid.md" else b"Instructions")
+    _git(repo, "add", "HANDOFF.md", str(path.relative_to(repo)))
+    assert "missing docs: CHANGELOG.md." in _denied(_guard("git commit -m 'feat: x'", repo, repo))
+
+
 @pytest.mark.parametrize("cmd", [
     "git rev-parse HEAD",
     "git ls-remote origin refs/heads/main",

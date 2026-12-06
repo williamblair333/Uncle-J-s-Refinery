@@ -187,7 +187,13 @@ def _denied_in(cmd: str, cwd) -> bool:
         payload["cwd"] = str(cwd)
     r = subprocess.run(["bash", HOOK], input=json.dumps(payload), capture_output=True, text=True,
                        env=ENV)
+    assert r.returncode == 0, r.stderr
     return '"deny"' in r.stdout.replace(" ", "")
+
+
+def test_guard_denies_source_read_and_allows_ls_with_jq():
+    assert _denied_in("cat scripts/referee.py", REPO) is True
+    assert _denied_in("ls", REPO) is False
 
 
 SESSION_REPO_ALLOW = [
@@ -635,3 +641,112 @@ def test_no_python3_falls_back_to_legacy_and_still_denies(tmp_path):
     assert denied is True and "path=legacy" in err, err
     denied, err = _run_dbg("crontab -l | grep x", env=env)
     assert denied is False, err
+
+
+@pytest.fixture
+def outside_files(tmp_path):
+    for name in ("a.txt", "b.txt", "a.py"):
+        (tmp_path / name).write_text("outside\n")
+    return tmp_path
+
+
+@pytest.mark.parametrize("command", [
+    'for t in {tmp}/*.txt; do cat "$t"; done',
+    'for t in {tmp}/a.py; do cat "$t"; done',
+    'for t in {tmp}/a.txt {tmp}/b.txt; do cat "$t"; done',
+    # A list reaching the repo is judged per path by the usual rule: non-source repo files stay allowed.
+    'for t in {tmp}/a.txt {repo}/README.md; do cat "$t"; done',
+    # Replayed false hit (2026-12-06 bench): loop variable inside a longer, non-source word.
+    'for r in {tmp} {repo}; do cat $r/.claude/preflight.toml 2>/dev/null | head -30; done',
+    'for d in {tmp}; do cat "$d/a.txt"; done',
+    'for t in $(find {tmp} -type f -name "*.txt"); do cat "$t"; done',
+    'find {tmp} -type f -name "*.txt" | while read -r t; do cat "$t"; done',
+    'cat $(printf "%s\\n" {tmp}/a.txt {tmp}/b.txt)',
+    't=$(find {tmp} -name a.txt); cat "$t"',
+    'for t in $(echo {tmp}/a.txt {tmp}/b.txt); do cat "$t"; done',
+])
+def test_literal_external_lists_allowed(outside_files, command):
+    assert _run(command.format(tmp=outside_files, repo=REPO), REPO) is False
+
+
+@pytest.mark.parametrize("item", ['"$UNKNOWN"', '$(cat list)', '"$P"/scripts/referee.py'])
+def test_partially_resolved_loop_lists_denied(outside_files, item):
+    assert _run(f'for f in /tmp/x.txt {item}; do cat "$f"; done', REPO) is True
+    command = f'for f in {outside_files}/a.txt README.md {item}; do cat "$f"; done'
+    assert _run(command, REPO) is True
+
+
+@pytest.mark.parametrize("target", ["link/a.py", "proc", "missing.py"])
+def test_unresolved_loop_paths_denied(outside_files, target):
+    external = outside_files / "external"
+    external.mkdir()
+    (external / "a.py").touch()
+    (outside_files / "link").symlink_to(external, target_is_directory=True)
+    # In the hook's process, this proc path resolves to an existing outside file.
+    path = ("/proc/self/cwd/" + os.path.relpath(external / "a.py", os.getcwd())
+            if target == "proc" else outside_files / target)
+    assert _run(f'for f in {outside_files}/a.txt {path}; do cat "$f"; done', REPO) is True
+
+
+@pytest.mark.parametrize("command", [
+    "cat $(printf '%s\\n')",
+    "cat $(find {tmp}/grep-guard-review-missing -name '*.md')",
+    'cat "$(printf \'%s\\n\' README.md AGENTS.md)"',
+])
+def test_empty_or_quoted_non_source_lists_allowed(outside_files, command):
+    assert _run(command.format(tmp=outside_files), REPO) is False
+
+
+@pytest.mark.parametrize("command", [
+    'for t in {repo}/scripts/*.py; do cat "$t"; done',
+    'for t in {tmp}/../{repo_relative}/*.py; do cat "$t"; done',
+    'for t in {tmp}/x.txt {repo}/scripts/referee.py; do cat "$t"; done',
+    'cd {tmp}; for t in {repo}/scripts/*.py; do cat "$t"; done',
+    'for d in {repo}/scripts; do cat "$d/referee.py"; done',
+    'for d in {tmp} {repo}/scripts; do cat $d/referee.py; done',
+    'for t in {repo}/scripts/referee; do cat "$t.py"; done',
+    'for t in {tmp}/*.txt; do cat "$t"; done',
+    'for t in $(find {tmp} -name link.txt); do cat "$t"; done',
+    'find {tmp} -name link.txt | while read -r t; do cat "$t"; done',
+    'cat $(printf "%s\\n" {tmp}/a.txt {tmp}/link.txt)',
+    't=$(find {tmp} -name link.txt); cat "$t"',
+])
+def test_literal_lists_reaching_repo_denied(outside_files, command):
+    (outside_files / "link.txt").symlink_to(os.path.join(REPO, "scripts", "referee.py"))
+    repo_relative = os.path.relpath(os.path.join(REPO, "scripts"), outside_files.parent)
+    assert _run(command.format(tmp=outside_files, repo=REPO, repo_relative=repo_relative), REPO) is True
+
+
+@pytest.mark.parametrize("command", [
+    'cd /tmp && for f in {scripts}/referee.py; do cat "$f"; done',
+    'cd /tmp && for f in {scripts}/*.py; do cat "$f"; done',
+    'cd /tmp; for f in {scripts}/*.py; do cat "$f"; done',
+    'pushd /tmp; for f in {scripts}/referee.py; do cat "$f"; done',
+    'cd /tmp && for f in $(find {scripts} -name referee.py); do cat "$f"; done',
+])
+def test_relative_loop_paths_after_directory_change(command):
+    scripts = os.path.relpath(os.path.join(REPO, "scripts"), "/tmp")
+    assert _run(command.format(scripts=scripts), REPO) is True
+
+
+@pytest.mark.parametrize("command", [
+    'cd /tmp; cat "$OLDPWD/scripts/referee.py"',
+    'cd /tmp && cat $OLDPWD/scripts/referee.py',
+    'pushd /tmp; cat "${OLDPWD}/scripts/referee.py"',
+    f'pushd /tmp; pushd "{REPO}"; popd && cat "$OLDPWD/scripts/referee.py"',
+    'cd /tmp/grep-guard-review-missing; cd /tmp && cat "$OLDPWD/scripts/referee.py"',
+    'pushd /tmp; popd && cd /tmp && cat "$OLDPWD/scripts/referee.py"',
+])
+def test_oldpwd_after_directory_change(command):
+    assert _run(command, REPO) is True
+
+
+@pytest.mark.parametrize("command", [
+    'cd /tmp && for f in {relative}/a.py; do cat "$f"; done',
+    'cd /tmp && for f in $(find {relative} -name a.py); do cat "$f"; done',
+    'cd "{outside}" && cd /tmp && cat "$OLDPWD/a.py"',
+    'cd "{outside}" && pushd /tmp && popd && cat "$OLDPWD/a.py"',
+])
+def test_directory_changes_preserve_external_reads(outside_files, command):
+    relative = os.path.relpath(outside_files, "/tmp")
+    assert _run(command.format(relative=relative, outside=outside_files), REPO) is False

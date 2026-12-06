@@ -102,6 +102,35 @@ def test_generic_basename_does_not_select(repo):
     assert "no tests touch the changed files" in result.stdout
 
 
+@pytest.mark.parametrize("folder", ["changelog.d", "handoff.d"])
+def test_doc_fragments_do_not_select_referencing_tests(repo, folder):
+    (repo / folder).mkdir()
+    fragment = f"{folder}/2026-12-06-entry.md"
+    (repo / fragment).write_text("## Entry\n")
+    (repo / "tests/test_fragment.py").write_text(f"# Reads {fragment}\n")
+    git(repo, "add", fragment, "tests/test_fragment.py")
+    git(repo, "commit", "-qm", "add fragment and referencing test")
+    git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+    (repo / fragment).write_text("## Updated entry\n")
+    result = run_check(repo)
+    assert result.returncode == 0
+    assert "1 files changed, 0 test files selected" in result.stdout
+
+
+@pytest.mark.parametrize("name", ["x.py", "nested/x.md"])
+def test_nonfragment_paths_select_referencing_tests(repo, name):
+    path = repo / "changelog.d" / name
+    path.parent.mkdir(parents=True)
+    path.write_text("changed\n")
+    (repo / "tests/test_docs.py").write_text(f"# Reads {path.relative_to(repo)}\ndef test_docs(): pass\n")
+    git(repo, "commit", "-qam", "add reference")
+    git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+    git(repo, "add", str(path))
+    result = run_check(repo)
+    assert result.returncode == 0, result.stdout
+    assert "1 files changed, 1 test files selected" in result.stdout
+
+
 def test_conftest_change_selects_all(repo):
     (repo / "tests/conftest.py").write_text("# changed fixtures\n")
     result = run_check(repo)
@@ -240,3 +269,122 @@ def test_repo_gate_config():
     for command in ("git pushd", "git status", "git push --help", "git push origin --help",
                     'echo "git push"'):
         assert regex.search(command) is None, command
+
+
+def merge_fixture(repo, *, reference=""):
+    """Main adds a test that fails only with the topic branch's change."""
+    git(repo, "branch", "main")
+    (repo / "widget.py").write_text("VALUE = 1\nMERGED_VALUE = 2\n")
+    git(repo, "commit", "-qam", "change widget on topic")
+    git(repo, "switch", "-q", "main")
+    (repo / "tests/test_incoming.py").write_text(
+        f"{reference}def test_incoming():\n"
+        "    from importlib import import_module\n"
+        "    module = import_module('wid' + 'get')\n"
+        "    assert getattr(module, 'MERGED_VALUE', 1) == 1, 'incoming test failed'\n"
+    )
+    git(repo, "add", "tests/test_incoming.py")
+    git(repo, "commit", "-qm", "add the incoming test")
+    git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+    git(repo, "switch", "-q", "topic")
+
+
+def test_merge_selects_tests_from_both_sides(repo):
+    merge_fixture(repo)
+    (repo / "tests/test_topic.py").write_text("def test_topic():\n    pass\n")
+    git(repo, "add", "tests/test_topic.py")
+    git(repo, "commit", "-qm", "add the topic test")
+    git(repo, "merge", "-q", "--no-edit", "origin/main")
+
+    result = run_check(repo)
+    assert result.returncode == 1, result.stdout
+    assert "Selected test files: tests/test_incoming.py tests/test_topic.py tests/test_widget.py" in result.stdout
+    assert "incoming test failed" in result.stdout
+
+
+@pytest.fixture
+def bash_push_hook(repo, tmp_path_factory):
+    stack = tmp_path_factory.mktemp("preflight-hook")
+    hook = stack / "hooks/discipline/preflight-gate.sh"
+    hook.parent.mkdir(parents=True)
+    shutil.copyfile(REPO / "hooks/discipline/preflight-gate.sh", hook)
+    (stack / "scripts").mkdir()
+    shutil.copyfile(REPO / "scripts/preflight_gate.py", stack / "scripts/preflight_gate.py")
+    (stack / "config").mkdir()
+    (stack / "config/preflight-trusted.txt").write_text(f"{repo}\n")
+
+    (repo / ".claude").mkdir()
+    shutil.copyfile(CONFIG, repo / ".claude/preflight.toml")
+    (repo / "scripts").mkdir()
+    shutil.copyfile(SCRIPT, repo / "scripts" / SCRIPT.name)
+    (repo / ".venv").symlink_to(sys.prefix, target_is_directory=True)
+    git(repo, "add", ".claude", "scripts")
+    git(repo, "commit", "-qm", "install push gate")
+
+    def call(command, cwd):
+        payload = {"tool_name": "Bash", "tool_input": {"command": command},
+                   "cwd": str(cwd), "session_id": "x"}
+        result = subprocess.run(["bash", str(hook)], input=json.dumps(payload),
+                                capture_output=True, text=True, check=True)
+        return json.loads(result.stdout)["hookSpecificOutput"] if result.stdout else {}
+
+    return call
+
+
+@pytest.mark.parametrize("push", [
+    "git push", "true && git push", "false || git push", "true; git push",
+    "echo x | git push", "true\ngit push", "cd . && git push",
+    "env X=y git push", "command git push",
+])
+def test_bash_hook_detects_chained_and_wrapped_pushes(repo, bash_push_hook, push):
+    (repo / "widget.py").write_text("VALUE = 2\n")
+    assert bash_push_hook(push, repo).get("permissionDecision") == "deny"
+
+
+def test_bash_hook_follows_quoted_cd_after_newline(repo, bash_push_hook, tmp_path_factory):
+    outside = tmp_path_factory.mktemp("outside-repo")
+    wt = outside / "topic checkout"
+    git(repo, "worktree", "add", "-qb", "clean-topic", str(wt))
+    assert bash_push_hook('cd "topic checkout" && git push -q', outside) == {}
+    (wt / "widget.py").write_text("VALUE = 2\n")
+    decision = bash_push_hook('cd "topic checkout"\ngit push -q', outside)
+    assert "widget broke" in decision["permissionDecisionReason"]
+
+
+def test_bash_hook_checks_checkout_before_refresh_and_push(repo, bash_push_hook, tmp_path_factory):
+    merge_fixture(repo, reference="# widget.py\n")
+    outside = tmp_path_factory.mktemp("refresh")
+    remote = outside / "remote.git"
+    git(outside, "init", "-q", "--bare", str(remote))
+    git(repo, "remote", "add", "origin", str(remote))
+    git(repo, "config", "push.default", "current")
+    wt = outside / "topic"
+    git(repo, "switch", "-q", "main")
+    git(repo, "worktree", "add", "-q", str(wt), "topic")
+    (wt / ".venv").symlink_to(sys.prefix, target_is_directory=True)
+
+    assert run_full(wt).returncode == 0
+    assert bash_push_hook("git push -q", wt) == {}
+    refresh = outside / "refresh.sh"
+    refresh.write_text('git -C "$1" merge -q --no-edit origin/main\n')
+    command = (
+        "bash refresh.sh topic && cd topic && "
+        ".venv/bin/python scripts/preflight_push_tests.py --full 2>&1 | tail -1 && "
+        "git push -q 2>&1 | grep -v '^remote'"
+    )
+    decision = bash_push_hook(command, outside)
+
+    # Exercise the real command against a local bare remote if the hook allows it.
+    if not decision:
+        subprocess.run(["bash", "-c", command], cwd=outside, capture_output=True, text=True)
+    assert not subprocess.check_output(
+        ["git", "for-each-ref", "refs/heads/topic"], cwd=remote, text=True
+    ), "the unchecked merge was pushed despite the failed preflight"
+    assert decision.get("permissionDecision") == "deny"
+    assert "separate Bash call" in decision["permissionDecisionReason"]
+
+    # A separate push after refresh must ignore the pass for the previous HEAD.
+    subprocess.run(["bash", str(refresh), str(wt)], check=True)
+    assert run_full(wt).returncode == 1
+    checked = bash_push_hook("git push -q", wt)
+    assert "incoming test failed" in checked["permissionDecisionReason"]

@@ -42,11 +42,12 @@ log() {
 }
 info() { log "INFO  $*"; }
 warn() { log "WARN  $*"; }
+feature_disabled() { grep -qxF "$1" "$PROJ_ROOT/state/disabled-features" 2>/dev/null; }
 
 for arg in "$@"; do
     [[ "$arg" == "--dry-run" ]] && DRY_RUN=1
 done
-if [[ "$DRY_RUN" -eq 0 ]] && grep -qxF "uncle-j-auto-maintain" "$PROJ_ROOT/state/disabled-features" 2>/dev/null; then
+if [[ "$DRY_RUN" -eq 0 ]] && feature_disabled "uncle-j-auto-maintain"; then
     printf 'switched off by state/disabled-features (%s)\n' "uncle-j-auto-maintain"
     exit 0
 fi
@@ -608,6 +609,39 @@ else
         info "jdocmunch reindex step ok — outcome in state/jdocmunch-reindex.log"
     else
         warn "jdocmunch reindex failed (non-fatal — 01:30 cron will retry)"
+    fi
+fi
+
+# ── Post-upgrade recall bench ─────────────────────────────────────────────────
+if feature_disabled recall-bench; then
+    info "Recall bench switched off by state/disabled-features (recall-bench)"
+elif [[ "$DRY_RUN" -eq 1 && "${#PACKAGES_TO_UPGRADE[@]}" -gt 0 ]]; then
+    info "DRY RUN: would run recall bench"
+elif [[ "$UPGRADED" -eq 1 ]]; then
+    recall_timeout=${RECALL_BENCH_TIMEOUT:-1800}
+    RECALL_OUTPUT=$(timeout "$recall_timeout" python3 "$PROJ_ROOT/scripts/recall_bench.py" run --record-history 2>&1)
+    RECALL_RC=$?
+    printf '%s\n' "$RECALL_OUTPUT" >> "$LOG"
+    recall_recorded_pattern=$'(^|\n)history: recorded [0-9]{4}-[0-9]{2}-[0-9]{2}($|\n)'
+    if [[ "$RECALL_RC" -eq 124 ]]; then
+        warn "Recall bench timed out (run, limit $recall_timeout seconds)"
+    elif [[ "$RECALL_RC" -le 1 && "$RECALL_OUTPUT" =~ $recall_recorded_pattern ]]; then
+        RECALL_SUMMARY=$(timeout "$recall_timeout" python3 "$PROJ_ROOT/scripts/recall_bench.py" compare 2>> "$LOG")
+        case $? in
+            0) info "$RECALL_SUMMARY" ;;
+            3)
+                warn "$RECALL_SUMMARY"
+                if [[ -n "${TELEGRAM_BOT_TOKEN:-}" && -n "${TELEGRAM_CHAT_ID:-}" ]]; then
+                    RECALL_HTML=$(sed 's/\&/\&amp;/g; s/</\&lt;/g; s/>/\&gt;/g' <<< "$RECALL_SUMMARY")
+                    (source "$PROJ_ROOT/lib/notify.sh" && notify_send_text "$RECALL_HTML") >> "$LOG" 2>&1 ||
+                        warn "Recall bench alert failed (non-fatal)"
+                fi
+                ;;
+            124) warn "Recall bench timed out (compare, limit $recall_timeout seconds)" ;;
+            *) warn "Recall bench comparison failed (non-fatal) — see $LOG" ;;
+        esac
+    else
+        warn "Recall bench failed (non-fatal, exit $RECALL_RC) — see $LOG"
     fi
 fi
 

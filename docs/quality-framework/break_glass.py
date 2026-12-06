@@ -342,7 +342,7 @@ def main(argv=None) -> int:
         "status_check_contexts": [],
         "protected_file_patterns": "",
     }
-    merge_body = {"Do": "merge"}
+    merge_body = {"Do": "merge", "MergeMessageField": "Merged-by: break_glass.py"}
     restore_body = _build_restore_body(saved_rule)
 
     if args.dry_run:

@@ -1,6 +1,7 @@
 """Tests for scripts/session-end-check.sh."""
 import os
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -71,7 +72,8 @@ def run_hook(repo: Path, mode: str | None = None) -> subprocess.CompletedProcess
     cmd = ["bash", str(SCRIPT)]
     if mode:
         cmd.append(mode)
-    return subprocess.run(cmd, cwd=repo, capture_output=True, text=True)
+    env = {**os.environ, "PATH": f"{Path(sys.executable).parent}{os.pathsep}{os.environ['PATH']}"}
+    return subprocess.run(cmd, cwd=repo, capture_output=True, text=True, env=env)
 
 
 # ── pre-commit mode ───────────────────────────────────────────────────────────
@@ -131,6 +133,157 @@ def test_error_message_contains_hint(tmp_path):
     assert "--no-verify" in result.stdout
 
 
+def test_triggered_staged_fragments_pass(tmp_path):
+    repo = make_repo(tmp_path, BASIC_CONFIG)
+    stage(repo, "script.sh")
+    stage(repo, "changelog.d/2026-12-06-café.md", "## Changelog entry")
+    stage(repo, "handoff.d/2026-12-06-entry.md", "## Handoff entry")
+    # The staged blob is what will be committed.
+    (repo / "changelog.d/2026-12-06-café.md").write_text("")
+    assert run_hook(repo).returncode == 0
+
+
+@pytest.mark.parametrize("change", ["move", "chmod", "copy", "new"])
+def test_gate_requires_fragment_blob_to_be_new_to_head(tmp_path, change):
+    repo = make_repo(tmp_path, BASIC_CONFIG)
+    fragment = "changelog.d/entry.md"
+    source = fragment if change == "chmod" else "docs/existing.md"
+    entry = "## Existing entry\n"
+    stage(repo, source, entry)
+    subprocess.run(["git", "commit", "-m", "add existing entry"], cwd=repo, check=True, capture_output=True)
+    stage(repo, "script.sh")
+    stage(repo, "HANDOFF.md")
+
+    if change == "move":
+        (repo / fragment).parent.mkdir()
+        subprocess.run(["git", "mv", source, fragment], cwd=repo, check=True, capture_output=True)
+    elif change == "chmod":
+        subprocess.run(["git", "update-index", "--chmod=+x", fragment], cwd=repo, check=True, capture_output=True)
+    else:
+        stage(repo, fragment, "## New entry\n" if change == "new" else entry)
+
+    result = run_hook(repo)
+    if change == "new":
+        assert result.returncode == 0, result.stdout + result.stderr
+    else:
+        assert result.returncode == 1
+        assert "• CHANGELOG.md" in result.stdout
+
+
+@pytest.mark.parametrize("invalid", ["deleted", "empty", "blank", "bom", "nested", "unstaged"])
+def test_invalid_fragment_blocks(tmp_path, invalid):
+    repo = make_repo(tmp_path, BASIC_CONFIG)
+    fragment = "changelog.d/2026-12-06-entry.md"
+    if invalid == "deleted":
+        stage(repo, fragment)
+        subprocess.run(["git", "commit", "-m", "add fragment"], cwd=repo, check=True, capture_output=True)
+        subprocess.run(["git", "rm", fragment], cwd=repo, check=True, capture_output=True)
+        (repo / fragment).parent.mkdir(exist_ok=True)
+        (repo / fragment).write_text("Recreated after staging the deletion")
+    elif invalid == "nested":
+        stage(repo, f"nested/{fragment}")
+    else:
+        stage(repo, fragment, {"blank": " \t\n", "bom": "\ufeff"}.get(invalid, ""))
+        if invalid == "unstaged":
+            (repo / fragment).write_text("Entry exists only in the working tree")
+    stage(repo, "script.sh")
+    stage(repo, "HANDOFF.md")
+    result = run_hook(repo)
+    assert result.returncode == 1
+    assert "• CHANGELOG.md" in result.stdout
+    assert "Add a fragment (changelog.d/<date>-<topic>.md, handoff.d/<date>-<topic>.md) or stage the doc." in result.stdout
+
+
+@pytest.mark.parametrize("name", ["README.md", "ReadMe-notes.md", "link.md", "invalid.md"])
+def test_staged_fragment_must_be_compilable(tmp_path, name):
+    repo = make_repo(tmp_path, BASIC_CONFIG)
+    stage(repo, "script.sh")
+    stage(repo, "HANDOFF.md")
+    fragment = repo / "changelog.d" / name
+    fragment.parent.mkdir()
+    if name == "link.md":
+        fragment.symlink_to("../HANDOFF.md")
+    else:
+        fragment.write_bytes(b"\xff" if name == "invalid.md" else b"Instructions")
+    subprocess.run(["git", "add", str(fragment)], cwd=repo, check=True, capture_output=True)
+
+    result = run_hook(repo)
+    assert result.returncode == 1
+    assert "• CHANGELOG.md" in result.stdout
+
+
+@pytest.mark.parametrize("name", ["a\nb.md", "a\x1fb.md", "a\x7fb.md", "a-->b.md"])
+def test_gate_and_compiler_reject_fragment_with_unsafe_name(tmp_path, name):
+    repo = make_repo(tmp_path, BASIC_CONFIG)
+    stage(repo, "script.sh")
+    stage(repo, "HANDOFF.md")
+    stage(repo, f"changelog.d/{name}", "## Unsafe entry\n")
+    doc = repo / "CHANGELOG.md"
+    original = "# Changelog\n"
+    doc.write_text(original)
+
+    gate = run_hook(repo)
+    result = subprocess.run(
+        [sys.executable, str(SCRIPT.with_name("compile_fragments.py"))],
+        cwd=repo, capture_output=True, text=True,
+    )
+    assert gate.returncode == 1
+    assert "• CHANGELOG.md" in gate.stdout
+    assert result.returncode == 0, result.stderr
+    assert "Warning:" in result.stderr
+    assert repr(f"changelog.d/{name}") in result.stderr
+    assert doc.read_text() == original
+    assert (repo / "changelog.d" / name).exists()
+
+
+def test_security_requires_the_doc(tmp_path):
+    repo = make_repo(tmp_path, BASIC_CONFIG + "  - SECURITY.md\n")
+    for name in ("script.sh", "CHANGELOG.md", "HANDOFF.md", "security.d/x.md"):
+        stage(repo, name)
+    result = run_hook(repo)
+    assert result.returncode == 1
+    assert "• SECURITY.md" in result.stdout
+
+
+def test_gate_and_compiler_agree_on_mixed_fragment_directory(tmp_path):
+    repo = make_repo(tmp_path, BASIC_CONFIG)
+    stage(repo, "script.sh")
+    stage(repo, "HANDOFF.md")
+    (repo / "CHANGELOG.md").write_text("# Changelog\n")
+    files = {
+        "README.md": b"Instructions",
+        "ReadMe-notes.md": b"More instructions",
+        "blank.md": b" \t\n",
+        "invalid.md": b"\xff",
+        "nested/entry.md": b"Nested entry",
+        "notes.txt": b"Plain text",
+    }
+    for name, content in files.items():
+        path = repo / "changelog.d" / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(content)
+    (repo / "changelog.d/link.md").symlink_to("../HANDOFF.md")
+    entry = "changelog.d/entry.md"
+    stage(repo, entry, "## Valid entry")
+    subprocess.run(["git", "add", "changelog.d"], cwd=repo, check=True, capture_output=True)
+
+    assert run_hook(repo).returncode == 0
+    result = subprocess.run(
+        [sys.executable, str(SCRIPT.with_name("compile_fragments.py"))],
+        cwd=repo, capture_output=True, text=True,
+    )
+    assert result.returncode == 0, result.stderr
+    assert (repo / "CHANGELOG.md").read_text() == "# Changelog\n\n<!-- fragment: entry.md sha256:517af27175ce -->\n## Valid entry\n"
+    assert not (repo / entry).exists()
+    assert all((repo / "changelog.d" / name).read_bytes() == content for name, content in files.items())
+    assert (repo / "changelog.d/link.md").is_symlink()
+
+    subprocess.run(["git", "add", "-u", "--", entry], cwd=repo, check=True, capture_output=True)
+    result = run_hook(repo)
+    assert result.returncode == 1
+    assert "• CHANGELOG.md" in result.stdout
+
+
 # ── stop-hook mode ────────────────────────────────────────────────────────────
 
 def test_stop_hook_never_blocks_even_when_missing(tmp_path):
@@ -155,6 +308,36 @@ def test_stop_hook_passes_when_not_triggered(tmp_path):
     subprocess.run(["git", "add", "README.md"], cwd=repo, check=True, capture_output=True)
     subprocess.run(["git", "commit", "-m", "doc"], cwd=repo, check=True, capture_output=True, env=GIT_ENV)
     assert run_hook(repo, "--stop-hook").returncode == 0
+
+
+@pytest.mark.parametrize(
+    "content, warns",
+    [("## Modified fragment", False), (" \t\n", True), ("\ufeff", True), (None, True)],
+    ids=["modified", "blank", "bom", "chmod-only"],
+)
+def test_stop_hook_checks_working_tree_fragment_content(tmp_path, monkeypatch, content, warns):
+    repo = make_repo(tmp_path, BASIC_CONFIG)
+    fragment = "changelog.d/2026-12-06-entry.md"
+    stage(repo, fragment)
+    subprocess.run(["git", "commit", "-m", "add fragment"], cwd=repo, check=True, capture_output=True)
+    stage(repo, "script.sh")
+    stage(repo, "HANDOFF.md")
+    if content is None:
+        subprocess.run(["git", "config", "core.fileMode", "true"], cwd=repo, check=True)
+        (repo / fragment).chmod(0o755)
+    else:
+        (repo / fragment).write_text(content)
+
+    (repo / "state").mkdir()
+    curl = repo / "curl"
+    curl.write_text("#!/bin/sh\ncat >/dev/null\n")
+    curl.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{repo}:{os.environ['PATH']}")
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "123456:ABC-DEF")
+    monkeypatch.setenv("TELEGRAM_CHAT_ID", "12345")
+
+    assert run_hook(repo, "--stop-hook").returncode == 0
+    assert (repo / "state/session-end-dedup.txt").exists() == warns
 
 
 # ── exclude_paths ─────────────────────────────────────────────────────────────

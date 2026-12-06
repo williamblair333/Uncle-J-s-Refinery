@@ -1,0 +1,3 @@
+## 2026-12-06 — past-incident tests, round 5 (A7)
+
+- **Added:** `tests/test_past_incidents_5.py`, five regression tests for incidents that had no control: Stop notifications for every session (fix 8ce0833), repeated Telegram rate-limit notices (176d675), post-merge state written into .git/ (6cbb0a5), weekly session stats over Langfuse's page limit (277a96c), and Windows-only session hooks in shared settings (1606d64). Each fails on its fix's parent file (`git checkout <fix>^ -- <path>`) and passes on main; bench/incident-controls.md marks them controlled. A first draft's two grep-guard tests passed on their pre-fix file and were replaced.

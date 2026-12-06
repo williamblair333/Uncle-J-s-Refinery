@@ -21,6 +21,16 @@ test *args:
 doc-claims:
     python3 scripts/doc_claims.py --baseline bench/doc-claims-baseline.txt
 
+# compile pending changelog and handoff fragments
+[positional-arguments]
+changelog *args:
+    python3 scripts/compile_fragments.py "$@"
+
+# check for pending changelog and handoff fragments
+[positional-arguments]
+changelog-check *args:
+    python3 scripts/compile_fragments.py --check "$@"
+
 # credential scan of every tracked file: prints path:line and pattern name, never the value (read-only)
 leak-scan:
     python3 scripts/tracked_leak_scan.py
@@ -347,6 +357,12 @@ pr-merge-when-ready +prs:
     python3 scripts/gitea_pr.py merge-when-ready "$@"
 
 # record this host's Refinery checkout state to state/host-reports/<host>.json
+# passes flags through to scripts/host_report.py
 [positional-arguments]
 host-report *args:
     python3 scripts/host_report.py "$@"
+
+# preview merged worktree cleanup (pass --apply to remove)
+[positional-arguments]
+worktree-cleanup *args:
+    python3 scripts/worktree_cleanup.py "$@"

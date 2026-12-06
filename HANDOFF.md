@@ -1,5 +1,48 @@
 # Handoff — Uncle J's Refinery
 
+
+## 2026-12-06 — use fragments, not the top of CHANGELOG/HANDOFF (A8)
+
+- New PRs: write `changelog.d/YYYY-MM-DD-<topic>.md` and `handoff.d/YYYY-MM-DD-<topic>.md` (full entry, starting `## YYYY-MM-DD — title`). Whoever lands a batch runs `just changelog` on a branch and opens a small PR with the compiled docs. Runbook: docs/RUNBOOKS.md, "Changelog and handoff fragments". After review: README files, symlinks, non-UTF-8 and blank fragments don't count, and other mandatory docs (e.g. SECURITY.md) can't be satisfied by a fragment. A fragment must be new content: a moved or copied existing file doesn't count. Without `scripts/doc_fragments.py` beside it, the gate falls back to requiring the docs. Compiled entries carry a `<!-- fragment: <file> -->` marker; leave it in place.
+## 2026-12-06 — gpu-mode tolerates a missing Ollama container (q61)
+
+- `scripts/gpu-mode.sh` warns instead of aborting when the ollama container isn't there, so mtw2 still starts Heretic and shared still re-enables the timers. If ollama exists but won't stop, mtw2 aborts before Heretic.
+## 2026-12-06 — credential-guard commit-message rule (q63 item 2)
+
+- A `git commit -m '<text naming the root home dir>'` is allowed when it's the whole command. Other prose (echo, rg/grep patterns, python -c strings) naming a credential path is still blocked, on purpose: put the text in a file with a cat/tee heredoc, or use `git commit -F <file>` with a file outside credential paths. #584 is closed as superseded. Not covered: `-a`/`--all`, and a `-C` dir with `~` or `$`.
+
+## 2026-12-06 — pre-mortem token can't be written with Write/Edit (q65)
+
+- edit-surface-guard checks the token path before anything else. Found by Codex while re-checking #583; it predates that PR. Takes effect after merge and `bash install-reliability.sh` (the installed hooks are copies).
+
+## 2026-12-06 — grep-guard allows out-of-repo loops (q63 item 3)
+
+- grep-guard resolves loop and `$(…)` file lists to real paths. All outside the repo: allowed. Any inside: each path judged by the usual source rule. Unsupported shapes (other expansions, more than one list in a word) keep the old conservative verdict. Bench: `~/qf-drop/stage4/grepguard-outside-ab2.jsonl`. After review: partly resolved lists, /proc, missing and symlinked paths use the old rule.
+
+## 2026-12-06 — a fourth set of past incidents gets regression tests
+
+- `tests/test_past_incidents_4.py`: local-claude starts in the invocation dir; the Stop hook dedupes simultaneous Telegram warnings; a session can edit its own non-git scratchpad while another session's scratchpad is also under /tmp; the Telegram gateway parses polled updates; the Windows job check reads schtasks, never crontab. Three were red at their pre-fix revision. Two couldn't be: the dedup shipped with the script, and the scratchpad case was already allowed by the earliest tracked guard. **Open finding (not a hook):** `scripts/gpu-mode.sh` mtw2 still runs `docker stop ollama` with no `|| true` under `set -e`, so on a host without an Ollama container it stops after writing `state/gpu-mode`, before starting Heretic (the 2026-11-30 incident, still live). A one-line fix. The scratchpad test was hollow (session and target in the same non-git dir); now it fails when the guard's `root is None` branch is removed.
+## 2026-12-06 — gitea_pr waits survive a one-off 401
+
+- In `merge-when-ready` and `wait-ci`, a 401 or 403 on a waiting read re-reads the token (`GITEA_TOKEN` or `git credential fill`) and retries that read once. A second refusal stops with `STOP: Gitea refused the token twice …`. A merge POST is never re-sent on 401/403. Seen live 12-06 08:23, when the merge loop died on a single 401 and the token was fine on re-test. Also: a merge POST answered `405 {"message":"Please try again later"}` (Gitea busy right after another merge, seen 08:46) re-reads the PR. If it's merged, that's success. If it's still open with the same head, the same pinned merge is re-POSTed after `GITEA_BUSY_PAUSE` (15 s), up to 3 times. Every other 405 stays final. After review: refresh is once per PR wait, old and new tokens are both redacted, and `--no-ci` re-checks its guard before any busy-405 retry.
+## 2026-12-06 — new tools ship with a runbook (gate)
+
+- `gitea_pr.py open` refuses a PR that adds a just recipe, an entry-point script (shebang or `__main__` under scripts/, bin/ or features/*/), a hook script, a schedule (a cron expression, `crontab`, `--install-cron`, a .service/.timer file) or a feature installer, unless a repo doc has a `## Runbook` section. The doc is README.md or docs/**/*.md, either touched by the PR or already naming the new entry points. The section needs Get inputs, Install, Configure, Verify and Undo, each non-empty. Configure must name a knob in backticks or say "no settings" and why. A runbook only in the PR body is refused: the body leaves the repo on merge. Override: `GITEA_PR_NO_RUNBOOK="<reason>"`, which is recorded in the PR body. This works in any repo gitea_pr opens for (`--repo`). After review (11 findings, all fixed with red-first tests): it diffs `origin/<base>...<--head>` after fetching the base. Renames and copies into a trigger location count as new. Docs must name the full path or `just <recipe>`. A schedule needs a runbook that names the scheduled command or a doc in the PR. Any heading ends a step, and hollow steps (TBD, -, TODO, a bare comment) are refused. Second review: only a trailing case-sensitive `# uncle-j-<name>` cron label counts, so the repo's own name no longer triggers. A failed base fetch falls back to the local origin ref with a warning, and refuses only when no ref exists (`GITEA_PR_NO_RUNBOOK` also bypasses that). Remote-only heads are fetched. Fences are respected for comments and Setext headings. Cron wrappers (flock, env, VAR=, timeout, nice, ionice, uv) and `just mod::recipe` are recognised. Third review: the command behind a cron wrapper is what a runbook must name (the lock file isn't). With `GITEA_PR_NO_RUNBOOK` and no base ref at all, the clean-machine gate refuses unless `GITEA_PR_GATE_OVERRIDE=1`. A `<!--` in an inline code span no longer hides the rest of a runbook. Fourth review: every part of a cron line must be named in the runbook; a part the gate can't resolve to a script or recipe (a `$VAR`/`~` path, a bare program, a command substitution) must appear as written. Existing tools still need a backfill; the gap table is in the private stage4 drop (runbook-gaps).
+## 2026-12-06 — grep-guard and edit-surface-guard fail closed without jq
+
+- Approved by William 12-06 (q63 item 1). Without jq on PATH, both guards now exit 2: Claude Code blocks the call and shows "jq not found … install jq". Before, exit 1 let every call through. With jq present nothing changes: a replay of 421 real calls gave identical decisions. If a host ever lacks jq, install it with `!sudo apt install jq` (a human-run command; the guards block the session's own calls until then). Both hooks also block when jq errors or the input isn't a JSON object, and a deny can no longer fail open while being printed.
+
+
+## 2026-12-06 — --no-ci is opt-in per repo
+
+- To let `gitea_pr merge --no-ci` work for a new repo with no CI, add `owner/name` to `config/gitea-no-ci-repos.txt` in a PR. A repo that later gains any CI (even webhook CI the helper can't see) must be removed from the list.
+
+## 2026-12-06 — gitea_pr merge --no-ci for repos without CI
+
+- `gitea_pr.py --repo bill/<repo> merge <pr> --no-ci` merges a repo that has no CI (qf-voice and others), where plain `merge` stops on "CI state is pending". It's allowed only when neither the PR's base ref nor its head commit has any CI file (`.gitea/workflows/**`, `.github/workflows/**`, `.forgejo/workflows/**`, `.gitea/scoped_workflows/**`, `.woodpecker/**`, `.woodpecker.y(a)ml`, `.drone.yml`; read through the recursive git tree, refusing if the tree is truncated or the ref is unreadable) and the head has zero statuses (Gitea's `statuses: null` counts as zero). Statuses are re-read just before the POST. `merge-when-ready --no-ci` applies the same checks per PR. Any failed check refuses (fail closed). Same head pinning and lost-reply re-read as plain merge. No more raw-API merges for those repos.
+## 2026-12-06 — incident controls audited: 106 still without one
+
+- `bench/incident-controls.md` maps 188 past incidents to their controls; 106 have a proposed control and none yet. Work them down a few per PR, cheapest first. The live bug it found (brief_lint reading literal flashcard paths as read requests) is fixed by #563; merge this PR after #563. docs/quality-framework/** is a protected path, so this PR needs William's break-glass.
 ## 2026-12-06 — spoken-alert quiet hours live in qf-voice
 
 - `qf-alert.sh` asks `qf-voice --quiet-now` (from qf-voice PR #4) unless `QF_ALERT_QUIET` is set. Before qf-voice #4 lands, the call fails with a usage error and falls back to the old 22-07 rule, so the merge order doesn't matter. qf-alert trusts the answer only when the exit code and word agree (0 + `quiet`, 1 + `speaking`), so a crashed qf-voice falls back to 22-07 instead of speaking at night. README "Spoken alerts" covers setup, the quiet key, the per-caller and global off switches, and how to check it.
