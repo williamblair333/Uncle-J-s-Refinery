@@ -82,7 +82,9 @@ case "${1:-status}" in
         # Recorded first, so a failure below still shows as mtw2 and healthcheck warns.
         echo mtw2 > "$STATE"
         systemctl --user disable --now "${TIMERS[@]}"
-        docker stop ollama >/dev/null
+        # A host with no Ollama container must still get Heretic (q61): under set -e a
+        # failed stop ended the switch here, timers off and nothing on the GPU.
+        docker stop ollama >/dev/null || echo "ollama container not stopped (not present?); carrying on" >&2
         "$PROJ_ROOT/scripts/heretic.sh" up -d --force-recreate
         wait_heretic && status ;;
     shared)
@@ -93,7 +95,7 @@ case "${1:-status}" in
         # Klarheit needs Ollama, not Heretic: a broken Heretic must not keep its timers off.
         heretic_rc=0
         { "$PROJ_ROOT/scripts/heretic.sh" up -d --force-recreate && wait_heretic; } || heretic_rc=1
-        docker start ollama >/dev/null
+        docker start ollama >/dev/null || echo "ollama container not started (not present?); re-enabling timers anyway" >&2
         if [[ -s "$SAVED" ]]; then
             xargs systemctl --user enable --now < "$SAVED" && rm -f "$SAVED"
         else

@@ -1,5 +1,10 @@
 # Handoff — Uncle J's Refinery
 
+
+## 2026-12-06 — gpu-mode tolerates a missing Ollama container (q61)
+
+- `scripts/gpu-mode.sh` warns instead of aborting when the ollama container isn't there, so mtw2 still starts Heretic and shared still re-enables the timers.
+
 ## 2026-12-06 — gitea_pr waits survive a one-off 401
 
 - In `merge-when-ready` and `wait-ci`, a 401 or 403 on a waiting read re-reads the token (`GITEA_TOKEN` or `git credential fill`) and retries that read once. A second refusal stops with `STOP: Gitea refused the token twice …`. A merge POST is never re-sent on 401/403. Seen live 12-06 08:23, when the merge loop died on a single 401 and the token was fine on re-test. Also: a merge POST answered `405 {"message":"Please try again later"}` (Gitea busy right after another merge, seen 08:46) re-reads the PR. If it's merged, that's success. If it's still open with the same head, the same pinned merge is re-POSTed after `GITEA_BUSY_PAUSE` (15 s), up to 3 times. Every other 405 stays final. After review: refresh is once per PR wait, old and new tokens are both redacted, and `--no-ci` re-checks its guard before any busy-405 retry.

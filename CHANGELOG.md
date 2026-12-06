@@ -2,6 +2,10 @@
 
 ---
 
+
+## 2026-12-06 — gpu-mode: a host with no Ollama container still switches (q61)
+
+- **Fixed:** `just gpu mtw2` ran `docker stop ollama` under `set -e`; on a host with no Ollama container it stopped there, after turning the Klarheit timers off and before starting Heretic. `just gpu shared` had the same stop at `docker start ollama`, before the timers came back. Both now warn and carry on. 2 tests, red before the fix (found by the q57 incident tests).
 ## 2026-12-06 — gitea_pr: one token re-read after a 401/403 while waiting
 
 - **Fixed:** a single HTTP 401 ended `merge-when-ready`. Waiting reads now re-resolve the token and retry once (counted in the output); a merge POST is never retried. New `GiteaAuthError`. A busy merge 405 ("try again later") is re-read, then re-POSTed up to 3 times with the same pinned head; other 405s stay final. The new tests are red against the old script, apart from the other-405-stays-final cases. Review fix (after #579): one token refresh per PR wait (a second 401/403 stops), every token seen in the process is redacted from printed errors, `--no-ci` checks use the refreshed token, and a busy-405 re-POST re-runs the no-CI guard (status count and base re-read) first. 10 new tests red on the previous head.

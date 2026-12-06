@@ -117,10 +117,35 @@ def test_failed_heretic_still_brings_klarheit_back_and_exits_nonzero(tree):
 
 
 def test_failure_after_timers_stop_still_records_mtw2(tree):
-    _script(tree / "bin" / "docker", "exit 1\n")
+    _script(tree / "scripts" / "heretic.sh", "exit 1\n")
     result = _run(tree, "mtw2", FLAG)
     assert result.returncode != 0
     assert (tree / "state" / "gpu-mode").read_text().strip() == "mtw2"
+
+
+# q61 (2026-12-06, found by the q57 incident tests): on a host with no Ollama container,
+# `docker stop ollama` fails and `set -e` ended the switch after timers were off and before
+# Heretic started; `docker start ollama` likewise ended `shared` before the timers came back.
+NO_OLLAMA = 'echo "docker $*" >> "{calls}"\necho "Error response from daemon: No such container: ollama" >&2\nexit 1\n'
+
+
+def test_mtw2_without_ollama_container_still_starts_heretic(tree):
+    _script(tree / "bin" / "docker", NO_OLLAMA.format(calls=tree / "calls.log"))
+    result = _run(tree, "mtw2", FLAG)
+    assert result.returncode == 0, result.stderr
+    calls = _calls(tree)
+    assert "docker stop ollama" in calls
+    assert "heretic up -d --force-recreate" in calls
+    assert (tree / "state" / "gpu-mode").read_text().strip() == "mtw2"
+
+
+def test_shared_without_ollama_container_still_brings_timers_back(tree):
+    (tree / "state" / "gpu-mode").write_text("mtw2\n")
+    _script(tree / "bin" / "docker", NO_OLLAMA.format(calls=tree / "calls.log"))
+    result = _run(tree, "shared")
+    assert result.returncode == 0, result.stderr
+    assert "systemctl --user enable --now" in _calls(tree)
+    assert "ollama" in result.stderr  # says the container wasn't there
 
 
 def test_timer_with_no_unit_file_does_not_abort_the_switch(tree):
