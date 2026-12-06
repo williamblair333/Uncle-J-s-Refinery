@@ -35,9 +35,16 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from onnx_provider import OnnxMiniLMProvider  # noqa: E402
 
 from memweave import MemWeave, MemoryConfig  # noqa: E402
-from memweave.config import EmbeddingConfig  # noqa: E402
+from memweave.config import EmbeddingConfig, HybridConfig, QueryConfig  # noqa: E402
 
 DEFAULT_WORKSPACE = os.path.expanduser("~/.uncle-j-memory")
+# Hybrid scoring is linear (vector_weight * vec + text_weight * bm25) and a hit missing from one channel scores 0
+# there. memweave's defaults (0.7 / 0.3, min_score 0.35) cap a keyword-only hit at 0.3, under the cutoff, so a
+# search for an exact phrase found nothing (recall bench 2026-12-06: memory 27.5 %). Measured on 40 exact-phrase
+# probes and 15 paraphrase probes written before any run: 0.7/0.3 min .35 = 27.5 % / 46.7 %; 0.6/0.4 min .2 =
+# 77.5 % / 53.3 %; 0.5/0.5 min .35 = 77.5 % / 0 % (vector-only hits fell under the cutoff). Keep the cutoff below
+# both channels' weight times a typical score.
+VECTOR_WEIGHT, TEXT_WEIGHT, MIN_SCORE = 0.6, 0.4, 0.2
 
 
 async def search_store(workspace, query, *, k=5, min_score=None, provider=None):
@@ -49,6 +56,8 @@ async def search_store(workspace, query, *, k=5, min_score=None, provider=None):
         workspace_dir=workspace,
         embedding=EmbeddingConfig(model=provider.model),
         progress=False,
+        query=QueryConfig(hybrid=HybridConfig(vector_weight=VECTOR_WEIGHT, text_weight=TEXT_WEIGHT),
+                          min_score=MIN_SCORE),
     )
     kwargs = {"max_results": k}
     if min_score is not None:
