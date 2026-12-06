@@ -9,6 +9,9 @@
 ## 2026-12-06 — tracked-files credential scan
 
 - **Added:** `scripts/tracked_leak_scan.py` + `just leak-scan` (the CI step is a separate PR): the PR gate's patterns over the whole tracked tree, places only, with a per-file fixture allowlist (`config/leak-scan-allow.txt`). Tests: `tests/test_tracked_leak_scan.py` (the real tree must scan clean).
+## 2026-12-06 — gitea_pr: PR open/merge tool
+
+- **Added:** `scripts/gitea_pr.py` (`open`, `merge`, `merge-when-ready`, `wait-ci`) and just recipes `pr-open`, `pr-merge`, `pr-merge-when-ready`. It refuses empty and duplicate PRs, pins the head on merge, and exits 1 on any refused merge (405 included). Tests: `tests/test_gitea_pr.py` (fake Gitea; token never in output).
 
 ## 2026-12-05 — test suite guard for the real crontab
 

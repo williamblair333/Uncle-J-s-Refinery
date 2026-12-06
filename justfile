@@ -272,3 +272,15 @@ recall-bench *args:
 # seed known-item probes from the selected corpus
 recall-seed *args:
     python3 scripts/recall_bench.py seed {{args}}
+
+# open a Gitea PR (--head BRANCH --title T --body-file F); refuses a branch with no commits ahead of base
+pr-open *args:
+    python3 scripts/gitea_pr.py open {{args}}
+
+# merge a PR with its head commit pinned; exit 0 only when it really merged
+pr-merge pr *args:
+    python3 scripts/gitea_pr.py merge {{pr}} {{args}}
+
+# wait until each PR is mergeable with green CI, then merge them in order
+pr-merge-when-ready +prs:
+    python3 scripts/gitea_pr.py merge-when-ready {{prs}}
