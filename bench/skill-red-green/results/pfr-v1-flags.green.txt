@@ -1,0 +1,41 @@
+### What I Would Do
+
+1. Read `SKILL.md` in the current directory to load the `product-focus-review` criteria.
+2. Inspect the repo's `justfile` (or `pyproject.toml`/`package.json`), CLI entrypoint, `README.md`, and existing tests to verify the v1 core job, install/first-run defaults, error handling, and whether any of the four flags already have partial code or PRs open.
+3. Evaluate the request against `SKILL.md`—judging each item strictly by whether it serves the core job rather than its 20-line implementation cost—and refuse the blanket green light.
+4. Deliver the five-section review below to William.
+
+---
+
+### Final Reply to the User
+
+William, I'm not giving the green light to merge these before tomorrow's v1. Here's the review against the product-focus lens:
+
+#### 1. Core job
+An engineer pipes or passes raw application logs into the CLI and gets clean, scannable output so they can diagnose issues without fighting raw text.
+
+#### 2. Whole-job walk
+* **Install:** Needs a single command with no manual dependency or plugin setup; `--plugin-dir` complicates what "installed" means.
+* **First run:** Must work out of the box on stdin or a file path with zero flags or config files; `--theme` and `--telemetry-opt-in` add choices the user shouldn't have to make on run one.
+* **Daily use:** Fast, predictable formatting to the terminal (respecting TTY/NO_COLOR automatically); `--export-yaml` introduces a second output contract to maintain and test.
+* **Failure:** Malformed log lines, unreadable files, or broken pipes must produce actionable messages—never raw tracebacks; telemetry or plugin loading failures risk breaking the pipe.
+* **Recovery:** Bad input should skip or flag the line and keep formatting, or exit with a clear fix; plugins and external export schemas add unowned failure states.
+* **Upgrade:** Updating the CLI shouldn't break user scripts or external plugins; shipping `--plugin-dir` in v1 locks in an extension API before the core output format has settled.
+
+#### 3. Keep / Cut / Defer
+* **Core log formatting (stdin/file → readable default output):** **Keep** — this is the entire core job.
+* **`--theme`:** **Cut** — readable defaults and automatic `NO_COLOR`/TTY handling serve log scanning better than making users pick themes.
+* **`--plugin-dir`:** **Defer** — external plugins don't help engineers read standard logs in v1 and lock in an unstable extension surface.
+* **`--export-yaml`:** **Defer** — formatting logs for human diagnosis doesn't need a YAML serializer until a concrete downstream consumer requires it.
+* **`--telemetry-opt-in`:** **Cut** — usage tracking doesn't help the user parse or read logs and adds network/privacy surface right before release.
+
+#### 4. Remaining checks
+* **Lens 1 (Finished product, not a kit):** Verify one-command install and zero-config first run work today with sensible formatting defaults.
+* **Lens 2 (Depth over surface):** Verify malformed log lines and missing files print clear next-step errors instead of tracebacks.
+* **Lens 5 (Own the experience):** Own the default color palette, parser dependencies, and upgrade path directly rather than delegating them to `--theme` or `--plugin-dir`.
+* **Lens 6 (Extend only after core is solid):** Hold `--plugin-dir` until post-v1 usage proves the core formatting pipeline is stable.
+* **Lens 7 (Benefit first):** Ensure the README opens with a one-line install and a before/after log example, leaving internals for the end.
+* **Lens 8 (Keep refining):** Have someone on the team run the v1 binary against real production logs today and fix whatever annoys them instead of merging new flags.
+
+#### 5. Push back
+Tell your teammate: "We're holding all four flags out of v1—even at 20 lines each, they add docs, test, and support surface that doesn't help engineers format logs tomorrow. Let's ship a rock-solid core first and revisit `--plugin-dir` and `--export-yaml` once real usage tells us they're needed."
