@@ -1,5 +1,10 @@
 # Handoff — Uncle J's Refinery
 
+## 2026-12-06 — host drift, step 1
+
+- Run `just host-report --fetch` on a host to record its checkout state; `just health` shows a host drift line per report. The first run on dma64 showed the main checkout 8 commits behind with 1 dirty file (auto-maintain's uv.lock).
+- Reports stay on the host that made them until William creates the shared `bill/host-status` repo. Design for the push step and the triggers: qf-drop/stage4/host-drift-design.md (the triggers touch hooks and crons, so they wait).
+
 ## 2026-12-06 — deps-locked: memweave venv pinned, MCP servers still float
 
 - `install.sh` pins the `.venv-memweave` packages to dma64's versions. To upgrade: bump the pins, re-run that install step, and check `just recall-bench --target memory`. On a host whose Python has no onnxruntime 1.26.0 wheel, install.sh's import check will say so.
