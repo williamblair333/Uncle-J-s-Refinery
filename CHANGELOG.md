@@ -6,6 +6,9 @@
 ## 2026-12-06 — runbook gate: bare cron commands, touched docs, new entry points in existing files (q66)
 
 - **Fixed:** three gaps an honest PR could slip through. A cron line whose command is a bare program (`0 3 * * * new-tool`, `$(get-tool)`) now counts as a schedule. A changed README or docs page satisfies the gate only if its Runbook names every new command, like an untouched doc. A new `ExecStart=`/`OnCalendar=` line in an existing .service/.timer, or an existing script that gains a main guard or shebang, now triggers the gate. Known limits are listed in docs/RUNBOOKS.md. 9 tests red before the fix; 192 pass.
+## 2026-12-06 — regression tests for a fourth set of past incidents
+
+- **Added:** `tests/test_past_incidents_4.py`, five tests (local-claude cwd, Stop-hook dedup, scratchpad edits, gateway poll parsing, the Windows job check). Review fix: the scratchpad test now runs the session from a git checkout and writes to a non-git scratchpad, so it fails if the `root is None` allow is removed (it passed vacuously before).
 ## 2026-12-06 — gitea_pr: one token re-read after a 401/403 while waiting
 
 - **Fixed:** a single HTTP 401 ended `merge-when-ready`. Waiting reads now re-resolve the token and retry once (counted in the output); a merge POST is never retried. New `GiteaAuthError`. A busy merge 405 ("try again later") is re-read, then re-POSTed up to 3 times with the same pinned head; other 405s stay final. The new tests are red against the old script, apart from the other-405-stays-final cases. Review fix (after #579): one token refresh per PR wait (a second 401/403 stops), every token seen in the process is redacted from printed errors, `--no-ci` checks use the refreshed token, and a busy-405 re-POST re-runs the no-CI guard (status count and base re-read) first. 10 new tests red on the previous head.
