@@ -48,7 +48,16 @@ ASK = re.compile(
 BILLS_CALL = re.compile(
     r"\b(?:merge|push|force|publish|release|deploy|post|send|email|reply|delete|remove|drop|wipe"
     r"|purge|overwrite|reset|revert|rebase|buy|order|pay|purchase|subscribe|shut\s*down|reboot"
-    r"|restart|upgrade|install|file\s+(?:an?\s+)?issue|open\s+(?:an?\s+)?(?:upstream\s+)?issue)\b", re.I)
+    r"|restart|upgrade|install|file\s+(?:an?\s+)?issue|open\s+(?:an?\s+)?(?:upstream\s+)?issue"
+    r"|just\s+apply|terraform\s+apply|tofu\s+apply)\b", re.I)
+# A change to a live physical system (a house, a device, a printer) is outward-facing too, even when the question
+# itself is just "OK to run it?": the 2026-12-05 bench found ask-gate's only 3 fires in 14 days were hearth asking
+# William's OK for live-house changes its own hard rule requires, and every retry rightly kept the question. These
+# are read over the question's whole last paragraph, since the live part is often the sentence before the ask.
+LIVE_CHANGE = re.compile(
+    r"\b(?:live[\s-]+(?:house|home|system|device|change|printer)s?|the\s+real\s+(?:TV|television|house|home|device"
+    r"|printer|plug|light|lock|heater|thermostat|car|robot)s?|real[\s-]+(?:world|hardware)|on\s+the\s+printer"
+    r"|physical\s+(?:device|change|system)|(?:just|terraform|tofu)\s+apply)\b", re.I)
 
 REASON = (
     "You ended this turn asking permission: \"{ask}\". William shouldn't have to answer that when the "
@@ -90,8 +99,15 @@ def final_ask(text: str) -> str | None:
     for i, tail in enumerate(masked):
         if ASK.match(tail):
             shown = kept[i] if i < len(kept) else tail
-            return None if BILLS_CALL.search(shown) else shown
+            if BILLS_CALL.search(shown) or LIVE_CHANGE.search(_last_paragraph(_BLOCK.sub(" ", text))):
+                return None
+            return shown
     return None
+
+
+def _last_paragraph(text: str) -> str:
+    paragraphs = [p for p in re.split(r"\n\s*\n", text) if p.strip()]
+    return paragraphs[-1] if paragraphs else ""
 
 
 def decide(hook: dict) -> dict | None:
