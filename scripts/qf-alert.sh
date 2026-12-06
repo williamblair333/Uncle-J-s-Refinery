@@ -42,10 +42,12 @@ text=$1
 # QF_ALERT_QUIET=HH-HH still overrides it (default 22-07, William 2026-12-05); "off" or "" disables; a malformed value
 # keeps the default. QF_ALERT_HOUR (tests) also uses the local rule.
 quiet_now() {
-  local voice rc
+  local voice rc out
   if [ -z "${QF_ALERT_QUIET+x}" ] && [ -z "${QF_ALERT_HOUR:-}" ] && voice=$(command -v qf-voice); then
-    env -u TELEGRAM_BOT_TOKEN -u TELEGRAM_CHAT_ID timeout 5 "$voice" --quiet-now >/dev/null 2>&1; rc=$?
-    case $rc in 0) return 0 ;; 1) return 1 ;; esac
+    # Both the exit code and the word must agree: a crashed qf-voice (broken venv) also exits 1, with no "speaking".
+    out=$(env -u TELEGRAM_BOT_TOKEN -u TELEGRAM_CHAT_ID timeout 5 "$voice" --quiet-now 2>/dev/null); rc=$?
+    if [ "$rc" = 0 ] && [ "$out" = quiet ]; then return 0; fi
+    if [ "$rc" = 1 ] && [ "$out" = speaking ]; then return 1; fi
   fi
   local spec=${QF_ALERT_QUIET-22-07} hour start end
   case "$spec" in off|"") return 1 ;; esac
