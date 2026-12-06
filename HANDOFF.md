@@ -5,6 +5,20 @@
 - Run `just host-report --fetch` on a host to record its checkout state; `just health` shows a host drift line per report. The first run on dma64 showed the main checkout 8 commits behind with 1 dirty file (auto-maintain's uv.lock).
 - Reports stay on the host that made them until William creates the shared `bill/host-status` repo. Design for the push step and the triggers: qf-drop/stage4/host-drift-design.md (the triggers touch hooks and crons, so they wait).
 
+## 2026-12-06 — guard benches (behaviour-bench-per-hook)
+
+- Replay of 600 events per guard over 14 days. edit-surface-guard shows a 43% fire rate, but 241 of its 258 fires are replay-only (no clearance token in the sandbox); give its replay a stand-in token. surface-write-guard blocks scratchpad writes and `crontab -l >` reads (4 false positives of 6 sampled). credential-guard text-matches the ssh folder path inside notes and PR bodies. grep-guard counts a non-repo home folder as repo source. Fixes wait for the Stage 4 hook review.
+
+## 2026-12-06 — docs-match-code sweep
+
+- A sweep of README, HANDOFF and docs/ claims about today's tools and the guards against their code found 4 drifts. Fixed 3: push-guard "shlex" claims in README and RELIABILITY, and the closed grep-guard `in_repo()` caveat. Left 1 on purpose: HANDOFF's "34 repos" drift-audit line is a dated entry that was true when written; the later entry says 35.
+- Everything else checked matched, including the cron times, flags, env vars and paths for the digest, drift audit, rate limits, rotation, qf-alert, recall bench and post-merge hook.
+## 2026-12-06 — gitea_pr timeouts
+
+- A slow Gitea reply now ends `gitea_pr.py` with "request failed on <path>: TimeoutError" and exit 1, not a traceback. Raise `GITEA_TIMEOUT` (seconds, default 60) for a slow compare call on a big branch.
+## 2026-12-06 — a flaky test, fixed
+
+- `test_nested_worktree_is_own_checkout` failed locally while pytest's tmp counter was 300-309: it looked for a bare "30" in a message that includes the tmp path. It now matches "pid 30". CI never hit it, because its runners start the counter fresh.
 ## 2026-12-06 — every tracked file is scanned for credentials, in CI
 
 - `just leak-scan` (`scripts/tracked_leak_scan.py`) runs the PR gate's named patterns (`docs/quality-framework/gates/leak_scan.py`) over every tracked file. It prints path:line and the pattern name, never the value, and exits 1 on a finding. The CI step that runs it is a separate PR, because workflow files need William's break-glass. The first full scan (12-06) found 8 matches in 5 files, all fake fixtures. Those files are listed by exact path, each with a reason, in `config/leak-scan-allow.txt`. Add a file there only when its fake credentials are the point of the file.

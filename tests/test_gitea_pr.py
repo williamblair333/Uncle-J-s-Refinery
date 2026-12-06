@@ -8,7 +8,10 @@ import os
 import subprocess
 import sys
 import threading
+import time
 import urllib.parse
+
+import pytest
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -34,6 +37,7 @@ class FakeGiteaState:
     created_pr: dict[str, Any] = field(default_factory=lambda: {"number": 42})
     merge_code: int = 200
     merge_body: dict[str, Any] = field(default_factory=lambda: {"merged": True})
+    compare_delay: float = 0.0
     requests: list[RecordedRequest] = field(default_factory=list)
     _pr_idx: int = 0
     _status_idx: int = 0
@@ -84,6 +88,8 @@ class FakeGiteaServer:
                     RecordedRequest("GET", self.path, self.headers.get("Authorization"), None)
                 )
                 if "/compare/" in parsed.path:
+                    if state.compare_delay > 0:
+                        time.sleep(state.compare_delay)
                     self._send_json(200, state.compare_response)
                 elif parsed.path == "/api/v1/repos/o/r/pulls" and "state=open" in parsed.query:
                     self._send_json(200, state.open_pulls)
@@ -255,3 +261,14 @@ def test_wait_ci_deadline_0_exits_1() -> None:
         proc = run_cli(srv, "wait-ci", "sha999", "--deadline", "0")
     assert proc.returncode == 1
     assert "DEADLINE" in proc.stdout
+
+
+def test_a_timeout_is_a_clean_error_not_a_traceback(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("GITEA_TIMEOUT", "0.5")
+    state = FakeGiteaState(compare_delay=2.0)
+    with FakeGiteaServer(state) as srv:
+        proc = run_cli(srv, "open", "--head", "feat/x", "--title", "T", "--body", "B")
+    assert proc.returncode == 1
+    assert "Traceback" not in proc.stderr
+    assert "request failed on" in proc.stderr
+    assert "TimeoutError" in proc.stderr or "timed out" in proc.stderr
