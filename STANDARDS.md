@@ -83,8 +83,8 @@ standards:
     area: release
     bar: Re-running any installer leaves tracked files byte-identical
     why: features/skill-manager/install.sh rewrote .claude/settings.json on 10-31, reordering hooks and dropping the cross-platform guard
-    status: open
-    evidence: no test re-runs installers and diffs the tree
+    status: partial
+    evidence: "scripts/idempotence-gate.sh (just idempotence-gate; runs install.sh, install-reliability.sh and the feature installers install.sh calls twice in a clean container and compares snapshots; tests/test_idempotence_gate.py)"
   - id: rate-control-limits
     area: operations
     bar: Delegation success, hook fire rates and self-check corrections each have a limit that pages Telegram when crossed

@@ -2,6 +2,10 @@
 
 ---
 
+## 2026-12-05 — installer idempotence gate
+
+- Added `just idempotence-gate` to compare two clean-container installer passes for repository changes, Claude file changes, and duplicate hooks or cron lines. The gate records the second pass's Claude CLI calls and writes `state/idempotence-gate.log`.
+
 ## 2026-12-05 — patentengine is local-only
 
 - **Changed:** `config/delegate-local-only.txt` adds `/opt/proj/patentengine`. agy, Codex and OpenAI now refuse there (`error: local_only`); use ask_heretic or do the work yourself. `features/antigravity/permissions.json` gets the matching `read_file(/opt/proj/patentengine)` deny.

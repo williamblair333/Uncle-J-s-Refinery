@@ -1,5 +1,9 @@
 # Handoff — Uncle J's Refinery
 
+## 2026-12-05 — installer idempotence gate
+
+- The Docker run is pending. Use `just idempotence-gate --worktree` to include local edits or `just idempotence-gate` to test HEAD. Read `state/idempotence-gate.log` for installer output and snapshot diffs.
+
 ## 2026-12-05 — patentengine added to the delegate local-only list
 
 - Why: its own `.gitignore` says per-part artifacts "hold unfiled invention disclosures", and it has `docs/disclosure-dates.md`. It's spec-only today (no `data/` yet), so this lands before any invention material does. Whole repo, as with anatomy-lab, because a cloud model working there could read `data/` by relative path.
