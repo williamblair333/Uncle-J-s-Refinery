@@ -6,6 +6,9 @@
 
 - **Added:** `merge --no-ci` for repos with no workflow files on the default branch and no statuses on the head. Otherwise it refuses with `STOP:` and the reason. Six new tests in `tests/test_gitea_pr.py`.
 
+## 2026-12-06 — regression tests for a third set of past incidents
+
+- **Added:** `tests/test_past_incidents_3.py`, five tests. `dream.sh`'s formatter runs on about 800 KB of traces with string observations. `pin-canary.sh` pins with no `claude` on PATH. With every MCP server down, health hints a restart and never `run:`. The three Langfuse checks skip when `LANGFUSE_PUBLIC_KEY` is absent. auto-maintain runs both reindexers non-fatally after its last committing step.
 ## 2026-12-06 — regression tests for five more past incidents
 
 - **Added:** `tests/test_past_incidents_2.py`, seven tests covering five incidents. The doc-reindex `repo_locked` reads an idle lockfile as free and a held one as locked, with no `flock` binary. grep-guard and edit-surface-guard never exit silently without `jq`. The job check finds every job in a schedule larger than a pipe buffer under `set -o pipefail`. A failing `claude plugin install` can't abort `install-reliability.sh` under `set -e`. Every `schtasks /` call sets `MSYS2_ARG_CONV_EXCL`.
