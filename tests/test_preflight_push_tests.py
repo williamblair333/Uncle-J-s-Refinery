@@ -1,0 +1,216 @@
+"""Exercise push-test selection in a real Git repo and through the Bash hook."""
+
+import io
+import json
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+REPO = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(REPO / "scripts"))
+import preflight_gate as pg  # noqa: E402
+
+SCRIPT = REPO / "scripts" / "preflight_push_tests.py"
+CONFIG = REPO / ".claude" / "preflight.toml"
+
+
+def git(root, *args):
+    subprocess.run(["git", *args], cwd=root, check=True, capture_output=True)
+
+
+@pytest.fixture
+def repo(tmp_path, monkeypatch):
+    monkeypatch.delenv("PREFLIGHT_PUSH_BASE", raising=False)
+    monkeypatch.delenv("PREFLIGHT_PUSH_BUDGET", raising=False)
+    monkeypatch.setenv("PYTEST_DISABLE_PLUGIN_AUTOLOAD", "1")
+    monkeypatch.setattr(pg, "LOG", tmp_path / "nolog" / "hook-blocks.log")
+
+    git(tmp_path, "init", "-q", "-b", "topic")
+    git(tmp_path, "config", "user.name", "Test")
+    git(tmp_path, "config", "user.email", "test@example.invalid")
+    (tmp_path / "widget.py").write_text("VALUE = 1\n")
+    (tmp_path / "settings.cfg").write_text("enabled\n")
+    tests = tmp_path / "tests"
+    tests.mkdir()
+    (tests / "test_widget.py").write_text(
+        "import widget\n\ndef test_value():\n    assert widget.VALUE == 1, 'widget broke'\n"
+    )
+    (tests / "test_config.py").write_text(
+        "from pathlib import Path\n\ndef test_config():\n"
+        "    assert Path('settings.cfg').read_text().strip() == 'enabled', 'config broke'\n"
+    )
+    (tests / "conftest.py").touch()
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "docs" / "README.md").touch()
+    (tests / "test_docs.py").write_text(
+        "# README.md is mentioned without a directory\ndef test_docs():\n    pass\n"
+    )
+    git(tmp_path, "add", ".")
+    git(tmp_path, "commit", "-qm", "initial")
+    git(tmp_path, "update-ref", "refs/remotes/origin/main", "HEAD")
+    return tmp_path
+
+
+def run_check(repo):
+    return subprocess.run([sys.executable, str(SCRIPT)], cwd=repo,
+                          capture_output=True, text=True, timeout=30)
+
+
+def test_unchanged_branch(repo):
+    result = run_check(repo)
+    assert result.returncode == 0
+    assert result.stdout.splitlines() == [
+        "preflight push-tests: 0 files changed, 0 test files selected",
+        "no tests touch the changed files",
+    ]
+
+
+def test_committed_module_change_runs_referencing_test(repo):
+    (repo / "widget.py").write_text("VALUE = 2\n")
+    git(repo, "commit", "-qam", "change widget")
+    result = run_check(repo)
+    assert result.returncode == 1
+    assert result.stdout.startswith("preflight push-tests: 1 files changed, 1 test files selected\n")
+    assert "Selected test files: tests/test_widget.py" in result.stdout
+    assert "AssertionError: widget broke" in result.stdout
+
+
+def test_config_change_runs_referencing_test(repo):
+    (repo / "settings.cfg").write_text("disabled\n")
+    git(repo, "add", "settings.cfg")
+    result = run_check(repo)
+    assert result.returncode == 1
+    assert "Selected test files: tests/test_config.py" in result.stdout
+    assert "AssertionError: config broke" in result.stdout
+
+
+def test_changed_test_runs_directly(repo):
+    (repo / "tests/test_docs.py").write_text("def test_docs():\n    assert False, 'edited test'\n")
+    result = run_check(repo)
+    assert result.returncode == 1
+    assert "AssertionError: edited test" in result.stdout
+
+
+def test_generic_basename_does_not_select(repo):
+    (repo / "docs/README.md").write_text("edited\n")
+    result = run_check(repo)
+    assert result.returncode == 0
+    assert "1 files changed, 0 test files selected" in result.stdout
+    assert "no tests touch the changed files" in result.stdout
+
+
+def test_conftest_change_selects_all(repo):
+    (repo / "tests/conftest.py").write_text("# changed fixtures\n")
+    result = run_check(repo)
+    assert result.returncode == 0
+    assert "1 files changed, 3 test files selected" in result.stdout
+
+
+def test_budget_overrun_denies(repo, monkeypatch):
+    (repo / "tests/test_docs.py").write_text(
+        "import time\ndef test_docs():\n    time.sleep(30)\n"
+    )
+    monkeypatch.setenv("PREFLIGHT_PUSH_BUDGET", "2")
+    result = run_check(repo)
+    assert result.returncode == 1
+    assert "selected tests did not finish in 2 s" in result.stdout
+    assert "preflight_push_tests.py --full" in result.stdout
+
+
+def run_full(repo):
+    return subprocess.run([sys.executable, str(SCRIPT), "--full"], cwd=repo,
+                          capture_output=True, text=True, timeout=60)
+
+
+def test_full_run_records_a_pass_that_lets_the_push_through(repo, monkeypatch):
+    """Over budget is not a dead end: a --full pass on the committed HEAD unblocks the push."""
+    (repo / "tests/test_docs.py").write_text("import time\ndef test_docs():\n    time.sleep(3)\n")
+    git(repo, "commit", "-qam", "slow test")
+    monkeypatch.setenv("PREFLIGHT_PUSH_BUDGET", "1")
+    assert run_check(repo).returncode == 1
+    full = run_full(repo)
+    assert full.returncode == 0 and "recorded for" in full.stdout, full.stdout
+    again = run_check(repo)
+    assert again.returncode == 0 and "already passed" in again.stdout
+
+
+def test_full_pass_is_stale_after_a_new_commit_or_an_edit(repo, monkeypatch):
+    (repo / "tests/test_docs.py").write_text("import time\ndef test_docs():\n    time.sleep(3)\n")
+    git(repo, "commit", "-qam", "slow test")
+    assert run_full(repo).returncode == 0
+    monkeypatch.setenv("PREFLIGHT_PUSH_BUDGET", "1")
+    (repo / "widget.py").write_text("VALUE = 1\n# edited after the pass\n")
+    assert "already passed" not in run_check(repo).stdout        # uncommitted edit: stamp ignored
+    git(repo, "commit", "-qam", "new commit")
+    assert "already passed" not in run_check(repo).stdout        # new HEAD: stamp ignored
+
+
+def test_full_run_does_not_record_failures_or_dirty_trees(repo):
+    (repo / "widget.py").write_text("VALUE = 2\n")
+    git(repo, "commit", "-qam", "break widget")
+    fail = run_full(repo)
+    assert fail.returncode == 1 and "recorded" not in fail.stdout
+    # Fixed, but not committed. A different length than "VALUE = 2\n": a same-size rewrite within the same
+    # second can reuse the stale .pyc (Python checks only mtime and size).
+    (repo / "widget.py").write_text("VALUE = 1  # fixed\n")
+    dirty = run_full(repo)
+    assert dirty.returncode == 1 and "not recorded" in dirty.stdout
+
+
+def test_no_base_skips(repo):
+    git(repo, "update-ref", "-d", "refs/remotes/origin/main")
+    result = run_check(repo)
+    assert result.returncode == 0
+    assert "no base, skipped" in result.stdout
+
+
+@pytest.mark.parametrize("base", ["main", "override"])
+def test_alternate_base(repo, monkeypatch, base):
+    git(repo, "update-ref", "-d", "refs/remotes/origin/main")
+    git(repo, "branch", base)
+    if base == "override":
+        monkeypatch.setenv("PREFLIGHT_PUSH_BASE", base)
+    (repo / "widget.py").write_text("VALUE = 2\n")
+    git(repo, "commit", "-qam", "change widget")
+    result = run_check(repo)
+    assert result.returncode == 1
+    assert "AssertionError: widget broke" in result.stdout
+
+
+def test_push_hook_denies_then_allows(repo, capsys):
+    (repo / ".claude").mkdir()
+    shutil.copyfile(CONFIG, repo / ".claude/preflight.toml")
+    (repo / "scripts").mkdir()
+    shutil.copyfile(SCRIPT, repo / "scripts" / SCRIPT.name)
+    # Make the test environment's pytest available even when system python3 lacks it.
+    (repo / ".venv").symlink_to(sys.prefix, target_is_directory=True)
+    # The hook should force the project's interpreter regardless of PATH.
+    payload = {"tool_name": "Bash", "tool_input": {"command": "git push origin x"},
+               "cwd": str(repo)}
+
+    (repo / "widget.py").write_text("VALUE = 2\n")
+    assert pg.main(io.StringIO(json.dumps(payload)), trusted={repo}) == 0
+    decision = json.loads(capsys.readouterr().out)["hookSpecificOutput"]
+    assert decision["permissionDecision"] == "deny"
+    assert "push-runs-tests" in decision["permissionDecisionReason"]
+    assert "AssertionError: widget broke" in decision["permissionDecisionReason"]
+
+    (repo / "widget.py").write_text("VALUE = 1\n# still changed\n")
+    assert pg.main(io.StringIO(json.dumps(payload)), trusted={repo}) == 0
+    assert capsys.readouterr().out == ""
+
+
+def test_repo_gate_config():
+    (gate,) = pg.load_gates(CONFIG)
+    assert gate["id"] == "push-runs-tests"
+    assert gate["_timeout"] == 100
+    regex = gate["_re"]
+    for command in ("git push", "git push -u origin b", "cd x && git push", "git -C /r push",
+                    "true; git push", "echo x | git push", "(git push)", 'git -C "/a b" push'):
+        assert regex.search(command), command
+    for command in ("git pushd", "git status", "git push --help", "git push origin --help",
+                    'echo "git push"'):
+        assert regex.search(command) is None, command

@@ -4,6 +4,17 @@
 
 - The Docker run is pending. Use `just idempotence-gate --worktree` to include local edits or `just idempotence-gate` to test HEAD. Read `state/idempotence-gate.log` for installer output and snapshot diffs.
 
+## 2026-12-05 — push-runs-tests preflight gate
+
+- After two failing pushes on 2026-12-05 (3c09143, e58ecc6), the push preflight now runs tests touching branch and tracked working-tree changes. A selected test failure or timeout blocks the push.
+- Covers sessions with the preflight-gate hook installed via `install-reliability.sh`. The full suite still runs in CI.
+- **Over the 90 s budget is not a dead end:** commit everything, then `python3 scripts/preflight_push_tests.py --full` (no time limit). A pass is recorded for that exact clean HEAD in the worktree's git dir, and the next push of it is allowed; a new commit or an uncommitted edit makes it stale.
+
+## 2026-12-05 — drift audit: master/trunk repos can join QF_DRIFT_REPOS
+
+- The required-settings check now uses the first rule among `main`, `master`, `trunk` (matching `qf-drop/council/forge-locks.sh`). aquarius and lc0 (master) and gitea-infra (trunk) can be added to `QF_DRIFT_REPOS` once forge-locks has protected them; run `--update-baseline` after adding repos.
+- Known limit: a repo with both a `main` and a `master` rule is judged on `main`; the baseline diff still flags any change to either rule.
+
 ## 2026-12-05 — patentengine added to the delegate local-only list
 
 - Why: its own `.gitignore` says per-part artifacts "hold unfiled invention disclosures", and it has `docs/disclosure-dates.md`. It's spec-only today (no `data/` yet), so this lands before any invention material does. Whole repo, as with anatomy-lab, because a cloud model working there could read `data/` by relative path.

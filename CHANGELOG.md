@@ -6,6 +6,15 @@
 
 - Added `just idempotence-gate` to compare two clean-container installer passes for repository changes, Claude file changes, and duplicate hooks or cron lines. The gate records the second pass's Claude CLI calls and writes `state/idempotence-gate.log`.
 
+## 2026-12-05 — push-runs-tests preflight gate
+
+- Added a push preflight that runs tests touching changed files and blocks the push on failure or timeout.
+- Covers sessions with the preflight-gate hook installed via `install-reliability.sh`. The full suite still runs in CI.
+
+## 2026-12-05 — drift audit accepts master/trunk as the protected branch
+
+- **Changed:** `scripts/qf_drift_audit.py` checks the required settings on the first of `main`, `master`, `trunk` that has a rule (the same order `forge-locks.sh` uses), and names that branch in its findings. A repo with none reports "missing protection rule (looked for main, master, trunk)".
+
 ## 2026-12-05 — patentengine is local-only
 
 - **Changed:** `config/delegate-local-only.txt` adds `/opt/proj/patentengine`. agy, Codex and OpenAI now refuse there (`error: local_only`); use ask_heretic or do the work yourself. `features/antigravity/permissions.json` gets the matching `read_file(/opt/proj/patentengine)` deny.
