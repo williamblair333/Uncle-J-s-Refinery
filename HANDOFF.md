@@ -1,5 +1,13 @@
 # Handoff — Uncle J's Refinery
 
+## 2026-12-05 — known-item retrieval recall benchmark
+
+- `retrieval-recall-bench` is **partial** pending the first real baseline. With the three indexes ready, run `just recall-seed --target TARGET --n 50 --seed 20261205` for each of `code`, `docs` and `memory`, then run `just recall-bench --update-baseline`.
+- Keep the same probe files for subsequent `just recall-bench` runs after upgrades. Code and docs probes go under `bench/`. Memory probes stay in `~/.local/state/quality-framework/recall-probes-memory.json` and the baseline records only scores, counts and dates.
+
+- **First real baseline (2026-12-05, 40 probes each, recall@5):** code **10.0 %**, docs **27.5 %**, memory **27.5 %** (memweave; the STANDARDS item records mempalace's as 0.18). Scores in `bench/recall-baseline.json`; memory probes stay in `~/.local/state/quality-framework/` (the repo is public).
+- **Finding, code:** a duplicate copy under `council/item6-step3/` ranks #1 for 33 of 40 code probes; counting copies would be 12/40. `council/` is in `.git/info/exclude`, which the jcodemunch index doesn't honour. Excluding it from the index (follow-up) should lift code recall by about 20 points; re-baseline after.
+- Fixed during the first run: search_symbols needs `repo` (the fake server didn't enforce it; it does now), jcodemunch answers in `#MUNCH/1` text unless `format=json`, and phrases starting/ending on a stopword are rejected as fragments.
 ## 2026-12-05 — STANDARDS status sync
 
 - `rate-control-limits` is **done**: #508 merged, the 06:20 cron installed. `installers-idempotent` stays **partial** honestly: the gate passed in a clean container (117 files, 36 hooks, 14 crontab lines identical), but it runs 6 of the 19 installers; the other 13 feature installers need secrets or services. `behaviour-bench-per-hook` stays **partial**: four Stop hooks are now labelled; SessionStart and live-state hooks still aren't replayed.

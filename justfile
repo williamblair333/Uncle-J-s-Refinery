@@ -256,3 +256,11 @@ inbox *args:
 
 offline-smoke:
     python3 scripts/offline_smoke.py
+
+# score fixed known-item retrieval probes
+recall-bench *args:
+    python3 scripts/recall_bench.py run {{args}}
+
+# seed known-item probes from the selected corpus
+recall-seed *args:
+    python3 scripts/recall_bench.py seed {{args}}

@@ -1,0 +1,17 @@
+{
+  "code": {
+    "recall": 0.1,
+    "probes": 40,
+    "date": "2026-12-05"
+  },
+  "docs": {
+    "recall": 0.275,
+    "probes": 40,
+    "date": "2026-12-05"
+  },
+  "memory": {
+    "recall": 0.275,
+    "probes": 40,
+    "date": "2026-12-05"
+  }
+}

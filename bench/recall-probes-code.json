@@ -1,0 +1,282 @@
+[
+  {
+    "id": "code-001",
+    "phrase": "every turn's assistant text",
+    "expect": [
+      "scripts/workaround_scan.py"
+    ]
+  },
+  {
+    "id": "code-002",
+    "phrase": "audit gitea branch protections and runner",
+    "expect": [
+      "scripts/qf_drift_audit.py"
+    ]
+  },
+  {
+    "id": "code-003",
+    "phrase": "substitution pair or a non",
+    "expect": [
+      "scripts/workaround_scan.py"
+    ]
+  },
+  {
+    "id": "code-004",
+    "phrase": "drop each other's steps",
+    "expect": [
+      "scripts/live_preview/publish.py"
+    ]
+  },
+  {
+    "id": "code-005",
+    "phrase": "working in that repo",
+    "expect": [
+      "scripts/session_edit_guard.py"
+    ]
+  },
+  {
+    "id": "code-006",
+    "phrase": "message before it reaches claude",
+    "expect": [
+      "scripts/lib/tg_security.py"
+    ]
+  },
+  {
+    "id": "code-007",
+    "phrase": "never the caller's filename",
+    "expect": [
+      "scripts/live_preview/publish.py"
+    ]
+  },
+  {
+    "id": "code-008",
+    "phrase": "itself recommended a tool",
+    "expect": [
+      "scripts/tool_pick_gate.py"
+    ]
+  },
+  {
+    "id": "code-009",
+    "phrase": "search past sessions and vault notes",
+    "expect": [
+      "scripts/memweave/mw_mcp.py"
+    ]
+  },
+  {
+    "id": "code-010",
+    "phrase": "streak that is still going",
+    "expect": [
+      "scripts/qf_rate_limits.py"
+    ]
+  },
+  {
+    "id": "code-011",
+    "phrase": "holds no text to review",
+    "expect": [
+      "scripts/chance_check.py"
+    ]
+  },
+  {
+    "id": "code-012",
+    "phrase": "actions are the last tool steps",
+    "expect": [
+      "scripts/ask_agy.py"
+    ]
+  },
+  {
+    "id": "code-013",
+    "phrase": "snapshot and let the gate complete",
+    "expect": [
+      "scripts/idempotence_compare.py"
+    ]
+  },
+  {
+    "id": "code-014",
+    "phrase": "json and skipped until reset",
+    "expect": [
+      "scripts/delegate/server.py"
+    ]
+  },
+  {
+    "id": "code-015",
+    "phrase": "readable text of one result page",
+    "expect": [
+      "scripts/local_chat/server.py"
+    ]
+  },
+  {
+    "id": "code-016",
+    "phrase": "entry into the neighbouring user turn",
+    "expect": [
+      "scripts/local-claude/proxy.py"
+    ]
+  },
+  {
+    "id": "code-017",
+    "phrase": "prompt calls them picture 1",
+    "expect": [
+      "scripts/delegate/server.py"
+    ]
+  },
+  {
+    "id": "code-018",
+    "phrase": "without the constant moving",
+    "expect": [
+      "scripts/jscrub/test_cli.py"
+    ]
+  },
+  {
+    "id": "code-019",
+    "phrase": "send one prompt to the local",
+    "expect": [
+      "scripts/ask_local/server.py"
+    ]
+  },
+  {
+    "id": "code-020",
+    "phrase": "stdio servers in the session's project",
+    "expect": [
+      "scripts/delegate/server.py"
+    ]
+  },
+  {
+    "id": "code-021",
+    "phrase": "path basenames from a call string",
+    "expect": [
+      "scripts/workaround_seq_report.py"
+    ]
+  },
+  {
+    "id": "code-022",
+    "phrase": "relative ones failed then recovered",
+    "expect": [
+      "scripts/ask_agy.py"
+    ]
+  },
+  {
+    "id": "code-023",
+    "phrase": "ram has fallen below the floor",
+    "expect": [
+      "scripts/comfy_job.py"
+    ]
+  },
+  {
+    "id": "code-024",
+    "phrase": "sse as it arrives",
+    "expect": [
+      "scripts/local-claude/proxy.py"
+    ]
+  },
+  {
+    "id": "code-025",
+    "phrase": "doesn't call the model thousands",
+    "expect": [
+      "scripts/chance_check.py"
+    ]
+  },
+  {
+    "id": "code-026",
+    "phrase": "overall f1 on given events",
+    "expect": [
+      "scripts/workaround_seq_report.py"
+    ]
+  },
+  {
+    "id": "code-027",
+    "phrase": "thread count left to ort default",
+    "expect": [
+      "scripts/memweave/onnx_provider.py"
+    ]
+  },
+  {
+    "id": "code-028",
+    "phrase": "collector jsons into state",
+    "expect": [
+      "scripts/audit/build_scorecard.py"
+    ]
+  },
+  {
+    "id": "code-029",
+    "phrase": "else's product must be current",
+    "expect": [
+      "scripts/ui_steps_scan.py"
+    ]
+  },
+  {
+    "id": "code-030",
+    "phrase": "exit 0 except for a bad",
+    "expect": [
+      "scripts/keybindings-merge.py"
+    ]
+  },
+  {
+    "id": "code-031",
+    "phrase": "score detector predictions against labelled events",
+    "expect": [
+      "scripts/workaround_seq_report.py"
+    ]
+  },
+  {
+    "id": "code-032",
+    "phrase": "run and burn quota",
+    "expect": [
+      "scripts/delegate/server.py"
+    ]
+  },
+  {
+    "id": "code-033",
+    "phrase": "corrupted text is what gets rendered",
+    "expect": [
+      "scripts/memweave/export_transcripts.py"
+    ]
+  },
+  {
+    "id": "code-034",
+    "phrase": "cited with its url",
+    "expect": [
+      "scripts/ui_steps_scan.py"
+    ]
+  },
+  {
+    "id": "code-035",
+    "phrase": "claude code and a local llama",
+    "expect": [
+      "scripts/local-claude/proxy.py"
+    ]
+  },
+  {
+    "id": "code-036",
+    "phrase": "list stops dns rebinding",
+    "expect": [
+      "scripts/local_chat/server.py"
+    ]
+  },
+  {
+    "id": "code-037",
+    "phrase": "one rule per line",
+    "expect": [
+      "scripts/jscrub/rules_scan.py"
+    ]
+  },
+  {
+    "id": "code-038",
+    "phrase": "leaving its recovery markers",
+    "expect": [
+      "scripts/render_gpu.py"
+    ]
+  },
+  {
+    "id": "code-039",
+    "phrase": "reuse one from an earlier result",
+    "expect": [
+      "scripts/delegate/server.py"
+    ]
+  },
+  {
+    "id": "code-040",
+    "phrase": "unpaired embeddings remain destructive by default",
+    "expect": [
+      "scripts/jscrub/text_unicode.py"
+    ]
+  }
+]
