@@ -6,6 +6,9 @@
 
 - **Changed:** `scripts/idempotence-gate.sh` adds dreaming, session-stats, antigravity, cron-catchup, repo-scout and telegram-gateway. Inside the throwaway container it uses fake Telegram secrets, and shims for `gh`, `journalctl` and `curl` (Telegram calls only, including `curl -K -` config on stdin). Gate: pass (62 s).
 - **Found:** auto-skill, skill-manager, telegram-notify and gemini-integration rewrite tracked `.claude/settings.json` and `GEMINI.md` with the installing checkout's absolute path. The tracked copies hard-code `/opt/proj/Uncle-J-s-Refinery` (18 and 2 times), so any other path dirties the tree. Left out of the gate with that reason until the hook commands stop hard-coding the path.
+## 2026-12-06 — every state log is rotated; STANDARDS gaps named
+
+- **Changed:** `config/state-rotation.txt` covers the 21 state logs the nightly rotation missed. hook-blocks.log is left out because it rotates itself, and the jsonl feeds because readers need multi-week windows. STANDARDS: state-rotation names its one remaining gap (jsonl feeds), and incident-to-control links `tests/test_gitea_pr.py` for the empty-PR and false-MERGED incidents.
 
 ## 2026-12-06 — verify, health and dream.sh agree on dreaming
 

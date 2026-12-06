@@ -4,6 +4,14 @@
 
 - `just idempotence-gate` now covers 10 feature installers and passes. Not covered: github-webhook, ralph-cron and stack-alerts (interactive only), focus-check (no installer), and four that dirty tracked files on any path other than dma64's.
 - **Decision for William** (manager recommends it; hook wiring is frozen): the tracked `.claude/settings.json` (18 times) and `GEMINI.md` (twice) hard-code `/opt/proj/Uncle-J-s-Refinery`. Writing the hook commands with `$CLAUDE_PROJECT_DIR` would stop auto-skill, skill-manager, telegram-notify and gemini-integration rewriting tracked files on other hosts, and let them back into the gate.
+## 2026-12-06 — STANDARDS partials, the gap to "done" for each (q17)
+
+- state-rotation: every state log is now rotated. Left: the jsonl feeds, which need archive-aware readers in the digest and rate limits before they can be capped.
+- clean-machine-gate: PRs opened through the Gitea API (all of ours, now via `scripts/gitea_pr.py`) never meet the `gh pr create` gate. Next: have `gitea_pr.py open` refuse when the branch touches install, hooks or settings and the install gate hasn't passed for that commit, the same way the push gate works.
+- installers-idempotent: 13 feature installers aren't run in the container because they need secrets or services. Next: stub those in the idempotence container.
+- offline-smoke: ask_local isn't covered, because its model listens on the host loopback, which a fresh network namespace can't reach. Next: a stub ask_local backend inside the namespace.
+- incident-to-control: today's incidents all have a control; HANDOFF entries before 2026-12-05 haven't been checked.
+- Others: secrets-out-of-tree waits for #532 (break-glass), kill-switch for the hook review, retrieval-recall-bench for the upgrade-path hook, deps-locked for the MCP npx/uvx pin decision.
 
 ## 2026-12-06 — dreaming's off switch works
 
