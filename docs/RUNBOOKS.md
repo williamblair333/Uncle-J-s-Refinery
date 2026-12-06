@@ -35,7 +35,7 @@ The following callers send William a Telegram message through `scripts/qf-alert.
 | --- | --- | --- |
 | `scripts/qf-drift-audit.sh` | A normal audit finds branch protection or runner drift, or fails. Check and baseline-update modes suppress alerts. | Add `qf-drift-audit` to the off-switch file. |
 | `scripts/qf-break-glass-audit.sh` | Newly flagged merges with a protected file, missing successful status at merge time, or saved break-glass record. Audit failures also alert, including failures during seeding. | Add `qf-break-glass-audit` for normal runs. Avoid seeding while silenced. |
-| `scripts/qf_rate_limits.py` | L2: a backend’s trailing streak reaches five consecutive status errors. L4: zero blocks in seven days for a guard with a prior weekly median of at least ten. Pages are deduplicated by ISO week, limit and name after a successful send. Corrupt feeds also alert during normal runs. | Add `qf-rate-limits`. |
+| `scripts/qf_rate_limits.py` | L2: a backend’s trailing streak reaches five consecutive status errors. L4: zero events (blocked plus allowed) for a guard in the last seven days, when its median over the four weeks before is at least ten (the guard has gone silent). Pages are deduplicated by ISO week, limit and name after a successful send. Corrupt feeds also alert during normal runs. | Add `qf-rate-limits`. |
 | `scripts/qf_weekly_digest.py` | An explicitly requested summary send for a week without a sent marker, or a forced resend. The installed line writes reports only. | Add `qf-weekly-digest`, or omit the send options to keep reports. |
 
 A Claude session can also call the helper directly with alert text. There is no off-switch tag for direct calls. Stop invoking it to silence those Telegram messages.
@@ -90,6 +90,7 @@ Here `{script}` is the absolute path to `scripts/qf_weekly_digest.py` and `{log}
 
 #### Configure
 
+- **Off switch:** add the line `qf-weekly-digest` to `state/disabled-features` (one tag per line, in this checkout). It stops building and sending the digest; `--print-cron` and `--install-cron` still run.
 - `--week` takes `YYYY-Www` and defaults to the preceding complete local ISO week.
 - `--root` defaults to the script’s checkout. `--home` defaults to the current user’s home. `--out-dir` defaults to `state/qf-weekly-digest` under the selected checkout.
 - `--send` sends once per week. `--force-send` sends even with a marker. Both default to false.
@@ -124,6 +125,7 @@ From an approved live state, run `bash scripts/qf-drift-audit.sh --update-baseli
 
 #### Configure
 
+- **Off switch:** add the line `qf-drift-audit` to `state/disabled-features` (one tag per line, in this checkout). It stops only the plain run (no arguments, which is what cron runs); any run with an argument, such as `--check` or `--update-baseline`, still runs.
 - With no option the wrapper audits and can notify. `--check` audits without notification and still logs. `--update-baseline` saves current branch rules and inventory without notification. `--print-cron` and `--install-cron` print or install the job. `-h` and `--help` print usage. Only one wrapper option is accepted. The Python entry point accepts the two audit options, both defaulting to false.
 - `QF_DRIFT_AUDIT_ROOT` defaults to the wrapper’s checkout and sets its script and cron paths. `QF_DRIFT_STATE` defaults to `~/.local/state/quality-framework` under the current `HOME` and holds the baseline and lock.
 - `QF_DRIFT_ALERT` defaults to Bash invoking `scripts/qf-alert.sh` in that checkout. An override is split on whitespace into a command and arguments.
@@ -184,6 +186,7 @@ Ensure the checkout state directory exists for the redirection.
 
 #### Configure
 
+- **Off switch:** add the line `qf-break-glass-audit` to `state/disabled-features` (one tag per line, in this checkout). It stops the audit; `--seed` and `--install-cron` still run.
 - Wrapper options `--seed` and `--install-cron` default to off. With neither, audit and alert. Python options `--owner`, `--repos` (comma-separated) and `--since` (ISO date, UTC midnight) are required. `--records` defaults to `~/.local/state/quality-framework/break-glass`. `--json` defaults to unset and writes findings to the selected path when given.
 - `QF_BREAK_GLASS_AUDIT_ROOT` defaults to the wrapper’s checkout. `QF_AUDIT_REPOS` defaults to `Uncle-J-s-Refinery,spore`. The wrapper fixes the owner at `bill`.
 - `QF_AUDIT_DAYS` defaults to 14, with one to three digits accepted. `QF_AUDIT_GITEA` defaults to `http://10.0.0.100:3000`. The wrapper exports this as `GITEA_URL` for the Python API client. For a direct Python run, the client also defaults to that URL and requires a nonempty environment token.
@@ -220,6 +223,7 @@ The fields resolve to the absolute paths for `scripts/qf_rate_limits.py` and `st
 
 #### Configure
 
+- **Off switch:** add the line `qf-rate-limits` to `state/disabled-features` (one tag per line, in this checkout). It stops the evaluation and paging; `--check`, `--print-cron` and `--install-cron` still run.
 - `--check` prints threshold assessments without recording or paging. `--print-cron` prints and `--install-cron` installs. All three default to false and are mutually exclusive.
 - `QF_RL_ROOT` defaults to the script’s checkout. `QF_RL_HOME` defaults to the user’s home and is passed to the sender. `QF_RL_NOW` defaults to the current Unix time and overrides the evaluation clock.
 - `QF_RL_ALERT` defaults to the checkout’s `scripts/qf-alert.sh` and selects the sender executable.
@@ -253,6 +257,7 @@ The fields expand to the absolute paths for `scripts/rotate_state.py` and `state
 
 #### Configure
 
+- **Off switch:** add the line `qf-state-rotation` to `state/disabled-features` (one tag per line, in this checkout). It stops rotation; `--check`, `--print-cron` and `--install-cron` still run.
 - `--check` previews changes, `--print-cron` prints the line and `--install-cron` installs or updates it. All three default to false and are mutually exclusive.
 - `QF_ROT_ROOT` defaults to the checkout. `QF_ROT_HOME` defaults to the user’s home and resolves home-relative rules. `QF_ROT_CONFIG` defaults to `config/state-rotation.txt` under the selected root.
 - The config accepts `file|jsonl <path> <size> <keep>` or `dir <path> <days>d -`. Use one rule per line. Blank lines and comments starting at # are ignored. Paths are repo-relative, absolute or home-relative, and may use globs. Sizes are bytes with optional binary K or M suffix. Retention counts are integers. File rules gzip and truncate, JSONL rules rename and gzip, and directory rules delete old regular files directly inside the directory. Hook block and self-work feeds and their archives are protected.
@@ -359,7 +364,7 @@ Have Python 3, Git, and a Gitea API token with access to the target repo and ope
 There is no installer. Run the subcommand for the operation, substituting your branch, title, PR number or commit SHA.
 
 ```sh
-python3 scripts/gitea_pr.py open --head "<branch>" --title "<title>"
+python3 scripts/gitea_pr.py open --head "<branch>" --title "<title>" --body-file "<file.md>"
 python3 scripts/gitea_pr.py wait-ci "<sha>"
 python3 scripts/gitea_pr.py merge "<pr>"
 python3 scripts/gitea_pr.py merge-when-ready "<pr>" "<pr>"
@@ -369,14 +374,14 @@ python3 scripts/gitea_pr.py merge-when-ready "<pr>" "<pr>"
 
 | Subcommand | Inputs and defaults |
 | --- | --- |
-| `open` | Required `--head` and `--title`. `--base` defaults to `main`. Optional mutually exclusive `--body-file` (file path) and `--body` (text) default to unset. |
+| `open` | Required `--head` and `--title`, and exactly one of `--body-file` (file path) or `--body` (text): they're mutually exclusive and one is required. `--base` defaults to `main`. |
 | `wait-ci` | Required SHA. `--interval` defaults to 30 seconds and `--deadline` to 2400 seconds. |
 | `merge` | Required PR number. Allows a success or empty CI state. |
 | `merge-when-ready` | One or more PR numbers. Waits for a mergeable PR with successful CI. `--interval` defaults to 30 seconds and `--deadline` to 3600 seconds. |
 
 All four accept `--repo`, defaulting to unset. It takes precedence over `GITEA_REPO`, which falls back to origin. `GITEA_URL` falls back to the URL derived from origin. `GITEA_TOKEN` falls back to the credential helper. `GITEA_TIMEOUT` defaults to 60 seconds per API request. `GITEA_REREAD_PAUSE` defaults to 5 seconds between recovery reads after a merge request gets no answer.
 
-For `open`, the clean-machine gate checks changes against the local origin base ref. If installer, hook or settings files match the source’s gate patterns, the helper requires `.first-run-gate/report.json` with JSON fields `state` equal to `pass` and `git_head` equal to the full current HEAD. Produce this report with `python3 features/product-quality/first_run_gate.py .` or `just install-gate`. `GITEA_PR_GATE_OVERRIDE` defaults to empty. A value of 1 permits opening without the matching pass and records the override in the PR body. The helper refuses empty and duplicate PRs.
+For `open`, the clean-machine gate checks changes against the local origin base ref. If installer, hook or settings files match the source’s gate patterns, the helper requires `.first-run-gate/report.json` with JSON fields `state` equal to `pass` and `git_head` equal to the full current HEAD. Produce this report with `python3 features/product-quality/first_run_gate.py .` (the clean-install gate, `just install-gate`, does not write it). `GITEA_PR_GATE_OVERRIDE` defaults to empty. A value of 1 permits opening without the matching pass and records the override in the PR body. The helper refuses empty and duplicate PRs.
 
 #### Verify
 
@@ -423,6 +428,8 @@ Have Python 3 and Git, a checkout and the local origin/main ref for divergence c
 Nothing to install; run: `python3 scripts/host_report.py`.
 
 #### Configure
+
+- **Off switch:** add the line `host-report` to `state/disabled-features` (one tag per line, in this checkout). It stops every run, including `--print`, which the Verify step below uses; remove the tag before verifying.
 
 `--fetch` runs `git fetch -q origin main` with a 20-second timeout. `--print` prints JSON without saving it. Both default to false. `HOST_REPORT_ROOT` defaults to the script’s checkout and selects the Git worktree and state directory. There is no tool-specific config file.
 

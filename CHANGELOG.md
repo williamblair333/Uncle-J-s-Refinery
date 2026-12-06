@@ -4,7 +4,7 @@
 
 ## 2026-12-06 — runbooks for the quality-framework tools
 
-- **Added:** `docs/RUNBOOKS.md`: 21 runbooks, a must-act alerts section and the off-switch tag table, linked from the README Contents. Every flag and env var it names was checked present in that tool's code.
+- **Added:** `docs/RUNBOOKS.md`: 21 runbooks, a must-act alerts section and the off-switch tag table, linked from the README Contents. Every flag and env var it names was checked present in that tool's code, and every off-switch tag a tool's code checks is named in its Configure step (with its scope). Review fixes: `gitea_pr open` needs `--body`/`--body-file`; only `first_run_gate.py` writes the gate report; L4 is zero events, not zero blocks.
 
 ## 2026-12-06 — regression tests for a third set of past incidents
 
