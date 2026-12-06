@@ -7,6 +7,8 @@ import pytest
 
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "worktree_cleanup.py"
+sys.path.insert(0, str(SCRIPT.parent))
+import worktree_cleanup
 
 
 def git(repo, *args):
@@ -49,6 +51,8 @@ def checkout(tmp_path, monkeypatch):
     gate = paths["leftovers"] / ".first-run-gate"
     gate.mkdir()
     (gate / "result").write_text("Cleanup fixture")
+    git(repo, "commit", "--allow-empty", "-m", "Advance main")
+    git(repo, "push", "origin", "main")
     return repo, paths
 
 
@@ -110,8 +114,11 @@ def test_fetch_failure_preserves_worktrees(checkout):
 
 def test_apply_keeps_branch_when_safe_delete_refuses(checkout):
     repo, paths = checkout
+    git(paths["clean"], "reset", "--hard", "origin/main")
     git(paths["clean"], "commit", "--allow-empty", "-m", "Merged on origin only")
+    git(paths["clean"], "commit", "--allow-empty", "-m", "Ahead on origin")
     git(repo, "push", "origin", "qf/clean:main")
+    git(paths["clean"], "reset", "--hard", "HEAD~1")
     result = cleanup(repo, "--apply")
     assert result.returncode == 1
     assert "Kept branch qf/clean:" in result.stderr
@@ -131,3 +138,106 @@ def test_gone_upstream_still_requires_ancestry(checkout):
     assert result.returncode == 0, result.stderr
     assert f"REMOVE {paths['clean']} qf/clean merged, upstream gone" in result.stdout
     assert f"KEEP {paths['unmerged']} qf/unmerged unmerged" in result.stdout
+
+
+def test_live_sessions_and_apply_recheck(checkout, tmp_path, capsys, monkeypatch):
+    repo, paths = checkout
+    fake_proc = tmp_path / "proc"
+    (fake_proc / "101").mkdir(parents=True)
+    (fake_proc / "101" / "cwd").symlink_to(paths["clean"])
+    sub = paths["leftovers"] / "sub"
+    sub.mkdir()
+    (fake_proc / "202").mkdir()
+    (fake_proc / "202" / "cwd").symlink_to(sub)
+    (fake_proc / "303").mkdir()
+    (fake_proc / "303" / "cwd").write_text("not a symlink")
+    (fake_proc / "404").mkdir()
+
+    rc = worktree_cleanup.main(["--repo", str(repo)], proc_root=str(fake_proc))
+    assert rc == 0
+    out = capsys.readouterr().out
+    assert f"KEEP {paths['clean']} qf/clean in use by pid 101" in out
+    assert f"KEEP {paths['leftovers']} qf/leftovers in use by pid 202" in out
+
+    fake_proc2 = tmp_path / "proc2"
+    fake_proc2.mkdir()
+    real_remove = worktree_cleanup.remove_worktree
+
+    def remove_and_occupy(r, path, exclusions):
+        if Path(path) == paths["clean"]:
+            (fake_proc2 / "505").mkdir(exist_ok=True)
+            (fake_proc2 / "505" / "cwd").symlink_to(paths["leftovers"])
+        return real_remove(r, path, exclusions)
+
+    monkeypatch.setattr(worktree_cleanup, "remove_worktree", remove_and_occupy)
+    rc = worktree_cleanup.main(["--repo", str(repo), "--apply"], proc_root=str(fake_proc2))
+    assert rc == 1
+    captured = capsys.readouterr()
+    assert not paths["clean"].exists()
+    assert paths["leftovers"].is_dir()
+    assert "in use by pid 505" in captured.err
+
+
+def test_fresh_worktree_kept(checkout, tmp_path):
+    repo, _ = checkout
+    fresh = tmp_path / "worktrees" / "fresh"
+    git(repo, "worktree", "add", "-b", "qf/fresh", fresh, "origin/main")
+    result = cleanup(repo)
+    assert result.returncode == 0, result.stderr
+    assert f"KEEP {fresh} qf/fresh no commits beyond base" in result.stdout
+
+
+def test_ignored_files_and_real_venv_dir_kept(checkout):
+    repo, paths = checkout
+    exclude_file = repo / ".git" / "info" / "exclude"
+    exclude_file.write_text("secret.txt\n.venv/\n")
+    (paths["clean"] / "secret.txt").write_text("excluded")
+    venv_dir = paths["detached"] / ".venv"
+    venv_dir.mkdir()
+    (venv_dir / "pyvenv.cfg").write_text("real venv dir")
+
+    result = cleanup(repo)
+    assert result.returncode == 0, result.stderr
+    assert f"KEEP {paths['clean']} qf/clean dirty" in result.stdout
+    assert f"KEEP {paths['detached']} (detached) dirty" in result.stdout
+    assert f"REMOVE {paths['leftovers']} qf/leftovers merged" in result.stdout
+
+
+def test_python_caches_do_not_count_but_state_logs_do(checkout):
+    # Live dry run (2026-12-06): 97 of 101 worktrees were "dirty" only from __pycache__,
+    # .pytest_cache and a .venv-memweave link. Those regenerate; state/ logs are records.
+    repo, paths = checkout
+    (repo / ".git" / "info" / "exclude").write_text("__pycache__/\n*.pyc\n.pytest_cache/\nstate/\n")
+    for name in ("clean", "leftovers"):
+        cache = paths[name] / "scripts" / "__pycache__"
+        cache.mkdir(parents=True)
+        (cache / "x.cpython-312.pyc").write_bytes(b"\0")
+        (paths[name] / ".pytest_cache").mkdir()
+        (paths[name] / ".pytest_cache" / "README.md").write_text("cache")
+        (paths[name] / ".venv-memweave").symlink_to(paths[name])
+    (paths["leftovers"] / "state").mkdir()
+    (paths["leftovers"] / "state" / "delegate.jsonl").write_text("{}\n")
+
+    result = cleanup(repo)
+    assert result.returncode == 0, result.stderr
+    assert f"REMOVE {paths['clean']} qf/clean merged" in result.stdout
+    assert f"KEEP {paths['leftovers']} qf/leftovers dirty" in result.stdout
+
+
+def test_cache_path_through_a_symlink_counts_as_dirty(checkout, tmp_path):
+    repo, paths = checkout
+    (repo / ".git" / "info" / "exclude").write_text("__pycache__/\n")
+    outside = tmp_path / "outside-cache"
+    outside.mkdir()
+    (outside / "keep.pyc").write_bytes(b"\0")
+    (paths["clean"] / "__pycache__").symlink_to(outside)
+
+    result = cleanup(repo)
+    assert f"KEEP {paths['clean']} qf/clean dirty" in result.stdout
+
+
+def test_base_must_start_with_origin(checkout):
+    repo, _ = checkout
+    result = cleanup(repo, "--base", "main")
+    assert result.returncode == 2
+    assert "origin/" in result.stderr

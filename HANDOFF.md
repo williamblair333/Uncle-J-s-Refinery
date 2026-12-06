@@ -4,7 +4,7 @@
 
 ## 2026-12-06 — worktree cleanup tool (A3)
 
-- `just worktree-cleanup` previews; `just worktree-cleanup --apply` removes merged, clean worktrees. Not run with --apply yet: the manager decides when (other sessions may be using a worktree).
+- `just worktree-cleanup` previews; `just worktree-cleanup --apply` removes merged, clean worktrees. Not run with --apply yet: the manager decides when (other sessions may be using a worktree). Worktrees in use by a live process, or holding state/ logs, are kept.
 
 ## 2026-12-06 — credential-guard commit-message rule (q63 item 2)
 

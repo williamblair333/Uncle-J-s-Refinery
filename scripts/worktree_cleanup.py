@@ -24,7 +24,46 @@ def worktrees(repo):
             yield dict(field.partition(" ")[::2] for field in record.split("\0") if field)
 
 
-def classify(tree, repo, checkout, base, main):
+def _is_cache(name: str) -> bool:
+    """A regenerable Python cache entry: __pycache__/ contents, *.pyc, or .pytest_cache/."""
+    parts = name.rstrip("/").split("/")
+    return (
+        "__pycache__" in parts or parts[0] == ".pytest_cache" or name.endswith(".pyc")
+    )
+
+
+def _has_symlink(root: Path, name: str) -> bool:
+    """True if any component of root/name (below root) is a symlink."""
+    current = root
+    for part in name.rstrip("/").split("/"):
+        current = current / part
+        if current.is_symlink():
+            return True
+    return False
+
+
+def find_in_use_pid(worktree_path, proc_root="/proc"):
+    """Return the lowest PID whose cwd is inside worktree_path, or None."""
+    resolved = worktree_path.resolve()
+    try:
+        entries = sorted(
+            (e for e in os.scandir(proc_root) if e.name.isdigit()),
+            key=lambda e: int(e.name),
+        )
+    except OSError:
+        return None
+    for entry in entries:
+        try:
+            target = os.readlink(os.path.join(entry.path, "cwd"))
+        except OSError:
+            continue
+        cwd = Path(target).resolve()
+        if cwd == resolved or resolved in cwd.parents:
+            return int(entry.name)
+    return None
+
+
+def classify(tree, repo, checkout, base, main, proc_root="/proc"):
     path = Path(tree["worktree"])
     if main:
         return "main", []
@@ -34,16 +73,27 @@ def classify(tree, repo, checkout, base, main):
         return "current checkout", []
     if "prunable" in tree or "bare" in tree or not path.is_dir():
         return "unavailable", []
+    pid = find_in_use_pid(path, proc_root=proc_root)
+    if pid is not None:
+        return f"in use by pid {pid}", []
 
-    status = git(path, "status", "--porcelain", "-z", "--untracked-files=all",
-                 "--ignore-submodules=none")
+    status = git(path, "status", "--porcelain", "-z", "--ignored",
+                 "--untracked-files=all", "--ignore-submodules=none")
     if status.returncode:
         return "status failed", []
     exclusions = set()
     for entry in status.stdout.split("\0")[:-1]:
-        if entry == "?? .venv" and (path / ".venv").is_symlink():
-            exclusions.add("/.venv")
-        elif entry.startswith("?? .first-run-gate/") and not (path / ".first-run-gate").is_symlink():
+        name = entry[3:]
+        if entry[:3] in ("?? ", "!! ") and name in (".venv", ".venv-memweave") \
+                and (path / name).is_symlink():
+            exclusions.add("/" + name)
+        elif entry.startswith("!! ") and _is_cache(name) and not _has_symlink(path, name):
+            # Regenerable Python caches; anything else ignored (state/ logs, a real .venv/) is kept.
+            continue
+        elif (
+            (entry.startswith("?? .first-run-gate/") or entry.startswith("!! .first-run-gate/"))
+            and not (path / ".first-run-gate").is_symlink()
+        ):
             exclusions.add("/.first-run-gate/")
         else:
             return "dirty", []
@@ -51,6 +101,8 @@ def classify(tree, repo, checkout, base, main):
     tip = tree.get("HEAD")
     if not tip or ("branch" not in tree and "detached" not in tree):
         return "unknown HEAD", []
+    if tip == base:
+        return "no commits beyond base", []
     ancestry = git(repo, "merge-base", "--is-ancestor", tip, base)
     if ancestry.returncode:
         return ("unmerged" if ancestry.returncode == 1 else "ancestry check failed"), []
@@ -85,19 +137,19 @@ def remove_worktree(repo, path, exclusions):
         return git(repo, "-c", f"core.excludesFile={ignore_file}", "worktree", "remove", "--", path)
 
 
-def apply(repo, checkout, base, candidates):
+def apply(repo, checkout, base, candidates, proc_root="/proc"):
     failed = False
     for tree in candidates:
         path = tree["worktree"]
         ref = tree.get("branch")
         tip = tree["HEAD"]
-        # Recheck the reported path, HEAD, lock and status before each removal.
+        # Recheck the reported path, HEAD, lock, live session and status before each removal.
         current = next((entry for entry in worktrees(repo) if entry["worktree"] == path), None)
         if current != tree:
             print(f"Skipped {path!r}: worktree changed", file=sys.stderr)
             failed = True
             continue
-        reason, exclusions = classify(current, repo, checkout, base, main=False)
+        reason, exclusions = classify(current, repo, checkout, base, main=False, proc_root=proc_root)
         if not reason.startswith("merged"):
             print(f"Skipped {path!r}: {reason}", file=sys.stderr)
             failed = True
@@ -129,12 +181,14 @@ def apply(repo, checkout, base, candidates):
     return int(failed)
 
 
-def main():
+def main(argv=None, proc_root="/proc"):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--apply", action="store_true", help="fetch origin and perform cleanup")
     parser.add_argument("--base", default="origin/main", help="base ref (default: origin/main)")
     parser.add_argument("--repo", default=".", help="checkout to inspect (default: current directory)")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
+    if not args.base.startswith("origin/"):
+        parser.error("--base must start with 'origin/'")
 
     try:
         root = git(args.repo, "rev-parse", "--show-toplevel")
@@ -149,7 +203,7 @@ def main():
         candidates = []
         kept = 0
         for index, tree in enumerate(worktrees(args.repo)):
-            reason, _ = classify(tree, args.repo, checkout, base_tip, main=index == 0)
+            reason, _ = classify(tree, args.repo, checkout, base_tip, main=index == 0, proc_root=proc_root)
             if reason.startswith("merged"):
                 action = "REMOVE"
                 candidates.append(tree)
@@ -161,7 +215,7 @@ def main():
             branch = branch.removeprefix("refs/heads/")
             print(f"{action} {path} {branch} {reason} sha={tree.get('HEAD', '-')}")
         print(f"Summary: {kept} KEEP, {len(candidates)} REMOVE", flush=True)
-        return apply(args.repo, checkout, base_tip, candidates) if args.apply else 0
+        return apply(args.repo, checkout, base_tip, candidates, proc_root=proc_root) if args.apply else 0
     except (OSError, subprocess.CalledProcessError) as exc:
         print(f"Worktree cleanup failed: {getattr(exc, 'stderr', None) or exc}", file=sys.stderr)
         return 1
