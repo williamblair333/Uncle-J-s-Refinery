@@ -1,5 +1,15 @@
 # Handoff — Uncle J's Refinery
 
+## 2026-12-05 — tests can't change the real crontab
+
+- `tests/conftest.py` puts a `crontab` stand-in first on PATH for the whole run: `crontab -l` passes through to the real one, and anything else exits 97 with "BLOCKED by tests/conftest.py". A test that writes a crontab must put its own fake earlier on PATH. This closes the 23:2x incident in general, not just for test_rotate_state.py.
+- Today's incidents and their controls (STANDARDS `incident-to-control` evidence points at the tests):
+  - A test rewrote the live crontab: the conftest guard, `tests/test_crontab_guard.py` and `tests/test_rotate_state.py`.
+  - Pushes before tests (x2): the push preflight gate (#506, #511).
+  - Worktree merges re-indexed the shared indexes: `tests/test_post_merge_worktree.py` (#524).
+  - Writes into the main checkout: session-edit-guard.
+  - A blocked delete routed around: the workaround-scan Stop hook.
+  - **Still open:** an empty PR opened after a blocked commit (needs a "branch has commits ahead of base" check before a PR is opened), and the merge script that logged MERGED on a refusal (fixed to exit 1 on any non-200, but it lives in review/ with no test).
 ## 2026-12-05 — install.sh cron lines use $HOME
 
 - The three cron lines that put `~/.local/bin` on PATH (jcodemunch and jdocmunch reindex, auto-maintain) said `/home/bill`. They now expand `$HOME` at install time, so they're right on tc-vmh-02 (user william). install.sh adds a line only when its tag is missing, so an existing wrong line stays: on tc-vmh-02, delete the three `uncle-j-*` tagged lines (`crontab -e`) and re-run `./install.sh --non-interactive`. On dma64 nothing changes ($HOME is /home/bill).
