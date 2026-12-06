@@ -4,6 +4,9 @@
 
 - The jscrub-audit job now runs `python3 scripts/tracked_leak_scan.py` (`just leak-scan`), so STANDARDS `secrets-out-of-tree` is done. This touches `.gitea/workflows/ci.yml`, so it merges by William's break-glass.
 
+## 2026-12-06 — docs/RUNBOOKS.md: every QF tool, from the guide alone
+
+- `docs/RUNBOOKS.md` has a runbook for each of the 21 quality-framework tools (Get inputs, Install, Configure, Verify, Undo), copied from the code: flags, env vars, cron lines, output strings, exit codes and off-switch tags. It also has a "Must-act alerts" section (everything that reaches William through qf-alert.sh, and how to silence each) and a table of all 23 `state/disabled-features` tags. Not yet covered: sync-main (#575) and the runbook gate (#577); each adds its own section when it lands. Each tool's off switch (its `state/disabled-features` tag and what it doesn't stop) is in its Configure step.
 ## 2026-12-06 — the main checkout can't silently fall behind
 
 - **Incident (fixed by the manager at 07:15):** the main checkout sat at #555 from about 04:34. auto-maintain's local uv.lock edit, byte-identical to #546's, made every `git pull --ff-only` abort, and the merge loop hid it behind `| tail -1`. `uv-lock-pr.py heal` would have fixed it, but it only runs at session start and at 03:00, and no session started. Hooks and crons ran pre-#557 code for about 2.7 h.
