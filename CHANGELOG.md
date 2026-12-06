@@ -2,6 +2,10 @@
 
 ---
 
+## 2026-12-06 — verify, health and dream.sh agree on dreaming
+
+- **Fixed:** dreaming is off (a `dreaming` line in `state/disabled-features`, or `DREAMING_ENABLED=0` in `state/dreaming.env`), not set up (no `dreaming.env`), or on. verify.sh, healthcheck.sh (`dreaming_state`) and dream.sh now all use that rule. Before, a host that never installed dreaming passed verify but failed health, and `DREAMING_ENABLED=0` (documented) was never read (tc-vmh-02 hand-back gap 8). Tests: `tests/test_dream_switch.py`.
+
 ## 2026-12-06 — flaky session-edit-guard test fixed
 
 - **Fixed:** `tests/test_session_edit_guard.py::test_nested_worktree_is_own_checkout` asserted a bare "30" was absent from a message that also holds pytest's tmp path, so it failed whenever the counter was pytest-30x. It now checks "pid 30".

@@ -86,17 +86,34 @@ echo "Node server (Context7):"
 check "@upstash/context7-mcp resolvable" npx --yes "@upstash/context7-mcp" --help
 
 echo
-# Source dreaming env if present (set by features/dreaming/install.sh)
-[ -f "$STACK_ROOT/state/dreaming.env" ] && source "$STACK_ROOT/state/dreaming.env"
-
-echo "Dreaming feature (when DREAMING_ENABLED=1):"
-if [ "${DREAMING_ENABLED:-0}" = "1" ]; then
-    check "dreaming cron installed" bash -c 'crontab -l 2>/dev/null | grep -q uncle-j-dreaming'
-    check "dream.sh executable" test -x "$STACK_ROOT/features/dreaming/dream.sh"
-    check "dream-synthesizer skill installed" test -d "$HOME/.claude/skills/dream-synthesizer"
+# Dreaming state: off (disabled-features has `dreaming` or dreaming.env sets
+# DREAMING_ENABLED=0), not-set-up (dreaming.env missing and not off), or on.
+_dreaming_state="on"
+if [ -f "$STACK_ROOT/state/disabled-features" ] && grep -qxF "dreaming" "$STACK_ROOT/state/disabled-features"; then
+    _dreaming_state="off"
+elif [ ! -f "$STACK_ROOT/state/dreaming.env" ]; then
+    _dreaming_state="not-set-up"
 else
-    printf '  SKIP  dreaming checks (DREAMING_ENABLED not set)\n'
+    _dreaming_enabled="$(grep -E '^[[:space:]]*(export[[:space:]]+)?DREAMING_ENABLED=' "$STACK_ROOT/state/dreaming.env" 2>/dev/null | tail -n 1 | sed -E "s/^[[:space:]]*(export[[:space:]]+)?DREAMING_ENABLED=//; s/[[:space:]]*#.*$//; s/^[\"']//; s/[\"']$//; s/^[[:space:]]*//; s/[[:space:]]*$//" || true)"
+    if [ "$_dreaming_enabled" = "0" ]; then
+        _dreaming_state="off"
+    fi
 fi
+
+echo "Dreaming feature:"
+case "$_dreaming_state" in
+    off)
+        printf '  SKIP  dreaming checks (switched off)\n'
+        ;;
+    not-set-up)
+        printf '  SKIP  dreaming checks (not set up: run features/dreaming/install.sh)\n'
+        ;;
+    on)
+        check "dreaming cron installed" bash -c 'crontab -l 2>/dev/null | grep -q uncle-j-dreaming'
+        check "dream.sh executable" test -x "$STACK_ROOT/features/dreaming/dream.sh"
+        check "dream-synthesizer skill installed" test -d "$HOME/.claude/skills/dream-synthesizer"
+        ;;
+esac
 
 echo
 echo "Global skills (installed by install-reliability.sh):"

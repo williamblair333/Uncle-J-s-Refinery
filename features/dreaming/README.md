@@ -45,6 +45,8 @@ bash features/dreaming/dream.sh
 
 Set these values in `state/dreaming.env`. install.sh creates the file, and Git ignores it.
 
+Dreaming's state is **off** when `state/disabled-features` contains a `dreaming` line or `state/dreaming.env` sets `DREAMING_ENABLED=0`, **not set up** when `state/dreaming.env` does not exist and it isn't off, and **on** otherwise. `dream.sh` exits 0 without running when off; `verify.sh` and `healthcheck.sh` skip dreaming checks when off or not set up.
+
 ## Uninstall
 
 ```bash

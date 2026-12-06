@@ -15,9 +15,10 @@ set -euo pipefail
 export PATH="$HOME/.local/bin:$PATH"
 
 DREAM_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-STACK_ROOT="$(cd "$DREAM_DIR/../.." && pwd)"
+REPO_ROOT="$(cd "$DREAM_DIR/../.." && pwd)"
+STACK_ROOT="${DREAM_STACK_ROOT:-$REPO_ROOT}"
 # shellcheck source=../../scripts/lib/uj_paths.sh
-source "$STACK_ROOT/scripts/lib/uj_paths.sh"
+source "$REPO_ROOT/scripts/lib/uj_paths.sh"
 uj_paths "$STACK_ROOT"
 # Freeze the validated override before dreaming.env is sourced (it must not redirect it).
 readonly UJ_SECRETS_OVERRIDE="$UJ_SECRETS"
@@ -38,7 +39,7 @@ log_entry() { printf '%s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*" >> "$LOG_FI
 # Text-only Claude: the synthesis turns traces into text and needs no tools, MCP, settings or hooks. It used to run
 # `claude -p @file --dangerously-skip-permissions`, i.e. with William's full shell for a text task.
 # shellcheck source=../../scripts/lib/claude_text.sh
-source "$STACK_ROOT/scripts/lib/claude_text.sh"
+source "$REPO_ROOT/scripts/lib/claude_text.sh"
 
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -48,6 +49,23 @@ while [ $# -gt 0 ]; do
         *) echo "Unknown arg: $1" >&2; exit 1 ;;
     esac
 done
+
+# Check off switch before sourcing dreaming.env or running any dependency checks
+_dreaming_off=0
+if [ -f "$STATE_DIR/disabled-features" ] && grep -qxF "dreaming" "$STATE_DIR/disabled-features"; then
+    _dreaming_off=1
+elif [ -f "$ENV_FILE" ]; then
+    _dreaming_enabled="$(grep -E '^[[:space:]]*(export[[:space:]]+)?DREAMING_ENABLED=' "$ENV_FILE" | tail -n 1 | sed -E "s/^[[:space:]]*(export[[:space:]]+)?DREAMING_ENABLED=//; s/[[:space:]]*#.*$//; s/^[\"']//; s/[\"']$//; s/^[[:space:]]*//; s/[[:space:]]*$//" || true)"
+    if [ "$_dreaming_enabled" = "0" ]; then
+        _dreaming_off=1
+    fi
+fi
+if [ "$_dreaming_off" -eq 1 ]; then
+    mkdir -p "$STATE_DIR"
+    ok "dreaming switched off (DREAMING_ENABLED=0 or state/disabled-features)"
+    log_entry "skip: dreaming switched off (DREAMING_ENABLED=0 or state/disabled-features)"
+    exit 0
+fi
 
 # Load env overrides
 [ -f "$ENV_FILE" ] && source "$ENV_FILE" || true

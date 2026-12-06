@@ -1,5 +1,9 @@
 # Handoff — Uncle J's Refinery
 
+## 2026-12-06 — dreaming's off switch works
+
+- `DREAMING_ENABLED=0` in `state/dreaming.env`, or `dreaming` in `state/disabled-features`, now really stops the nightly dream. dream.sh logs the skip and exits before touching claude. Health shows na for dreaming on a host that never installed it, instead of a failure.
+
 ## 2026-12-06 — a flaky test, fixed
 
 - `test_nested_worktree_is_own_checkout` failed locally while pytest's tmp counter was 300-309: it looked for a bare "30" in a message that includes the tmp path. It now matches "pid 30". CI never hit it, because its runners start the counter fresh.

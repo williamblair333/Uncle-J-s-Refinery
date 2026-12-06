@@ -85,6 +85,28 @@ feature_disabled() {
     [ -f "$f" ] && grep -qxF "$1" "$f"
 }
 
+# Dreaming state: "off" (disabled-features has `dreaming` or dreaming.env sets
+# DREAMING_ENABLED=0), "not-set-up" (dreaming.env missing and not off), or "on".
+dreaming_state() {
+    local df="$REPO_ROOT/state/disabled-features"
+    local envf="$REPO_ROOT/state/dreaming.env"
+    if [ -f "$df" ] && grep -qxF "dreaming" "$df"; then
+        echo "off"
+        return 0
+    fi
+    if [ ! -f "$envf" ]; then
+        echo "not-set-up"
+        return 0
+    fi
+    local enabled
+    enabled="$(grep -E '^[[:space:]]*(export[[:space:]]+)?DREAMING_ENABLED=' "$envf" 2>/dev/null | tail -n 1 | sed -E "s/^[[:space:]]*(export[[:space:]]+)?DREAMING_ENABLED=//; s/[[:space:]]*#.*$//; s/^[\"']//; s/[\"']$//; s/^[[:space:]]*//; s/[[:space:]]*$//" || true)"
+    if [ "$enabled" = "0" ]; then
+        echo "off"
+    else
+        echo "on"
+    fi
+}
+
 if [ -r "$REPO_ROOT/state/disabled-features" ]; then
     _disabled_list=""
     while IFS= read -r _line || [ -n "$_line" ]; do
@@ -384,9 +406,18 @@ check_skills() {
     step "skills — dreaming, outcomes, orchestrator installed"
     local missing=0
     for skill in "${_REQUIRED_SKILLS[@]}"; do
-        if [ "$skill" = dream-synthesizer ] && feature_disabled dreaming; then
-            na "skill: $skill (dreaming disabled on this host)"
-            continue
+        if [ "$skill" = dream-synthesizer ]; then
+            case "$(dreaming_state)" in
+                off)
+                    na "skill: $skill (dreaming disabled on this host)"
+                    continue
+                    ;;
+                not-set-up)
+                    na "skill: $skill (dreaming not set up on this host)"
+                    hint "dreaming not set up on this host (features/dreaming/install.sh)"
+                    continue
+                    ;;
+            esac
         fi
         if [ -f "$HOME/.claude/skills/$skill/SKILL.md" ]; then
             ok "skill: $skill"
@@ -397,15 +428,24 @@ check_skills() {
             missing=$((missing+1))
         fi
     done
-    if feature_disabled dreaming; then
-        na "/dream slash command (dreaming disabled on this host)"
-    elif [ -f "$HOME/.claude/commands/dream.md" ]; then
-        ok "/dream slash command installed"
-    else
-        bad "/dream command missing"
-        hint "run: bash $REPO_ROOT/features/dreaming/install.sh"
-        record_fail "dream-command"
-    fi
+    case "$(dreaming_state)" in
+        off)
+            na "/dream slash command (dreaming disabled on this host)"
+            ;;
+        not-set-up)
+            na "/dream slash command (dreaming not set up on this host)"
+            hint "dreaming not set up on this host (features/dreaming/install.sh)"
+            ;;
+        on)
+            if [ -f "$HOME/.claude/commands/dream.md" ]; then
+                ok "/dream slash command installed"
+            else
+                bad "/dream command missing"
+                hint "run: bash $REPO_ROOT/features/dreaming/install.sh"
+                record_fail "dream-command"
+            fi
+            ;;
+    esac
     if feature_disabled session-stats; then
         na "/stats slash command + stats cron (session-stats disabled on this host)"
         return
