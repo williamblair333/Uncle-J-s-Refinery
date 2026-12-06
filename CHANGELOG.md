@@ -2,6 +2,12 @@
 
 ---
 
+## 2026-12-05 — QF rate-control limits
+
+- L2 (delegate `status ERROR` streaks) and L4 (silent guards) page William through `scripts/qf-alert.sh` once per ISO week per backend or guard. L1, L3 and L5 appear in the weekly digest and the weekly-deduped backlog at `state/qf-rate-limits-backlog.md`.
+- `scripts/self_check_outcomes.py` refreshes the counts-only L5 input from local transcripts. L5 remains marked “unvalidated classifier” pending validation.
+- **Not scheduled.** William installs the daily 06:20 job with `python3 scripts/qf_rate_limits.py --install-cron`.
+
 ## 2026-12-05 — drift audit accepts master/trunk as the protected branch
 
 - **Changed:** `scripts/qf_drift_audit.py` checks the required settings on the first of `main`, `master`, `trunk` that has a rule (the same order `forge-locks.sh` uses), and names that branch in its findings. A repo with none reports "missing protection rule (looked for main, master, trunk)".

@@ -87,10 +87,10 @@ standards:
     evidence: no test re-runs installers and diffs the tree
   - id: rate-control-limits
     area: operations
-    bar: Delegation success, hook fire rates and self-check corrections each have a limit that pages Telegram when crossed
-    why: a rate nobody is alerted on is a rate nobody reads
-    status: open
-    evidence: just offload prints numbers; nothing alerts on them
+    bar: Delegate status ERROR streaks and silent guards page William via Telegram. Delegation success drops, guard block spikes and self-check correction increases go to the weekly digest and backlog.
+    why: a rate nobody is alerted on is a rate nobody reads; only what William must act on pages (his alert rule, QF manager ruling 2026-12-05), the rest is read weekly
+    status: partial
+    evidence: scripts/qf_rate_limits.py, scripts/self_check_outcomes.py, scripts/qf_weekly_digest.py and tests/test_qf_rate_limits.py, tests/test_self_check_outcomes.py, tests/test_qf_weekly_digest.py. Partial because it is not scheduled until William runs --install-cron, and L5's correction classifier is unvalidated, so it reports but never pages
   - id: health-daily
     area: operations
     bar: Servers, indexes and crons are checked daily and failures reach Telegram
