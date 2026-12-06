@@ -2,6 +2,10 @@
 
 ---
 
+## 2026-12-06 — flaky session-edit-guard test fixed
+
+- **Fixed:** `tests/test_session_edit_guard.py::test_nested_worktree_is_own_checkout` asserted a bare "30" was absent from a message that also holds pytest's tmp path, so it failed whenever the counter was pytest-30x. It now checks "pid 30".
+
 ## 2026-12-06 — gitea_pr: PR open/merge tool
 
 - **Added:** `scripts/gitea_pr.py` (`open`, `merge`, `merge-when-ready`, `wait-ci`) and just recipes `pr-open`, `pr-merge`, `pr-merge-when-ready`. It refuses empty and duplicate PRs, pins the head on merge, and exits 1 on any refused merge (405 included). Tests: `tests/test_gitea_pr.py` (fake Gitea; token never in output).

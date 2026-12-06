@@ -228,8 +228,10 @@ def test_nested_worktree_is_own_checkout(env):
     data_outer = {"cwd": str(third_checkout), "tool_input": {"file_path": str(file_in_outer)}}
     reason_outer = g.decide(data_outer, sock_dir, proc, me)
     assert reason_outer is not None
-    assert str(pid_outer) in reason_outer
-    assert str(pid_wt) not in reason_outer
+    # "pid N", not a bare N: the message also holds pytest's tmp path, and /tmp/pytest-of-USER/pytest-30x
+    # contains "30" (2026-12-06: this failed locally while the pytest counter was 300-309).
+    assert f"pid {pid_outer}" in reason_outer
+    assert f"pid {pid_wt}" not in reason_outer
 
     (sock_dir / f"{pid_outer}.sock").unlink()
     reason_outer_alone = g.decide(data_outer, sock_dir, proc, me)
