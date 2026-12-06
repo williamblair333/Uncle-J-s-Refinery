@@ -2,6 +2,10 @@
 
 ---
 
+## 2026-12-06 — main checkout sync: health warns, `just sync-main` fixes the safe case
+
+- **Added:** `scripts/sync_main.py`. `--check` reports how far main is behind origin/main and which local files block the fast-forward. A plain run fetches and fast-forwards; when only uv.lock blocks, it delegates to `uv-lock-pr.py heal` (byte-identical only). Health step `check_main_sync`; recipe `just sync-main`. Tests: `tests/test_sync_main.py` (8).
+
 ## 2026-12-06 — memweave store in WAL mode; locked searches retried
 
 - **Fixed:** memory searches failed ("database is locked") or timed out whenever `sync_memory.sh` was indexing, because memweave's store ran in SQLite's rollback-journal mode, where one writer blocks every reader. `scripts/memweave/mw_wal.py` switches the store to WAL from our open paths (the indexer before each sync, the search path once per process), best-effort: a refused switch is logged and retried on the next open, never fatal. `memory_search` retries a locked search up to 5 times (about 6 s) and reports `retries`; the recall bench retries on top and prints a per-track retry count. WAL alone wasn't enough: memweave's open runs `ensure_schema()` (CREATE ... IF NOT EXISTS via executescript), which takes the write lock even when nothing changes, and every search opened a fresh store. So the MCP server now opens the store once and reuses it, a reader skips `ensure_schema` when the schema is already complete (checked read-only; the indexer still runs it), and a failed open closes its connection instead of leaking aiosqlite's thread. Searches also no longer index: memweave's default `sync.on_search=True` re-indexed inside `search()` whenever the store looked dirty, making each search a second writer; the reader config now sets it off. Tests show a store opened once still finds a document a separate indexer added after it opened, by full text and by vector alone. The healthcheck's index-freshness check now reads the newer of `index.sqlite` and `index.sqlite-wal`. Upstream note in `docs/upstream/memweave-wal.md`.

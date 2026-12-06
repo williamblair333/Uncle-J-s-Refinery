@@ -1,5 +1,10 @@
 # Handoff — Uncle J's Refinery
 
+## 2026-12-06 — the main checkout can't silently fall behind
+
+- **Incident (fixed by the manager at 07:15):** the main checkout sat at #555 from about 04:34. auto-maintain's local uv.lock edit, byte-identical to #546's, made every `git pull --ff-only` abort, and the merge loop hid it behind `| tail -1`. `uv-lock-pr.py heal` would have fixed it, but it only runs at session start and at 03:00, and no session started. Hooks and crons ran pre-#557 code for about 2.7 h.
+- Health's new step `main checkout — at origin/main` warns when main is behind and names the local files blocking the fast-forward (`--quick` uses the last fetch; `--full` fetches). `just sync-main` fast-forwards. When only uv.lock is in the way it runs the heal, which drops the edit only when it's byte-identical to origin/main's. Any other blocker, a differing uv.lock or local commits: it stops and names them, and discards nothing. Merge loops should call `just sync-main` instead of `git pull ... | tail -1`.
+- Missed in the stuck window: nothing that post-merge does. It ran at 07:14 and re-indexed both doc and code indexes. Still needed: **restart Claude Code sessions** to load #563's brief_lint (delegate MCP server) and #566's memweave reader (memweave MCP server). Every running server of both started before those merges.
 ## 2026-12-06 — memweave store switched to WAL (manager decision, for William's review)
 
 - The memory store `~/.uncle-j-memory/.memweave/index.sqlite` switches to WAL on the first sync or search after this merges (it persists in the file). Check: `.venv-memweave/bin/python scripts/memweave/mw_wal.py --check` prints `wal`.

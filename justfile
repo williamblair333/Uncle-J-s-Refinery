@@ -36,6 +36,10 @@ health *args:
 lock-drift:
     python3 scripts/lock_drift.py
 
+# bring the main checkout to origin/main; drops only a uv.lock identical to origin/main's, stops on anything else
+sync-main:
+    python3 scripts/sync_main.py
+
 # what's waiting in every /opt/proj HANDOFF, plus unpushed/uncommitted repos
 waiting *args:
     python3 scripts/waiting_sweep.py {{args}}
