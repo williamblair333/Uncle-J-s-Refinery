@@ -919,6 +919,69 @@ def test_runbook_detects_wrapped_cron_commands(tmp_path: Path, wrapper: str, ope
     assert not posts
 
 
+# Review round 3 (2026-12-06): a wrapped cron line whose command is documented was refused, a base that
+# could not be fetched or found skipped the clean-machine gate, and `<!--` in a code span blanked a runbook.
+@pytest.mark.parametrize("command", [
+    "flock -n /tmp/nightly.lock python3 scripts/nightly.py",
+    "env MODE=prod python3 scripts/nightly.py",
+    "MODE=prod python3 scripts/nightly.py",
+    "timeout -s KILL 30 python3 scripts/nightly.py",
+    "nice -n 10 ionice -c 3 python3 scripts/nightly.py",
+    "uv run --with x python3 scripts/nightly.py",
+    "/usr/bin/flock /tmp/nightly.lock -c 'python3 scripts/nightly.py'",
+    "cd /opt/project && nohup timeout 30 scripts/nightly.py >> /tmp/log 2>&1",
+])
+def test_runbook_accepts_documented_wrapped_cron_command(tmp_path: Path, command: str, open_runbook) -> None:
+    clone, _ = _make_repo_with_branch(
+        tmp_path, {"jobs": f"0 3 * * * {command}\n"},
+        base_files={"README.md": COMPLETE_RUNBOOK.replace("Run it", "Run `scripts/nightly.py`")},
+    )
+    proc, posts = open_runbook(clone)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert len(posts) == 1
+
+
+def test_runbook_override_without_any_base_still_needs_clean_machine_gate(tmp_path: Path, open_runbook) -> None:
+    clone, _ = _make_repo_with_branch(tmp_path, {"scripts/new.sh": "#!/bin/sh\n"})
+    _git(clone, "remote", "set-url", "origin", str(tmp_path / "missing.git"))
+    _git(clone, "update-ref", "-d", "refs/remotes/origin/main")
+    _git(clone, "branch", "-D", "main")
+    proc, posts = open_runbook(clone, extra_env={"GITEA_PR_NO_RUNBOOK": "origin offline"})
+    assert proc.returncode == 1 and "clean-machine gate" in proc.stdout, proc.stdout + proc.stderr
+    assert not posts
+
+    proc, posts = open_runbook(clone, extra_env={
+        "GITEA_PR_NO_RUNBOOK": "origin offline", "GITEA_PR_GATE_OVERRIDE": "1",
+    })
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    body = posts[0].body["body"]
+    assert "GITEA_PR_GATE_OVERRIDE=1" in body and "Runbook gate overridden: origin offline" in body
+
+
+@pytest.mark.parametrize("install", [
+    "Copy the script; `<!--` opens an HTML comment.",
+    "Copy the script; ``a `<!--` b`` is text.",
+])
+def test_runbook_inline_code_comment_opener_is_text(tmp_path: Path, install: str, open_runbook) -> None:
+    clone, _ = _make_repo_with_branch(tmp_path, {
+        "scripts/new.sh": "#!/bin/sh\n",
+        "README.md": COMPLETE_RUNBOOK.replace("Copy the script into place.", install),
+    })
+    proc, posts = open_runbook(clone)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert len(posts) == 1
+
+
+def test_runbook_comment_after_code_span_still_hides_text(tmp_path: Path, open_runbook) -> None:
+    clone, _ = _make_repo_with_branch(tmp_path, {
+        "scripts/new.sh": "#!/bin/sh\n",
+        "README.md": COMPLETE_RUNBOOK.replace("Copy the script into place.", "`` <!-- TODO -->"),
+    })
+    proc, posts = open_runbook(clone)
+    assert proc.returncode == 1 and "empty Install" in proc.stdout
+    assert not posts
+
+
 def test_runbook_accepts_both_just_module_recipe_invocations(tmp_path: Path, open_runbook) -> None:
     for index, invocation in enumerate(("just deploy::nightly", "just deploy nightly")):
         repo = tmp_path / str(index)

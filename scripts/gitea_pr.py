@@ -21,6 +21,7 @@ import io
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
 import time
@@ -378,6 +379,89 @@ RUNBOOK_LABEL = re.compile(
 RUNBOOK_KNOB = re.compile(r"`(?:-{1,2}[A-Za-z0-9][\w-]*|\$?[A-Za-z_][\w.-]*|(?:[\w.-]*/)+[\w.-]+)(?:=[^`\s]+)?`")
 
 
+# Commands a cron line runs another command through: name -> (flags taking a value,
+# positional arguments before the command). flock -c takes its command as a string.
+CRON_WRAPPERS = {
+    "env": ({"-u", "--unset", "-C", "--chdir"}, 0),
+    "timeout": ({"-s", "--signal", "-k", "--kill-after"}, 1),
+    "nice": ({"-n", "--adjustment"}, 0),
+    "ionice": ({"-c", "--class", "-n", "--classdata", "-p", "--pid", "-P", "--pgid", "-u", "--uid"}, 0),
+    "flock": ({"-w", "--wait", "--timeout", "-E", "--conflict-exit-code"}, 1),
+    "nohup": (set(), 0),
+    "setsid": (set(), 0),
+    "chronic": (set(), 0),
+    "stdbuf": ({"-i", "-o", "-e"}, 0),
+    "sudo": ({"-u", "--user", "-g", "--group", "-C"}, 0),
+    "uv": ({"--with", "--python", "-p", "--project", "--directory", "--package",
+            "--extra", "--group", "--env-file"}, 0),
+}
+CRON_SEPARATORS = {"&&", "||", ";", "|", "&"}
+INLINE_CODE = re.compile(r"(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)")
+
+
+def _cron_words(words: list[str]) -> tuple[list[str], str | None]:
+    """Drop leading assignments and wrapper commands; return (words, flock -c string)."""
+    i = 0
+    while i < len(words):
+        word = words[i]
+        if re.fullmatch(r"[A-Za-z_]\w*=.*", word):
+            i += 1
+            continue
+        name = word.rsplit("/", 1)[-1]
+        if name not in CRON_WRAPPERS:
+            break
+        takes_value, positional = CRON_WRAPPERS[name]
+        i += 1
+        if name == "uv":
+            if i >= len(words) or words[i] != "run":
+                return words[i - 1:], None
+            i += 1
+        while i < len(words) and words[i].startswith("-") and words[i] != "-":
+            flag = words[i]
+            i += 1
+            if name == "flock" and flag in {"-c", "--command"}:
+                return [], words[i] if i < len(words) else None
+            if flag in takes_value:
+                i += 1
+        if name == "flock" and i + 1 < len(words) and words[i + 1] in {"-c", "--command"}:
+            return [], words[i + 2] if i + 2 < len(words) else None
+        i += positional
+    return words[i:], None
+
+
+def _cron_command_names(command: str, depth: int = 0) -> set[str]:
+    """Scripts and just recipes a cron command runs, looking through wrappers."""
+    lexer = shlex.shlex(command, posix=True, punctuation_chars=True)
+    lexer.commenters = ""
+    try:
+        tokens: list[str] | None = list(lexer)
+    except ValueError:
+        tokens = None
+    segments: list[str] = []
+    if tokens is None:
+        segments.append(command)
+    else:
+        current: list[str] = []
+        for token in tokens + [";"]:
+            if token not in CRON_SEPARATORS:
+                current.append(token)
+                continue
+            words, inner = _cron_words(current)
+            if inner is not None and depth < 3:
+                segments.extend(_cron_command_names(inner, depth + 1))
+            elif words:
+                segments.append(" ".join(words))
+            current = []
+    names: set[str] = set()
+    for segment in segments:  # names from a flock -c string match themselves again
+        for invocation in CRON_INVOCATION.finditer(segment):
+            if invocation["recipe"]:
+                names.add(f"just {invocation['recipe']}")
+            else:
+                names.add(invocation["path"].removeprefix("./"))
+    return names
+
+
 def _runbook_git(*args: str, failure: str = "could not read git data") -> str:
     proc = subprocess.run(
         ["git", *args],
@@ -476,11 +560,7 @@ def _runbook_triggers(
                     or CRON_COMMAND.match(command) or RUNBOOK_CRON_LABEL.search(command)
                 ):
                     has_schedule = True
-                    for invocation in CRON_INVOCATION.finditer(command):
-                        if invocation["recipe"]:
-                            schedule_names.add(f"just {invocation['recipe']}")
-                        else:
-                            schedule_names.add(invocation["path"].removeprefix("./"))
+                    schedule_names |= _cron_command_names(command)
 
         if mentions_crontab and not has_schedule:
             old_path = renamed.get(path, path)
@@ -530,9 +610,20 @@ def _markdown_lines(markdown: str) -> Iterator[tuple[str, bool, bool]]:
                 _, end, line = line.partition("-->")
                 in_comment = not end
             else:
-                prefix, start, line = line.partition("<!--")
-                clean += prefix
-                in_comment = bool(start)
+                # `<!--` inside an inline code span is text, not a comment opener.
+                at = line.find("<!--")
+                for span in INLINE_CODE.finditer(line):
+                    if at < 0 or span.start() > at:
+                        break
+                    if span.end() > at:
+                        at = line.find("<!--", span.end())
+                if at < 0:
+                    clean += line
+                    line = ""
+                else:
+                    clean += line[:at]
+                    line = line[at + 4:]
+                    in_comment = True
         yield clean, False, False
 
 
@@ -741,7 +832,18 @@ def cmd_open(args: argparse.Namespace, base_url: str, repo: str, token: str) -> 
         print(f"warning: {exc}. Proceeding with GITEA_PR_NO_RUNBOOK", file=sys.stderr)
         runbook_suffix = f"\n\n> Runbook gate overridden: {reason}"
 
-    if not runbook_suffix or _local_commit(base):
+    if runbook_suffix and not _local_commit(base):
+        # No base to diff against: the clean-machine gate can't run, so only its own override passes.
+        if os.environ.get("GITEA_PR_GATE_OVERRIDE", "") != "1":
+            print(
+                f"refusing: no local {base} or refs/remotes/origin/{args.base} to run the clean-machine gate "
+                f"against. Fetch origin {args.base}, or set GITEA_PR_GATE_OVERRIDE=1."
+            )
+            return 1
+        body_suffix = (
+            "\n\n> Opened with GITEA_PR_GATE_OVERRIDE=1: no local base, clean-machine gate not run."
+        )
+    else:
         allowed, body_suffix = _check_clean_machine_gate(base)
         if not allowed:
             return 1
