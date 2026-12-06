@@ -2,6 +2,11 @@
 
 ---
 
+## 2026-12-05 — push-runs-tests preflight gate
+
+- Added a push preflight that runs tests touching changed files and blocks the push on failure or timeout.
+- Covers sessions with the preflight-gate hook installed via `install-reliability.sh`. The full suite still runs in CI.
+
 ## 2026-12-05 — drift audit accepts master/trunk as the protected branch
 
 - **Changed:** `scripts/qf_drift_audit.py` checks the required settings on the first of `main`, `master`, `trunk` that has a rule (the same order `forge-locks.sh` uses), and names that branch in its findings. A repo with none reports "missing protection rule (looked for main, master, trunk)".

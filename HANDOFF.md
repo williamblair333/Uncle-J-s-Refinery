@@ -1,5 +1,11 @@
 # Handoff — Uncle J's Refinery
 
+## 2026-12-05 — push-runs-tests preflight gate
+
+- After two failing pushes on 2026-12-05 (3c09143, e58ecc6), the push preflight now runs tests touching branch and tracked working-tree changes. A selected test failure or timeout blocks the push.
+- Covers sessions with the preflight-gate hook installed via `install-reliability.sh`. The full suite still runs in CI.
+- **Over the 90 s budget is not a dead end:** commit everything, then `python3 scripts/preflight_push_tests.py --full` (no time limit). A pass is recorded for that exact clean HEAD in the worktree's git dir, and the next push of it is allowed; a new commit or an uncommitted edit makes it stale.
+
 ## 2026-12-05 — drift audit: master/trunk repos can join QF_DRIFT_REPOS
 
 - The required-settings check now uses the first rule among `main`, `master`, `trunk` (matching `qf-drop/council/forge-locks.sh`). aquarius and lc0 (master) and gitea-infra (trunk) can be added to `QF_DRIFT_REPOS` once forge-locks has protected them; run `--update-baseline` after adding repos.
