@@ -78,16 +78,30 @@ def head_and_clean():
     return (os.fsdecode(head.stdout).strip() if head.returncode == 0 else None), dirty.returncode == 0
 
 
+def venv_python():
+    """`.venv/bin/python` of this worktree, else of the main repo (git's common dir), else None."""
+    own = Path(".venv/bin/python").absolute()
+    if own.is_file():
+        return own
+    common = git("rev-parse", "--path-format=absolute", "--git-common-dir")
+    if common.returncode == 0:
+        main_venv = Path(os.fsdecode(common.stdout).strip()).parent / ".venv" / "bin" / "python"
+        if main_venv.is_file():
+            return main_venv
+    return None
+
+
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
     full = argv == ["--full"]
     if argv and not full:
         print("usage: preflight_push_tests.py [--full]", file=sys.stderr)
         return 2
-    # The hook sets cwd to the repo root, even when called from a subdirectory.
-    python = Path(".venv/bin/python").absolute()
+    # The hook sets cwd to the repo root, even when called from a subdirectory. Prefer the worktree's own .venv,
+    # then the main repo's (worktrees usually have none, and system python3 may lack pytest).
+    python = venv_python()
     # A venv interpreter may be a symlink to the system Python.
-    if python.is_file() and Path(sys.executable).absolute() != python:
+    if python and Path(sys.executable).absolute() != python:
         os.execv(python, [str(python), sys.argv[0], *argv])
 
     head, clean = head_and_clean()
