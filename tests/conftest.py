@@ -1,5 +1,31 @@
 """Shared test setup."""
+import os
+import shutil
+import tempfile
+from pathlib import Path
+
 import pytest
+
+# The real crontab is read-only for the whole test run. On 2026-12-05 a test built its subprocess environment
+# before its fake crontab went on PATH, ran the real one, and rewrote a live cron line. From here on a stand-in
+# sits first on PATH for every test: `crontab -l` passes through, and anything else fails loudly with exit 97.
+# A test that needs to write a crontab puts its own fake earlier on PATH, as tests/test_rotate_state.py does.
+_REAL_CRONTAB = shutil.which("crontab") or ""
+_GUARD_DIR = Path(tempfile.mkdtemp(prefix="refinery-test-crontab-guard-"))
+(_GUARD_DIR / "crontab").write_text(
+    "#!/bin/sh\n"
+    "# tests/conftest.py: tests may read the real crontab, never change it.\n"
+    'if [ "$#" -eq 1 ] && [ "$1" = "-l" ]; then\n'
+    f'  [ -n "{_REAL_CRONTAB}" ] && exec "{_REAL_CRONTAB}" -l\n'
+    '  echo "no crontab for test guard" >&2; exit 1\n'
+    "fi\n"
+    'echo "BLOCKED by tests/conftest.py: a test tried to change the real crontab (crontab $*)." >&2\n'
+    'echo "Put a fake crontab first on PATH before building the subprocess environment." >&2\n'
+    "exit 97\n"
+)
+(_GUARD_DIR / "crontab").chmod(0o755)
+os.environ["PATH"] = f"{_GUARD_DIR}{os.pathsep}{os.environ.get('PATH', '')}"
+CRONTAB_GUARD = _GUARD_DIR / "crontab"
 
 
 @pytest.fixture(autouse=True)

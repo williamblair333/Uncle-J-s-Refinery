@@ -2,6 +2,10 @@
 
 ---
 
+## 2026-12-05 — test suite guard for the real crontab
+
+- **Added:** `tests/conftest.py` crontab guard (read-only pass-through, exit 97 on any change) and `tests/test_crontab_guard.py`. HANDOFF lists today's incidents and their controls; STANDARDS `incident-to-control` evidence points at the tests.
+
 ## 2026-12-05 — post-merge hook acts only for the main checkout
 
 - **Fixed:** `scripts/post-merge-hook.sh` skips merges made in linked worktrees (logged to `state/post-merge.log`), so a worktree merge no longer re-indexes the shared indexes or re-runs installers from the main checkout. `QF_POSTMERGE_FORCE=1` overrides. Test: `tests/test_post_merge_worktree.py` (fails against the old hook).
