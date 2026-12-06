@@ -181,13 +181,56 @@ def test_quiet_hours(tmp_path, quiet, hour, speaks):
         assert not argv.exists()
 
 
-def voice_stub(tmp_path, name, *, slow=False):
+@pytest.mark.parametrize("rc,word,speaks", [
+    (0, "quiet", False),      # qf-voice says quiet
+    (1, "speaking", True),    # qf-voice says speaking, even at 23:00
+    (2, "", False),           # config error -> local 22-07 rule -> quiet at 23:00
+    (1, "", False),           # a crash (exit 1, no word) is not "speaking" -> local rule -> quiet
+])
+def test_quiet_hours_come_from_qf_voice_config(tmp_path, rc, word, speaks):
+    """With QF_ALERT_QUIET and QF_ALERT_HOUR unset, qf-voice --quiet-now decides when its exit code and word agree."""
+    _, _, env = make(tmp_path)
+    voice_env(tmp_path, env)
+    del env["QF_ALERT_HOUR"]
+    env.pop("QF_ALERT_QUIET", None)
+    argv = voice_stub(tmp_path, "qf-voice", quiet_rc=rc, quiet_word=word)
+    fake_date(tmp_path, "23")
+    r = run(env, "config alert")
+    assert r.returncode == 0 and r.stdout.strip() == "SENT"
+    if speaks:
+        assert read_voice_argv(argv) == ["--", "config alert"]
+    else:
+        time.sleep(0.5)
+        assert not argv.exists()
+
+
+def test_qf_alert_quiet_overrides_qf_voice(tmp_path):
+    _, _, env = make(tmp_path)
+    voice_env(tmp_path, env)
+    del env["QF_ALERT_HOUR"]  # without this the qf-voice probe is skipped anyway and the test proves nothing
+    env["QF_ALERT_QUIET"] = "off"
+    argv = voice_stub(tmp_path, "qf-voice", quiet_rc=0, quiet_word="quiet")  # qf-voice says quiet; override wins
+    fake_date(tmp_path, "23")
+    r = run(env, "override alert")
+    assert r.returncode == 0
+    assert read_voice_argv(argv) == ["--", "override alert"]
+
+
+def fake_date(tmp_path, hour):
+    stub = tmp_path / "bin" / "date"
+    stub.write_text(f"#!/bin/bash\n[ \"$1\" = +%H ] && {{ echo {hour}; exit; }}\nexec /usr/bin/date \"$@\"\n")
+    stub.chmod(0o755)
+
+
+def voice_stub(tmp_path, name, *, slow=False, quiet_rc=None, quiet_word=""):
     stub = tmp_path / "bin" / name
     argv = tmp_path / f"{name}.argv"
     pending = shlex.quote(str(argv.with_suffix(".pending")))
     environ = shlex.quote(str(tmp_path / f"{name}.env"))
+    quiet = "" if quiet_rc is None else (
+        f'[ "$1" = --quiet-now ] && {{ printf %s {shlex.quote(quiet_word)}; exit {quiet_rc}; }}\n')
     stub.write_text(f"""#!/bin/bash
-env > {environ}
+{quiet}env > {environ}
 printf '%s\\n' "$@" > {pending}
 mv {pending} {shlex.quote(str(argv))}
 """ + ("exec sleep 20\n" if slow else ""))

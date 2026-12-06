@@ -3,6 +3,9 @@
 ## 2026-12-06 — a fourth set of past incidents gets regression tests
 
 - `tests/test_past_incidents_4.py`: local-claude starts in the invocation dir; the Stop hook dedupes simultaneous Telegram warnings; a session can edit its own non-git scratchpad while another session's scratchpad is also under /tmp; the Telegram gateway parses polled updates; the Windows job check reads schtasks, never crontab. Three were red at their pre-fix revision. Two couldn't be: the dedup shipped with the script, and the scratchpad case was already allowed by the earliest tracked guard. **Open finding (not a hook):** `scripts/gpu-mode.sh` mtw2 still runs `docker stop ollama` with no `|| true` under `set -e`, so on a host without an Ollama container it stops after writing `state/gpu-mode`, before starting Heretic (the 2026-11-30 incident, still live). A one-line fix.
+## 2026-12-06 — spoken-alert quiet hours live in qf-voice
+
+- `qf-alert.sh` asks `qf-voice --quiet-now` (from qf-voice PR #4) unless `QF_ALERT_QUIET` is set. Before qf-voice #4 lands, the call fails with a usage error and falls back to the old 22-07 rule, so the merge order doesn't matter. qf-alert trusts the answer only when the exit code and word agree (0 + `quiet`, 1 + `speaking`), so a crashed qf-voice falls back to 22-07 instead of speaking at night. README "Spoken alerts" covers setup, the quiet key, the per-caller and global off switches, and how to check it.
 ## 2026-12-06 — CI runs the tracked-files credential scan
 
 - The jscrub-audit job now runs `python3 scripts/tracked_leak_scan.py` (`just leak-scan`), so STANDARDS `secrets-out-of-tree` is done. This touches `.gitea/workflows/ci.yml`, so it merges by William's break-glass.
