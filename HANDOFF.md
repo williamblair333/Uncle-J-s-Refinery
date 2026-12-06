@@ -7,6 +7,9 @@
 - Undo by hand: `sqlite3 ~/.uncle-j-memory/.memweave/index.sqlite 'PRAGMA journal_mode=DELETE;'` with no sync running (`ls /tmp/memweave-sync.lock.d` shows nothing).
 - Backups: nothing copies this store today (autark's off-site copy and the Gitea backups don't include it). Anything that starts copying it must use `sqlite3 index.sqlite ".backup dest"` or run `PRAGMA wal_checkpoint(TRUNCATE)` first; a plain file copy misses what's in `index.sqlite-wal`.
 
+## 2026-12-06 — jsonl feeds now capped
+
+- delegate, ask_local, workaround-scan and offload-check rotate by rename at 5M (keep 6) via the 04:50 rotation cron. Other jsonl feeds stay uncapped until their readers read archives; then add a `jsonl` line. If a `<feed>.rotating` is ever left behind (a run killed mid-rotation), the next run reports an error and leaves it: gzip it into `<feed>.YYYYMMDD.gz` by hand, or move it back if the live feed is empty.
 ## 2026-12-06 — docs claims are checked
 
 - A new doc path or `just` recipe that doesn't exist now fails `tests/test_doc_claims.py`. Fix the doc, or, for a deliberate outside reference, add `doc|path|claim|reason` to `bench/doc-claims-baseline.txt`. After #557 lands, update STANDARDS docs-match-code evidence to name this checker (left out here to avoid a conflict on the same line).
