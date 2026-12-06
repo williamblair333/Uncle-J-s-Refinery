@@ -2,6 +2,9 @@
 
 ---
 
+## 2026-12-06 — gitea_pr: a timeout is a clean error
+
+- **Fixed:** `scripts/gitea_pr.py` turned a socket timeout while reading the reply (a bare TimeoutError, not a URLError) into a traceback. It's now a one-line error and exit 1, and the timeout is `GITEA_TIMEOUT` (default 60 s; it was a fixed 30). Seen live on the compare call. Test added.
 ## 2026-12-06 — flaky session-edit-guard test fixed
 
 - **Fixed:** `tests/test_session_edit_guard.py::test_nested_worktree_is_own_checkout` asserted a bare "30" was absent from a message that also holds pytest's tmp path, so it failed whenever the counter was pytest-30x. It now checks "pid 30".
