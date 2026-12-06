@@ -5,6 +5,9 @@
 ## 2026-12-06 — gitea_pr: transient read errors while waiting are retried
 
 - **Fixed:** `scripts/gitea_pr.py merge-when-ready` gave up on PR #569 after one Gitea read `TimeoutError` although the PR was fine. Reads that get no answer (`GiteaTransientError`: timeouts, connection errors) are now retried until the deadline, and the count is printed. A merge POST with no reply re-reads the PR before deciding. Five new tests in `tests/test_gitea_pr.py`, all red against the old script.
+## 2026-12-06 — clean-install gate checks plugin registration
+
+- **Changed:** `scripts/clean-install-gate.sh`'s `claude` stand-in registers `plugin install` in `~/.claude/plugins/installed_plugins.json`: version 2, and per plugin a list of {scope, installPath, version, installedAt, lastUpdated}, matching the real file's keys. The gate now asserts that superpowers and ralph-loop are registered at user scope. `GATE_SHIM_PLUGIN_FAIL=1` makes the stand-in fail like a broken install, and the gate must then fail. Tests: `tests/test_clean_install_gate_shim.py`.
 
 ## 2026-12-06 — memweave store in WAL mode; locked searches retried
 
