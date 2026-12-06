@@ -7,6 +7,12 @@
 
 - **Fixed:** the `push-runs-tests` gate takes its script from the main repo (git common dir) and falls back to the main repo's `.venv`. A branch from before #506 has no script, so the gate failed closed on every push from its worktree.
 
+## 2026-12-05 — QF rate-control limits
+
+- L2 (delegate `status ERROR` streaks) and L4 (silent guards) page William through `scripts/qf-alert.sh` once per ISO week per backend or guard. L1, L3 and L5 appear in the weekly digest and the weekly-deduped backlog at `state/qf-rate-limits-backlog.md`.
+- `scripts/self_check_outcomes.py` refreshes the counts-only L5 input from local transcripts. L5 remains marked “unvalidated classifier” pending validation.
+- **Not scheduled.** William installs the daily 06:20 job with `python3 scripts/qf_rate_limits.py --install-cron`.
+
 
 ## 2026-12-05 — union merge for CHANGELOG.md and HANDOFF.md
 
