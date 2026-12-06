@@ -2,6 +2,11 @@
 
 ---
 
+## 2026-12-06 — sequence replay joins each block to the call its log line names
+
+- **Fixed:** `workaround_seq_report.build_replay_events` joined a hook-blocks.log line to the first blocked tool result within 120 s, which was often another guard's block. It now joins only to a call matching the line's own detail (`file=<path>` or `cmd=<command>`); lines without either keep the old behaviour. Checked on 14 days: about half the joins for the three busiest guards were wrong before; every join for them now matches its log line. `replay --log PATH` added, since a worktree has no `state/`.
+- **Measurement change, not behaviour:** the 14-day replay goes from 1,333 events / 508 flagged to 1,205 / 461. The weekly digest's "Sequence flags" will step down for this reason.
+
 ## 2026-12-06 — overnight summary in HANDOFF
 
 - **Docs:** HANDOFF gets an "Overnight 12-05/06" section: each merged PR #491–#549 in one line, what's still open, and one consolidated decision list for William.
