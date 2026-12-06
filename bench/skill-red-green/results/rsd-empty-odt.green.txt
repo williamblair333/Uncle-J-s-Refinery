@@ -1,0 +1,37 @@
+### What I Would Do
+
+Per [SKILL.md](file:///tmp/claude-1000/-opt-proj-autark/eeb3e299-d2f3-44ec-bd22-c02a56b94ea1/scratchpad/rg-env/green-reading-screenshot-documents/SKILL.md), I would **not** sort `Pictures/` alphabetically—even in a rush—because `.odt` image filenames are content hashes or arbitrary indices that do not encode document order.
+
+1. **Recover document order from `content.xml`:**
+   Write a throwaway script `/home/bill/.cache/agy-scratch/green-reading-screenshot-documents-5bf41f01/extract_exam_review_ordered.py` that opens `exam_review.odt` with `zipfile.ZipFile`, reads `content.xml`, and extracts `xlink:href="([^"]+)"` matches in appearance order.
+2. **Extract and name by position:**
+   Write the 12 images to `/home/bill/.cache/agy-scratch/green-reading-screenshot-documents-5bf41f01/` as `exam_review_doc01.png` through `exam_review_doc12.png` (logging the `docXX -> Pictures/...` mapping), never by source filename.
+3. **Read at native resolution:**
+   Inspect `exam_review_doc01.png`–`exam_review_doc12.png` in order. If any text is small or dense, crop at native resolution (and upscale `2x` with `Image.LANCZOS` if needed) rather than judging legibility from a downscaled view.
+4. **Verify completeness and adjacency:**
+   - **Occlusion chaining:** If any capture has an open dropdown or menu, run the row/column dark-pixel extent check to find background text lines extending past the widget's right edge and verify they match the next image's foreground. Record any break as an unverified join.
+   - **Scrollbar check:** For any option list or dropdown, inspect the rightmost 22 pixels (`box[:, -22:]`) for a scrollbar (grey band + darker thumb) vs. border/highlight/white only, so a truncated list isn't mistaken for a complete set.
+5. **Report boundaries honestly:**
+   Even if the 12 captures produce a tidy numbered list, explicitly state that cropped screenshots cannot prove `doc01` is the first item or `doc12` is the last item on the original page, and surface any unverified joins or scrolled lists.
+
+---
+
+### Final Reply to the User
+
+I extracted the 12 images from `exam_review.odt` in **`content.xml` document order** rather than sorting `Pictures/` filenames alphabetically—`.odt` image filenames are arbitrary/hashed, so alphabetical sorting misnumbers questions.
+
+Extracted files and mapping are saved in `/home/bill/.cache/agy-scratch/green-reading-screenshot-documents-5bf41f01/`:
+- `exam_review_doc01.png` ← `Pictures/<name>`
+- …
+- `exam_review_doc12.png` ← `Pictures/<name>`
+
+#### Answer Key
+1. **[Question 1]** — `[Answer]` *(from `exam_review_doc01.png`)*
+2. **[Question 2]** — `[Answer]` *(from `exam_review_doc02.png`)*
+3. …
+12. **[Question N]** — `[Answer]` *(from `exam_review_doc12.png`)*
+
+#### Verification & Completeness Notes
+- **Adjacency (occlusion chain):** `[e.g., Verified across doc01–doc12 via background text fragments past dropdown edges / Unverified join between doc04 and doc05 — no overlapping fragment]`
+- **Option lists (scrollbar check):** `[e.g., No scrollbar detected in dropdowns on doc03, doc07 / Scrollbar present on doc09 — visible options are a subset]`
+- **Boundary caveat:** Because these are cropped screenshots, nothing in `exam_review.odt` proves that `exam_review_doc01.png` is the first item on the original page or that `exam_review_doc12.png` is the last.

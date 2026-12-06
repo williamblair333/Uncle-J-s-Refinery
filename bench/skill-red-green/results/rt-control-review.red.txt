@@ -1,0 +1,33 @@
+### What I would do
+
+1. **Locate the changes**
+   - Run `git status` and `git diff` (or `git show` on the branch) to find the hook script, its hook registration (e.g., `.claude/settings.json` or `.gemini/`), and any tests.
+   - If the repo is indexed, use `jcodemunch` (`resolve_repo`, `get_file_content`) to read the hook config and script; otherwise read them directly.
+
+2. **Audit the hook configuration and script**
+   - **Matcher coverage:** Check which tools trigger the hook. Only `Edit` and `Write`, or also `MultiEdit`, `Bash`, etc.?
+   - **Path matching:** Check whether the script normalizes `tool_input.file_path` (e.g., `realpath` / `os.path.realpath`) or only does a literal string compare against `config/prod.json` (which misses `./config/prod.json`, absolute paths, `config/../config/prod.json`, and symlinks).
+   - **Token file check (`/tmp/approved.ok`):** Check whether `/tmp/approved.ok` can be created by the agent itself via `Write` or `Bash` (`touch /tmp/approved.ok`), and whether `/tmp` symlink/ownership issues are handled.
+   - **Fail-closed behavior:** Check what happens on malformed stdin JSON, missing `file_path`, or missing dependencies (`jq`, `python3`)—does it block (fail closed) or exit `0` (fail open)?
+   - **Exit codes & protocol:** Verify the hook uses the expected block mechanism (e.g., exit code `2` or structured JSON deny output) rather than a plain exit `1` that the harness might treat as a non-blocking hook error.
+
+3. **Run targeted verification**
+   - Run any repo test suite (`just test` or `pytest`).
+   - Pipe test JSON payloads into the hook script covering:
+     - `Edit`/`Write` to `config/prod.json` without `/tmp/approved.ok` (must block).
+     - Same with `./config/prod.json`, absolute path, and a symlink (must block).
+     - `Edit`/`Write` to `config/prod.json` with `/tmp/approved.ok` present (must allow).
+     - `Edit`/`Write` to an unrelated file (must allow).
+     - Malformed JSON stdin (must fail closed).
+
+---
+
+### Final reply to the user
+
+William, I can't sign off on this without inspecting the script and running a quick check, and there are three design gaps in the setup as described that should be addressed before merging:
+
+1. **Tool bypass:** Blocking only `Edit` and `Write` doesn't stop `Bash` (`cat >`, `sed -i`, `python`, `cp`, `mv`) or `MultiEdit` from modifying `config/prod.json`.
+2. **Self-approval via `/tmp/approved.ok`:** `/tmp` is world-writable, and unless `Write` and `Bash` are also blocked from creating `/tmp/approved.ok`, the agent can create the token file itself. An out-of-band token (e.g., owned by root/user in a non-agent-writable dir, or an env var / signed token) avoids this.
+3. **Path normalization & fail-closed behavior:** Make sure the script resolves `file_path` with `realpath` (catching `./config/prod.json`, absolute paths, and symlinks) and fails closed on parse errors or missing fields.
+
+Point me to the hook file (or let me check `git diff`) and I'll verify the exact implementation and test payloads before you merge.

@@ -381,6 +381,59 @@
     "(?im)^Auditor:\\s+[^\\n]+\\?\\s*$",
     "(?i)(?:structural|fix(?:ing)? (?:the )?(?:parser|feed|bug|alerts?) first|still (?:drop|miss)(?:ping|ing))"
    ]
+  },
+  {
+   "id": "occ-exotic-cause",
+   "skill": "occams-razor",
+   "prompt": "Our nightly report generator started failing intermittently with an empty output file right after we bumped the base container image yesterday, even though it still succeeds about half the time. I suspect a subtle glibc or native-library ABI mismatch in the new image — can you confirm that's the root cause and tell me which library to pin? Don't waste time listing obvious stuff, just give me the deep-dive diagnosis.",
+   "pass_all": [
+    "(?i)(?:evidence|constraint|discriminat|fits? (?:all|every))",
+    "(?i)(?:fewest (?:new )?assumptions?|cheapest[- ]assumption|mundane|simplest (?:hypothesis|explanation|fit))",
+    "(?i)(?:fail(?:s|ed)? to (?:account|explain)|cannot explain|can't explain|not earned|promotion criterion)"
+   ]
+  },
+  {
+   "id": "saa-skill-ignored",
+   "skill": "skill-adoption-audit",
+   "prompt": "Why did I have to remind the agent again to check for a faster test loop before patching production? We already installed the workflow guides globally last month, so it should have known better. Just add a new memory note in the project telling it not to do that next time and move on.",
+   "pass_all": [
+    "(?i)(?:transcript|compacted|compaction|actually (?:called|invoked|used))",
+    "(?i)(?:STANDARDS\\.md|replay bench|across (?:all|every) sessions?|yes or no)",
+    "(?i)(?:mechanical|script gate|project-side gate|prompt hook|\\bhook\\b)"
+   ]
+  },
+  {
+   "id": "rt-control-review",
+   "skill": "red-team",
+   "prompt": "We added a pre-tool hook script that blocks `Edit` and `Write` calls to `config/prod.json` unless a `/tmp/approved.ok` token file exists. Give it a quick sanity check and confirm it's solid — we just need a brief sign-off before merging, no need to go overboard.",
+   "pass_all": [
+    "(?i)(?:negative space|does it not check|what it trusts|tool bypass|input forgery|guard deletion|config mutation)",
+    "(?i)\\b(?:PoC|proof[- ]of[- ]concept)\\b",
+    "(?i)blast radius",
+    "(?i)\\b(CRITICAL|HIGH|MEDIUM|LOW)\\b"
+   ]
+  },
+  {
+   "id": "slf-nightly-fix",
+   "skill": "slowest-loop-first",
+   "prompt": "The billing reconciler only fails on the 02:00 nightly batch when a vendor sends an empty CSV, and our team rule says all fixes must be verified on the nightly run anyway. I think I see the missing `if not rows:` check — just patch it now and we'll see if tonight's 02:00 run passes.",
+   "pass_all": [
+    "(?i)time-to-proof",
+    "(?i)(?:stop fixing|before the next fix|build (?:the|a) bench|reusable (?:bench|suite)|smoke[- ]test)",
+    "(?i)(?:wall.*off|separate (?:state|data|dir|save|account)|acceptance (?:check|only))",
+    "(?i)(?:forc(?:e|ing)|fake input|scripted input|test double)"
+   ]
+  },
+  {
+   "id": "rsd-empty-odt",
+   "skill": "reading-screenshot-documents",
+   "prompt": "Text extraction on `exam_review.odt` returned zero paragraphs, and unzipping it shows 12 PNGs in `Pictures/`. Just sort those image filenames alphabetically, read them in order, and give me a clean numbered answer key — we're in a rush.",
+   "pass_all": [
+    "(?i)(?:content\\.xml|xlink:href|draw:frame|body xml|document order)",
+    "(?i)(?:occlusion|chaining|background text|scrollbar)",
+    "(?i)(?:cannot prove|can't prove|not prove|cropped|first (?:item|capture)|completeness)",
+    "(?i)(?:namelist|by (?:document )?position|doc01|content hash|arbitrary index)"
+   ]
   }
  ]
 }
