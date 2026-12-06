@@ -4,6 +4,10 @@
 
 - `install.sh` pins the `.venv-memweave` packages to dma64's versions. To upgrade: bump the pins, re-run that install step, and check `just recall-bench --target memory`. On a host whose Python has no onnxruntime 1.26.0 wheel, install.sh's import check will say so.
 - Still floating (lockfile sweep 12-06, agy draft checked against the files): `npx -y @upstash/context7-mcp`, `uvx mcp-server-motherduck`, `uvx --from git+https://github.com/oraios/serena` (git HEAD) and `uvx --from cisco-ai-skill-scanner`, in install.sh, finish-install.sh, verify.sh and the mcp-clients templates. Pinning those changes what every host registers, so it's a separate decision. `uv lock --check` passes. The main checkout carries an uncommitted uv.lock bump (jcodemunch-mcp 1.108.510→1.108.529, jdocmunch-mcp 1.151.6→1.153.0) that should be committed or reverted.
+## 2026-12-05 — QF crons have an off switch
+
+- Switch a QF cron off on this host with one line, and back on by deleting it: `echo qf-drift-audit >> state/disabled-features`. Tags: `qf-weekly-digest`, `qf-rate-limits`, `qf-drift-audit`, `qf-state-rotation`, `qf-break-glass-audit`, `uncle-j-ci-red-alert`. A switched-off run logs "switched off by state/disabled-features (<tag>)" and exits 0. `--print-cron`, `--install-cron` and the check/dry-run modes still work. `just health` lists everything in that file as "switched off on this host".
+- Still without an off switch (inventory 12-05, `qf-drop/stage4/kill-switch-inventory.md`): most PreToolUse guards (edit-surface, grep, push, credential, delete, stall, publish, self-work budget, verify-before-delegate, preflight), the older uncle-j-* crons and several feature hooks. Hooks are frozen until the Stage 4 hook review, so that's on William's list. `DREAMING_ENABLED=0` is documented but `dream.sh` never reads it.
 
 ## 2026-12-06 — scripts/gitea_pr.py: open and merge PRs with the safety checks built in
 

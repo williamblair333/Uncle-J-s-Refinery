@@ -132,7 +132,7 @@ standards:
     bar: Every hook and cron can be switched off with one documented line, and health reports what's off
     why: a misfiring hook has to be stoppable mid-session without editing settings
     status: partial
-    evidence: healthcheck.sh
+    evidence: healthcheck.sh, scripts/qf_switch.py, tests/test_qf_switch.py
   - id: docs-match-code
     area: release
     bar: README, SKILLS.md and CLAUDE.md claims are checked against the code by a script, not by memory

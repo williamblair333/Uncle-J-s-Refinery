@@ -5,6 +5,9 @@
 ## 2026-12-06 — memweave venv packages pinned
 
 - **Changed:** `install.sh` installs `.venv-memweave` with memweave==0.2.1, onnxruntime==1.26.0, tokenizers==0.23.1 and numpy==2.4.6 (mcp was already pinned): the versions dma64 runs, so a dry run changes nothing there. Test: `tests/test_install_pins.py`.
+## 2026-12-05 — off switches for the QF crons
+
+- **Added:** `scripts/qf_switch.py`. The six QF cron scripts skip a run when their tag is a line in `state/disabled-features` (the file health's `feature_disabled` already reads), and `healthcheck.sh` lists what's switched off. A read error means "on". Tests: `tests/test_qf_switch.py`. Root overrides added for the tests: `QF_CI_RED_ALERT_ROOT`, `QF_DRIFT_AUDIT_ROOT`, `QF_BREAK_GLASS_AUDIT_ROOT`.
 
 ## 2026-12-06 — gitea_pr: PR open/merge tool
 
