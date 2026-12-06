@@ -111,8 +111,9 @@ def api_request(
         headers["Content-Type"] = "application/json"
 
     req = urllib.request.Request(url, data=data, headers=headers, method=method)
+    timeout = float(os.environ.get("GITEA_TIMEOUT") or 60)
     try:
-        with urllib.request.urlopen(req, timeout=30) as resp:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
             raw = resp.read().decode("utf-8", errors="replace")
             parsed = json.loads(raw) if raw.strip() else None
             return resp.status, parsed, raw
@@ -129,6 +130,10 @@ def api_request(
         raise GiteaAPIError(f"HTTP {exc.code} on {path}") from None
     except urllib.error.URLError as exc:
         raise GiteaAPIError(f"request failed on {path}: {exc.reason}") from None
+    except OSError as exc:
+        # A timeout while reading the reply is a bare TimeoutError, not a URLError (seen live 2026-12-06 on
+        # the compare call). Name the type only.
+        raise GiteaAPIError(f"request failed on {path}: {type(exc).__name__}") from None
 
 
 def _get_pr(base_url: str, token: str, repo: str, pr: str) -> dict[str, Any]:

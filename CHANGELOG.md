@@ -6,6 +6,27 @@
 
 - **Added:** `healthcheck.sh` check_login_path: a clean login shell (env -i, 5 s timeout, no stdin) must put `~/.local/bin` on PATH. If not, it warns and names the fix (copy /etc/skel/.profile into the home folder). verify.sh adds that folder itself, so it couldn't see the tc-vmh-02 restore (hand-back bug 6). Tests: `tests/test_login_path_check.py`.
 
+## 2026-12-06 — uv.lock: jcodemunch-mcp 1.108.529, jdocmunch-mcp 1.153.0
+
+- **Changed:** `uv.lock` records the versions auto-maintain installed but left uncommitted: jcodemunch-mcp 1.108.510 → 1.108.529, jdocmunch-mcp 1.151.6 → 1.153.0 (the same as `uv pip list` in the stack venv). `uv lock --check` passes.
+
+## 2026-12-06 — host drift report (hand-run)
+
+- **Added:** `scripts/host_report.py` + `just host-report [--fetch] [--print]`: this host's Refinery checkout state (head, branch, behind/ahead origin/main, dirty, unpushed) to `state/host-reports/<host>.json`. healthcheck gets a "host drift" step that warns on behind >5, unpushed, dirty or a report older than 7 days. No network unless `--fetch`, no cron or hook. Off switch: `host-report` in `state/disabled-features`. Tests: `tests/test_host_report.py`.
+
+## 2026-12-06 — memweave venv packages pinned
+
+- **Changed:** `install.sh` installs `.venv-memweave` with memweave==0.2.1, onnxruntime==1.26.0, tokenizers==0.23.1 and numpy==2.4.6 (mcp was already pinned): the versions dma64 runs, so a dry run changes nothing there. Test: `tests/test_install_pins.py`.
+## 2026-12-06 — PreToolUse guard benches: labels
+
+- **Added:** 20 labelled guard fires in `bench/hook-labels.jsonl` from a 14-day replay (`just hook-bench --hook guard`). surface-write-guard 4 false of 6 sampled (scratchpad files, `crontab -l >` reads), grep-guard 1 false of 6 (a non-repo folder), and stall, credential, session-edit and delete-guard samples all true. Report and proposed fixes: qf-drop/stage4/guard-benches.md (hooks frozen → William's list).
+
+## 2026-12-06 — docs match the guards' code again
+
+- **Fixed:** README and docs/RELIABILITY.md said push-guard tokenises with `shlex` (replaced by its own bash-aware lexer on 2026-10-22), and RELIABILITY still listed grep-guard's `in_repo()` symlink gap as open (it resolves paths with `realpath -m` now). Found by a docs-vs-code sweep (STANDARDS docs-match-code); each claim was checked in the code before the change.
+## 2026-12-06 — gitea_pr: a timeout is a clean error
+
+- **Fixed:** `scripts/gitea_pr.py` turned a socket timeout while reading the reply (a bare TimeoutError, not a URLError) into a traceback. It's now a one-line error and exit 1, and the timeout is `GITEA_TIMEOUT` (default 60 s; it was a fixed 30). Seen live on the compare call. Test added.
 ## 2026-12-06 — flaky session-edit-guard test fixed
 
 - **Fixed:** `tests/test_session_edit_guard.py::test_nested_worktree_is_own_checkout` asserted a bare "30" was absent from a message that also holds pytest's tmp path, so it failed whenever the counter was pytest-30x. It now checks "pid 30".
