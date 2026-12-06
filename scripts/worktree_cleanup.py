@@ -63,6 +63,37 @@ def find_in_use_pid(worktree_path, proc_root="/proc"):
     return None
 
 
+def uninspectable_pids(proc_root="/proc"):
+    """PIDs of other non-root users whose cwd this user can't read (e.g. the `agent` user's
+    sessions). Their worktrees can't be protected, so --apply must not run while they exist."""
+    me = os.getuid()
+    try:
+        entries = [e for e in os.scandir(proc_root) if e.name.isdigit()]
+    except OSError:
+        return ["<proc unreadable>"]
+    hidden = []
+    for entry in entries:
+        try:
+            os.readlink(os.path.join(entry.path, "cwd"))
+            continue
+        except FileNotFoundError:
+            continue  # process exited
+        except OSError:
+            pass
+        try:
+            with open(os.path.join(entry.path, "status"), encoding="utf-8") as status:
+                uid_line = next((line for line in status if line.startswith("Uid:")), "")
+            uid = int(uid_line.split()[1])
+        except (OSError, ValueError, IndexError):
+            hidden.append(entry.name)  # can't tell who owns it: count it
+            continue
+        # Login users only (UID_MIN 1000, not nobody): system daemons such as postgres or
+        # chronyd never work in a worktree, and would otherwise block --apply forever.
+        if uid >= 1000 and uid not in (me, 65534):
+            hidden.append(entry.name)
+    return hidden
+
+
 def classify(tree, repo, checkout, base, main, proc_root="/proc"):
     path = Path(tree["worktree"])
     if main:
@@ -215,6 +246,14 @@ def main(argv=None, proc_root="/proc"):
             branch = branch.removeprefix("refs/heads/")
             print(f"{action} {path} {branch} {reason} sha={tree.get('HEAD', '-')}")
         print(f"Summary: {kept} KEEP, {len(candidates)} REMOVE", flush=True)
+        hidden = uninspectable_pids(proc_root)
+        if hidden:
+            print(f"WARNING: {len(hidden)} processes of other users can't be inspected; "
+                  "run as root or stop them before --apply", flush=True)
+            if args.apply:
+                print("Refusing --apply: a worktree in use by those processes can't be detected.",
+                      file=sys.stderr)
+                return 2
         return apply(args.repo, checkout, base_tip, candidates, proc_root=proc_root) if args.apply else 0
     except (OSError, subprocess.CalledProcessError) as exc:
         print(f"Worktree cleanup failed: {getattr(exc, 'stderr', None) or exc}", file=sys.stderr)

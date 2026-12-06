@@ -17,9 +17,21 @@ def git(repo, *args):
     ).stdout
 
 
-def cleanup(repo, *args):
+RUN_WITH_EMPTY_PROC = (
+    "import sys; sys.path.insert(0, sys.argv[1]); import worktree_cleanup as w; "
+    "sys.exit(w.main(sys.argv[3:], proc_root=sys.argv[2]))"
+)
+
+
+def cleanup(repo, *args, proc_root=None):
+    # The real /proc holds other users' sessions on a dev host (agent), which would make
+    # --apply refuse; tests pass an empty proc root unless they build their own.
+    import tempfile
+    proc_root = proc_root or tempfile.mkdtemp(prefix="empty-proc-")
     return subprocess.run(
-        [sys.executable, SCRIPT, "--repo", repo, *args], capture_output=True, text=True,
+        [sys.executable, "-c", RUN_WITH_EMPTY_PROC, str(SCRIPT.parent), proc_root,
+         "--repo", str(repo), *args],
+        capture_output=True, text=True,
     )
 
 
@@ -176,6 +188,28 @@ def test_live_sessions_and_apply_recheck(checkout, tmp_path, capsys, monkeypatch
     assert not paths["clean"].exists()
     assert paths["leftovers"].is_dir()
     assert "in use by pid 505" in captured.err
+
+
+@pytest.mark.parametrize("uid,refused", [(4242, True), (1002, True), (0, False), (999, False), (65534, False)])
+def test_apply_refuses_when_other_users_processes_cant_be_inspected(checkout, tmp_path, capsys, uid, refused):
+    # Since the Stage 1 cutover agent sessions run as another user, whose /proc/PID/cwd this
+    # user can't read: their worktrees would look unused. /proc/PID/status stays readable.
+    repo, paths = checkout
+    fake_proc = tmp_path / "proc"
+    (fake_proc / "777").mkdir(parents=True)
+    (fake_proc / "777" / "cwd").write_text("unreadable stand-in")  # readlink fails, not ENOENT
+    (fake_proc / "777" / "status").write_text(f"Name:\tclaude\nUid:\t{uid}\t{uid}\t{uid}\t{uid}\n")
+
+    assert worktree_cleanup.main(["--repo", str(repo)], proc_root=str(fake_proc)) == 0
+    out = capsys.readouterr().out
+    assert ("processes of other users can't be inspected" in out) == refused
+
+    rc = worktree_cleanup.main(["--repo", str(repo), "--apply"], proc_root=str(fake_proc))
+    if refused:
+        assert rc == 2
+        assert paths["clean"].is_dir() and paths["leftovers"].is_dir()
+    else:
+        assert not paths["clean"].exists()
 
 
 def test_fresh_worktree_kept(checkout, tmp_path):
