@@ -2,6 +2,10 @@
 
 ---
 
+## 2026-12-06 — regression tests for a fourth set of past incidents
+
+- **Added:** `tests/test_past_incidents_4.py`, five tests (local-claude cwd, Stop-hook dedup, scratchpad edits, gateway poll parsing, the Windows job check).
+
 ## 2026-12-06 — main checkout sync: health warns, `just sync-main` fixes the safe case
 
 - **Added:** `scripts/sync_main.py`. `--check` reports how far main is behind origin/main and which local files block the fast-forward. A plain run fetches and fast-forwards; when only uv.lock blocks, it delegates to `uv-lock-pr.py heal` (byte-identical only). Health step `check_main_sync`; recipe `just sync-main`. Tests: `tests/test_sync_main.py` (8).

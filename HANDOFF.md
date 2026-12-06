@@ -1,5 +1,8 @@
 # Handoff — Uncle J's Refinery
 
+## 2026-12-06 — a fourth set of past incidents gets regression tests
+
+- `tests/test_past_incidents_4.py`: local-claude starts in the invocation dir; the Stop hook dedupes simultaneous Telegram warnings; a session can edit its own non-git scratchpad while another session's scratchpad is also under /tmp; the Telegram gateway parses polled updates; the Windows job check reads schtasks, never crontab. Three were red at their pre-fix revision. Two couldn't be: the dedup shipped with the script, and the scratchpad case was already allowed by the earliest tracked guard. **Open finding (not a hook):** `scripts/gpu-mode.sh` mtw2 still runs `docker stop ollama` with no `|| true` under `set -e`, so on a host without an Ollama container it stops after writing `state/gpu-mode`, before starting Heretic (the 2026-11-30 incident, still live). A one-line fix.
 ## 2026-12-06 — the main checkout can't silently fall behind
 
 - **Incident (fixed by the manager at 07:15):** the main checkout sat at #555 from about 04:34. auto-maintain's local uv.lock edit, byte-identical to #546's, made every `git pull --ff-only` abort, and the merge loop hid it behind `| tail -1`. `uv-lock-pr.py heal` would have fixed it, but it only runs at session start and at 03:00, and no session started. Hooks and crons ran pre-#557 code for about 2.7 h.
