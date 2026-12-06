@@ -167,7 +167,7 @@ def test_missing_feeds(sandbox):
     result = run_digest(sandbox)
     assert result.returncode == 0, result.stderr
     markdown = (out / "latest.md").read_text()
-    assert markdown.count("N/A (no data)") == 7
+    assert markdown.count("N/A (no data)") == 8
     assert markdown.count("missing.") == 7
     assert set(path.name for path in out.iterdir()) == {f"{WEEK}.md", "latest.md"}
 
@@ -228,3 +228,20 @@ def test_invalid_week(sandbox):
     result = run_digest(sandbox, "--week", "2026-W54")
     assert result.returncode == 2
     assert "invalid ISO week" in result.stderr
+
+
+def test_rate_limits_last_run(sandbox):
+    root, _, out = sandbox
+    latest = root / "state/qf-rate-limits/latest.json"
+    latest.parent.mkdir()
+    latest.write_text(json.dumps({"limits": [
+        {"limit": "L2", "name": "agy", "current": 94, "crossed": True},
+        {"limit": "L4", "name": "guard", "current": 1, "crossed": False},
+        {"limit": "L5", "name": "self-check", "current": .3, "crossed": True, "validated": False},
+    ]}))
+    assert run_digest(sandbox).returncode == 0
+    assert ("Rate limits crossed (last run): L2 agy, L5 self-check (unvalidated classifier)"
+            in (out / "latest.md").read_text())
+    latest.unlink()
+    assert run_digest(sandbox).returncode == 0
+    assert "Rate limits crossed (last run): N/A (no data)" in (out / "latest.md").read_text()

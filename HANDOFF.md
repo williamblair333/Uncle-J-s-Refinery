@@ -5,6 +5,15 @@
 
 - The Docker run is pending. Use `just idempotence-gate --worktree` to include local edits or `just idempotence-gate` to test HEAD. Read `state/idempotence-gate.log` for installer output and snapshot diffs.
 
+## 2026-12-05 — QF rate-control limits
+
+- L2 (delegate `status ERROR` streaks) and L4 (silent guards) page William through `scripts/qf-alert.sh` once per ISO week per backend or guard. L1, L3 and L5 appear in the weekly digest and the weekly-deduped backlog at `state/qf-rate-limits-backlog.md`.
+- Run `python3 scripts/self_check_outcomes.py` to refresh the counts-only L5 input from local transcripts. L5 remains marked “unvalidated classifier” pending validation.
+- **Not scheduled.** William installs the daily 06:20 job with `python3 scripts/qf_rate_limits.py --install-cron`.
+
+- **Found on real data and fixed before the PR:** (1) L2 pages only on the streak that is still running (it ends at the backend's latest call). The 16-error agy streak of 11-29 had recovered, and would otherwise have paged six days later. (2) Guard counts also read the rotated `state/hook-blocks.log.YYYYMMDD` archives. The current log starts 2026-11-19, so without them the prior weeks read near zero (grep-guard median 53 instead of 192), and L3 would fire falsely.
+- First real `--check` (2026-12-05): L2 none, L4 none, L3 credential-guard (67 vs median 19.5, digest only), L5 N/A until `self_check_outcomes.py` runs.
+
 
 ## 2026-12-05 — union merge for the session docs
 
