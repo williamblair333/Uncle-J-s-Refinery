@@ -2,6 +2,7 @@
 
 import argparse
 from collections import Counter, defaultdict
+from contextlib import contextmanager
 from datetime import date, datetime, time, timedelta
 import fcntl
 import json
@@ -29,6 +30,11 @@ META = re.compile(
 QUOTA = "review quota: not measurable yet (runner ledger pending), 40/week cap"
 
 
+def iso_week(day):
+    year, number, _ = day.isocalendar()
+    return f"{year:04d}-W{number:02d}"
+
+
 def week_start(value):
     if not re.fullmatch(r"[0-9]{4}-W[0-9]{2}", value):
         raise argparse.ArgumentTypeError("expected ISO week YYYY-Www")
@@ -51,19 +57,24 @@ def parse_hook(line):
 
 def parse_json(line):
     record = json.loads(line)
-    timestamp = record["ts"]
+    return parse_timestamp(record["ts"]), record
+
+
+def parse_timestamp(timestamp):
     if isinstance(timestamp, str):
         timestamp = datetime.fromisoformat(timestamp.replace("Z", "+00:00")).timestamp()
     if type(timestamp) not in (int, float) or not math.isfinite(timestamp):
         raise ValueError
-    return timestamp, record
+    return timestamp
 
 
-def parse_delegate(line):
+def parse_delegate(line, *, include_status_error=False):
     timestamp, record = parse_json(line)
     backend, ok = record["backend"], record["ok"]
     if not isinstance(backend, str) or not re.fullmatch(NAME, backend) or type(ok) is not bool:
         raise ValueError
+    if include_status_error:
+        return timestamp, backend, ok, not ok and record.get("error") == "status ERROR"
     return timestamp, backend, ok
 
 
@@ -75,11 +86,13 @@ def parse_workaround(line):
     return timestamp, hits
 
 
-def read_feed(path, parse, label, notes):
+def read_feed(path, parse, label, notes, *, stats=None):
     warnings = 0
     try:
         with path.open("rb") as feed:
             for raw in feed:
+                if stats is not None:
+                    stats["lines"] += 1
                 try:
                     yield parse(raw.decode("utf-8").rstrip("\r\n"))
                 except (ValueError, TypeError, KeyError, OverflowError, OSError, RecursionError):
@@ -88,6 +101,8 @@ def read_feed(path, parse, label, notes):
         notes.append(f"{label} feed missing.")
     except OSError:
         notes.append(f"{label} feed unreadable.")
+    if stats is not None:
+        stats["invalid"] = warnings
     if warnings:
         notes.append(f"{label} parse warnings ({warnings}).")
 
@@ -254,7 +269,8 @@ def build_digest(root, home, monday, week, digest_path):
 
     markdown = [f"# QF weekly digest {week}", "", "| Metric | Count |", "| --- | --- |"]
     markdown.extend(f"| {label} | {value} |" for label, value in rows)
-    markdown.extend(["", "## Notes", ""])
+    markdown.extend(["", f"Rate limits crossed (last run): {rate_limits_summary(state)}",
+                     "", "## Notes", ""])
     markdown.extend(f"- {note}" for note in notes)
     markdown.append("- Sequence and sudo replays cover the rolling 7 days before the run.")
     summary = [
@@ -277,6 +293,25 @@ def build_digest(root, home, monday, week, digest_path):
     return "\n".join(markdown) + "\n", f"{body}\n{path_line}"
 
 
+def rate_limits_summary(state):
+    try:
+        latest = json.loads((state / "qf-rate-limits/latest.json").read_text(encoding="utf-8"))
+        rows = latest["limits"]
+        if not isinstance(rows, list):
+            return NA
+        crossed = []
+        for row in rows:
+            limit, name = row["limit"], row["name"]
+            if row["crossed"] is True and re.fullmatch(r"L[1-5]", limit) and re.fullmatch(NAME, name):
+                label = f"{limit} {name}"
+                if limit == "L5" and row.get("validated") is not True:
+                    label += " (unvalidated classifier)"
+                crossed.append(label)
+        return ", ".join(crossed) or ("None" if any(row["current"] is not None for row in rows) else NA)
+    except (OSError, ValueError, KeyError, TypeError, RecursionError):
+        return NA
+
+
 def feed_unavailable(notes, before):
     return any(note.endswith(("feed missing.", "feed unreadable.")) for note in notes[before:])
 
@@ -297,22 +332,36 @@ def atomic_write(path, content):
             temp_path.unlink(missing_ok=True)
 
 
+def call_alert(root, home, alert, message):
+    return subprocess.run(
+        [alert, message], cwd=root, env=dict(os.environ, HOME=str(home)),
+        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace",
+    )
+
+
+@contextmanager
+def locked(path):
+    with path.open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
+
+
+def read_lines(path):
+    try:
+        return path.read_text(encoding="utf-8").splitlines()
+    except FileNotFoundError:
+        return []
+
+
 def send_digest(root, home, out_dir, week, summary, force):
     marker = home / ".local/state/quality-framework/digest-sent.txt"
-    with (out_dir / ".send.lock").open("a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+    with locked(out_dir / ".send.lock"):
         marker.parent.mkdir(parents=True, exist_ok=True)
-        try:
-            sent = marker.read_text(encoding="utf-8").splitlines()
-        except FileNotFoundError:
-            sent = []
+        sent = read_lines(marker)
         if week in sent and not force:
             return 0
         alert = os.environ.get("QF_DIGEST_ALERT") or str(root / "scripts/qf-alert.sh")
-        result = subprocess.run(
-            [alert, summary], cwd=root, env=dict(os.environ, HOME=str(home)),
-            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace",
-        )
+        result = call_alert(root, home, alert, summary)
         message = result.stdout.strip()
         print(message or f"FAIL alert exited {result.returncode}")
         if result.returncode or message != "SENT":
@@ -330,12 +379,12 @@ def cron_line(root):
             f">> {log} 2>&1 # qf-weekly-digest")
 
 
-def install_cron(line):
+def install_cron(line, tag="qf-weekly-digest"):
     result = subprocess.run(["crontab", "-l"], capture_output=True, text=True)
     if result.returncode and "no crontab for " not in result.stderr:
         raise OSError("could not read crontab")
     current = result.stdout
-    if any(job.rstrip().endswith("# qf-weekly-digest") for job in current.splitlines()):
+    if any(job.rstrip().endswith(f"# {tag}") for job in current.splitlines()):
         print("cron line already present")
         return
     if current and not current.endswith("\n"):
@@ -368,8 +417,7 @@ def main(argv=None):
 
         today = date.today()
         monday = args.week or today - timedelta(days=today.weekday() + 7)
-        year, week_number, _ = monday.isocalendar()
-        week = f"{year:04d}-W{week_number:02d}"
+        week = iso_week(monday)
         out_dir = (args.out_dir or root / "state/qf-weekly-digest").resolve()
         out_dir.mkdir(parents=True, exist_ok=True)
         path = out_dir / f"{week}.md"
