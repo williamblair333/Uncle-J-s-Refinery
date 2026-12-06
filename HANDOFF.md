@@ -2,7 +2,7 @@
 
 ## 2026-12-06 — incident controls audited: 106 still without one
 
-- `docs/quality-framework/incident-controls.md` maps 188 past incidents to their controls; 106 have a proposed control and none yet. Work them down a few per PR, cheapest first. The live bug it found (brief_lint reading literal flashcard paths as read requests) is fixed by #563; merge this PR after #563. docs/quality-framework/** is a protected path, so this PR needs William's break-glass.
+- `bench/incident-controls.md` maps 188 past incidents to their controls; 106 have a proposed control and none yet. Work them down a few per PR, cheapest first. The live bug it found (brief_lint reading literal flashcard paths as read requests) is fixed by #563; merge this PR after #563. docs/quality-framework/** is a protected path, so this PR needs William's break-glass.
 ## 2026-12-06 — spoken-alert quiet hours live in qf-voice
 
 - `qf-alert.sh` asks `qf-voice --quiet-now` (from qf-voice PR #4) unless `QF_ALERT_QUIET` is set. Before qf-voice #4 lands, the call fails with a usage error and falls back to the old 22-07 rule, so the merge order doesn't matter. qf-alert trusts the answer only when the exit code and word agree (0 + `quiet`, 1 + `speaking`), so a crashed qf-voice falls back to 22-07 instead of speaking at night. README "Spoken alerts" covers setup, the quiet key, the per-caller and global off switches, and how to check it.
