@@ -643,7 +643,7 @@ check_lock_drift() {
         1)
             warn "$output"
             if [[ "$output" == *"unexpected packages:"* ]]; then
-                hint 'add the package to uv.lock with uv add, or list it in config/venv-extras.txt with a reason'
+                hint 'add the package to uv.lock with uv add, or list it in config/venv-extras.txt with a reason; one that nothing requires or imports is an orphan uv sync --inexact kept, and removing it (the command above) is William'\''s call'
             fi
             if [[ "$output" == *"not as locked:"* ]]; then
                 hint 'commit the pending uv.lock bump, or run: uv sync --inexact (never bare uv sync: it strips the extras)'
