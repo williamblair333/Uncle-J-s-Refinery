@@ -14,6 +14,7 @@
 #
 # Also speaks alerts through qf-voice, with spd-say as a fallback. Set QF_ALERT_VOICE=0 to disable speech.
 # Test mode defaults to silent unless QF_ALERT_VOICE=1. The qf-voice config setting mode = "off" silences it centrally.
+# Quiet hours (QF_ALERT_QUIET, default 22-07): no speech, Telegram still sent.
 #
 # Env (tests only): QF_ALERT_ROOT overrides the stack root; it must be under ${TMPDIR:-/tmp}, and only then is curl
 # taken from PATH (a stub) instead of /usr/bin/curl.
@@ -34,9 +35,22 @@ if [ $# -ne 1 ] || [ -z "$1" ]; then echo "usage: qf-alert.sh \"<text>\"" >&2; e
 text=$1
 [ "${#text}" -le $MAX ] || text="${text:0:$MAX}…"
 
+# Quiet hours: no speech from START to END (local hours, END exclusive; wraps midnight), Telegram unchanged.
+# QF_ALERT_QUIET=HH-HH (default 22-07, William 2026-12-05); "off" or "" disables. A malformed value keeps the default.
+quiet_now() {
+  local spec=${QF_ALERT_QUIET-22-07} hour start end
+  case "$spec" in off|"") return 1 ;; esac
+  [[ "$spec" =~ ^([01]?[0-9]|2[0-3])-([01]?[0-9]|2[0-3])$ ]] || spec=22-07
+  start=$((10#${spec%-*})); end=$((10#${spec#*-}))
+  hour=$((10#${QF_ALERT_HOUR:-$(date +%H)}))
+  if (( start == end )); then return 1; fi
+  if (( start < end )); then (( hour >= start && hour < end )); else (( hour >= start || hour < end )); fi
+}
+
 speak() {
   [ "${QF_ALERT_VOICE:-}" != 0 ] || return
   if [ -n "${QF_ALERT_ROOT:-}" ] && [ "${QF_ALERT_VOICE:-}" != 1 ]; then return; fi
+  if quiet_now; then return; fi
 
   local voice
   if voice=$(command -v qf-voice) && [ -x "$voice" ]; then

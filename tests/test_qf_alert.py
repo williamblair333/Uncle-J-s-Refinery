@@ -153,6 +153,32 @@ def voice_env(tmp_path, env):
         (system_bin / name).symlink_to(shutil.which(name))
     env["PATH"] = f"{tmp_path / 'bin'}:{system_bin}"
     env["QF_ALERT_VOICE"] = "1"
+    env["QF_ALERT_HOUR"] = "12"   # midday: outside the default 22-07 quiet window, whatever the real clock says
+
+
+@pytest.mark.parametrize("quiet,hour,speaks", [
+    (None, "21", True), (None, "22", False), (None, "23", False), (None, "00", False),
+    (None, "06", False), (None, "07", True), (None, "12", True),        # default 22-07 wraps midnight
+    ("09-17", "08", True), ("09-17", "09", False), ("09-17", "16", False), ("09-17", "17", True),  # no wrap
+    ("off", "23", True), ("", "03", True),                               # disabled
+    ("bogus", "23", False), ("bogus", "12", True),                       # malformed -> default 22-07
+    ("05-05", "05", True),                                               # empty window
+])
+def test_quiet_hours(tmp_path, quiet, hour, speaks):
+    """No speech inside the quiet window; Telegram is sent either way."""
+    _, _, env = make(tmp_path)
+    voice_env(tmp_path, env)
+    env["QF_ALERT_HOUR"] = hour
+    if quiet is not None:
+        env["QF_ALERT_QUIET"] = quiet
+    argv = voice_stub(tmp_path, "qf-voice")
+    r = run(env, "night alert")
+    assert r.returncode == 0 and r.stdout.strip() == "SENT"
+    if speaks:
+        assert read_voice_argv(argv) == ["--", "night alert"]
+    else:
+        time.sleep(0.5)
+        assert not argv.exists()
 
 
 def voice_stub(tmp_path, name, *, slow=False):

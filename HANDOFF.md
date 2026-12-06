@@ -5,7 +5,7 @@
 - The alert script starts speech before loading the Telegram credentials. The detached process has its streams redirected and both Telegram credential variables removed from its environment.
 - Speech uses `qf-voice` when available and executable. The `spd-say` fallback receives up to 300 characters. Set `QF_ALERT_VOICE=0` to disable speech or use `mode = "off"` in the qf-voice config to silence qf-voice centrally.
 - Callers no longer need a separate `spd-say` step after an ALERT: qf-alert.sh speaks it once. The on-screen line and the Telegram result are unchanged.
-- **Cron callers speak too.** `scripts/qf-break-glass-audit.sh` alerts through this script, so a flagged merge found overnight is spoken aloud if audio is reachable. Quiet hours are still an open decision for William (qf-voice design, "Decisions for William"). Under cron, with no `XDG_RUNTIME_DIR` or session bus, speech usually fails silently; Telegram is unaffected.
+- **Cron callers speak too.** `scripts/qf-break-glass-audit.sh` alerts through this script, so a flagged merge found overnight is spoken aloud if audio is reachable. **Quiet hours (William, 2026-12-05): no speech 22:00–07:00** (`QF_ALERT_QUIET`, default `22-07`, END exclusive, wraps midnight; `off` disables); Telegram is sent either way. Under cron, with no `XDG_RUNTIME_DIR` or session bus, speech usually fails silently; Telegram is unaffected.
 - The alert text is on the speech child's argv while it runs (about 0.1 s for qf-voice; up to 30 s for spd-say). It's the same text Telegram receives, and dma64 is single-user.
 
 ## 2026-12-05 — install.sh wires the product-quality and prompt-triggers hooks (this PR)

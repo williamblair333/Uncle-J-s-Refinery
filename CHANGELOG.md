@@ -4,7 +4,7 @@
 
 ## 2026-12-05 — qf-alert speaks local alerts
 
-- Alerts launch `qf-voice` in the background before reading Telegram credentials, with `spd-say` as the fallback. Set `QF_ALERT_VOICE=0` to disable speech. Test mode requires `QF_ALERT_VOICE=1` to enable it.
+- Alerts launch `qf-voice` in the background before reading Telegram credentials, with `spd-say` as the fallback. Set `QF_ALERT_VOICE=0` to disable speech. Test mode requires `QF_ALERT_VOICE=1` to enable it. Quiet hours `QF_ALERT_QUIET` (default `22-07`): no speech, Telegram unchanged.
 
 ## 2026-12-05 — patentengine is local-only
 
