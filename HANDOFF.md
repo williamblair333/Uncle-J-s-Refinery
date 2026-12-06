@@ -3,6 +3,9 @@
 ## 2026-12-06 — five past incidents get regression tests
 
 - `tests/test_past_incidents.py` covers five incidents from the incident-controls audit that had no control: guardrails helpers, the doc-reindex `.summary.json` sidecar, health's U+2714 checkmark, skill-link's Stop unlink and just's apostrophe quoting. Each one was red against its pre-fix code. **Open:** 48 just recipes still interpolate a variadic argument unquoted (for example `just agy "it's here"` hands the shell an unbalanced quote). They're listed in `STILL_UNQUOTED`, which may only shrink. Fix each with `[positional-arguments]` + `"$@"`, minding any leading named parameters. The audit also missed a control: `tests/test_post_merge_worktree.py` already runs the hook through `.git/hooks` and checks that the log lands in the checkout's `state/`, which covers the 2026-06-16 PROJ_ROOT depth bug.
+## 2026-12-06 — the clean-install gate sees plugin installs
+
+- The gate's `claude` stand-in now writes `installed_plugins.json` on `plugin install`, in the real CLI's shape. The gate fails unless superpowers and ralph-loop are registered at user scope. Before this, "FAIL: ... did not register" showed up in every gate log, and the gate couldn't tell a real failure from the stand-in. Red check: `GATE_SHIM_PLUGIN_FAIL=1 just install-gate` must end in `GATE: fail`.
 ## 2026-12-06 — memweave store switched to WAL (manager decision, for William's review)
 
 - The memory store `~/.uncle-j-memory/.memweave/index.sqlite` switches to WAL on the first sync or search after this merges (it persists in the file). Check: `.venv-memweave/bin/python scripts/memweave/mw_wal.py --check` prints `wal`.

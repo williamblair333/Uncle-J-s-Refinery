@@ -13,6 +13,7 @@
 #   bash scripts/clean-install-gate.sh            # gate HEAD (what a clean clone gets)
 #   bash scripts/clean-install-gate.sh --worktree # gate tracked + untracked files as on disk
 #   GATE_IMAGE=ubuntu:24.04 bash scripts/clean-install-gate.sh
+#   GATE_SHIM_PLUGIN_FAIL=1 bash scripts/clean-install-gate.sh   # red check: plugin installs fail, so must the gate
 #
 # Last stdout line: GATE: pass (<n> s)  |  GATE: fail — <reasons>
 # Full log: state/clean-install-gate.log. Exit 0 pass, 1 fail, 2 could not run.
@@ -34,9 +35,36 @@ if [[ "${1:-}" == "--inside" ]]; then
     git init -q && git -c user.email=gate@local -c user.name=gate add -A \
         && git -c user.email=gate@local -c user.name=gate commit -qm gate
 
+    # `plugin install` writes installed_plugins.json the way the real CLI does (version 2; per plugin a list of
+    # {scope, installPath, version, installedAt, lastUpdated}), because install-reliability.sh reads that file back
+    # to decide whether the install registered. GATE_SHIM_PLUGIN_FAIL=1 makes it fail like a broken install (the
+    # red check: the gate must then fail).
     cat > /usr/local/bin/claude <<'SHIM'
 #!/usr/bin/env bash
-printf '%s\n' "$*" >> /gate/claude-calls.log
+printf '%s\n' "$*" >> "${GATE_DIR:-/gate}/claude-calls.log"
+if [[ "${1:-} ${2:-}" == "plugin install" ]]; then
+    [[ "${GATE_SHIM_PLUGIN_FAIL:-0}" == 1 ]] && { echo "shim: plugin install failed (GATE_SHIM_PLUGIN_FAIL)" >&2; exit 1; }
+    python3 - "$3" "$@" <<'PY'
+import json, os, sys, time
+name, args = sys.argv[1], sys.argv[2:]
+scope = args[args.index("--scope") + 1] if "--scope" in args else "user"
+plugin, _, market = name.partition("@")
+home = os.environ.get("CLAUDE_HOME") or os.path.join(os.path.expanduser("~"), ".claude")
+path = os.path.join(home, "plugins", "installed_plugins.json")
+os.makedirs(os.path.dirname(path), exist_ok=True)
+try:
+    data = json.load(open(path))
+except (OSError, ValueError):
+    data = {"version": 2, "plugins": {}}
+now = time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime())
+entries = [e for e in data.setdefault("plugins", {}).get(name, []) if e.get("scope") != scope]
+entries.append({"scope": scope, "installPath": os.path.join(home, "plugins", "cache", market, plugin, "0.0.0-gate"),
+                "version": "0.0.0-gate", "installedAt": now, "lastUpdated": now})
+data["plugins"][name] = entries
+json.dump(data, open(path, "w"), indent=2)
+PY
+    exit $?
+fi
 exit 0
 SHIM
     chmod +x /usr/local/bin/claude
@@ -64,6 +92,11 @@ SHIM
     [[ -s /root/.claude/CLAUDE.md ]] || fails+=("~/.claude/CLAUDE.md not installed")
     compgen -G "/root/.claude/skills/*" >/dev/null || fails+=("no skills in ~/.claude/skills")
     [[ -f /root/.claude/settings.json ]] || fails+=("~/.claude/settings.json missing")
+    for p in superpowers@claude-plugins-official ralph-loop@claude-code-plugins; do
+        n=$(jq -r --arg p "$p" '(.plugins[$p] // []) | map(select(.scope == "user")) | length' \
+            /root/.claude/plugins/installed_plugins.json 2>/dev/null || echo 0)
+        [[ "${n:-0}" -gt 0 ]] || fails+=("plugin $p not registered at user scope")
+    done
     printf '%s\n' "${fails[@]}" > /gate/fails
     # Hand the shared dirs back to the host user so cleanup and the next run work.
     chown -R "${HOST_UID:-0}:${HOST_GID:-0}" /gate /root/.cache/uv 2>/dev/null || true
@@ -95,6 +128,7 @@ mkdir -p "$CACHE/uv" "$(dirname "$LOG")"
 
 echo "clean-install gate: $IMAGE, log $LOG" >&2
 docker run --rm -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)" \
+    -e GATE_SHIM_PLUGIN_FAIL="${GATE_SHIM_PLUGIN_FAIL:-0}" \
     -v "$work:/gate" -v "$CACHE/uv:/root/.cache/uv" "$IMAGE" \
     bash /gate/gate.sh --inside >"$LOG" 2>&1
 drc=$?
