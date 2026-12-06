@@ -5,6 +5,12 @@
 ## 2026-12-06 — gitea_pr: one token re-read after a 401/403 while waiting
 
 - **Fixed:** a single HTTP 401 ended `merge-when-ready`. Waiting reads now re-resolve the token and retry once (counted in the output); a merge POST is never retried. New `GiteaAuthError`. A busy merge 405 ("try again later") is re-read, then re-POSTed up to 3 times with the same pinned head; other 405s stay final. The new tests are red against the old script, apart from the other-405-stays-final cases.
+## 2026-12-06 — CI step: tracked-files credential scan
+
+- **Changed:** `.gitea/workflows/ci.yml` jscrub-audit job runs `scripts/tracked_leak_scan.py`; STANDARDS `secrets-out-of-tree` → done.
+## 2026-12-06 — runbooks for the quality-framework tools
+
+- **Added:** `docs/RUNBOOKS.md`: 21 runbooks, a must-act alerts section and the off-switch tag table, linked from the README Contents. Every flag and env var it names was checked present in that tool's code, and every off-switch tag a tool's code checks is named in its Configure step (with its scope). Review fixes: `gitea_pr open` needs `--body`/`--body-file`; only `first_run_gate.py` writes the gate report; L4 is zero events, not zero blocks.
 
 ## 2026-12-06 — main checkout sync: health warns, `just sync-main` fixes the safe case
 
