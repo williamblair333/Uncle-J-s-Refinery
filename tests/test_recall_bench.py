@@ -194,11 +194,14 @@ for line in sys.stdin:
 
 def test_run_with_compact_schemas(repo, tmp_path, monkeypatch, fake_server, capsys):
     monkeypatch.setenv("HOME", str(tmp_path))
+    def prefix(target):  # both memory tracks use memory-NNN ids
+        return "memory" if target.startswith("memory") else target
+
     for target in bench.TARGETS:
-        expected = "one.md" if target == "memory" else "nested/one.md"
+        expected = "one.md" if target.startswith("memory") else "nested/one.md"
         bench.write_json(bench.probe_path(repo, target), [
-            {"id": f"{target}-001", "phrase": "Hit the private phrase", "expect": [expected]},
-            {"id": f"{target}-002", "phrase": "Miss the private phrase", "expect": [expected]},
+            {"id": f"{prefix(target)}-001", "phrase": "Hit the private phrase", "expect": [expected]},
+            {"id": f"{prefix(target)}-002", "phrase": "Miss the private phrase", "expect": [expected]},
         ])
 
     assert bench.main(["run", "--update-baseline"], root=repo, commands=fake_server) == 0
@@ -207,7 +210,7 @@ def test_run_with_compact_schemas(repo, tmp_path, monkeypatch, fake_server, caps
     baseline = json.loads(baseline_path.read_text())
     for target in bench.TARGETS:
         assert f"{target}: probes=2 hits=1 recall@5=50.00%" in output
-        assert f"{target}: missed IDs: {target}-002" in output
+        assert f"{target}: missed IDs: {prefix(target)}-002" in output
         assert set(baseline[target]) == {"recall", "probes", "date"}
         assert baseline[target]["recall"] == 0.5
     assert "private phrase" not in output + baseline_path.read_text()
