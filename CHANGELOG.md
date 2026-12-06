@@ -6,6 +6,9 @@
 
 - **Changed:** `scripts/clean-install-gate.sh`'s `claude` stand-in registers `plugin install` in `~/.claude/plugins/installed_plugins.json`: version 2, and per plugin a list of {scope, installPath, version, installedAt, lastUpdated}, matching the real file's keys. The gate now asserts that superpowers and ralph-loop are registered at user scope. `GATE_SHIM_PLUGIN_FAIL=1` makes the stand-in fail like a broken install, and the gate must then fail. Tests: `tests/test_clean_install_gate_shim.py`.
 
+## 2026-12-06 — STANDARDS: docs-match-code evidence
+
+- **Changed:** the docs-match-code evidence names `scripts/doc_claims.py`, `tests/test_doc_claims.py` and `tests/test_skills_md_fresh.py`. Still partial: claims about tool behaviour have no checker.
 ## 2026-12-06 — recall re-run after the jcodemunch 1.108.532 lock
 
 - **Added:** `bench/recall-history.jsonl`, one line per recall run with the stack versions. Re-run after #546: code 55%, docs 57.5%, memory 75% (down 2.5 from 77.5, within the 5-point bar; nightly corpus growth adds near-match transcripts), memory-paraphrase 53.3%. No tuning, and the baseline file is unchanged. The 2026-12-05 line carries no stack versions: they weren't recorded at the time.
