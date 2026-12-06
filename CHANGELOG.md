@@ -2,6 +2,10 @@
 
 ---
 
+## 2026-12-05 — union merge for CHANGELOG.md and HANDOFF.md
+
+- **Changed:** `.gitattributes` sets `merge=union` on both files, so two PRs that each add a top section no longer conflict.
+
 ## 2026-12-05 — push-runs-tests preflight gate
 
 - Added a push preflight that runs tests touching changed files and blocks the push on failure or timeout.

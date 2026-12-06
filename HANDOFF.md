@@ -1,5 +1,10 @@
 # Handoff — Uncle J's Refinery
 
+## 2026-12-05 — union merge for the session docs
+
+- `.gitattributes`: `CHANGELOG.md merge=union`, `HANDOFF.md merge=union`. Every PR adds a dated top section, so open PRs conflicted with each other on every merge (8+ times on 2026-12-05). Verified with local git: both sides kept, no conflict; without the attribute, CONFLICT. Cosmetic cost: section order in a merged top isn't guaranteed, and one blank line can drop.
+- **Unverified on Gitea:** whether its mergeable/conflict check honours the driver. Watch the next two PRs that both touch these files. If Gitea still marks them conflicted, revert the block (manager's call, option c).
+
 ## 2026-12-05 — push-runs-tests preflight gate
 
 - After two failing pushes on 2026-12-05 (3c09143, e58ecc6), the push preflight now runs tests touching branch and tracked working-tree changes. A selected test failure or timeout blocks the push.
