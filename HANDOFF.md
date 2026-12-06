@@ -4,7 +4,8 @@
 
 - Bench (qf-drop/stage4/stop-hook-benches.md): ask-gate fired 3 times in 14 days, all on hearth asking William's OK for live-house changes (`just apply`, switching the real TV on). Hearth's hard rule requires that OK every time, and each forced retry kept the question, so the gate cost a turn and changed nothing.
 - Now those pass: `LIVE_CHANGE` (live house/system/device, "the real TV/house/device…", `just|terraform|tofu apply`) is checked over the question's last paragraph, because the live part is often the sentence before "OK to run it?". Reversible asks ("apply the fix to the branch?") still fire (tests).
-- **Open question for William:** his reply to one of the three ("OK to apply PR #48's Away TV fix?") was "just-do-it". If he doesn't want to be asked per apply, that's a change to hearth's own rule, not to this gate.
+- **William decided (2026-12-05):** hearth keeps asking before each live `just apply`, so its rule stays, and this change (those asks pass the gate untouched) is the right fix. His one "just-do-it" reply to such an ask changes nothing.
+
 ## 2026-12-05 — state log rotation
 
 - Use `just rotate-state --check` to preview rotation and expiration. The daily 04:50 cron entry is pending installation. JSONL feeds are deliberately excluded because `scripts/qf_weekly_digest.py` and `scripts/qf_rate_limits.py` read them over multi-week windows.
