@@ -5,6 +5,9 @@
 ## 2026-12-06 — gitea_pr: one token re-read after a 401/403 while waiting
 
 - **Fixed:** a single HTTP 401 ended `merge-when-ready`. Waiting reads now re-resolve the token and retry once (counted in the output); a merge POST is never retried. New `GiteaAuthError`. A busy merge 405 ("try again later") is re-read, then re-POSTed up to 3 times with the same pinned head; other 405s stay final. The new tests are red against the old script, apart from the other-405-stays-final cases.
+## 2026-12-06 — qf-alert defers quiet hours to qf-voice
+
+- **Changed:** `scripts/qf-alert.sh` takes quiet hours from qf-voice's `quiet` config key through `qf-voice --quiet-now`. It trusts the answer only when the exit code and the printed word agree (0 + `quiet`, 1 + `speaking`), so a crashed qf-voice can't make qf-alert speak at night. `QF_ALERT_QUIET` still overrides it. Anything else falls back to the local 22-07 rule. A README "Spoken alerts" section was added. New tests in `tests/test_qf_alert.py` run at a quiet hour (23:00), so each verdict has a different outcome.
 ## 2026-12-06 — CI step: tracked-files credential scan
 
 - **Changed:** `.gitea/workflows/ci.yml` jscrub-audit job runs `scripts/tracked_leak_scan.py`; STANDARDS `secrets-out-of-tree` → done.

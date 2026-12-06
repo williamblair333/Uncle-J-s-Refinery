@@ -3,6 +3,9 @@
 ## 2026-12-06 — gitea_pr waits survive a one-off 401
 
 - In `merge-when-ready` and `wait-ci`, a 401 or 403 on a waiting read re-reads the token (`GITEA_TOKEN` or `git credential fill`) and retries that read once. A second refusal stops with `STOP: Gitea refused the token twice …`. A merge POST is never re-sent on 401/403. Seen live 12-06 08:23, when the merge loop died on a single 401 and the token was fine on re-test. Also: a merge POST answered `405 {"message":"Please try again later"}` (Gitea busy right after another merge, seen 08:46) re-reads the PR. If it's merged, that's success. If it's still open with the same head, the same pinned merge is re-POSTed after `GITEA_BUSY_PAUSE` (15 s), up to 3 times. Every other 405 stays final.
+## 2026-12-06 — spoken-alert quiet hours live in qf-voice
+
+- `qf-alert.sh` asks `qf-voice --quiet-now` (from qf-voice PR #4) unless `QF_ALERT_QUIET` is set. Before qf-voice #4 lands, the call fails with a usage error and falls back to the old 22-07 rule, so the merge order doesn't matter. qf-alert trusts the answer only when the exit code and word agree (0 + `quiet`, 1 + `speaking`), so a crashed qf-voice falls back to 22-07 instead of speaking at night. README "Spoken alerts" covers setup, the quiet key, the per-caller and global off switches, and how to check it.
 ## 2026-12-06 — CI runs the tracked-files credential scan
 
 - The jscrub-audit job now runs `python3 scripts/tracked_leak_scan.py` (`just leak-scan`), so STANDARDS `secrets-out-of-tree` is done. This touches `.gitea/workflows/ci.yml`, so it merges by William's break-glass.
