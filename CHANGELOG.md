@@ -2,6 +2,10 @@
 
 ---
 
+## 2026-12-06 — grep-guard: reads of files outside the repo through a loop or list (q63 item 3)
+
+- **Fixed:** grep-guard now traces where a loop variable, `$(find …)`, `$(echo …)` or `$(printf '%s\n' …)` list points. If every path is outside the session's repo, the read is allowed, as the guard's message always promised (`for t in /opt/proj/<other>/*.txt; do cat "$t"; done`). A list that reaches the repo is judged path by path by the usual rule, so repo source (a glob, `..`, or a symlink outside that resolves into the repo) is still denied, and non-source repo files stay allowed. A loop variable inside a longer word (`$r/.claude/preflight.toml`) expands to the real paths. 23 cases, 8 red on main (4 false blocks, 4 reads of repo source main missed: via a symlink, a `$(find)` or `$(printf)` list, or a glob that also matches outside files). 3 more cases cover false blocks a first draft added. Replay of 3,000 real Bash calls: 1 decision changed (a false block of out-of-repo scripts, now allowed), 0 new denies.
+
 ## 2026-12-06 — qf-alert defers quiet hours to qf-voice
 
 - **Changed:** `scripts/qf-alert.sh` takes quiet hours from qf-voice's `quiet` config key through `qf-voice --quiet-now`. It trusts the answer only when the exit code and the printed word agree (0 + `quiet`, 1 + `speaking`), so a crashed qf-voice can't make qf-alert speak at night. `QF_ALERT_QUIET` still overrides it. Anything else falls back to the local 22-07 rule. A README "Spoken alerts" section was added. New tests in `tests/test_qf_alert.py` run at a quiet hour (23:00), so each verdict has a different outcome.

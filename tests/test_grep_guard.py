@@ -635,3 +635,49 @@ def test_no_python3_falls_back_to_legacy_and_still_denies(tmp_path):
     assert denied is True and "path=legacy" in err, err
     denied, err = _run_dbg("crontab -l | grep x", env=env)
     assert denied is False, err
+
+
+@pytest.fixture
+def outside_files(tmp_path):
+    for name in ("a.txt", "b.txt"):
+        (tmp_path / name).write_text("outside\n")
+    return tmp_path
+
+
+@pytest.mark.parametrize("command", [
+    'for t in {tmp}/*.txt; do cat "$t"; done',
+    'for f in /usr/share/doc/*/copyright; do head -3 "$f"; done',
+    'for t in {tmp}/a.txt {tmp}/b.txt; do cat "$t"; done',
+    # A list reaching the repo is judged per path by the usual rule: non-source repo files stay allowed.
+    'for t in {tmp}/a.txt {repo}/README.md; do cat "$t"; done',
+    # Replayed false hit (2026-12-06 bench): loop variable inside a longer, non-source word.
+    'for r in {tmp} {repo}; do cat $r/.claude/preflight.toml 2>/dev/null | head -30; done',
+    'for d in {tmp}; do cat "$d/a.txt"; done',
+    'for t in $(find {tmp} -type f -name "*.txt"); do cat "$t"; done',
+    'find {tmp} -type f -name "*.txt" | while read -r t; do cat "$t"; done',
+    'cat $(printf "%s\\n" {tmp}/a.txt {tmp}/b.txt)',
+    't=$(find {tmp} -name a.txt); cat "$t"',
+    'for t in $(echo {tmp}/a.txt {tmp}/b.txt); do cat "$t"; done',
+])
+def test_literal_external_lists_allowed(outside_files, command):
+    assert _run(command.format(tmp=outside_files, repo=REPO), REPO) is False
+
+
+@pytest.mark.parametrize("command", [
+    'for t in {repo}/scripts/*.py; do cat "$t"; done',
+    'for t in {tmp}/../{repo_relative}/*.py; do cat "$t"; done',
+    'for t in {tmp}/x.txt {repo}/scripts/referee.py; do cat "$t"; done',
+    'cd {tmp}; for t in {repo}/scripts/*.py; do cat "$t"; done',
+    'for d in {repo}/scripts; do cat "$d/referee.py"; done',
+    'for d in {tmp} {repo}/scripts; do cat $d/referee.py; done',
+    'for t in {repo}/scripts/referee; do cat "$t.py"; done',
+    'for t in {tmp}/*.txt; do cat "$t"; done',
+    'for t in $(find {tmp} -name link.txt); do cat "$t"; done',
+    'find {tmp} -name link.txt | while read -r t; do cat "$t"; done',
+    'cat $(printf "%s\\n" {tmp}/a.txt {tmp}/link.txt)',
+    't=$(find {tmp} -name link.txt); cat "$t"',
+])
+def test_literal_lists_reaching_repo_denied(outside_files, command):
+    (outside_files / "link.txt").symlink_to(os.path.join(REPO, "scripts", "referee.py"))
+    repo_relative = os.path.relpath(os.path.join(REPO, "scripts"), outside_files.parent)
+    assert _run(command.format(tmp=outside_files, repo=REPO, repo_relative=repo_relative), REPO) is True
