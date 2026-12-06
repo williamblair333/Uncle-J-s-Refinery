@@ -2,6 +2,9 @@
 
 ---
 
+## 2026-12-06 — health warns when the stack venv drifts from uv.lock
+
+- **Added:** `scripts/lock_drift.py` (`just lock-drift`, and a health step that only warns). It runs `uv sync --locked --dry-run` (never a real sync) and reports packages outside both the lock and `config/venv-extras.txt`, and locked packages at another version. The extras list names what's installed outside the lock on purpose (langfuse, turbovec, pysqlite3 from vendored source); their dependencies are allowed through the venv's own metadata. The hint for drift points at `uv sync --inexact`, never bare `uv sync`, which strips the extras. A stalled `uv` times out after 90 s (`LOCK_DRIFT_TIMEOUT`) and health only warns, so it can't hang.
 ## 2026-12-06 — docs/SKILLS.md regenerated and kept current by a test
 
 - **Fixed:** `docs/SKILLS.md` had drifted since 2026-11-30 (3 skills uncounted, 4 descriptions out of date); regenerated. `tests/test_skills_md_fresh.py` now fails when it's stale, so a skill edit can't merge without regenerating. The generator no longer ends a description at "e.g." / "i.e." / "etc." / "vs" / "cf" (pin-upstream-gpu-tool was cut to "(e.g.").
