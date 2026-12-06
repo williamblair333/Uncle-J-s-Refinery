@@ -2,6 +2,10 @@
 
 ---
 
+## 2026-12-06 — red/green bench: 5 more skills (round 4)
+
+- **Added:** cases for occams-razor, skill-adoption-audit, red-team, slowest-loop-first and reading-screenshot-documents (10, 10, 8, 6, 5 Skill calls). All 5 grade red FAIL / green pass; 0 green failures; no grader changes. 27 of 87 global skills now have a case.
+
 ## 2026-12-06 — red/green bench: 5 more skills (round 3)
 
 - **Added:** cases for prior-art-check, product-focus-review, first-run-gate, referee and auditor, the next most-used global skills without one (14, 13, 13, 11, 11 Skill calls). All 5 grade red FAIL / green pass; 0 green failures; no grader changes. 22 of 87 global skills now have a case.

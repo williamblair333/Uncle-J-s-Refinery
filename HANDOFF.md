@@ -1,6 +1,10 @@
 # Handoff — Uncle J's Refinery
 
-## 2026-12-06 — red/green bench: 22 skills covered
+## 2026-12-06 — red/green bench: 27 skills covered
+
+- Round 4 added occams-razor, skill-adoption-audit, red-team, slowest-loop-first and reading-screenshot-documents (all show the skill is needed and works). The skills left are used fewer than 5 times each in the transcripts, so further rounds test rarely invoked skills.
+
+## 2026-12-06 — red/green bench: 22 skills covered (round 3)
 
 - Round 3 added prior-art-check, product-focus-review, first-run-gate, referee and auditor (all show the skill is needed and works). 65 global skills still have no case; each further round of 5 takes about 20 minutes of agy time.
 
