@@ -3,6 +3,10 @@
 ## 2026-12-06 — dreaming's off switch works
 
 - `DREAMING_ENABLED=0` in `state/dreaming.env`, or `dreaming` in `state/disabled-features`, now really stops the nightly dream. dream.sh logs the skip and exits before touching claude. Health shows na for dreaming on a host that never installed it, instead of a failure.
+## 2026-12-06 — every cron has an off switch
+
+- One line in `state/disabled-features` switches off any Refinery cron on this host. The six QF tags (#527) plus: uncle-j-jcodemunch-reindex, uncle-j-auto-maintain, uncle-j-jdocmunch-reindex, uncle-j-healthcheck-notify, uncle-j-agy-scratch-clean, uncle-j-gpu-watch (its --cron mode), uncle-j-memweave-sync, uncle-j-repo-scout, uncle-j-session-stats, uncle-j-stack-alerts-send, uncle-j-stack-alerts-poll and uncle-j-telegram-gateway. cron-catchup skips a switched-off job too. Delete the line to switch it back on.
+- Side effect to know: the post-merge hook calls the jcodemunch re-index script, so `uncle-j-jcodemunch-reindex` stops that too. Hooks still have no switch (frozen, on William's list).
 ## 2026-12-06 — memory search: hybrid weights fixed, two tracks
 
 - Cause of the 27.5 % memory recall: linear hybrid scoring where a channel that didn't return a chunk scores 0. With memweave's 0.7/0.3 and min_score 0.35, a perfect keyword-only hit tops out at 0.3 and is filtered. Now 0.6/0.4, min 0.2 (constants at the top of `scripts/memweave/mw_search.py`).

@@ -4,7 +4,11 @@
 set -uo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-PROJ_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+PROJ_ROOT="${QF_HEALTHCHECK_NOTIFY_ROOT:-$(cd "$SCRIPT_DIR/.." && pwd)}"
+if grep -qxF "uncle-j-healthcheck-notify" "$PROJ_ROOT/state/disabled-features" 2>/dev/null; then
+    printf 'switched off by state/disabled-features (%s)\n' "uncle-j-healthcheck-notify"
+    exit 0
+fi
 ENV_FILE="$PROJ_ROOT/.env"
 LOG="$PROJ_ROOT/state/healthcheck-notify.log"
 

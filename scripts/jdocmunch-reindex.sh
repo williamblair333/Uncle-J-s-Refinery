@@ -18,7 +18,11 @@
 set -uo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-PROJ_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+PROJ_ROOT="${QF_JDOCMUNCH_REINDEX_ROOT:-$(cd "$SCRIPT_DIR/.." && pwd)}"
+if grep -qxF "uncle-j-jdocmunch-reindex" "$PROJ_ROOT/state/disabled-features" 2>/dev/null; then
+    printf 'switched off by state/disabled-features (%s)\n' "uncle-j-jdocmunch-reindex"
+    exit 0
+fi
 JDOCMUNCH="$PROJ_ROOT/.venv/bin/jdocmunch-mcp"
 PY="$PROJ_ROOT/.venv/bin/python"
 IDX="$HOME/.doc-index/local"

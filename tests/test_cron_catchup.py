@@ -87,3 +87,37 @@ def test_corrupt_state_reads_as_not_done(tmp_path, monkeypatch):
     assert cron_catchup.read_state() == {}
     cron_catchup.write_state({"boot_id": "x"})
     assert cron_catchup.read_state() == {"boot_id": "x"}
+
+
+def test_disabled_job_is_skipped(tmp_path, monkeypatch, capsys):
+    state_dir = tmp_path / "state"
+    state_dir.mkdir()
+    (state_dir / "disabled-features").write_text("uncle-j-jcodemunch-reindex\n")
+    monkeypatch.setattr(cron_catchup, "ROOT", tmp_path)
+    monkeypatch.setattr(cron_catchup, "STATE", state_dir / "cron-catchup.json")
+    monkeypatch.setattr(cron_catchup, "LOCK", state_dir / "cron-catchup.lock")
+    monkeypatch.setattr(
+        cron_catchup,
+        "downtime_gap",
+        lambda: ("boot-1", datetime(2026, 10, 17, 22, 9), datetime(2026, 10, 18, 8, 6)),
+    )
+    monkeypatch.setattr(cron_catchup, "read_crontab", lambda: CRONTAB)
+
+    ran_cmds = []
+
+    class FakeResult:
+        returncode = 0
+
+    def fake_run(cmd, **kwargs):
+        ran_cmds.append(cmd)
+        return FakeResult()
+
+    monkeypatch.setattr(cron_catchup.subprocess, "run", fake_run)
+
+    rc = cron_catchup.main([])
+    assert rc == 0
+    assert len(ran_cmds) == 3
+    assert all("reindex.sh" not in cmd[2] for cmd in ran_cmds)
+    out = capsys.readouterr().out
+    assert "skip uncle-j-jcodemunch-reindex" in out
+    assert "uncle-j-jcodemunch-reindex" not in cron_catchup.read_state()["ran"]

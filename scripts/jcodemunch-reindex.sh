@@ -5,7 +5,11 @@
 set -uo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-PROJ_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+PROJ_ROOT="${QF_JCODEMUNCH_REINDEX_ROOT:-$(cd "$SCRIPT_DIR/.." && pwd)}"
+if grep -qxF "uncle-j-jcodemunch-reindex" "$PROJ_ROOT/state/disabled-features" 2>/dev/null; then
+    printf 'switched off by state/disabled-features (%s)\n' "uncle-j-jcodemunch-reindex"
+    exit 0
+fi
 JCODEMUNCH="$PROJ_ROOT/.venv/bin/jcodemunch-mcp"
 STAMP="$PROJ_ROOT/state/jcodemunch-last-indexed.sha"
 LOG="$PROJ_ROOT/state/jcodemunch-reindex.log"
