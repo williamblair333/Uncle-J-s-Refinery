@@ -99,10 +99,10 @@ standards:
     evidence: scripts/healthcheck-notify.sh
   - id: retrieval-recall-bench
     area: evaluation
-    bar: Memory and code retrieval have a fixed probe set with a recall@5 number, re-run after every stack upgrade
+    bar: Code, docs and memory retrieval have fixed probe sets and recall@5 scores, re-run after every stack upgrade
     why: retrieval is the core job; mempalace's was 0.18 and nobody has measured memweave's
-    status: open
-    evidence: the only recall bench was mempalace's (M0.5); nothing for memweave or jcodemunch
+    status: partial
+    evidence: scripts/recall_bench.py and tests/test_recall_bench.py cover known-item recall@5 for jcodemunch, jdocmunch and Memweave (just recall-bench; a drop of more than 10 points fails). First baseline 2026-12-05, 40 probes each - code 10 percent, docs 27.5 percent, memory 27.5 percent (bench/recall-baseline.json; memory probes stay in private state). Code is held down by duplicate trees under council/ that the index includes (a council copy ranks first for 33 of 40 probes). Partial because the re-run after every stack upgrade isn't wired into the upgrade path yet
   - id: host-drift
     area: operations
     bar: Every host (main, pi, tc-vmh-03) reports its Refinery commit, and health warns when one is behind main
@@ -149,8 +149,8 @@ standards:
     area: operations
     bar: Every state/*.jsonl and log is rotated or capped
     why: unbounded logs fill the disk on the Pi first
-    status: open
-    evidence: self-work.jsonl rotates (10-27); no check covers the other state files
+    status: partial
+    evidence: scripts/rotate_state.py, config/state-rotation.txt, tests/test_rotate_state.py, just rotate-state (cron pending)
 ideas:
   - id: nightly-chance-sweep
     idea: Run the local-model chance check (scripts/chance_check.py) overnight on the day's turn ends and send the flags, instead of blocking each stop; at a Stop hook it failed (about 4 of 12 flags real, 32 of 120 calls timed out with the GPU busy)

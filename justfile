@@ -17,6 +17,10 @@ test *args:
 audit:
     ./scripts/jscrub/audit-repo.sh
 
+# rotate state logs and expire old files (use --check to preview)
+rotate-state *args:
+    python3 scripts/rotate_state.py {{args}}
+
 # stack health: servers, indexes, crons, skills (quick; --full adds a ~30 s smoke test)
 health *args:
     ./healthcheck.sh {{args}}
@@ -256,3 +260,11 @@ inbox *args:
 
 offline-smoke:
     python3 scripts/offline_smoke.py
+
+# score fixed known-item retrieval probes
+recall-bench *args:
+    python3 scripts/recall_bench.py run {{args}}
+
+# seed known-item probes from the selected corpus
+recall-seed *args:
+    python3 scripts/recall_bench.py seed {{args}}

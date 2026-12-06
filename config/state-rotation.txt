@@ -1,0 +1,14 @@
+# kind path-or-glob limit keep
+file ~/.claude/state/langfuse_hook.log 10M 3
+file state/telegram-gateway.log 5M 4
+file state/memweave-sync.log 2M 3
+file state/jdocmunch-reindex.log 2M 3
+file state/jcodemunch-reindex.log 2M 3
+file state/post-merge.log 2M 3
+file state/auto-maintain.log 2M 3
+file state/session-start-autofix.log 1M 3
+file state/dreaming.log 1M 3
+file state/stack-alerts.log 1M 3
+file state/tools-sync.log 1M 3
+file ~/.claude/state/mcp-tool-log.txt 1M 3
+dir state/agy-logs 30d -

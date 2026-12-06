@@ -1,0 +1,315 @@
+#!/usr/bin/env python3
+"""Seed and score known-item probes against Refinery's retrieval indexes."""
+
+import argparse
+import ast
+from datetime import date
+from decimal import Decimal
+import io
+import json
+import os
+from pathlib import Path
+import random
+import re
+import selectors
+import subprocess
+import sys
+import tempfile
+import time
+import tokenize
+
+from offline_smoke import MCPClient, ROOT, SERVERS
+from recall_bench_lib import PHRASE_RUN, WORD, hit_at_k, phrase_is_clean, recall
+
+
+TARGETS = {
+    "code": ("jcodemunch", "search_symbols", "resolve_repo", "file"),
+    "docs": ("jdocmunch", "search_sections", "doc_resolve_repo", "doc_path"),
+    "memory": ("memweave", "memory_search", None, "path"),
+}
+TRACKED = {
+    "code": (":(glob)scripts/**/*.py",),
+    "docs": (":(glob)docs/**/*.md", ":(glob)*.md"),
+}
+PROBE_ID = re.compile(r"(?:code|docs|memory)-[0-9]+")
+WORD_SPAN = re.compile(WORD)
+
+
+def probe_path(root, target):
+    filename = f"recall-probes-{target}.json"
+    if target == "memory":
+        return Path.home() / ".local/state/quality-framework" / filename
+    return root / "bench" / filename
+
+
+def write_json(path, value):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(
+        mode="w", encoding="utf-8", dir=path.parent, delete=False
+    ) as stream:
+        temp = Path(stream.name)
+        try:
+            json.dump(value, stream, indent=2, ensure_ascii=False)
+            stream.write("\n")
+            stream.close()
+            temp.replace(path)
+        finally:
+            temp.unlink(missing_ok=True)
+
+
+def python_prose(source):
+    """Yield Python comments and actual module, class and function docstrings."""
+    try:
+        for token in tokenize.generate_tokens(io.StringIO(source).readline):
+            if token.type == tokenize.COMMENT:
+                yield token.string
+    except (tokenize.TokenError, SyntaxError):
+        pass
+    try:
+        tree = ast.parse(source)
+    except (SyntaxError, ValueError):
+        return
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
+            docstring = ast.get_docstring(node, clean=False)
+            if docstring:
+                yield docstring
+
+
+def candidate_phrases(prose):
+    for match in PHRASE_RUN.finditer(prose):
+        run = match.group()
+        words = list(WORD_SPAN.finditer(run))
+        # Overlapping windows keep candidate volume proportional to corpus size.
+        for start in range(0, len(words) - 3, 3):
+            end = words[min(start + 5, len(words) - 1)].end()
+            phrase = run[words[start].start():end]
+            if phrase_is_clean(phrase):
+                yield phrase.casefold()
+
+
+def build_probes(root, target, corpus, n, seed):
+    if target == "memory":
+        directory = corpus.expanduser().resolve()
+        if not directory.is_dir():
+            raise ValueError("memory corpus directory is missing")
+        paths = sorted(directory.rglob("*"))
+    else:
+        directory = root
+        tracked = subprocess.check_output(["git", "ls-files", "-z", "--", *TRACKED[target]], cwd=root)
+        paths = [root / os.fsdecode(name) for name in tracked.split(b"\0") if name]
+
+    documents = []
+    candidates = set()
+    for path in paths:
+        if path.resolve() != path or not path.is_file():
+            continue
+        source = path.read_text(encoding="utf-8", errors="replace")
+        if "\0" in source:
+            continue
+        name = path.name if target == "memory" else path.relative_to(root).as_posix()
+        documents.append((name, source.casefold()))
+        passages = python_prose(source) if target == "code" else (source,)
+        for passage in passages:
+            candidates.update(candidate_phrases(passage))
+
+    # Each file was read once. Check the complete cached content, including code
+    # outside comments and docstrings, for every selected candidate.
+    phrases = sorted(candidates)
+    random.Random(seed).shuffle(phrases)
+    probes = []
+    for phrase in phrases:
+        siblings = []
+        for name, content in documents:
+            if phrase in content:
+                siblings.append(name)
+                if len(siblings) > 3:
+                    break
+        if 1 <= len(siblings) <= 3:
+            probes.append({
+                "id": f"{target}-{len(probes) + 1:03d}",
+                "phrase": phrase,
+                "expect": sorted(set(siblings)),
+            })
+            if len(probes) == n:
+                break
+    return probes
+
+
+def tool_call(client, name, arguments):
+    client.deadline = time.monotonic() + 30
+    result = client.request("tools/call", {"name": name, "arguments": arguments})
+    if result.get("isError"):
+        raise ValueError(f"{name} returned an MCP error")
+    payload = result.get("structuredContent")
+    if payload is None:
+        payload = json.loads(next(block["text"] for block in result["content"]
+                                  if block["type"] == "text"))
+    if not isinstance(payload, dict) or "error" in payload:
+        raise ValueError(f"{name} returned a search or index error")
+    return payload
+
+
+def normalize_path(root, target, path):
+    path = Path(path.replace("\\", "/"))
+    if target == "memory":
+        return path.name
+    absolute = Path(os.path.abspath(root / path))
+    return absolute.relative_to(root).as_posix() if absolute.is_relative_to(root) else None
+
+
+def default_index_root(root):
+    if not (root / ".git").is_file():
+        return root
+    git_dir, common_dir = subprocess.check_output(
+        ["git", "rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir"],
+        cwd=root, text=True,
+    ).splitlines()
+    return Path(common_dir).parent if git_dir != common_dir else root
+
+
+def score_target(root, target, probes, k, commands, index_root=None):
+    server, search, resolver, field = TARGETS[target]
+    with selectors.DefaultSelector() as selector, subprocess.Popen(
+        commands[server], cwd=root, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+    ) as process:
+        try:
+            client = MCPClient(process, selector, time.monotonic() + 30)
+            client.request("initialize", {
+                "protocolVersion": "2025-06-18",
+                "capabilities": {},
+                "clientInfo": {"name": "recall-bench", "version": "1.0"},
+            })
+            client.send("notifications/initialized")
+            if not any(tool["name"] == search for tool in client.request("tools/list")["tools"]):
+                raise ValueError(f"tool unavailable: {search}")
+            result_root = root
+            args = {"k": k}
+            if resolver:
+                result_root = index_root if index_root is not None else default_index_root(root)
+                index = tool_call(client, resolver, {"path": str(result_root)})
+                if index.get("indexed") is False or index.get("is_indexed") is False:
+                    raise ValueError(f"{result_root} is not indexed; index it for {target} and retry")
+                if not index.get("repo") or index.get("ambiguous"):
+                    raise ValueError(f"could not resolve the {target} index for {result_root}")
+                # format=json: jcodemunch otherwise answers in its compact "#MUNCH/1" text encoding (first real
+                # run, 2026-12-05), which isn't JSON. Servers that don't know the key ignore it.
+                args = {"repo": index["repo"], "max_results": k, "format": "json"}
+
+            missed = []
+            for probe in probes:
+                rows = tool_call(client, search, {**args, "query": probe["phrase"]})["results"]
+                ranked = (normalize_path(result_root, target, row[field]) for row in rows)
+                expected = [normalize_path(root, target, path) for path in probe["expect"]]
+                if not hit_at_k(ranked, (path for path in expected if path is not None), k):
+                    missed.append(probe["id"])
+            return missed
+        finally:
+            process.kill()
+
+
+def compare_baseline(scores, baseline):
+    missing = scores.keys() - baseline.keys()
+    if missing:
+        print(f"Missing baseline for {', '.join(sorted(missing))}. Run with --update-baseline at k=5.")
+        return 2
+    regressions = [
+        target for target, score in scores.items()
+        if Decimal(str(score["recall"])) < Decimal(str(baseline[target]["recall"])) - Decimal("0.10")
+    ]
+    for target in regressions:
+        print(f"REGRESSION {target}: {baseline[target]['recall']:.2%} -> {scores[target]['recall']:.2%}")
+    return int(bool(regressions))
+
+
+def run(args, root, commands):
+    selected = (args.target,) if args.target else tuple(TARGETS)
+    index_root = args.index_root.expanduser().resolve() if args.index_root is not None else None
+    baseline_path = root / "bench/recall-baseline.json"
+    baseline = json.loads(baseline_path.read_text()) if baseline_path.is_file() else {}
+    if not args.update_baseline and any(target not in baseline for target in selected):
+        return compare_baseline(dict.fromkeys(selected), baseline)
+
+    scores = {}
+    for target in selected:
+        try:
+            probes = json.loads(probe_path(root, target).read_text(encoding="utf-8"))
+            if not probes or any(not PROBE_ID.fullmatch(probe["id"]) for probe in probes):
+                raise ValueError("empty probe set or invalid probe IDs")
+            missed = score_target(root, target, probes, args.k, commands, index_root)
+        except (OSError, ValueError, KeyError, TypeError, StopIteration,
+                subprocess.CalledProcessError) as error:
+            if target == "memory":
+                print("memory: could not score probes. Check the private seed file and Memweave index.",
+                      file=sys.stderr)
+            else:
+                print(f"{target}: could not score probes ({error})", file=sys.stderr)
+            return 2
+        count = len(probes)
+        hits = count - len(missed)
+        score = recall(hits, count)
+        scores[target] = {"recall": score, "probes": count, "date": date.today().isoformat()}
+        print(f"{target}: probes={count} hits={hits} recall@{args.k}={score:.2%}")
+        print(f"{target}: missed IDs: {', '.join(missed) or 'none'}")
+
+    if args.update_baseline:
+        write_json(baseline_path, {**baseline, **scores})
+        return 0
+    return compare_baseline(scores, baseline)
+
+
+def positive_int(value):
+    number = int(value)
+    if number < 1:
+        raise argparse.ArgumentTypeError("expected a positive integer")
+    return number
+
+
+def main(argv=None, *, root=ROOT, commands=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    subparsers = parser.add_subparsers(dest="command", required=True)
+    seed = subparsers.add_parser("seed")
+    seed.add_argument("--target", choices=TARGETS, required=True)
+    seed.add_argument("--n", type=positive_int, default=50)
+    seed.add_argument("--seed", type=int, default=20261205)
+    seed.add_argument("--corpus", type=Path, default=Path("~/.uncle-j-memory/memory"))
+    seed.add_argument("--output", type=Path, help="Override the private memory probe destination")
+    score = subparsers.add_parser("run")
+    score.add_argument("--target", choices=TARGETS)
+    score.add_argument("--k", type=positive_int, default=5)
+    score.add_argument("--index-root", type=Path,
+                       help="Checkout to resolve in the indexes (defaults to the main checkout)")
+    score.add_argument("--update-baseline", action="store_true")
+    args = parser.parse_args(argv)
+    root = root.resolve()
+    if args.command == "run":
+        if args.update_baseline and args.k != 5:
+            parser.error("--update-baseline requires --k 5")
+        return run(args, root, commands or {name: spec[0] for name, spec in SERVERS.items()})
+
+    target = args.target
+    if args.output and target != "memory":
+        parser.error("--output is only available for memory")
+    output = (args.output or probe_path(root, target)).expanduser().resolve()
+    if target == "memory" and (
+        output.is_relative_to(root) or any(
+            (parent / ".git").is_file() or (parent / ".git/HEAD").is_file()
+            for parent in output.parents
+        )
+    ):
+        parser.error("refusing to write memory probes inside a repository")
+    try:
+        probes = build_probes(root, target, args.corpus, args.n, args.seed)
+        if not probes:
+            raise ValueError("no distinctive phrases found")
+        write_json(output, probes)
+    except (OSError, ValueError, subprocess.CalledProcessError) as error:
+        print(f"{target}: seeding failed ({error})", file=sys.stderr)
+        return 2
+    print(f"{target}: seeded {len(probes)} of {args.n} requested probes")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

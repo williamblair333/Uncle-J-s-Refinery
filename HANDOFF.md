@@ -6,6 +6,18 @@
 - Result: **5 of 6 red FAIL / green PASS**; just-do-it's flaky-test case didn't pressure Gemini (red passed). 0 green failures. One criterion was fixed after the runs (it matched a negated 'Never run git add -A'); disclosed in review/quality-framework/stage4/skills-red-green.md, tested.
 - Caveat: red still carries agy's global routing rules, and green told the model to read the skill (triggering isn't tested).
 - Re-run: `python3 scripts/skill_red_green.py --run both --env-root <dir with red/ and green-<skill>/>`; grade only: `python3 scripts/skill_red_green.py`.
+## 2026-12-05 — known-item retrieval recall benchmark
+
+- `retrieval-recall-bench` is **partial** pending the first real baseline. With the three indexes ready, run `just recall-seed --target TARGET --n 50 --seed 20261205` for each of `code`, `docs` and `memory`, then run `just recall-bench --update-baseline`.
+- Keep the same probe files for subsequent `just recall-bench` runs after upgrades. Code and docs probes go under `bench/`. Memory probes stay in `~/.local/state/quality-framework/recall-probes-memory.json` and the baseline records only scores, counts and dates.
+
+- **First real baseline (2026-12-05, 40 probes each, recall@5):** code **10.0 %**, docs **27.5 %**, memory **27.5 %** (memweave; the STANDARDS item records mempalace's as 0.18). Scores in `bench/recall-baseline.json`; memory probes stay in `~/.local/state/quality-framework/` (the repo is public).
+- **Finding, code:** a duplicate copy under `council/item6-step3/` ranks #1 for 33 of 40 code probes; counting copies would be 12/40. `council/` is in `.git/info/exclude`, which the jcodemunch index doesn't honour. Excluding it from the index (follow-up) should lift code recall by about 20 points; re-baseline after.
+- Fixed during the first run: search_symbols needs `repo` (the fake server didn't enforce it; it does now), jcodemunch answers in `#MUNCH/1` text unless `format=json`, and phrases starting/ending on a stopword are rejected as fragments.
+
+## 2026-12-05 — state log rotation
+
+- Use `just rotate-state --check` to preview rotation and expiration. The daily 04:50 cron entry is pending installation. JSONL feeds are deliberately excluded because `scripts/qf_weekly_digest.py` and `scripts/qf_rate_limits.py` read them over multi-week windows.
 
 ## 2026-12-05 — STANDARDS status sync
 
