@@ -37,6 +37,7 @@ class FakeGiteaState:
     created_pr: dict[str, Any] = field(default_factory=lambda: {"number": 42})
     merge_code: int = 200
     merge_body: dict[str, Any] = field(default_factory=lambda: {"merged": True})
+    merge_responses: list[tuple[int, dict[str, Any]]] = field(default_factory=list)
     compare_delay: float = 0.0
     pr_delays: list[float] = field(default_factory=list)  # one per PR GET, in order; past the end, none
     status_delays: list[float] = field(default_factory=list)
@@ -127,7 +128,10 @@ class FakeGiteaServer:
                 elif self.path.startswith("/api/v1/repos/o/r/pulls/") and self.path.endswith("/merge"):
                     if state.merge_delay:
                         time.sleep(state.merge_delay)
-                    self._send_json(state.merge_code, state.merge_body)
+                    if state.merge_responses:
+                        self._send_json(*state.merge_responses.pop(0))
+                    else:
+                        self._send_json(state.merge_code, state.merge_body)
                 else:
                     self._send_json(404, {"message": "not found"})
 
@@ -309,6 +313,50 @@ def test_merge_405_reread_merged_exits_0_already_merged() -> None:
         proc = run_cli(srv, "merge", "13")
     assert proc.returncode == 0
     assert "already merged" in proc.stdout
+
+
+@pytest.mark.parametrize(
+    ("messages", "pr_after", "exit_code", "post_count", "output"),
+    [
+        (["Please TRY AGAIN LATER", None], {}, 0, 2, "merged PR #1"),
+        (["Please try again later"], {"state": "closed", "merged": True}, 0, 1, "merge landed despite"),
+        (["Changed protected files"], {}, 1, 1, "HTTP 405"),
+        (["Please try again later"] * 4, {}, 1, 4, "STOP: Gitea still busy after 3 retries"),
+        (["Please try again later"], {"head": {"sha": "new-sha"}}, 1, 1, "head changed"),
+        (["Please try again later"], {"state": "closed"}, 1, 1, "closed without merging"),
+    ],
+    ids=["retries", "already-landed", "protected-files", "exhausted", "head-changed", "closed"],
+)
+@pytest.mark.parametrize("command", ["merge", "merge-when-ready"])
+def test_merge_busy_reply(
+    command: str,
+    messages: list[str | None],
+    pr_after: dict[str, Any],
+    exit_code: int,
+    post_count: int,
+    output: str,
+) -> None:
+    open_pr = {"number": 1, "state": "open", "mergeable": True, "merged": False, "head": {"sha": "abc123"}}
+    state = FakeGiteaState(
+        pr_responses=[open_pr, {**open_pr, **pr_after}],
+        merge_responses=[
+            (405, {"message": message}) if message is not None else (200, {"merged": True})
+            for message in messages
+        ],
+    )
+    with FakeGiteaServer(state) as srv:
+        proc = run_cli(srv, command, "1", extra_env={"GITEA_BUSY_PAUSE": "0"})
+
+    assert proc.returncode == exit_code
+    assert output in proc.stdout
+    posts = [req for req in state.requests if req.method == "POST"]
+    assert [req.body for req in posts] == [{"Do": "merge", "head_commit_id": "abc123"}] * post_count
+    retry_notes = [line for line in proc.stdout.splitlines() if line.startswith("merge retried")]
+    assert retry_notes == (
+        [f"merge retried {post_count - 1} time(s) after Gitea said try again later"] if post_count > 1 else []
+    )
+    pr_reads = [req for req in state.requests if req.path == "/api/v1/repos/o/r/pulls/1"]
+    assert len(pr_reads) == 1 + sum(message is not None for message in messages)
 
 
 def test_merge_when_ready_polls_through_unmergeable_then_merges() -> None:

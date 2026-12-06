@@ -4,7 +4,7 @@
 
 ## 2026-12-06 — gitea_pr: one token re-read after a 401/403 while waiting
 
-- **Fixed:** a single HTTP 401 ended `merge-when-ready`. Waiting reads now re-resolve the token and retry once (counted in the output); a merge POST is never retried. New `GiteaAuthError`. Four tests, all red against the old script.
+- **Fixed:** a single HTTP 401 ended `merge-when-ready`. Waiting reads now re-resolve the token and retry once (counted in the output); a merge POST is never retried. New `GiteaAuthError`. A busy merge 405 ("try again later") is re-read, then re-POSTed up to 3 times with the same pinned head; other 405s stay final. The new tests are red against the old script, apart from the other-405-stays-final cases.
 
 ## 2026-12-06 — main checkout sync: health warns, `just sync-main` fixes the safe case
 

@@ -184,33 +184,54 @@ def _get_commit_status(base_url: str, token: str, repo: str, sha: str) -> str:
 
 def _attempt_merge(base_url: str, token: str, repo: str, pr: str, sha: str) -> int:
     """POST merge for a PR pinned to sha; verify real merge on non-200."""
+    retries = 0
     try:
-        code, _, raw = api_request(
-            base_url,
-            token,
-            "POST",
-            f"/api/v1/repos/{repo}/pulls/{pr}/merge",
-            payload={"Do": "merge", "head_commit_id": sha},
-            allow_error_status=True,
-        )
-    except GiteaTransientError as exc:
-        # No answer to the merge itself: it may have gone through. Re-read the PR before deciding, never retry
-        # the POST blind.
-        print(f"merge request got no answer ({exc}); re-reading PR #{pr}")
-        return _merged_after_lost_reply(base_url, token, repo, pr)
-    if code == 200:
-        print(f"merged PR #{pr}")
-        return 0
-    if code in (401, 403):
-        print(f"merge failed: HTTP {code}")
-        return 1
+        while True:
+            try:
+                code, data, raw = api_request(
+                    base_url,
+                    token,
+                    "POST",
+                    f"/api/v1/repos/{repo}/pulls/{pr}/merge",
+                    payload={"Do": "merge", "head_commit_id": sha},
+                    allow_error_status=True,
+                )
+            except GiteaTransientError as exc:
+                # The POST may have gone through. Re-read before deciding.
+                print(f"merge request got no answer ({exc}); re-reading PR #{pr}")
+                return _merged_after_lost_reply(base_url, token, repo, pr)
+            if code == 200:
+                print(f"merged PR #{pr}")
+                return 0
+            if code in (401, 403):
+                print(f"merge failed: HTTP {code}")
+                return 1
 
-    print(f"merge failed: HTTP {code} {raw}".strip())
-    pr_after = _get_pr(base_url, token, repo, pr)
-    if pr_after.get("state") == "closed" and pr_after.get("merged") is True:
-        print("already merged")
-        return 0
-    return 1
+            message = data.get("message") if isinstance(data, dict) else None
+            busy = code == 405 and isinstance(message, str) and "try again later" in message.casefold()
+            if not busy:
+                print(f"merge failed: HTTP {code} {raw.replace(token, '[redacted]')}".strip())
+
+            pr_after = _get_pr(base_url, token, repo, pr)
+            if pr_after.get("merged") is True and (busy or pr_after.get("state") == "closed"):
+                print(f"merge landed despite Gitea's busy reply for PR #{pr}" if busy else "already merged")
+                return 0
+            if not busy:
+                return 1
+            if pr_after.get("state") != "open":
+                print(f"STOP: PR #{pr} closed without merging after Gitea's busy reply")
+                return 1
+            if (pr_after.get("head") or {}).get("sha") != sha:
+                print(f"STOP: PR #{pr} head changed after Gitea's busy reply")
+                return 1
+            if retries == 3:
+                print("STOP: Gitea still busy after 3 retries")
+                return 1
+            time.sleep(float(os.environ.get("GITEA_BUSY_PAUSE") or 15))
+            retries += 1
+    finally:
+        if retries:
+            print(f"merge retried {retries} time(s) after Gitea said try again later")
 
 
 def _match_gate_pattern(path: str, pattern: str) -> bool:
