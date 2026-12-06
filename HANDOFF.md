@@ -1,5 +1,11 @@
 # Handoff — Uncle J's Refinery
 
+## 2026-12-05 — duplicate trees out of the jcodemunch index
+
+- `.jcodemunch.jsonc` (new): `extra_ignore_patterns` = `council/`, `council-pilot/`, `.claude/worktrees/`. Verified in the installed jcodemunch 1.108.529 source: `index_folder` loads the indexed folder's project config (`load_project_config(folder_path)`) and merges these patterns into the walk. Project configs may only tighten; this one only excludes paths (tested).
+- Why: `council/` is 290 MB of copied repo trees. A copy ranked #1 for 33 of 40 code recall probes. Measured on a duplicate-free index of the same tracked files: **code recall@5 10 % → 55 %** (22/40). The main checkout's index held 6,473 files against 469 for the tracked tree.
+- **After merge (manager):** pull the main checkout, then re-index it so the config takes effect, `invalidate_cache` then `index_folder` on /opt/proj/Uncle-J-s-Refinery (or `jcodemunch-mcp index` if the walk is over 2,000 files), and run `just recall-bench`: code should hold about 55 %. Until then the live index still contains council/.
+
 ## 2026-12-05 — known-item retrieval recall benchmark
 
 - `retrieval-recall-bench` is **partial** pending the first real baseline. With the three indexes ready, run `just recall-seed --target TARGET --n 50 --seed 20261205` for each of `code`, `docs` and `memory`, then run `just recall-bench --update-baseline`.

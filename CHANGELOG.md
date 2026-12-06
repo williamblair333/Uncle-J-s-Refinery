@@ -2,6 +2,10 @@
 
 ---
 
+## 2026-12-05 — duplicate trees kept out of the code index
+
+- **Changed:** new `.jcodemunch.jsonc` with `extra_ignore_patterns` for `council/`, `council-pilot/`, `.claude/worktrees/` (untracked duplicate trees, git-excluded only via `.git/info/exclude`, which the indexer doesn't read). Code recall@5 10 % → **55 %**; `bench/recall-baseline.json` code re-baselined.
+
 ## 2026-12-05 — known-item retrieval recall benchmark
 
 - Added `just recall-seed` and `just recall-bench` for known-item recall@5 across jcodemunch, jdocmunch and Memweave. Any matching document in the top five counts as a hit. A drop of more than 10 percentage points fails the benchmark.

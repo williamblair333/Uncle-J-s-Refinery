@@ -1,0 +1,14 @@
+// jcodemunch project config for Uncle J's Refinery (read by index_folder from the indexed folder:
+// tools/index_folder.py loads it with load_project_config(folder_path) and merges extra_ignore_patterns
+// into the walk; installed jcodemunch-mcp 1.108.529, config.py "extra_ignore_patterns": gitignore-style).
+// A project config may only tighten settings; these lines only exclude paths.
+{
+  // Untracked local trees that duplicate repo files. They are git-excluded via .git/info/exclude, which the
+  // indexer doesn't read (it honours .gitignore), so they were indexed: a council/ copy ranked #1 for 33 of
+  // 40 code probes in the 2026-12-05 recall bench, pushing the real file out of the top 5.
+  "extra_ignore_patterns": [
+    "council/",
+    "council-pilot/",
+    ".claude/worktrees/"
+  ]
+}

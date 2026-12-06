@@ -102,7 +102,7 @@ standards:
     bar: Code, docs and memory retrieval have fixed probe sets and recall@5 scores, re-run after every stack upgrade
     why: retrieval is the core job; mempalace's was 0.18 and nobody has measured memweave's
     status: partial
-    evidence: scripts/recall_bench.py and tests/test_recall_bench.py cover known-item recall@5 for jcodemunch, jdocmunch and Memweave (just recall-bench; a drop of more than 10 points fails). First baseline 2026-12-05, 40 probes each - code 10 percent, docs 27.5 percent, memory 27.5 percent (bench/recall-baseline.json; memory probes stay in private state). Code is held down by duplicate trees under council/ that the index includes (a council copy ranks first for 33 of 40 probes). Partial because the re-run after every stack upgrade isn't wired into the upgrade path yet
+    evidence: scripts/recall_bench.py and tests/test_recall_bench.py cover known-item recall@5 for jcodemunch, jdocmunch and Memweave (just recall-bench; a drop of more than 10 points fails). First baseline 2026-12-05, 40 probes each - code 10 percent, docs 27.5 percent, memory 27.5 percent (bench/recall-baseline.json; memory probes stay in private state). Code was held down by duplicate trees under council/ (a council copy ranked first for 33 of 40 probes); with them excluded via .jcodemunch.jsonc, code recall is 55 percent (re-baselined). Partial because the re-run after every stack upgrade isn't wired into the upgrade path yet
   - id: host-drift
     area: operations
     bar: Every host (main, pi, tc-vmh-03) reports its Refinery commit, and health warns when one is behind main
