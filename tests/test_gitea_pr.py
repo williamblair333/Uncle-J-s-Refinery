@@ -40,6 +40,8 @@ class FakeGiteaState:
     compare_delay: float = 0.0
     pr_delays: list[float] = field(default_factory=list)  # one per PR GET, in order; past the end, none
     status_delays: list[float] = field(default_factory=list)
+    pr_unauthorized_gets: int = 0
+    status_unauthorized_gets: int = 0
     merge_delay: float = 0.0
     requests: list[RecordedRequest] = field(default_factory=list)
     _pr_idx: int = 0
@@ -97,10 +99,18 @@ class FakeGiteaServer:
                 elif parsed.path == "/api/v1/repos/o/r/pulls" and "state=open" in parsed.query:
                     self._send_json(200, state.open_pulls)
                 elif parsed.path.startswith("/api/v1/repos/o/r/pulls/"):
+                    if state.pr_unauthorized_gets:
+                        state.pr_unauthorized_gets -= 1
+                        self._send_json(401, {"message": "unauthorized"})
+                        return
                     if state.pr_delays:
                         time.sleep(state.pr_delays.pop(0))
                     self._send_json(200, state.next_pr())
                 elif parsed.path.startswith("/api/v1/repos/o/r/commits/") and parsed.path.endswith("/status"):
+                    if state.status_unauthorized_gets:
+                        state.status_unauthorized_gets -= 1
+                        self._send_json(401, {"message": "unauthorized"})
+                        return
                     if state.status_delays:
                         time.sleep(state.status_delays.pop(0))
                     self._send_json(200, state.next_status())
@@ -531,3 +541,51 @@ def test_merge_post_without_reply_fails_when_the_re_read_shows_it_did_not_merge(
     assert proc.returncode == 1
     assert "not merged after the merge request got no answer" in proc.stdout
     assert len([r for r in state.requests if r.method == "POST" and r.path.endswith("/merge")]) == 1
+
+
+def test_merge_when_ready_refreshes_token_after_pr_401() -> None:
+    state = FakeGiteaState(pr_unauthorized_gets=1)
+    with FakeGiteaServer(state) as srv:
+        proc = run_cli(srv, "merge-when-ready", "1", "--interval", "0")
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert "1 token refresh(es) after HTTP 401" in proc.stdout
+    assert "merged PR #1" in proc.stdout
+    assert [(r.method, r.path) for r in state.requests] == [
+        ("GET", "/api/v1/repos/o/r/pulls/1"),
+        ("GET", "/api/v1/repos/o/r/pulls/1"),
+        ("GET", "/api/v1/repos/o/r/commits/abc123/status"),
+        ("POST", "/api/v1/repos/o/r/pulls/1/merge"),
+    ]
+
+
+def test_wait_ci_refreshes_token_after_status_401() -> None:
+    state = FakeGiteaState(status_unauthorized_gets=1)
+    with FakeGiteaServer(state) as srv:
+        proc = run_cli(srv, "wait-ci", "abc123", "--interval", "0")
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert "1 token refresh(es) after HTTP 401" in proc.stdout
+    assert "success" in proc.stdout.splitlines()
+    assert [r.path for r in state.requests] == ["/api/v1/repos/o/r/commits/abc123/status"] * 2
+
+
+def test_merge_when_ready_stops_after_two_pr_401s() -> None:
+    state = FakeGiteaState(pr_unauthorized_gets=2)
+    with FakeGiteaServer(state) as srv:
+        proc = run_cli(srv, "merge-when-ready", "1", "--interval", "0")
+    assert proc.returncode == 1
+    assert (
+        "STOP: Gitea refused the token twice (HTTP 401) on /api/v1/repos/o/r/pulls/1; "
+        "check `git credential fill` / GITEA_TOKEN"
+    ) in proc.stderr
+    assert "1 token refresh(es) after HTTP 401" in proc.stdout
+    assert [(r.method, r.path) for r in state.requests] == [("GET", "/api/v1/repos/o/r/pulls/1")] * 2
+
+
+def test_merge_when_ready_does_not_retry_merge_post_after_401() -> None:
+    state = FakeGiteaState(merge_code=401, merge_body={"message": f"refused token {SECRET_TOKEN}"})
+    with FakeGiteaServer(state) as srv:
+        proc = run_cli(srv, "merge-when-ready", "1", "--interval", "0")
+    assert proc.returncode == 1
+    assert "merge failed: HTTP 401" in proc.stdout
+    assert "token refresh" not in proc.stdout
+    assert [r.path for r in state.requests if r.method == "POST"] == ["/api/v1/repos/o/r/pulls/1/merge"]

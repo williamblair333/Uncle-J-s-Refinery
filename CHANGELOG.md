@@ -2,6 +2,10 @@
 
 ---
 
+## 2026-12-06 — gitea_pr: one token re-read after a 401/403 while waiting
+
+- **Fixed:** a single HTTP 401 ended `merge-when-ready`. Waiting reads now re-resolve the token and retry once (counted in the output); a merge POST is never retried. New `GiteaAuthError`. Four tests, all red against the old script.
+
 ## 2026-12-06 — regression tests for a third set of past incidents
 
 - **Added:** `tests/test_past_incidents_3.py`, five tests. `dream.sh`'s formatter runs on about 800 KB of traces with string observations. `pin-canary.sh` pins with no `claude` on PATH. With every MCP server down, health hints a restart and never `run:`. The three Langfuse checks skip when `LANGFUSE_PUBLIC_KEY` is absent. auto-maintain runs both reindexers non-fatally after its last committing step.

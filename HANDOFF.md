@@ -1,5 +1,8 @@
 # Handoff — Uncle J's Refinery
 
+## 2026-12-06 — gitea_pr waits survive a one-off 401
+
+- In `merge-when-ready` and `wait-ci`, a 401 or 403 on a waiting read re-reads the token (`GITEA_TOKEN` or `git credential fill`) and retries that read once. A second refusal stops with `STOP: Gitea refused the token twice …`. A merge POST is never re-sent on 401/403. Seen live 12-06 08:23, when the merge loop died on a single 401 and the token was fine on re-test.
 ## 2026-12-06 — a third set of past incidents gets regression tests
 
 - `tests/test_past_incidents_3.py` covers five more incidents: the dreaming formatter on 100 large traces with string observations, the canary pin with no `claude` binary, health's all-servers-down hint (restart, never `run: install.sh`), Langfuse checks skipping when Langfuse was never set up, and auto-maintain re-indexing after its own commits. Each one was red at its pre-fix revision. **Open, guard changes (frozen until William's hook review):** credential-guard still blocks a Python heredoc whose prose names the root home dir (the 2026-11-29 incident, still reproducible). grep-guard still blocks `for t in <other repo>/*.txt; do cat "$t"; done` from this repo (the 2026-11-29 caption-loop incident).

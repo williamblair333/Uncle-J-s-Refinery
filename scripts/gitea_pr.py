@@ -14,7 +14,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable, TypeVar
 
 GATE_PATH_PATTERNS: tuple[str, ...] = (
     "install.sh",
@@ -35,8 +35,16 @@ class GiteaAPIError(RuntimeError):
 
 
 class GiteaTransientError(GiteaAPIError):
-    """No answer at all: a read timeout or a connection error. Worth retrying while waiting; an HTTP error
-    status is an answer and stays a plain GiteaAPIError."""
+    """No answer at all due to a timeout or connection error."""
+
+
+class GiteaAuthError(GiteaAPIError):
+    """Gitea refused the supplied credentials."""
+
+    def __init__(self, code: int, path: str) -> None:
+        super().__init__(f"HTTP {code} on {path}")
+        self.code = code
+        self.path = path
 
 
 def _parse_remote_url(remote_url: str) -> tuple[str, str]:
@@ -137,6 +145,9 @@ def api_request(
             parsed = json.loads(raw) if raw.strip() else None
             return resp.status, parsed, raw
     except urllib.error.HTTPError as exc:
+        if not allow_error_status and exc.code in (401, 403):
+            exc.close()
+            raise GiteaAuthError(exc.code, path) from None
         raw = exc.read().decode("utf-8", errors="replace")
         if allow_error_status:
             parsed = None
@@ -190,6 +201,9 @@ def _attempt_merge(base_url: str, token: str, repo: str, pr: str, sha: str) -> i
     if code == 200:
         print(f"merged PR #{pr}")
         return 0
+    if code in (401, 403):
+        print(f"merge failed: HTTP {code}")
+        return 1
 
     print(f"merge failed: HTTP {code} {raw}".strip())
     pr_after = _get_pr(base_url, token, repo, pr)
@@ -394,6 +408,34 @@ def _note_retries(count: int) -> None:
         print(f"{count} transient read error(s) retried while waiting")
 
 
+ReadResult = TypeVar("ReadResult")
+
+
+class _WaitingReads:
+    def __init__(self, base_url: str, repo: str, token: str) -> None:
+        self.base_url = base_url
+        self.repo = repo
+        self.token = token
+        self.refresh_counts: dict[int, int] = {}
+
+    def read(self, fetch: Callable[[str, str, str, str], ReadResult], ref: str) -> ReadResult:
+        try:
+            return fetch(self.base_url, self.token, self.repo, ref)
+        except GiteaAuthError as exc:
+            self.token = resolve_token(self.base_url)
+            count = self.refresh_counts.get(exc.code, 0) + 1
+            self.refresh_counts[exc.code] = count
+            print(f"{count} token refresh(es) after HTTP {exc.code}")
+
+        try:
+            return fetch(self.base_url, self.token, self.repo, ref)
+        except GiteaAuthError as exc:
+            raise GiteaAPIError(
+                f"STOP: Gitea refused the token twice (HTTP {exc.code}) on {exc.path}; "
+                "check `git credential fill` / GITEA_TOKEN"
+            ) from None
+
+
 def cmd_merge(args: argparse.Namespace, base_url: str, repo: str, token: str) -> int:
     """Merge a PR if CI is success or empty, verifying HTTP 200."""
     pr_data = _get_pr(base_url, token, repo, str(args.pr))
@@ -413,27 +455,28 @@ def cmd_merge(args: argparse.Namespace, base_url: str, repo: str, token: str) ->
 def cmd_merge_when_ready(args: argparse.Namespace, base_url: str, repo: str, token: str) -> int:
     """Poll each PR until mergeable and CI success, then merge in order. A read that gets no answer while waiting
     (timeout, connection error) is retried until the deadline and counted; the merge POST is never retried blind."""
+    reads = _WaitingReads(base_url, repo, token)
     retries = 0
     for pr in args.prs:
         pr_str = str(pr)
         end_time = time.monotonic() + args.deadline
         while True:
             try:
-                pr_data = _get_pr(base_url, token, repo, pr_str)
+                pr_data = reads.read(_get_pr, pr_str)
                 if pr_data.get("state") == "closed":
                     print(f"PR #{pr_str} already closed; skipped")
                     break
 
                 sha = pr_data.get("head", {}).get("sha", "")
                 mergeable = pr_data.get("mergeable") is True
-                ci_state = _get_commit_status(base_url, token, repo, sha) if sha else ""
+                ci_state = reads.read(_get_commit_status, sha) if sha else ""
             except GiteaTransientError as exc:
                 retries += 1
                 print(f"transient: {exc}; retrying")
                 mergeable, ci_state, sha = False, "", ""
 
             if mergeable and ci_state == "success":
-                rc = _attempt_merge(base_url, token, repo, pr_str, sha)
+                rc = _attempt_merge(base_url, reads.token, repo, pr_str, sha)
                 if rc != 0:
                     _note_retries(retries)
                     return rc
@@ -454,11 +497,12 @@ def cmd_merge_when_ready(args: argparse.Namespace, base_url: str, repo: str, tok
 
 def cmd_wait_ci(args: argparse.Namespace, base_url: str, repo: str, token: str) -> int:
     """Poll commit status until non-pending and non-empty or deadline; reads with no answer are retried."""
+    reads = _WaitingReads(base_url, repo, token)
     end_time = time.monotonic() + args.deadline
     retries = 0
     while True:
         try:
-            ci_state = _get_commit_status(base_url, token, repo, args.sha)
+            ci_state = reads.read(_get_commit_status, args.sha)
         except GiteaTransientError as exc:
             retries += 1
             print(f"transient: {exc}; retrying")
