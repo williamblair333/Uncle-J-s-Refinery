@@ -1,6 +1,10 @@
 # Handoff — Uncle J's Refinery
 
 
+## 2026-12-05 — installer idempotence gate
+
+- The Docker run is pending. Use `just idempotence-gate --worktree` to include local edits or `just idempotence-gate` to test HEAD. Read `state/idempotence-gate.log` for installer output and snapshot diffs.
+
 ## 2026-12-05 — QF rate-control limits
 
 - L2 (delegate `status ERROR` streaks) and L4 (silent guards) page William through `scripts/qf-alert.sh` once per ISO week per backend or guard. L1, L3 and L5 appear in the weekly digest and the weekly-deduped backlog at `state/qf-rate-limits-backlog.md`.
