@@ -1,5 +1,9 @@
 # Handoff — Uncle J's Refinery
 
+## 2026-12-05 — state log rotation
+
+- Use `just rotate-state --check` to preview rotation and expiration. The daily 04:50 cron entry is pending installation. JSONL feeds are deliberately excluded because `scripts/qf_weekly_digest.py` and `scripts/qf_rate_limits.py` read them over multi-week windows.
+
 ## 2026-12-05 — STANDARDS status sync
 
 - `rate-control-limits` is **done**: #508 merged, the 06:20 cron installed. `installers-idempotent` stays **partial** honestly: the gate passed in a clean container (117 files, 36 hooks, 14 crontab lines identical), but it runs 6 of the 19 installers; the other 13 feature installers need secrets or services. `behaviour-bench-per-hook` stays **partial**: four Stop hooks are now labelled; SessionStart and live-state hooks still aren't replayed.
