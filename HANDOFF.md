@@ -1,5 +1,9 @@
 # Handoff — Uncle J's Refinery
 
+## 2026-12-06 — brief_lint content-fence fix; two prose cases still open
+
+- To pass literal paths to agy as text, put them in a fence labelled `content` (or text/md). Still open, same bug family: two strict xfails in `tests/test_brief_lint.py` from rhcsa-lab (11-27) where the content is in prose ("add this line to /etc/fstab: ...", "its %post section must run `...`"). This fix doesn't cover them; telling a write target from a read target in prose needs a riskier heuristic. Until then, put such content in a `content` fence.
+
 ## 2026-12-06 — jsonl readers ready for rotation (rotation itself not on yet)
 
 - The digest, rate limits and offload report read rotated `.gz` archives of the jsonl feeds; a truncated archive is skipped and noted, not fatal. Next: the config PR that lets `rotate_state.py` rotate those feeds. It must lift the script's own `.jsonl` refusal and show that copytruncate's small window (a write landing between copy and truncate is lost) is acceptable for counts-only feeds, or rotate by rename instead.

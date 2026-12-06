@@ -31,6 +31,10 @@ _BRANCH = re.compile(
     r"(?:git\s+|feature\s+)?branch\b|\bgit\s+(?:checkout|switch)\s+-[bc]\b|\bnew\s+(?:git\s+)?branch\s+`",
     re.I)
 _PATH = re.compile(r"(?<![\w/:.])(/(?!/)[^\s'\"`<>|;,)]+|~/[^\s'\"`<>|;,)]+)")
+# A fenced block labelled as literal content is text for agy to write, not something to read: flashcards that ask
+# "What belongs in /etc/modprobe.d?" name a path without asking for it. Shell, unlabelled and other fences are checked.
+_CONTENT_FENCE = re.compile(r"^(`{3,}|~{3,})[ \t]*(?:content|text|txt|plain|md|markdown)[ \t]*\n.*?^\1[ \t]*$",
+                            re.M | re.S | re.I)
 
 
 def load_rules(path: Path = PERMISSIONS) -> tuple[list[str], list[str], list[str]] | None:
@@ -137,10 +141,11 @@ def lint(prompt: str, cwd: str, rules=None) -> list[str]:
             break
     roots = [os.path.abspath(cwd)] + [r.rstrip("/") for r in (rules[2] if rules else [])]
     seen = set()
+    content = [f.span() for f in _CONTENT_FENCE.finditer(prompt)]
     for m in _PATH.finditer(prompt):
         raw = m.group(1).rstrip(".:!?")
         p = os.path.abspath(os.path.expanduser(raw))
-        if p in seen or _negated(prompt, m.start()):
+        if p in seen or _negated(prompt, m.start()) or any(a <= m.start() < b for a, b in content):
             continue
         seen.add(p)
         if not os.path.exists(p):
