@@ -6,6 +6,9 @@
 
 - **Fixed:** `scripts/memweave/mw_search.py` (the CLI and the MCP memory_search) sets the hybrid blend to vector 0.6 / text 0.4 with min_score 0.2. memweave's defaults (0.7 / 0.3, min 0.35) capped a keyword-only hit at 0.3, under the cutoff, so exact-phrase lookups returned nothing. Memory recall@5 27.5 % → 77.5 % (exact phrases), 46.7 % → 53.3 % (paraphrases). 0.5/0.5 was rejected: it scored 0 % on paraphrases at the default cutoff.
 - **Added:** a second memory bench track, `memory-paraphrase` (15 hand-written probes in private state), baseline 53.3 %. Tests: `tests/test_mw_search_config.py`, updated `tests/test_recall_bench.py`.
+## 2026-12-06 — uv.lock: jcodemunch-mcp 1.108.529, jdocmunch-mcp 1.153.0
+
+- **Changed:** `uv.lock` records the versions auto-maintain installed but left uncommitted: jcodemunch-mcp 1.108.510 → 1.108.529, jdocmunch-mcp 1.151.6 → 1.153.0 (the same as `uv pip list` in the stack venv). `uv lock --check` passes.
 
 ## 2026-12-06 — host drift report (hand-run)
 
