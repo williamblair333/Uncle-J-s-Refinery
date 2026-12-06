@@ -317,6 +317,27 @@ else
             ok "delete-guard PreToolUse hook already wired in settings.json"
         fi
 
+        # Wire publish-guard (Bash + publishing MCP tools): agents can't publish or upload
+        # anatomy-lab invention material (publish.mjs, claude.ai artifacts/Docs, Drive, Gmail,
+        # scp/rsync/rclone to a remote, curl/wget/gh uploads). No override: William publishes by
+        # hand. Exit 2 blocks; the wrapper falls back to a regex rather than failing open.
+        # Added 2026-12-05 (QF Stage 3).
+        _pubguard_already=$(jq '[.hooks.PreToolUse[]?.hooks[]?.command // ""] | map(select(contains("publish-guard"))) | length' "$_settings" 2>/dev/null || echo 0)
+        if [ "$_pubguard_already" -eq 0 ]; then
+            _tmp=$(mktemp)
+            jq '
+              .hooks.PreToolUse += [
+                {"matcher":"Bash|mcp__claude-artifacts__.*|mcp__claude_ai_.*","hooks":[{"type":"command","command":"bash ~/.claude/hooks/discipline/publish-guard.sh","timeout":10}]}
+              ]
+            ' "$_settings" > "$_tmp" \
+              && jq -e '.hooks.PreToolUse | length > 0' "$_tmp" >/dev/null \
+              && mv "$_tmp" "$_settings" \
+              && ok "publish-guard PreToolUse hook wired into settings.json" \
+              || { warn "jq transform failed — settings.json unchanged"; rm -f "$_tmp"; }
+        else
+            ok "publish-guard PreToolUse hook already wired in settings.json"
+        fi
+
         # Wire self-work-budget on its own key, for the same reason as credential-guard.
         # `|| exit 1` keeps a broken script (bash exit 2 = block) from denying every tool.
         _budget_already=$(jq '[.hooks.PreToolUse[]?.hooks[]?.command // ""] | map(select(contains("self-work-budget"))) | length' "$_settings" 2>/dev/null || echo 0)
