@@ -187,7 +187,13 @@ def _denied_in(cmd: str, cwd) -> bool:
         payload["cwd"] = str(cwd)
     r = subprocess.run(["bash", HOOK], input=json.dumps(payload), capture_output=True, text=True,
                        env=ENV)
+    assert r.returncode == 0, r.stderr
     return '"deny"' in r.stdout.replace(" ", "")
+
+
+def test_guard_denies_source_read_and_allows_ls_with_jq():
+    assert _denied_in("cat scripts/referee.py", REPO) is True
+    assert _denied_in("ls", REPO) is False
 
 
 SESSION_REPO_ALLOW = [

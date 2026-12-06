@@ -5,6 +5,7 @@ from __future__ import annotations
 import http.server
 import json
 import os
+import runpy
 import shutil
 import subprocess
 import sys
@@ -19,6 +20,13 @@ from typing import Any
 
 SCRIPT_PATH = Path(__file__).resolve().parent.parent / "scripts" / "gitea_pr.py"
 SECRET_TOKEN = "tok-SECRET-123"
+OLD_TOKEN = "tok-retired-456"
+NEW_TOKEN = "tok-replacement-789"
+THIRD_TOKEN = "tok-next-012"
+PR_PATH = "/api/v1/repos/o/r/pulls/1"
+STATUS_PATH = "/api/v1/repos/o/r/commits/abc123/status"
+BASE_PATH = "/api/v1/repos/o/r/branches/main"
+MERGE_PATH = f"{PR_PATH}/merge"
 NO_STATUSES = {"state": "pending", "total_count": 0, "statuses": None}
 
 
@@ -45,9 +53,11 @@ class FakeGiteaState:
     created_pr: dict[str, Any] = field(default_factory=lambda: {"number": 42})
     merge_code: int = 200
     merge_body: dict[str, Any] = field(default_factory=lambda: {"merged": True})
+    merge_responses: list[tuple[int, dict[str, Any]]] = field(default_factory=list)
     compare_delay: float = 0.0
     pr_delays: list[float] = field(default_factory=list)  # one per PR GET, in order; past the end, none
     status_delays: list[float] = field(default_factory=list)
+    get_auth_errors: dict[tuple[str, str], int] = field(default_factory=dict)
     merge_delay: float = 0.0
     requests: list[RecordedRequest] = field(default_factory=list)
     _pr_idx: int = 0
@@ -101,6 +111,10 @@ class FakeGiteaServer:
                 state.requests.append(
                     RecordedRequest("GET", self.path, self.headers.get("Authorization"), None)
                 )
+                auth_error = state.get_auth_errors.get((parsed.path, self.headers.get("Authorization", "")))
+                if auth_error:
+                    self._send_json(auth_error, {"message": "unauthorized"})
+                    return
                 if parsed.path == "/api/v1/repos/o/r":
                     self._send_json(200, {"default_branch": "main"})
                 elif parsed.path.startswith("/api/v1/repos/o/r/contents/"):
@@ -152,7 +166,10 @@ class FakeGiteaServer:
                 elif self.path.startswith("/api/v1/repos/o/r/pulls/") and self.path.endswith("/merge"):
                     if state.merge_delay:
                         time.sleep(state.merge_delay)
-                    self._send_json(state.merge_code, state.merge_body)
+                    if state.merge_responses:
+                        self._send_json(*state.merge_responses.pop(0))
+                    else:
+                        self._send_json(state.merge_code, state.merge_body)
                 else:
                     self._send_json(404, {"message": "not found"})
 
@@ -174,7 +191,7 @@ class FakeGiteaServer:
 _DEFAULT_CWD: Path | None = None
 
 
-def _init_git_repo_with_origin(root: Path) -> Path:
+def _init_git_repo_with_origin(root: Path, files: dict[str, str] | None = None) -> Path:
     """Create a bare origin repo (branch main) and a clean clone with an initial commit."""
     bare = root / "origin.git"
     clone = root / "clone"
@@ -182,8 +199,11 @@ def _init_git_repo_with_origin(root: Path) -> Path:
     subprocess.run(["git", "clone", str(bare), str(clone)], check=True, capture_output=True)
     subprocess.run(["git", "config", "user.name", "Test"], cwd=clone, check=True, capture_output=True)
     subprocess.run(["git", "config", "user.email", "test@example.com"], cwd=clone, check=True, capture_output=True)
-    (clone / "README.md").write_text("init\n", encoding="utf-8")
-    subprocess.run(["git", "add", "README.md"], cwd=clone, check=True, capture_output=True)
+    for rel_path, content in {"README.md": "init\n", **(files or {})}.items():
+        target = clone / rel_path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(content, encoding="utf-8")
+        subprocess.run(["git", "add", rel_path], cwd=clone, check=True, capture_output=True)
     subprocess.run(["git", "commit", "-m", "init"], cwd=clone, check=True, capture_output=True)
     subprocess.run(["git", "push", "-u", "origin", "main"], cwd=clone, check=True, capture_output=True)
     return clone
@@ -194,15 +214,21 @@ def _default_repo_cwd(tmp_path_factory: pytest.TempPathFactory) -> Any:
     """Provide a clean temp clone as default cwd so existing tests don't depend on caller cwd."""
     global _DEFAULT_CWD
     _DEFAULT_CWD = _init_git_repo_with_origin(tmp_path_factory.mktemp("default_repo"))
+    _git(_DEFAULT_CWD, "branch", "feat/x")
     yield
     _DEFAULT_CWD = None
 
 
+def _git(clone: Path, *args: str) -> None:
+    subprocess.run(["git", *args], cwd=clone, check=True, capture_output=True)
+
+
 def _make_repo_with_branch(
-    tmp_path: Path, files: dict[str, str], branch: str = "feat/x"
+    tmp_path: Path, files: dict[str, str], branch: str = "feat/x",
+    *, base_files: dict[str, str] | None = None,
 ) -> tuple[Path, str]:
     """Create a bare origin + clone, switch to branch, commit files, return (clone, head_sha)."""
-    clone = _init_git_repo_with_origin(tmp_path)
+    clone = _init_git_repo_with_origin(tmp_path, base_files)
     subprocess.run(["git", "checkout", "-b", branch], cwd=clone, check=True, capture_output=True)
     for rel_path, content in files.items():
         target = clone / rel_path
@@ -239,11 +265,13 @@ def run_cli(
         env=env,
         check=False,
     )
-    assert SECRET_TOKEN not in proc.stdout
-    assert SECRET_TOKEN not in proc.stderr
+    for token in (SECRET_TOKEN, OLD_TOKEN, NEW_TOKEN, THIRD_TOKEN):
+        assert token not in proc.stdout
+        assert token not in proc.stderr
     if expect_requests:
         assert server.state.requests
-    assert all(req.auth == f"token {SECRET_TOKEN}" for req in server.state.requests)
+    if env["GITEA_TOKEN"]:
+        assert all(req.auth == f"token {env['GITEA_TOKEN']}" for req in server.state.requests)
     return proc
 
 
@@ -569,6 +597,51 @@ def test_merge_405_reread_merged_exits_0_already_merged() -> None:
     assert "already merged" in proc.stdout
 
 
+@pytest.mark.parametrize(
+    ("messages", "pr_after", "exit_code", "post_count", "output"),
+    [
+        (["Please TRY AGAIN LATER", None], {}, 0, 2, "merged PR #1"),
+        (["Please try again later"], {"state": "closed", "merged": True}, 0, 1, "merge landed despite"),
+        (["Changed protected files"], {}, 1, 1, "HTTP 405"),
+        (["Please try again later"] * 4, {}, 1, 4, "STOP: Gitea still busy after 3 retries"),
+        (["Please try again later"], {"head": {"sha": "new-sha"}}, 1, 1, "head changed"),
+        (["Please try again later"], {"state": "closed"}, 1, 1, "closed without merging"),
+    ],
+    ids=["retries", "already-landed", "protected-files", "exhausted", "head-changed", "closed"],
+)
+@pytest.mark.parametrize("command", ["merge", "merge-when-ready"])
+def test_merge_busy_reply(
+    command: str,
+    messages: list[str | None],
+    pr_after: dict[str, Any],
+    exit_code: int,
+    post_count: int,
+    output: str,
+) -> None:
+    open_pr = {"number": 1, "state": "open", "mergeable": True, "merged": False, "head": {"sha": "abc123"}}
+    state = FakeGiteaState(
+        pr_responses=[open_pr, {**open_pr, **pr_after}],
+        status_responses=[{"state": "success"}],
+        merge_responses=[
+            (405, {"message": message}) if message is not None else (200, {"merged": True})
+            for message in messages
+        ],
+    )
+    with FakeGiteaServer(state) as srv:
+        proc = run_cli(srv, command, "1", extra_env={"GITEA_BUSY_PAUSE": "0"})
+
+    assert proc.returncode == exit_code
+    assert output in proc.stdout
+    posts = [req for req in state.requests if req.method == "POST"]
+    assert [req.body for req in posts] == [{"Do": "merge", "head_commit_id": "abc123"}] * post_count
+    retry_notes = [line for line in proc.stdout.splitlines() if line.startswith("merge retried")]
+    assert retry_notes == (
+        [f"merge retried {post_count - 1} time(s) after Gitea said try again later"] if post_count > 1 else []
+    )
+    pr_reads = [req for req in state.requests if req.path == "/api/v1/repos/o/r/pulls/1"]
+    assert len(pr_reads) == 1 + sum(message is not None for message in messages)
+
+
 def test_merge_when_ready_polls_through_unmergeable_then_merges() -> None:
     state = FakeGiteaState(
         pr_responses=[
@@ -737,6 +810,572 @@ def test_gate_triggers_on_matching_patterns(tmp_path: Path, changed_file: str) -
     assert not any(r.method == "POST" and r.path.endswith("/pulls") for r in state.requests)
 
 
+COMPLETE_RUNBOOK = """## Runbook
+### Get inputs
+Download the input file.
+### Install
+Copy the script into place.
+### Configure
+Set `INPUT_PATH`.
+### Verify
+Run it with the downloaded input.
+### Undo
+Remove the script.
+"""
+
+
+def _open_runbook_pr(
+    clone: Path, *, body_args: tuple[str, str] = ("--body", "Original body"),
+    extra_env: dict[str, str] | None = None,
+) -> tuple[subprocess.CompletedProcess[str], list[RecordedRequest]]:
+    state = FakeGiteaState()
+    env = {"GITEA_PR_NO_RUNBOOK": "", "GITEA_PR_GATE_OVERRIDE": "", **(extra_env or {})}
+    with FakeGiteaServer(state) as srv:
+        proc = run_cli(
+            srv, "open", "--head", "feat/x", "--title", "T", *body_args,
+            cwd=clone, extra_env=env, expect_requests=False,
+        )
+    return proc, [request for request in state.requests if request.method == "POST"]
+
+
+@pytest.fixture
+def open_runbook(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]):
+    """Exercise the CLI and real git operations with an in-process Gitea API stub."""
+    cli = runpy.run_path(str(SCRIPT_PATH))
+    main = cli["main"]
+
+    def open_pr(
+        clone: Path, *, body_args: tuple[str, str] = ("--body", "Original body"),
+        extra_env: dict[str, str] | None = None,
+    ) -> tuple[subprocess.CompletedProcess[str], list[RecordedRequest]]:
+        posts = []
+
+        def api_request(base_url, token, method, path, *, payload=None):
+            if method == "POST" and path.endswith("/pulls"):
+                posts.append(RecordedRequest(method, path, f"token {token}", payload))
+                return 201, {"number": 42}, {}
+            if method == "GET" and "/compare/" in path:
+                return 200, {"total_commits": 1}, {}
+            if method == "GET" and path.endswith("/pulls?state=open"):
+                return 200, [], {}
+            pytest.fail(f"Unexpected request: {method} {path}")
+
+        argv = ["open", "--head", "feat/x", "--title", "T", *body_args]
+        with monkeypatch.context() as patch:
+            patch.chdir(clone)
+            patch.setitem(main.__globals__, "api_request", api_request)
+            env = {
+                "GITEA_URL": "http://127.0.0.1", "GITEA_REPO": "o/r", "GITEA_TOKEN": SECRET_TOKEN,
+                "GITEA_PR_NO_RUNBOOK": "", "GITEA_PR_GATE_OVERRIDE": "", **(extra_env or {}),
+            }
+            for key, value in env.items():
+                patch.setenv(key, value)
+            returncode = main(argv)
+        output = capsys.readouterr()
+        return subprocess.CompletedProcess(argv, returncode, output.out, output.err), posts
+
+    return open_pr
+
+
+@pytest.mark.parametrize(
+    "path, content, kind",
+    [
+        ("justfile", "deploy:\n    @true\n", "recipe deploy"),
+        ("scripts/new.sh", "#!/bin/sh\n", "executable entry point"),
+        ("bin/new.py", 'if __name__ == "__main__":\n    pass\n', "executable entry point"),
+        ("hooks/nested/new.sh", "true\n", "hook entry point"),
+        ("scheduler.conf", "job = '0 3 * * *'\n", "schedule"),
+        ("scheduler.conf", "job = '*/15 * * * *'\n", "schedule"),
+        ("scheduler.conf", "command = crontab\n", "schedule"),
+        ("scheduler.conf", "command = tool --install-cron\n", "schedule"),
+        ("job.service", "[Service]\n", "schedule"),
+        ("job.timer", "[Timer]\n", "schedule"),
+        ("features/foo/install.sh", "true\n", "feature installer"),
+    ],
+)
+def test_runbook_gate_refuses_triggers_without_runbook(
+    tmp_path: Path, path: str, content: str, kind: str,
+) -> None:
+    clone, _ = _make_repo_with_branch(tmp_path, {path: content})
+    proc, posts = _open_runbook_pr(clone, extra_env={"GITEA_PR_GATE_OVERRIDE": "1"})
+    assert proc.returncode == 1
+    assert f"{path} ({kind})" in proc.stdout
+    assert "missing Get inputs" in proc.stdout
+    assert "README.md or docs/" in proc.stdout
+    assert not posts
+
+
+def test_runbook_gate_accepts_touched_readme(tmp_path: Path) -> None:
+    clone, _ = _make_repo_with_branch(
+        tmp_path, {"scripts/new.sh": "#!/bin/sh\n", "README.md": COMPLETE_RUNBOOK},
+    )
+    proc, posts = _open_runbook_pr(clone)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert [post.body["body"] for post in posts] == ["Original body"]
+
+
+def test_runbook_gate_accepts_existing_doc_that_names_entry_point(tmp_path: Path) -> None:
+    clone, _ = _make_repo_with_branch(
+        tmp_path, {"scripts/new.sh": "#!/bin/sh\n"},
+        base_files={"docs/x.md": f"Run `scripts/new.sh`.\n\n{COMPLETE_RUNBOOK}"},
+    )
+    proc, posts = _open_runbook_pr(clone / "scripts")
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert len(posts) == 1
+
+
+def test_runbook_gate_reports_missing_and_empty_steps(tmp_path: Path) -> None:
+    runbook = COMPLETE_RUNBOOK.split("### Undo")[0].replace("Copy the script into place.", "")
+    clone, _ = _make_repo_with_branch(
+        tmp_path, {"scripts/new.sh": "#!/bin/sh\n", "README.md": runbook},
+    )
+    proc, posts = _open_runbook_pr(clone)
+    assert proc.returncode == 1
+    assert "missing Undo" in proc.stdout
+    assert "empty Install" in proc.stdout
+    assert not posts
+
+
+@pytest.mark.parametrize(
+    "configure, allowed",
+    [("Use the defaults.", False), ("No settings", False),
+     ("No settings: it takes no options", True)],
+)
+def test_runbook_gate_checks_configure(tmp_path: Path, configure: str, allowed: bool) -> None:
+    runbook = COMPLETE_RUNBOOK.replace("### Configure\nSet `INPUT_PATH`.", f"**Configure:** {configure}")
+    clone, _ = _make_repo_with_branch(
+        tmp_path, {"scripts/new.sh": "#!/bin/sh\n", "README.md": runbook},
+    )
+    proc, posts = _open_runbook_pr(clone)
+    assert proc.returncode == (0 if allowed else 1)
+    assert len(posts) == int(allowed)
+    if not allowed:
+        assert "Configure needs" in proc.stdout
+
+
+@pytest.mark.parametrize("use_body_file", [False, True])
+def test_runbook_gate_refuses_body_only_runbook(tmp_path: Path, use_body_file: bool) -> None:
+    clone, _ = _make_repo_with_branch(tmp_path, {"scripts/new.sh": "#!/bin/sh\n"})
+    body_args = ("--body", COMPLETE_RUNBOOK)
+    if use_body_file:
+        body_file = tmp_path / "body.md"
+        body_file.write_text(COMPLETE_RUNBOOK, encoding="utf-8")
+        body_args = ("--body-file", str(body_file))
+    proc, posts = _open_runbook_pr(clone, body_args=body_args)
+    assert proc.returncode == 1
+    assert "must live in a repo doc" in proc.stdout
+    assert "PR body leaves the repo on merge" in proc.stdout
+    assert not posts
+
+
+def test_runbook_gate_override_appends_note(tmp_path: Path) -> None:
+    clone, _ = _make_repo_with_branch(tmp_path, {"scripts/new.sh": "#!/bin/sh\n"})
+    proc, posts = _open_runbook_pr(clone, extra_env={"GITEA_PR_NO_RUNBOOK": "report only"})
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert [post.body["body"] for post in posts] == [
+        "Original body\n\n> Runbook gate overridden: report only",
+    ]
+
+
+def test_runbook_gate_allows_edit_to_existing_script(tmp_path: Path) -> None:
+    clone, _ = _make_repo_with_branch(
+        tmp_path, {"scripts/old.sh": "#!/bin/sh\necho updated\n"},
+        base_files={"scripts/old.sh": "#!/bin/sh\n"},
+    )
+    proc, posts = _open_runbook_pr(clone)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert [post.body["body"] for post in posts] == ["Original body"]
+
+
+@pytest.mark.parametrize("line, command", [
+    ("0 3 * * * python3 scripts/nightly.py", "scripts/nightly.py"),
+    ("@daily just nightly", "just nightly"),
+])
+def test_runbook_schedule_requires_command_in_section(tmp_path: Path, line: str, command: str) -> None:
+    clone, _ = _make_repo_with_branch(
+        tmp_path, {"jobs": line + "\n"},
+        base_files={"README.md": f"Overview of `{command}`.\n\n{COMPLETE_RUNBOOK}"},
+    )
+    proc, posts = _open_runbook_pr(clone)
+    assert proc.returncode == 1 and "jobs (schedule)" in proc.stdout
+    assert not posts
+
+    documented = tmp_path / "documented"
+    documented.mkdir()
+    clone, _ = _make_repo_with_branch(
+        documented, {"jobs": line + "\n"},
+        base_files={"README.md": COMPLETE_RUNBOOK.replace("Run it", f"Run `{command}`")},
+    )
+    proc, posts = _open_runbook_pr(clone)
+    assert proc.returncode == 0 and len(posts) == 1
+
+
+def test_runbook_uses_requested_head_and_fetches_base(tmp_path: Path) -> None:
+    clone, _ = _make_repo_with_branch(tmp_path, {"scripts/new.sh": "#!/bin/sh\n"})
+    _git(clone, "checkout", "main")
+    _git(clone, "commit", "--allow-empty", "-m", "Advance origin main")
+    _git(clone, "push", "origin", "main")
+    _git(clone, "update-ref", "refs/remotes/origin/main", "main^")
+    proc, posts = _open_runbook_pr(clone)
+    assert proc.returncode == 1 and "scripts/new.sh" in proc.stdout
+    assert not posts
+    _git(clone, "merge-base", "--is-ancestor", "main", "origin/main")
+
+
+def test_open_fetches_and_gates_remote_only_head(tmp_path: Path, open_runbook) -> None:
+    clone, _ = _make_repo_with_branch(tmp_path, {"scripts/new.sh": "#!/bin/sh\n"})
+    _git(clone, "push", "origin", "feat/x")
+    _git(clone, "checkout", "main")
+    _git(clone, "branch", "-D", "feat/x")
+    _git(clone, "update-ref", "-d", "refs/remotes/origin/feat/x")
+    proc, posts = open_runbook(clone)
+    assert proc.returncode == 1 and "scripts/new.sh (executable entry point)" in proc.stdout
+    assert not posts
+    _git(clone, "rev-parse", "--verify", "refs/remotes/origin/feat/x")
+
+
+@pytest.mark.parametrize("base_state", ["cached", "missing", "override"])
+def test_open_handles_base_fetch_failure(tmp_path: Path, base_state: str, open_runbook) -> None:
+    files = (
+        {"scripts/new.sh": "#!/bin/sh\n"} if base_state == "override"
+        else {"docs/example.md": "Example\n"}
+    )
+    clone, _ = _make_repo_with_branch(tmp_path, files)
+    _git(clone, "remote", "set-url", "origin", str(tmp_path / "missing.git"))
+    if base_state != "cached":
+        _git(clone, "update-ref", "-d", "refs/remotes/origin/main")
+    env = {"GITEA_PR_NO_RUNBOOK": "origin offline"} if base_state == "override" else {}
+    proc, posts = open_runbook(clone, extra_env=env)
+    output = proc.stdout + proc.stderr
+    assert "could not fetch origin main" in output
+    assert proc.returncode == int(base_state == "missing"), output
+    assert len(posts) == int(base_state != "missing")
+    if base_state == "cached":
+        assert "warning:" in output and "refs/remotes/origin/main" in output
+    elif base_state == "missing":
+        assert "refusing:" in output and "runbook gate" not in output
+    else:
+        assert "Runbook gate overridden: origin offline" in posts[0].body["body"]
+
+
+@pytest.mark.parametrize("destination", ["scripts/new.sh", "features/x/install.sh"])
+def test_runbook_triggers_on_renamed_or_copied_entry_point(tmp_path: Path, destination: str) -> None:
+    clone = _init_git_repo_with_origin(tmp_path, {"old.sh": "#!/bin/sh\n"})
+    _git(clone, "checkout", "-b", "feat/x")
+    (clone / destination).parent.mkdir(parents=True)
+    _git(clone, "mv", "old.sh", destination)
+    _git(clone, "commit", "-m", "Move entry point")
+    proc, posts = _open_runbook_pr(clone, extra_env={"GITEA_PR_GATE_OVERRIDE": "1"})
+    assert proc.returncode == 1 and f"triggered by {destination}" in proc.stdout
+    assert not posts
+
+    # Editing the copy source makes Git report C100 for the destination.
+    _git(clone, "checkout", "-b", "copy", "main")
+    source = clone / "old.sh"
+    (clone / destination).parent.mkdir(parents=True, exist_ok=True)
+    (clone / destination).write_bytes(source.read_bytes())
+    source.write_text("#!/bin/sh\necho changed\n", encoding="utf-8")
+    _git(clone, "add", "old.sh", destination)
+    _git(clone, "commit", "-m", "Copy entry point")
+    _git(clone, "branch", "-f", "feat/x", "copy")
+    proc, posts = _open_runbook_pr(clone, extra_env={"GITEA_PR_GATE_OVERRIDE": "1"})
+    assert proc.returncode == 1 and f"triggered by {destination}" in proc.stdout
+    assert not posts
+
+
+@pytest.mark.parametrize("declaration, kind", [
+    ('deploy env="prod":\n    @true\n', "recipe deploy"),
+    ("mod deploy\n", "module deploy"),
+])
+def test_runbook_detects_default_parameter_and_module(tmp_path: Path, declaration: str, kind: str) -> None:
+    clone, _ = _make_repo_with_branch(tmp_path, {"justfile": declaration})
+    proc, posts = _open_runbook_pr(clone)
+    assert proc.returncode == 1 and kind in proc.stdout
+    assert not posts
+
+
+def test_runbook_ignores_existing_recipe_header_edit(tmp_path: Path) -> None:
+    clone, _ = _make_repo_with_branch(
+        tmp_path, {"justfile": "deploy env:\n    @true\n"},
+        base_files={"justfile": "deploy:\n    @true\n"},
+    )
+    proc, posts = _open_runbook_pr(clone)
+    assert proc.returncode == 0 and len(posts) == 1
+
+
+@pytest.mark.parametrize("line, is_schedule", [
+    ("1 2 3 4 5", False),
+    ("# uncle-j-nightly", False),
+    ("@daily bash scripts/nightly.sh", True),
+    ("@hourly cd /opt/project && just update", True),
+    ("@reboot /opt/project/scripts/start.sh", True),
+    ("@weekly python3 scripts/cleanup.py", True),
+])
+def test_runbook_distinguishes_cron_from_numeric_text(tmp_path: Path, line: str, is_schedule: bool) -> None:
+    clone, _ = _make_repo_with_branch(tmp_path, {"jobs": line + "\n"})
+    proc, posts = _open_runbook_pr(clone)
+    assert proc.returncode == int(is_schedule)
+    assert ("jobs (schedule)" in proc.stdout) == is_schedule
+    assert len(posts) == int(not is_schedule)
+
+
+@pytest.mark.parametrize("content, executable", [
+    ("if __name__ == '__main__':\n    pass\n", True),
+    ('# if __name__ == "__main__":\n', False),
+    ('note = """\nif __name__ == "__main__":\n"""\n', False),
+])
+def test_runbook_recognizes_real_python_main_guard(tmp_path: Path, content: str, executable: bool) -> None:
+    clone, _ = _make_repo_with_branch(tmp_path, {"bin/new.py": content})
+    proc, posts = _open_runbook_pr(clone)
+    assert proc.returncode == int(executable)
+    assert len(posts) == int(not executable)
+
+
+@pytest.mark.parametrize("files, reference", [
+    ({"scripts/new.sh": "#!/bin/sh\n"}, "other/new.sh"),
+    ({"justfile": "clean:\n    @true\n"}, "clean"),
+])
+def test_runbook_requires_full_entry_point_or_just_invocation(
+    tmp_path: Path, files: dict[str, str], reference: str,
+) -> None:
+    clone, _ = _make_repo_with_branch(
+        tmp_path, files, base_files={"README.md": COMPLETE_RUNBOOK.replace("Run it", f"Run `{reference}`")},
+    )
+    proc, posts = _open_runbook_pr(clone)
+    assert proc.returncode == 1 and "runbook gate triggered" in proc.stdout
+    assert not posts
+
+
+@pytest.mark.parametrize("heading", ["### Notes", "#### Example", "Notes\n-----", "####"])
+def test_runbook_heading_ends_previous_step(tmp_path: Path, heading: str) -> None:
+    clone, _ = _make_repo_with_branch(tmp_path, {
+        "scripts/new.sh": "#!/bin/sh\n",
+        "README.md": COMPLETE_RUNBOOK.replace("Copy the script", f"{heading}\nCopy the script"),
+    })
+    proc, posts = _open_runbook_pr(clone)
+    assert proc.returncode == 1 and "empty Install" in proc.stdout
+    assert not posts
+
+
+@pytest.mark.parametrize("original, replacement, problem", [
+    *[("Copy the script into place.", value, "empty Install")
+      for value in ("TBD", "-", "TODO", "n/a", "<!-- TODO -->", "...")],
+    ("Set `INPUT_PATH`.", "No settings to configure.", "Configure needs"),
+    *[("Set `INPUT_PATH`.", f"Set `{knob}`.", "")
+      for knob in ("TIMEOUT=60", "--timeout=60", "-c", "config/foo.toml", "$FOO_DIR")],
+])
+def test_runbook_requires_substantive_steps_and_accepts_real_knobs(
+    tmp_path: Path, original: str, replacement: str, problem: str,
+) -> None:
+    clone, _ = _make_repo_with_branch(tmp_path, {
+        "scripts/new.sh": "#!/bin/sh\n",
+        "README.md": COMPLETE_RUNBOOK.replace(original, replacement),
+    })
+    proc, posts = _open_runbook_pr(clone)
+    assert proc.returncode == int(bool(problem))
+    assert problem in proc.stdout
+    assert len(posts) == int(not problem)
+
+
+def test_runbook_inline_backticks_do_not_open_fence(tmp_path: Path) -> None:
+    clone, _ = _make_repo_with_branch(tmp_path, {
+        "scripts/new.sh": "#!/bin/sh\n",
+        "README.md": COMPLETE_RUNBOOK.replace("Copy the script into place.", "```copy```"),
+    })
+    proc, posts = _open_runbook_pr(clone)
+    assert proc.returncode == 0 and len(posts) == 1
+
+
+@pytest.mark.parametrize("command", [
+    "cd /opt/proj/Uncle-J-s-Refinery",
+    "echo .uncle-j-memory",
+    "echo UNCLE-J-AGY-START",
+    "crontab -l > updated",
+])
+def test_runbook_ignores_existing_script_schedule_mentions(tmp_path: Path, command: str, open_runbook) -> None:
+    clone, _ = _make_repo_with_branch(
+        tmp_path, {"scripts/old.sh": f"#!/bin/sh\n{command}\n"},
+        base_files={"scripts/old.sh": "#!/bin/sh\ncrontab -l > old\n"},
+    )
+    proc, posts = open_runbook(clone)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert len(posts) == 1
+
+
+def test_runbook_recognizes_only_trailing_case_sensitive_cron_label(tmp_path: Path, open_runbook) -> None:
+    clone, _ = _make_repo_with_branch(tmp_path, {"jobs": "0 3 * * * tool # uncle-j-foo\n"})
+    proc, posts = open_runbook(clone)
+    assert proc.returncode == 1 and "jobs (schedule)" in proc.stdout
+    assert not posts
+
+    (clone / "jobs").write_text("0 3 * * * tool # UNCLE-J-FOO\n"
+                               "0 3 * * * tool # uncle-j-foo disabled\n")
+    _git(clone, "commit", "-am", "Replace cron label with non-matching text")
+    proc, posts = open_runbook(clone)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert len(posts) == 1
+
+
+def test_runbook_preserves_html_comment_opener_in_fenced_code(tmp_path: Path, open_runbook) -> None:
+    clone, _ = _make_repo_with_branch(tmp_path, {
+        "scripts/new.sh": "#!/bin/sh\n",
+        "README.md": COMPLETE_RUNBOOK.replace(
+            "Copy the script into place.",
+            "<!--\n## Hidden heading\n-->\n~~~html\n<!--\n~~~\nCopy the script.",
+        ),
+    })
+    proc, posts = open_runbook(clone)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert len(posts) == 1
+
+
+def test_runbook_keeps_list_item_before_thematic_break(tmp_path: Path, open_runbook) -> None:
+    clone, _ = _make_repo_with_branch(tmp_path, {
+        "scripts/new.sh": "#!/bin/sh\n",
+        "README.md": COMPLETE_RUNBOOK.replace("Copy the script into place.", "- Copy the script.\n---"),
+    })
+    proc, posts = open_runbook(clone)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert len(posts) == 1
+
+
+@pytest.mark.parametrize("wrapper", [
+    "flock -n /tmp/nightly.lock", "env MODE=prod", "MODE=prod", "timeout 30",
+    "nice -n 10", "uv run", "ionice -c 3",
+])
+def test_runbook_detects_wrapped_cron_commands(tmp_path: Path, wrapper: str, open_runbook) -> None:
+    clone, _ = _make_repo_with_branch(tmp_path, {"jobs": f"0 3 * * * {wrapper} python3 scripts/nightly.py\n"})
+    proc, posts = open_runbook(clone)
+    assert proc.returncode == 1 and "jobs (schedule)" in proc.stdout
+    assert not posts
+
+
+@pytest.mark.parametrize("wrapper", ["nohup", "sudo", "stdbuf -oL", "setsid", "chronic"])
+def test_runbook_detects_direct_script_under_cron_wrapper(tmp_path: Path, wrapper: str, open_runbook) -> None:
+    clone, _ = _make_repo_with_branch(tmp_path, {"jobs": f"0 3 * * * {wrapper} ./scripts/nightly.py\n"})
+    proc, posts = open_runbook(clone)
+    assert proc.returncode == 1 and "jobs (schedule)" in proc.stdout
+    assert not posts
+
+
+@pytest.mark.parametrize("command", ["$HOME/bin/new-tool", "${HOME}/bin/new-tool", "~/bin/new-tool",
+                                     "new-tool", 'new-tool --mode "daily"', "$(get-tool)"])
+def test_runbook_requires_each_cron_command(tmp_path: Path, command: str, open_runbook) -> None:
+    for documented in (False, True):
+        repo = tmp_path / str(documented)
+        repo.mkdir()
+        reference = f" and `{command}`" if documented else ""
+        clone, _ = _make_repo_with_branch(
+            repo, {"jobs": f"0 3 * * * ./scripts/old.sh && {command}\n"},
+            base_files={"README.md": COMPLETE_RUNBOOK.replace("Run it", f"Run `scripts/old.sh`{reference}")},
+        )
+        proc, posts = open_runbook(clone)
+        if documented:
+            assert proc.returncode == 0, proc.stdout + proc.stderr
+            assert len(posts) == 1
+        else:
+            assert proc.returncode == 1 and "jobs (schedule)" in proc.stdout
+            assert not posts
+
+
+# Review round 3 (2026-12-06): a wrapped cron line whose command is documented was refused, a base that
+# could not be fetched or found skipped the clean-machine gate, and `<!--` in a code span blanked a runbook.
+@pytest.mark.parametrize("command, reference", [
+    ("flock -n /tmp/nightly.lock python3 scripts/nightly.py", "scripts/nightly.py"),
+    ("env MODE=prod python3 scripts/nightly.py", "scripts/nightly.py"),
+    ("MODE=prod python3 scripts/nightly.py", "scripts/nightly.py"),
+    ("timeout -s KILL 30 python3 scripts/nightly.py", "scripts/nightly.py"),
+    ("nice -n 10 ionice -c 3 python3 scripts/nightly.py", "scripts/nightly.py"),
+    ("uv run --with x python3 scripts/nightly.py", "scripts/nightly.py"),
+    ("/usr/bin/flock /tmp/nightly.lock -c 'python3 scripts/nightly.py'", "scripts/nightly.py"),
+    ("cd /opt/project && nohup timeout 30 scripts/nightly.py >> /tmp/log 2>&1", "scripts/nightly.py"),
+    ("cd /opt/project && just update >> /tmp/log 2>&1", "just update"),
+])
+def test_runbook_accepts_documented_wrapped_cron_command(
+    tmp_path: Path, command: str, reference: str, open_runbook,
+) -> None:
+    clone, _ = _make_repo_with_branch(
+        tmp_path, {"jobs": f"0 3 * * * {command}\n"},
+        base_files={"README.md": COMPLETE_RUNBOOK.replace("Run it", f"Run `{reference}`")},
+    )
+    proc, posts = open_runbook(clone)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert len(posts) == 1
+
+
+def test_runbook_override_without_any_base_still_needs_clean_machine_gate(tmp_path: Path, open_runbook) -> None:
+    clone, _ = _make_repo_with_branch(tmp_path, {"scripts/new.sh": "#!/bin/sh\n"})
+    _git(clone, "remote", "set-url", "origin", str(tmp_path / "missing.git"))
+    _git(clone, "update-ref", "-d", "refs/remotes/origin/main")
+    _git(clone, "branch", "-D", "main")
+    proc, posts = open_runbook(clone, extra_env={"GITEA_PR_NO_RUNBOOK": "origin offline"})
+    assert proc.returncode == 1 and "clean-machine gate" in proc.stdout, proc.stdout + proc.stderr
+    assert not posts
+
+    proc, posts = open_runbook(clone, extra_env={
+        "GITEA_PR_NO_RUNBOOK": "origin offline", "GITEA_PR_GATE_OVERRIDE": "1",
+    })
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    body = posts[0].body["body"]
+    assert "GITEA_PR_GATE_OVERRIDE=1" in body and "Runbook gate overridden: origin offline" in body
+
+
+@pytest.mark.parametrize("install", [
+    "Copy the script; `<!--` opens an HTML comment.",
+    "Copy the script; ``a `<!--` b`` is text.",
+])
+def test_runbook_inline_code_comment_opener_is_text(tmp_path: Path, install: str, open_runbook) -> None:
+    clone, _ = _make_repo_with_branch(tmp_path, {
+        "scripts/new.sh": "#!/bin/sh\n",
+        "README.md": COMPLETE_RUNBOOK.replace("Copy the script into place.", install),
+    })
+    proc, posts = open_runbook(clone)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert len(posts) == 1
+
+
+@pytest.mark.parametrize("install", [
+    "Copy `the\n<!-- still code --> script` into place.",
+    "Copy `the\n<!-- still code script` into place.",
+])
+def test_runbook_multiline_code_comment_opener_is_text(tmp_path: Path, install: str, open_runbook) -> None:
+    clone, _ = _make_repo_with_branch(tmp_path, {
+        "scripts/new.sh": "#!/bin/sh\n",
+        "README.md": COMPLETE_RUNBOOK.replace("Copy the script into place.", install),
+    })
+    proc, posts = open_runbook(clone)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert len(posts) == 1
+
+
+@pytest.mark.parametrize("install", [
+    "`` <!-- TODO -->",
+    "`\n`\n<!-- TODO: add instructions -->",
+    "`\n\n<!-- TODO: add instructions ` -->",
+])
+def test_runbook_comment_after_code_span_still_hides_text(tmp_path: Path, install: str, open_runbook) -> None:
+    clone, _ = _make_repo_with_branch(tmp_path, {
+        "scripts/new.sh": "#!/bin/sh\n",
+        "README.md": COMPLETE_RUNBOOK.replace("Copy the script into place.", install),
+    })
+    proc, posts = open_runbook(clone)
+    assert proc.returncode == 1 and "empty Install" in proc.stdout
+    assert not posts
+
+
+def test_runbook_accepts_both_just_module_recipe_invocations(tmp_path: Path, open_runbook) -> None:
+    for index, invocation in enumerate(("just deploy::nightly", "just deploy nightly")):
+        repo = tmp_path / str(index)
+        repo.mkdir()
+        clone, _ = _make_repo_with_branch(
+            repo, {"justfile": "mod deploy\n", "deploy.just": "nightly:\n    @true\n"},
+            base_files={"README.md": COMPLETE_RUNBOOK.replace("Run it", f"Run `{invocation}`")},
+        )
+        proc, posts = open_runbook(clone)
+        assert proc.returncode == 0, proc.stdout + proc.stderr
+        assert len(posts) == 1
+
+
 # ── q40/q49 (2026-12-06): a read that gets no answer while waiting is transient ─────────────────────────────────────
 # merge-when-ready died on one TimeoutError reading PR #569 although the PR was fine. Waits now retry reads with no
 # answer until the deadline and count them; a merge POST with no answer is re-read, never retried blind.
@@ -802,3 +1441,198 @@ def test_merge_post_without_reply_fails_when_the_re_read_shows_it_did_not_merge(
     assert proc.returncode == 1
     assert "not merged after the merge request got no answer" in proc.stdout
     assert len([r for r in state.requests if r.method == "POST" and r.path.endswith("/merge")]) == 1
+
+
+@pytest.fixture
+def rotating_credentials(tmp_path: Path) -> dict[str, str]:
+    token_file = tmp_path / "tokens"
+    token_file.write_text(f"{OLD_TOKEN}\n{NEW_TOKEN}\n{THIRD_TOKEN}\n", encoding="utf-8")
+    helper = tmp_path / "credential-helper"
+    helper.write_text(
+        '#!/bin/sh\n'
+        'read -r token < "$GITEA_TEST_TOKENS"\n'
+        'sed -i "1d" "$GITEA_TEST_TOKENS"\n'
+        'printf "username=test\\npassword=%s\\n" "$token"\n',
+        encoding="utf-8",
+    )
+    helper.chmod(0o700)
+    return {
+        "GITEA_TOKEN": "",
+        "GITEA_TEST_TOKENS": str(token_file),
+        "GIT_CONFIG_COUNT": "2",
+        "GIT_CONFIG_KEY_0": "credential.helper",
+        "GIT_CONFIG_VALUE_0": "",
+        "GIT_CONFIG_KEY_1": "credential.helper",
+        "GIT_CONFIG_VALUE_1": f'!"{helper}"',
+        "GIT_TERMINAL_PROMPT": "0",
+        "GITEA_BUSY_PAUSE": "0",
+    }
+
+
+def test_merge_when_ready_refreshes_token_after_pr_401(rotating_credentials: dict[str, str]) -> None:
+    state = FakeGiteaState(
+        get_auth_errors={(PR_PATH, f"token {OLD_TOKEN}"): 401},
+        status_responses=[{"state": "success"}],
+    )
+    with FakeGiteaServer(state) as srv:
+        proc = run_cli(srv, "merge-when-ready", "1", "--interval", "0", extra_env=rotating_credentials)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert "1 token refresh(es) after HTTP 401" in proc.stdout
+    assert "merged PR #1" in proc.stdout
+    assert [(r.method, r.path, r.auth) for r in state.requests] == [
+        ("GET", PR_PATH, f"token {OLD_TOKEN}"),
+        ("GET", PR_PATH, f"token {NEW_TOKEN}"),
+        ("GET", STATUS_PATH, f"token {NEW_TOKEN}"),
+        ("POST", MERGE_PATH, f"token {NEW_TOKEN}"),
+    ]
+
+
+def test_wait_ci_refreshes_token_after_status_401(rotating_credentials: dict[str, str]) -> None:
+    state = FakeGiteaState(
+        get_auth_errors={(STATUS_PATH, f"token {OLD_TOKEN}"): 401},
+        status_responses=[{"state": "success"}],
+    )
+    with FakeGiteaServer(state) as srv:
+        proc = run_cli(srv, "wait-ci", "abc123", "--interval", "0", extra_env=rotating_credentials)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert "1 token refresh(es) after HTTP 401" in proc.stdout
+    assert "success" in proc.stdout.splitlines()
+    assert [(r.method, r.path, r.auth) for r in state.requests] == [
+        ("GET", STATUS_PATH, f"token {OLD_TOKEN}"),
+        ("GET", STATUS_PATH, f"token {NEW_TOKEN}"),
+    ]
+
+
+def test_merge_when_ready_stops_after_two_pr_401s(rotating_credentials: dict[str, str]) -> None:
+    state = FakeGiteaState(get_auth_errors={
+        (PR_PATH, f"token {OLD_TOKEN}"): 401,
+        (PR_PATH, f"token {NEW_TOKEN}"): 401,
+    })
+    with FakeGiteaServer(state) as srv:
+        proc = run_cli(srv, "merge-when-ready", "1", "--interval", "0", extra_env=rotating_credentials)
+    assert proc.returncode == 1
+    assert f"STOP: Gitea refused the token twice (HTTP 401) on {PR_PATH}" in proc.stderr
+    assert "1 token refresh(es) after HTTP 401" in proc.stdout
+    assert [(r.method, r.path, r.auth) for r in state.requests] == [
+        ("GET", PR_PATH, f"token {OLD_TOKEN}"),
+        ("GET", PR_PATH, f"token {NEW_TOKEN}"),
+    ]
+
+
+@pytest.mark.parametrize("command", ["merge", "merge-when-ready"])
+def test_merge_stops_when_status_read_is_refused_after_pr_refresh(
+    rotating_credentials: dict[str, str], command: str,
+) -> None:
+    state = FakeGiteaState(
+        get_auth_errors={(PR_PATH, f"token {OLD_TOKEN}"): 401, (STATUS_PATH, f"token {NEW_TOKEN}"): 403},
+        status_responses=[{"state": "success"}],
+    )
+    with FakeGiteaServer(state) as srv:
+        proc = run_cli(srv, command, "1", extra_env=rotating_credentials)
+    assert proc.returncode == 1
+    assert f"STOP: Gitea refused the token twice (HTTP 403) on {STATUS_PATH}" in proc.stderr
+    assert [(r.method, r.path, r.auth) for r in state.requests] == [
+        ("GET", PR_PATH, f"token {OLD_TOKEN}"),
+        ("GET", PR_PATH, f"token {NEW_TOKEN}"),
+        ("GET", STATUS_PATH, f"token {NEW_TOKEN}"),
+    ]
+
+
+def test_merge_when_ready_redacts_old_and_new_tokens_after_refresh(rotating_credentials: dict[str, str]) -> None:
+    state = FakeGiteaState(
+        get_auth_errors={(PR_PATH, f"token {OLD_TOKEN}"): 401},
+        status_responses=[{"state": "success"}],
+        merge_code=500,
+        merge_body={"message": f"tokens: {OLD_TOKEN} {NEW_TOKEN}"},
+    )
+    with FakeGiteaServer(state) as srv:
+        proc = run_cli(srv, "merge-when-ready", "1", extra_env=rotating_credentials)
+    assert proc.returncode == 1
+    assert 'merge failed: HTTP 500 {"message": "tokens: [redacted] [redacted]"}' in proc.stdout
+
+
+@pytest.mark.parametrize("command", ["merge", "merge-when-ready"])
+@pytest.mark.parametrize("retry_guard", ["passes", "status-appears", "base-moves"])
+def test_no_ci_rechecks_guard_before_busy_retry_with_refreshed_token(
+    no_ci_script: Path, rotating_credentials: dict[str, str], command: str, retry_guard: str,
+) -> None:
+    base = (200, {"commit": {"id": "base123"}})
+    state = FakeGiteaState(
+        get_auth_errors={
+            (path, f"token {OLD_TOKEN}"): 401
+            for path in (PR_PATH, STATUS_PATH, BASE_PATH, "/api/v1/repos/o/r/git/trees/base123",
+                         "/api/v1/repos/o/r/git/trees/abc123")
+        },
+        status_responses=[NO_STATUSES, NO_STATUSES],
+        branch_responses={"main": [base, base, base]},
+        merge_responses=[(405, {"message": "Please try again later"})],
+    )
+    if retry_guard == "status-appears":
+        state.status_responses.append({"total_count": 1})
+    if retry_guard == "base-moves":
+        state.branch_responses["main"][-1] = (200, {"commit": {"id": "changed"}})
+
+    with FakeGiteaServer(state) as srv:
+        proc = run_cli(srv, command, "1", "--no-ci", script_path=no_ci_script, extra_env=rotating_credentials)
+
+    expected = [
+        ("GET", PR_PATH),
+        ("GET", PR_PATH),
+        ("GET", BASE_PATH),
+        ("GET", "/api/v1/repos/o/r/git/trees/base123?recursive=true"),
+        ("GET", "/api/v1/repos/o/r/git/trees/abc123?recursive=true"),
+        ("GET", STATUS_PATH),
+        ("GET", STATUS_PATH),
+        ("GET", BASE_PATH),
+        ("POST", MERGE_PATH),
+        ("GET", PR_PATH),
+        ("GET", STATUS_PATH),
+    ]
+    if retry_guard != "status-appears":
+        expected.append(("GET", BASE_PATH))
+    if retry_guard == "passes":
+        expected.append(("POST", MERGE_PATH))
+        assert proc.returncode == 0, proc.stdout + proc.stderr
+    else:
+        assert proc.returncode == 1
+        assert {
+            "status-appears": "STOP: head has 1 CI status",
+            "base-moves": "STOP: base main moved",
+        }[retry_guard] in proc.stdout
+    assert [(r.method, r.path) for r in state.requests] == expected
+    assert [r.auth for r in state.requests] == [f"token {OLD_TOKEN}"] + [f"token {NEW_TOKEN}"] * (len(expected) - 1)
+
+
+def test_merge_when_ready_does_not_retry_merge_post_after_401() -> None:
+    state = FakeGiteaState(
+        status_responses=[{"state": "success"}],
+        merge_code=401,
+        merge_body={"message": f"refused token {SECRET_TOKEN}"},
+    )
+    with FakeGiteaServer(state) as srv:
+        proc = run_cli(srv, "merge-when-ready", "1", "--interval", "0")
+    assert proc.returncode == 1
+    assert "merge failed: HTTP 401" in proc.stdout
+    assert "token refresh" not in proc.stdout
+    assert [(r.method, r.path) for r in state.requests] == [
+        ("GET", PR_PATH), ("GET", STATUS_PATH), ("POST", MERGE_PATH),
+    ]
+
+
+def test_merge_does_not_retry_merge_post_after_403(rotating_credentials: dict[str, str]) -> None:
+    state = FakeGiteaState(
+        get_auth_errors={(PR_PATH, f"token {OLD_TOKEN}"): 401},
+        status_responses=[{"state": "success"}],
+        merge_code=403,
+        merge_body={"message": f"refused tokens {OLD_TOKEN} {NEW_TOKEN}"},
+    )
+    with FakeGiteaServer(state) as srv:
+        proc = run_cli(srv, "merge", "1", extra_env=rotating_credentials)
+    assert proc.returncode == 1
+    assert "merge failed: HTTP 403" in proc.stdout
+    assert [(r.method, r.path, r.auth) for r in state.requests] == [
+        ("GET", PR_PATH, f"token {OLD_TOKEN}"),
+        ("GET", PR_PATH, f"token {NEW_TOKEN}"),
+        ("GET", STATUS_PATH, f"token {NEW_TOKEN}"),
+        ("POST", MERGE_PATH, f"token {NEW_TOKEN}"),
+    ]
