@@ -20,6 +20,13 @@ from typing import Any
 
 SCRIPT_PATH = Path(__file__).resolve().parent.parent / "scripts" / "gitea_pr.py"
 SECRET_TOKEN = "tok-SECRET-123"
+OLD_TOKEN = "tok-retired-456"
+NEW_TOKEN = "tok-replacement-789"
+THIRD_TOKEN = "tok-next-012"
+PR_PATH = "/api/v1/repos/o/r/pulls/1"
+STATUS_PATH = "/api/v1/repos/o/r/commits/abc123/status"
+BASE_PATH = "/api/v1/repos/o/r/branches/main"
+MERGE_PATH = f"{PR_PATH}/merge"
 NO_STATUSES = {"state": "pending", "total_count": 0, "statuses": None}
 
 
@@ -46,9 +53,11 @@ class FakeGiteaState:
     created_pr: dict[str, Any] = field(default_factory=lambda: {"number": 42})
     merge_code: int = 200
     merge_body: dict[str, Any] = field(default_factory=lambda: {"merged": True})
+    merge_responses: list[tuple[int, dict[str, Any]]] = field(default_factory=list)
     compare_delay: float = 0.0
     pr_delays: list[float] = field(default_factory=list)  # one per PR GET, in order; past the end, none
     status_delays: list[float] = field(default_factory=list)
+    get_auth_errors: dict[tuple[str, str], int] = field(default_factory=dict)
     merge_delay: float = 0.0
     requests: list[RecordedRequest] = field(default_factory=list)
     _pr_idx: int = 0
@@ -102,6 +111,10 @@ class FakeGiteaServer:
                 state.requests.append(
                     RecordedRequest("GET", self.path, self.headers.get("Authorization"), None)
                 )
+                auth_error = state.get_auth_errors.get((parsed.path, self.headers.get("Authorization", "")))
+                if auth_error:
+                    self._send_json(auth_error, {"message": "unauthorized"})
+                    return
                 if parsed.path == "/api/v1/repos/o/r":
                     self._send_json(200, {"default_branch": "main"})
                 elif parsed.path.startswith("/api/v1/repos/o/r/contents/"):
@@ -153,7 +166,10 @@ class FakeGiteaServer:
                 elif self.path.startswith("/api/v1/repos/o/r/pulls/") and self.path.endswith("/merge"):
                     if state.merge_delay:
                         time.sleep(state.merge_delay)
-                    self._send_json(state.merge_code, state.merge_body)
+                    if state.merge_responses:
+                        self._send_json(*state.merge_responses.pop(0))
+                    else:
+                        self._send_json(state.merge_code, state.merge_body)
                 else:
                     self._send_json(404, {"message": "not found"})
 
@@ -249,11 +265,13 @@ def run_cli(
         env=env,
         check=False,
     )
-    assert SECRET_TOKEN not in proc.stdout
-    assert SECRET_TOKEN not in proc.stderr
+    for token in (SECRET_TOKEN, OLD_TOKEN, NEW_TOKEN, THIRD_TOKEN):
+        assert token not in proc.stdout
+        assert token not in proc.stderr
     if expect_requests:
         assert server.state.requests
-    assert all(req.auth == f"token {SECRET_TOKEN}" for req in server.state.requests)
+    if env["GITEA_TOKEN"]:
+        assert all(req.auth == f"token {env['GITEA_TOKEN']}" for req in server.state.requests)
     return proc
 
 
@@ -577,6 +595,51 @@ def test_merge_405_reread_merged_exits_0_already_merged() -> None:
         proc = run_cli(srv, "merge", "13")
     assert proc.returncode == 0
     assert "already merged" in proc.stdout
+
+
+@pytest.mark.parametrize(
+    ("messages", "pr_after", "exit_code", "post_count", "output"),
+    [
+        (["Please TRY AGAIN LATER", None], {}, 0, 2, "merged PR #1"),
+        (["Please try again later"], {"state": "closed", "merged": True}, 0, 1, "merge landed despite"),
+        (["Changed protected files"], {}, 1, 1, "HTTP 405"),
+        (["Please try again later"] * 4, {}, 1, 4, "STOP: Gitea still busy after 3 retries"),
+        (["Please try again later"], {"head": {"sha": "new-sha"}}, 1, 1, "head changed"),
+        (["Please try again later"], {"state": "closed"}, 1, 1, "closed without merging"),
+    ],
+    ids=["retries", "already-landed", "protected-files", "exhausted", "head-changed", "closed"],
+)
+@pytest.mark.parametrize("command", ["merge", "merge-when-ready"])
+def test_merge_busy_reply(
+    command: str,
+    messages: list[str | None],
+    pr_after: dict[str, Any],
+    exit_code: int,
+    post_count: int,
+    output: str,
+) -> None:
+    open_pr = {"number": 1, "state": "open", "mergeable": True, "merged": False, "head": {"sha": "abc123"}}
+    state = FakeGiteaState(
+        pr_responses=[open_pr, {**open_pr, **pr_after}],
+        status_responses=[{"state": "success"}],
+        merge_responses=[
+            (405, {"message": message}) if message is not None else (200, {"merged": True})
+            for message in messages
+        ],
+    )
+    with FakeGiteaServer(state) as srv:
+        proc = run_cli(srv, command, "1", extra_env={"GITEA_BUSY_PAUSE": "0"})
+
+    assert proc.returncode == exit_code
+    assert output in proc.stdout
+    posts = [req for req in state.requests if req.method == "POST"]
+    assert [req.body for req in posts] == [{"Do": "merge", "head_commit_id": "abc123"}] * post_count
+    retry_notes = [line for line in proc.stdout.splitlines() if line.startswith("merge retried")]
+    assert retry_notes == (
+        [f"merge retried {post_count - 1} time(s) after Gitea said try again later"] if post_count > 1 else []
+    )
+    pr_reads = [req for req in state.requests if req.path == "/api/v1/repos/o/r/pulls/1"]
+    assert len(pr_reads) == 1 + sum(message is not None for message in messages)
 
 
 def test_merge_when_ready_polls_through_unmergeable_then_merges() -> None:
@@ -1378,3 +1441,198 @@ def test_merge_post_without_reply_fails_when_the_re_read_shows_it_did_not_merge(
     assert proc.returncode == 1
     assert "not merged after the merge request got no answer" in proc.stdout
     assert len([r for r in state.requests if r.method == "POST" and r.path.endswith("/merge")]) == 1
+
+
+@pytest.fixture
+def rotating_credentials(tmp_path: Path) -> dict[str, str]:
+    token_file = tmp_path / "tokens"
+    token_file.write_text(f"{OLD_TOKEN}\n{NEW_TOKEN}\n{THIRD_TOKEN}\n", encoding="utf-8")
+    helper = tmp_path / "credential-helper"
+    helper.write_text(
+        '#!/bin/sh\n'
+        'read -r token < "$GITEA_TEST_TOKENS"\n'
+        'sed -i "1d" "$GITEA_TEST_TOKENS"\n'
+        'printf "username=test\\npassword=%s\\n" "$token"\n',
+        encoding="utf-8",
+    )
+    helper.chmod(0o700)
+    return {
+        "GITEA_TOKEN": "",
+        "GITEA_TEST_TOKENS": str(token_file),
+        "GIT_CONFIG_COUNT": "2",
+        "GIT_CONFIG_KEY_0": "credential.helper",
+        "GIT_CONFIG_VALUE_0": "",
+        "GIT_CONFIG_KEY_1": "credential.helper",
+        "GIT_CONFIG_VALUE_1": f'!"{helper}"',
+        "GIT_TERMINAL_PROMPT": "0",
+        "GITEA_BUSY_PAUSE": "0",
+    }
+
+
+def test_merge_when_ready_refreshes_token_after_pr_401(rotating_credentials: dict[str, str]) -> None:
+    state = FakeGiteaState(
+        get_auth_errors={(PR_PATH, f"token {OLD_TOKEN}"): 401},
+        status_responses=[{"state": "success"}],
+    )
+    with FakeGiteaServer(state) as srv:
+        proc = run_cli(srv, "merge-when-ready", "1", "--interval", "0", extra_env=rotating_credentials)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert "1 token refresh(es) after HTTP 401" in proc.stdout
+    assert "merged PR #1" in proc.stdout
+    assert [(r.method, r.path, r.auth) for r in state.requests] == [
+        ("GET", PR_PATH, f"token {OLD_TOKEN}"),
+        ("GET", PR_PATH, f"token {NEW_TOKEN}"),
+        ("GET", STATUS_PATH, f"token {NEW_TOKEN}"),
+        ("POST", MERGE_PATH, f"token {NEW_TOKEN}"),
+    ]
+
+
+def test_wait_ci_refreshes_token_after_status_401(rotating_credentials: dict[str, str]) -> None:
+    state = FakeGiteaState(
+        get_auth_errors={(STATUS_PATH, f"token {OLD_TOKEN}"): 401},
+        status_responses=[{"state": "success"}],
+    )
+    with FakeGiteaServer(state) as srv:
+        proc = run_cli(srv, "wait-ci", "abc123", "--interval", "0", extra_env=rotating_credentials)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert "1 token refresh(es) after HTTP 401" in proc.stdout
+    assert "success" in proc.stdout.splitlines()
+    assert [(r.method, r.path, r.auth) for r in state.requests] == [
+        ("GET", STATUS_PATH, f"token {OLD_TOKEN}"),
+        ("GET", STATUS_PATH, f"token {NEW_TOKEN}"),
+    ]
+
+
+def test_merge_when_ready_stops_after_two_pr_401s(rotating_credentials: dict[str, str]) -> None:
+    state = FakeGiteaState(get_auth_errors={
+        (PR_PATH, f"token {OLD_TOKEN}"): 401,
+        (PR_PATH, f"token {NEW_TOKEN}"): 401,
+    })
+    with FakeGiteaServer(state) as srv:
+        proc = run_cli(srv, "merge-when-ready", "1", "--interval", "0", extra_env=rotating_credentials)
+    assert proc.returncode == 1
+    assert f"STOP: Gitea refused the token twice (HTTP 401) on {PR_PATH}" in proc.stderr
+    assert "1 token refresh(es) after HTTP 401" in proc.stdout
+    assert [(r.method, r.path, r.auth) for r in state.requests] == [
+        ("GET", PR_PATH, f"token {OLD_TOKEN}"),
+        ("GET", PR_PATH, f"token {NEW_TOKEN}"),
+    ]
+
+
+@pytest.mark.parametrize("command", ["merge", "merge-when-ready"])
+def test_merge_stops_when_status_read_is_refused_after_pr_refresh(
+    rotating_credentials: dict[str, str], command: str,
+) -> None:
+    state = FakeGiteaState(
+        get_auth_errors={(PR_PATH, f"token {OLD_TOKEN}"): 401, (STATUS_PATH, f"token {NEW_TOKEN}"): 403},
+        status_responses=[{"state": "success"}],
+    )
+    with FakeGiteaServer(state) as srv:
+        proc = run_cli(srv, command, "1", extra_env=rotating_credentials)
+    assert proc.returncode == 1
+    assert f"STOP: Gitea refused the token twice (HTTP 403) on {STATUS_PATH}" in proc.stderr
+    assert [(r.method, r.path, r.auth) for r in state.requests] == [
+        ("GET", PR_PATH, f"token {OLD_TOKEN}"),
+        ("GET", PR_PATH, f"token {NEW_TOKEN}"),
+        ("GET", STATUS_PATH, f"token {NEW_TOKEN}"),
+    ]
+
+
+def test_merge_when_ready_redacts_old_and_new_tokens_after_refresh(rotating_credentials: dict[str, str]) -> None:
+    state = FakeGiteaState(
+        get_auth_errors={(PR_PATH, f"token {OLD_TOKEN}"): 401},
+        status_responses=[{"state": "success"}],
+        merge_code=500,
+        merge_body={"message": f"tokens: {OLD_TOKEN} {NEW_TOKEN}"},
+    )
+    with FakeGiteaServer(state) as srv:
+        proc = run_cli(srv, "merge-when-ready", "1", extra_env=rotating_credentials)
+    assert proc.returncode == 1
+    assert 'merge failed: HTTP 500 {"message": "tokens: [redacted] [redacted]"}' in proc.stdout
+
+
+@pytest.mark.parametrize("command", ["merge", "merge-when-ready"])
+@pytest.mark.parametrize("retry_guard", ["passes", "status-appears", "base-moves"])
+def test_no_ci_rechecks_guard_before_busy_retry_with_refreshed_token(
+    no_ci_script: Path, rotating_credentials: dict[str, str], command: str, retry_guard: str,
+) -> None:
+    base = (200, {"commit": {"id": "base123"}})
+    state = FakeGiteaState(
+        get_auth_errors={
+            (path, f"token {OLD_TOKEN}"): 401
+            for path in (PR_PATH, STATUS_PATH, BASE_PATH, "/api/v1/repos/o/r/git/trees/base123",
+                         "/api/v1/repos/o/r/git/trees/abc123")
+        },
+        status_responses=[NO_STATUSES, NO_STATUSES],
+        branch_responses={"main": [base, base, base]},
+        merge_responses=[(405, {"message": "Please try again later"})],
+    )
+    if retry_guard == "status-appears":
+        state.status_responses.append({"total_count": 1})
+    if retry_guard == "base-moves":
+        state.branch_responses["main"][-1] = (200, {"commit": {"id": "changed"}})
+
+    with FakeGiteaServer(state) as srv:
+        proc = run_cli(srv, command, "1", "--no-ci", script_path=no_ci_script, extra_env=rotating_credentials)
+
+    expected = [
+        ("GET", PR_PATH),
+        ("GET", PR_PATH),
+        ("GET", BASE_PATH),
+        ("GET", "/api/v1/repos/o/r/git/trees/base123?recursive=true"),
+        ("GET", "/api/v1/repos/o/r/git/trees/abc123?recursive=true"),
+        ("GET", STATUS_PATH),
+        ("GET", STATUS_PATH),
+        ("GET", BASE_PATH),
+        ("POST", MERGE_PATH),
+        ("GET", PR_PATH),
+        ("GET", STATUS_PATH),
+    ]
+    if retry_guard != "status-appears":
+        expected.append(("GET", BASE_PATH))
+    if retry_guard == "passes":
+        expected.append(("POST", MERGE_PATH))
+        assert proc.returncode == 0, proc.stdout + proc.stderr
+    else:
+        assert proc.returncode == 1
+        assert {
+            "status-appears": "STOP: head has 1 CI status",
+            "base-moves": "STOP: base main moved",
+        }[retry_guard] in proc.stdout
+    assert [(r.method, r.path) for r in state.requests] == expected
+    assert [r.auth for r in state.requests] == [f"token {OLD_TOKEN}"] + [f"token {NEW_TOKEN}"] * (len(expected) - 1)
+
+
+def test_merge_when_ready_does_not_retry_merge_post_after_401() -> None:
+    state = FakeGiteaState(
+        status_responses=[{"state": "success"}],
+        merge_code=401,
+        merge_body={"message": f"refused token {SECRET_TOKEN}"},
+    )
+    with FakeGiteaServer(state) as srv:
+        proc = run_cli(srv, "merge-when-ready", "1", "--interval", "0")
+    assert proc.returncode == 1
+    assert "merge failed: HTTP 401" in proc.stdout
+    assert "token refresh" not in proc.stdout
+    assert [(r.method, r.path) for r in state.requests] == [
+        ("GET", PR_PATH), ("GET", STATUS_PATH), ("POST", MERGE_PATH),
+    ]
+
+
+def test_merge_does_not_retry_merge_post_after_403(rotating_credentials: dict[str, str]) -> None:
+    state = FakeGiteaState(
+        get_auth_errors={(PR_PATH, f"token {OLD_TOKEN}"): 401},
+        status_responses=[{"state": "success"}],
+        merge_code=403,
+        merge_body={"message": f"refused tokens {OLD_TOKEN} {NEW_TOKEN}"},
+    )
+    with FakeGiteaServer(state) as srv:
+        proc = run_cli(srv, "merge", "1", extra_env=rotating_credentials)
+    assert proc.returncode == 1
+    assert "merge failed: HTTP 403" in proc.stdout
+    assert [(r.method, r.path, r.auth) for r in state.requests] == [
+        ("GET", PR_PATH, f"token {OLD_TOKEN}"),
+        ("GET", PR_PATH, f"token {NEW_TOKEN}"),
+        ("GET", STATUS_PATH, f"token {NEW_TOKEN}"),
+        ("POST", MERGE_PATH, f"token {NEW_TOKEN}"),
+    ]
