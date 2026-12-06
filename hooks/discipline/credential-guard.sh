@@ -97,10 +97,38 @@ strip_data_heredocs() {
     }'
 }
 
+# A commit message is text, not a path (q63 item 2, 2026-12-06). Only when the WHOLE
+# command is `git [-C <dir>] commit` with known no-argument flags and -m/--message values
+# that bash can't expand (single quotes, or double quotes with no $ ` \) are those values
+# replaced by a placeholder; the -C dir and everything else is still matched. Anything
+# chained, piped, multi-line, or with another flag is judged exactly as before. A first
+# attempt that parsed shell and Python let 41 real reads through (agy review); keep this
+# rule a whole-command regex.
+strip_commit_messages() {
+  local c=$1 q1 q2 msg flag opt re re2
+  [[ "$c" == *$'\n'* || "$c" == *$'\r'* ]] && return 1
+  q1="'[^'\\\\]*'"
+  q2='"[^"$`\\]*"'
+  msg="($q1|$q2)"
+  # No -a/--all: it commits tracked changes, which a message naming them may describe.
+  flag='(-q|--quiet|-s|--signoff|-n|--no-verify|--no-gpg-sign|--allow-empty|--allow-empty-message|--amend|--no-edit|-v|--verbose)'
+  opt="([[:space:]]+$flag|[[:space:]]+(-m|--message)[[:space:]]+$msg|[[:space:]]+--message=$msg)"
+  # The -C dir must be literal: the guard sees ~ and $ unexpanded.
+  re="^[[:space:]]*git([[:space:]]+-C[[:space:]]+[A-Za-z0-9_./-]+)?[[:space:]]+commit$opt+[[:space:]]*$"
+  [[ "$c" =~ $re ]] || return 1
+  re2="(-m|--message)([[:space:]]+|=)$msg"
+  while [[ "$c" =~ $re2 ]]; do
+    c=${c/"${BASH_REMATCH[0]}"/-m MSG}
+  done
+  printf '%s' "$c"
+}
+
 if [[ "$TOOL" == "Bash" ]]; then
   CANDS=$(jq -r '.tool_input.command // empty' <<<"$INPUT" 2>/dev/null) || exit 1
+  if _msgless=$(strip_commit_messages "$CANDS" 2>/dev/null); then
+    CANDS=$_msgless
   # Fail closed: if the strip step breaks, match the whole command as before.
-  if _stripped=$(strip_data_heredocs <<<"$CANDS" 2>/dev/null); then
+  elif _stripped=$(strip_data_heredocs <<<"$CANDS" 2>/dev/null); then
     CANDS=$_stripped
   fi
 else

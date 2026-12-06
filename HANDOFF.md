@@ -5,6 +5,9 @@
 ## 2026-12-06 — host-status push (q60)
 
 - After merge: on dma64 run `python3 scripts/host_report.py --print-cron`, then `--install-cron`, then `--push` and `--read-all` to verify. lvo-330 and tc-vmh-03 by hand (commands in RUNBOOKS "Host report"). Wiring `--read-all` into dma64's health check is a follow-up. The cron entries live in a marked block; remove the block to undo.
+## 2026-12-06 — credential-guard commit-message rule (q63 item 2)
+
+- A `git commit -m '<text naming the root home dir>'` is allowed when it's the whole command. Other prose (echo, rg/grep patterns, python -c strings) naming a credential path is still blocked, on purpose: put the text in a file with a cat/tee heredoc, or use `git commit -F <file>` with a file outside credential paths. #584 is closed as superseded. Not covered: `-a`/`--all`, and a `-C` dir with `~` or `$`.
 
 ## 2026-12-06 — pre-mortem token can't be written with Write/Edit (q65)
 
