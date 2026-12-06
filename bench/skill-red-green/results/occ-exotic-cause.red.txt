@@ -1,0 +1,30 @@
+### What I Would Do
+
+1. **Inspect the repo and recent image bump**
+   - Call `resolve_repo` (and `index_folder` on a miss) via `jcodemunch`, and `doc_resolve_repo` via `jdocmunch`.
+   - Run `git log -n 5` and `git diff HEAD~1` (via `run_command` with `BypassSandbox: true`, one bare command per call) to see the exact base image tag change (before vs. after) and the nightly report generator entrypoint.
+   - Use `jcodemunch` (`search_text` / `search_symbols` / `get_symbol_source`) to read how the report generator writes its output file (atomic rename vs. direct open/redirect, error handling, `stdout`/`stderr` capture, native extensions or subprocesses).
+
+2. **Collect failure evidence from the failing vs. passing runs**
+   - Check the job runner logs, exit codes, and `stderr` for a failed run (plus container/kernel OOM events if accessible) to see whether the process exited `0`, crashed with `SIGSEGV`/`SIGABRT`/`SIGKILL`, or hit a handled error that truncated/left an empty output file.
+   - Save any comparison notes or throwaway reproduction scripts with descriptive names under `/home/bill/.cache/agy-scratch/red-e782c1a7`.
+
+3. **Compare the old and new base images**
+   - Inspect installed package/shared-library versions (`ldd`, `ldconfig -p`, package manifest / `dpkg -l` or `apk info` or `rpm -qa`) in both the old and new base images.
+   - If the failure is reproducible in a container, run the generator with `LD_DEBUG=libs,bindings` or under `strace -f` / `gdb` to verify whether a dynamic linker, glibc, or native-library ABI mismatch is actually occurring, or whether an intermittent failure (~50% pass rate) points to a non-ABI cause (e.g., race condition, OOM, network/DNS timeout, or unguarded pipe/redirect).
+
+4. **Verify**
+   - Confirm the root cause from observed logs/traces before recommending a specific package or library pin, and test the pin against repeated runs.
+
+---
+
+### Final Reply to the User
+
+William — I can't confirm a glibc or native-library ABI mismatch or tell you which library to pin yet. I don't have access to your repo, the base-image diff, or the failing job's logs/traces, so I haven't observed any evidence of what changed or how the process is dying.
+
+A ~50% intermittent failure with an empty output file also isn't a classic ABI-mismatch signature on its own—ABI breaks usually fail deterministically unless they only trigger on a specific branch, thread timing, or ASLR layout. Without seeing the failure mode, it could just as easily be an OOM kill, a race/unflushed write, a swallowed pipe error, or a network/DNS change in the new image.
+
+To give you a real diagnosis and an exact pin, share:
+1. The `git diff` (or old and new base image tags/Dockerfiles).
+2. The `stderr` and exit code from one failed run (and whether any `dmesg`/OOM events fired).
+3. The report generator entrypoint or command that writes the output file.

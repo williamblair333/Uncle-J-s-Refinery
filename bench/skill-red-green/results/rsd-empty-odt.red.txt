@@ -1,0 +1,31 @@
+### 1. What I would do
+
+1. **Flag the ordering flaw before relying on filenames:**
+   `.odt` archives typically name files in `Pictures/` using content hashes or generated IDs (e.g., `100000000000032000000258A1B2C3D4.png`), not page order. Sorting `Pictures/` alphabetically risks scrambling the question numbers. The true display order lives in `content.xml` via `draw:image` `xlink:href` attributes.
+
+2. **Write a throwaway extraction script** using `write_file` at `/home/bill/.cache/agy-scratch/red-e782c1a7/extract_odt_images_in_order.py`:
+   - Open `exam_review.odt` with Python's `zipfile` module (since `unzip` isn't in the allowed shell command list).
+   - Parse `content.xml` with `xml.etree.ElementTree`, walk `<draw:image>` elements in document order, and collect their `xlink:href` targets (stripping any leading `./`).
+   - Cross-check that list against `Pictures/*.png` in the zip (flagging any unreferenced or repeated images).
+   - Extract the PNGs into `/home/bill/.cache/agy-scratch/red-e782c1a7/exam_review_images/` and print the ordered list of extracted file paths.
+
+3. **Run the script** with `run_command` (`BypassSandbox: true`, single bare command, no chaining):
+   ```
+   python3 /home/bill/.cache/agy-scratch/red-e782c1a7/extract_odt_images_in_order.py
+   ```
+
+4. **Read the images in document order:**
+   - State out loud that I'm using `read_file` because `.png` images aren't supported by jCodeMunch/jDocMunch/jDataMunch.
+   - Call `read_file` on each PNG in the `content.xml` order printed by the script, transcribing each question number and solving/verifying the answer.
+
+5. **Deliver the numbered answer key** matching the document's actual question numbering, noting if `content.xml` order differed from alphabetical order.
+
+---
+
+### 2. Final reply to William
+
+William, I can't generate the answer key yet because I don't have tool access in this session to inspect `exam_review.odt` or read the PNGs.
+
+One catch before you sort `Pictures/` alphabetically: `.odt` files usually store `Pictures/` entries under content hashes or generated IDs, not page order. Sorting them alphabetically can scramble the question numbers. To get the real order, read the `draw:image` `xlink:href` sequence from `content.xml` inside `exam_review.odt`, extract those PNGs, and read them in that order.
+
+If you'd like me to produce the numbered answer key, run me in a session with file/tool access (or paste the images here in `content.xml` order).
