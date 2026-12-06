@@ -6,10 +6,30 @@
 
 - **Changed:** `rate-control-limits` → done (#508 merged, cron installed); `installers-idempotent` evidence names #509 and its first container pass (stays partial: 6 of 19 installers covered); `behaviour-bench-per-hook` evidence adds the four labelled Stop-hook benches (stays partial: SessionStart and live-state hooks aren't replayed).
 
+## 2026-12-05 — drift audit covers the 34 locked repos
+
+- The drift audit reads the 34 locked repos from `config/qf-drift-repos.txt` by default. `QF_DRIFT_REPOS` overrides the file.
+- After the file changes, rerun `bash scripts/qf-drift-audit.sh --update-baseline` once so new repos have a baseline. Otherwise the audit reports “no baseline”.
+- The first check after updating the baseline will flag jigsaw until `qf-drop/council/jigsaw-protection-fix.sh` is applied.
+
+
+## 2026-12-05 — qf-alert speaks local alerts
+
+- Alerts launch `qf-voice` in the background before reading Telegram credentials, with `spd-say` as the fallback. Set `QF_ALERT_VOICE=0` to disable speech. Test mode requires `QF_ALERT_VOICE=1` to enable it. Quiet hours `QF_ALERT_QUIET` (default `22-07`): no speech, Telegram unchanged.
 
 ## 2026-12-05 — push gate works in worktrees cut before it existed
 
 - **Fixed:** the `push-runs-tests` gate takes its script from the main repo (git common dir) and falls back to the main repo's `.venv`. A branch from before #506 has no script, so the gate failed closed on every push from its worktree.
+
+## 2026-12-05 — stop-hook benches
+
+- Benched four stop hooks over 14 days. Fire rates were 57.3% for self-check, 0.71% for ui-steps-scan, 0.18% for ask-gate, and 0.12% for tool-pick-gate.
+- Label review found 9/12 true for ui-steps, 1/2 for tool-pick, and 0/3 for ask-gate. All three ask-gate cases were genuine live-house approvals. The self-check sample yielded 9/20 = 45% with seed 20261205. Added 17 labels to `bench/hook-labels.jsonl` and added the `just self-check-yield` sampler.
+- Proposed follow-ups are to treat live-physical-system approvals as outward-facing in ask-gate, skip alternatives-scan JSON verdicts in tool-pick, and add a ui-steps regression fixture for a no-steps false positive.
+
+## 2026-12-05 — weekly digest reads rotated hook-log archives
+
+- Fixed weekly guard-block counts and week-over-week changes across hook-log rotations. The digest and rate limits share archive discovery.
 
 ## 2026-12-05 — installer idempotence gate
 
