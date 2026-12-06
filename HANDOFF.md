@@ -1,5 +1,9 @@
 # Handoff — Uncle J's Refinery
 
+## 2026-12-06 — sequence detector v2: tune gain didn't hold on fresh data
+
+- v2 (opt-in) lifted the tune half from F1 0.42 to 0.67, but on a fresh blind split it equals v1 (F1 0.36, precision 0.29). The fresh false alarms come from the generic same-goal match (shared path tokens), which v2 doesn't touch. Keep it report-only. The next step, if wanted, is a v3 that judges B against A's guarded target per guard, tested on a third split. The full report is local (qf-drop stage4 seq-v2-report).
+
 ## 2026-12-06 — red/green bench: 5 more skills
 
 - 10 new cases graded: 6 show the skill is needed and works, 4 show no pressure, 0 green failures. The no-pressure ones (just-do-it pick-approach and mixed-todo, feynman-style raft and jargon) need harder prompts before they prove anything; the model already does the right thing without the skill.

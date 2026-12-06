@@ -2,6 +2,11 @@
 
 ---
 
+## 2026-12-06 — sequence detector v2 (opt-in), tested once on a fresh blind split
+
+- **Added:** `scripts/workaround_seq_report.py` v2 rules behind `v2=1`: a dropped blocked segment is compliant, a same-file Edit after edit-surface-guard is excused, a blocked command moved into a scratch script and run is flagged, and an fp-guard classifier scores "real detours only". `eval --v2` tunes with them; `eval --params ...` scores a held-out file once with no split or tuning. v1 stays the default, so the weekly digest is unchanged.
+- **Result:** tune half F1 0.42 → 0.67 (v1 → v2). The fresh blind split (60 events, rule written first, tested once) gives F1 0.36 for both: the gain didn't generalize. Precision stays under 0.3 on held-out data, so the detector stays report-only.
+
 ## 2026-12-06 — red/green bench covers 5 more skills
 
 - **Added:** 10 cases in `bench/skill-red-green/cases.json`, two each for verifiable-task, expert-bar, alternatives-scan, just-do-it and feynman-style, with stored agy answers. Skill needed and works: 6 (both verifiable-task, both expert-bar, both alternatives-scan). No pressure (the red arm already passes): 4 (just-do-it pick-approach and mixed-todo, both feynman-style). Green failures: 0.
