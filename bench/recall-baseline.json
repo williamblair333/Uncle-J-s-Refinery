@@ -10,8 +10,13 @@
     "date": "2026-12-05"
   },
   "memory": {
-    "recall": 0.275,
+    "recall": 0.775,
     "probes": 40,
-    "date": "2026-12-05"
+    "date": "2026-12-06"
+  },
+  "memory-paraphrase": {
+    "recall": 0.5333333333333333,
+    "probes": 15,
+    "date": "2026-12-06"
   }
 }
