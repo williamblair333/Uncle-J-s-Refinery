@@ -2,6 +2,10 @@
 
 ---
 
+## 2026-12-06 — docs match the guards' code again
+
+- **Fixed:** README and docs/RELIABILITY.md said push-guard tokenises with `shlex` (replaced by its own bash-aware lexer on 2026-10-22), and RELIABILITY still listed grep-guard's `in_repo()` symlink gap as open (it resolves paths with `realpath -m` now). Found by a docs-vs-code sweep (STANDARDS docs-match-code); each claim was checked in the code before the change.
+
 ## 2026-12-06 — gitea_pr: PR open/merge tool
 
 - **Added:** `scripts/gitea_pr.py` (`open`, `merge`, `merge-when-ready`, `wait-ci`) and just recipes `pr-open`, `pr-merge`, `pr-merge-when-ready`. It refuses empty and duplicate PRs, pins the head on merge, and exits 1 on any refused merge (405 included). Tests: `tests/test_gitea_pr.py` (fake Gitea; token never in output).

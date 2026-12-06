@@ -1,5 +1,10 @@
 # Handoff — Uncle J's Refinery
 
+## 2026-12-06 — docs-match-code sweep
+
+- A sweep of README, HANDOFF and docs/ claims about today's tools and the guards against their code found 4 drifts. Fixed 3: push-guard "shlex" claims in README and RELIABILITY, and the closed grep-guard `in_repo()` caveat. Left 1 on purpose: HANDOFF's "34 repos" drift-audit line is a dated entry that was true when written; the later entry says 35.
+- Everything else checked matched, including the cron times, flags, env vars and paths for the digest, drift audit, rate limits, rotation, qf-alert, recall bench and post-merge hook.
+
 ## 2026-12-06 — scripts/gitea_pr.py: open and merge PRs with the safety checks built in
 
 - `just pr-open --head BRANCH --title T --body-file F` refuses a branch with no commits ahead of base (the empty-PR incident) and a head that already has an open PR. `just pr-merge N` pins the head commit, stops on non-green CI, and exits 0 only on a real merge: a 405 exits 1 unless a re-read shows the PR merged (the false-"MERGED" incident). `just pr-merge-when-ready N...` waits up to 60 min per PR for mergeable + green CI, in order. `python3 scripts/gitea_pr.py wait-ci SHA`.
