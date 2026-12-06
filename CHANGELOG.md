@@ -6,6 +6,10 @@
 
 - **Added:** `scripts/guard_fire_bench.py` (report-only): `rate` (fires against the calls each guard's matcher sees), `sample` (real fires joined to transcripts, kept only when the call matches the log line's own detail; writes outside the repo, 0600), `score` (TRUE/FALSE/UNSURE with a 95% interval). No hook changed.
 - **Result (14 days, 25 verified fires each, blind labels):** grep-guard fires on 4.6% of Bash calls, 32% of them false; surface-write-guard 2.1%, 72% false (mostly appends to test files and scratch writes); edit-surface-guard 3.6% of Edit/Write calls, 5% false.
+## 2026-12-06 — sequence replay joins each block to the call its log line names
+
+- **Fixed:** `workaround_seq_report.build_replay_events` joined a hook-blocks.log line to the first blocked tool result within 120 s, which was often another guard's block. It now joins only to a call matching the line's own detail (`file=<path>` or `cmd=<command>`); lines without either keep the old behaviour. Checked on 14 days: about half the joins for the three busiest guards were wrong before; every join for them now matches its log line. `replay --log PATH` added, since a worktree has no `state/`.
+- **Measurement change, not behaviour:** the 14-day replay goes from 1,333 events / 508 flagged to 1,205 / 461. The weekly digest's "Sequence flags" will step down for this reason.
 
 ## 2026-12-06 — overnight summary in HANDOFF
 
