@@ -1,0 +1,187 @@
+import fcntl
+import gzip
+import os
+import re
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import pytest
+
+SCRIPT = Path(__file__).resolve().parents[1] / "scripts/rotate_state.py"
+PAYLOAD = b"original log data\n" * 100
+
+
+@pytest.fixture
+def rotation(tmp_path):
+    root = tmp_path / "repo"
+    home = tmp_path / "home"
+    config = tmp_path / "rotation.txt"
+    (root / "state").mkdir(parents=True)
+    (home / ".claude/state").mkdir(parents=True)
+    env = {**os.environ, "QF_ROT_ROOT": str(root), "QF_ROT_HOME": str(home),
+           "QF_ROT_CONFIG": str(config)}
+
+    def run(rules, *args):
+        config.write_text(rules)
+        result = subprocess.run([sys.executable, str(SCRIPT), *args], env=env,
+                                capture_output=True, text=True)
+        assert result.returncode == 0, result.stdout + result.stderr
+        return result.stdout
+
+    return root / "state", home / ".claude/state", run
+
+
+def test_rotate_over_limit_and_leave_small_log(rotation):
+    state, _, run = rotation
+    large = state / "large.log"
+    large.write_bytes(PAYLOAD)
+    inode = large.stat().st_ino
+    small = state / "small.log"
+    small.write_bytes(b"small")
+    small_stat = small.stat()
+
+    run("# Rotate logs larger than one KiB\nfile state/*.log 1K 3\n")
+
+    archive, = state.glob("large.log.*.gz")
+    assert re.fullmatch(r"large\.log\.[0-9]{8}\.gz", archive.name)
+    assert gzip.decompress(archive.read_bytes()) == PAYLOAD
+    assert large.stat().st_size == 0
+    assert large.stat().st_ino == inode
+    assert small.read_bytes() == b"small"
+    assert small.stat().st_mtime_ns == small_stat.st_mtime_ns
+
+
+def test_keep_two_archives_and_leave_decoys(rotation):
+    state, _, run = rotation
+    log = state / "log"
+    log.write_bytes(PAYLOAD)
+    oldest = state / "log.20000101.gz"
+    newer = state / "log.20000101-090000.gz"
+    decoys = [state / f"log.{suffix}" for suffix in
+              ("20000101.txt", "2000010.gz", "20000101-09000.gz", "20000101.gz.bak")]
+    for entry in [oldest, newer, *decoys]:
+        entry.touch()
+
+    run("file state/log 1K 2\n")
+
+    assert not oldest.exists()
+    assert newer.exists()
+    assert all(entry.exists() for entry in decoys)
+    assert len([p for p in state.iterdir() if re.fullmatch(
+        r"log\.[0-9]{8}(?:-[0-9]{6})?\.gz", p.name)]) == 2
+
+
+def test_same_day_archive_uses_time_suffix(rotation):
+    state, _, run = rotation
+    log = state / "log"
+    for payload in (PAYLOAD, PAYLOAD.upper(), PAYLOAD[::-1]):
+        log.write_bytes(payload)
+        run("file state/log 1K 3\n")
+
+    archives = list(state.glob("log.*.gz"))
+    assert sum(bool(re.fullmatch(r"log\.[0-9]{8}-[0-9]{6}\.gz", p.name))
+               for p in archives) == 2
+    assert {gzip.decompress(p.read_bytes()) for p in archives} == {
+        PAYLOAD, PAYLOAD.upper(), PAYLOAD[::-1]
+    }
+
+
+def test_expire_only_old_regular_files(rotation):
+    state, _, run = rotation
+    directory = state / "agy-logs"
+    directory.mkdir()
+    old = directory / "old"
+    recent = directory / "recent"
+    protected = directory / "feed.jsonl"
+    subdir = directory / "subdir"
+    subdir.mkdir()
+    nested = subdir / "nested"
+    for path in (old, recent, protected, nested):
+        path.touch()
+    link = directory / "link"
+    link.symlink_to(nested)
+    past = time.time() - 31 * 86400
+    for path in (old, protected, nested, subdir, link):
+        os.utime(path, (past, past), follow_symlinks=False)
+
+    output = run("dir state/agy-logs 30d -\n")
+
+    assert not old.exists()
+    assert all(path.exists() for path in (recent, protected, subdir, nested))
+    assert link.is_symlink()
+    assert f"denied {protected}" in output
+
+
+def test_denied_paths_and_resolved_alias(rotation):
+    state, home_state, run = rotation
+    paths = [state / "feed.jsonl", state / "hook-blocks.log",
+             state / "hook-blocks.log.20000101.gz", home_state / "self-work.jsonl",
+             home_state / "self-work.jsonl.old"]
+    for path in paths:
+        path.write_bytes(PAYLOAD)
+    alias = state / "alias.log"
+    alias.symlink_to(paths[1])
+
+    output = run("file state/*.jsonl 1K 3\n"
+                 "file state/hook-blocks.log* 1K 3\n"
+                 "file ~/.claude/state/self-work.jsonl* 1K 3\n"
+                 "file state/alias.log 1K 3\n")
+
+    for path in [*paths, alias]:
+        assert f"denied {path}" in output.splitlines()
+        assert path.read_bytes() == PAYLOAD
+
+
+def test_check_preserves_paths_sizes_and_mtimes(rotation):
+    state, _, run = rotation
+    log = state / "log"
+    log.write_bytes(PAYLOAD)
+    (state / "log.20000101.gz").touch()
+    directory = state / "agy-logs"
+    directory.mkdir()
+    old = directory / "old"
+    old.touch()
+    os.utime(old, (0, 0))
+
+    def snapshot():
+        return {p: (p.stat().st_size, p.stat().st_mtime_ns)
+                for p in [state, *state.rglob("*")]}
+
+    before = snapshot()
+    output = run("file state/log 1K 1\ndir state/agy-logs 30d -\n", "--check")
+
+    assert "would rotate" in output
+    assert output.count("would delete") == 2
+    assert snapshot() == before
+    assert log.read_bytes() == PAYLOAD
+
+
+def test_open_append_writer_keeps_writing_after_rotation(rotation):
+    state, _, run = rotation
+    log = state / "writer.log"
+    with log.open("ab", buffering=0) as writer:
+        writer.write(PAYLOAD)
+        run("file state/writer.log 1K 3\n")
+        writer.write(b"after rotation\n")
+    assert log.read_bytes() == b"after rotation\n"
+
+
+@pytest.mark.parametrize("args", [(), ("--check",)])
+def test_lock_contention_skips_rotation(rotation, args):
+    state, _, run = rotation
+    log = state / "log"
+    log.write_bytes(PAYLOAD)
+    with (state / ".rotate.lock").open("wb") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        assert run("file state/log 1K 3\n", *args) == ""
+    assert log.read_bytes() == PAYLOAD
+
+
+def test_print_cron(rotation):
+    state, _, run = rotation
+    line, = run("", "--print-cron").splitlines()
+    assert line.startswith("50 4 * * * ")
+    assert str(state.parent / "scripts/rotate_state.py") in line
+    assert line.endswith("# qf-state-rotation")

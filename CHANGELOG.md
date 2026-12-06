@@ -6,6 +6,10 @@
 
 - Added `just recall-seed` and `just recall-bench` for known-item recall@5 across jcodemunch, jdocmunch and Memweave. Any matching document in the top five counts as a hit. A drop of more than 10 percentage points fails the benchmark.
 
+## 2026-12-05 — state log rotation
+
+- Added config-driven copytruncate rotation for state logs and age-based cleanup for Antigravity logs. JSONL feeds are deliberately excluded because `scripts/qf_weekly_digest.py` and `scripts/qf_rate_limits.py` read them over multi-week windows.
+
 ## 2026-12-05 — STANDARDS statuses synced with today's merges
 
 - **Changed:** `rate-control-limits` → done (#508 merged, cron installed); `installers-idempotent` evidence names #509 and its first container pass (stays partial: 6 of 19 installers covered); `behaviour-bench-per-hook` evidence adds the four labelled Stop-hook benches (stays partial: SessionStart and live-state hooks aren't replayed).

@@ -1,0 +1,234 @@
+#!/usr/bin/env python3
+"""Rotate configured state logs and expire old files in configured directories."""
+
+import argparse
+from contextlib import contextmanager
+from datetime import datetime, timedelta
+import fcntl
+import glob
+import gzip
+import os
+from pathlib import Path
+import re
+import shlex
+import stat
+import subprocess
+import sys
+import tempfile
+import time
+
+TAG = "qf-state-rotation"
+
+
+def cron_line(root):
+    script = shlex.quote(str(root / "scripts/rotate_state.py")).replace("%", r"\%")
+    return f"50 4 * * * PATH=/usr/local/bin:/usr/bin:/bin python3 {script} # {TAG}"
+
+
+def install_cron(line):
+    current = subprocess.run(["crontab", "-l"], capture_output=True, text=True,
+                             env={**os.environ, "LC_ALL": "C"})
+    if current.returncode and "no crontab for " not in current.stderr:
+        raise OSError(current.stderr.strip() or "crontab -l failed")
+    if any(job.rstrip().endswith(f"# {TAG}") for job in current.stdout.splitlines()):
+        print("cron line already present")
+        return
+    jobs = current.stdout
+    if jobs and not jobs.endswith("\n"):
+        jobs += "\n"
+    subprocess.run(["crontab", "-"], input=jobs + line + "\n", text=True, check=True)
+    print(f"cron line added: {line}")
+
+
+@contextmanager
+def rotation_lock(path, check):
+    if not check:
+        path.parent.mkdir(exist_ok=True)
+    flags = os.O_RDONLY if check else os.O_RDWR | os.O_CREAT
+    try:
+        fd = os.open(path, flags | os.O_NOFOLLOW, 0o600)
+    except FileNotFoundError:
+        if not check:
+            raise
+        # A first dry run must leave no lockfile behind.
+        yield True
+        return
+    with os.fdopen(fd, "rb"):
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            yield False
+        else:
+            yield True
+
+
+def parse_rule(fields):
+    if len(fields) == 4:
+        kind, pattern, limit, keep = fields
+        if kind == "file" and re.fullmatch(r"[0-9]+[KM]?", limit) and keep.isascii() and keep.isdecimal():
+            units = {"K": 1024, "M": 1024**2}
+            return kind, pattern, int(limit.rstrip("KM")) * units.get(limit[-1], 1), int(keep)
+        if kind == "dir" and re.fullmatch(r"[0-9]+d", limit) and keep == "-":
+            return kind, pattern, int(limit[:-1]) * 86400, None
+    raise ValueError("expected file <path> <size> <keep> or dir <path> <days>d -")
+
+
+def copytruncate(source, archive, limit):
+    with source.open("r+b") as original:
+        size = os.fstat(original.fileno()).st_size
+        if size <= limit:
+            return False
+        with tempfile.NamedTemporaryFile(dir=source.parent) as temp:
+            with gzip.GzipFile(filename="", mode="wb", fileobj=temp) as compressed:
+                remaining = size
+                while remaining:
+                    chunk = original.read(min(remaining, 1024 * 1024))
+                    if not chunk:
+                        break
+                    compressed.write(chunk)
+                    remaining -= len(chunk)
+            temp.flush()
+            os.fsync(temp.fileno())
+            # Publish the complete archive without overwriting an existing one.
+            os.link(temp.name, archive)
+            directory = os.open(source.parent, os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                os.fsync(directory)
+            finally:
+                os.close(directory)
+        original.truncate(0)
+        os.fsync(original.fileno())
+    return True
+
+
+class Rotation:
+    def __init__(self, root, home, check, lock):
+        self.root = root
+        self.home = home
+        self.check = check
+        self.lock = lock.resolve()
+        self.protected_prefixes = (
+            root / "state/hook-blocks.log",
+            (root / "state").resolve() / "hook-blocks.log",
+            home / ".claude/state/self-work.jsonl",
+            (home / ".claude/state").resolve() / "self-work.jsonl",
+        )
+        self.failed = False
+        self.now = time.time()
+
+    def error(self, path, exc):
+        print(f"error {path}: {exc}", file=sys.stderr)
+        self.failed = True
+
+    def resolve_target(self, path):
+        resolved = path.resolve()
+        for candidate in (path, resolved):
+            if (candidate == self.lock or candidate.name.endswith(".jsonl")
+                    or any(candidate.parent == prefix.parent and
+                           candidate.name.startswith(prefix.name)
+                           for prefix in self.protected_prefixes)):
+                print(f"denied {path}")
+                return None
+        return resolved
+
+    def delete(self, path):
+        try:
+            if not self.check:
+                path.unlink()
+            print(f"{'would delete' if self.check else 'deleted'} {path}")
+        except OSError as exc:
+            self.error(path, exc)
+
+    def expire(self, directory, age):
+        cutoff = self.now - age
+        for entry in sorted(directory.iterdir()):
+            try:
+                info = entry.lstat()
+                if stat.S_ISREG(info.st_mode) and self.resolve_target(entry) and info.st_mtime < cutoff:
+                    self.delete(entry)
+            except (OSError, RuntimeError) as exc:
+                self.error(entry, exc)
+
+    def rotate(self, source, limit, keep):
+        stamp = datetime.fromtimestamp(self.now)
+        day = stamp.strftime("%Y%m%d")
+        archive = source.with_name(f"{source.name}.{day}.gz")
+        while os.path.lexists(archive):
+            archive = source.with_name(f"{source.name}.{stamp:%Y%m%d-%H%M%S}.gz")
+            stamp += timedelta(seconds=1)
+        pattern = re.compile(re.escape(source.name) + r"\.([0-9]{8})(?:-([0-9]{6}))?\.gz")
+        archives = []
+        for entry in source.parent.iterdir():
+            match = pattern.fullmatch(entry.name)
+            if match and stat.S_ISREG(entry.lstat().st_mode) and self.resolve_target(entry):
+                archives.append((match[1], match[2] or "", entry))
+
+        if not self.check and not copytruncate(source, archive, limit):
+            return
+        print(f"{'would rotate' if self.check else 'rotated'} {source} -> {archive}")
+        match = pattern.fullmatch(archive.name)
+        archives.append((match[1], match[2] or "", archive))
+        for _, _, old in sorted(archives)[:max(0, len(archives) - keep)]:
+            self.delete(old)
+
+    def apply(self, kind, pattern, limit, keep):
+        pattern = self.home / pattern[2:] if pattern.startswith("~/") else self.root / pattern
+        matches = sorted(glob.glob(str(pattern))) if glob.has_magic(str(pattern)) else [pattern]
+        for match in matches:
+            try:
+                path = self.resolve_target(Path(match))
+                if path is None:
+                    continue
+                try:
+                    info = path.stat()
+                except FileNotFoundError:
+                    continue
+                if kind == "file" and stat.S_ISREG(info.st_mode) and info.st_size > limit:
+                    self.rotate(path, limit, keep)
+                if kind == "dir" and stat.S_ISDIR(info.st_mode):
+                    self.expire(path, limit)
+            except (OSError, RuntimeError) as exc:
+                self.error(match, exc)
+
+    def run(self, config):
+        for lineno, line in enumerate(config.read_text(encoding="utf-8").splitlines(), 1):
+            fields = line.partition("#")[0].split()
+            if not fields:
+                continue
+            try:
+                rule = parse_rule(fields)
+            except ValueError as exc:
+                self.error(f"{config}:{lineno}", exc)
+                continue
+            self.apply(*rule)
+        return int(self.failed)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--check", action="store_true", help="preview changes")
+    modes.add_argument("--print-cron", action="store_true", help="print the daily cron entry")
+    modes.add_argument("--install-cron", action="store_true", help="add the daily cron entry once")
+    args = parser.parse_args()
+    try:
+        root = Path(os.environ.get("QF_ROT_ROOT") or Path(__file__).resolve().parents[1]).resolve()
+        if args.print_cron:
+            print(cron_line(root))
+        elif args.install_cron:
+            install_cron(cron_line(root))
+        else:
+            home = Path(os.environ.get("QF_ROT_HOME") or Path.home()).resolve()
+            config = Path(os.environ.get("QF_ROT_CONFIG") or root / "config/state-rotation.txt")
+            lock = root / "state/.rotate.lock"
+            with rotation_lock(lock, args.check) as acquired:
+                if acquired:
+                    return Rotation(root, home, args.check, lock).run(config)
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
