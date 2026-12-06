@@ -2,6 +2,9 @@
 
 ---
 
+## 2026-12-06 — jsonl feed readers see rotation archives
+
+- **Changed:** the weekly digest (delegate and workaround-scan feeds), the rate limits (delegate and self-check-outcomes) and `offload_report.py` now read a feed's rotation archives (`<name>.YYYYMMDD[-HHMMSS].gz`, as `rotate_state.py` writes them) plus its live file, so a multi-week window survives a rotation. `qf_weekly_digest.rotated_paths` / `read_rotated` are the shared helpers; parse warnings name the archive they came from, and an unreadable or truncated archive is skipped with a note instead of blanking the feed. Nothing rotates the jsonl feeds yet: that's a separate config change, after this.
 ## 2026-12-06 — real-fire benches for the three busiest guards
 
 - **Added:** `scripts/guard_fire_bench.py` (report-only): `rate` (fires against the calls each guard's matcher sees), `sample` (real fires joined to transcripts, kept only when the call matches the log line's own detail; writes outside the repo, 0600), `score` (TRUE/FALSE/UNSURE with a 95% interval). No hook changed.
