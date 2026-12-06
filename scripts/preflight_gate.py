@@ -17,6 +17,7 @@ A project declares gates in <repo>/.claude/preflight.toml:
 
 The check runs from the repo root with PREFLIGHT_COMMAND set to the command about to run.
 A non-zero exit denies the call, and its output is the reason the model reads.
+An optional allowed_prefix regex must fully match the text before every gate match.
 
 Trust: a gate runs shell, so a config counts only when its repo root is listed in
 config/preflight-trusted.txt (one absolute path per line, # comments). Clones from the scout
@@ -167,10 +168,15 @@ def load_gates(config: Path) -> list[dict]:
         for key in ("id", "match", "run"):
             if not isinstance(g.get(key), str) or not g[key].strip():
                 raise ValueError(f"{config}: gate #{i + 1} needs a non-empty string `{key}`")
-        try:
-            g["_re"] = re.compile(g["match"])
-        except re.error as exc:
-            raise ValueError(f"{config}: gate {g['id']!r} has a bad `match` regex: {exc}") from exc
+        for key, compiled in (("match", "_re"), ("allowed_prefix", "_prefix_re")):
+            if key not in g:
+                continue
+            if not isinstance(g[key], str):
+                raise ValueError(f"{config}: gate {g['id']!r} needs a string `{key}`")
+            try:
+                g[compiled] = re.compile(g[key])
+            except re.error as exc:
+                raise ValueError(f"{config}: gate {g['id']!r} has a bad `{key}` regex: {exc}") from exc
         t = g.get("timeout", DEFAULT_TIMEOUT)
         if isinstance(t, bool) or not isinstance(t, (int, float)) or t <= 0:
             raise ValueError(f"{config}: gate {g['id']!r} `timeout` must be a positive number")
@@ -208,8 +214,9 @@ def deny(reason: str, session: str, what: str) -> None:
     }}))
 
 
-_CD = re.compile(r"(?:^|[;&|(]\s*)(?:cd|pushd)\s+(?:--\s+)?(['\"]?)([^\s;&|)'\"]+)\1")
-_DASH_C = re.compile(r"(?:^|\s)-C\s+(['\"]?)([^\s;&|)'\"]+)\1")
+_DIRECTORY = r"""(?:"([^"]+)"|'([^']+)'|([^\s;&|()'"]+))"""
+_CD = re.compile(r"(?:^|[;\n&|(])\s*(?:cd|pushd)[ \t]+(?:--[ \t]+)?" + _DIRECTORY)
+_DASH_C = re.compile(r"(?:^|\s)-C[ \t]+" + _DIRECTORY)
 
 
 def command_dirs(command: str, cwd: str) -> list[str]:
@@ -218,7 +225,7 @@ def command_dirs(command: str, cwd: str) -> list[str]:
     dirs = [cwd]
     for rx in (_CD, _DASH_C):
         for m in rx.finditer(command):
-            p = os.path.expanduser(m.group(2))
+            p = m.group(1) or m.group(2) or os.path.expanduser(m.group(3))
             dirs.append(p if os.path.isabs(p) else os.path.join(cwd, p))
     return dirs
 
@@ -257,8 +264,20 @@ def check_config(config: Path, root: Path, command: str, session: str) -> bool:
              session, f"config-error={config}")
         return True
     for gate in gates:
-        if not gate["_re"].search(command):
+        matches = gate["_re"].finditer(command)
+        first = next(matches, None)
+        if first is None:
             continue
+        prefix = gate.get("_prefix_re")
+        if prefix is not None and any(
+            prefix.fullmatch(command, 0, match.start()) is None
+            for match in (first, *matches)
+        ):
+            deny(f"Preflight gate '{gate['id']}' refused this command. "
+                 "Run the preceding commands in a separate Bash call so the gate can check "
+                 "the checkout as it will be when the gated command runs.",
+                 session, f"gate={gate['id']} root={root}")
+            return True
         ok, out = run_gate(gate, root, command)
         if ok:
             continue

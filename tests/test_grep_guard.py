@@ -715,3 +715,38 @@ def test_literal_lists_reaching_repo_denied(outside_files, command):
     (outside_files / "link.txt").symlink_to(os.path.join(REPO, "scripts", "referee.py"))
     repo_relative = os.path.relpath(os.path.join(REPO, "scripts"), outside_files.parent)
     assert _run(command.format(tmp=outside_files, repo=REPO, repo_relative=repo_relative), REPO) is True
+
+
+@pytest.mark.parametrize("command", [
+    'cd /tmp && for f in {scripts}/referee.py; do cat "$f"; done',
+    'cd /tmp && for f in {scripts}/*.py; do cat "$f"; done',
+    'cd /tmp; for f in {scripts}/*.py; do cat "$f"; done',
+    'pushd /tmp; for f in {scripts}/referee.py; do cat "$f"; done',
+    'cd /tmp && for f in $(find {scripts} -name referee.py); do cat "$f"; done',
+])
+def test_relative_loop_paths_after_directory_change(command):
+    scripts = os.path.relpath(os.path.join(REPO, "scripts"), "/tmp")
+    assert _run(command.format(scripts=scripts), REPO) is True
+
+
+@pytest.mark.parametrize("command", [
+    'cd /tmp; cat "$OLDPWD/scripts/referee.py"',
+    'cd /tmp && cat $OLDPWD/scripts/referee.py',
+    'pushd /tmp; cat "${OLDPWD}/scripts/referee.py"',
+    f'pushd /tmp; pushd "{REPO}"; popd && cat "$OLDPWD/scripts/referee.py"',
+    'cd /tmp/grep-guard-review-missing; cd /tmp && cat "$OLDPWD/scripts/referee.py"',
+    'pushd /tmp; popd && cd /tmp && cat "$OLDPWD/scripts/referee.py"',
+])
+def test_oldpwd_after_directory_change(command):
+    assert _run(command, REPO) is True
+
+
+@pytest.mark.parametrize("command", [
+    'cd /tmp && for f in {relative}/a.py; do cat "$f"; done',
+    'cd /tmp && for f in $(find {relative} -name a.py); do cat "$f"; done',
+    'cd "{outside}" && cd /tmp && cat "$OLDPWD/a.py"',
+    'cd "{outside}" && pushd /tmp && popd && cat "$OLDPWD/a.py"',
+])
+def test_directory_changes_preserve_external_reads(outside_files, command):
+    relative = os.path.relpath(outside_files, "/tmp")
+    assert _run(command.format(relative=relative, outside=outside_files), REPO) is False

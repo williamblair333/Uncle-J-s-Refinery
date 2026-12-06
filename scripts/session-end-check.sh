@@ -8,7 +8,7 @@
 # Reads .session-end.yml from the git root. Exits 0 (pass) when:
 #   - No .session-end.yml found (repo opted out)
 #   - No staged/modified files match trigger.file_types
-#   - All mandatory docs are staged (pre-commit) or modified since HEAD (stop-hook)
+#   - All mandatory docs or their fragments are staged or changed in the selected mode
 #
 # Exits 1 (block) in pre-commit mode when mandatory docs are missing from the staged diff.
 
@@ -39,8 +39,18 @@ fi
 export SESSION_END_CONFIG="$CONFIG_FILE"
 export SESSION_END_CHANGED="$CHANGED_FILES"
 
-RESULT=$("$PYTHON" - <<'PY'
+RESULT=$("$PYTHON" - "${BASH_SOURCE[0]}" "$PROJ_ROOT" "$MODE" <<'PY'
 import yaml, os, sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(sys.argv[1]).resolve().parent))
+try:
+    from doc_fragments import docs_with_fragments
+except ImportError:
+    # A copy of this script without its sibling module (an old install, a test tree) keeps
+    # the old rule: the doc itself must be staged. Fragments never loosen it by accident.
+    def docs_with_fragments(*_args, **_kwargs):
+        return set()
 
 config    = yaml.safe_load(open(os.environ["SESSION_END_CONFIG"]))
 changed   = set(f.strip() for f in os.environ["SESSION_END_CHANGED"].splitlines() if f.strip())
@@ -63,6 +73,10 @@ if not triggered:
 
 # Mandatory doc check
 missing = [doc for doc in config.get("mandatory", []) if doc not in changed]
+if missing:
+    covered = docs_with_fragments(sys.argv[2], missing, staged=sys.argv[3] != "--stop-hook",
+                                  exclude_prefixes=exclude_prefixes)
+    missing = [doc for doc in missing if doc not in covered]
 if not missing:
     print("OK")
 else:
@@ -118,7 +132,7 @@ else
         echo "    • $doc"
     done
     echo ""
-    echo "  Run the session-end-checklist skill, or update manually and re-stage."
+    echo "  Add a fragment (changelog.d/<date>-<topic>.md, handoff.d/<date>-<topic>.md) or stage the doc."
     echo "  To skip: git commit --no-verify  (use sparingly)"
     echo ""
     exit 1

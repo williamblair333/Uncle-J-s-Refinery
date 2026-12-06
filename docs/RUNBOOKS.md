@@ -22,6 +22,7 @@ For operators setting up, checking, or removing the Refinery’s quality-framewo
 - [Hook bench](#hook-bench)
 - [Lock drift](#lock-drift)
 - [Doc claims](#doc-claims)
+- [Changelog and handoff fragments](#changelog-and-handoff-fragments)
 - [Clean-install gate](#clean-install-gate)
 - [Idempotence gate](#idempotence-gate)
 - [sudo-handoff-check Stop hook](#sudo-handoff-check-stop-hook)
@@ -389,6 +390,10 @@ All four accept `--repo`, defaulting to unset. It takes precedence over `GITEA_R
 
 For `open`, the clean-machine gate checks changes against the local origin base ref. If installer, hook or settings files match the source’s gate patterns, the helper requires `.first-run-gate/report.json` with JSON fields `state` equal to `pass` and `git_head` equal to the full current HEAD. Produce this report with `python3 features/product-quality/first_run_gate.py .` (the clean-install gate, `just install-gate`, does not write it). `GITEA_PR_GATE_OVERRIDE` defaults to empty. A value of 1 permits opening without the matching pass and records the override in the PR body. The helper refuses empty and duplicate PRs.
 
+The `open` runbook gate requires a Runbook section in the top-level README, a Markdown page under `docs/`, or a changed nested README. That section must name each new entry point, recipe, and scheduled command, or name the timer unit for an `OnCalendar=` schedule. Use a changed document for schedules with no identifiable command. Include Get inputs, Install, Configure, Verify, and Undo. Set `GITEA_PR_NO_RUNBOOK` to a reason to override this gate and record the reason in the PR body.
+
+**Known limits.** The cron parser does not inspect commands inside `$(...)` in arguments, and command matching can distinguish `"$HOME"/x` from `$HOME/x` when quoting differs. The gate cannot see a cron line that a script echoes into `/etc/cron.d` at run time. Shebang scripts outside `scripts/`, `bin/`, and `features/*/` (for example, under `tools/`) do not count as executable entry points. Escaped backticks combined with HTML comments can confuse the Markdown parser. For the companion push hook, `jq` can return junk with exit status 0, and an stdin payload of `{}` supplies no `tool_input` for the hook to inspect.
+
 #### Verify
 
 Run `python3 scripts/gitea_pr.py wait-ci "<sha>"`. A successful CI state prints `success` from the returned state. This command prints any terminal state and exits 0, so check the state itself. A deadline prints `DEADLINE` and exits 1. Opening prints `opened PR #{number}`. A confirmed merge normally prints `merged PR #{pr}`. Exit 1 covers refusals, deadlines and handled API errors or unknown merge outcomes. Argument errors exit 2.
@@ -427,25 +432,33 @@ Nothing installed; delete any captured stdout if you want. The scanner writes no
 
 #### Get inputs
 
-Have Python 3 and Git, a checkout and the local origin/main ref for divergence counts. A fetch also needs access to the configured origin using Git’s normal credentials.
+Use a Refinery checkout with Python 3, Git, and a user crontab. Fetch needs access to the configured origin. Push and fleet reads need access to the private Gitea repository `bill/host-status` through the Git credential helper or `GITEA_TOKEN`. Confirm the credential is available to the account that runs cron.
 
 #### Install
 
-Nothing to install; run: `python3 scripts/host_report.py`.
+On dma64 first, run `python3 scripts/host_report.py --print-cron` from the checkout. Check the checkout path, the daily 03:17 entry, and the reboot entry with its three-minute delay. Then run `python3 scripts/host_report.py --install-cron`. Both jobs use the absolute path to the Python interpreter used for installation, fetch and push, and append output to `state/host-report.log`. The reboot job uses an absolute `sleep` path. Run the installer from the checkout's `scripts/host_report.py`.
+
+After `git pull`, have William run these two commands by hand from the checkout on lvo-330, tc-vmh-03, and any other host with a Refinery checkout. Check the printed entries before running the second command. The installer creates or replaces the block between `# >>> uncle-j-host-report` and `# <<< uncle-j-host-report`.
+
+```sh
+python3 scripts/host_report.py --print-cron
+python3 scripts/host_report.py --install-cron
+```
 
 #### Configure
 
-- **Off switch:** add the line `host-report` to `state/disabled-features` (one tag per line, in this checkout). It stops every run, including `--print`, which the Verify step below uses; remove the tag before verifying.
-
-`--fetch` runs `git fetch -q origin main` with a 20-second timeout. `--print` prints JSON without saving it. Both default to false. `HOST_REPORT_ROOT` defaults to the script’s checkout and selects the Git worktree and state directory. There is no tool-specific config file.
+- Set `HOST_STATUS_REPO` to override `bill/host-status` and `GITEA_URL` to override the base URL derived from Git origin. Make any overrides available in the cron environment for scheduled runs.
+- Edit `config/hosts.txt` to set the fleet read list. Use one hostname per line and `#` for comments.
+- Add the `host-report` off-switch tag to `state/disabled-features` to skip runs, including Gitea requests. Remove it before verifying.
+- Use `--fetch` to refresh `origin/main` with a 20-second timeout and `--print` to inspect JSON without writing it. `HOST_REPORT_ROOT` overrides the default checkout root. The `just host-report` recipe passes flags through to the script.
 
 #### Verify
 
-Run `python3 scripts/host_report.py --print`. Success prints a JSON object with keys `host`, `head`, `branch`, `time`, `behind`, `ahead`, `origin_main_as_of`, `dirty` and `unpushed`. Check `fetch` for `ok` or `failed` if requested. JSON output and the off-switch message exit 0. Invalid checkout prints `not a git repo: {root}` and exits 2, as do argument errors.
+On each host, run `python3 scripts/host_report.py --push` to save `state/host-reports/<host>.json` and publish it. Then run `python3 scripts/host_report.py --read-all` and check that the host shows `OK`. Fleet warnings, including individual unreadable host reports, are advisory and exit 0. An unreadable repository exits 2. A missing `config/hosts.txt` exits 1. A failed push exits 1 and keeps the local report.
 
 #### Undo
 
-Add `host-report` to the off-switch file. Nothing installed; delete `state/host-reports/<host>.json` if you want. This clears the saved input to healthcheck. Fetch can update Git refs and objects. There is no built-in fetch undo.
+Use `crontab -e` to remove the host-report block, including its begin and end markers. If wanted, delete the host's JSON file in `bill/host-status` and its local copy in `state/host-reports/`.
 
 ## Offline smoke
 
@@ -578,6 +591,31 @@ Run `python3 scripts/doc_claims.py --baseline bench/doc-claims-baseline.txt --js
 #### Undo
 
 Nothing installed; delete a newly generated baseline or captured report if you want. Restore the earlier baseline if you overwrote it. There is no cron or feature tag.
+
+## Changelog and handoff fragments
+
+### Get inputs
+
+Use the date, a short topic, and the full changelog or handoff entry for the PR.
+
+### Install
+
+Use Python 3 and Just from the checkout root. The compiler comes with the checkout.
+
+### Configure
+
+The `mandatory` list in `.session-end.yml` names the documents the guards check when code changes.
+
+1. Write each full entry in `changelog.d/` or `handoff.d/` as `YYYY-MM-DD-<topic>.md`. Start with `## YYYY-MM-DD — title` and stage the fragment with your PR.
+2. To roll up pending entries, run `just changelog` and commit the updated documents and fragment deletions.
+
+### Verify
+
+Run `just changelog-check`. It exits 1 while fragments are pending and 0 once they have been compiled. Review the inserted entries and deletions with `git diff` before committing the rollup.
+
+### Undo
+
+Revert the PR to undo its changes. Fragments are plain files. Reverting a rollup restores its fragments and removes the compiled entries.
 
 ## Clean-install gate
 
