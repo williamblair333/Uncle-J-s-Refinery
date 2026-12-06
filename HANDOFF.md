@@ -11,6 +11,16 @@
 
 ## 2026-12-05 — install.sh wires the product-quality and prompt-triggers hooks (this PR)
 
+## 2026-12-05 — push gate fix for old worktrees
+
+- Found live minutes after the gate went live: a `cd` into the #500 worktree (branched before #506) made the gate run `scripts/preflight_push_tests.py` there, which didn't exist. The gate denied the command (it fails closed), so no push from such a branch could pass until it merged main.
+- Now `run` resolves the script via `git rev-parse --git-common-dir`/../scripts (the main checkout), still with the worktree as cwd, so it diffs and tests the branch being pushed. The interpreter falls back from the worktree's `.venv` to the main repo's (fresh worktrees have none; system python3 may lack pytest).
+- Regression test: `test_gate_works_in_a_worktree_cut_before_the_gate_existed` (fails on the old run line with "No such file").
+
+## 2026-12-05 — installer idempotence gate
+
+- The Docker run is pending. Use `just idempotence-gate --worktree` to include local edits or `just idempotence-gate` to test HEAD. Read `state/idempotence-gate.log` for installer output and snapshot diffs.
+
 ## 2026-12-05 — QF rate-control limits
 
 - L2 (delegate `status ERROR` streaks) and L4 (silent guards) page William through `scripts/qf-alert.sh` once per ISO week per backend or guard. L1, L3 and L5 appear in the weekly digest and the weekly-deduped backlog at `state/qf-rate-limits-backlog.md`.

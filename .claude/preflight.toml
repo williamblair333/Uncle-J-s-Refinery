@@ -2,6 +2,9 @@
 id = "push-runs-tests"
 # Match at command boundaries, with optional git -C arguments. This is a regex, not a shell parser.
 match = '(?:^|[;\n&|(])\s*git\s+(?:-C\s+(?:"[^"]*"|\x27[^\x27]*\x27|[^\s;&|()]+)\s+)*push(?=$|[\s;&|()])(?!(?:[ \t]+[^\s;&|()]+)*?[ \t]+--help(?=$|[\s;&|()]))'
-run = "python3 scripts/preflight_push_tests.py"
+# The script comes from the main repo (git's common dir), not the worktree: a branch cut before the gate existed
+# has no scripts/preflight_push_tests.py, and the gate failed closed on every push from it (2026-12-05). It still
+# runs with the worktree as cwd, so it diffs and tests the worktree being pushed.
+run = 'python3 "$(git rev-parse --path-format=absolute --git-common-dir)/../scripts/preflight_push_tests.py"'
 why = "pushed twice with failing tests on 2026-12-05 (3c09143, e58ecc6): a test run chained with the push hid the result"
 timeout = 100

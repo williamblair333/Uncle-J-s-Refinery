@@ -29,6 +29,10 @@ waiting *args:
 install-gate *args:
     ./scripts/clean-install-gate.sh {{args}}
 
+# compare two installer runs in a fresh container (--worktree for uncommitted)
+idempotence-gate *args:
+    ./scripts/idempotence-gate.sh {{args}}
+
 # find and fix drift (CLAUDE.md deploy, hooks, scopes); `just doctor --fix` applies
 doctor *args:
     ./scripts/refinery-doctor.sh {{args}}
