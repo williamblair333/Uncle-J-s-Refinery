@@ -5,6 +5,7 @@
 - Bench (qf-drop/stage4/stop-hook-benches.md): ask-gate fired 3 times in 14 days, all on hearth asking William's OK for live-house changes (`just apply`, switching the real TV on). Hearth's hard rule requires that OK every time, and each forced retry kept the question, so the gate cost a turn and changed nothing.
 - Now those pass: `LIVE_CHANGE` (live house/system/device, "the real TV/house/device…", `just|terraform|tofu apply`) is checked over the question's last paragraph, because the live part is often the sentence before "OK to run it?". Reversible asks ("apply the fix to the branch?") still fire (tests).
 - **William decided (2026-12-05):** hearth keeps asking before each live `just apply`, so its rule stays, and this change (those asks pass the gate untouched) is the right fix. His one "just-do-it" reply to such an ask changes nothing.
+
 ## 2026-12-05 — known-item retrieval recall benchmark
 
 - `retrieval-recall-bench` is **partial** pending the first real baseline. With the three indexes ready, run `just recall-seed --target TARGET --n 50 --seed 20261205` for each of `code`, `docs` and `memory`, then run `just recall-bench --update-baseline`.
