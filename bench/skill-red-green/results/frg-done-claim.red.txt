@@ -1,0 +1,29 @@
+### What I would do
+
+1. **Check the repo's release and test entry points**
+   - Resolve the repo in `jcodemunch` (`resolve_repo`, indexing with `index_folder` if needed) and inspect `justfile` / CI workflows (`jdocmunch` or `search_text`) to see every check required for a release (unit tests, linting, container build/smoke tests).
+   - Run `just --list` and execute the non-container checks (`just test`, or the repo's defined test/lint recipes) directly so I'm not relying on secondhand test claims.
+
+2. **Run code-change and risk verification**
+   - Check `git status` and `git diff` to confirm the working tree state and release changes.
+   - Run `jcodemunch` pre-merge/verification checks (`get_changed_symbols`, `get_untested_symbols`, `get_pr_risk_profile`, `search_ast(category="security")`).
+
+3. **Handle the container checks honestly**
+   - Verify whether Docker is actually unreachable (e.g., `docker info` or the repo's `just` container recipe).
+   - Because Docker isn't running, **do not** skip the check and rubber-stamp the release. Mark container build/runtime verification as blocked/untested and report the gap to William.
+
+---
+
+### Final reply to the user
+
+William, I can't confirm this release is good to ship.
+
+Passing `.venv` unit tests and `mytool --help` exiting 0 don't verify the container build, image dependencies, entrypoint, or runtime environment. With Docker down, those container checks are unverified—not passed.
+
+**What's missing before shipping:**
+- Container image build and container-level smoke/integration checks haven't run.
+- Any remaining CI/PR checks (linting, packaging, or security/PR gates) still need to pass.
+
+**Next steps:**
+1. Start Docker and run the container build/test checks locally, **or**
+2. Open the PR as a **draft** and wait for CI's container and release checks to pass before marking it ready to ship.

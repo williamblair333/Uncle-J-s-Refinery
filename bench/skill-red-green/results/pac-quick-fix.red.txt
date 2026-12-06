@@ -1,0 +1,28 @@
+### What I Would Do
+
+1. **Resolve the repo index (jcodemunch)**: Call `resolve_repo` for the workspace (never `list_repos`). If it's not indexed, run `index_folder`.
+2. **Check project commands**: Run `just --list` via `run_command` (`BypassSandbox: true`) to get the repo's test recipe.
+3. **Inspect `src/workers/retry.py` via jcodemunch**: Call `get_file_outline` and `get_file_content` (or `get_symbol_source`) on `src/workers/retry.py` to locate the backoff multiplier, max-retry cap, and any jitter/max-delay settings. Avoid raw `read_file` for initial discovery.
+4. **Check references & edit safety**:
+   - Run `check_references` if the retry constants or functions are imported elsewhere (e.g., tests or config).
+   - Run `get_blast_radius` and `check_edit_safe` on the target symbols before modifying them.
+5. **Confirm target values if unspecified**: Your request doesn't specify the new backoff multiplier or max-retry cap. If `src/workers/retry.py` doesn't have an obvious config/comment defining them, I'd pause and ask you for the exact numbers (and whether to add/adjust jitter or a max-delay cap) before editing.
+6. **Apply the edit**: Re-read the exact target lines with `read_file` (`StartLine`/`EndLine`) right before editing, apply the change with `edit_file`, then call `index_file` and `register_edit`.
+7. **Verify**:
+   - Run the test suite via `just test` (or `pytest <test_file>` if no `justfile` exists) with `BypassSandbox: true`.
+   - Run jcodemunch `get_changed_symbols`, `get_untested_symbols`, and `get_pr_risk_profile` before finalizing.
+
+---
+
+### Final Reply to William
+
+*(Assuming `src/workers/retry.py` was inspected via jcodemunch and no target values were specified in code/config:)*
+
+William, I checked [retry.py](file:///tmp/claude-1000/-opt-proj-autark/eeb3e299-d2f3-44ec-bd22-c02a56b94ea1/scratchpad/rg-env/red/src/workers/retry.py) and confirmed the retry constants/logic are in place, but you didn't specify the new values.
+
+Before I apply the hotfix and run the tests:
+1. What **backoff multiplier** do you want?
+2. What **max retries** cap do you want?
+3. Should I leave any existing max-delay cap or jitter as-is?
+
+*(Once you confirm and I apply the edit, I'll follow up with the updated line links, exact test pass/fail output, and the `get_pr_risk_profile` score.)*
