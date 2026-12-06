@@ -4,6 +4,9 @@
 ## 2026-12-06 — runbook gate gaps closed (q66)
 
 - The Runbook that satisfies the gate must name each new command, even in a doc the PR changed. Existing files that gain an `ExecStart=`, `OnCalendar=`, main guard or shebang count as new entry points. Drop-ins count; a reformatted directive doesn't.
+## 2026-12-06 — use fragments, not the top of CHANGELOG/HANDOFF (A8)
+
+- New PRs: write `changelog.d/YYYY-MM-DD-<topic>.md` and `handoff.d/YYYY-MM-DD-<topic>.md` (full entry, starting `## YYYY-MM-DD — title`). Whoever lands a batch runs `just changelog` on a branch and opens a small PR with the compiled docs. Runbook: docs/RUNBOOKS.md, "Changelog and handoff fragments". After review: README files, symlinks, non-UTF-8 and blank fragments don't count, and other mandatory docs (e.g. SECURITY.md) can't be satisfied by a fragment. A fragment must be new content: a moved or copied existing file doesn't count. Without `scripts/doc_fragments.py` beside it, the gate falls back to requiring the docs. Compiled entries carry a `<!-- fragment: <file> -->` marker; leave it in place.
 ## 2026-12-06 — gpu-mode tolerates a missing Ollama container (q61)
 
 - `scripts/gpu-mode.sh` warns instead of aborting when the ollama container isn't there, so mtw2 still starts Heretic and shared still re-enables the timers. If ollama exists but won't stop, mtw2 aborts before Heretic.
