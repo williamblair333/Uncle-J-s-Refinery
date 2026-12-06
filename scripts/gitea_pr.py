@@ -216,6 +216,9 @@ def _get_commit_status(base_url: str, token: str, repo: str, sha: str) -> str:
     return str(data.get("state") or "")
 
 
+MERGE_MARKER = "Merged-by: gitea_pr.py"
+
+
 def _attempt_merge(
     reads: _WaitingReads, pr: str, sha: str, recheck: Callable[[], bool] | None = None
 ) -> int:
@@ -229,7 +232,11 @@ def _attempt_merge(
                     reads.token,
                     "POST",
                     f"/api/v1/repos/{reads.repo}/pulls/{pr}/merge",
-                    payload={"Do": "merge", "head_commit_id": sha},
+                    payload={
+                        "Do": "merge",
+                        "head_commit_id": sha,
+                        "MergeMessageField": MERGE_MARKER,
+                    },
                     allow_error_status=True,
                 )
             except GiteaTransientError as exc:

@@ -318,7 +318,25 @@ def test_merge_success_pins_head_commit_id() -> None:
     assert proc.returncode == 0
     merge_posts = [r for r in state.requests if r.method == "POST" and r.path.endswith("/merge")]
     assert len(merge_posts) == 1
-    assert merge_posts[0].body == {"Do": "merge", "head_commit_id": "deadbeef"}
+    assert merge_posts[0].body == {
+        "Do": "merge",
+        "head_commit_id": "deadbeef",
+        "MergeMessageField": "Merged-by: gitea_pr.py",
+    }
+
+
+def test_merge_post_carries_gitea_pr_marker() -> None:
+    state = FakeGiteaState(
+        pr_responses=[{"number": 10, "state": "open", "mergeable": True, "head": {"sha": "deadbeef"}}],
+        status_responses=[{"state": "success"}],
+        merge_code=200,
+    )
+    with FakeGiteaServer(state) as srv:
+        proc = run_cli(srv, "merge", "10")
+    assert proc.returncode == 0
+    merge_posts = [r for r in state.requests if r.method == "POST" and r.path.endswith("/merge")]
+    assert len(merge_posts) == 1
+    assert merge_posts[0].body.get("MergeMessageField") == "Merged-by: gitea_pr.py"
 
 
 def test_merge_ci_failure_exits_1_without_merge_post() -> None:
@@ -404,7 +422,11 @@ def test_merge_no_ci_merges_with_null_statuses(no_ci_script: Path, repo_entry: s
     ]
     merge_posts = [r for r in state.requests if r.method == "POST" and r.path.endswith("/merge")]
     assert len(merge_posts) == 1
-    assert merge_posts[0].body == {"Do": "merge", "head_commit_id": "abc123"}
+    assert merge_posts[0].body == {
+        "Do": "merge",
+        "head_commit_id": "abc123",
+        "MergeMessageField": "Merged-by: gitea_pr.py",
+    }
 
 
 def _workflow_tree(path: str) -> tuple[int, Any]:
@@ -633,7 +655,13 @@ def test_merge_busy_reply(
     assert proc.returncode == exit_code
     assert output in proc.stdout
     posts = [req for req in state.requests if req.method == "POST"]
-    assert [req.body for req in posts] == [{"Do": "merge", "head_commit_id": "abc123"}] * post_count
+    assert [req.body for req in posts] == [
+        {
+            "Do": "merge",
+            "head_commit_id": "abc123",
+            "MergeMessageField": "Merged-by: gitea_pr.py",
+        }
+    ] * post_count
     retry_notes = [line for line in proc.stdout.splitlines() if line.startswith("merge retried")]
     assert retry_notes == (
         [f"merge retried {post_count - 1} time(s) after Gitea said try again later"] if post_count > 1 else []

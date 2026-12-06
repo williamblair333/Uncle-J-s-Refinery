@@ -143,6 +143,67 @@ class BreakGlassAuditTests(unittest.TestCase):
         self.assertEqual(stdout.getvalue(), "Audit failed: OSError\n")
         self.assertFalse(self.output.exists())
 
+    def test_raw_merge_after_cutoff_without_marker_is_flagged(self):
+        endpoint = "/api/v1/repos/bill/spore"
+        after_cutoff = "2026-12-07T00:00:00Z"
+        pr = self.pr(10, merged_at=after_cutoff, merge_commit_sha="merge10")
+        responses = {
+            f"{endpoint}/git/commits/merge10": {
+                "commit": {"message": "Merge pull request 'Manual' (#10) from feat into main\n"}
+            },
+        }
+        for merged_at in (after_cutoff, "2026-12-06T19:00:00-05:00"):
+            with self.subTest(merged_at=merged_at):
+                flags = break_glass_audit.flags_for(
+                    responses.__getitem__, endpoint, {**pr, "merged_at": merged_at}, {},
+                    break_glass_audit.timestamp(merged_at), set(),
+                )
+                self.assertEqual(flags, ["raw_merge"])
+
+    def test_marked_merge_after_cutoff_is_not_flagged(self):
+        endpoint = "/api/v1/repos/bill/spore"
+        after_cutoff = "2026-12-07T00:00:00Z"
+        pr = self.pr(11, merged_at=after_cutoff, merge_commit_sha="merge11")
+        responses = {
+            f"{endpoint}/git/commits/merge11": {
+                "commit": {"message": "Merge pull request 'Auto' (#11) from feat into main\n\nMerged-by: gitea_pr.py\n"}
+            },
+        }
+        flags = break_glass_audit.flags_for(
+            responses.__getitem__, endpoint, pr, {},
+            break_glass_audit.timestamp(after_cutoff), set(),
+        )
+        self.assertEqual(flags, [])
+
+    def test_break_glass_marker_preserves_record_flag_without_raw_merge(self):
+        endpoint = "/api/v1/repos/bill/spore"
+        merged_at = "2026-12-07T00:00:00Z"
+        pr = self.pr(13, merged_at=merged_at, merge_commit_sha="merge13")
+        responses = {
+            f"{endpoint}/git/commits/merge13": {
+                "commit": {"message": "Break-glass merge\n\nMerged-by: break_glass.py\n"},
+            },
+        }
+        flags = break_glass_audit.flags_for(
+            responses.__getitem__, endpoint, pr, {},
+            break_glass_audit.timestamp(merged_at), {13},
+        )
+        self.assertEqual(flags, ["break_glass_record"])
+
+    def test_raw_merge_cutoff_is_a_timezone_aware_instant(self):
+        self.assertEqual(break_glass_audit.RAW_MERGE_CUTOFF,
+                         break_glass_audit.timestamp("2026-12-07T00:00:00Z"))
+
+    def test_unmarked_merge_before_cutoff_is_not_flagged(self):
+        endpoint = "/api/v1/repos/bill/spore"
+        before_cutoff = "2026-12-06T23:59:59Z"
+        pr = self.pr(12, merged_at=before_cutoff, merge_commit_sha="merge12")
+        flags = break_glass_audit.flags_for(
+            Mock(side_effect=AssertionError("should not fetch commit before cutoff")),
+            endpoint, pr, {}, break_glass_audit.timestamp(before_cutoff), set(),
+        )
+        self.assertEqual(flags, [])
+
 
 if __name__ == "__main__":
     unittest.main()
