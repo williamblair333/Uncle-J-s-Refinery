@@ -5,6 +5,9 @@
 ## 2026-12-06 — lock-drift explains unexpected packages
 
 - **Changed:** `scripts/lock_drift.py` describes each unexpected package: required by, optional extra of, and imported by (`import`, `from`, `__import__` and `import_module` in .py and .pth files across site-packages and the repo). It prints the uninstall and undo commands as a hint and never runs them. `--json` adds `unexpected_detail`. The health hint names the orphan case. The scan runs only when something is unexpected (about 5 s).
+## 2026-12-06 — recall re-run after the jcodemunch 1.108.532 lock
+
+- **Added:** `bench/recall-history.jsonl`, one line per recall run with the stack versions. Re-run after #546: code 55%, docs 57.5%, memory 75% (down 2.5 from 77.5, within the 5-point bar; nightly corpus growth adds near-match transcripts), memory-paraphrase 53.3%. No tuning, and the baseline file is unchanged. The 2026-12-05 line carries no stack versions: they weren't recorded at the time.
 ## 2026-12-06 — hook bench replays SessionStart
 
 - **Added:** `scripts/hook_bench.py --event SessionStart` (report-only, sandboxed): one startup event per recent session and one per compaction point, replayed through every SessionStart hook; reports fire rate, errors, runtime and bytes of injected context, and keeps masked samples via `--samples-out` (outside the repo only). First run, 14 days: 259 sessions; product-md-check fires on 88% (median 1,026 bytes), tool-recipes 10.8% (238 bytes), 0 errors.
