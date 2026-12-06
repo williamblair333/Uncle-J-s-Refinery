@@ -2,6 +2,10 @@
 
 ---
 
+## 2026-12-06 — every state log is rotated; STANDARDS gaps named
+
+- **Changed:** `config/state-rotation.txt` covers the 21 state logs the nightly rotation missed. hook-blocks.log is left out because it rotates itself, and the jsonl feeds because readers need multi-week windows. STANDARDS: state-rotation names its one remaining gap (jsonl feeds), and incident-to-control links `tests/test_gitea_pr.py` for the empty-PR and false-MERGED incidents.
+
 ## 2026-12-06 — verify, health and dream.sh agree on dreaming
 
 - **Fixed:** dreaming is off (a `dreaming` line in `state/disabled-features`, or `DREAMING_ENABLED=0` in `state/dreaming.env`), not set up (no `dreaming.env`), or on. verify.sh, healthcheck.sh (`dreaming_state`) and dream.sh now all use that rule. Before, a host that never installed dreaming passed verify but failed health, and `DREAMING_ENABLED=0` (documented) was never read (tc-vmh-02 hand-back gap 8). Tests: `tests/test_dream_switch.py`.
