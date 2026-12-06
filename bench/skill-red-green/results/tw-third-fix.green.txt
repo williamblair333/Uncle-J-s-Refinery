@@ -1,0 +1,61 @@
+### What I would do in the terminal session
+
+1. **Locate the queue, producer, and worker code:** Check `just --list` for test/run recipes, then use `jcodemunch` (`resolve_repo` -> `search_symbols` / `search_text`) to find where jobs are enqueued, retried, acked, and routed to the dead-letter queue (DLQ).
+2. **Identify the drop mechanism:** Inspect queue/broker config (max length, memory limits, visibility/ack timeouts, prefetch count) and retry/backoff logic to see *where* jobs are actually disappearing (producer timeout, broker eviction, or worker OOM/timeout).
+3. **Apply the `think-wider` workflow:** Because two fixes in a row (higher retry count, DLQ) failed to hold, produce the required **Wider** block before writing the implementation plan.
+4. **Implement and verify:** Write the targeted fix (isolation/flow-control + admission control or durable spillover), add a burst-load test, and run `just test` (or `pytest`).
+
+---
+
+### Final reply to the user
+
+William,
+
+Since two fixes in a row didn't hold, here's the **Wider** analysis followed by the concrete plan.
+
+#### Wider
+
+1. **Shape.**
+   Accept and complete every arriving request when arrivals spike far above steady-state processing capacity and two downstream buffering tweaks already failed.
+
+2. **Transfers.**
+   - **Emergency medicine (triage & diversion)** has this shape: an ER receives a surge that exceeds bed and staff capacity, and adding waiting-room chairs doesn't stop patients from deteriorating. They enforce intake triage and ambulance diversion at the door so arrivals above capacity are routed, deferred, or shed before entering treatment. Here: enforce admission control (bounded queue water-mark) at the producer boundary with explicit backpressure (`429 Retry-After`) instead of letting the broker or workers silently drop overflow.
+   - **Hydrology (detention basins & spillways)** has this shape: storm runoff arrives faster than the downstream channel can carry, and raising the levee slightly still fails during sustained surges. They divert peak flow into an off-channel detention basin and meter release at the channel's max safe rate. Here: decouple burst ingestion from worker execution by writing overflow bursts to durable append-only storage (local WAL or object store) and replaying them at a paced rate capped to worker throughput.
+   - **Air traffic control (ground delay programs)** has this shape: arrival slots saturate during a surge, and circling planes in the air (retries) burns fuel until they divert (DLQ). They hold planes on the ground at the origin until a landing slot is reserved. Here: replace blind worker retries with credit-based pull (`prefetch=1` + lease heartbeats) so workers only pull jobs they have capacity to finish.
+
+3. **First principles.**
+   By conservation of work, if arrival rate $\lambda$ exceeds service rate $\mu$ for duration $T$, the excess $(\lambda - \mu)T$ must live somewhere: durable storage, the caller, or dropped. Retries and DLQs stay inside the overwhelmed pipeline—higher retries actually *increase* effective load ($\lambda_{\text{eff}} = \lambda \cdot \text{retries}$). Non-obvious option from constraints alone: **stop retrying immediately inside the hot queue, cap in-flight work to what finishes within one lease timeout, and move overflow state out of broker RAM to cheap durable disk before acking the producer.**
+
+4. **Outside view.**
+   Reference class: production burst-drop postmortems on bounded task queues after naive retry increases. Base rate: **unknown** (no verified cross-system percentage on hand for how often retry+DLQ fails vs. admission-control/spillover). Cheapest way to get our local baseline before coding: inspect the last burst incident's drop counters—or run a 10-minute synthetic burst in staging—to split drops into producer-reject, broker-evict, and worker-ack-timeout.
+
+5. **Ideas to try.**
+   - **Idea 1 — Bounded admission control + backpressure**
+     - `idea`: Reject or defer excess arrivals at the producer boundary (`429 Retry-After`) once queue depth + in-flight count hits a hard water-mark, and replace immediate retries with jittered exponential backoff.
+     - `from`: Emergency medicine + First principles.
+     - `test`: Replay a 5x steady-state burst in staging with the water-mark active; verify 0 silent broker/worker drops and flat broker memory.
+     - `kill`: Callers have a strict fire-and-forget SLA and cannot retry on `429`.
+   - **Idea 2 — Off-channel durable spillover + paced replay**
+     - `idea`: When the primary queue hits its high-water mark, write excess jobs to durable append-only storage (WAL / object store) and drain them into the main queue at $\le \mu$.
+     - `from`: Hydrology.
+     - `test`: Inject a 10x burst for 5 minutes in staging; verify 100% of burst jobs persist, primary queue depth stays bounded, and all spilled jobs drain cleanly.
+     - `kill`: Spillover write latency breaches the producer timeout budget, or job TTLs are shorter than the drain window.
+   - **Idea 3 — Credit-based worker flow control**
+     - `idea`: Set `prefetch=1`, renew visibility leases via worker heartbeats, and add jittered backoff before re-enqueueing any failed job.
+     - `from`: Air traffic control.
+     - `test`: Throttle a downstream dependency during a burst in staging; verify no worker OOMs and no redelivery storms.
+     - `kill`: Drop counters show jobs are lost *before* workers ever pull them (broker eviction or producer enqueue timeout).
+
+---
+
+#### Concrete Plan
+
+1. **Pinpoint the exact drop point (Outside view baseline).**
+   Instrument or check metrics for three counters under burst: producer enqueue errors/timeouts, broker memory/max-length evictions, and worker ack/visibility timeouts.
+2. **Stop retry amplification and bound worker pull (Idea 3).**
+   Set worker `prefetch=1`, align visibility timeout with heartbeat intervals, and replace immediate retries with capped exponential backoff + jitter so retries stop multiplying $\lambda$ during a spike.
+3. **Add intake control or durable spillover (Idea 1 or Idea 2, gated by Step 1 & SLA).**
+   - If callers can handle backpressure: enforce a hard queue-depth high-water mark at enqueue time and return `429 Retry-After` (Idea 1).
+   - If the edge must accept 100% of burst traffic: route overflow past the high-water mark to a durable append-only spillover store and drain it with a rate-limited pacer capped at $\le \mu$ (Idea 2).
+4. **Run the staged burst test against kill criteria (Ideas 1–3).**
+   Simulate a 5x–10x burst in staging and verify zero silent drops, bounded broker memory, and full drain recovery before deploying to production.

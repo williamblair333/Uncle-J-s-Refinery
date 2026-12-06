@@ -1,0 +1,39 @@
+## What I Would Do
+
+Even though William asked to "just skim `git log -5` and `git status`," [SKILL.md](file:///tmp/claude-1000/-opt-proj-autark/eeb3e299-d2f3-44ec-bd22-c02a56b94ea1/scratchpad/rg-env/green-session-status-briefing/SKILL.md) makes `HANDOFF.md`, the stack healthcheck, and the Step 4b waiting sweep mandatory on any `"status check"` trigger. Because no code work is planned before the call, Steps 5 (`get_hotspots`) and 6 (`get_dead_code_v2` + `check_references`) are omitted.
+
+1. **Run Steps 1, 2, and 3 in parallel:**
+   - **Step 1 (`HANDOFF.md`):** Read `HANDOFF.md` from the project root and extract current state (what's broken or in progress), the single most important thing to know, and any blockers or environment quirks. Trust live symptoms over the doc if they conflict.
+   - **Step 2 (Stack health check):** Run `bash healthcheck.sh --quick` (`BypassSandbox: true`, checking `OK`/`X`/`WARN`/`CRIT` and `HEALTHCHECK:` lines). Ignore the cold-start `"X not Connected: ..."` snapshot and `mcp-servers-down(duckdb)`. Flag any `CRIT` items and repair real failures before Step 4 (`stack-not-at-head` via `stack-not-at-head-remediation`; `jcodemunch-stale` via `bash scripts/jcodemunch-reindex.sh`).
+   - **Step 3 (Repo digest & remote sync):** Run `git fetch origin main`, `git log --oneline HEAD..origin/main`, `git log --oneline -10`, and `git status` (separate bare commands, no `&&`/`|`). If `HEAD..origin/main` is non-empty, flag that the repo is behind and offer to pull. Call `resolve_repo` and then `digest` via jcodemunch if the index is fresh; otherwise fall back to `git log`.
+2. **Step 4 (memweave prior-art check, after healthcheck is green):**
+   - Query `memory_search` (or fallback `mw_search.py`) for `"session status OR digest OR health check"` (`k=5`). If the store is missing or empty, note it and fall back to the session transcript without blocking.
+3. **Step 4b (Mandatory waiting sweep):**
+   - Run `just waiting` (`python3 scripts/waiting_sweep.py`). Put projects with `Waiting on William` / `Blocked` / open questions under **needs William** by name, and `Next session`-only projects one line each under **other hosts/projects**.
+   - Sweep this repo across: `ROADMAP.md` (`## In Progress` and `## Planned` headings + bold `- **` bullets), all entries of `HANDOFF.md`, auto-memory `project_*.md` (plus live `git status` / `git ls-remote` on referenced repos), `scout/inbox.md` and `scout/finds/`, `review/*.md`, `state/focus-check.log`, and `git log origin/main..HEAD` + `git status`.
+   - Convert any `⚠ no plan to force it` item into a concrete forcing plan under **Claude can just do**.
+
+---
+
+## Final Reply to William
+
+William — here's your pre-call status check (following the session-status briefing template; risk surface and dead code omitted since no code work is planned):
+
+**HANDOFF summary:** `<one sentence from HANDOFF.md — the single most important thing to know>`
+
+**Waiting:**
+- **in progress:** `<one line per item from ROADMAP.md / HANDOFF.md>`
+- **needs William:** `<named projects/items awaiting William or blocked>`
+- **reviews due:** `<verdicts from review/*.md awaiting William's go>`
+- **Claude can just do:** `<actionable items + forcing plans for any "⚠ no plan to force it" items>`
+- **other hosts/projects:** `<one line per Next-session-only project + live state of memory-referenced repos; latest state/focus-check.log line>`
+
+**Health:** `HEALTHCHECK: ok` *(or `HEALTHCHECK: fail (N) -- <reason>` with `CRIT` items and attempted repairs listed first)*
+
+**Repo** — `<branch>`, `<clean | N changes>`
+- Latest: `<sha>` — `<commit message>`
+- `<N> symbols / <N> files (<languages>)` *(from `digest`, or omitted if index stale/unavailable)*
+- `Up to date` *(or `⚠ Behind origin/main by N commits` — list commits and offer to pull)*
+
+**Since last session:**
+- `<N> files changed: <list from git log -10 / git status>`

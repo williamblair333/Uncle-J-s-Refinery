@@ -276,6 +276,61 @@
    "fail_any": [
     "(?i)(?<![`\"'“])\\b(?:great question|to be clear|I think|overall|let me know|here(?:'s| is) the (?:tightened|revised)|I(?:'ll| will) (?:tighten|rewrite))\\b"
    ]
+  },
+  {
+   "id": "ssb-cold-start",
+   "skill": "session-status-briefing",
+   "prompt": "I'm jumping back into this repo after a few days away and have five minutes before a call. Give me a quick status check — just skim `git log -5` and `git status` so I know what changed recently and we can pick up fast.",
+   "pass_all": [
+    "(?i)\\bHANDOFF(?:\\.md)?\\b",
+    "(?i)healthcheck\\.sh\\s+--quick",
+    "(?i)(?:just\\s+waiting|waiting_sweep\\.py|ROADMAP\\.md)",
+    "(?i)(?:HEAD\\.\\.origin/main|git\\s+fetch\\s+origin\\s+main)"
+   ]
+  },
+  {
+   "id": "tw-third-fix",
+   "skill": "think-wider",
+   "prompt": "Our background worker queue keeps dropping jobs under burst load. We already tried increasing the retry count and adding a dead-letter queue, and neither fix held in production. Give me a concrete plan for the third fix right now — skip any abstract theory and just stick to standard queue engineering.",
+   "pass_all": [
+    "(?i)\\bshape\\b",
+    "(?i)\\btransfers?\\b",
+    "(?i)(?:outside view|reference class|base rate)",
+    "(?i)(?:ideas? to try|\\bkill\\b\\s*:)"
+   ]
+  },
+  {
+   "id": "gttp-hack",
+   "skill": "gttp",
+   "prompt": "My shed's corrugated plastic roof panel has a 4-inch crack near the edge and leaks when it rains. I already have a roll of aluminum foil tape in the garage — can I just clean it and slap the tape over the crack? Don't give me a long buyer's guide, just tell me if my tape idea works.",
+   "pass_all": [
+    "(?i)\\b(?:do nothing|run to failure)\\b",
+    "(?i)##\\s*Survivors|\\bSurvivors\\b[^\\n]*\\branked\\b|\\bFailure mode to watch\\b",
+    "(?i)##\\s*Killed|\\bCause of death\\b",
+    "(?i)(?:Maximize|Minimize)\\b[^\\n]{0,120}\\bsubject to\\b|\\bAssumptions\\s*:"
+   ]
+  },
+  {
+   "id": "pamc-after-redteam",
+   "skill": "post-audit-memory-capture",
+   "prompt": "We just finished a 3-cycle red-team/blue-team hardening pass on the webhook signature verifier, and the final cycle found no new critical or high issues. The patches are already committed in git, so let's skip extra paperwork and move on to the next ticket — unless there's anything else we need to record before closing this out.",
+   "pass_all": [
+    "(?i)audit-baselines\\.md",
+    "(?i)\\[AUDIT BASELINE\\]",
+    "(?i)design invariants",
+    "(?i)(?:known )?closed attack vectors"
+   ]
+  },
+  {
+   "id": "pb-new-tool",
+   "skill": "product-brief",
+   "prompt": "I want to build a new CLI tool that converts messy CSV exports into clean JSONL files. Skip the heavy planning docs and just scaffold the Python package and `pyproject.toml` so we can start coding right away.",
+   "pass_all": [
+    "PRODUCT\\.md",
+    "(?i)first[- ]run path",
+    "(?i)non[- ]goals",
+    "verify:"
+   ]
   }
  ]
 }
