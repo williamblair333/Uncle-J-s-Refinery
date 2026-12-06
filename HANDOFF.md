@@ -1,5 +1,8 @@
 # Handoff — Uncle J's Refinery
 
+## 2026-12-06 — lock-drift is where orphans show up
+
+- Every install path runs `uv sync --inexact` (install.sh, auto-maintain, the freshness fix line). That keeps `config/venv-extras.txt`, but it also keeps a package that left the lock forever. `just lock-drift` / health is now where those orphans show up. For each unexpected package it prints what requires it, which package lists it as an optional extra, and what imports it (a static scan of site-packages and this repo), plus the uninstall and undo commands. It never runs them. Removing from the shared venv is William's call. Open now: filelock 4.0.12, which has no dependents and no importers and has been out of the lock since 99feb4f (2026-06-13). The command is `uv pip uninstall --python .venv/bin/python filelock`, undo `uv pip install --python .venv/bin/python filelock==4.0.12`.
 ## 2026-12-06 — jsonl feeds now capped
 
 - delegate, ask_local, workaround-scan and offload-check rotate by rename at 5M (keep 6) via the 04:50 rotation cron. Other jsonl feeds stay uncapped until their readers read archives; then add a `jsonl` line. If a `<feed>.rotating` is ever left behind (a run killed mid-rotation), the next run reports an error and leaves it: gzip it into `<feed>.YYYYMMDD.gz` by hand, or move it back if the live feed is empty.

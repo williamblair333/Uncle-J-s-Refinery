@@ -2,6 +2,10 @@
 
 ---
 
+## 2026-12-06 — lock-drift explains unexpected packages
+
+- **Changed:** `scripts/lock_drift.py` describes each unexpected package: required by, optional extra of, and imported by (`import`, `from`, `__import__` and `import_module` in .py and .pth files across site-packages and the repo). It prints the uninstall and undo commands as a hint and never runs them. `--json` adds `unexpected_detail`. The health hint names the orphan case. The scan runs only when something is unexpected (about 5 s).
+
 ## 2026-12-06 — jsonl feeds rotate by rename
 
 - **Changed:** `scripts/rotate_state.py` gains a `jsonl` rule that rotates an append-only feed by rename (to `<feed>.rotating`, a 1 s grace for any writer mid-append, then gzip into the usual archive name), so no line is lost; copytruncate would drop a line written between its copy and truncate. A `file` rule on a `.jsonl` is still refused, and `self-work.jsonl` stays protected. `config/state-rotation.txt` lists delegate, ask_local, workaround-scan and offload-check at 5M keeping 6. The readers (digest, rate limits, offload report) also read a `<feed>.rotating` left mid-rotation. Today's feeds are 3K to 192K, so nothing rotates yet.
