@@ -6,6 +6,10 @@
 
 - **Fixed:** `scripts/memweave/mw_search.py` (the CLI and the MCP memory_search) sets the hybrid blend to vector 0.6 / text 0.4 with min_score 0.2. memweave's defaults (0.7 / 0.3, min 0.35) capped a keyword-only hit at 0.3, under the cutoff, so exact-phrase lookups returned nothing. Memory recall@5 27.5 % → 77.5 % (exact phrases), 46.7 % → 53.3 % (paraphrases). 0.5/0.5 was rejected: it scored 0 % on paraphrases at the default cutoff.
 - **Added:** a second memory bench track, `memory-paraphrase` (15 hand-written probes in private state), baseline 53.3 %. Tests: `tests/test_mw_search_config.py`, updated `tests/test_recall_bench.py`.
+## 2026-12-06 — health checks the login PATH
+
+- **Added:** `healthcheck.sh` check_login_path: a clean login shell (env -i, 5 s timeout, no stdin) must put `~/.local/bin` on PATH. If not, it warns and names the fix (copy /etc/skel/.profile into the home folder). verify.sh adds that folder itself, so it couldn't see the tc-vmh-02 restore (hand-back bug 6). Tests: `tests/test_login_path_check.py`.
+
 ## 2026-12-06 — uv.lock: jcodemunch-mcp 1.108.529, jdocmunch-mcp 1.153.0
 
 - **Changed:** `uv.lock` records the versions auto-maintain installed but left uncommitted: jcodemunch-mcp 1.108.510 → 1.108.529, jdocmunch-mcp 1.151.6 → 1.153.0 (the same as `uv pip list` in the stack venv). `uv lock --check` passes.
