@@ -535,9 +535,9 @@ if ! bash "$STACK_ROOT/scripts/check-crontab.sh"; then
     warn "cron jobs NOT registered: fix crontab (above), then re-run ./install.sh"
 else
 for entry in \
-    "uncle-j-jcodemunch-reindex|0 1 * * * PATH=/home/bill/.local/bin:/usr/local/bin:/usr/bin:/bin bash $STACK_ROOT/scripts/jcodemunch-reindex.sh >> $STACK_ROOT/state/jcodemunch-reindex.log 2>&1" \
-    "uncle-j-auto-maintain|0 3 * * * PATH=/home/bill/.local/bin:/usr/local/bin:/usr/bin:/bin CLAUDE_BIN=/home/bill/.local/bin/claude bash $STACK_ROOT/scripts/auto-maintain.sh >> $STACK_ROOT/state/auto-maintain.log 2>&1" \
-    "uncle-j-jdocmunch-reindex|30 1 * * * PATH=/home/bill/.local/bin:/usr/local/bin:/usr/bin:/bin bash $STACK_ROOT/scripts/jdocmunch-reindex.sh >> $STACK_ROOT/state/jdocmunch-reindex.log 2>&1" \
+    "uncle-j-jcodemunch-reindex|0 1 * * * PATH=$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin bash $STACK_ROOT/scripts/jcodemunch-reindex.sh >> $STACK_ROOT/state/jcodemunch-reindex.log 2>&1" \
+    "uncle-j-auto-maintain|0 3 * * * PATH=$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin CLAUDE_BIN=$HOME/.local/bin/claude bash $STACK_ROOT/scripts/auto-maintain.sh >> $STACK_ROOT/state/auto-maintain.log 2>&1" \
+    "uncle-j-jdocmunch-reindex|30 1 * * * PATH=$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin bash $STACK_ROOT/scripts/jdocmunch-reindex.sh >> $STACK_ROOT/state/jdocmunch-reindex.log 2>&1" \
     "uncle-j-healthcheck-notify|0 7 * * * bash $STACK_ROOT/scripts/healthcheck-notify.sh >> $STACK_ROOT/state/healthcheck-notify.log 2>&1" \
     "uncle-j-agy-scratch-clean|45 4 * * * python3 \"$STACK_ROOT/scripts/agy-scratch-clean.py\" >> \"$STACK_ROOT/state/agy-scratch-clean.log\" 2>&1" \
     "uncle-j-gpu-watch|*/5 * * * * PATH=/usr/local/bin:/usr/bin:/bin flock -n $STACK_ROOT/state/gpu-watch.lock python3 $STACK_ROOT/scripts/gpu_watch.py --cron >> $STACK_ROOT/state/gpu-watch.log 2>&1" \
