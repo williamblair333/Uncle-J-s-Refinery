@@ -8,6 +8,11 @@
 
 - `just leak-scan` (`scripts/tracked_leak_scan.py`) runs the PR gate's named patterns (`docs/quality-framework/gates/leak_scan.py`) over every tracked file. It prints path:line and the pattern name, never the value, and exits 1 on a finding. The CI step that runs it is a separate PR, because workflow files need William's break-glass. The first full scan (12-06) found 8 matches in 5 files, all fake fixtures. Those files are listed by exact path, each with a reason, in `config/leak-scan-allow.txt`. Add a file there only when its fake credentials are the point of the file.
 - STANDARDS `secrets-out-of-tree` stays partial until that CI step lands. Before this, its evidence (`just audit`) was the invisible-Unicode sweep, not a credential scan.
+## 2026-12-05 — QF crons have an off switch
+
+- Switch a QF cron off on this host with one line, and back on by deleting it: `echo qf-drift-audit >> state/disabled-features`. Tags: `qf-weekly-digest`, `qf-rate-limits`, `qf-drift-audit`, `qf-state-rotation`, `qf-break-glass-audit`, `uncle-j-ci-red-alert`. A switched-off run logs "switched off by state/disabled-features (<tag>)" and exits 0. `--print-cron`, `--install-cron` and the check/dry-run modes still work. `just health` lists everything in that file as "switched off on this host".
+- Still without an off switch (inventory 12-05, `qf-drop/stage4/kill-switch-inventory.md`): most PreToolUse guards (edit-surface, grep, push, credential, delete, stall, publish, self-work budget, verify-before-delegate, preflight), the older uncle-j-* crons and several feature hooks. Hooks are frozen until the Stage 4 hook review, so that's on William's list. `DREAMING_ENABLED=0` is documented but `dream.sh` never reads it.
+
 ## 2026-12-06 — scripts/gitea_pr.py: open and merge PRs with the safety checks built in
 
 - `just pr-open --head BRANCH --title T --body-file F` refuses a branch with no commits ahead of base (the empty-PR incident) and a head that already has an open PR. `just pr-merge N` pins the head commit, stops on non-green CI, and exits 0 only on a real merge: a 405 exits 1 unless a re-read shows the PR merged (the false-"MERGED" incident). `just pr-merge-when-ready N...` waits up to 60 min per PR for mergeable + green CI, in order. `python3 scripts/gitea_pr.py wait-ci SHA`.
