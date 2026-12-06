@@ -273,9 +273,11 @@ step "Provisioning .venv-memweave (offline memory store, Python 3.12)"
 # so no network is hit at query time. onnxruntime/tokenizers/numpy back that provider
 # (listed explicitly so they survive even if memweave drops one as a transitive dep).
 # mcp backs scripts/memweave/mw_mcp.py (the memory_search/memory_read server); pinned to
-# the stack venv's version.
+# the stack venv's version. All pinned to what dma64 runs (2026-12-06, `uv pip list --python
+# .venv-memweave/bin/python`), so a fresh install can't pull a numpy or memweave nobody has tested.
+# To upgrade: bump these, re-run this step, and check `just recall-bench --target memory`.
 uv pip install --python "$STACK_ROOT/.venv-memweave/bin/python" \
-    memweave onnxruntime tokenizers numpy mcp==1.27.0
+    memweave==0.2.1 onnxruntime==1.26.0 tokenizers==0.23.1 numpy==2.4.6 mcp==1.27.0
 if "$STACK_ROOT/.venv-memweave/bin/python" -c "from memweave import MemWeave, MemoryConfig" 2>/dev/null; then
     ok ".venv-memweave ready (memweave + ONNX provider importable)"
 else

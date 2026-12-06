@@ -5,6 +5,10 @@
 - Run `just host-report --fetch` on a host to record its checkout state; `just health` shows a host drift line per report. The first run on dma64 showed the main checkout 8 commits behind with 1 dirty file (auto-maintain's uv.lock).
 - Reports stay on the host that made them until William creates the shared `bill/host-status` repo. Design for the push step and the triggers: qf-drop/stage4/host-drift-design.md (the triggers touch hooks and crons, so they wait).
 
+## 2026-12-06 — deps-locked: memweave venv pinned, MCP servers still float
+
+- `install.sh` pins the `.venv-memweave` packages to dma64's versions. To upgrade: bump the pins, re-run that install step, and check `just recall-bench --target memory`. On a host whose Python has no onnxruntime 1.26.0 wheel, install.sh's import check will say so.
+- Still floating (lockfile sweep 12-06, agy draft checked against the files): `npx -y @upstash/context7-mcp`, `uvx mcp-server-motherduck`, `uvx --from git+https://github.com/oraios/serena` (git HEAD) and `uvx --from cisco-ai-skill-scanner`, in install.sh, finish-install.sh, verify.sh and the mcp-clients templates. Pinning those changes what every host registers, so it's a separate decision. `uv lock --check` passes. The main checkout carries an uncommitted uv.lock bump (jcodemunch-mcp 1.108.510→1.108.529, jdocmunch-mcp 1.151.6→1.153.0) that should be committed or reverted.
 ## 2026-12-06 — guard benches (behaviour-bench-per-hook)
 
 - Replay of 600 events per guard over 14 days. edit-surface-guard shows a 43% fire rate, but 241 of its 258 fires are replay-only (no clearance token in the sandbox); give its replay a stand-in token. surface-write-guard blocks scratchpad writes and `crontab -l >` reads (4 false positives of 6 sampled). credential-guard text-matches the ssh folder path inside notes and PR bodies. grep-guard counts a non-repo home folder as repo source. Fixes wait for the Stage 4 hook review.
