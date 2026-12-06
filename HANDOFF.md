@@ -171,7 +171,9 @@ Also merged elsewhere: bill/qf-voice #3 (user-level installer, not applied). Ope
 - #573 regression tests for a third set of past incidents.
 - #574 gitea_pr waits retry reads that get no answer; a merge POST with no reply is read back, never retried.
 
-**Still open at write time (queued, mergeable):** #575 health warns when the main checkout is behind origin/main, and `just sync-main` heals the identical-uv.lock case (after tonight's 2.7 h stuck-checkout incident). #576 qf-alert takes quiet hours from qf-voice's config. #577 runbook gate on `gitea_pr open` (11 review findings fixed). #578 `docs/RUNBOOKS.md` for every QF tool. #579 `gitea_pr merge --no-ci` for repos without CI.
+- #575 health warns when the main checkout is behind origin/main; `just sync-main` heals the identical-uv.lock case (after tonight's 2.7 h stuck-checkout incident).
+
+**Still open at write time (queued, mergeable):** #576 qf-alert takes quiet hours from qf-voice's config. #577 runbook gate on `gitea_pr open` (11 review findings fixed). #578 `docs/RUNBOOKS.md` for every QF tool. #579 `gitea_pr merge --no-ci` for repos without CI.
 Also merged elsewhere: bill/qf-voice #4 (quiet/rate/volume keys, model download source).
 
 Parked: #556, the incident-to-control audit (188 incidents, 81 controlled). Its doc sits under the protected `docs/quality-framework/`, so it needs a break-glass merge or a move (decision 3). #532 also waits on a break-glass merge (decision 5).
