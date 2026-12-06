@@ -47,6 +47,16 @@ def week_start(value):
     return monday
 
 
+def hook_log_paths(root: Path) -> list[Path]:
+    current = root / "state/hook-blocks.log"
+    paths = [current] if current.exists() else []
+    paths.extend(
+        archive for archive in current.parent.glob("hook-blocks.log.[0-9]*")
+        if re.fullmatch(r"hook-blocks\.log\.\d{8}(-\d{6}-\d+)?", archive.name)
+    )
+    return sorted(paths)
+
+
 def parse_hook(line):
     match = HOOK.fullmatch(line)
     if not match:
@@ -210,12 +220,17 @@ def build_digest(root, home, monday, week, digest_path):
     hook_path = state / "hook-blocks.log"
     current, prior = Counter(), Counter()
     before = len(notes)
-    for ts, status, guard in read_feed(hook_path, parse_hook, "Hook blocks", notes):
-        if status == "BLOCKED":
-            if start <= ts < end:
-                current[guard] += 1
-            elif previous <= ts < start:
-                prior[guard] += 1
+    paths = hook_log_paths(root)
+    if not paths:
+        notes.append("Hook blocks feed missing.")
+    # Rotation moves the log, so rows can be combined without deduplication.
+    for path in paths:
+        for ts, status, guard in read_feed(path, parse_hook, "Hook blocks", notes):
+            if status == "BLOCKED":
+                if start <= ts < end:
+                    current[guard] += 1
+                elif previous <= ts < start:
+                    prior[guard] += 1
 
     top = sorted(current.items(), key=lambda item: (-item[1], item[0]))[:3]
     top_text = NA if feed_unavailable(notes, before) else counts(top)
