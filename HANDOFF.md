@@ -1,5 +1,9 @@
 # Handoff — Uncle J's Refinery
 
+## 2026-12-06 — login PATH check (hand-back bug 6)
+
+- `just health` now warns when a fresh login shell doesn't have `~/.local/bin` on PATH (a restored machine with no profile file), and prints the fix. dma64 passes. It's advisory: a slow profile shows "couldn't check", not a failure.
+
 ## 2026-12-06 — a flaky test, fixed
 
 - `test_nested_worktree_is_own_checkout` failed locally while pytest's tmp counter was 300-309: it looked for a bare "30" in a message that includes the tmp path. It now matches "pid 30". CI never hit it, because its runners start the counter fresh.

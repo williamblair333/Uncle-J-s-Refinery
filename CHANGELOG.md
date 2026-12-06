@@ -2,6 +2,10 @@
 
 ---
 
+## 2026-12-06 — health checks the login PATH
+
+- **Added:** `healthcheck.sh` check_login_path: a clean login shell (env -i, 5 s timeout, no stdin) must put `~/.local/bin` on PATH. If not, it warns and names the fix (copy /etc/skel/.profile into the home folder). verify.sh adds that folder itself, so it couldn't see the tc-vmh-02 restore (hand-back bug 6). Tests: `tests/test_login_path_check.py`.
+
 ## 2026-12-06 — flaky session-edit-guard test fixed
 
 - **Fixed:** `tests/test_session_edit_guard.py::test_nested_worktree_is_own_checkout` asserted a bare "30" was absent from a message that also holds pytest's tmp path, so it failed whenever the counter was pytest-30x. It now checks "pid 30".
