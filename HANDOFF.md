@@ -1,5 +1,11 @@
 # Handoff — Uncle J's Refinery
 
+## 2026-12-05 — patentengine added to the delegate local-only list
+
+- Why: its own `.gitignore` says per-part artifacts "hold unfiled invention disclosures", and it has `docs/disclosure-dates.md`. It's spec-only today (no `data/` yet), so this lands before any invention material does. Whole repo, as with anatomy-lab, because a cloud model working there could read `data/` by relative path.
+- Effect: cloud delegation from that project refuses with `local_only`; Heretic is the fallback (down while the freeplay session holds the GPU).
+- Checked read-only by the QF worker: file names, the README and .gitignore only; no disclosure content was opened.
+
 ## 2026-12-05 — freeplay session-age warning
 
 - A freeplay session open since 2026-12-01 kept Heretic, chatterbox, whisper, and searxng down for four days and broke 10 GPU tests locally.

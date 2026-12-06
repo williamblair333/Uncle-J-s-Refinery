@@ -2,6 +2,10 @@
 
 ---
 
+## 2026-12-05 — patentengine is local-only
+
+- **Changed:** `config/delegate-local-only.txt` adds `/opt/proj/patentengine`. agy, Codex and OpenAI now refuse there (`error: local_only`); use ask_heretic or do the work yourself.
+
 ## 2026-12-05 — freeplay session-age warning
 
 - A freeplay session open since 2026-12-01 kept Heretic, chatterbox, whisper, and searxng down for four days and broke 10 GPU tests locally.
