@@ -919,22 +919,53 @@ def test_runbook_detects_wrapped_cron_commands(tmp_path: Path, wrapper: str, ope
     assert not posts
 
 
+@pytest.mark.parametrize("wrapper", ["nohup", "sudo", "stdbuf -oL", "setsid", "chronic"])
+def test_runbook_detects_direct_script_under_cron_wrapper(tmp_path: Path, wrapper: str, open_runbook) -> None:
+    clone, _ = _make_repo_with_branch(tmp_path, {"jobs": f"0 3 * * * {wrapper} ./scripts/nightly.py\n"})
+    proc, posts = open_runbook(clone)
+    assert proc.returncode == 1 and "jobs (schedule)" in proc.stdout
+    assert not posts
+
+
+@pytest.mark.parametrize("command", ["$HOME/bin/new-tool", "${HOME}/bin/new-tool", "~/bin/new-tool",
+                                     "new-tool", 'new-tool --mode "daily"', "$(get-tool)"])
+def test_runbook_requires_each_cron_command(tmp_path: Path, command: str, open_runbook) -> None:
+    for documented in (False, True):
+        repo = tmp_path / str(documented)
+        repo.mkdir()
+        reference = f" and `{command}`" if documented else ""
+        clone, _ = _make_repo_with_branch(
+            repo, {"jobs": f"0 3 * * * ./scripts/old.sh && {command}\n"},
+            base_files={"README.md": COMPLETE_RUNBOOK.replace("Run it", f"Run `scripts/old.sh`{reference}")},
+        )
+        proc, posts = open_runbook(clone)
+        if documented:
+            assert proc.returncode == 0, proc.stdout + proc.stderr
+            assert len(posts) == 1
+        else:
+            assert proc.returncode == 1 and "jobs (schedule)" in proc.stdout
+            assert not posts
+
+
 # Review round 3 (2026-12-06): a wrapped cron line whose command is documented was refused, a base that
 # could not be fetched or found skipped the clean-machine gate, and `<!--` in a code span blanked a runbook.
-@pytest.mark.parametrize("command", [
-    "flock -n /tmp/nightly.lock python3 scripts/nightly.py",
-    "env MODE=prod python3 scripts/nightly.py",
-    "MODE=prod python3 scripts/nightly.py",
-    "timeout -s KILL 30 python3 scripts/nightly.py",
-    "nice -n 10 ionice -c 3 python3 scripts/nightly.py",
-    "uv run --with x python3 scripts/nightly.py",
-    "/usr/bin/flock /tmp/nightly.lock -c 'python3 scripts/nightly.py'",
-    "cd /opt/project && nohup timeout 30 scripts/nightly.py >> /tmp/log 2>&1",
+@pytest.mark.parametrize("command, reference", [
+    ("flock -n /tmp/nightly.lock python3 scripts/nightly.py", "scripts/nightly.py"),
+    ("env MODE=prod python3 scripts/nightly.py", "scripts/nightly.py"),
+    ("MODE=prod python3 scripts/nightly.py", "scripts/nightly.py"),
+    ("timeout -s KILL 30 python3 scripts/nightly.py", "scripts/nightly.py"),
+    ("nice -n 10 ionice -c 3 python3 scripts/nightly.py", "scripts/nightly.py"),
+    ("uv run --with x python3 scripts/nightly.py", "scripts/nightly.py"),
+    ("/usr/bin/flock /tmp/nightly.lock -c 'python3 scripts/nightly.py'", "scripts/nightly.py"),
+    ("cd /opt/project && nohup timeout 30 scripts/nightly.py >> /tmp/log 2>&1", "scripts/nightly.py"),
+    ("cd /opt/project && just update >> /tmp/log 2>&1", "just update"),
 ])
-def test_runbook_accepts_documented_wrapped_cron_command(tmp_path: Path, command: str, open_runbook) -> None:
+def test_runbook_accepts_documented_wrapped_cron_command(
+    tmp_path: Path, command: str, reference: str, open_runbook,
+) -> None:
     clone, _ = _make_repo_with_branch(
         tmp_path, {"jobs": f"0 3 * * * {command}\n"},
-        base_files={"README.md": COMPLETE_RUNBOOK.replace("Run it", "Run `scripts/nightly.py`")},
+        base_files={"README.md": COMPLETE_RUNBOOK.replace("Run it", f"Run `{reference}`")},
     )
     proc, posts = open_runbook(clone)
     assert proc.returncode == 0, proc.stdout + proc.stderr
@@ -972,10 +1003,29 @@ def test_runbook_inline_code_comment_opener_is_text(tmp_path: Path, install: str
     assert len(posts) == 1
 
 
-def test_runbook_comment_after_code_span_still_hides_text(tmp_path: Path, open_runbook) -> None:
+@pytest.mark.parametrize("install", [
+    "Copy `the\n<!-- still code --> script` into place.",
+    "Copy `the\n<!-- still code script` into place.",
+])
+def test_runbook_multiline_code_comment_opener_is_text(tmp_path: Path, install: str, open_runbook) -> None:
     clone, _ = _make_repo_with_branch(tmp_path, {
         "scripts/new.sh": "#!/bin/sh\n",
-        "README.md": COMPLETE_RUNBOOK.replace("Copy the script into place.", "`` <!-- TODO -->"),
+        "README.md": COMPLETE_RUNBOOK.replace("Copy the script into place.", install),
+    })
+    proc, posts = open_runbook(clone)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert len(posts) == 1
+
+
+@pytest.mark.parametrize("install", [
+    "`` <!-- TODO -->",
+    "`\n`\n<!-- TODO: add instructions -->",
+    "`\n\n<!-- TODO: add instructions ` -->",
+])
+def test_runbook_comment_after_code_span_still_hides_text(tmp_path: Path, install: str, open_runbook) -> None:
+    clone, _ = _make_repo_with_branch(tmp_path, {
+        "scripts/new.sh": "#!/bin/sh\n",
+        "README.md": COMPLETE_RUNBOOK.replace("Copy the script into place.", install),
     })
     proc, posts = open_runbook(clone)
     assert proc.returncode == 1 and "empty Install" in proc.stdout

@@ -359,15 +359,6 @@ RUNBOOK_CRON = re.compile(
 CRON_SETTING = re.compile(r"^\s*(?:job|cron|schedule)\s*[:=]", re.IGNORECASE)
 CRON_PATH = r"(?:[\w.$~{}-]*/)+[\w.$~{}-]+"
 CRON_RUNNER = r"(?:(?:[\w.-]*/)*(?:bash|sh|python(?:3(?:\.\d+)?)?))"
-CRON_COMMAND = re.compile(
-    rf"(?:{CRON_PATH}|{CRON_RUNNER}|cd|just|flock|env|timeout|nice|uv|ionice)(?=$|[\s\"'])"
-    r"|[A-Za-z_][\w]*="
-)
-CRON_INVOCATION = re.compile(
-    rf"(?:^|&&|\|\||;|\|)\s*(?:(?:[\w.-]*/)*just[ \t]+(?P<recipe>[\w-]+(?:::[\w-]+)*)|"
-    rf"(?:{CRON_RUNNER}[ \t]+(?:-\S+[ \t]+)*)?[\"']?(?P<path>{CRON_PATH}))"
-    r"(?=$|[\s\"';&|>])"
-)
 MARKDOWN_HEADING = re.compile(r"^ {0,3}(#{1,6})(?:[ \t]+(.*?))?\s*$")
 MARKDOWN_FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
 SETEXT_UNDERLINE = re.compile(r"^ {0,3}(=+|-+)[ \t]*$")
@@ -396,7 +387,15 @@ CRON_WRAPPERS = {
             "--extra", "--group", "--env-file"}, 0),
 }
 CRON_SEPARATORS = {"&&", "||", ";", "|", "&"}
-INLINE_CODE = re.compile(r"(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)")
+CRON_COMMAND = re.compile(
+    rf"(?:{CRON_PATH}|{CRON_RUNNER}|cd|just|{'|'.join(map(re.escape, CRON_WRAPPERS))})(?=$|[\s\"'])"
+    r"|[A-Za-z_][\w]*="
+)
+CRON_INVOCATION = re.compile(r"(?:[\w.-]*/)*just[ \t]+(?P<recipe>[\w-]+(?:::[\w-]+)*)")
+CRON_SHELL_SYNTAX = re.compile(
+    r"""'[^']*'|"(?:\\.|[^"\\])*"|`(?:\\.|[^`\\])*`|\\.|(?<!\S)\#.*|&>>?|[<>]+&?|&&|\|\||[;|&()]"""
+)
+INLINE_CODE = re.compile(r"`+|<!--")
 
 
 def _cron_words(words: list[str]) -> tuple[list[str], str | None]:
@@ -408,7 +407,7 @@ def _cron_words(words: list[str]) -> tuple[list[str], str | None]:
             i += 1
             continue
         name = word.rsplit("/", 1)[-1]
-        if name not in CRON_WRAPPERS:
+        if word.startswith(("$", "~")) or name not in CRON_WRAPPERS:
             break
         takes_value, positional = CRON_WRAPPERS[name]
         i += 1
@@ -429,36 +428,54 @@ def _cron_words(words: list[str]) -> tuple[list[str], str | None]:
     return words[i:], None
 
 
+def _cron_segments(command: str) -> Iterator[str]:
+    """Split at shell operators while retaining the original command text."""
+    start = 0
+    end = len(command)
+    parentheses = 0
+    for match in CRON_SHELL_SYNTAX.finditer(command):
+        token = match[0]
+        if token == "(":
+            parentheses += 1
+        elif token == ")" and parentheses:
+            parentheses -= 1
+        elif token.startswith("#"):
+            end = match.start()
+            break
+        elif not parentheses and token in CRON_SEPARATORS:
+            yield command[start:match.start()].strip()
+            start = match.end()
+    yield command[start:end].strip()
+
+
 def _cron_command_names(command: str, depth: int = 0) -> set[str]:
-    """Scripts and just recipes a cron command runs, looking through wrappers."""
-    lexer = shlex.shlex(command, posix=True, punctuation_chars=True)
-    lexer.commenters = ""
-    try:
-        tokens: list[str] | None = list(lexer)
-    except ValueError:
-        tokens = None
-    segments: list[str] = []
-    if tokens is None:
-        segments.append(command)
-    else:
-        current: list[str] = []
-        for token in tokens + [";"]:
-            if token not in CRON_SEPARATORS:
-                current.append(token)
-                continue
-            words, inner = _cron_words(current)
-            if inner is not None and depth < 3:
-                segments.extend(_cron_command_names(inner, depth + 1))
-            elif words:
-                segments.append(" ".join(words))
-            current = []
+    """Return one required name per command, looking through known wrappers."""
     names: set[str] = set()
-    for segment in segments:  # names from a flock -c string match themselves again
-        for invocation in CRON_INVOCATION.finditer(segment):
-            if invocation["recipe"]:
-                names.add(f"just {invocation['recipe']}")
-            else:
-                names.add(invocation["path"].removeprefix("./"))
+    for segment in _cron_segments(command):
+        if not segment:
+            continue
+        lexer = shlex.shlex(segment, posix=True, punctuation_chars="<>")
+        lexer.whitespace_split = True
+        lexer.commenters = ""
+        try:
+            words, inner = _cron_words(list(lexer))
+        except ValueError:
+            names.add(segment)
+            continue
+        if inner and depth < 3:
+            names.update(_cron_command_names(inner, depth + 1))
+            continue
+        if len(words) > 1 and words[0] == "cd" and not words[1].startswith(("<", ">")):
+            continue
+        if len(words) > 1 and (invocation := CRON_INVOCATION.fullmatch(" ".join(words[:2]))):
+            names.add(f"just {invocation['recipe']}")
+            continue
+        if words and re.fullmatch(CRON_RUNNER, words[0]):
+            words = words[1:]
+            while words and words[0].startswith("-"):
+                words = words[1:]
+        path = words[0] if words else ""
+        names.add(path.removeprefix("./") if re.fullmatch(CRON_PATH, path) else segment)
     return names
 
 
@@ -554,10 +571,13 @@ def _runbook_triggers(
             if marker:
                 has_schedule = True
             if cron:
-                command = addition[cron.end():].lstrip(" \t\"'")
+                command = addition[cron.end():].strip()
+                prefix = addition[:cron.start()].rstrip()
+                if prefix.endswith(("\"", "'")):
+                    command = command.removesuffix(prefix[-1]).rstrip()
                 if (
                     crontab or marker or CRON_SETTING.match(addition)
-                    or CRON_COMMAND.match(command) or RUNBOOK_CRON_LABEL.search(command)
+                    or CRON_COMMAND.match(command.lstrip("\"'")) or RUNBOOK_CRON_LABEL.search(command)
                 ):
                     has_schedule = True
                     schedule_names |= _cron_command_names(command)
@@ -587,43 +607,77 @@ def _runbook_triggers(
     return triggers, names, schedules
 
 
+def _markdown_boundary(line: str) -> bool:
+    return not line.strip() or bool(MARKDOWN_HEADING.match(line) or SETEXT_UNDERLINE.match(line))
+
+
+def _markdown_fence(line: str) -> re.Match[str] | None:
+    marker = MARKDOWN_FENCE.match(line)
+    if marker and not (marker[1][0] == "`" and "`" in marker[2]):
+        return marker
+    return None
+
+
+def _markdown_closes_inline_code(lines: list[str], index: int, line: str, opener: re.Match[str]) -> bool:
+    ticks = opener[0]
+    if any(token[0] == ticks for token in INLINE_CODE.finditer(line, opener.end())):
+        return True
+    if _markdown_boundary(lines[index]):
+        return False
+    for following in range(index + 1, len(lines)):
+        line = lines[following]
+        if _markdown_boundary(line) or _markdown_fence(line):
+            break
+        if any(token[0] == ticks for token in INLINE_CODE.finditer(line)):
+            return True
+    return False
+
+
 def _markdown_lines(markdown: str) -> Iterator[tuple[str, bool, bool]]:
     """Yield lines with fence delimiter and fenced content flags."""
     fence = ""
     in_comment = False
-    for line in markdown.splitlines():
+    inline_ticks = 0
+    lines = markdown.splitlines()
+    for index, line in enumerate(lines):
         if fence:
             marker = MARKDOWN_FENCE.match(line)
             if marker and marker[1].startswith(fence) and not marker[2].strip():
                 fence = ""
             yield line, not fence, bool(fence)
             continue
-        marker = MARKDOWN_FENCE.match(line) if not in_comment else None
-        if marker and not (marker[1][0] == "`" and "`" in marker[2]):
+        marker = _markdown_fence(line) if not in_comment else None
+        if marker:
+            inline_ticks = 0
             fence = marker[1]
             yield line, True, False
             continue
 
+        paragraph_boundary = _markdown_boundary(line)
+        if paragraph_boundary:
+            inline_ticks = 0
         clean = ""
         while line:
             if in_comment:
                 _, end, line = line.partition("-->")
                 in_comment = not end
             else:
-                # `<!--` inside an inline code span is text, not a comment opener.
-                at = line.find("<!--")
-                for span in INLINE_CODE.finditer(line):
-                    if at < 0 or span.start() > at:
-                        break
-                    if span.end() > at:
-                        at = line.find("<!--", span.end())
-                if at < 0:
+                for token in INLINE_CODE.finditer(line):
+                    if token[0] == "<!--":
+                        if not inline_ticks:
+                            clean += line[:token.start()]
+                            line = line[token.end():]
+                            in_comment = True
+                            break
+                    elif inline_ticks == len(token[0]):
+                        inline_ticks = 0
+                    elif not inline_ticks and _markdown_closes_inline_code(lines, index, line, token):
+                        inline_ticks = len(token[0])
+                else:
                     clean += line
                     line = ""
-                else:
-                    clean += line[:at]
-                    line = line[at + 4:]
-                    in_comment = True
+        if paragraph_boundary:
+            inline_ticks = 0
         yield clean, False, False
 
 
