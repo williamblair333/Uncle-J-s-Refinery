@@ -1,5 +1,9 @@
 # Handoff — Uncle J's Refinery
 
+## 2026-12-06 — PRs through gitea_pr.py meet the install gate
+
+- A branch touching install.sh, install-*.sh, prerequisites.sh, verify.sh, finish-install.sh, features/*/install.sh, hooks/**, features/*/hooks/** or any settings*.json needs a passing clean-machine gate for its HEAD before `gitea_pr.py open` will open it. Run `python3 features/product-quality/first_run_gate.py .` or `just install-gate`, then open. The override, `GITEA_PR_GATE_OVERRIDE=1`, is stamped into the PR body.
+
 ## 2026-12-06 — login PATH check (hand-back bug 6)
 
 - `just health` now warns when a fresh login shell doesn't have `~/.local/bin` on PATH (a restored machine with no profile file), and prints the fix. dma64 passes. It's advisory: a slow profile shows "couldn't check", not a failure.

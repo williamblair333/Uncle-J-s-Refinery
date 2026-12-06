@@ -78,7 +78,7 @@ standards:
     bar: A clean-container install passes before any PR that touches install, hooks or settings merges
     why: PRODUCT.md promises a 900 s clone-to-working install on a fresh machine
     status: partial
-    evidence: just install-gate (by hand; the PR gate hook matches only `gh pr create`, so PRs opened through the Gitea API — every PR here — never meet it)
+    evidence: just install-gate writes the report both PR paths check - features/product-quality/hooks/pr-gate-guard.sh for gh pr create, and scripts/gitea_pr.py open (tests/test_gitea_pr.py) for Gitea API PRs, which refuses install, hook or settings changes without a pass for that commit. Partial because a PR opened by raw API calls, or merged without re-checking, isn't gated
   - id: installers-idempotent
     area: release
     bar: Re-running any installer leaves tracked files byte-identical

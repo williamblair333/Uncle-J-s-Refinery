@@ -13,7 +13,21 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from pathlib import Path
 from typing import Any
+
+GATE_PATH_PATTERNS: tuple[str, ...] = (
+    "install.sh",
+    "install-*.sh",
+    "prerequisites.sh",
+    "verify.sh",
+    "finish-install.sh",
+    "features/*/install.sh",
+    "hooks/**",
+    "features/*/hooks/**",
+    ".claude/settings*.json",
+    "**/settings*.json",
+)
 
 
 class GiteaAPIError(RuntimeError):
@@ -174,8 +188,119 @@ def _attempt_merge(base_url: str, token: str, repo: str, pr: str, sha: str) -> i
     return 1
 
 
+def _match_gate_pattern(path: str, pattern: str) -> bool:
+    """Match a git-relative POSIX path against a gate glob pattern."""
+    parts = pattern.split("/")
+    regex_parts: list[str] = ["^"]
+    for idx, part in enumerate(parts):
+        if part == "**":
+            if idx == 0 and len(parts) > 1:
+                regex_parts.append("(?:.+/)?")
+            elif idx == len(parts) - 1:
+                regex_parts.append("/.*" if idx > 0 else ".*")
+            else:
+                regex_parts.append("(?:/.+)?")
+        else:
+            if idx > 0 and parts[idx - 1] != "**":
+                regex_parts.append("/")
+            seg = "".join("[^/]*" if ch == "*" else re.escape(ch) for ch in part)
+            regex_parts.append(seg)
+    regex_parts.append("$")
+    return re.match("".join(regex_parts), path) is not None
+
+
+def _check_clean_machine_gate(base: str) -> tuple[bool, str]:
+    """Enforce clean-machine gate on PRs touching install/hook/settings files.
+
+    Returns (allowed, body_suffix). Fails closed if git commands fail.
+    """
+    top_proc = subprocess.run(
+        ["git", "rev-parse", "--show-toplevel"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if top_proc.returncode != 0 or not top_proc.stdout.strip():
+        print("refusing: unable to determine git repo root for clean-machine gate")
+        return False, ""
+    repo_root = top_proc.stdout.strip()
+
+    head_proc = subprocess.run(
+        ["git", "rev-parse", "HEAD"],
+        cwd=repo_root,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if head_proc.returncode != 0 or not head_proc.stdout.strip():
+        print("refusing: unable to determine git HEAD for clean-machine gate")
+        return False, ""
+    head_sha = head_proc.stdout.strip()
+    short_sha = head_sha[:7]
+
+    diff_proc = subprocess.run(
+        ["git", "diff", "--name-only", f"origin/{base}...HEAD"],
+        cwd=repo_root,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if diff_proc.returncode != 0:
+        detail = diff_proc.stderr.strip() or f"exit {diff_proc.returncode}"
+        print(f"refusing: git diff against origin/{base}...HEAD failed ({detail})")
+        return False, ""
+
+    changed = [line.strip() for line in diff_proc.stdout.splitlines() if line.strip()]
+    matching = [
+        path for path in changed
+        if any(_match_gate_pattern(path, pat) for pat in GATE_PATH_PATTERNS)
+    ]
+    if not matching:
+        return True, ""
+
+    report_path = Path(repo_root) / ".first-run-gate" / "report.json"
+    gate_passed = False
+    if report_path.is_file():
+        try:
+            report = json.loads(report_path.read_text(encoding="utf-8"))
+            if (
+                isinstance(report, dict)
+                and report.get("state") == "pass"
+                and report.get("git_head") == head_sha
+            ):
+                gate_passed = True
+        except (OSError, json.JSONDecodeError, ValueError):
+            gate_passed = False
+
+    if gate_passed:
+        return True, ""
+
+    if os.environ.get("GITEA_PR_GATE_OVERRIDE", "") == "1":
+        suffix = (
+            f"\n\n> Opened with GITEA_PR_GATE_OVERRIDE=1: no clean-machine gate pass "
+            f"for {short_sha} (changes install/hook/settings files)."
+        )
+        return True, suffix
+
+    if len(matching) <= 5:
+        names_preview = ", ".join(matching)
+    else:
+        names_preview = ", ".join(matching[:5]) + f", +{len(matching) - 5} more"
+    print(
+        f"refusing: this branch changes install, hook or settings files ({names_preview}) "
+        f"and has no passing clean-machine gate for {short_sha}. "
+        f"Run: python3 features/product-quality/first_run_gate.py . (or just install-gate), "
+        f"then open again."
+    )
+    return False, ""
+
+
 def cmd_open(args: argparse.Namespace, base_url: str, repo: str, token: str) -> int:
-    """Open a new pull request after checking compare commits and duplicates."""
+    """Open a new pull request after checking gate, compare commits, and duplicates."""
+    allowed, body_suffix = _check_clean_machine_gate(args.base)
+    if not allowed:
+        return 1
+
     base_q = urllib.parse.quote(args.base, safe="")
     head_q = urllib.parse.quote(args.head, safe="")
     _, compare_data, _ = api_request(
@@ -207,6 +332,8 @@ def cmd_open(args: argparse.Namespace, base_url: str, repo: str, token: str) -> 
             body = fh.read()
     else:
         body = args.body
+    if body_suffix:
+        body += body_suffix
 
     _, created, _ = api_request(
         base_url,
