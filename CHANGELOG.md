@@ -2,6 +2,10 @@
 
 ---
 
+## 2026-12-06 — docs/SKILLS.md regenerated and kept current by a test
+
+- **Fixed:** `docs/SKILLS.md` had drifted since 2026-11-30 (3 skills uncounted, 4 descriptions out of date); regenerated. `tests/test_skills_md_fresh.py` now fails when it's stale, so a skill edit can't merge without regenerating. The generator no longer ends a description at "e.g." / "i.e." / "etc." / "vs" / "cf" (pin-upstream-gpu-tool was cut to "(e.g.").
+
 ## 2026-12-06 — sequence replay joins each block to the call its log line names
 
 - **Fixed:** `workaround_seq_report.build_replay_events` joined a hook-blocks.log line to the first blocked tool result within 120 s, which was often another guard's block. It now joins only to a call matching the line's own detail (`file=<path>` or `cmd=<command>`); lines without either keep the old behaviour. Checked on 14 days: about half the joins for the three busiest guards were wrong before; every join for them now matches its log line. `replay --log PATH` added, since a worktree has no `state/`.
