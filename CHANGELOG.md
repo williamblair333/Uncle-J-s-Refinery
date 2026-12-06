@@ -3,6 +3,10 @@
 ---
 
 
+## 2026-12-06 — credential-guard: a commit message may name the root home dir (q63 item 2, redo)
+
+- **Changed:** when the whole Bash command is `git [-C <dir>] commit` with known no-argument flags and `-m`/`--message` values bash can't expand (single quotes, or double quotes with no `$`, backtick or backslash), the message text is no longer matched. The `-C` dir, `-F` files, pathspecs and anything chained, piped or multi-line are judged as before. Replaces #584, whose shell/Python masking let 41 real reads through (agy review, each replayed). 79 tests: the 41 bypasses, 16 near-misses and 14 other prose commands stay denied; 8 commit-message cases are allowed (all red on main). Replay of 3,000 real Bash calls: 0 decisions changed. Review fix: `-a`/`--all` is no longer an allowed flag (it commits tracked changes the message may name), and a `-C` dir containing `~` or `$` is judged as before. 5 more near-miss cases.
+
 ## 2026-12-06 — edit-surface-guard: a Write can't forge the pre-mortem token (q65)
 
 - **Fixed (security):** a Write or Edit to the clearance token path (`/tmp/premortem-cleared-<session>`) was allowed: the path has no extension, so the surface check exited 0 before the token-path deny. The token-path check now runs first and also catches `..`, `.` and a symlink that lands on the token path. 5 tests, all red before the fix. Replay of 1,734 real Write/Edit calls: 0 decisions changed.
