@@ -6,6 +6,13 @@
 
 - **Added:** `scripts/qf_switch.py`. The six QF cron scripts skip a run when their tag is a line in `state/disabled-features` (the file health's `feature_disabled` already reads), and `healthcheck.sh` lists what's switched off. A read error means "on". Tests: `tests/test_qf_switch.py`. Root overrides added for the tests: `QF_CI_RED_ALERT_ROOT`, `QF_DRIFT_AUDIT_ROOT`, `QF_BREAK_GLASS_AUDIT_ROOT`.
 
+## 2026-12-06 — gitea_pr: PR open/merge tool
+
+- **Added:** `scripts/gitea_pr.py` (`open`, `merge`, `merge-when-ready`, `wait-ci`) and just recipes `pr-open`, `pr-merge`, `pr-merge-when-ready`. It refuses empty and duplicate PRs, pins the head on merge, and exits 1 on any refused merge (405 included). Tests: `tests/test_gitea_pr.py` (fake Gitea; token never in output).
+
+## 2026-12-05 — test suite guard for the real crontab
+
+- **Added:** `tests/conftest.py` crontab guard (read-only pass-through, exit 97 on any change) and `tests/test_crontab_guard.py`. HANDOFF lists today's incidents and their controls; STANDARDS `incident-to-control` evidence points at the tests.
 ## 2026-12-05 — install.sh cron PATH follows the installing user
 
 - **Fixed:** the reindex and auto-maintain cron lines in `install.sh` use `$HOME/.local/bin`, not a hard-coded `/home/bill/.local/bin` (tc-vmh-02 hand-back). Test: `tests/test_install_cron_home.py`.

@@ -144,7 +144,7 @@ standards:
     bar: Every incident in HANDOFF ends in a regression test or a gate, linked from the entry
     why: medicine's M&M rule — an incident is closed by a control, not a lesson
     status: partial
-    evidence: tests/test_check_bench.py
+    evidence: tests/test_check_bench.py, tests/test_crontab_guard.py, tests/test_post_merge_worktree.py, tests/test_rotate_state.py
   - id: state-rotation
     area: operations
     bar: Every state/*.jsonl and log is rotated or capped

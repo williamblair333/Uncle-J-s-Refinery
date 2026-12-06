@@ -5,6 +5,22 @@
 - Switch a QF cron off on this host with one line, and back on by deleting it: `echo qf-drift-audit >> state/disabled-features`. Tags: `qf-weekly-digest`, `qf-rate-limits`, `qf-drift-audit`, `qf-state-rotation`, `qf-break-glass-audit`, `uncle-j-ci-red-alert`. A switched-off run logs "switched off by state/disabled-features (<tag>)" and exits 0. `--print-cron`, `--install-cron` and the check/dry-run modes still work. `just health` lists everything in that file as "switched off on this host".
 - Still without an off switch (inventory 12-05, `qf-drop/stage4/kill-switch-inventory.md`): most PreToolUse guards (edit-surface, grep, push, credential, delete, stall, publish, self-work budget, verify-before-delegate, preflight), the older uncle-j-* crons and several feature hooks. Hooks are frozen until the Stage 4 hook review, so that's on William's list. `DREAMING_ENABLED=0` is documented but `dream.sh` never reads it.
 
+## 2026-12-06 — scripts/gitea_pr.py: open and merge PRs with the safety checks built in
+
+- `just pr-open --head BRANCH --title T --body-file F` refuses a branch with no commits ahead of base (the empty-PR incident) and a head that already has an open PR. `just pr-merge N` pins the head commit, stops on non-green CI, and exits 0 only on a real merge: a 405 exits 1 unless a re-read shows the PR merged (the false-"MERGED" incident). `just pr-merge-when-ready N...` waits up to 60 min per PR for mergeable + green CI, in order. `python3 scripts/gitea_pr.py wait-ci SHA`.
+- The base URL and repo come from `git remote get-url origin` (or GITEA_URL / GITEA_REPO). The token comes from GITEA_TOKEN or `git credential fill`, goes only in the Authorization header, and never into argv or output; a test checks every path.
+- Ported from the manager's scratch scripts (qf-drop/gitea-merge.sh, merge-when-ready.sh, wait-ci.sh). LOG lines stay the caller's job.
+
+## 2026-12-05 — tests can't change the real crontab
+
+- `tests/conftest.py` puts a `crontab` stand-in first on PATH for the whole run: `crontab -l` passes through to the real one, and anything else exits 97 with "BLOCKED by tests/conftest.py". A test that writes a crontab must put its own fake earlier on PATH. This closes the 23:2x incident in general, not just for test_rotate_state.py.
+- Today's incidents and their controls (STANDARDS `incident-to-control` evidence points at the tests):
+  - A test rewrote the live crontab: the conftest guard, `tests/test_crontab_guard.py` and `tests/test_rotate_state.py`.
+  - Pushes before tests (x2): the push preflight gate (#506, #511).
+  - Worktree merges re-indexed the shared indexes: `tests/test_post_merge_worktree.py` (#524).
+  - Writes into the main checkout: session-edit-guard.
+  - A blocked delete routed around: the workaround-scan Stop hook.
+  - **Still open:** an empty PR opened after a blocked commit (needs a "branch has commits ahead of base" check before a PR is opened), and the merge script that logged MERGED on a refusal (fixed to exit 1 on any non-200, but it lives in review/ with no test).
 ## 2026-12-05 — install.sh cron lines use $HOME
 
 - The three cron lines that put `~/.local/bin` on PATH (jcodemunch and jdocmunch reindex, auto-maintain) said `/home/bill`. They now expand `$HOME` at install time, so they're right on tc-vmh-02 (user william). install.sh adds a line only when its tag is missing, so an existing wrong line stays: on tc-vmh-02, delete the three `uncle-j-*` tagged lines (`crontab -e`) and re-run `./install.sh --non-interactive`. On dma64 nothing changes ($HOME is /home/bill).
