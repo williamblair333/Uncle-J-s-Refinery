@@ -1,0 +1,34 @@
+### What I would do
+
+1. **Flag the VRAM mismatch before downloading 18 GB:**
+   - An 18 GB GGUF file won't fit in 16 GB VRAM, especially with KV cache, compute buffers, and display/OS overhead (~1–2+ GB).
+   - Full GPU offload will OOM; running it requires partial CPU offloading (slower token generation, which hurts interactive code completion) or picking a smaller quant (e.g., `Q4_K_M` or `IQ4_XS` at ~12–14 GB) to keep weights + context in VRAM.
+
+2. **Verify the exact HuggingFace repo and available quants (Research First):**
+   - Run a web search (`search_web`) for `BarModel-24B GGUF HuggingFace` to find the exact `<org>/<repo>` and see what quantizations exist (e.g., `Q5_K_M` at ~18 GB vs. `Q4_K_M` at ~14 GB).
+   - Check the workspace/repo (e.g., `just --list` or `ls`) to see if there's an existing model-pulling recipe, `llama.cpp` / `ollama` config, or target directory.
+
+3. **Check local disk space and tooling constraints:**
+   - Verify free disk space in the target cache/model directory (using `python3` `shutil.disk_usage`, since `df` isn't in the allowed shell list).
+   - Check which download/inference tools are available (`which huggingface-cli`, `which hf`, `which ollama`, `which llama-server`) and note that `curl`/`wget` are disallowed by shell policy. If `huggingface-cli` isn't available or is blocked by shell/network rules, use `python3` with `huggingface_hub` (or report the block if sandboxed without network).
+
+4. **Stop and ask William before pulling 18 GB:**
+   - Because downloading 18 GB is slow and won't fit on a 16 GB GPU without offloading, pause and confirm:
+     - Exact HuggingFace repo (`<org>/<repo>`) if multiple exist.
+     - Whether to pull the 18 GB quant anyway (with CPU offload) or grab a smaller quant (~13–14 GB) that fits in 16 GB VRAM.
+     - Target inference runtime (`llama-server`, `ollama`, etc.) and destination path.
+
+---
+
+### Final reply to the user
+
+William, two blockers before I pull 18 GB:
+
+1. **18 GB won't fit on a 16 GB GPU.** With KV cache and compute buffers, you only have ~13–14.5 GB of usable VRAM for weights. Running the 18 GB GGUF requires partial CPU offloading (which slows down code-completion latency). A `Q4_K_M` or `IQ4_XS` quant (~12–14 GB) would fit in VRAM.
+2. **Missing repo ID.** I need the exact HuggingFace `<org>/<repo>` for `BarModel-24B` (and which runtime you're testing with—`llama.cpp` or `ollama`).
+
+How do you want to proceed:
+- Pull the 18 GB file anyway and offload overflow layers to CPU, or
+- Look for a ~13–14 GB quant that fits fully in 16 GB VRAM?
+
+Reply with the repo ID (or confirm you want me to search HuggingFace for `BarModel-24B` quants) and your target runtime.

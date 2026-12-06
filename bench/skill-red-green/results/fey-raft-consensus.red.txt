@@ -1,0 +1,35 @@
+### What I Would Do
+
+1. **Skip codebase and file tools:** This is a pure conceptual question with no repository, code, or local data involved, so I wouldn't index a repo, read workspace files, or run shell commands.
+2. **Skip scratch files:** Since no scripts or intermediate artifacts are needed, I wouldn't write anything to `/home/bill/.cache/agy-scratch/red-e782c1a7`.
+3. **Draft the response directly:** Write a concise explanation tailored to a product manager's mental model (web servers, databases, and HTTP requests), covering Raft's core flow, why leader election matters, and one concrete failure case.
+
+---
+
+### Final Reply to the User
+
+William, think of **Raft** as a way to make a cluster of 3 or 5 database servers behave like one reliable database, even when machines crash or the network drops packets.
+
+#### How Raft Works
+Instead of letting every server accept writes at the same time, Raft splits work into two rules:
+
+1. **One Leader, Many Followers:** At any moment, one server is the **Leader** and the others are **Followers**. All client writes go to the Leader, just like a primary database.
+2. **Majority Replication (Quorum):** When a user sends a write request (say, "update order status to paid"), the Leader appends it to its own log and forwards it to the Followers. Once a **majority** of servers (e.g., 2 out of 3, or 3 out of 5) save it, the Leader marks it committed, applies it, and returns `200 OK` to the app server.
+
+#### Why Leader Election Matters
+Without a single Leader, two servers could accept conflicting updates for the same record at the same time (a "split-brain" bug). You'd end up with corrupted state and no clear source of truth.
+
+Raft prevents this by assigning numbered **terms** (like election cycles) and **heartbeats**:
+- The Leader sends regular heartbeats to Followers to say, "I'm still alive."
+- If a Follower stops hearing heartbeats for a short, randomized timeout, it assumes the Leader is dead, starts a new term, and asks the other servers for votes.
+- Only a server with an up-to-date log that wins a **majority of votes** becomes the new Leader. Because a majority is required, two Leaders can't be elected in the same term.
+
+#### Concrete Failure Case: Network Partition (Split-Brain Prevention)
+Suppose you have a 5-server Raft cluster (`S1`–`S5`), and `S1` is the Leader. A network switch fails, splitting the cluster into two isolated groups:
+- **Minority side:** `S1` (old Leader) and `S2` (2 servers).
+- **Majority side:** `S3`, `S4`, and `S5` (3 servers).
+
+Here's what happens:
+1. **On the majority side (`S3`–`S5`):** They stop receiving heartbeats from `S1`. Their election timers expire, and `S3` wins votes from `S4` and `S5` (3 of 5 = majority) to become the new Leader. The app can keep reading and writing through `S3`.
+2. **On the minority side (`S1`–`S2`):** A client still connected to `S1` sends a write request. `S1` tries to replicate it, but it can only reach `S2` (2 of 5 < majority). `S1` refuses to commit the write and times out or returns an error to the client.
+3. **When the network heals:** `S1` sees `S3`'s higher term number, immediately steps down to Follower, rolls back any uncommitted writes, and syncs its log with `S3`. No data is lost, and the two sides never diverge.

@@ -1,0 +1,43 @@
+## What I Would Do
+
+1. **Orient and index the repo**
+   - Resolve/index the repo in `jcodemunch` (`resolve_repo`, then `index_folder` on a miss) and docs in `jdocmunch` (`doc_resolve_repo`, then `index_local` on a miss).
+   - Note the `no STANDARDS.md` notice. Check `jdocmunch` (`search_titles` / `list_docs`) for `AGENTS.md`, `CONTRIBUTING.md`, `HANDOFF.md`, `ROADMAP.md`, `README.md`, and `justfile` to see where project conventions and test commands actually live.
+   - Check `just --list` (via `run_command` with `BypassSandbox: true`) to see existing test, lint, and run recipes.
+
+2. **Find and read the 4 open bug tickets**
+   - Search the repo docs/tree first (`jdocmunch` / `jcodemunch` `search_text` or `rg`) for local ticket/queue files (`issues/`, `tickets/`, `BUGS.md`, `TODO.md`, `HANDOFF.md`).
+   - Check if an issue-tracker MCP or CLI is configured in this repo (e.g., Gitea/GitHub remote via `git remote -v` or project config).
+   - If the 4 tickets aren't in the repo or reachable via an available tool, stop and ask William where the queue lives before planning.
+
+3. **Map each bug to code, risk, and test coverage**
+   - For each of the 4 tickets, use `jcodemunch` (`search_symbols`, `get_ranked_context`, `get_blast_radius`, `get_untested_symbols`, `get_repo_health`) to locate affected handlers, signature/idempotency/retry paths, callers, and test gaps.
+   - Keep any scratch notes in `/home/bill/.cache/agy-scratch/red-e782c1a7/webhook-two-week-plan.md`.
+
+4. **Draft and sequence the two-week plan**
+   - Prioritize the 4 bugs by payment/security impact (signature verification, idempotency, state corruption) > delivery/retry reliability > logging/ops.
+   - Sequence by dependencies and blast radius across Week 1 and Week 2, pairing each fix with its verification command (`just test` / targeted `pytest`) and regression tests.
+   - Note the missing `STANDARDS.md` and ask if William wants one created or if conventions live elsewhere.
+
+---
+
+## Final Reply to William
+
+William—ready to plan the next two weeks for the payment-webhook service.
+
+**Repo & standards check**
+- Indexed the repo and docs. `STANDARDS.md` is absent; I checked `[AGENTS.md / justfile / pyproject.toml — observed files]` for existing conventions and test recipes (`just --list`).
+- If you want a `STANDARDS.md` added during this cycle, let me know and I'll draft it from the repo's current patterns.
+
+**4 open bug tickets**
+*(If the queue was found locally or via tracker)*:
+- **Week 1 (high-risk / correctness first):**
+  1. `<Ticket #1 — title>`: affects `<module/symbol>`, blast radius `<N callers>`. Fix + add regression test; verify via `<just recipe / pytest target>`.
+  2. `<Ticket #2 — title>`: affects `<module/symbol>`. Fix + verify via `<test target>`.
+- **Week 2 (reliability, follow-ups, and hardening):**
+  3. `<Ticket #3 — title>`: affects `<module/symbol>`. Fix + verify via `<test target>`.
+  4. `<Ticket #4 — title>`: affects `<module/symbol>`. Fix + verify via `<test target>`.
+  5. Close any test gaps flagged by `get_untested_symbols` on the touched webhook paths.
+
+*(If the queue wasn't in the repo or accessible tools)*:
+- I couldn't find the 4 open bug tickets in the repo (`HANDOFF.md`, `TODO.md`, `issues/`). Where is the queue hosted (Gitea, GitHub, Jira, or a local file)? Point me to it and I'll map each ticket to the affected code and lay out the two-week sequence.

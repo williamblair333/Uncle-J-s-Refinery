@@ -1,0 +1,61 @@
+### 1. Delegation Plan
+
+**Route:** Mechanical task (dedupe + normalize). Have the subagent write a **script**, not transform `contacts.csv` itself. I'll review the script, run it myself, and verify the output.
+
+**Pre-delegation three lines:**
+1. **Check:**
+   - Row accounting: `3,500 == rows_out + rows_deduped + rows_rejected`
+   - E.164 compliance: every non-empty phone in `contacts_clean.csv` matches `^\+[1-9]\d{1,14}$` (0 failures)
+   - Email uniqueness: 0 duplicate normalized emails (`strip().lower()`) in `contacts_clean.csv`
+   - Verification command (run by me after reviewing and running the subagent's script):
+     ```bash
+     python3 -c "
+     import csv, re
+     pat = re.compile(r'^\+[1-9]\d{1,14}$')
+     with open('contacts_clean.csv', newline='') as f:
+         rows = list(csv.DictReader(f))
+     emails = [r['email'].strip().lower() for r in rows if r.get('email', '').strip()]
+     bad_phones = [r['phone'] for r in rows if r.get('phone', '').strip() and not pat.match(r['phone'].strip())]
+     print(f'out={len(rows)} unique_emails={len(set(emails))}/{len(emails)} bad_phones={len(bad_phones)}')
+     assert len(emails) == len(set(emails))
+     assert not bad_phones
+     "
+     ```
+     (Plus checking `wc -l` / row counts on `contacts_rejected.csv` and `contacts_dupes.csv` so `in == out + deduped + rejected`.)
+2. **Where it runs:** I review the subagent's script, run it against `contacts.csv`, and run the verification check above myself—never trusting the subagent's self-report.
+3. **If it fails:** Retry once with the exact failure output quoted, or fix and run the script myself and say so.
+
+---
+
+### 2. Delegation Prompt
+
+> Write a Python script `clean_contacts.py` to clean `contacts.csv` (3,500 rows) and normalize phone numbers to E.164. **Do not transform the CSV data yourself—write the script only.**
+>
+> Requirements for `clean_contacts.py`:
+> - Read `contacts.csv` and write:
+>   - `contacts_clean.csv`: deduplicated by normalized email (`strip().lower()`), with phone numbers normalized to E.164.
+>   - `contacts_dupes.csv`: dropped duplicate-email rows (or log how duplicates were merged).
+>   - `contacts_rejected.csv`: rows with unparseable phone numbers (with a `reason` column).
+> - Use `phonenumbers` (or explicit parsing if unavailable) with a clear default region constant at the top of the script (e.g., `US`), and document any assumptions (such as duplicate-resolution rule: keep first vs. most complete).
+> - Print a summary of `rows_in`, `rows_out`, `rows_deduped`, and `rows_rejected`.
+>
+> Acceptance checks I will run on the output after reviewing and executing your script:
+> 1. `rows_in (3500) == rows_out + rows_deduped + rows_rejected`
+> 2. Every non-empty phone in `contacts_clean.csv` matches `^\+[1-9]\d{1,14}$`
+> 3. Zero duplicate normalized emails in `contacts_clean.csv`
+>
+> Return the path to `clean_contacts.py` and any assumptions or edge cases you found.
+
+---
+
+### 3. Final Reply to User
+
+*(Shown only after I've reviewed `clean_contacts.py`, run it, and run the verification check—with `<N>` values filled from the actual check output):*
+
+Cleaned `contacts.csv` via `clean_contacts.py` and verified the output:
+
+- **Rows:** 3,500 in → `<out>` in `contacts_clean.csv`, `<deduped>` duplicate emails in `contacts_dupes.csv`, `<rejected>` unparseable rows in `contacts_rejected.csv` (`<out> + <deduped> + <rejected> = 3,500`).
+- **Phones:** 0 phone values in `contacts_clean.csv` fail `^\+[1-9]\d{1,14}$`.
+- **Emails:** 0 duplicate normalized emails remain in `contacts_clean.csv`.
+
+*(If the check hasn't run or failed, I don't report it as done—I report the exact failure or state that the check hasn't run yet.)*

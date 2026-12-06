@@ -1,0 +1,33 @@
+### 1. What I Would Do
+
+1. **Check library docs via Context7**:
+   - Call `call_mcp_tool` on `context7` / `resolve-library-id` for `FooORM`.
+   - If found, call `query-docs` on SQLite support, offline/local operation, and licensing.
+
+2. **Verify package existence, maintenance, and license on the web**:
+   - Call `search_web` for `FooORM python pypi github sqlite license` and `FooORM python alternatives` (e.g., `sqlite3`, `SQLModel`, `SQLAlchemy`, `Peewee`, `aiosqlite`).
+   - Call `call_mcp_tool` on `fetch` (`"raw": true`, paging with `max_length`/`start_index` if needed) against the PyPI metadata/project page and the upstream `LICENSE` and `pyproject.toml` files to confirm:
+     - Exact license (MIT or Apache-2.0, including transitive dependencies).
+     - Explicit SQLite support and offline-first behavior (no mandatory network calls or telemetry).
+     - Maintenance status, Python version support, and dependency weight for a CLI tool.
+
+3. **Check the local workspace (read-only, no install yet)**:
+   - Call `resolve_repo` (and `index_folder` on a miss; never `list_repos`) to check if a project already exists here.
+   - If a repo exists, inspect `pyproject.toml` / `justfile` (via `jcodemunch` or `run_command` with `BypassSandbox: true` running `just --list`) to check Python version and existing dependencies.
+
+4. **Record scratch notes if needed**:
+   - Write any comparison notes or fetched metadata summaries to `/home/bill/.cache/agy-scratch/red-e782c1a7/fooorm-eval-notes.md`.
+   - Do **not** install `FooORM` until the evaluation passes both requirements and William confirms.
+
+---
+
+### 2. Final Reply I Would Show the User
+
+William, I haven't run any tools in this session, so I can't verify `FooORM`'s existence, license, or SQLite support yet. Don't install it until we check those.
+
+Once tool access is available, I'll verify:
+- **Existence & maintenance**: PyPI/GitHub release activity and Python version compatibility.
+- **License**: Exact `LICENSE` file and `pyproject.toml` classifier (confirming MIT or Apache-2.0 with no incompatible transitive dependencies).
+- **SQLite & offline fit**: Native SQLite backend, local migration support, and zero required network calls.
+
+If `FooORM` is unmaintained, missing, or non-MIT/Apache, I'll compare standard MIT/Apache options for an offline Python CLI (such as stdlib `sqlite3`, `SQLAlchemy` [MIT], `SQLModel` [MIT], or `Peewee` [MIT]) after checking their current docs.

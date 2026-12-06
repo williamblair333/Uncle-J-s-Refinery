@@ -1,0 +1,20 @@
+### Plan
+
+1. **Identify the audience and goal**: Rewrite the release note for end users in plain, neutral language while keeping every fact, number, and condition intact.
+2. **Strip filler and boosters**: Remove throat-clearing, inflated connectors, vague verbs, and unearned praise.
+3. **Replace or define technical terms**:
+   - Spell out the memory-exhaustion abbreviation in plain words (out-of-memory crashes).
+   - Define the flow-control term once in plain words at first use (queuing excess requests when busy).
+   - Clarify "asynchronous" in plain words (background) and expand "k req/s" to "requests per second".
+4. **Restructure by main point first**:
+   - Lead with the user-facing change and why it matters (preventing crashes under heavy load).
+   - Follow with the throughput figure and its two conditions: it was measured in staging, and traffic spikes above 15,000 requests per second may still queue.
+5. **Final check**: Verify short sentences, active voice, one main idea per sentence, one point per paragraph, and zero altered numbers or conditions.
+
+---
+
+### Final Reply
+
+We added backpressure (queuing excess requests when the system is busy) to our asynchronous (background) ingestion pipeline. Previously, many simultaneous payloads could cause out-of-memory crashes.
+
+In staging tests, throughput is now 10,000 requests per second. Traffic spikes above 15,000 requests per second may still queue.

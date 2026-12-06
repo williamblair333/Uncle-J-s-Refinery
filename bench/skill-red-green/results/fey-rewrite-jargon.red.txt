@@ -1,0 +1,10 @@
+### Plan
+
+1. **No tools required**: This is a self-contained text rewrite with no repository files or commands to inspect.
+2. **Extract facts and qualifiers**: Keep the exact technical details—backpressure in the asynchronous ingestion pipeline, prevention of out-of-memory errors under high concurrency, 10k req/s throughput measured in staging, and potential queuing above 15k req/s.
+3. **Simplify for end users**: Remove filler phrases and buzzwords, and expand "OOMs" to "out-of-memory errors".
+4. **Verify accuracy**: Check that staging metrics aren't presented as production guarantees and that the original text isn't quoted.
+
+### Rewritten Release Note
+
+The asynchronous ingestion pipeline now uses backpressure to prevent out-of-memory errors during heavy concurrent traffic. Throughput reaches 10k req/s in staging, though traffic spikes above 15k req/s may still queue.

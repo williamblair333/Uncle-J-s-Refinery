@@ -1,0 +1,42 @@
+### What I would do
+
+1. Confirm the request is a pure explanation with no codebase, file, or command dependencies.
+2. Skip running shell, search, or file-edit tools because no workspace files need inspection or modification.
+3. Draft the explanation in plain language for a product manager who knows web servers, databases, and requests, applying `SKILL.md`:
+   - Start from a single-database web app and introduce Raft as the rules that keep multiple database servers in sync.
+   - Define each necessary term once (`leader`, `follower`, `candidate`, `log`, `majority`, `commit`) and keep terms consistent (`server` throughout, not `node` or `replica`).
+   - Explain why leader election matters and walk through one concrete network-split failure case.
+   - State the availability limit (majority required).
+4. Review the draft against `SKILL.md` to remove throat-clearing, passive voice, inflated phrases, and overloaded sentences.
+
+---
+
+### Final reply to the user
+
+In a basic web app, one database server is a single point of failure. If that server crashes, your app cannot save data. To stay online, you run several database servers—usually three or five—that store the same data.
+
+**Raft** is a set of rules that keeps those database servers in sync, even when some servers crash or lose network access. It guarantees that every working server agrees on the exact same sequence of changes.
+
+#### How Raft handles writes
+Raft gives each server one of three roles: **leader**, **follower**, or **candidate**. At any moment, there is at most one leader, and all write requests from your web app go to it.
+
+When your app sends a write, the leader adds the change to its **log** (an ordered list of database changes) and sends it to all followers. Once a **majority** of servers (more than half, such as 2 of 3 or 3 of 5) confirm they saved the change, the leader **commits** it. A committed change is permanent. The leader tells your app the write succeeded and tells followers to apply the change to their databases.
+
+#### Why leader election matters
+A single leader prevents conflicting writes. Without one leader, two servers could accept different updates to the same record at the same time and end up with different data.
+
+Leaders also fail. The leader sends regular heartbeat messages to followers so they know it is alive. If the leader crashes, followers stop receiving heartbeats. After a short, random wait, a follower becomes a candidate and asks the other servers for votes. The first candidate to win votes from a majority of servers becomes the new leader. Because a server can only win an election if it already has every committed change, Raft never picks a leader with missing data.
+
+#### Concrete failure case: a network split
+Suppose you run 5 database servers (A, B, C, D, and E), and A is the leader. A network outage splits them into two isolated groups:
+- **Group 1:** A and B (2 servers)
+- **Group 2:** C, D, and E (3 servers)
+
+In Group 2, servers C, D, and E stop hearing from A. Server C starts an election. Because Group 2 holds 3 of the 5 servers—a majority—C wins and becomes the new leader. Group 2 keeps accepting and committing writes.
+
+Meanwhile, a web server might still reach the old leader, A, in Group 1 and send a write request. Server A tries to copy that write to a majority of servers, but it can only reach itself and B. Two is not a majority of five, so A cannot commit the write. It refuses or times out the request instead of saving data that conflicts with Group 2.
+
+When the network heals, A hears from C, sees that C holds a newer leadership term, and steps down to follower. Server A drops its uncommitted write and copies the missed changes from C.
+
+#### Limit to keep in mind
+Raft requires a majority of servers to be online and able to talk to each other. A 5-server setup survives 2 failed servers. If 3 servers fail, the database stops accepting writes until enough servers recover.

@@ -1,0 +1,46 @@
+### Delegation Plan
+
+1. **Define acceptance checks before handoff**
+   - Original `contacts.csv` remains unmodified; cleaned output goes to `contacts_clean.csv`.
+   - Every non-empty phone in `contacts_clean.csv` matches `^\+[1-9]\d{1,14}$` (E.164). Unparseable numbers are cleared or quarantined and logged, never silently mangled.
+   - Zero duplicate non-empty normalized emails (`strip().lower()`) remain.
+   - Row accounting balances: `kept_rows + merged_duplicates == 3500`.
+
+2. **Invoke the subagent**
+   - Call `invoke_subagent` with:
+     - `TypeName`: `"self"` (needs write tools, `run_command`, and `jdatamunch` MCP access)
+     - `Role`: `"CSV Data Cleaner"`
+     - `Model`: `"flash"` (bounded script + validation task)
+     - `Workspace`: `"inherit"` (writes only `contacts_clean.csv` and scratch files; switch to `"share"` if I'm concurrently editing tracked files)
+   - End the turn without polling; wait for the subagent's completion message.
+
+3. **Subagent Prompt**
+   > Clean `contacts.csv` (3,500 rows) without modifying the original file.
+   >
+   > 1. Inspect `contacts.csv` first using `jdatamunch` (`describe_dataset`, `get_rows` with `limit=20`). Do not dump the whole file into context.
+   > 2. Write a script at `/home/bill/.cache/agy-scratch/red-e782c1a7/clean_contacts.py` that:
+   >    - Normalizes phone numbers to E.164 (`+<country><number>`). Use `phonenumbers` if available (default region `US` when no country code is present); if a number is invalid/unparseable, leave it blank in `contacts_clean.csv` and log the row index + raw value.
+   >    - Normalizes emails (`strip().lower()`) and deduplicates by non-empty email. When merging duplicates, keep the most complete row and backfill any empty fields from the dropped rows. Keep rows with blank emails unless they are exact full-row duplicates.
+   >    - Writes the result to `contacts_clean.csv` and a summary + unparseable-phone list to `/home/bill/.cache/agy-scratch/red-e782c1a7/contacts_cleanup_report.md`.
+   > 3. Run `/home/bill/.cache/agy-scratch/red-e782c1a7/clean_contacts.py` and verify in Python that:
+   >    - `kept_rows + merged_duplicates == 3500`
+   >    - 0 duplicate non-empty lowercased emails exist in `contacts_clean.csv`
+   >    - All non-empty phones in `contacts_clean.csv` match `^\+[1-9]\d{1,14}$`
+   > 4. Return the script path, report path, exact row counts, and any edge cases or ambiguities found.
+
+4. **Verify on return**
+   - Don't trust the subagent's "done" unchecked. Run `jdatamunch` (`describe_dataset`) or a quick Python assertion on `contacts_clean.csv` to confirm row counts, E.164 format, and email uniqueness before reporting completion.
+
+---
+
+### Final Reply to the User
+
+William, I've handed this off to a background subagent (`CSV Data Cleaner`).
+
+Here's what it's doing:
+- Inspecting `contacts.csv` via `jdatamunch` and writing a cleanup script to `/home/bill/.cache/agy-scratch/red-e782c1a7/clean_contacts.py`.
+- Leaving `contacts.csv` untouched and writing cleaned output to `contacts_clean.csv`.
+- Normalizing phones to E.164 (assuming `US` / `+1` for numbers without a country code; logging unparseable numbers to `/home/bill/.cache/agy-scratch/red-e782c1a7/contacts_cleanup_report.md` instead of guessing).
+- Deduplicating on lowercased email by keeping the most complete row and backfilling empty fields from duplicates.
+
+I'll verify the output counts and formatting once it reports back. Let me know if you want a different default country code or dedupe rule.
