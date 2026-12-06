@@ -1,5 +1,11 @@
 # Handoff — Uncle J's Refinery
 
+## 2026-12-06 — scripts/gitea_pr.py: open and merge PRs with the safety checks built in
+
+- `just pr-open --head BRANCH --title T --body-file F` refuses a branch with no commits ahead of base (the empty-PR incident) and a head that already has an open PR. `just pr-merge N` pins the head commit, stops on non-green CI, and exits 0 only on a real merge: a 405 exits 1 unless a re-read shows the PR merged (the false-"MERGED" incident). `just pr-merge-when-ready N...` waits up to 60 min per PR for mergeable + green CI, in order. `python3 scripts/gitea_pr.py wait-ci SHA`.
+- The base URL and repo come from `git remote get-url origin` (or GITEA_URL / GITEA_REPO). The token comes from GITEA_TOKEN or `git credential fill`, goes only in the Authorization header, and never into argv or output; a test checks every path.
+- Ported from the manager's scratch scripts (qf-drop/gitea-merge.sh, merge-when-ready.sh, wait-ci.sh). LOG lines stay the caller's job.
+
 ## 2026-12-05 — tests can't change the real crontab
 
 - `tests/conftest.py` puts a `crontab` stand-in first on PATH for the whole run: `crontab -l` passes through to the real one, and anything else exits 97 with "BLOCKED by tests/conftest.py". A test that writes a crontab must put its own fake earlier on PATH. This closes the 23:2x incident in general, not just for test_rotate_state.py.

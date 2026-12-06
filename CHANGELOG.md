@@ -2,6 +2,10 @@
 
 ---
 
+## 2026-12-06 — gitea_pr: PR open/merge tool
+
+- **Added:** `scripts/gitea_pr.py` (`open`, `merge`, `merge-when-ready`, `wait-ci`) and just recipes `pr-open`, `pr-merge`, `pr-merge-when-ready`. It refuses empty and duplicate PRs, pins the head on merge, and exits 1 on any refused merge (405 included). Tests: `tests/test_gitea_pr.py` (fake Gitea; token never in output).
+
 ## 2026-12-05 — test suite guard for the real crontab
 
 - **Added:** `tests/conftest.py` crontab guard (read-only pass-through, exit 97 on any change) and `tests/test_crontab_guard.py`. HANDOFF lists today's incidents and their controls; STANDARDS `incident-to-control` evidence points at the tests.
