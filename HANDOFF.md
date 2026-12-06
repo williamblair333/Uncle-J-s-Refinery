@@ -1,5 +1,10 @@
 # Handoff — Uncle J's Refinery
 
+## 2026-12-06 — idempotence gate: 10 feature installers; a host-path finding
+
+- `just idempotence-gate` now covers 10 feature installers and passes. Not covered: github-webhook, ralph-cron and stack-alerts (interactive only), focus-check (no installer), and four that dirty tracked files on any path other than dma64's.
+- **Decision for William** (manager recommends it; hook wiring is frozen): the tracked `.claude/settings.json` (18 times) and `GEMINI.md` (twice) hard-code `/opt/proj/Uncle-J-s-Refinery`. Writing the hook commands with `$CLAUDE_PROJECT_DIR` would stop auto-skill, skill-manager, telegram-notify and gemini-integration rewriting tracked files on other hosts, and let them back into the gate.
+
 ## 2026-12-06 — every cron has an off switch
 
 - One line in `state/disabled-features` switches off any Refinery cron on this host. The six QF tags (#527) plus: uncle-j-jcodemunch-reindex, uncle-j-auto-maintain, uncle-j-jdocmunch-reindex, uncle-j-healthcheck-notify, uncle-j-agy-scratch-clean, uncle-j-gpu-watch (its --cron mode), uncle-j-memweave-sync, uncle-j-repo-scout, uncle-j-session-stats, uncle-j-stack-alerts-send, uncle-j-stack-alerts-poll and uncle-j-telegram-gateway. cron-catchup skips a switched-off job too. Delete the line to switch it back on.
