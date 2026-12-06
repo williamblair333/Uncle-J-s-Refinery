@@ -2,6 +2,10 @@
 
 ---
 
+## 2026-12-06 — STANDARDS: docs-match-code evidence
+
+- **Changed:** the docs-match-code evidence names `scripts/doc_claims.py`, `tests/test_doc_claims.py` and `tests/test_skills_md_fresh.py`. Still partial: claims about tool behaviour have no checker.
+
 ## 2026-12-06 — jsonl feeds rotate by rename
 
 - **Changed:** `scripts/rotate_state.py` gains a `jsonl` rule that rotates an append-only feed by rename (to `<feed>.rotating`, a 1 s grace for any writer mid-append, then gzip into the usual archive name), so no line is lost; copytruncate would drop a line written between its copy and truncate. A `file` rule on a `.jsonl` is still refused, and `self-work.jsonl` stays protected. `config/state-rotation.txt` lists delegate, ask_local, workaround-scan and offload-check at 5M keeping 6. The readers (digest, rate limits, offload report) also read a `<feed>.rotating` left mid-rotation. Today's feeds are 3K to 192K, so nothing rotates yet.
