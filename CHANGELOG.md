@@ -2,6 +2,10 @@
 
 ---
 
+## 2026-12-06 — uv.lock: jcodemunch-mcp 1.108.529, jdocmunch-mcp 1.153.0
+
+- **Changed:** `uv.lock` records the versions auto-maintain installed but left uncommitted: jcodemunch-mcp 1.108.510 → 1.108.529, jdocmunch-mcp 1.151.6 → 1.153.0 (the same as `uv pip list` in the stack venv). `uv lock --check` passes.
+
 ## 2026-12-05 — off switches for the QF crons
 
 - **Added:** `scripts/qf_switch.py`. The six QF cron scripts skip a run when their tag is a line in `state/disabled-features` (the file health's `feature_disabled` already reads), and `healthcheck.sh` lists what's switched off. A read error means "on". Tests: `tests/test_qf_switch.py`. Root overrides added for the tests: `QF_CI_RED_ALERT_ROOT`, `QF_DRIFT_AUDIT_ROOT`, `QF_BREAK_GLASS_AUDIT_ROOT`.

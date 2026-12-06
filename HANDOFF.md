@@ -1,5 +1,9 @@
 # Handoff — Uncle J's Refinery
 
+## 2026-12-06 — uv.lock bump committed
+
+- auto-maintain upgrades the stack and edits `uv.lock` but never commits it (lockfiles go by PR). This lands the bump it left in the main checkout: jcodemunch-mcp 1.108.529, jdocmunch-mcp 1.153.0, matching the installed venv. The manager reverts the main checkout's copy before pulling.
+
 ## 2026-12-05 — QF crons have an off switch
 
 - Switch a QF cron off on this host with one line, and back on by deleting it: `echo qf-drift-audit >> state/disabled-features`. Tags: `qf-weekly-digest`, `qf-rate-limits`, `qf-drift-audit`, `qf-state-rotation`, `qf-break-glass-audit`, `uncle-j-ci-red-alert`. A switched-off run logs "switched off by state/disabled-features (<tag>)" and exits 0. `--print-cron`, `--install-cron` and the check/dry-run modes still work. `just health` lists everything in that file as "switched off on this host".
