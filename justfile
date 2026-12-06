@@ -1,17 +1,21 @@
 # Uncle J's Refinery — run `just` for this list.
 # Each recipe is one line; the logic lives in the scripts it calls.
+# A recipe that takes `*args` passes them with [positional-arguments] and "$@", never {{args}}: interpolated
+# text goes through the shell, so an argument holding an apostrophe or a space broke it (tests/test_past_incidents.py).
 
 # list recipes
 default:
     @just --list
 
 # install or repair the stack (idempotent)
+[positional-arguments]
 setup *args:
-    ./install.sh {{args}}
+    ./install.sh "$@"
 
 # run the tests (only tests/: bare pytest also collects third-party clones in reviewed/)
+[positional-arguments]
 test *args:
-    .venv/bin/python -m pytest -q tests {{args}}
+    .venv/bin/python -m pytest -q tests "$@"
 
 # check documented repository paths and recipes
 doc-claims:
@@ -26,31 +30,37 @@ audit:
     ./scripts/jscrub/audit-repo.sh
 
 # rotate state logs and expire old files (use --check to preview)
+[positional-arguments]
 rotate-state *args:
-    python3 scripts/rotate_state.py {{args}}
+    python3 scripts/rotate_state.py "$@"
 
 # stack health: servers, indexes, crons, skills (quick; --full adds a ~30 s smoke test)
+[positional-arguments]
 health *args:
-    ./healthcheck.sh {{args}}
+    ./healthcheck.sh "$@"
 
 lock-drift:
     python3 scripts/lock_drift.py
 
 # what's waiting in every /opt/proj HANDOFF, plus unpushed/uncommitted repos
+[positional-arguments]
 waiting *args:
-    python3 scripts/waiting_sweep.py {{args}}
+    python3 scripts/waiting_sweep.py "$@"
 
 # real ./install.sh in a fresh container, claude shimmed (~10 min; --worktree for uncommitted)
+[positional-arguments]
 install-gate *args:
-    ./scripts/clean-install-gate.sh {{args}}
+    ./scripts/clean-install-gate.sh "$@"
 
 # compare two installer runs in a fresh container (--worktree for uncommitted)
+[positional-arguments]
 idempotence-gate *args:
-    ./scripts/idempotence-gate.sh {{args}}
+    ./scripts/idempotence-gate.sh "$@"
 
 # find and fix drift (CLAUDE.md deploy, hooks, scopes); `just doctor --fix` applies
+[positional-arguments]
 doctor *args:
-    ./scripts/refinery-doctor.sh {{args}}
+    ./scripts/refinery-doctor.sh "$@"
 
 # re-index this repo for jcodemunch and jdocmunch
 reindex:
@@ -61,106 +71,128 @@ skills:
     .venv/bin/python scripts/gen-skills-reference.py && ./scripts/skill-link.sh link
 
 # skill library on disk, loaded by nothing: just skill-lib sync | list [filter] | add <skill>
+[positional-arguments]
 skill-lib *args:
-    python3 scripts/skill_library.py {{args}}
+    python3 scripts/skill_library.py "$@"
 
 # search cross-project memory: just recall "what did we decide about X"
 recall query:
-    .venv-memweave/bin/python scripts/memweave/mw_search.py "{{query}}" --k 5
+    .venv-memweave/bin/python scripts/memweave/mw_search.py {{quote(query)}} --k 5
 
 # Gemini judges Claude's work: just referee "what it must do" --diff main
+[positional-arguments]
 referee task *args:
-    .venv/bin/python scripts/referee.py --task "{{task}}" {{args}}
+    .venv/bin/python scripts/referee.py --task "$@"
 
 # one headless Antigravity (agy) prompt with honest exit codes
+[positional-arguments]
 agy *args:
-    .venv/bin/python scripts/ask_agy.py {{args}}
+    .venv/bin/python scripts/ask_agy.py "$@"
 
 # one sign-in for agy jobs, once per host: they run in a jail with no keyring (features/antigravity/README.md)
 agy-login:
     features/antigravity/agy-jail --login
 
+[positional-arguments]
 agy-scratch-clean *args:
-    python3 scripts/agy-scratch-clean.py {{args}}
+    python3 scripts/agy-scratch-clean.py "$@"
 
 # offload report: work sent to agy/Heretic/local vs Claude (default 7 days)
+[positional-arguments]
 offload *args:
-    .venv/bin/python scripts/offload_report.py {{args}}
+    .venv/bin/python scripts/offload_report.py "$@"
 
 # workaround detector bench: fire rate on real transcripts (default last 7 days)
+[positional-arguments]
 workaround-bench *args:
-    python3 scripts/workaround_scan.py --replay {{args}}
+    python3 scripts/workaround_scan.py --replay "$@"
 
 # ask-gate bench: permission questions at turn end on real transcripts, and what William replied (default 30 days)
+[positional-arguments]
 ask-gate-bench *args:
-    python3 scripts/ask_gate.py --replay {{args}}
+    python3 scripts/ask_gate.py --replay "$@"
 
 # tool-pick-gate bench: replies that recommend named tools, on real transcripts (default 30 days)
+[positional-arguments]
 tool-pick-gate-bench *args:
-    python3 scripts/tool_pick_gate.py --replay {{args}}
+    python3 scripts/tool_pick_gate.py --replay "$@"
 
 # chance-check bench: labelled cases by default; --replay N checks N random real turn ends and prints every flag
+[positional-arguments]
 chance-bench *args:
-    python3 scripts/chance_check.py {{ if args == "" { "--bench" } else { args } }}
+    if [ "$#" -eq 0 ]; then set -- --bench; fi; python3 scripts/chance_check.py "$@"
 
 # refusal bench: what Heretic will or won't answer, refusal rate per category, with and without an uncensored system prompt
+[positional-arguments]
 refusal-bench *args:
-    python3 scripts/refusal_bench.py {{args}}
+    python3 scripts/refusal_bench.py "$@"
 
 # events this project's tests depend on, and how each gets forced: just forcing-list [--list] [--file F] (runs in your cwd)
+[positional-arguments]
 forcing-list *args:
-    cd "{{invocation_directory()}}" && python3 "{{source_directory()}}/scripts/forcing_list.py" {{args}}
+    cd "{{invocation_directory()}}" && python3 "{{source_directory()}}/scripts/forcing_list.py" "$@"
 
 # shared RAM gate: just ram-gate status | acquire --gib N --label X [--ttl S] | release ID (exit 1 = refused)
+[positional-arguments]
 ram-gate *args:
-    python3 scripts/ram_gate.py {{args}}
+    python3 scripts/ram_gate.py "$@"
 
 # hook bench: replay real transcripts through every behaviour-changing hook — fire rate, errors, false hits
+[positional-arguments]
 hook-bench *args:
-    python3 scripts/hook_bench.py {{args}}
+    python3 scripts/hook_bench.py "$@"
 
 # hook bench export: bundle transcripts and settings for replay without ~/.claude
 hook-bench-export dir="state/hook-bench-export":
-    python3 scripts/hook_bench.py --export {{dir}}
+    python3 scripts/hook_bench.py --export {{quote(dir)}}
 
 # skill router bench: replay William's real prompts, fire rate and sample hits per routed skill
+[positional-arguments]
 router-bench *args:
-    python3 scripts/router_bench.py {{args}}
+    python3 scripts/router_bench.py "$@"
 
 # RAM bench: Heretic speed before, during and after a scheduled job loads Ollama (start it before a klarheit-rv slot)
+[positional-arguments]
 ram-bench *args:
-    .venv/bin/python scripts/ram_bench.py {{args}}
+    .venv/bin/python scripts/ram_bench.py "$@"
 
 # CI-red alert: read main's latest CI run, Telegram on red (--dry-run prints; --install-cron adds the 15-minute job on this host)
+[positional-arguments]
 ci-alert *args:
-    python3 scripts/ci_red_alert.py {{args}}
+    python3 scripts/ci_red_alert.py "$@"
 
 # self-check bench: how often "check yourself" turns up a real correction (all transcripts)
+[positional-arguments]
 check-bench *args:
-    python3 scripts/check_bench.py {{args}}
+    python3 scripts/check_bench.py "$@"
 
+[positional-arguments]
 self-check-yield *args:
-    python3 scripts/self_check_yield.py {{args}}
+    python3 scripts/self_check_yield.py "$@"
 
 # William's meta-questions ("why didn't you…") per session per week, with the Monday trend line
+[positional-arguments]
 meta-questions *args:
-    python3 scripts/meta_questions.py {{args}}
+    python3 scripts/meta_questions.py "$@"
 
 # repo scout: build the capability map once (review scout/map.md after)
+[positional-arguments]
 scout-seed *args:
-    python3 scripts/scout/run.py seed {{args}}
+    python3 scripts/scout/run.py seed "$@"
 
 # repo scout: one nightly run by hand (--dry-run prints instead of sending)
+[positional-arguments]
 scout *args:
-    python3 scripts/scout/run.py run {{args}}
+    python3 scripts/scout/run.py run "$@"
 
 # repo scout: map review state, queue, pending message, answers so far
 scout-status:
     python3 scripts/scout/run.py status
 
 # offline copies of both venvs + their Pythons: just wheelhouse build|verify|restore <venv> <dest>|cron
+[positional-arguments]
 wheelhouse *args:
-    bash scripts/wheelhouse.sh {{args}}
+    bash scripts/wheelhouse.sh "$@"
 
 # live build view for any project: just preview publish|watch|status|list (runs in your cwd)
 [positional-arguments]
@@ -168,8 +200,9 @@ preview *args:
     cd "{{invocation_directory()}}" && "{{source_directory()}}/.venv/bin/python" "{{source_directory()}}/scripts/live_preview/cli.py" "$@"
 
 # chat page for the local model (+ Claude/agy offload) at http://127.0.0.1:8091
+[positional-arguments]
 chat *args:
-    .venv/bin/python scripts/local_chat/server.py {{args}}
+    .venv/bin/python scripts/local_chat/server.py "$@"
 
 # Claude Code session with a quiet headless Firefox browser MCP (this session only)
 [positional-arguments]
@@ -201,8 +234,9 @@ ask-local-up:
     ./scripts/ask-local-up.sh
 
 # ask_local's abliterated model (llama-server, 127.0.0.1:8090): just heretic up -d | down | logs (up via dcup)
+[positional-arguments]
 heretic *args:
-    ./scripts/heretic.sh {{args}}
+    ./scripts/heretic.sh "$@"
 
 # Claude Code on local Heretic, all hooks/skills/MCP intact (when Claude is out of usage): just local-claude [claude args] | check | proxy | stop
 [positional-arguments]
@@ -210,46 +244,56 @@ local-claude *args:
     cd {{quote(invocation_directory())}} && {{quote(source_directory() / "scripts/local-claude.sh")}} "$@"
 
 # free GPU/RAM/CPU for a game (pick-list, then stop): just game | game restore | game plan | game status
+[positional-arguments]
 game *args:
-    freeplay {{args}}
+    freeplay "$@"
 
 # who gets the GPU: just gpu mtw2 --accept-klarheit-loss (Heretic takes it; Klarheit loses its slots) | shared | status
+[positional-arguments]
 gpu *args:
-    ./scripts/gpu-mode.sh {{args}}
+    ./scripts/gpu-mode.sh "$@"
 
 # image/video generation (ComfyUI, 127.0.0.1:8188): just comfy up -d | down | logs | build (up via dcup)
+[positional-arguments]
 comfy *args:
-    ./scripts/comfy.sh {{args}}
+    ./scripts/comfy.sh "$@"
 
 # download + sha256-check ComfyUI's models into /opt/models (optional filter: z-image, wan2.2)
+[positional-arguments]
 comfy-models *args:
-    ./scripts/comfy-models.sh {{args}}
+    ./scripts/comfy-models.sh "$@"
 
 # LoRA training (ai-toolkit, CLI): just lora build | check | train <config.yaml> (template: docker/ai-toolkit/flux3-klein-lora.yaml)
+[positional-arguments]
 lora *args:
-    ./scripts/lora.sh {{args}}
+    ./scripts/lora.sh "$@"
 
 # one image → /opt/outputs/comfyui: just image "prompt" [--seed N] [--width W --height H] [--ref pic.png ...] (refs → FLUX.2 klein edit; --model z-image --ref → img2img)
 # fix one box only: just image "prompt" --ref scene.png --ref face.png --region X,Y,W,H (Qwen; outside pixels kept exactly; writes scene.region-<seed>.png)
 # image and video accept --keep-loaded to skip model unload and --keep-heretic as an ignored compatibility flag
+[positional-arguments]
 image prompt *args:
-    python3 scripts/comfy_job.py image "{{prompt}}" {{args}}
+    python3 scripts/comfy_job.py image "$@"
 
 # one Wan 2.2 clip (832×480, 81 frames) → /opt/outputs/comfyui: just video "prompt" [--frames N]
+[positional-arguments]
 video prompt *args:
-    python3 scripts/comfy_job.py video "{{prompt}}" {{args}}
+    python3 scripts/comfy_job.py video "$@"
 
 # speech-to-text (whisper.cpp, CPU, 127.0.0.1:8092): just whisper up -d | down | logs (up via dcup)
+[positional-arguments]
 whisper *args:
-    ./scripts/speech.sh whisper {{args}}
+    ./scripts/speech.sh whisper "$@"
 
 # cloned-voice text-to-speech (Chatterbox Nano, CPU, 127.0.0.1:8093): just tts up -d | down | logs
+[positional-arguments]
 tts *args:
-    ./scripts/speech.sh tts {{args}}
+    ./scripts/speech.sh tts "$@"
 
 # small CPU model for the Pi / tc-vmh-03 (llama-server, 127.0.0.1:8096): SMALL_MODEL=qwen3.5-4b-heretic SMALL_GGUF=… just small up -d
+[positional-arguments]
 small *args:
-    ./scripts/small.sh {{args}}
+    ./scripts/small.sh "$@"
 
 # ready-made tools across projects: just tools list [TERM] [--tools] | lint [REPO] [--all] | sync [--check] (docs/TOOLS-STANDARD.md)
 [group('tools')]
@@ -273,25 +317,31 @@ offline-smoke:
     python3 scripts/offline_smoke.py
 
 # score fixed known-item retrieval probes
+[positional-arguments]
 recall-bench *args:
-    python3 scripts/recall_bench.py run {{args}}
+    python3 scripts/recall_bench.py run "$@"
 
 # seed known-item probes from the selected corpus
+[positional-arguments]
 recall-seed *args:
-    python3 scripts/recall_bench.py seed {{args}}
+    python3 scripts/recall_bench.py seed "$@"
 
 # open a Gitea PR (--head BRANCH --title T --body-file F); refuses a branch with no commits ahead of base
+[positional-arguments]
 pr-open *args:
-    python3 scripts/gitea_pr.py open {{args}}
+    python3 scripts/gitea_pr.py open "$@"
 
 # merge a PR with its head commit pinned; exit 0 only when it really merged
+[positional-arguments]
 pr-merge pr *args:
-    python3 scripts/gitea_pr.py merge {{pr}} {{args}}
+    python3 scripts/gitea_pr.py merge "$@"
 
 # wait until each PR is mergeable with green CI, then merge them in order
+[positional-arguments]
 pr-merge-when-ready +prs:
-    python3 scripts/gitea_pr.py merge-when-ready {{prs}}
+    python3 scripts/gitea_pr.py merge-when-ready "$@"
 
 # record this host's Refinery checkout state to state/host-reports/<host>.json
+[positional-arguments]
 host-report *args:
-    python3 scripts/host_report.py {{args}}
+    python3 scripts/host_report.py "$@"

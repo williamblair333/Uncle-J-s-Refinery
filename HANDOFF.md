@@ -1,5 +1,8 @@
 # Handoff — Uncle J's Refinery
 
+## 2026-12-06 — every just recipe takes apostrophes and spaces
+
+- All 48 remaining variadic recipes now use `[positional-arguments]` + `"$@"`, so `just agy "it's here"` works. `chance-bench` still defaults to `--bench` when given no arguments. `image`, `video`, `referee` and `pr-merge` pass their named first parameter through `"$@"` in the same position as before. `recall` and `hook-bench-export` quote their single parameter with `quote()`. New recipes: follow the note at the top of the justfile; `tests/test_past_incidents.py` fails on one that interpolates `{{args}}`.
 ## 2026-12-06 — five past incidents get regression tests
 
 - `tests/test_past_incidents.py` covers five incidents from the incident-controls audit that had no control: guardrails helpers, the doc-reindex `.summary.json` sidecar, health's U+2714 checkmark, skill-link's Stop unlink and just's apostrophe quoting. Each one was red against its pre-fix code. **Open:** 48 just recipes still interpolate a variadic argument unquoted (for example `just agy "it's here"` hands the shell an unbalanced quote). They're listed in `STILL_UNQUOTED`, which may only shrink. Fix each with `[positional-arguments]` + `"$@"`, minding any leading named parameters. The audit also missed a control: `tests/test_post_merge_worktree.py` already runs the hook through `.git/hooks` and checks that the log lands in the checkout's `state/`, which covers the 2026-06-16 PROJ_ROOT depth bug.
