@@ -15,6 +15,7 @@ Env: MEMWEAVE_WORKSPACE (default ~/.uncle-j-memory).
 """
 from __future__ import annotations
 
+import asyncio
 import os
 import sys
 from pathlib import Path
@@ -63,22 +64,45 @@ def read_span(ws: Path, path: str, start_line: int = 1, end_line: int | None = N
     return out
 
 
+# sync_memory.sh (every stack-repo Stop hook, and nightly) holds SQLite's single write lock while it indexes, and a
+# search landing in that window fails with "database is locked". Retry only that, with backoff (about 6 s in all);
+# any other error, or a lock outlasting the budget, is still reported. 2026-12-06, q40.
+LOCK_RETRY_DELAYS = (0.2, 0.4, 0.8, 1.6, 3.2)
+
+
+def _is_lock_error(e: Exception) -> bool:
+    return "database is locked" in str(e) or "database table is locked" in str(e)
+
+
 async def search(ws: Path, query: str, *, searcher, k: int = 5,
-                 min_score: float | None = None) -> dict:
+                 min_score: float | None = None, retry_delays=LOCK_RETRY_DELAYS) -> dict:
     if not query.strip():
         return {"error": "empty_query"}
     if not _index_db(ws).exists():
         return {"error": "no_index",
                 "detail": f"no memweave index at {_index_db(ws)}; run sync_memory.sh"}
     k = max(1, min(int(k), MAX_K))
-    try:
-        hits = await searcher(str(ws), query, k=k, min_score=min_score)
-    except Exception as e:  # report, never crash the server
-        return {"error": "search_failed", "detail": f"{type(e).__name__}: {e}"}
+    retries = 0
+    while True:
+        try:
+            hits = await searcher(str(ws), query, k=k, min_score=min_score)
+            break
+        except Exception as e:  # report, never crash the server
+            if _is_lock_error(e) and retries < len(retry_delays):
+                await asyncio.sleep(retry_delays[retries])
+                retries += 1
+                continue
+            out = {"error": "search_failed", "detail": f"{type(e).__name__}: {e}"}
+            if retries:
+                out["retries"] = retries
+            return out
     results = [{"path": h.path, "score": round(h.score, 4), "start_line": h.start_line,
                 "end_line": h.end_line, "snippet": (h.snippet or "").strip()[:MAX_SNIPPET_CHARS]}
                for h in hits]
-    return {"count": len(results), "results": results}
+    out = {"count": len(results), "results": results}
+    if retries:
+        out["retries"] = retries  # contention made visible: the search waited out a sync's write lock
+    return out
 
 
 def build_server():
@@ -92,13 +116,25 @@ def build_server():
     from onnx_provider import OnnxMiniLMProvider
 
     provider = None
+    store = None  # opened once and reused: only the open takes a write lock (ensure_schema); searches just read
 
     async def searcher(ws, query, *, k, min_score):
-        nonlocal provider
+        nonlocal provider, store
         if provider is None:
             provider = OnnxMiniLMProvider()
-        return await mw_search.search_store(ws, query, k=k, min_score=min_score,
-                                            provider=provider)
+        if store is None:
+            store = await mw_search.open_store(str(ws), provider)  # a failed open raises; the next call retries
+        try:
+            return await mw_search.search_store(ws, query, k=k, min_score=min_score, provider=provider,
+                                                store=store)
+        except Exception as e:
+            if not _is_lock_error(e):  # anything but a lock may mean a broken connection: reopen next time
+                old, store = store, None
+                try:
+                    await old.close()
+                except Exception:  # noqa: BLE001
+                    pass
+            raise
 
     mcp = FastMCP("memweave", log_level="WARNING", instructions=(
         "Cross-project memory: past session transcripts (plus dream-synthesis notes and "
