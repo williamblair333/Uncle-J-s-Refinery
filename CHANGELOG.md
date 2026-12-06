@@ -2,6 +2,9 @@
 
 ---
 
+## 2026-12-06 — docs match the guards' code again
+
+- **Fixed:** README and docs/RELIABILITY.md said push-guard tokenises with `shlex` (replaced by its own bash-aware lexer on 2026-10-22), and RELIABILITY still listed grep-guard's `in_repo()` symlink gap as open (it resolves paths with `realpath -m` now). Found by a docs-vs-code sweep (STANDARDS docs-match-code); each claim was checked in the code before the change.
 ## 2026-12-06 — gitea_pr: a timeout is a clean error
 
 - **Fixed:** `scripts/gitea_pr.py` turned a socket timeout while reading the reply (a bare TimeoutError, not a URLError) into a traceback. It's now a one-line error and exit 1, and the timeout is `GITEA_TIMEOUT` (default 60 s; it was a fixed 30). Seen live on the compare call. Test added.
