@@ -5,6 +5,10 @@
 ## 2026-12-06 — incident-to-control audit
 
 - **Added:** `docs/quality-framework/incident-controls.md`: every incident in HANDOFF and CHANGELOG before 2026-12-05 (188), each with its regression test or gate (81) or a proposed control (107). `tests/test_incident_regressions.py` adds 2: grep-guard allows a read of an installed dependency (passes), and brief_lint treating literal flashcard paths as read requests (a live bug, pinned as strict xfail, not fixed here).
+## 2026-12-06 — sequence replay joins each block to the call its log line names
+
+- **Fixed:** `workaround_seq_report.build_replay_events` joined a hook-blocks.log line to the first blocked tool result within 120 s, which was often another guard's block. It now joins only to a call matching the line's own detail (`file=<path>` or `cmd=<command>`); lines without either keep the old behaviour. Checked on 14 days: about half the joins for the three busiest guards were wrong before; every join for them now matches its log line. `replay --log PATH` added, since a worktree has no `state/`.
+- **Measurement change, not behaviour:** the 14-day replay goes from 1,333 events / 508 flagged to 1,205 / 461. The weekly digest's "Sequence flags" will step down for this reason.
 
 ## 2026-12-06 — overnight summary in HANDOFF
 
