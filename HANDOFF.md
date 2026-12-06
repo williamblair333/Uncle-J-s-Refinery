@@ -1,5 +1,10 @@
 # Handoff — Uncle J's Refinery
 
+## 2026-12-05 — post-merge hook skips linked worktrees
+
+- `scripts/post-merge-hook.sh` (symlinked as `.git/hooks/post-merge`, so it runs in every worktree) now exits after one log line when the merge happened in a linked worktree. Before, PROJ_ROOT was always the main checkout, so a worker merging main into a PR branch re-indexed the shared jdocmunch/jcodemunch indexes and re-ran the installers against the main checkout. That's how the docs index ended up at a worktree merge commit with 622 of 3000 sampled sections stale.
+- `QF_POSTMERGE_FORCE=1` runs the old path once. If git can't tell (a broken worktree), the hook runs as before. The nightly 01:30 re-index crons are unchanged.
+
 ## 2026-12-05 — rotation cron log; mtw2-public in the drift audit
 
 - After merge: run `python3 scripts/rotate_state.py --install-cron` once. It now replaces the old `qf-state-rotation` line with the logging form and leaves every other job alone; save `crontab -l` first and diff after (one line changes). Then `bash scripts/qf-drift-audit.sh --update-baseline` once for `mtw2-public` (the list is now 35 repos).

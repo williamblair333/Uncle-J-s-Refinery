@@ -2,6 +2,10 @@
 
 ---
 
+## 2026-12-05 — post-merge hook acts only for the main checkout
+
+- **Fixed:** `scripts/post-merge-hook.sh` skips merges made in linked worktrees (logged to `state/post-merge.log`), so a worktree merge no longer re-indexes the shared indexes or re-runs installers from the main checkout. `QF_POSTMERGE_FORCE=1` overrides. Test: `tests/test_post_merge_worktree.py` (fails against the old hook).
+
 ## 2026-12-05 — rotation cron logs its output; mtw2-public in the drift audit
 
 - **Changed:** `scripts/rotate_state.py --print-cron` adds `>> state/qf-state-rotation.log 2>&1`, like the other QF crons, and that log rotates itself (`config/state-rotation.txt`). `--install-cron` now replaces an older tagged line in place, keeping every other job byte for byte, instead of saying "already present".
