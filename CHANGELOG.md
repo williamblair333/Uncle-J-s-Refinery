@@ -6,6 +6,9 @@
 
 - **Added:** `tests/test_past_incidents_2.py`, seven tests covering five incidents. The doc-reindex `repo_locked` reads an idle lockfile as free and a held one as locked, with no `flock` binary. grep-guard and edit-surface-guard never exit silently without `jq`. The job check finds every job in a schedule larger than a pipe buffer under `set -o pipefail`. A failing `claude plugin install` can't abort `install-reliability.sh` under `set -e`. Every `schtasks /` call sets `MSYS2_ARG_CONV_EXCL`.
 
+## 2026-12-06 — lock-drift explains unexpected packages
+
+- **Changed:** `scripts/lock_drift.py` describes each unexpected package: required by, optional extra of, and imported by (`import`, `from`, `__import__` and `import_module` in .py and .pth files across site-packages and the repo). It prints the uninstall and undo commands as a hint and never runs them. `--json` adds `unexpected_detail`. The health hint names the orphan case. The scan runs only when something is unexpected (about 5 s).
 ## 2026-12-06 — STANDARDS: docs-match-code evidence
 
 - **Changed:** the docs-match-code evidence names `scripts/doc_claims.py`, `tests/test_doc_claims.py` and `tests/test_skills_md_fresh.py`. Still partial: claims about tool behaviour have no checker.
