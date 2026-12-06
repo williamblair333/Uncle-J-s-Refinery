@@ -2,6 +2,10 @@
 
 ---
 
+## 2026-12-05 — install.sh cron PATH follows the installing user
+
+- **Fixed:** the reindex and auto-maintain cron lines in `install.sh` use `$HOME/.local/bin`, not a hard-coded `/home/bill/.local/bin` (tc-vmh-02 hand-back). Test: `tests/test_install_cron_home.py`.
+
 ## 2026-12-05 — recall bench on clean corpora
 
 - **Fixed:** the docs index held the council/ copies and the bench's own probe files (3649 docs); rebuilt without them (310 docs). Docs recall@5 12.5 % → 57.5 %, re-baselined in `bench/recall-baseline.json`; STANDARDS `retrieval-recall-bench` records that the first scores were measured on polluted corpora.
