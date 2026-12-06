@@ -114,7 +114,7 @@ standards:
     bar: uv.lock is committed whenever the venv changes; the stack never runs unlocked versions
     why: an upgrade nobody can reproduce can't be rolled back
     status: partial
-    evidence: uv.lock
+    evidence: uv.lock, tests/test_install_pins.py
   - id: offline-smoke
     area: operations
     bar: A smoke test with the network off proves search, memory and ask_local still answer

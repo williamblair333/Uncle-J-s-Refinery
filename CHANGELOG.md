@@ -2,6 +2,9 @@
 
 ---
 
+## 2026-12-06 — memweave venv packages pinned
+
+- **Changed:** `install.sh` installs `.venv-memweave` with memweave==0.2.1, onnxruntime==1.26.0, tokenizers==0.23.1 and numpy==2.4.6 (mcp was already pinned): the versions dma64 runs, so a dry run changes nothing there. Test: `tests/test_install_pins.py`.
 ## 2026-12-06 — PreToolUse guard benches: labels
 
 - **Added:** 20 labelled guard fires in `bench/hook-labels.jsonl` from a 14-day replay (`just hook-bench --hook guard`). surface-write-guard 4 false of 6 sampled (scratchpad files, `crontab -l >` reads), grep-guard 1 false of 6 (a non-repo folder), and stall, credential, session-edit and delete-guard samples all true. Report and proposed fixes: qf-drop/stage4/guard-benches.md (hooks frozen → William's list).
