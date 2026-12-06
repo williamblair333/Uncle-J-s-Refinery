@@ -29,9 +29,23 @@ def find_base():
 
 
 def changed_files(base):
+    revisions = [(f"{base}...HEAD",), ("HEAD",)]
+    ancestry = git("rev-list", "--parents", "-n", "1", "HEAD")
+    ancestry.check_returncode()
+    _, *parents = os.fsdecode(ancestry.stdout).split()
+    if len(parents) > 1:
+        # If the comparison tip is already a parent of HEAD, the branch diff
+        # omits the files brought in by that parent. Include both the changes
+        # since the parents diverged and the merge result relative to each parent.
+        fork = git("merge-base", "--octopus", *parents)
+        if fork.returncode != 1:  # unrelated histories have no shared ancestor
+            fork.check_returncode()
+            revisions.append((os.fsdecode(fork.stdout).strip(), "HEAD"))
+        revisions.extend((parent, "HEAD") for parent in parents)
+
     changed = set()
-    for revision in (f"{base}...HEAD", "HEAD"):
-        result = git("diff", "--name-only", "--no-renames", "-z", revision, "--")
+    for revision in revisions:
+        result = git("diff", "--name-only", "--no-renames", "-z", *revision, "--")
         result.check_returncode()
         changed.update(Path(os.fsdecode(name)) for name in result.stdout.split(b"\0") if name)
     return changed

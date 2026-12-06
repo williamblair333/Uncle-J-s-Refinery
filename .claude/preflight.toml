@@ -1,7 +1,10 @@
 [[gate]]
 id = "push-runs-tests"
-# Match at command boundaries, with optional git -C arguments. This is a regex, not a shell parser.
-match = '(?:^|[;\n&|(])\s*git\s+(?:-C\s+(?:"[^"]*"|\x27[^\x27]*\x27|[^\s;&|()]+)\s+)*push(?=$|[\s;&|()])(?!(?:[ \t]+[^\s;&|()]+)*?[ \t]+--help(?=$|[\s;&|()]))'
+# Match at command boundaries, including common wrappers and git -C.
+match = '(?:^|(?<=[;\n&|(]))\s*(?:(?:env|command|[A-Za-z_]\w*=(?:"[^"]*"|\x27[^\x27]*\x27|[^\s;&|()]*))[ \t]+)*git\s+(?:-C\s+(?:"[^"]*"|\x27[^\x27]*\x27|[^\s;&|()]+)\s+)*push(?=$|[\s;&|()])(?!(?:[ \t]+[^\s;&|()]+)*?[ \t]+--help(?=$|[\s;&|()]))'
+# PreToolUse sees the checkout before this Bash call runs. Only permit a literal directory
+# change before pushing so an earlier command cannot change what the gate checked.
+allowed_prefix = '\s*(?:(?:cd|pushd)[ \t]+(?:--[ \t]+)?(?:"[^"$`\\]*"|\x27[^\x27]*\x27|[\w./~-]+)[ \t]*(?:&&|;|\n)\s*)?'
 # The script comes from the main repo (git's common dir), not the worktree: a branch cut before the gate existed
 # has no scripts/preflight_push_tests.py, and the gate failed closed on every push from it (2026-12-05). It still
 # runs with the worktree as cwd, so it diffs and tests the worktree being pushed.
