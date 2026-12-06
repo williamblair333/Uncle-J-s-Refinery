@@ -2,6 +2,10 @@
 
 ---
 
+## 2026-12-06 — regression tests for five more past incidents
+
+- **Added:** `tests/test_past_incidents_2.py`, seven tests covering five incidents. The doc-reindex `repo_locked` reads an idle lockfile as free and a held one as locked, with no `flock` binary. grep-guard and edit-surface-guard never exit silently without `jq`. The job check finds every job in a schedule larger than a pipe buffer under `set -o pipefail`. A failing `claude plugin install` can't abort `install-reliability.sh` under `set -e`. Every `schtasks /` call sets `MSYS2_ARG_CONV_EXCL`.
+
 ## 2026-12-06 — recall re-run after the jcodemunch 1.108.532 lock
 
 - **Added:** `bench/recall-history.jsonl`, one line per recall run with the stack versions. Re-run after #546: code 55%, docs 57.5%, memory 75% (down 2.5 from 77.5, within the 5-point bar; nightly corpus growth adds near-match transcripts), memory-paraphrase 53.3%. No tuning, and the baseline file is unchanged. The 2026-12-05 line carries no stack versions: they weren't recorded at the time.
