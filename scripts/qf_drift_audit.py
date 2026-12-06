@@ -189,12 +189,26 @@ def save_baseline(baseline, files, token):
             temporary.unlink(missing_ok=True)
 
 
+REPOS_FILE = ROOT / "config" / "qf-drift-repos.txt"
+
+
+def configured_repos():
+    """QF_DRIFT_REPOS (comma-separated) wins; else config/qf-drift-repos.txt (one per line, # comments);
+    else the Refinery and spore. An empty or unreadable file falls back, so the audit never audits nothing."""
+    env = os.environ.get("QF_DRIFT_REPOS")
+    if env:
+        return env.split(",")
+    try:
+        names = [line.split("#", 1)[0].strip() for line in REPOS_FILE.read_text(encoding="utf-8").splitlines()]
+    except OSError:
+        names = []
+    return [n for n in names if n] or [REFINERY, "spore"]
+
+
 def audit(update, token):
     if not token:
         raise AuditError("GITEA_TOKEN is required")
-    repos = list(dict.fromkeys(
-        name.strip() for name in (os.environ.get("QF_DRIFT_REPOS") or f"{REFINERY},spore").split(",")
-    ))
+    repos = list(dict.fromkeys(name.strip() for name in configured_repos() if name.strip()))
     if not all(re.fullmatch(r"[A-Za-z0-9_.-]+", repo) for repo in repos):
         raise AuditError("invalid QF_DRIFT_REPOS")
     state = Path(os.environ.get("QF_DRIFT_STATE") or Path.home() / ".local/state/quality-framework")
