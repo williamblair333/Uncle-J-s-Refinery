@@ -74,3 +74,5 @@ docs/ecc-import-proposal.md|path|research.md|file in the external ECC repo the p
 docs/research-later.md|path|run_pi.sh|script in an external project noted for later research
 docs/RUNBOOKS.md|path|bill/host-status|Gitea owner/repo name, not a path
 docs/RUNBOOKS.md|path|origin/main|git ref name, not a path
+docs/RUNBOOKS.md|path|bin/|example directory names in the runbook gate's rules and known limits, in any repo the gate runs on
+docs/RUNBOOKS.md|path|tools/|example directory names in the runbook gate's rules and known limits, in any repo the gate runs on
