@@ -2,6 +2,10 @@
 
 ---
 
+## 2026-12-06 — every state log is rotated; STANDARDS gaps named
+
+- **Changed:** `config/state-rotation.txt` covers the 21 state logs the nightly rotation missed. hook-blocks.log is left out because it rotates itself, and the jsonl feeds because readers need multi-week windows. STANDARDS: state-rotation names its one remaining gap (jsonl feeds), and incident-to-control links `tests/test_gitea_pr.py` for the empty-PR and false-MERGED incidents.
+
 ## 2026-12-06 — health checks the login PATH
 
 - **Added:** `healthcheck.sh` check_login_path: a clean login shell (env -i, 5 s timeout, no stdin) must put `~/.local/bin` on PATH. If not, it warns and names the fix (copy /etc/skel/.profile into the home folder). verify.sh adds that folder itself, so it couldn't see the tc-vmh-02 restore (hand-back bug 6). Tests: `tests/test_login_path_check.py`.
