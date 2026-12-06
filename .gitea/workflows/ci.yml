@@ -127,7 +127,9 @@ jobs:
           echo "181b91d0ceebe8a57723fb648ed2ce1a44d849438ce2e658339df4f8db5f1263  /tmp/$f" | sha256sum -c -
           tar -xzf "/tmp/$f" -C "$HOME/.local/bin" just
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-          "$HOME/.local/bin/just" --version
+
+      - name: Verify just on PATH
+        run: just --version
 
       # bubblewrap: tests/test_agy_jail.py runs the jail for real.
       # Pillow: the tests/test_comfy.py region test runs `just image --region` under /usr/bin/python3.

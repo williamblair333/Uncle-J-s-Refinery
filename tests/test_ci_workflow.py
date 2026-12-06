@@ -3,6 +3,7 @@ Stage 1 item 5). `find -exec bash -n {} \\;` exits 0 whatever bash -n says, and 
 auxiliary-installer loop printed FAIL but exited 0. These tests run the workflow's own
 `run:` scripts, under the shell the workflow declares, against a throwaway tree."""
 
+import re
 import subprocess
 from pathlib import Path
 
@@ -90,3 +91,54 @@ def test_aux_step_fails_when_an_installer_is_missing(tmp_path):
     r = _run(_step("bash -n on auxiliary installers"), _aux_tree(tmp_path, missing=AUX[1]))
     assert r.returncode != 0
     assert f"MISSING  {AUX[1]}" in r.stdout
+
+
+def _non_comment_lines(script: str) -> str:
+    return "\n".join(line for line in script.splitlines() if not line.lstrip().startswith("#"))
+
+
+def test_jobs_using_pytest_or_just_install_pinned_just_on_path():
+    """Every CI job running pytest or just must install pinned just, update GITHUB_PATH, and verify it."""
+    jobs = _workflow()["jobs"]
+    matched_jobs = []
+
+    for job_id, job in jobs.items():
+        steps = job.get("steps", [])
+        uses_pytest_or_just = any(
+            re.search(r"\b(pytest|just)\b", _non_comment_lines(step.get("run", "")))
+            for step in steps
+        )
+        if not uses_pytest_or_just:
+            continue
+        matched_jobs.append(job_id)
+
+        install_indices = [
+            i for i, step in enumerate(steps)
+            if "just-1.40.0-x86_64-unknown-linux-musl.tar.gz" in step.get("run", "")
+        ]
+        assert install_indices, f"{job_id}: missing pinned just 1.40.0 install step"
+        install_idx = install_indices[0]
+        install_run = steps[install_idx]["run"]
+
+        assert "$HOME/.local/bin" in install_run, f"{job_id}: just must install to $HOME/.local/bin"
+        assert re.search(r"\b[0-9a-f]{64}\b", install_run), (
+            f"{job_id}: just install step must pin a 64-hex sha256"
+        )
+        assert "sha256sum -c" in install_run, f"{job_id}: must verify tarball with sha256sum -c"
+        assert install_run.index("sha256sum -c") < install_run.index("tar "), (
+            f"{job_id}: sha256sum -c must run before tar extraction"
+        )
+        assert re.search(r'\$HOME/\.local/bin.*>>\s*"?\$GITHUB_PATH"?', install_run), (
+            f"{job_id}: must append $HOME/.local/bin to $GITHUB_PATH"
+        )
+
+        later_runs = [
+            _non_comment_lines(step.get("run", ""))
+            for step in steps[install_idx + 1:]
+        ]
+        assert any(
+            re.search(r"(?m)^\s*just\s+--version\b", run)
+            for run in later_runs
+        ), f"{job_id}: must run `just --version` in a separate later step"
+
+    assert matched_jobs, "expected at least one CI job running pytest or just"
