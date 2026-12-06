@@ -17,6 +17,12 @@ import sys
 import tempfile
 import time
 
+try:
+    from qf_switch import is_off
+except ImportError:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from qf_switch import is_off
+
 TAG = "qf-state-rotation"
 
 
@@ -229,6 +235,8 @@ def main():
             print(cron_line(root))
         elif args.install_cron:
             install_cron(cron_line(root))
+        elif not args.check and is_off(TAG, root):
+            print(f"switched off by state/disabled-features ({TAG})")
         else:
             home = Path(os.environ.get("QF_ROT_HOME") or Path.home()).resolve()
             config = Path(os.environ.get("QF_ROT_CONFIG") or root / "config/state-rotation.txt")

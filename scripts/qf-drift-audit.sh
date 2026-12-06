@@ -2,7 +2,7 @@
 { set +x; } 2>/dev/null   # The Gitea token is passed through the environment.
 set -uo pipefail
 
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+ROOT="${QF_DRIFT_AUDIT_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
 STATE=${QF_DRIFT_STATE:-$HOME/.local/state/quality-framework}
 LOG=$ROOT/state/qf-drift-audit.log
 TAG=qf-drift-audit
@@ -43,6 +43,11 @@ case "${1-}" in
     exit 0 ;;
   *) usage >&2; exit 2 ;;
 esac
+
+if [[ -z "${1-}" ]] && grep -qxF "$TAG" "$ROOT/state/disabled-features" 2>/dev/null; then
+  printf 'switched off by state/disabled-features (%s)\n' "$TAG"
+  exit 0
+fi
 
 show_report() {
   # Cron already sends stdout to the counts-only log written by Python.

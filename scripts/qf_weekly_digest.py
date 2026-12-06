@@ -15,6 +15,12 @@ import subprocess
 import sys
 import tempfile
 
+try:
+    from qf_switch import is_off
+except ImportError:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from qf_switch import is_off
+
 
 NA = "N/A (no data)"
 NAME = r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}"
@@ -428,6 +434,9 @@ def main(argv=None):
             return 0
         if args.install_cron:
             install_cron(cron_line(root))
+            return 0
+        if is_off("qf-weekly-digest", root):
+            print("switched off by state/disabled-features (qf-weekly-digest)")
             return 0
 
         today = date.today()
