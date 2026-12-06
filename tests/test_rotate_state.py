@@ -11,7 +11,11 @@ from pathlib import Path
 import pytest
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts/rotate_state.py"
+sys.path.insert(0, str(SCRIPT.parent))
+import rotate_state  # noqa: E402
+
 PAYLOAD = b"original log data\n" * 100
+JSONL_PAYLOAD = '{"event":"old"}\n' * 100
 
 
 @pytest.fixture
@@ -33,6 +37,99 @@ def rotation(tmp_path):
         return result.stdout
 
     return root / "state", home / ".claude/state", run
+
+
+def test_parse_jsonl_rule_and_reject_unknown_kind():
+    assert rotate_state.parse_rule("jsonl state/feed.jsonl 5M 6".split()) == (
+        "jsonl", "state/feed.jsonl", 5 * 1024**2, 6)
+    with pytest.raises(ValueError):
+        rotate_state.parse_rule("unknown state/feed.jsonl 5M 6".split())
+
+
+@pytest.fixture
+def jsonl_rotation(rotation):
+    state, home_state, _ = rotation
+    return rotate_state.Rotation(state.parent, home_state.parents[1], False,
+                                 state / ".rotate.lock")
+
+
+def test_jsonl_rule_rotates_by_rename(rotation, jsonl_rotation, monkeypatch):
+    state, _, _ = rotation
+    feed = state / "feed.jsonl"
+    feed.write_text(JSONL_PAYLOAD)
+    monkeypatch.setattr(rotate_state.time, "sleep", lambda _: None)
+
+    jsonl_rotation.apply(*rotate_state.parse_rule("jsonl state/feed.jsonl 1K 6".split()))
+
+    assert not jsonl_rotation.failed
+    assert not feed.exists()
+    assert not (state / "feed.jsonl.rotating").exists()
+    archive, = state.glob("feed.jsonl.*.gz")
+    assert re.fullmatch(r"feed\.jsonl\.[0-9]{8}\.gz", archive.name)
+    assert gzip.decompress(archive.read_bytes()) == JSONL_PAYLOAD.encode()
+
+
+def test_jsonl_rotation_preserves_writes_during_grace(rotation, jsonl_rotation, monkeypatch):
+    state, _, _ = rotation
+    feed = state / "feed.jsonl"
+    feed.write_text(JSONL_PAYLOAD)
+    late_line = '{"event":"late"}\n'
+    live_line = '{"event":"live"}\n'
+
+    with feed.open("a") as writer:
+        def append_during_grace(_):
+            assert not feed.exists()
+            assert (state / "feed.jsonl.rotating").exists()
+            writer.write(late_line)
+            writer.flush()
+            with feed.open("a") as new_writer:
+                new_writer.write(live_line)
+
+        monkeypatch.setattr(rotate_state.time, "sleep", append_during_grace)
+        jsonl_rotation.apply("jsonl", "state/feed.jsonl", 1024, 6)
+
+    assert not jsonl_rotation.failed
+    archive, = state.glob("feed.jsonl.*.gz")
+    assert gzip.decompress(archive.read_bytes()) == (JSONL_PAYLOAD + late_line).encode()
+    assert feed.read_text() == live_line
+    assert not (state / "feed.jsonl.rotating").exists()
+
+
+def test_jsonl_rotation_reports_existing_rotating_file(rotation, jsonl_rotation, capsys):
+    state, _, _ = rotation
+    feed = state / "feed.jsonl"
+    rotating = state / "feed.jsonl.rotating"
+    feed.write_text(JSONL_PAYLOAD)
+    rotating.write_text('{"event":"previous rotation"}\n')
+    before = {path: (path.stat(), path.read_bytes()) for path in (feed, rotating)}
+
+    jsonl_rotation.apply("jsonl", "state/feed.jsonl", 1024, 6)
+
+    assert jsonl_rotation.failed
+    assert f"{rotating} exists" in capsys.readouterr().err
+    assert set(state.iterdir()) == set(before)
+    for path, (info, contents) in before.items():
+        assert path.stat().st_ino == info.st_ino
+        assert path.stat().st_mtime_ns == info.st_mtime_ns
+        assert path.read_bytes() == contents
+
+
+@pytest.mark.parametrize("check", [False, True])
+def test_jsonl_under_limit_and_check_mode(rotation, check):
+    state, _, run = rotation
+    feed = state / "feed.jsonl"
+    feed.write_text(JSONL_PAYLOAD)
+    before = feed.stat()
+
+    if check:
+        assert f"would rotate {feed}" in run("jsonl state/feed.jsonl 1K 6\n", "--check")
+        assert list(state.iterdir()) == [feed]
+    else:
+        assert run("jsonl state/feed.jsonl 5M 6\n") == ""
+        assert set(state.iterdir()) == {feed, state / ".rotate.lock"}
+    assert feed.stat().st_ino == before.st_ino
+    assert feed.stat().st_mtime_ns == before.st_mtime_ns
+    assert feed.read_text() == JSONL_PAYLOAD
 
 
 def test_rotate_over_limit_and_leave_small_log(rotation):
@@ -126,7 +223,7 @@ def test_denied_paths_and_resolved_alias(rotation):
     alias = state / "alias.log"
     alias.symlink_to(paths[1])
 
-    output = run("file state/*.jsonl 1K 3\n"
+    output = run("file state/feed.jsonl 1K 3\n"
                  "file state/hook-blocks.log* 1K 3\n"
                  "file ~/.claude/state/self-work.jsonl* 1K 3\n"
                  "file state/alias.log 1K 3\n")
@@ -134,6 +231,18 @@ def test_denied_paths_and_resolved_alias(rotation):
     for path in [*paths, alias]:
         assert f"denied {path}" in output.splitlines()
         assert path.read_bytes() == PAYLOAD
+
+
+def test_jsonl_rule_denies_protected_self_work_feed(rotation):
+    _, home_state, run = rotation
+    feed = home_state / "self-work.jsonl"
+    feed.write_text(JSONL_PAYLOAD)
+
+    output = run("jsonl ~/.claude/state/self-work.jsonl 1K 6\n")
+
+    assert f"denied {feed}" in output.splitlines()
+    assert list(home_state.iterdir()) == [feed]
+    assert feed.read_text() == JSONL_PAYLOAD
 
 
 def test_check_preserves_paths_sizes_and_mtimes(rotation):
