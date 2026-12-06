@@ -17,6 +17,12 @@
 
 - **Fixed:** the `push-runs-tests` gate takes its script from the main repo (git common dir) and falls back to the main repo's `.venv`. A branch from before #506 has no script, so the gate failed closed on every push from its worktree.
 
+## 2026-12-05 — stop-hook benches
+
+- Benched four stop hooks over 14 days. Fire rates were 57.3% for self-check, 0.71% for ui-steps-scan, 0.18% for ask-gate, and 0.12% for tool-pick-gate.
+- Label review found 9/12 true for ui-steps, 1/2 for tool-pick, and 0/3 for ask-gate. All three ask-gate cases were genuine live-house approvals. The self-check sample yielded 9/20 = 45% with seed 20261205. Added 17 labels to `bench/hook-labels.jsonl` and added the `just self-check-yield` sampler.
+- Proposed follow-ups are to treat live-physical-system approvals as outward-facing in ask-gate, skip alternatives-scan JSON verdicts in tool-pick, and add a ui-steps regression fixture for a no-steps false positive.
+
 ## 2026-12-05 — installer idempotence gate
 
 - Added `just idempotence-gate` to compare two clean-container installer passes for repository changes, Claude file changes, and duplicate hooks or cron lines. The gate records the second pass's Claude CLI calls and writes `state/idempotence-gate.log`.

@@ -23,6 +23,12 @@
 - Now `run` resolves the script via `git rev-parse --git-common-dir`/../scripts (the main checkout), still with the worktree as cwd, so it diffs and tests the branch being pushed. The interpreter falls back from the worktree's `.venv` to the main repo's (fresh worktrees have none; system python3 may lack pytest).
 - Regression test: `test_gate_works_in_a_worktree_cut_before_the_gate_existed` (fails on the old run line with "No such file").
 
+## 2026-12-05 — stop-hook benches
+
+- Benched four stop hooks over 14 days. Fire rates were 57.3% for self-check, 0.71% for ui-steps-scan, 0.18% for ask-gate, and 0.12% for tool-pick-gate.
+- Label review found 9/12 true for ui-steps, 1/2 for tool-pick, and 0/3 for ask-gate. All three ask-gate cases were genuine live-house approvals. The self-check sample yielded 9/20 = 45% with seed 20261205. Added 17 labels to `bench/hook-labels.jsonl`. Run `just self-check-yield` to sample self-check replies.
+- Proposed follow-ups are to treat live-physical-system approvals as outward-facing in ask-gate, skip alternatives-scan JSON verdicts in tool-pick, and add a ui-steps regression fixture for a no-steps false positive.
+
 ## 2026-12-05 — installer idempotence gate
 
 - The Docker run is pending. Use `just idempotence-gate --worktree` to include local edits or `just idempotence-gate` to test HEAD. Read `state/idempotence-gate.log` for installer output and snapshot diffs.
