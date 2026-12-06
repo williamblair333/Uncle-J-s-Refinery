@@ -19,6 +19,7 @@ ROOT = Path(__file__).resolve().parents[1]
 LOG = ROOT / "state/qf-drift-audit.log"
 REFINERY = "Uncle-J-s-Refinery"
 REQUIRED_PATTERNS = {".gitea/workflows/**", ".github/workflows/**", ".quality/**"}
+TARGETS = ("main", "master", "trunk")
 SET_KEYS = {"status_check_contexts", "merge_whitelist_usernames", "protected_file_patterns"}
 DEFAULT_VALUES = (False, None, "", [], 0)
 RUNNERS_CMD = [
@@ -130,23 +131,30 @@ def compare_rules(repo, baseline, live):
             if changed:
                 yield f"{label}: changed keys: {', '.join(changed)}"
 
-    main = live.get("main")
+    # The protected trunk: main, else master, else trunk (the same order as qf-drop/council/forge-locks.sh,
+    # which names each rule after its branch). Matched by rule name, then by branch name.
+    target, main = None, None
+    for name in TARGETS:
+        main = live.get(name) or next(
+            (rule for rule in live.values() if rule.get("branch_name") == name), None)
+        if main is not None:
+            target = name
+            break
     if main is None:
-        main = next((rule for rule in live.values() if rule.get("branch_name") == "main"), None)
-    if main is None:
-        yield f"{repo} main: missing protection rule"
+        yield f"{repo} main: missing protection rule (looked for {', '.join(TARGETS)})"
         return
 
+    label = f"{repo} {target}"
     required = REQUIRED_PATTERNS | ({"docs/quality-framework/**"} if repo == REFINERY else set())
     missing = required - set_value("protected_file_patterns", main.get("protected_file_patterns"))
     if missing:
-        yield f"{repo} main: protected_file_patterns missing {len(missing)} required entries"
+        yield f"{label}: protected_file_patterns missing {len(missing)} required entries"
     if main.get("enable_push") and not main.get("enable_push_whitelist"):
-        yield f"{repo} main: unrestricted push (enable_push, enable_push_whitelist)"
+        yield f"{label}: unrestricted push (enable_push, enable_push_whitelist)"
     if main.get("enable_force_push"):
-        yield f"{repo} main: force push permitted (enable_force_push)"
+        yield f"{label}: force push permitted (enable_force_push)"
     if not main.get("block_admin_merge_override"):
-        yield f"{repo} main: admin merge override permitted (block_admin_merge_override)"
+        yield f"{label}: admin merge override permitted (block_admin_merge_override)"
 
 
 def load_baseline(path, parse, section):
