@@ -58,7 +58,9 @@ def _rotated(p: Path) -> list[Path]:
     pattern = re.compile(re.escape(p.name) + r"\.([0-9]{8})(?:-([0-9]{6}))?\.gz")
     archives = sorted((m.group(1), m.group(2) or "", a) for a in p.parent.glob(p.name + ".*.gz")
                       if (m := pattern.fullmatch(a.name)))
-    return [a for _, _, a in archives] + ([p] if p.is_file() else [])
+    rotating = p.with_name(p.name + ".rotating")  # mid-rotation (rotate_state.rename_rotate)
+    return ([a for _, _, a in archives] + ([rotating] if rotating.is_file() else [])
+            + ([p] if p.is_file() else []))
 
 
 def read_jsonl(path: Path | str) -> list[dict[str, Any]]:

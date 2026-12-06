@@ -2,6 +2,10 @@
 
 ---
 
+## 2026-12-06 — jsonl feeds rotate by rename
+
+- **Changed:** `scripts/rotate_state.py` gains a `jsonl` rule that rotates an append-only feed by rename (to `<feed>.rotating`, a 1 s grace for any writer mid-append, then gzip into the usual archive name), so no line is lost; copytruncate would drop a line written between its copy and truncate. A `file` rule on a `.jsonl` is still refused, and `self-work.jsonl` stays protected. `config/state-rotation.txt` lists delegate, ask_local, workaround-scan and offload-check at 5M keeping 6. The readers (digest, rate limits, offload report) also read a `<feed>.rotating` left mid-rotation. Today's feeds are 3K to 192K, so nothing rotates yet.
+
 ## 2026-12-06 — jsonl feed readers see rotation archives
 
 - **Changed:** the weekly digest (delegate and workaround-scan feeds), the rate limits (delegate and self-check-outcomes) and `offload_report.py` now read a feed's rotation archives (`<name>.YYYYMMDD[-HHMMSS].gz`, as `rotate_state.py` writes them) plus its live file, so a multi-week window survives a rotation. `qf_weekly_digest.rotated_paths` / `read_rotated` are the shared helpers; parse warnings name the archive they came from, and an unreadable or truncated archive is skipped with a note instead of blanking the feed. Nothing rotates the jsonl feeds yet: that's a separate config change, after this.
