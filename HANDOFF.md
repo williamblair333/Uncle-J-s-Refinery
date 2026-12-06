@@ -3,6 +3,10 @@
 ## 2026-12-06 — red/green bench: 17 skills covered
 
 - 5 more skills have red/green cases (all show the skill is needed and works). 70 of 87 global skills still have none; the next by use are prior-art-check, product-focus-review, first-run-gate, referee and auditor.
+## 2026-12-06 — replay join fixed; what it touched
+
+- The sequence replay used to pair about half of the grep-guard, surface-write-guard and edit-surface-guard blocks with the wrong call. Fixed (joins now match the log line's own detail). The digest's sequence-flag count steps down from the next run; that's the fix, not a change in behaviour.
+- Built on the old join, so read with care: the #494 report figures, and the seq-split and fresh-split data behind the closed #550 (local stage4 files). Not affected: #535's guard labels and `stage4/guard-benches.md`, which come from `hook_bench.py` replaying calls through the hooks, not from the log join.
 
 ## Overnight 12-05/06 — what merged, and what waits on William
 
