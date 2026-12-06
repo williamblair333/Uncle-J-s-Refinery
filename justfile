@@ -253,3 +253,6 @@ tool-mine *args:
 [positional-arguments]
 inbox *args:
     cd {{quote(invocation_directory())}} && python3 {{quote(source_directory() / "scripts/inbox.py")}} "$@"
+
+offline-smoke:
+    python3 scripts/offline_smoke.py
