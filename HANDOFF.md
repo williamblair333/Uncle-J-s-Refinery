@@ -1,8 +1,8 @@
 # Handoff — Uncle J's Refinery
 
-## 2026-12-06 — incident controls audited: 107 still without one
+## 2026-12-06 — incident controls audited: 106 still without one
 
-- `docs/quality-framework/incident-controls.md` maps 188 past incidents to their controls; 107 have a proposed control and none yet. Work them down a few per PR, cheapest first. One live bug found: brief_lint reads literal paths inside a flashcard brief as read requests (strict xfail in tests/test_incident_regressions.py; fixing it flips the xfail).
+- `docs/quality-framework/incident-controls.md` maps 188 past incidents to their controls; 106 have a proposed control and none yet. Work them down a few per PR, cheapest first. The live bug it found (brief_lint reading literal flashcard paths as read requests) is fixed by #563; merge this PR after #563. docs/quality-framework/** is a protected path, so this PR needs William's break-glass.
 ## 2026-12-06 — jsonl readers ready for rotation (rotation itself not on yet)
 
 - The digest, rate limits and offload report read rotated `.gz` archives of the jsonl feeds; a truncated archive is skipped and noted, not fatal. Next: the config PR that lets `rotate_state.py` rotate those feeds. It must lift the script's own `.jsonl` refusal and show that copytruncate's small window (a write landing between copy and truncate is lost) is acceptable for counts-only feeds, or rotate by rename instead.

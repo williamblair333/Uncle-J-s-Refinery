@@ -10,12 +10,8 @@ from scripts.delegate import brief_lint
 REPO = Path(__file__).resolve().parents[1]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="brief_lint treats literal flashcard paths as read requests",
-)
 def test_flashcard_paths_are_not_read_requests(tmp_path, monkeypatch):
+    # Fixed by #563 (brief_lint skips content-labelled fences); this PR must merge after #563.
     host_paths = {"/etc/modprobe.d", "/proc/cmdline"}
     monkeypatch.setattr(brief_lint.os.path, "exists", lambda path: str(path) in host_paths)
     brief = (

@@ -1,6 +1,6 @@
 # Incident controls before 2026-12-05
 
-This audit reviewed HANDOFF and CHANGELOG for reported operational failures before 2026-12-05. It records **188 incidents**, with a regression test or gate found for **81** and **107** still without a verified control, including **2** with strict-xfail reproductions.
+This audit reviewed HANDOFF and CHANGELOG for reported operational failures before 2026-12-05. It records **188 incidents**, with a regression test or gate found for **82** and **106** still without a verified control, including **1** with strict-xfail reproductions (the flashcard brief_lint case was fixed by #563 on 2026-12-06).
 
 Dates use the recorded incident date where available and otherwise the entry date. Repeated reports of the same failure are grouped. A control must exercise the failure mode or check the relevant invariant. The audit checked current repository evidence and ran only the new tests. Forge rules and host deployment were assessed from the records. The table links back to the incident headings and the current controls.
 
@@ -48,7 +48,7 @@ Dates use the recorded incident date where available and otherwise the entry dat
 | 2026-11-30 | Nightly upgrades left uv.lock dirty for days, leaving the recorded pin stale. | [2026-11-30 — auto-maintain lands uv.lock by PR](../../HANDOFF.md#L611) | [`tests/test_uv_lock_pr.py::test_open_pushes_only_lock_and_preserves_checkout`](../../tests/test_uv_lock_pr.py#L132) |
 | 2026-11-29 | Credential guard blocked literal /root prose in a Python heredoc. | [2026-11-29 (late night) — agy fallback trouble: William's answers pending](../../HANDOFF.md#L691) | none found |
 | 2026-11-29 | agy marked a review successful despite producing no requested output file. | [2026-11-29 (night) — spore handed off; delegate reset fix](../../HANDOFF.md#L704) | none found |
-| 2026-11-29 | Brief lint mistook /etc/modprobe.d and /proc/cmdline in flashcard text for reads. | [2026-11-29 (night) — spore handed off; delegate reset fix](../../HANDOFF.md#L704) | none found (strict xfail repro: [`tests/test_incident_regressions.py::test_flashcard_paths_are_not_read_requests`](../../tests/test_incident_regressions.py#L18)) |
+| 2026-11-29 | Brief lint mistook /etc/modprobe.d and /proc/cmdline in flashcard text for reads. | [2026-11-29 (night) — spore handed off; delegate reset fix](../../HANDOFF.md#L704) | [`tests/test_brief_lint.py::test_paths_in_a_content_fence_are_text_not_read_requests`](../../tests/test_brief_lint.py) and [`tests/test_incident_regressions.py::test_flashcard_paths_are_not_read_requests`](../../tests/test_incident_regressions.py#L13) (fixed by #563) |
 | 2026-11-29 | Workaround scanner flagged ordinary waiting-for-CI reports. | [2026-11-29 (night) — spore handed off; delegate reset fix](../../HANDOFF.md#L704) | [`tests/test_workaround_scan.py::test_v2_no_hit_on_false_positives`](../../tests/test_workaround_scan.py#L159) |
 | 2026-11-29 | A denied read command ended headless agy jobs and advice suggested overbroad permissions. | [2026-11-29 (night) — spore handed off; delegate reset fix](../../HANDOFF.md#L704) | none found |
 | 2026-11-29 | Langfuse hook read long transcripts into memory and peaked at about 1.36 GB. | [2026-11-29 (night) — RAM: langfuse hook fixed, gate leases next](../../HANDOFF.md#L721) | [`tests/test_patch_langfuse_hook.py::test_patch_fixture_and_behaviour_unchanged`](../../tests/test_patch_langfuse_hook.py#L97) |
@@ -215,7 +215,7 @@ Dates use the recorded incident date where available and otherwise the entry dat
 - **2026-11-30 · A delete-guard parameter failed only on dma64.** Replay the original loop with a disposable home and compare local and CI verdicts.
 - **2026-11-29 · Credential guard blocked literal /root prose in a Python heredoc.** Replay the literal heredoc and assert the decision allows it.
 - **2026-11-29 · agy marked a review successful despite producing no requested output file.** Return mock success without the promised artifact and require an incomplete-job error.
-- **2026-11-29 · Brief lint mistook /etc/modprobe.d and /proc/cmdline in flashcard text for reads.** Make the linked strict-xfail case pass, then remove its xfail marker.
+- **2026-11-29 · Brief lint mistook /etc/modprobe.d and /proc/cmdline in flashcard text for reads.** Done: fixed by #563 (content-labelled fences are text); the xfail marker is removed.
 - **2026-11-29 · A denied read command ended headless agy jobs and advice suggested overbroad permissions.** Feed the recorded denial to the wrapper and assert it provides a permitted equivalent and preserves the job for retry.
 - **2026-11-29 · LoRA training aborted because the dataset mount was read-only.** Assert a writable output destination during dataset preparation using a fixture compose file.
 - **2026-11-29 · grep-guard treated an unresolved variable in a caption loop as repo source.** Replay the caption loop from a temp checkout and assert the guard allows the non-source read.
