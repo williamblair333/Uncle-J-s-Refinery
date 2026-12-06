@@ -6,6 +6,7 @@
 # OUTSIDE the repo (jcode can't help), in-place edits (sed -i), and ALL output
 # redirections / heredocs (writes — incl. the pre-mortem audit sink and clearance-token
 # flows).
+# Missing jq makes the guard fail closed with a blocking PreToolUse exit 2.
 #
 # Detection is PER COMMAND-SEGMENT: a source file is only flagged when it is an argument
 # to THAT segment's read-tool command. So `pytest a.py | tail -8` is allowed (a.py is
@@ -205,16 +206,40 @@ hook_log_append() {
 }
 # <<< hook_log_append
 
-# jq is required. Without it the parse below yields an empty CMD and the guard
-# exits 0 — allowing every command it exists to screen. Fail loudly instead.
+# Claude Code blocks the tool call and shows stderr on PreToolUse exit 2.
 if ! command -v jq >/dev/null 2>&1; then
   echo "grep-guard: jq not found on PATH — guard cannot evaluate commands" >&2
-  exit 1
+  echo "install jq (apt install jq) or the guard blocks every call" >&2
+  exit 2
 fi
 
-INPUT=$(cat)
-CMD=$(echo "$INPUT" | jq -r '.tool_input.command // empty' 2>/dev/null || true)
-SESSION_ID=$(echo "$INPUT" | jq -r '.session_id // "unknown"' 2>/dev/null || echo "unknown")
+emit_deny() {
+  local decision
+  if ! decision=$(jq -n --arg r "$1" '{
+    "hookSpecificOutput": {
+      "hookEventName": "PreToolUse",
+      "permissionDecision": "deny",
+      "permissionDecisionReason": $r
+    }
+  }') || [[ -z "$decision" ]]; then
+    decision='{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"Blocked by grep-guard after jq failed to emit the decision."}}'
+  fi
+  # Keep a broken stdout pipe from terminating the hook before it can exit 2.
+  (printf '%s\n' "$decision") || exit 2
+  exit 0
+}
+
+if ! INPUT=$(cat) || ! input_type=$(jq -e 'type=="object"' <<< "$INPUT" 2>/dev/null) \
+    || [[ "$input_type" != true ]]; then
+  echo "grep-guard: cannot validate input as a single JSON object with jq" >&2
+  exit 2
+fi
+if ! CMD=$(jq -r '.tool_input.command // empty' <<< "$INPUT" 2>/dev/null) || \
+    ! SESSION_ID=$(jq -r '.session_id // "unknown"' <<< "$INPUT" 2>/dev/null) || \
+    ! _cwd=$(jq -r '.cwd // empty' <<< "$INPUT" 2>/dev/null); then
+  echo "grep-guard: jq failed to read input fields" >&2
+  exit 2
+fi
 
 # Scope "the repo" to the session's own repo: jcodemunch serves the project being
 # worked on, so another project's source read from this session is "outside the
@@ -223,8 +248,7 @@ SESSION_ID=$(echo "$INPUT" | jq -r '.session_id // "unknown"' 2>/dev/null || ech
 # spelling of a command's paths and would make every path look external — fail
 # open. cygpath -u normalises it; anything that still isn't absolute is discarded.
 session_repo_root() {
-  local cwd top
-  cwd=$(echo "$INPUT" | jq -r '.cwd // empty' 2>/dev/null || true)
+  local cwd="$1" top
   [[ -n "$cwd" && -d "$cwd" ]] || return 1
   top=$(git -C "$cwd" rev-parse --show-toplevel 2>/dev/null) || return 1
   if command -v cygpath >/dev/null 2>&1; then
@@ -233,7 +257,7 @@ session_repo_root() {
   [[ "$top" == /?* ]] || return 1
   printf '%s' "$top"
 }
-SESSION_ROOT=$(session_repo_root) || SESSION_ROOT=""
+SESSION_ROOT=$(session_repo_root "$_cwd") || SESSION_ROOT=""
 
 if [[ -n "$SESSION_ROOT" ]]; then
   ROOTS=("$SESSION_ROOT" "$(resolve_path "$SESSION_ROOT")")
@@ -243,7 +267,6 @@ fi
 
 # The session cwd, resolved the same way, so relative operands can be resolved
 # against it. Unknown cwd leaves relative operands judged as before (in-repo).
-_cwd=$(echo "$INPUT" | jq -r '.cwd // empty' 2>/dev/null || true)
 if [[ -n "$_cwd" && -d "$_cwd" ]]; then
   if command -v cygpath >/dev/null 2>&1; then _cwd=$(cygpath -u "$_cwd" 2>/dev/null) || _cwd=""; fi
   [[ "$_cwd" == /* ]] && CWD_REAL=$(resolve_path "$_cwd")
@@ -1831,10 +1854,4 @@ files, gitignored files, source outside this repo, and writes (redirects/heredoc
 
 Find the repo id with mcp__jcodemunch__list_repos(). Logged to state/hook-blocks.log"
 
-jq -n --arg r "$REASON" '{
-  "hookSpecificOutput": {
-    "hookEventName": "PreToolUse",
-    "permissionDecision": "deny",
-    "permissionDecisionReason": $r
-  }
-}'
+emit_deny "$REASON"

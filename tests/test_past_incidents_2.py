@@ -6,6 +6,7 @@ file's text so the same check can run against the pre-fix revision (the red runs
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -75,20 +76,80 @@ def run_without_jq(hook, payload, tmp_path):
                           env={**os.environ, "HOME": str(home), "PATH": path_without(tmp_path, "jq")})
 
 
-# The fix makes both guards refuse to run (non-zero exit, a message naming jq) instead of exiting 0 with no
-# decision. Note: Claude Code blocks a PreToolUse call only on exit 2 or a deny; exit 1 is shown and the call goes
-# ahead. That gap is reported separately (a hook change); this test pins what the fix shipped.
-@pytest.mark.parametrize("hook,payload", [
+GUARD_DENIALS = [
     ("grep-guard.sh", {"tool_name": "Bash", "tool_input": {"command": "cat scripts/referee.py"},
                        "cwd": str(REPO), "session_id": "incident-test"}),
     ("edit-surface-guard.sh", {"tool_name": "Write", "cwd": str(REPO), "session_id": "incident-test",
                                "tool_input": {"file_path": str(REPO / "hooks/discipline/x.sh"), "content": "x"}}),
-])
-def test_guard_without_jq_never_exits_silently(hook, payload, tmp_path):
+]
+
+
+# Both guards must use exit 2 to block the PreToolUse call when jq is missing.
+@pytest.mark.parametrize("hook,payload", GUARD_DENIALS)
+def test_guard_without_jq_blocks(hook, payload, tmp_path):
     out = run_without_jq(hook, payload, tmp_path)
-    silent_allow = out.returncode == 0 and '"deny"' not in out.stdout
-    assert not silent_allow, (out.returncode, out.stdout[:200])
-    assert '"deny"' in out.stdout or "jq" in out.stderr
+    assert out.returncode == 2, out.stderr
+    assert "jq" in out.stderr
+
+
+def run_guard(hook, raw_input, tmp_path, jq_script=None):
+    env = {**os.environ, "UNCLE_J_PROJ_ROOT": str(tmp_path)}
+    if jq_script is not None:
+        env["REAL_JQ"] = shutil.which("jq")
+        fake_jq = tmp_path / "jq"
+        fake_jq.write_text("#!/bin/sh\n" + jq_script + '\nexec "$REAL_JQ" "$@"\n')
+        fake_jq.chmod(0o755)
+        env["PATH"] = str(tmp_path) + os.pathsep + env["PATH"]
+    return subprocess.run(["bash", str(REPO / "hooks/discipline" / hook)],
+                          input=raw_input, capture_output=True, text=True,
+                          cwd=REPO, timeout=30, env=env)
+
+
+@pytest.mark.parametrize("hook,payload", GUARD_DENIALS)
+@pytest.mark.parametrize("jq_script", [
+    "exit 1",
+    "exit 127",
+    'if [ "$1" = "-r" ]; then exit 5; fi',
+], ids=["exit-1", "exit-127", "field-read"])
+def test_guard_jq_input_failure_blocks(hook, payload, jq_script, tmp_path):
+    # Valid input that would be allowed if a field read silently fell back.
+    out = run_guard(hook, "{}", tmp_path, jq_script)
+    assert out.returncode == 2, out
+    assert out.stderr.strip()
+
+
+@pytest.mark.parametrize("hook,_payload", GUARD_DENIALS)
+@pytest.mark.parametrize("raw_input", ["{not json", "[]", "", "[] {}"])
+def test_guard_jq_invalid_payload_blocks(hook, _payload, raw_input, tmp_path):
+    out = run_guard(hook, raw_input, tmp_path)
+    assert out.returncode == 2, out
+    assert out.stderr.strip()
+
+
+@pytest.mark.parametrize("hook,payload", GUARD_DENIALS + [
+    ("edit-surface-guard.sh", {"tool_input": {"file_path": "/opt/proj/x/scripts/a.sh"}}),
+    ("edit-surface-guard.sh", {"tool_input": {"file_path": "/tmp/premortem-cleared-probe.sh"},
+                               "session_id": "incident-test"}),
+], ids=["grep", "edit-surface", "edit-missing-session", "edit-token-path"])
+def test_guard_jq_deny_emission_failure_blocks(hook, payload, tmp_path):
+    jq_script = 'if [ "$1" = "-n" ]; then exit 1; fi'
+    out = run_guard(hook, json.dumps(payload), tmp_path, jq_script)
+    if out.returncode != 2:
+        assert out.stdout.strip(), out
+        decision = json.loads(out.stdout)["hookSpecificOutput"]
+        assert decision["hookEventName"] == "PreToolUse"
+        assert decision["permissionDecision"] == "deny"
+
+
+@pytest.mark.parametrize("hook,tool_input", [
+    ("grep-guard.sh", {"command": "ls"}),
+    ("edit-surface-guard.sh", {"file_path": "/tmp/jq-guard-scratch.sh"}),
+])
+def test_guard_jq_normal_call_allows(hook, tool_input, tmp_path):
+    payload = {"tool_input": tool_input, "cwd": str(REPO), "session_id": "incident-test"}
+    out = run_guard(hook, json.dumps(payload), tmp_path)
+    assert out.returncode == 0, out
+    assert not out.stdout.strip()
 
 
 # 3. Same HANDOFF section, "two bugs found by the fix": `printf "$tab" | grep -q label` under `set -o pipefail`.
