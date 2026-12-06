@@ -25,6 +25,7 @@ from pathlib import Path
 from typing import Callable
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from qf_switch import is_off  # noqa: E402
 from scout import gh, judge, message, store  # noqa: E402
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -675,11 +676,14 @@ def main(argv=None) -> int:
     ap.add_argument("cmd", choices=("seed", "run", "status"))
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--force", action="store_true")
-    ap.add_argument("--root", default=str(REPO_ROOT))
+    ap.add_argument("--root", default=os.environ.get("QF_REPO_SCOUT_ROOT") or str(REPO_ROOT))
     a = ap.parse_args(argv)
     paths = store.Paths(Path(a.root))
     if a.cmd == "status":
         status(paths, datetime.datetime.now(datetime.timezone.utc))
+        return 0
+    if a.cmd == "run" and not a.dry_run and is_off("uncle-j-repo-scout", paths.root):
+        print("switched off by state/disabled-features (uncle-j-repo-scout)")
         return 0
     # One run at a time: cron and a hand-run `just scout` overlapping would both send.
     if not acquire_lock(paths):

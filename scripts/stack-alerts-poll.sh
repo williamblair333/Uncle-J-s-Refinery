@@ -4,9 +4,14 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-PROJ_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+PROJ_ROOT="${QF_STACK_ALERTS_POLL_ROOT:-$(cd "$SCRIPT_DIR/.." && pwd)}"
 source "$SCRIPT_DIR/lib/uj_paths.sh"
 uj_paths "$PROJ_ROOT"
+# Off switch in this job's own state dir (UJ_STATE: the repo's state/ unless UJ_STATE_DIR moves it).
+if grep -qxF "uncle-j-stack-alerts-poll" "$UJ_STATE/disabled-features" 2>/dev/null; then
+  printf 'switched off by state/disabled-features (%s)\n' "uncle-j-stack-alerts-poll"
+  exit 0
+fi
 STATE_FILE="$UJ_STATE/stack-alerts-pending.json"
 LOG_FILE="$UJ_STATE/stack-alerts.log"
 ENV_FILE="$UJ_SECRETS"

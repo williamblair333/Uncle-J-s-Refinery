@@ -19,7 +19,7 @@
 set -euo pipefail
 
 STATS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-STACK_ROOT="$(cd "$STATS_DIR/../.." && pwd)"
+STACK_ROOT="${QF_SESSION_STATS_ROOT:-$(cd "$STATS_DIR/../.." && pwd)}"
 VENV_PY="$STACK_ROOT/.venv/bin/python"
 STATE_DIR="$STACK_ROOT/state"
 REPORT_FILE="$STATE_DIR/stats-weekly.md"
@@ -46,6 +46,11 @@ done
 if [ "$DRY_RUN" -eq 1 ]; then
     printf '| Date | Project | Traces | Observations |\n'
     printf '|------|---------|--------|--------------|\n'
+    exit 0
+fi
+
+if [ "$CRON_MODE" -eq 1 ] && grep -qxF "uncle-j-session-stats" "$STACK_ROOT/state/disabled-features" 2>/dev/null; then
+    printf 'switched off by state/disabled-features (%s)\n' "uncle-j-session-stats"
     exit 0
 fi
 
