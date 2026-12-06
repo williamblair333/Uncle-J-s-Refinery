@@ -1557,6 +1557,87 @@ check_ram_revisit() {
     warn "$msg"
 }
 
+# ----- login PATH: does a fresh login shell put ~/.local/bin on PATH? --------
+# verify.sh adds ~/.local/bin to PATH itself, so it can't see a host whose login shell never does. On 2026-12-01
+# tc-vmh-02, restored with no ~/.profile, had dcup, uv and claude off PATH in every new terminal (hand-back bug 6).
+# A clean environment (env -i), so this session's PATH doesn't hide the gap. Under a timeout, with no stdin, so a
+# slow or chatty profile can't stall health. Advisory only.
+check_login_path() {
+    step "login PATH"
+    if [ "$PLATFORM" = "windows" ]; then
+        na "login PATH: not checked on Windows"
+        return
+    fi
+    local out
+    out=$(env -i HOME="$HOME" USER="${USER:-}" PATH=/usr/local/bin:/usr/bin:/bin \
+          timeout 5 bash -lc 'case ":$PATH:" in *":$HOME/.local/bin:"*) echo LOGINPATH=HAS ;; *) echo LOGINPATH=MISSING ;; esac' \
+          </dev/null 2>/dev/null | grep -o 'LOGINPATH=[A-Z]*' | tail -n1)
+    case "$out" in
+        LOGINPATH=HAS) ok "a login shell puts ~/.local/bin on PATH" ;;
+        LOGINPATH=MISSING)
+            warn "a login shell doesn't put ~/.local/bin on PATH, so dcup, uv and claude aren't found in new terminals"
+            hint "no ~/.profile? cp -n /etc/skel/.profile ~/.profile, then open a new terminal" ;;
+        *) na "login PATH: couldn't check (bash -l failed or took over 5 s)" ;;
+    esac
+}
+
+# ----- host drift: per-host checkout state reports (advisory only) -----------
+check_host_drift() {
+    step "host drift"
+    local found=0 f out
+    for f in "$REPO_ROOT/state/host-reports/"*.json; do
+        [ -f "$f" ] || continue
+        found=$((found + 1))
+        out=$(python3 -c '
+import datetime, json, sys
+p = sys.argv[1]
+try:
+    with open(p, encoding="utf-8") as fh:
+        d = json.load(fh)
+except Exception as e:
+    print(f"WARN {p}: unreadable report ({e})")
+    sys.exit(0)
+host = d.get("host") or p.rsplit("/", 1)[-1].removesuffix(".json")
+behind = d.get("behind")
+unpushed = d.get("unpushed") or 0
+dirty = d.get("dirty") or 0
+t_raw = d.get("time") or ""
+reasons = []
+if isinstance(behind, int) and behind > 5:
+    reasons.append(f"behind={behind}")
+if isinstance(unpushed, int) and unpushed > 0:
+    reasons.append(f"unpushed={unpushed}")
+if isinstance(dirty, int) and dirty > 0:
+    reasons.append(f"dirty={dirty}")
+try:
+    ts = t_raw.replace("Z", "+00:00")
+    dt = datetime.datetime.fromisoformat(ts)
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=datetime.timezone.utc)
+    if datetime.datetime.now(datetime.timezone.utc) - dt > datetime.timedelta(days=7):
+        reasons.append(f"stale: no report since {dt.date().isoformat()}")
+except Exception:
+    fallback = t_raw or "?"
+    reasons.append(f"stale: no report since {fallback}")
+if reasons:
+    print(f"WARN {host}: " + ", ".join(reasons))
+else:
+    branch = d.get("branch") or "?"
+    head = d.get("head") or "?"
+    b_str = behind if behind is not None else "?"
+    print(f"OK {host}: {branch} ({head}), behind={b_str}, unpushed={unpushed}, dirty={dirty}")
+' "$f" 2>/dev/null) || out="WARN $f: failed to parse report"
+        if [[ "$out" == WARN\ * ]]; then
+            warn "${out#WARN }"
+        else
+            ok "${out#OK }"
+        fi
+    done
+    if [ "$found" -eq 0 ]; then
+        na "host drift: no reports (run python3 scripts/host_report.py on each host)"
+    fi
+}
+
 # ===== main =================================================================
 # verify.sh is install-time (uvx cache warmup takes ~5s); run it only in
 # --full mode. --quick sticks to runtime invariants for a ~6s session-start
@@ -1602,6 +1683,8 @@ check_repo_scout
 check_cron_catchup
 check_gpu_mode
 check_ram_revisit
+check_host_drift
+check_login_path
 if [ "$MODE" = "full" ]; then
     check_verify
     check_smoke_hook

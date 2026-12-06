@@ -107,14 +107,14 @@ standards:
     area: operations
     bar: Every host (main, pi, tc-vmh-03) reports its Refinery commit, and health warns when one is behind main
     why: William syncs the hosts by hand and dislikes it; work on a host that isn't pushed is invisible
-    status: open
-    evidence: no cross-host check
+    status: partial
+    evidence: scripts/host_report.py writes state/host-reports/<host>.json and healthcheck's host drift step warns on behind >5, unpushed, dirty or stale reports. Partial because it runs by hand, and reports don't travel between hosts until a shared place (a bill/host-status repo) exists
   - id: deps-locked-and-committed
     area: release
     bar: uv.lock is committed whenever the venv changes; the stack never runs unlocked versions
     why: an upgrade nobody can reproduce can't be rolled back
     status: partial
-    evidence: uv.lock
+    evidence: uv.lock, tests/test_install_pins.py
   - id: offline-smoke
     area: operations
     bar: A smoke test with the network off proves search, memory and ask_local still answer
