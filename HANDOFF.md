@@ -4,6 +4,9 @@
 
 - `python3 scripts/offline_smoke.py` passes 4/4 (jcodemunch, jdocmunch, memweave, ask_local). ask_local runs against a stub backend on the namespace loopback, so this proves its path, not the real model. A worktree needs `.venv` and `.venv-memweave` links to the main checkout to run it.
 
+## 2026-12-06 — dreaming's off switch works
+
+- `DREAMING_ENABLED=0` in `state/dreaming.env`, or `dreaming` in `state/disabled-features`, now really stops the nightly dream. dream.sh logs the skip and exits before touching claude. Health shows na for dreaming on a host that never installed it, instead of a failure.
 ## 2026-12-06 — every cron has an off switch
 
 - One line in `state/disabled-features` switches off any Refinery cron on this host. The six QF tags (#527) plus: uncle-j-jcodemunch-reindex, uncle-j-auto-maintain, uncle-j-jdocmunch-reindex, uncle-j-healthcheck-notify, uncle-j-agy-scratch-clean, uncle-j-gpu-watch (its --cron mode), uncle-j-memweave-sync, uncle-j-repo-scout, uncle-j-session-stats, uncle-j-stack-alerts-send, uncle-j-stack-alerts-poll and uncle-j-telegram-gateway. cron-catchup skips a switched-off job too. Delete the line to switch it back on.

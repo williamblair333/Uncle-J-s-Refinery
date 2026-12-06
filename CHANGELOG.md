@@ -6,6 +6,9 @@
 
 - **Added:** `scripts/offline_smoke.py` checks ask_local inside the `unshare -rn` namespace: it brings up the namespace's loopback, starts a stub OpenAI-style backend there, and points ask_local at it (host config and log disabled). Smoke result: 4/4 pass with no network. STANDARDS offline-smoke → done. Drafted by agy as code only (its sandbox can't run unshare, by design); the namespace runs were done on the host.
 
+## 2026-12-06 — verify, health and dream.sh agree on dreaming
+
+- **Fixed:** dreaming is off (a `dreaming` line in `state/disabled-features`, or `DREAMING_ENABLED=0` in `state/dreaming.env`), not set up (no `dreaming.env`), or on. verify.sh, healthcheck.sh (`dreaming_state`) and dream.sh now all use that rule. Before, a host that never installed dreaming passed verify but failed health, and `DREAMING_ENABLED=0` (documented) was never read (tc-vmh-02 hand-back gap 8). Tests: `tests/test_dream_switch.py`.
 ## 2026-12-06 — off switches for the older crons; catch-up honours them
 
 - **Added:** the 12 older uncle-j-* cron scripts skip a run when their tag is a line in `state/disabled-features` (the scripts wired to `uj_paths` read it from `$UJ_STATE`), and `cron_catchup.py` doesn't replay a switched-off job after a reboot. Tests: `tests/test_old_cron_switches.py`, plus a catch-up case in `tests/test_cron_catchup.py`.
