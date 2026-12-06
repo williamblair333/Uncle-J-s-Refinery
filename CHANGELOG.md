@@ -2,6 +2,10 @@
 
 ---
 
+## 2026-12-05 — STANDARDS statuses synced with today's merges
+
+- **Changed:** `rate-control-limits` → done (#508 merged, cron installed); `installers-idempotent` evidence names #509 and its first container pass (stays partial: 6 of 19 installers covered); `behaviour-bench-per-hook` evidence adds the four labelled Stop-hook benches (stays partial: SessionStart and live-state hooks aren't replayed).
+
 
 ## 2026-12-05 — push gate works in worktrees cut before it existed
 
