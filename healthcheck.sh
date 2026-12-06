@@ -1254,8 +1254,12 @@ check_memweave_fresh() {
         record_fail "memweave-index-missing"
         return
     fi
-    local mtime now age_h
+    local mtime wal_mtime now age_h
     mtime="$(stat -c %Y "$idx" 2>/dev/null || echo 0)"
+    # In WAL mode (2026-12-06) new writes land in index.sqlite-wal until a checkpoint, so the main file's mtime can
+    # lag: the newer of the two is when the index last changed.
+    wal_mtime="$(stat -c %Y "$idx-wal" 2>/dev/null || echo 0)"
+    (( wal_mtime > mtime )) && mtime=$wal_mtime
     now="$(date +%s)"
     age_h=$(( (now - mtime) / 3600 ))
     if (( age_h <= 48 )); then
