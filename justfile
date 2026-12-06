@@ -124,6 +124,9 @@ ci-alert *args:
 check-bench *args:
     python3 scripts/check_bench.py {{args}}
 
+self-check-yield *args:
+    python3 scripts/self_check_yield.py {{args}}
+
 # William's meta-questions ("why didn't you…") per session per week, with the Monday trend line
 meta-questions *args:
     python3 scripts/meta_questions.py {{args}}

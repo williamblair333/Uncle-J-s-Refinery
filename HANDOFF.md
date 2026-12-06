@@ -1,6 +1,12 @@
 # Handoff — Uncle J's Refinery
 
 
+## 2026-12-05 — stop-hook benches
+
+- Benched four stop hooks over 14 days. Fire rates were 57.3% for self-check, 0.71% for ui-steps-scan, 0.18% for ask-gate, and 0.12% for tool-pick-gate.
+- Label review found 9/12 true for ui-steps, 1/2 for tool-pick, and 0/3 for ask-gate. All three ask-gate cases were genuine live-house approvals. The self-check sample yielded 9/20 = 45% with seed 20261205. Added 17 labels to `bench/hook-labels.jsonl`. Run `just self-check-yield` to sample self-check replies.
+- Proposed follow-ups are to treat live-physical-system approvals as outward-facing in ask-gate, skip alternatives-scan JSON verdicts in tool-pick, and add a ui-steps regression fixture for a no-steps false positive.
+
 ## 2026-12-05 — installer idempotence gate
 
 - The Docker run is pending. Use `just idempotence-gate --worktree` to include local edits or `just idempotence-gate` to test HEAD. Read `state/idempotence-gate.log` for installer output and snapshot diffs.

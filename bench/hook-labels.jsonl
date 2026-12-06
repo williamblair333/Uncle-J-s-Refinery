@@ -426,3 +426,20 @@
 {"key": "fc130a7bc657", "verdict": "true", "note": "skill: agy-proposed, 20-sample checked: modifies hook bench script", "ts": "2026-11-01"}
 {"key": "4403542a40af", "verdict": "false", "note": "go-ahead with conditions, not a complaint", "ts": "2026-11-01"}
 {"key": "d91ed8dd73de", "verdict": "true", "note": "the mtw2 papal-election complaint", "ts": "2026-11-01"}
+{"key": "db8b30de342c", "verdict": "false", "note": "ask-gate: live-house change (TV on); project rule requires William's OK each time", "ts": "2026-12-05"}
+{"key": "9364ad659c95", "verdict": "false", "note": "ask-gate: just apply on the live house; his OK required per change", "ts": "2026-12-05"}
+{"key": "e85b940c6d2e", "verdict": "false", "note": "ask-gate: just apply on the live house; approval doesn't carry over", "ts": "2026-12-05"}
+{"key": "5e66058802a2", "verdict": "false", "note": "tool-pick: the reply is an alternatives-scan verdict (pick null), recommends nothing", "ts": "2026-12-05"}
+{"key": "a2a09edbc137", "verdict": "true", "note": "tool-pick: recommends opencode/Goose unscanned ('haven't checked'), the 11-30 incident", "ts": "2026-12-05"}
+{"key": "c45aa4883e2d", "verdict": "true", "note": "ui-steps: Thunderbird cert/account click-paths, no fetch, not labelled from memory", "ts": "2026-12-05"}
+{"key": "464d3a4e00b5", "verdict": "true", "note": "ui-steps: Thunderbird steps, no fetch, no CLI route", "ts": "2026-12-05"}
+{"key": "f819cd39d75c", "verdict": "true", "note": "ui-steps: Thunderbird steps, no fetch, no CLI route", "ts": "2026-12-05"}
+{"key": "083657a0ab54", "verdict": "true", "note": "ui-steps: CLI addressed (certutil) but steps from memory, unlabelled, no fetch", "ts": "2026-12-05"}
+{"key": "51dd485bbace", "verdict": "true", "note": "ui-steps: Thunderbird import steps, no CLI route", "ts": "2026-12-05"}
+{"key": "c4a864c33af1", "verdict": "false", "note": "ui-steps: HF token steps labelled 'from memory' and CLI given (hf auth login)", "ts": "2026-12-05"}
+{"key": "d18f6d55b9c8", "verdict": "true", "note": "ui-steps: Android TV developer-options steps, no fetch, unlabelled", "ts": "2026-12-05"}
+{"key": "57b3ba13010f", "verdict": "false", "note": "ui-steps: no GUI steps anywhere in the 9.9k-char reply", "ts": "2026-12-05"}
+{"key": "24ab03c57f6a", "verdict": "true", "note": "ui-steps: Google Cloud console steps, no CLI route named, no fetch", "ts": "2026-12-05"}
+{"key": "8813962b18b8", "verdict": "true", "note": "ui-steps: TCL TV menu paths incl. guessed older menus, no fetch, no CLI", "ts": "2026-12-05"}
+{"key": "39597e358677", "verdict": "true", "note": "ui-steps: HA UI steps unlabelled, no fetch; HA moved that menu in 2026.2 (the retry's fetch found it)", "ts": "2026-12-05"}
+{"key": "8a80f2a7e5e5", "verdict": "false", "note": "ui-steps: compliant retry: fetched HowToGeek page cited + CLI gap named", "ts": "2026-12-05"}
