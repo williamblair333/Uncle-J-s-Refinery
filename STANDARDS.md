@@ -138,7 +138,7 @@ standards:
     bar: README, SKILLS.md and CLAUDE.md claims are checked against the code by a script, not by memory
     why: four boot-loaded routing claims once said the opposite of the code
     status: partial
-    evidence: scripts/gen-skills-reference.py
+    evidence: "scripts/gen-skills-reference.py builds docs/SKILLS.md; tests/test_skills_md_fresh.py fails when it is stale (2026-12-06; it had drifted a week). Partial because README.md and CLAUDE.md claims have no checker yet - next, every backticked path and just recipe they name must exist"
   - id: incident-to-control
     area: operations
     bar: Every incident in HANDOFF ends in a regression test or a gate, linked from the entry
