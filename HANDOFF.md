@@ -1,5 +1,8 @@
 # Handoff — Uncle J's Refinery
 
+## 2026-12-06 — offline smoke: search, memory and ask_local all answer with the network off
+
+- `python3 scripts/offline_smoke.py` passes 4/4 (jcodemunch, jdocmunch, memweave, ask_local). ask_local runs against a stub backend on the namespace loopback, so this proves its path, not the real model. A worktree needs `.venv` and `.venv-memweave` links to the main checkout to run it.
 ## 2026-12-06 — PRs through gitea_pr.py meet the install gate
 
 - A branch touching install.sh, install-*.sh, prerequisites.sh, verify.sh, finish-install.sh, features/*/install.sh, hooks/**, features/*/hooks/** or any settings*.json needs a passing clean-machine gate for its HEAD before `gitea_pr.py open` will open it. Run `python3 features/product-quality/first_run_gate.py .` or `just install-gate`, then open. The override, `GITEA_PR_GATE_OVERRIDE=1`, is stamped into the PR body.

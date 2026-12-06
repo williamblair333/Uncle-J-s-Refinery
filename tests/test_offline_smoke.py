@@ -117,3 +117,49 @@ def test_failed_unshare_exits_two(tmp_path):
     assert result.returncode == 2
     assert "unshare -rn or its child failed" in result.stderr
     assert not result.stdout
+
+
+def test_ask_local_no_unshare(capsys):
+    assert offline_smoke.main(["--no-unshare", "--servers", "ask_local", "--json"]) == 0
+    records = json.loads(capsys.readouterr().out)
+    assert len(records) == 1
+    assert records[0]["name"] == "ask_local"
+    assert records[0]["passed"] is True
+    assert records[0]["error"] is None
+    assert records[0]["tools"] >= 1
+
+
+def test_ask_local_no_log_created(capsys):
+    log_path = offline_smoke.ROOT / "state" / "ask_local.jsonl"
+    before = log_path.stat().st_size if log_path.exists() else None
+    assert offline_smoke.main(["--no-unshare", "--servers", "ask_local", "--json"]) == 0
+    capsys.readouterr()
+    if before is None:
+        assert not log_path.exists()
+    else:
+        assert log_path.stat().st_size == before
+
+
+def _unshare_available():
+    try:
+        return subprocess.run(
+            ["unshare", "-rn", "true"],
+            capture_output=True, timeout=5, check=False,
+        ).returncode == 0
+    except OSError:
+        return False
+
+
+def test_ask_local_namespace():
+    if not _unshare_available():
+        pytest.skip("unshare -rn true failed on this host")
+    result = subprocess.run(
+        [sys.executable, str(Path(offline_smoke.__file__).resolve()),
+         "--servers", "ask_local", "--json"],
+        capture_output=True, text=True, timeout=30, check=False,
+    )
+    assert result.returncode == 0
+    records = json.loads(result.stdout)
+    assert len(records) == 1
+    assert records[0]["name"] == "ask_local"
+    assert records[0]["passed"] or records[0].get("skipped")
