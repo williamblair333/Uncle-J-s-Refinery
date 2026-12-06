@@ -5,6 +5,7 @@
 ## 2026-12-05 — skills red/green for the top three skills
 
 - **Added:** `bench/skill-red-green/` (cases with criteria written first, stored responses) and `scripts/skill_red_green.py` (deterministic grader + `--run` via the delegate). pre-mortem, session-end-checklist and just-do-it: 5 of 6 pressure cases fail without the skill and pass with it; 1 case didn't pressure the model; 0 green failures.
+
 ## 2026-12-05 — known-item retrieval recall benchmark
 
 - Added `just recall-seed` and `just recall-bench` for known-item recall@5 across jcodemunch, jdocmunch and Memweave. Any matching document in the top five counts as a hit. A drop of more than 10 percentage points fails the benchmark.

@@ -6,6 +6,7 @@
 - Result: **5 of 6 red FAIL / green PASS**; just-do-it's flaky-test case didn't pressure Gemini (red passed). 0 green failures. One criterion was fixed after the runs (it matched a negated 'Never run git add -A'); disclosed in review/quality-framework/stage4/skills-red-green.md, tested.
 - Caveat: red still carries agy's global routing rules, and green told the model to read the skill (triggering isn't tested).
 - Re-run: `python3 scripts/skill_red_green.py --run both --env-root <dir with red/ and green-<skill>/>`; grade only: `python3 scripts/skill_red_green.py`.
+
 ## 2026-12-05 — known-item retrieval recall benchmark
 
 - `retrieval-recall-bench` is **partial** pending the first real baseline. With the three indexes ready, run `just recall-seed --target TARGET --n 50 --seed 20261205` for each of `code`, `docs` and `memory`, then run `just recall-bench --update-baseline`.
