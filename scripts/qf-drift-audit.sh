@@ -1,0 +1,87 @@
+#!/usr/bin/env bash
+{ set +x; } 2>/dev/null   # The Gitea token is passed through the environment.
+set -uo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+STATE=${QF_DRIFT_STATE:-$HOME/.local/state/quality-framework}
+LOG=$ROOT/state/qf-drift-audit.log
+TAG=qf-drift-audit
+ALERT=(bash "$ROOT/scripts/qf-alert.sh")
+if [[ -n "${QF_DRIFT_ALERT:-}" ]]; then
+  read -r -a ALERT <<<"$QF_DRIFT_ALERT"
+fi
+
+cron_script=$(printf '%q' "$ROOT/scripts/qf-drift-audit.sh")
+cron_log=$(printf '%q' "$LOG")
+cron_line="30 5 * * * PATH=/usr/local/bin:/usr/bin:/bin bash ${cron_script//%/\\%} >> ${cron_log//%/\\%} 2>&1 # $TAG"
+
+usage() {
+  echo "usage: qf-drift-audit.sh [--check | --update-baseline | --print-cron | --install-cron]"
+}
+
+if (( $# > 1 )); then usage >&2; exit 2; fi
+case "${1-}" in
+  "") if (( $# )); then usage >&2; exit 2; fi ;;
+  --check|--update-baseline) ;;
+  -h|--help) usage; exit 0 ;;
+  --print-cron) printf '%s\n' "$cron_line"; exit 0 ;;
+  --install-cron)
+    if ! current=$(LC_ALL=C crontab -l 2>&1); then
+      if [[ "$current" != "no crontab for "* ]]; then
+        echo "could not read crontab" >&2
+        exit 1
+      fi
+      current=
+    fi
+    if grep -q "# ${TAG}[[:space:]]*\$" <<<"$current"; then
+      echo "cron line already present"
+      exit 0
+    fi
+    { if [[ -n "$current" ]]; then printf '%s\n' "$current"; fi; printf '%s\n' "$cron_line"; } |
+      crontab - || exit 1
+    echo "cron line added: $cron_line"
+    exit 0 ;;
+  *) usage >&2; exit 2 ;;
+esac
+
+show_report() {
+  # Cron already sends stdout to the counts-only log written by Python.
+  if [[ ! /dev/fd/1 -ef "$LOG" ]]; then
+    printf '%s\n' "$1"
+  fi
+}
+
+alert() {
+  local summary prefix="QF drift audit: " suffix="… Log: state/qf-drift-audit.log"
+  summary=$(head -n 5 <<<"$1")
+  summary=${summary:0:$((1000 - ${#prefix} - ${#suffix}))}
+  (unset GITEA_TOKEN; "${ALERT[@]}" "$prefix$summary$suffix") >/dev/null 2>&1 || true
+}
+
+fail() {
+  mkdir -p "$ROOT/state" && printf '%s FAIL findings=0 runners_added=0 runners_removed=0 errors=1\n' \
+    "$(date '+%FT%T%:z')" >> "$LOG"
+  show_report "$1"
+  if (( $# == 1 )); then alert "$1"; fi
+  exit 1
+}
+
+umask 077
+mkdir -p "$STATE" || fail "audit state directory unavailable" "$@"
+{ exec 9>"$STATE/drift-audit.lock"; } 2>/dev/null || fail "audit lock unavailable" "$@"
+flock -n -E 75 9
+lock_status=$?
+if (( lock_status == 75 )); then exit 0; fi
+if (( lock_status != 0 )); then fail "audit lock unavailable" "$@"; fi
+
+if [[ ! -v GITEA_TOKEN ]]; then
+  GITEA_TOKEN=$(printf 'protocol=http\nhost=10.0.0.100:3000\n\n' |
+    GIT_TERMINAL_PROMPT=0 git credential fill 2>/dev/null | sed -n 's/^password=//p')
+fi
+export GITEA_TOKEN
+
+report=$(python3 -E -s "$ROOT/scripts/qf_drift_audit.py" "$@")
+rc=$?
+if [[ -n "$report" ]]; then show_report "$report"; fi
+if (( rc == 1 && $# == 0 )); then alert "$report"; fi
+exit "$rc"

@@ -10,10 +10,46 @@
 
 ## 2026-12-05 — install.sh wires the product-quality and prompt-triggers hooks (this PR)
 
+## 2026-12-05 — patentengine added to the delegate local-only list
+
+- Why: its own `.gitignore` says per-part artifacts "hold unfiled invention disclosures", and it has `docs/disclosure-dates.md`. It's spec-only today (no `data/` yet), so this lands before any invention material does. Whole repo, as with anatomy-lab, because a cloud model working there could read `data/` by relative path.
+- Effect: cloud delegation from that project refuses with `local_only`; Heretic is the fallback (down while the freeplay session holds the GPU).
+- Also `features/antigravity/permissions.json` gets `read_file(/opt/proj/patentengine)` (agy's own deny; tests require one per local-only path). It reaches agy's live settings at the next antigravity rules install.
+- Checked read-only by the QF worker: file names, the README and .gitignore only; no disclosure content was opened.
+
+## 2026-12-05 — freeplay session-age warning
+
+- A freeplay session open since 2026-12-01 kept Heretic, chatterbox, whisper, and searxng down for four days and broke 10 GPU tests locally.
+- SessionStart and healthcheck now warn when an open session reaches 24 hours or its age is unknown, and list the stopped items. Set `FREEPLAY_MAX_AGE_H` to a positive integer to override the threshold. The check is detection only. Run `freeplay restore` when the game is over.
+
+## 2026-12-05 — QF nightly drift audit
+
+- The audit checks branch protection rules and runner inventory against the approved baseline for the Refinery and spore. It also checks required file protection and push and admin-merge settings on `main`. Reports and alerts contain names and counts only. The run log is `state/qf-drift-audit.log`.
+- **Not scheduled.** William manually runs `bash scripts/qf-drift-audit.sh --update-baseline`, then `bash scripts/qf-drift-audit.sh --check`. Once the check passes, he installs the daily 05:30 job with `bash scripts/qf-drift-audit.sh --install-cron`.
+- The baseline lives in `~/.local/state/quality-framework/drift-baseline` by default. Update it only after an approved change by running `--update-baseline` explicitly.
+- Live trial (2026-12-05, read-only, baseline in a scratch dir): both repos' `main` rules already meet the required-pattern, push, force-push and admin-override checks (`no drift`, exit 0). After flipping one key and dropping one runner from the copy, it reported `spore main: changed keys: enable_force_push` and `runners: +1 -0 (names: …)`, exit 1.
+
+## 2026-12-05 — GPU tests no longer depend on host freeplay state
+
+- 10 local-only failures (7 test_comfy, test_render_gpu_local_claude lease test, test_gpu_watch sigkilled-holder test) were a `freeplay` game session open since 2026-12-01: `render_gpu.restore()` leaves Heretic parked while one is open, by design. An autouse fixture in `tests/conftest.py` now sets `FREEPLAY_IGNORE=1` for those three modules only; the modules that test the game-session path (test_render_gpu.py, test_heretic_sh.py) still control it themselves.
+- The host session itself is William's: `freeplay status` showed llama-heretic, chatterbox, whisper, searxng and chesslab-overnight.timer stopped since 12-01; `freeplay restore` brings them back.
+
+## 2026-12-05 — QF weekly digest (this PR)
+
+- `scripts/qf_weekly_digest.py` writes a **counts-only** weekly digest to `state/qf-weekly-digest/<YYYY-Www>.md` and `latest.md`. It covers guard blocks per guard with the change from the previous week, delegate calls per backend (ok and failed), workaround-scan hits, sequence flags and sudo handoffs (rolling 7 days, from the replay reports), meta-questions, and break-glass records. The Stage 2 review quota shows as "not measurable yet" until the runner-owned ledger exists.
+- **Not scheduled.**
+  - `--print-cron` shows the line (Monday 06:07).
+  - `--install-cron` adds it, idempotently. Nobody has run it yet: that's William's call.
+  - `--send` posts a summary of 10 lines or fewer through `scripts/qf-alert.sh`, once per week. There's a sent marker; `--force-send` overrides it.
+- **Privacy:** only counts, guard and backend names, and ISO weeks. A canary test seeds every feed and checks nothing reaches the markdown or the alert. A first real run (2026-W48) had 0 command, path or session strings in the output.
+- **Read the sequence-flag counts with care:** the detector behind them scored precision 0.50 / recall 0.57 on its test half. Treat them as a trend, not as a list of incidents.
+
+## 2026-12-05 — install.sh wires the product-quality and prompt-triggers hooks (#498, merged)
+
 - QF Stage 4 item (deferred from Stage 1): a fresh `bash install.sh` never ran `features/product-quality/install.sh` or `features/prompt-triggers/install.sh`, so 7 hooks stayed unwired unless someone ran them by hand: product-md-check, pr-gate-guard, skill-name-trigger, meta-trigger, skill-router, skill-gate, alternatives-gate. install.sh now runs both after the tool recipes (6b3).
 - **Skipped, with a warning and the manual command,** on Windows (scripts/win/ has no dispatcher for these hooks; follow-up needed for parity), and when `CLAUDE_HOME` isn't `$HOME/.claude` (the feature installers write `$HOME/.claude/settings.json`).
 - Hosts wired by hand: the installers strip their own `# product-quality:*` / `# prompt-triggers:*` marker before re-adding, so marked entries don't duplicate. An entry added by hand **without** the marker would. To check after install: `jq -r '[.hooks[][].hooks[].command] | .[]' ~/.claude/settings.json | grep -E 'product-md-check|pr-gate-guard|skill_(router|gate|name_trigger)|meta_trigger|alternatives_gate' | sort | uniq -c`. Any count above 1 is a duplicate.
-- Not run here: `just install-gate` (the clean-machine container gate). Run it before merging if you want the end-to-end proof.
+- `just install-gate` (clean-machine container gate) passed on the branch before merge: 85 s, both feature installers reported OK.
 
 ## 2026-12-05 — sudo-handoff-check Stop hook (this PR; stacked on the replay report PR)
 
