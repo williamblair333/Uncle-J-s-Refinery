@@ -1,5 +1,9 @@
 # Handoff — Uncle J's Refinery
 
+## 2026-12-06 — login PATH check (hand-back bug 6)
+
+- `just health` now warns when a fresh login shell doesn't have `~/.local/bin` on PATH (a restored machine with no profile file), and prints the fix. dma64 passes. It's advisory: a slow profile shows "couldn't check", not a failure.
+
 ## 2026-12-06 — uv.lock bump committed
 
 - auto-maintain upgrades the stack and edits `uv.lock` but never commits it (lockfiles go by PR). This lands the bump it left in the main checkout: jcodemunch-mcp 1.108.529, jdocmunch-mcp 1.153.0, matching the installed venv. The manager reverts the main checkout's copy before pulling.
