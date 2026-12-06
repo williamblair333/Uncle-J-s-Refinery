@@ -82,6 +82,10 @@ Also merged elsewhere: bill/qf-voice #3 (user-level installer, not applied). Ope
 12. Low priority: the held-out label calls H61/H70/S13/H07; the a2 canary (deferred by you 12-05).
 
 Settled since BACKLOG was written: the quiet window for spoken alerts (22–07, in `scripts/qf-alert.sh`; #500 merged).
+## 2026-12-06 — skill merges: folded in, sources kept
+
+- Six skills are folded into five targets (see CHANGELOG); red/green shows each target needed and working.
+- **Decision for William:** delete the six now-redundant sources (agent-harness-backend-adoption-eval, polling-bot-age-filter-fix, polling-bot-offset-freeze-diagnosis, readme-sync, stale-pending-memory-guard, terse-reply), and grill-me if he wants. Until then, terse-reply and just-answer both answer "tighten this"; they give the same instruction.
 
 ## 2026-12-06 — red/green bench: 5 more skills
 
