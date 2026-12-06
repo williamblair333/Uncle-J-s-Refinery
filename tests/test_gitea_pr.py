@@ -32,6 +32,7 @@ class RecordedRequest:
 class FakeGiteaState:
     pr_responses: list[dict[str, Any]] = field(default_factory=list)
     status_responses: list[dict[str, Any]] = field(default_factory=list)
+    contents_responses: dict[str, tuple[int, Any]] = field(default_factory=dict)
     open_pulls: list[dict[str, Any]] = field(default_factory=list)
     compare_response: dict[str, Any] = field(default_factory=lambda: {"total_commits": 1})
     created_pr: dict[str, Any] = field(default_factory=lambda: {"number": 42})
@@ -54,7 +55,7 @@ class FakeGiteaState:
 
     def next_status(self) -> dict[str, Any]:
         if not self.status_responses:
-            return {"state": "success"}
+            return {"state": "success", "total_count": 0, "statuses": []}
         idx = min(self._status_idx, len(self.status_responses) - 1)
         self._status_idx += 1
         return self.status_responses[idx]
@@ -90,7 +91,15 @@ class FakeGiteaServer:
                 state.requests.append(
                     RecordedRequest("GET", self.path, self.headers.get("Authorization"), None)
                 )
-                if "/compare/" in parsed.path:
+                if parsed.path == "/api/v1/repos/o/r":
+                    self._send_json(200, {"default_branch": "main"})
+                elif parsed.path.startswith("/api/v1/repos/o/r/contents/"):
+                    if urllib.parse.parse_qs(parsed.query) == {"ref": ["main"]}:
+                        directory = parsed.path.removeprefix("/api/v1/repos/o/r/contents/")
+                        self._send_json(*state.contents_responses.get(directory, (404, {"message": "not found"})))
+                    else:
+                        self._send_json(400, {"message": "expected ref=main"})
+                elif "/compare/" in parsed.path:
                     if state.compare_delay > 0:
                         time.sleep(state.compare_delay)
                     self._send_json(200, state.compare_response)
@@ -267,6 +276,63 @@ def test_merge_ci_failure_exits_1_without_merge_post() -> None:
     assert proc.returncode == 1
     assert "STOP" in proc.stdout
     assert not any(r.method == "POST" and r.path.endswith("/merge") for r in state.requests)
+
+
+def test_merge_no_ci_pins_head_commit_id() -> None:
+    state = FakeGiteaState(status_responses=[{"state": "pending", "total_count": 0, "statuses": []}])
+    with FakeGiteaServer(state) as srv:
+        proc = run_cli(srv, "merge", "1", "--no-ci")
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert "CI was skipped because the repo has no workflows" in proc.stdout
+    paths = [r.path for r in state.requests if r.method == "GET"]
+    assert "/api/v1/repos/o/r/contents/.gitea/workflows?ref=main" in paths
+    assert "/api/v1/repos/o/r/contents/.github/workflows?ref=main" in paths
+    assert "/api/v1/repos/o/r/commits/abc123/status" in paths
+    merge_posts = [r for r in state.requests if r.method == "POST" and r.path.endswith("/merge")]
+    assert len(merge_posts) == 1
+    assert merge_posts[0].body == {"Do": "merge", "head_commit_id": "abc123"}
+
+
+@pytest.mark.parametrize(
+    ("directory", "filename"),
+    [(".gitea/workflows", "ci.yml"), (".github/workflows", "ci.yaml")],
+)
+def test_merge_no_ci_refuses_workflow(directory: str, filename: str) -> None:
+    state = FakeGiteaState(contents_responses={directory: (200, [{"name": filename, "type": "file"}])})
+    with FakeGiteaServer(state) as srv:
+        proc = run_cli(srv, "merge", "1", "--no-ci")
+    assert proc.returncode == 1
+    assert f"STOP: workflows found at {directory}/{filename}" in proc.stdout
+    assert not any(r.method == "POST" for r in state.requests)
+
+
+def test_merge_no_ci_refuses_pending_head_status() -> None:
+    state = FakeGiteaState(
+        status_responses=[{"state": "pending", "total_count": 1, "statuses": [{"status": "pending"}]}],
+    )
+    with FakeGiteaServer(state) as srv:
+        proc = run_cli(srv, "merge", "1", "--no-ci")
+    assert proc.returncode == 1
+    assert "STOP: head has 1 CI status" in proc.stdout
+    assert not any(r.method == "POST" for r in state.requests)
+
+
+def test_merge_no_ci_refuses_workflow_lookup_error() -> None:
+    state = FakeGiteaState(contents_responses={".github/workflows": (500, {"message": "server error"})})
+    with FakeGiteaServer(state) as srv:
+        proc = run_cli(srv, "merge", "1", "--no-ci")
+    assert proc.returncode == 1
+    assert "STOP: could not check workflows: HTTP 500" in proc.stdout
+    assert not any(r.method == "POST" for r in state.requests)
+
+
+def test_merge_without_no_ci_refuses_pending_even_with_zero_statuses() -> None:
+    state = FakeGiteaState(status_responses=[{"state": "pending", "total_count": 0, "statuses": []}])
+    with FakeGiteaServer(state) as srv:
+        proc = run_cli(srv, "merge", "1")
+    assert proc.returncode == 1
+    assert "STOP: CI state is pending" in proc.stdout
+    assert not any(r.method == "POST" for r in state.requests)
 
 
 def test_merge_405_while_open_exits_1_with_405_in_output() -> None:

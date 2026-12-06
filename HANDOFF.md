@@ -1,5 +1,8 @@
 # Handoff — Uncle J's Refinery
 
+## 2026-12-06 — gitea_pr merge --no-ci for repos without CI
+
+- `gitea_pr.py --repo bill/<repo> merge <pr> --no-ci` merges a repo that has no CI (qf-voice and others), where plain `merge` stops on "CI state is pending". It's allowed only when the default branch has no `.gitea/workflows` or `.github/workflows` files and the head has zero statuses. Any failed check refuses (fail closed). Same head pinning and lost-reply re-read as plain merge. No more raw-API merges for those repos.
 ## 2026-12-06 — five more past incidents get regression tests
 
 - `tests/test_past_incidents_2.py` covers five more incidents from the audit: the doc-reindex lock probe without `flock`, the guards without `jq`, the job check under pipefail with a large schedule (SIGPIPE), a failed plugin install aborting the installer, and the MSYS conversion of `schtasks /query`. Each was red at its pre-fix revision. The MSYS one was red only on a copy with the fix line removed, because the call came in with the fix. **Open finding:** without `jq`, grep-guard and edit-surface-guard now exit 1 with a message. Claude Code shows exit 1 but doesn't block (only exit 2 or a deny blocks), so edit-surface-guard's documented fail-closed still lets the edit through on a host without jq. Making that exit 2 is a hook change and needs approval.

@@ -1,9 +1,13 @@
 #!/usr/bin/env python3
-"""Standard-library CLI for Gitea pull request workflows."""
+"""Standard-library CLI for Gitea pull request workflows.
+
+Use merge --no-ci only when the default branch has no workflows and the head has no statuses.
+"""
 
 from __future__ import annotations
 
 import argparse
+import http.client
 import json
 import os
 import re
@@ -394,18 +398,80 @@ def _note_retries(count: int) -> None:
         print(f"{count} transient read error(s) retried while waiting")
 
 
+def _find_workflow(base_url: str, token: str, repo: str) -> str | None:
+    """Find a workflow file on the default branch, or raise if the check fails."""
+    repo_path = f"/api/v1/repos/{repo}"
+    code, data, _ = api_request(base_url, token, "GET", repo_path)
+    if code != 200:
+        raise GiteaAPIError(f"HTTP {code} on {repo_path}")
+    branch = data.get("default_branch") if isinstance(data, dict) else None
+    if not isinstance(branch, str) or not branch.strip():
+        raise GiteaAPIError("missing default_branch in repository response")
+    query = urllib.parse.urlencode({"ref": branch})
+
+    for directory in (".gitea/workflows", ".github/workflows"):
+        path = f"{repo_path}/contents/{directory}?{query}"
+        code, entries, _ = api_request(base_url, token, "GET", path, allow_error_status=True)
+        if code == 404:
+            continue
+        if code != 200:
+            raise GiteaAPIError(f"HTTP {code} on {path}")
+        if not isinstance(entries, list):
+            raise GiteaAPIError(f"expected a directory listing for {directory}")
+        for entry in entries:
+            if not isinstance(entry, dict) or not isinstance(entry.get("name"), str):
+                raise GiteaAPIError(f"invalid directory listing for {directory}")
+            if entry.get("type") != "dir" and entry["name"].lower().endswith((".yml", ".yaml")):
+                return f"{directory}/{entry['name']}"
+    return None
+
+
+def _head_status_count(base_url: str, token: str, repo: str, sha: str) -> int:
+    path = f"/api/v1/repos/{repo}/commits/{sha}/status"
+    code, data, _ = api_request(base_url, token, "GET", path)
+    if code != 200:
+        raise GiteaAPIError(f"HTTP {code} on {path}")
+    if not isinstance(data, dict) or not ("total_count" in data or "statuses" in data):
+        raise GiteaAPIError("missing head status count and list")
+    count = data.get("total_count", 0)
+    statuses = data.get("statuses", [])
+    if type(count) is not int or count < 0 or not isinstance(statuses, list):
+        raise GiteaAPIError("invalid head status count or list")
+    return max(count, len(statuses))
+
+
 def cmd_merge(args: argparse.Namespace, base_url: str, repo: str, token: str) -> int:
-    """Merge a PR if CI is success or empty, verifying HTTP 200."""
+    """Merge a PR after checking CI or validating the no-CI opt-in."""
     pr_data = _get_pr(base_url, token, repo, str(args.pr))
     sha = pr_data.get("head", {}).get("sha", "")
     if not sha:
         print(f"STOP: missing head.sha for PR #{args.pr}")
         return 1
 
-    ci_state = _get_commit_status(base_url, token, repo, sha)
-    if ci_state not in ("success", ""):
-        print(f"STOP: CI state is {ci_state}")
-        return 1
+    if args.no_ci:
+        try:
+            workflow = _find_workflow(base_url, token, repo)
+        except (GiteaAPIError, ValueError, OSError, http.client.HTTPException) as exc:
+            print(f"STOP: could not check workflows: {exc}")
+            return 1
+        if workflow:
+            print(f"STOP: workflows found at {workflow}")
+            return 1
+
+        try:
+            count = _head_status_count(base_url, token, repo, sha)
+        except (GiteaAPIError, ValueError, OSError, http.client.HTTPException) as exc:
+            print(f"STOP: could not check head statuses: {exc}")
+            return 1
+        if count:
+            print(f"STOP: head has {count} CI status(es)")
+            return 1
+        print("CI was skipped because the repo has no workflows")
+    else:
+        ci_state = _get_commit_status(base_url, token, repo, sha)
+        if ci_state not in ("success", ""):
+            print(f"STOP: CI state is {ci_state}")
+            return 1
 
     return _attempt_merge(base_url, token, repo, str(args.pr), sha)
 
@@ -496,6 +562,10 @@ def build_parser() -> argparse.ArgumentParser:
     p_merge = sub.add_parser("merge", help="Merge a pull request")
     p_merge.add_argument("pr", help="Pull request number")
     p_merge.add_argument("--repo", help="Repository owner/name")
+    p_merge.add_argument(
+        "--no-ci", action="store_true",
+        help="Skip CI only if the default branch has no workflows and the head has no statuses",
+    )
 
     p_mwr = sub.add_parser("merge-when-ready", help="Poll and merge PRs in order")
     p_mwr.add_argument("prs", nargs="+", help="Pull request numbers")
