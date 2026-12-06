@@ -11,6 +11,23 @@ LOG="$PROJ_ROOT/state/post-merge.log"
 mkdir -p "$PROJ_ROOT/state"
 log() { printf '[%s] %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*" | tee -a "$LOG"; }
 
+# A merge in a linked worktree (git worktree add) runs this same hook, but PROJ_ROOT is always the main
+# checkout. So a worktree's merge used to re-index the shared jcodemunch/jdocmunch indexes and re-run the
+# installers from the main checkout, against changes the main checkout doesn't have (2026-12-05: the docs
+# index's head was a worktree merge commit, and 622 of 3000 sampled sections didn't match the files).
+# Only a clear "this git dir isn't the common one" skips; if git can't answer, the hook runs as before.
+# QF_POSTMERGE_FORCE=1 runs it anyway.
+if [[ "${QF_POSTMERGE_FORCE:-0}" != 1 ]]; then
+  git_dir=$(git rev-parse --absolute-git-dir 2>/dev/null) || git_dir=""
+  common_dir=$(git rev-parse --git-common-dir 2>/dev/null) || common_dir=""
+  [[ -n "$common_dir" ]] && common_dir=$(cd "$common_dir" 2>/dev/null && pwd -P) || common_dir=""
+  [[ -n "$git_dir" ]] && git_dir=$(cd "$git_dir" 2>/dev/null && pwd -P) || git_dir=""
+  if [[ -n "$git_dir" && -n "$common_dir" && "$git_dir" != "$common_dir" ]]; then
+    log "post-merge: merge in linked worktree $(pwd), skipped (re-index, installers and alerts run only for the main checkout)"
+    exit 0
+  fi
+fi
+
 [[ -f "$ENV_FILE" ]] && set -a && source "$ENV_FILE" && set +a
 
 # ------------------------------------------------------------------

@@ -6,6 +6,9 @@
 
 - **Fixed:** the reindex and auto-maintain cron lines in `install.sh` use `$HOME/.local/bin`, not a hard-coded `/home/bill/.local/bin` (tc-vmh-02 hand-back). Test: `tests/test_install_cron_home.py`.
 
+## 2026-12-05 — post-merge hook acts only for the main checkout
+
+- **Fixed:** `scripts/post-merge-hook.sh` skips merges made in linked worktrees (logged to `state/post-merge.log`), so a worktree merge no longer re-indexes the shared indexes or re-runs installers from the main checkout. `QF_POSTMERGE_FORCE=1` overrides. Test: `tests/test_post_merge_worktree.py` (fails against the old hook).
 ## 2026-12-05 — recall bench on clean corpora
 
 - **Fixed:** the docs index held the council/ copies and the bench's own probe files (3649 docs); rebuilt without them (310 docs). Docs recall@5 12.5 % → 57.5 %, re-baselined in `bench/recall-baseline.json`; STANDARDS `retrieval-recall-bench` records that the first scores were measured on polluted corpora.

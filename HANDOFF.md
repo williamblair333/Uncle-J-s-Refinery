@@ -4,6 +4,10 @@
 
 - The three cron lines that put `~/.local/bin` on PATH (jcodemunch and jdocmunch reindex, auto-maintain) said `/home/bill`. They now expand `$HOME` at install time, so they're right on tc-vmh-02 (user william). install.sh adds a line only when its tag is missing, so an existing wrong line stays: on tc-vmh-02, delete the three `uncle-j-*` tagged lines (`crontab -e`) and re-run `./install.sh --non-interactive`. On dma64 nothing changes ($HOME is /home/bill).
 
+## 2026-12-05 — post-merge hook skips linked worktrees
+
+- `scripts/post-merge-hook.sh` (symlinked as `.git/hooks/post-merge`, so it runs in every worktree) now exits after one log line when the merge happened in a linked worktree. Before, PROJ_ROOT was always the main checkout, so a worker merging main into a PR branch re-indexed the shared jdocmunch/jcodemunch indexes and re-ran the installers against the main checkout. That's how the docs index ended up at a worktree merge commit with 622 of 3000 sampled sections stale.
+- `QF_POSTMERGE_FORCE=1` runs the old path once. If git can't tell (a broken worktree), the hook runs as before. The nightly 01:30 re-index crons are unchanged.
 ## 2026-12-05 — docs recall: a clean corpus
 
 - The docs index had grown to 3649 docs: the council/ copies plus the bench's own probe files, which ranked first for their own phrases (docs recall fell 27.5 % → 12.5 %). Rebuilt with `jdocmunch-mcp index-local --rebuild --extra-ignore-pattern` for `council/`, `council-pilot/`, `.claude/worktrees/` and `bench/recall-probes-*.json`: 310 docs, matching the tracked doc files. The patterns are stored with the index, so the 01:30 refresh and post-merge refreshes keep them. Docs recall@5 is 57.5 % (re-baselined).
