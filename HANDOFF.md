@@ -6,6 +6,9 @@
 
 - `just worktree-cleanup` previews; `just worktree-cleanup --apply` removes merged, clean worktrees. Not run with --apply yet: the manager decides when (other sessions may be using a worktree). Worktrees in use by a live process, or holding state/ logs, are kept.
 
+## 2026-12-06 — gpu-mode tolerates a missing Ollama container (q61)
+
+- `scripts/gpu-mode.sh` warns instead of aborting when the ollama container isn't there, so mtw2 still starts Heretic and shared still re-enables the timers. If ollama exists but won't stop, mtw2 aborts before Heretic.
 ## 2026-12-06 — credential-guard commit-message rule (q63 item 2)
 
 - A `git commit -m '<text naming the root home dir>'` is allowed when it's the whole command. Other prose (echo, rg/grep patterns, python -c strings) naming a credential path is still blocked, on purpose: put the text in a file with a cat/tee heredoc, or use `git commit -F <file>` with a file outside credential paths. #584 is closed as superseded. Not covered: `-a`/`--all`, and a `-C` dir with `~` or `$`.
