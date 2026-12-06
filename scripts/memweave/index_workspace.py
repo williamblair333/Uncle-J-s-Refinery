@@ -26,7 +26,18 @@ from memweave.config import EmbeddingConfig  # noqa: E402
 DEFAULT_WORKSPACE = os.path.expanduser("~/.uncle-j-memory")
 
 
+def _ensure_wal(workspace: str) -> None:
+    # WAL lets memory_search read while this writer indexes (2026-12-06, q40). Best-effort: a refused switch is
+    # logged and retried on the next run; it never stops the index.
+    try:
+        from mw_wal import ensure_wal
+        ensure_wal(Path(workspace) / ".memweave" / "index.sqlite")
+    except Exception as e:  # noqa: BLE001 - the switch must never break indexing
+        print(f"mw_wal: skipped ({type(e).__name__}: {e})", file=sys.stderr)
+
+
 async def run(workspace: str, query: str | None, k: int, force: bool) -> int:
+    _ensure_wal(workspace)
     provider = OnnxMiniLMProvider()
     config = MemoryConfig(
         workspace_dir=workspace,
