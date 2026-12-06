@@ -5,6 +5,9 @@
 ## 2026-12-06 — gitea_pr merge --no-ci
 
 - **Added:** `merge --no-ci` (and `merge-when-ready --no-ci`) for repos with no CI files on the PR's base ref or head commit and no statuses on the head (live Gitea's `statuses: null` included). Statuses are re-checked just before the POST. Otherwise it refuses with `STOP:` and the reason. Six new tests in `tests/test_gitea_pr.py`.
+## 2026-12-06 — CI step: tracked-files credential scan
+
+- **Changed:** `.gitea/workflows/ci.yml` jscrub-audit job runs `scripts/tracked_leak_scan.py`; STANDARDS `secrets-out-of-tree` → done.
 ## 2026-12-06 — runbooks for the quality-framework tools
 
 - **Added:** `docs/RUNBOOKS.md`: 21 runbooks, a must-act alerts section and the off-switch tag table, linked from the README Contents. Every flag and env var it names was checked present in that tool's code, and every off-switch tag a tool's code checks is named in its Configure step (with its scope). Review fixes: `gitea_pr open` needs `--body`/`--body-file`; only `first_run_gate.py` writes the gate report; L4 is zero events, not zero blocks.

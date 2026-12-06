@@ -3,6 +3,10 @@
 ## 2026-12-06 — gitea_pr merge --no-ci for repos without CI
 
 - `gitea_pr.py --repo bill/<repo> merge <pr> --no-ci` merges a repo that has no CI (qf-voice and others), where plain `merge` stops on "CI state is pending". It's allowed only when neither the PR's base ref nor its head commit has any CI file (`.gitea/workflows/**`, `.github/workflows/**`, `.forgejo/workflows/**`, `.gitea/scoped_workflows/**`, `.woodpecker/**`, `.woodpecker.y(a)ml`, `.drone.yml`; read through the recursive git tree, refusing if the tree is truncated or the ref is unreadable) and the head has zero statuses (Gitea's `statuses: null` counts as zero). Statuses are re-read just before the POST. `merge-when-ready --no-ci` applies the same checks per PR. Any failed check refuses (fail closed). Same head pinning and lost-reply re-read as plain merge. No more raw-API merges for those repos.
+## 2026-12-06 — CI runs the tracked-files credential scan
+
+- The jscrub-audit job now runs `python3 scripts/tracked_leak_scan.py` (`just leak-scan`), so STANDARDS `secrets-out-of-tree` is done. This touches `.gitea/workflows/ci.yml`, so it merges by William's break-glass.
+
 ## 2026-12-06 — docs/RUNBOOKS.md: every QF tool, from the guide alone
 
 - `docs/RUNBOOKS.md` has a runbook for each of the 21 quality-framework tools (Get inputs, Install, Configure, Verify, Undo), copied from the code: flags, env vars, cron lines, output strings, exit codes and off-switch tags. It also has a "Must-act alerts" section (everything that reaches William through qf-alert.sh, and how to silence each) and a table of all 23 `state/disabled-features` tags. Not yet covered: sync-main (#575) and the runbook gate (#577); each adds its own section when it lands. Each tool's off switch (its `state/disabled-features` tag and what it doesn't stop) is in its Configure step.

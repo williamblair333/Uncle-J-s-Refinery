@@ -173,3 +173,7 @@ jobs:
 
       - name: jscrub check-vendor + canary + audit
         run: ./scripts/jscrub/audit-repo.sh
+
+      # STANDARDS secrets-out-of-tree: every tracked file, the PR gate's patterns, path:line and pattern name only.
+      - name: tracked-files credential scan
+        run: python3 scripts/tracked_leak_scan.py
