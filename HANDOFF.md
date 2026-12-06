@@ -3,6 +3,9 @@
 ## 2026-12-06 — the clean-install gate sees plugin installs
 
 - The gate's `claude` stand-in now writes `installed_plugins.json` on `plugin install`, in the real CLI's shape. The gate fails unless superpowers and ralph-loop are registered at user scope. Before this, "FAIL: ... did not register" showed up in every gate log, and the gate couldn't tell a real failure from the stand-in. Red check: `GATE_SHIM_PLUGIN_FAIL=1 just install-gate` must end in `GATE: fail`.
+## 2026-12-06 — lock-drift is where orphans show up
+
+- Every install path runs `uv sync --inexact` (install.sh, auto-maintain, the freshness fix line). That keeps `config/venv-extras.txt`, but it also keeps a package that left the lock forever. `just lock-drift` / health is now where those orphans show up. For each unexpected package it prints what requires it, which package lists it as an optional extra, and what imports it (a static scan of site-packages and this repo), plus the uninstall and undo commands. It never runs them. Removing from the shared venv is William's call. Open now: filelock 4.0.12, which has no dependents and no importers and has been out of the lock since 99feb4f (2026-06-13). The command is `uv pip uninstall --python .venv/bin/python filelock`, undo `uv pip install --python .venv/bin/python filelock==4.0.12`.
 ## 2026-12-06 — recall held after the 1.108.532 lock
 
 - After each stack upgrade: run `just recall-bench` (all four tracks), then append a line to `bench/recall-history.jsonl`. A memory track that fails to score is the memweave lock contention fixed in the q40 PR (WAL + bounded retry), not something to work around. Memory drifting a point or two down as the corpus grows is expected; past 5 points, look before tuning.
