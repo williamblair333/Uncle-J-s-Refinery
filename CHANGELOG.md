@@ -2,6 +2,10 @@
 
 ---
 
+## 2026-12-05 — STANDARDS statuses synced with today's merges
+
+- **Changed:** `rate-control-limits` → done (#508 merged, cron installed); `installers-idempotent` evidence names #509 and its first container pass (stays partial: 6 of 19 installers covered); `behaviour-bench-per-hook` evidence adds the four labelled Stop-hook benches (stays partial: SessionStart and live-state hooks aren't replayed).
+
 ## 2026-12-05 — drift audit covers the 34 locked repos
 
 - The drift audit reads the 34 locked repos from `config/qf-drift-repos.txt` by default. `QF_DRIFT_REPOS` overrides the file.

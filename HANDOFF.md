@@ -1,5 +1,9 @@
 # Handoff — Uncle J's Refinery
 
+## 2026-12-05 — STANDARDS status sync
+
+- `rate-control-limits` is **done**: #508 merged, the 06:20 cron installed. `installers-idempotent` stays **partial** honestly: the gate passed in a clean container (117 files, 36 hooks, 14 crontab lines identical), but it runs 6 of the 19 installers; the other 13 feature installers need secrets or services. `behaviour-bench-per-hook` stays **partial**: four Stop hooks are now labelled; SessionStart and live-state hooks still aren't replayed.
+
 ## 2026-12-05 — drift audit covers the 34 locked repos
 
 - `config/qf-drift-repos.txt` sets the default audit scope to the 34 repos with forge locks. `QF_DRIFT_REPOS` overrides the file.
@@ -22,6 +26,7 @@
 - The first real run is pending. From the main checkout with both virtual environments present, run `just offline-smoke` and inspect the per-server results and any network attempts reported from stderr.
 
 - First real run (2026-12-05): **pass 3/3**, no network attempts (jcodemunch 0.8 s/90 tools, jdocmunch 0.5 s/64, memweave 2.7 s/2). A bare URL no longer counts as an attempt (the munch servers' startup banners carry their GitHub link). **ask_local isn't covered:** its model is on the host loopback, unreachable from a fresh netns; the STANDARDS item stays partial for that.
+
 ## 2026-12-05 — push gate fix for old worktrees
 
 - Found live minutes after the gate went live: a `cd` into the #500 worktree (branched before #506) made the gate run `scripts/preflight_push_tests.py` there, which didn't exist. The gate denied the command (it fails closed), so no push from such a branch could pass until it merged main.
