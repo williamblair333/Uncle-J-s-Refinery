@@ -1,6 +1,11 @@
 # Handoff — Uncle J's Refinery
 
 
+
+## 2026-12-06 — grep-guard tracks cd for loop lists and OLDPWD (q67)
+
+- Found by the manager's bypass matrix on #585. The 22-case matrix itself wasn't copied into tests (Codex's sandbox couldn't read it); the two holes it found are covered.
+
 ## 2026-12-06 — grep-guard allows out-of-repo loops (q63 item 3)
 
 - grep-guard resolves loop and `$(…)` file lists to real paths. All outside the repo: allowed. Any inside: each path judged by the usual source rule. Unsupported shapes (other expansions, more than one list in a word) keep the old conservative verdict. Bench: `~/qf-drop/stage4/grepguard-outside-ab2.jsonl`. After review: partly resolved lists, /proc, missing and symlinked paths use the old rule.

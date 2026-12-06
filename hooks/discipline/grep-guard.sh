@@ -779,6 +779,7 @@ class Lexer:
 
 # ── State: possible working directories and literal variables ─────────────────
 PATH_LIST = "\x03"                  # marker for a tracked path list
+UNKNOWN_OLDPWD = DYN + "\x04"       # previous cwd cannot be inferred from the current cwd
 RISKY = ("RISKY",)    # a variable that may hold a file name read from somewhere
 
 
@@ -789,6 +790,13 @@ class State:
 
     def copy(self):
         return State(self.cwds, self.vars)
+
+    def change_directory(self, cwds):
+        succ = self.copy()
+        succ.cwds = cwds
+        previous = next(iter(self.cwds)) if len(self.cwds) == 1 else ""
+        succ.vars["OLDPWD"] = previous or None
+        return succ
 
     def merge(self, other):
         out = State(self.cwds | other.cwds, {})
@@ -812,6 +820,8 @@ def expand(word, state, analyzer):
         name = m.group(1)
         if name in state.vars:
             v = state.vars[name]
+            if name == "OLDPWD" and (v is None or v is RISKY):
+                return UNKNOWN_OLDPWD
             if v is RISKY:
                 return DYN + ".py"         # may name source: judged as source
             return DYN if v is None else v
@@ -1331,6 +1341,10 @@ class Analyzer:
                 self.records.append(("D", "", "unrepresentable path"))
                 return
             if DYN in path:
+                if UNKNOWN_OLDPWD in path:
+                    if kind != "F" or SRC_EXT.search(path):
+                        self.records.append(("D", "", "unknown OLDPWD"))
+                    return
                 # Unknown at guard time. A source extension, or a recursive walk of an
                 # unknown place, is judged by the literal directory it starts in (P):
                 # under a dir that is outside the repo and holds no repo, it can't read
@@ -1533,6 +1547,9 @@ class Analyzer:
             words0 = [w for w in rec["words"]]
             if words0 and words0[0] in OPEN_KW:
                 ctl += 1
+                if words0[0] in ("for", "select"):
+                    # Reaching the body implies this header ran, including after &&.
+                    definite = True
                 if words0[0] in ("for", "select", "while"):
                     loop_vars[ctl] = {k for k, v in succ.vars.items()
                                           if v in self.path_lists and v != old.vars.get(k)}
@@ -1652,17 +1669,14 @@ class Analyzer:
                     succ.vars[w] = None
             return succ, False
         if words and base(words[0]) in ("cd", "pushd"):
-            succ = cur.copy()
-            succ.cwds = cd_target(cur, words[1:])
+            succ = cur.change_directory(cd_target(cur, words[1:]))
             # A cd into a directory that exists and can be entered now won't fail, so
             # `cd /tmp; grep -r .` reads /tmp, not the repo (2026-10-31 hook bench false hit).
             # Unknown targets ("") and missing dirs stay may-fail: fail closed.
             sure = all(c and os.path.isdir(c) and os.access(c, os.X_OK) for c in succ.cwds)
             return succ, not sure
         if words and base(words[0]) == "popd":
-            succ = cur.copy()
-            succ.cwds = {""}
-            return succ, True
+            return cur.change_directory({""}), True
 
         inner, flags, cwds = unwrap(words, cur.cwds)
         if inner is None:
