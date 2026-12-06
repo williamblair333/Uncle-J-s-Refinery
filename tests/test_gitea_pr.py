@@ -139,7 +139,7 @@ class FakeGiteaServer:
 _DEFAULT_CWD: Path | None = None
 
 
-def _init_git_repo_with_origin(root: Path) -> Path:
+def _init_git_repo_with_origin(root: Path, files: dict[str, str] | None = None) -> Path:
     """Create a bare origin repo (branch main) and a clean clone with an initial commit."""
     bare = root / "origin.git"
     clone = root / "clone"
@@ -147,8 +147,11 @@ def _init_git_repo_with_origin(root: Path) -> Path:
     subprocess.run(["git", "clone", str(bare), str(clone)], check=True, capture_output=True)
     subprocess.run(["git", "config", "user.name", "Test"], cwd=clone, check=True, capture_output=True)
     subprocess.run(["git", "config", "user.email", "test@example.com"], cwd=clone, check=True, capture_output=True)
-    (clone / "README.md").write_text("init\n", encoding="utf-8")
-    subprocess.run(["git", "add", "README.md"], cwd=clone, check=True, capture_output=True)
+    for rel_path, content in {"README.md": "init\n", **(files or {})}.items():
+        target = clone / rel_path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(content, encoding="utf-8")
+        subprocess.run(["git", "add", rel_path], cwd=clone, check=True, capture_output=True)
     subprocess.run(["git", "commit", "-m", "init"], cwd=clone, check=True, capture_output=True)
     subprocess.run(["git", "push", "-u", "origin", "main"], cwd=clone, check=True, capture_output=True)
     return clone
@@ -164,10 +167,11 @@ def _default_repo_cwd(tmp_path_factory: pytest.TempPathFactory) -> Any:
 
 
 def _make_repo_with_branch(
-    tmp_path: Path, files: dict[str, str], branch: str = "feat/x"
+    tmp_path: Path, files: dict[str, str], branch: str = "feat/x",
+    *, base_files: dict[str, str] | None = None,
 ) -> tuple[Path, str]:
     """Create a bare origin + clone, switch to branch, commit files, return (clone, head_sha)."""
-    clone = _init_git_repo_with_origin(tmp_path)
+    clone = _init_git_repo_with_origin(tmp_path, base_files)
     subprocess.run(["git", "checkout", "-b", branch], cwd=clone, check=True, capture_output=True)
     for rel_path, content in files.items():
         target = clone / rel_path
@@ -467,6 +471,144 @@ def test_gate_triggers_on_matching_patterns(tmp_path: Path, changed_file: str) -
     assert proc.returncode == 1
     assert changed_file in proc.stdout
     assert not any(r.method == "POST" and r.path.endswith("/pulls") for r in state.requests)
+
+
+COMPLETE_RUNBOOK = """## Runbook
+### Get inputs
+Download the input file.
+### Install
+Copy the script into place.
+### Configure
+Set `INPUT_PATH`.
+### Verify
+Run it with the downloaded input.
+### Undo
+Remove the script.
+"""
+
+
+def _open_runbook_pr(
+    clone: Path, *, body_args: tuple[str, str] = ("--body", "Original body"),
+    extra_env: dict[str, str] | None = None,
+) -> tuple[subprocess.CompletedProcess[str], list[RecordedRequest]]:
+    state = FakeGiteaState()
+    env = {"GITEA_PR_NO_RUNBOOK": "", "GITEA_PR_GATE_OVERRIDE": "", **(extra_env or {})}
+    with FakeGiteaServer(state) as srv:
+        proc = run_cli(
+            srv, "open", "--head", "feat/x", "--title", "T", *body_args,
+            cwd=clone, extra_env=env, expect_requests=False,
+        )
+    return proc, [request for request in state.requests if request.method == "POST"]
+
+
+@pytest.mark.parametrize(
+    "path, content, kind",
+    [
+        ("justfile", "deploy:\n    @true\n", "recipe deploy"),
+        ("scripts/new.sh", "#!/bin/sh\n", "executable entry point"),
+        ("bin/new.py", 'if __name__ == "__main__":\n    pass\n', "executable entry point"),
+        ("hooks/nested/new.sh", "true\n", "hook entry point"),
+        ("scheduler.conf", "job = '0 3 * * *'\n", "schedule"),
+        ("scheduler.conf", "job = '*/15 * * * *'\n", "schedule"),
+        ("scheduler.conf", "command = crontab\n", "schedule"),
+        ("scheduler.conf", "command = tool --install-cron\n", "schedule"),
+        ("job.service", "[Service]\n", "schedule"),
+        ("job.timer", "[Timer]\n", "schedule"),
+        ("features/foo/install.sh", "true\n", "feature installer"),
+    ],
+)
+def test_runbook_gate_refuses_triggers_without_runbook(
+    tmp_path: Path, path: str, content: str, kind: str,
+) -> None:
+    clone, _ = _make_repo_with_branch(tmp_path, {path: content})
+    proc, posts = _open_runbook_pr(clone, extra_env={"GITEA_PR_GATE_OVERRIDE": "1"})
+    assert proc.returncode == 1
+    assert f"{path} ({kind})" in proc.stdout
+    assert "missing Get inputs" in proc.stdout
+    assert "README.md or docs/" in proc.stdout
+    assert not posts
+
+
+def test_runbook_gate_accepts_touched_readme(tmp_path: Path) -> None:
+    clone, _ = _make_repo_with_branch(
+        tmp_path, {"scripts/new.sh": "#!/bin/sh\n", "README.md": COMPLETE_RUNBOOK},
+    )
+    proc, posts = _open_runbook_pr(clone)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert [post.body["body"] for post in posts] == ["Original body"]
+
+
+def test_runbook_gate_accepts_existing_doc_that_names_entry_point(tmp_path: Path) -> None:
+    clone, _ = _make_repo_with_branch(
+        tmp_path, {"scripts/new.sh": "#!/bin/sh\n"},
+        base_files={"docs/x.md": f"Run `new.sh`.\n\n{COMPLETE_RUNBOOK}"},
+    )
+    proc, posts = _open_runbook_pr(clone / "scripts")
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert len(posts) == 1
+
+
+def test_runbook_gate_reports_missing_and_empty_steps(tmp_path: Path) -> None:
+    runbook = COMPLETE_RUNBOOK.split("### Undo")[0].replace("Copy the script into place.", "")
+    clone, _ = _make_repo_with_branch(
+        tmp_path, {"scripts/new.sh": "#!/bin/sh\n", "README.md": runbook},
+    )
+    proc, posts = _open_runbook_pr(clone)
+    assert proc.returncode == 1
+    assert "missing Undo" in proc.stdout
+    assert "empty Install" in proc.stdout
+    assert not posts
+
+
+@pytest.mark.parametrize(
+    "configure, allowed",
+    [("Use the defaults.", False), ("No settings", False),
+     ("No settings: it takes no options", True)],
+)
+def test_runbook_gate_checks_configure(tmp_path: Path, configure: str, allowed: bool) -> None:
+    runbook = COMPLETE_RUNBOOK.replace("### Configure\nSet `INPUT_PATH`.", f"**Configure:** {configure}")
+    clone, _ = _make_repo_with_branch(
+        tmp_path, {"scripts/new.sh": "#!/bin/sh\n", "README.md": runbook},
+    )
+    proc, posts = _open_runbook_pr(clone)
+    assert proc.returncode == (0 if allowed else 1)
+    assert len(posts) == int(allowed)
+    if not allowed:
+        assert "Configure needs" in proc.stdout
+
+
+@pytest.mark.parametrize("use_body_file", [False, True])
+def test_runbook_gate_refuses_body_only_runbook(tmp_path: Path, use_body_file: bool) -> None:
+    clone, _ = _make_repo_with_branch(tmp_path, {"scripts/new.sh": "#!/bin/sh\n"})
+    body_args = ("--body", COMPLETE_RUNBOOK)
+    if use_body_file:
+        body_file = tmp_path / "body.md"
+        body_file.write_text(COMPLETE_RUNBOOK, encoding="utf-8")
+        body_args = ("--body-file", str(body_file))
+    proc, posts = _open_runbook_pr(clone, body_args=body_args)
+    assert proc.returncode == 1
+    assert "must live in a repo doc" in proc.stdout
+    assert "PR body leaves the repo on merge" in proc.stdout
+    assert not posts
+
+
+def test_runbook_gate_override_appends_note(tmp_path: Path) -> None:
+    clone, _ = _make_repo_with_branch(tmp_path, {"scripts/new.sh": "#!/bin/sh\n"})
+    proc, posts = _open_runbook_pr(clone, extra_env={"GITEA_PR_NO_RUNBOOK": "report only"})
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert [post.body["body"] for post in posts] == [
+        "Original body\n\n> Runbook gate overridden: report only",
+    ]
+
+
+def test_runbook_gate_allows_edit_to_existing_script(tmp_path: Path) -> None:
+    clone, _ = _make_repo_with_branch(
+        tmp_path, {"scripts/old.sh": "#!/bin/sh\necho updated\n"},
+        base_files={"scripts/old.sh": "#!/bin/sh\n"},
+    )
+    proc, posts = _open_runbook_pr(clone)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert [post.body["body"] for post in posts] == ["Original body"]
 
 
 # ── q40/q49 (2026-12-06): a read that gets no answer while waiting is transient ─────────────────────────────────────

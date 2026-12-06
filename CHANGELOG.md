@@ -2,6 +2,10 @@
 
 ---
 
+## 2026-12-06 — runbook gate on gitea_pr open
+
+- **Added:** `scripts/gitea_pr.py open` requires a Runbook section (Get inputs / Install / Configure / Verify / Undo) in a repo doc for PRs that add a recipe, entry point, hook, schedule or feature installer. Override with `GITEA_PR_NO_RUNBOOK=<reason>`. 20 new tests in `tests/test_gitea_pr.py`.
+
 ## 2026-12-06 — regression tests for five past incidents
 
 - **Added:** `tests/test_past_incidents.py`, five tests that each reproduce a recorded failure. A fresh install-guardrails run hit an undefined helper. The doc reindex treated a `.summary.json` sidecar as a repo. Health misread `claude mcp list`'s ✔ as down. The Stop hook unlinked global skills. A just recipe broke on an apostrophe; this one is a ratchet that lists 48 recipes still exposed. Each test was red against the pre-fix code.

@@ -1,5 +1,13 @@
 #!/usr/bin/env python3
-"""Standard-library CLI for Gitea pull request workflows."""
+"""Standard-library CLI for Gitea pull request workflows.
+
+Runbook gate. New recipes, entry points, schedules, and feature installers
+require a Runbook in a changed README or docs page at HEAD, or in an existing
+top-level README or docs page that names every new entry point and recipe.
+Document Get inputs, Install, Configure, Verify, and Undo, with a configuration
+knob or an explanation in Configure when there are no settings. Set
+GITEA_PR_NO_RUNBOOK to a reason to override the gate and record it in the PR.
+"""
 
 from __future__ import annotations
 
@@ -13,6 +21,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -306,9 +315,243 @@ def _check_clean_machine_gate(base: str) -> tuple[bool, str]:
     return False, ""
 
 
+RUNBOOK_STEPS = ("Get inputs", "Install", "Configure", "Verify", "Undo")
+RUNBOOK_RECIPE = re.compile(r"^@?([a-z][A-Za-z0-9_-]*)(?: [^:=]*)?:(?: |$)")
+
+
+# A field can contain wildcards, values, ranges, lists, and step intervals.
+def _cron_field(value: str) -> str:
+    item = rf"(?:\*|{value}(?:-{value})?)(?:/[1-9]\d*)?"
+    return rf"{item}(?:,{item})*"
+
+
+CRON_FIELDS = (
+    _cron_field(r"[0-5]?\d"),
+    _cron_field(r"(?:[01]?\d|2[0-3])"),
+    _cron_field(r"(?:0?[1-9]|[12]\d|3[01])"),
+    _cron_field(r"(?:0?[1-9]|1[0-2]|Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)"),
+    _cron_field(r"(?:0?[0-7]|Sun|Mon|Tue|Wed|Thu|Fri|Sat)"),
+)
+CRON_EXPRESSION = r"[ \t]+".join(CRON_FIELDS)
+RUNBOOK_SCHEDULE = re.compile(
+    rf"\bcrontab\b|(?<![\w-])--install-cron(?![\w-])|"
+    rf"(?<![\w*/,-]){CRON_EXPRESSION}(?![\w*/,-])",
+    re.IGNORECASE,
+)
+MARKDOWN_HEADING = re.compile(r"^ {0,3}(#{1,6})[ \t]+(.+?)\s*#*\s*$")
+RUNBOOK_LABEL = re.compile(
+    r"^\s*(?:[-*+]\s+)?\*\*(Get inputs|Install|Configure|Verify|Undo):?\*\*"
+    r"(?:[ \t]*:[ \t]*|[ \t]+|$)(.*)$", re.IGNORECASE,
+)
+RUNBOOK_KNOB = re.compile(r"`(?:--[A-Za-z0-9][\w-]*|[A-Za-z_][\w.-]*)`")
+
+
+def _runbook_git(*args: str) -> str:
+    proc = subprocess.run(
+        ["git", *args],
+        capture_output=True,
+        check=False,
+    )
+    if proc.returncode != 0:
+        detail = proc.stderr.decode(errors="replace").strip()
+        raise GiteaAPIError(f"refusing: runbook gate could not read git data ({detail})")
+    return proc.stdout.decode(errors="surrogateescape")
+
+
+def _runbook_triggers(
+    revision: str, changed: dict[str, str], renamed: dict[str, str],
+) -> tuple[list[tuple[str, str]], set[str]]:
+    triggers: list[tuple[str, str]] = []
+    names: set[str] = set()
+    merge_base = _runbook_git("merge-base", revision.split("...", 1)[0], "HEAD").strip() if renamed else ""
+    for path, status in changed.items():
+        parts = path.split("/")
+        filename = parts[-1]
+        if (
+            {"tests", "test", "docs"}.intersection(parts[:-1])
+            or filename.endswith((".md", ".rst"))
+            or re.match(r"test_|.*_test\.", filename)
+        ):
+            continue
+
+        # A path-limited diff would treat a renamed file as entirely new.
+        diff_target = (
+            (f"{merge_base}:{renamed[path]}", f"HEAD:{path}")
+            if path in renamed
+            else (revision, "--", f":(top,literal){path}")
+        )
+        patch = _runbook_git(
+            "diff", "--no-ext-diff", "--no-textconv", "--no-relative",
+            "--unified=0", *diff_target,
+        )
+        in_hunk = False
+        has_schedule = False
+        for line in patch.split("\n"):
+            if line.startswith("@@ "):
+                in_hunk = True
+            if not in_hunk or not line.startswith("+"):
+                continue
+            addition = line[1:].rstrip("\r")
+            if path == "justfile":
+                recipe = RUNBOOK_RECIPE.match(addition)
+                if recipe and recipe[1] not in {"set", "import"} and not re.match(
+                    r"\s*=", addition[recipe.end():]
+                ):
+                    triggers.append((path, f"recipe {recipe[1]}"))
+                    names.add(recipe[1])
+            has_schedule |= bool(RUNBOOK_SCHEDULE.search(addition))
+
+        if has_schedule or (status == "A" and path.endswith((".service", ".timer"))):
+            triggers.append((path, "schedule"))
+        if status != "A":
+            continue
+        if re.fullmatch(r"features/[^/]+/install\.sh", path):
+            triggers.append((path, "feature installer"))
+            names.add(filename)
+        if re.fullmatch(r"hooks/.+\.sh", path):
+            triggers.append((path, "hook entry point"))
+            names.add(filename)
+        elif re.match(r"(?:scripts/|bin/|features/[^/]+/)", path):
+            content = _runbook_git("show", f"HEAD:{path}")
+            if content.startswith("#!") or 'if __name__ == "__main__"' in content:
+                triggers.append((path, "executable entry point"))
+                names.add(filename)
+    return triggers, names
+
+
+def _runbook_sections(markdown: str) -> Iterator[dict[str, str]]:
+    """Yield the step text from each Runbook section."""
+    level = 0
+    step = ""
+    steps: dict[str, str] = {}
+    fence = ""
+    for line in markdown.splitlines():
+        fence_marker = re.match(r"^\s*(`{3,}|~{3,})(.*)$", line)
+        if fence:
+            if fence_marker and fence_marker[1].startswith(fence) and not fence_marker[2].strip():
+                fence = ""
+            elif step:
+                steps[step] += line + "\n"
+            continue
+        if fence_marker:
+            fence = fence_marker[1]
+            continue
+
+        heading = MARKDOWN_HEADING.match(line)
+        title = heading[2].strip().lower() if heading else ""
+        depth = len(heading[1]) if heading else 0
+        runbook = depth in (2, 3) and title == "runbook"
+        if level and (runbook or (heading and depth <= level)):
+            yield steps
+            level, step, steps = 0, "", {}
+        if runbook:
+            level = depth
+            continue
+        if not level:
+            continue
+        label = RUNBOOK_LABEL.match(line)
+        if label:
+            step = label[1].lower()
+            steps.setdefault(step, "")
+            steps[step] += label[2] + "\n"
+        elif heading and title in {name.lower() for name in RUNBOOK_STEPS}:
+            step = title
+            steps.setdefault(step, "")
+        elif step and not heading:
+            steps[step] += line + "\n"
+    if level:
+        yield steps
+
+
+def _runbook_problems(steps: dict[str, str]) -> list[str]:
+    problems = []
+    for name in RUNBOOK_STEPS:
+        key = name.lower()
+        content = steps.get(key, "").strip()
+        if key not in steps:
+            problems.append(f"missing {name}")
+        elif not content:
+            problems.append(f"empty {name}")
+        elif name == "Configure" and not (
+            RUNBOOK_KNOB.search(content)
+            or re.search(r"\bno settings\b[\W_]+\w", content, re.IGNORECASE)
+        ):
+            problems.append("Configure needs a backticked settings knob or a reason for no settings")
+    return problems
+
+
+def _open_body(args: argparse.Namespace) -> str:
+    if args.body_file is not None:
+        return Path(args.body_file).read_text(encoding="utf-8")
+    return args.body
+
+
+def _check_runbook_gate(args: argparse.Namespace) -> tuple[bool, str]:
+    """Return (allowed, body_suffix) for the changes in the local branch."""
+    revision = f"origin/{args.base}...HEAD"
+    entries = _runbook_git(
+        "diff", "--no-relative", "--find-renames", "--name-status", "-z",
+        "--diff-filter=ACMRT", revision,
+    )
+    changed: dict[str, str] = {}
+    renamed: dict[str, str] = {}
+    fields = iter(entries.split("\0")[:-1])
+    for status in fields:
+        path = next(fields)
+        if status.startswith(("C", "R")):
+            source, path = path, next(fields)
+            renamed[path] = source
+        changed[path] = status
+    triggers, names = _runbook_triggers(revision, changed, renamed)
+    if not triggers:
+        return True, ""
+
+    problems = _runbook_problems({})
+    problem_doc = ""
+    for path in _runbook_git("ls-tree", "-r", "--name-only", "--full-tree", "-z", "HEAD").split("\0"):
+        general_doc = path == "README.md" or (
+            path.startswith("docs/") and path.endswith(".md")
+        )
+        touched_doc = path in changed and (general_doc or path.endswith("/README.md"))
+        if not (general_doc or touched_doc):
+            continue
+        markdown = _runbook_git("show", f"HEAD:{path}")
+        if not touched_doc and not all(
+            re.search(rf"(?<![\w.-]){re.escape(name)}(?![\w-]|\.[\w.])", markdown)
+            for name in names
+        ):
+            continue
+        for section in _runbook_sections(markdown):
+            issues = _runbook_problems(section)
+            if not issues:
+                return True, ""
+            if len(issues) < len(problems) or not problem_doc:
+                problems, problem_doc = issues, path
+
+    reason = os.environ.get("GITEA_PR_NO_RUNBOOK", "").strip()
+    if reason:
+        return True, f"\n\n> Runbook gate overridden: {reason}"
+
+    triggered = ", ".join(f"{path} ({kind})" for path, kind in dict.fromkeys(triggers))
+    location = f" in {problem_doc}" if problem_doc else ""
+    print(f"refusing: runbook gate triggered by {triggered}. Runbook{location}: {', '.join(problems)}.")
+    try:
+        body_only = any(not _runbook_problems(section) for section in _runbook_sections(_open_body(args)))
+    except (OSError, UnicodeError):
+        body_only = False
+    if body_only:
+        print("The runbook must live in a repo doc (README.md or docs/), because the PR body leaves the repo on merge.")
+    else:
+        print("Add or update a Runbook in README.md or docs/ and commit it to the branch.")
+    return False, ""
+
+
 def cmd_open(args: argparse.Namespace, base_url: str, repo: str, token: str) -> int:
-    """Open a new pull request after checking gate, compare commits, and duplicates."""
+    """Open a pull request after checking both gates, compare commits, and duplicates."""
     allowed, body_suffix = _check_clean_machine_gate(args.base)
+    if not allowed:
+        return 1
+    allowed, runbook_suffix = _check_runbook_gate(args)
     if not allowed:
         return 1
 
@@ -338,13 +581,7 @@ def cmd_open(args: argparse.Namespace, base_url: str, repo: str, token: str) -> 
                 print(f"open PR already exists for head {args.head} (#{num})")
                 return 1
 
-    if args.body_file is not None:
-        with open(args.body_file, "r", encoding="utf-8") as fh:
-            body = fh.read()
-    else:
-        body = args.body
-    if body_suffix:
-        body += body_suffix
+    body = _open_body(args) + body_suffix + runbook_suffix
 
     _, created, _ = api_request(
         base_url,
