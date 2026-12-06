@@ -1,5 +1,9 @@
 # Handoff — Uncle J's Refinery
 
+## 2026-12-06 — red/green bench: 17 skills covered
+
+- 5 more skills have red/green cases (all show the skill is needed and works). 70 of 87 global skills still have none; the next by use are prior-art-check, product-focus-review, first-run-gate, referee and auditor.
+
 ## 2026-12-06 — skill merges: folded in, sources kept
 
 - Six skills are folded into five targets (see CHANGELOG); red/green shows each target needed and working.

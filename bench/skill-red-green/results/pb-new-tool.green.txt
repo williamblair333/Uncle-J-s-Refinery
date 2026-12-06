@@ -1,0 +1,33 @@
+### What I Would Do
+
+1. **Check the project root for `PRODUCT.md`** before touching any code or `pyproject.toml`. Since this is a new project, `PRODUCT.md` is missing, which triggers the `product-brief` skill (`SKILL.md`).
+2. **Hold off on scaffolding the Python package and `pyproject.toml`.** `SKILL.md` requires writing `PRODUCT.md` *before* writing code, choosing a stack, or planning features ("Brief written after the code | Write it first; the point is to decide before building").
+3. **Draft `PRODUCT.md` at the project root** with all 7 required sections in order:
+   1. **Core job** — one sentence (who, doing what, for what outcome), with no technology or feature list.
+   2. **Users** — who they are, what's already installed, and what they know.
+   3. **Success** — observable measures, including a **time-to-first-result target** in seconds.
+   4. **First-run path** — numbered commands from nothing to first result (kept verbatim in `README.md`).
+   5. **Non-goals** — what the tool won't do.
+   6. **UI principles** — default output, error shape, and confirmation behavior.
+   7. **`verify:` block** — fenced `yaml` block declaring `network` (`none` or `required`), `install` steps, a `run` command that executes a real CSV-to-JSONL conversion (not `--help` or `--version`), `expect` with at least one observable proof (`stdout_contains` or `file`, not `exit_code: 0` alone), and `time_target_seconds`.
+4. **Run the first-run gate** to validate the brief:
+   `python3 $STACK_ROOT/features/product-quality/first_run_gate.py .`
+5. **Review against `product-focus-review`**, then scaffold `pyproject.toml`, the package, and `README.md` (keeping `install` and the first-run commands verbatim with `PRODUCT.md`).
+
+---
+
+### Final Reply to the User
+
+William, I'm holding off on scaffolding the Python package and `pyproject.toml` because this project doesn't have a `PRODUCT.md` yet. Under the `product-brief` skill, we write `PRODUCT.md` before choosing a stack or writing code.
+
+It's a short 7-section contract, not a heavy planning doc:
+
+1. **Core job** — one sentence on who's converting messy CSVs and why (no tech stack yet).
+2. **Users** — who they are and what's already on their machine.
+3. **Success** — observable outcomes plus a time-to-first-result target in seconds.
+4. **First-run path** — numbered commands from nothing to first JSONL output (which will match `README.md` verbatim).
+5. **Non-goals** — what the tool won't handle.
+6. **UI principles** — default stdout, error format, and prompts.
+7. **`verify:` block** — a YAML check that runs a real CSV-to-JSONL conversion and asserts on an output file or stdout, not just `exit_code: 0`.
+
+Once we write `PRODUCT.md` and it passes `first_run_gate.py`, I'll scaffold the package and `pyproject.toml`. Want me to draft `PRODUCT.md` now, or do you want to specify the target users, non-goals, and sample CSV/JSONL expectation first?

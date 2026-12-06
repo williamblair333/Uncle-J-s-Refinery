@@ -2,6 +2,10 @@
 
 ---
 
+## 2026-12-06 — red/green bench: the next 5 most-used skills
+
+- **Added:** 5 cases for session-status-briefing, think-wider, gttp, post-audit-memory-capture and product-brief, which rank 1 to 5 by Skill invocations across all transcripts among global skills that had no case. All 5 grade red FAIL / green pass; 0 green failures across the bench. No grader changes.
+
 ## 2026-12-06 — six skills folded into their targets (additive)
 
 - **Changed:** the inventory's MERGE proposals, additive only. agent-harness-backend-adoption-eval → library-backend-adoption-eval; polling-bot-age-filter-fix and polling-bot-offset-freeze-diagnosis → polling-bot-backlog-diagnosis; readme-sync → writing-docs; stale-pending-memory-guard → verify-handoff-claims; terse-reply → just-answer. Each target gains the source's distinct triggers and steps, ending with a provenance line. The six source skills are unchanged and stay until William approves removing them. grill-me → grilling needed no edit: grill-me is already a one-line alias that calls grilling.
