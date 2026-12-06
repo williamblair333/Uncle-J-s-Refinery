@@ -9,6 +9,9 @@
 ## 2026-12-06 — regression tests for five past incidents
 
 - **Added:** `tests/test_past_incidents.py`, five tests that each reproduce a recorded failure. A fresh install-guardrails run hit an undefined helper. The doc reindex treated a `.summary.json` sidecar as a repo. Health misread `claude mcp list`'s ✔ as down. The Stop hook unlinked global skills. A just recipe broke on an apostrophe; this one is a ratchet that lists 48 recipes still exposed. Each test was red against the pre-fix code.
+## 2026-12-06 — clean-install gate checks plugin registration
+
+- **Changed:** `scripts/clean-install-gate.sh`'s `claude` stand-in registers `plugin install` in `~/.claude/plugins/installed_plugins.json`: version 2, and per plugin a list of {scope, installPath, version, installedAt, lastUpdated}, matching the real file's keys. The gate now asserts that superpowers and ralph-loop are registered at user scope. `GATE_SHIM_PLUGIN_FAIL=1` makes the stand-in fail like a broken install, and the gate must then fail. Tests: `tests/test_clean_install_gate_shim.py`.
 
 ## 2026-12-06 — memweave store in WAL mode; locked searches retried
 
