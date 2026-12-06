@@ -5,6 +5,10 @@
 ## 2026-12-06 — incident-to-control audit
 
 - **Added:** `docs/quality-framework/incident-controls.md`: every incident in HANDOFF and CHANGELOG before 2026-12-05 (188), each with its regression test or gate (81) or a proposed control (107). `tests/test_incident_regressions.py` adds 2: grep-guard allows a read of an installed dependency (passes), and brief_lint treating literal flashcard paths as read requests (a live bug, fixed by #563; this PR must merge after #563).
+## 2026-12-06 — brief_lint: paths in a content block are text, not read requests
+
+- **Fixed:** `scripts/delegate/brief_lint.py` flagged paths inside a fenced block of literal content (flashcards asking "What belongs in /etc/modprobe.d?") as read requests outside agy's roots, and refused the brief. A fence labelled `content`, `text`, `txt`, `plain`, `md` or `markdown` is now skipped; shell, unlabelled and other fences, and prose, are still checked. Tests in `tests/test_brief_lint.py` cover every label and a read in a bash fence, an unlabelled fence and prose that stays flagged.
+
 ## 2026-12-06 — jsonl feed readers see rotation archives
 
 - **Changed:** the weekly digest (delegate and workaround-scan feeds), the rate limits (delegate and self-check-outcomes) and `offload_report.py` now read a feed's rotation archives (`<name>.YYYYMMDD[-HHMMSS].gz`, as `rotate_state.py` writes them) plus its live file, so a multi-week window survives a rotation. `qf_weekly_digest.rotated_paths` / `read_rotated` are the shared helpers; parse warnings name the archive they came from, and an unreadable or truncated archive is skipped with a note instead of blanking the feed. Nothing rotates the jsonl feeds yet: that's a separate config change, after this.

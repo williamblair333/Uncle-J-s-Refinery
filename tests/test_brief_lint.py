@@ -167,3 +167,24 @@ def test_read_only_hashers_are_allowed_by_the_real_rules(tmp_path):
     for cmd in ("sha256sum", "sha1sum", "md5sum", "cksum"):
         problems = bl.lint(f"Run: {cmd} notes.txt", str(tmp_path), rules)
         assert "unlisted" not in kinds(problems), (cmd, problems)
+
+
+def test_paths_in_a_content_fence_are_text_not_read_requests(tmp_path, monkeypatch):
+    # rhcsa-lab flashcards (incident audit, 2026-12-06): literal question text naming host paths was refused.
+    host_paths = {"/etc/modprobe.d", "/proc/cmdline"}
+    monkeypatch.setattr(bl.os.path, "exists", lambda path: str(path) in host_paths)
+    rules = ([], [], [str(tmp_path) + "/"])
+    for label in ("content", "text", "md", "markdown", "plain", "txt"):
+        brief = ("Write flashcards.md with these literal question texts.\n"
+                 f"```{label}\nWhat belongs in /etc/modprobe.d?\nWhat does /proc/cmdline show?\n```")
+        assert bl.lint(brief, str(tmp_path), rules) == [], label
+
+
+def test_a_read_in_a_shell_or_unlabelled_fence_or_prose_is_still_flagged(tmp_path, monkeypatch):
+    monkeypatch.setattr(bl.os.path, "exists", lambda path: str(path) == "/etc/modprobe.d")
+    rules = ([], [], [str(tmp_path) + "/"])
+    for brief in ("```bash\ncat /etc/modprobe.d\n```", "```\ncat /etc/modprobe.d\n```",
+                  "Read /etc/modprobe.d and summarise it.",
+                  "```content\nquestion text\n```\nThen read /etc/modprobe.d."):
+        problems = bl.lint(brief, str(tmp_path), rules)
+        assert problems and "/etc/modprobe.d" in problems[0], brief
