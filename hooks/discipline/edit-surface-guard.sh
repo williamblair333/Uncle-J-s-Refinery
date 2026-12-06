@@ -26,9 +26,32 @@ if ! command -v jq >/dev/null 2>&1; then
   exit 2
 fi
 
-INPUT=$(cat)
-FILE_PATH=$(echo "$INPUT" | jq -r '.tool_input.file_path // empty' 2>/dev/null || true)
-SESSION_ID=$(echo "$INPUT" | jq -r '.session_id // empty' 2>/dev/null || echo "")
+emit_deny() {
+  local decision
+  if ! decision=$(jq -n --arg r "$1" '{
+    "hookSpecificOutput": {
+      "hookEventName": "PreToolUse",
+      "permissionDecision": "deny",
+      "permissionDecisionReason": $r
+    }
+  }') || [[ -z "$decision" ]]; then
+    decision='{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"Blocked by edit-surface-guard after jq failed to emit the decision."}}'
+  fi
+  # Keep a broken stdout pipe from terminating the hook before it can exit 2.
+  (printf '%s\n' "$decision") || exit 2
+  exit 0
+}
+
+if ! INPUT=$(cat) || ! input_type=$(jq -e 'type=="object"' <<< "$INPUT" 2>/dev/null) \
+    || [[ "$input_type" != true ]]; then
+  echo "edit-surface-guard: cannot validate input as a single JSON object with jq" >&2
+  exit 2
+fi
+if ! FILE_PATH=$(jq -r '.tool_input.file_path // empty' <<< "$INPUT" 2>/dev/null) || \
+    ! SESSION_ID=$(jq -r '.session_id // empty' <<< "$INPUT" 2>/dev/null); then
+  echo "edit-surface-guard: jq failed to read input fields" >&2
+  exit 2
+fi
 BYPASS_FILE="${BYPASS_PREFIX}-${SESSION_ID}"
 
 # python3 below is a Windows interpreter under Git Bash and cannot open an MSYS
@@ -88,8 +111,7 @@ log_entry() { hook_log_append "$LOG" "$(date '+%Y-%m-%d %H:%M:%S') $*"; }
 # FAIL CLOSED: deny if session_id is unparseable
 if [[ -z "${SESSION_ID:-}" ]]; then
   log_entry "ERROR session_id parse failed for edit of $FILE_PATH — denying (fail closed)"
-  jq -n '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"Guard error: could not determine session_id — denying to fail closed."}}'
-  exit 0
+  emit_deny "Guard error: could not determine session_id — denying to fail closed."
 fi
 
 # Surface list. Reviewed against state/hook-blocks.log 2026-10-23 (513 BLOCKED /
@@ -161,8 +183,8 @@ fi
 # Block Write/Edit tool directly to any token path (prevents token forgery via Write tool)
 if [[ "$FILE_PATH" == "${BYPASS_PREFIX}-"* ]]; then
   log_entry "BLOCKED token-path-write file=$FILE_PATH session=$SESSION_ID"
-  jq -n '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"BLOCKED: Direct write to pre-mortem clearance token path.\nTokens must be created by write-clearance-token.sh (called by the /pre-mortem skill only)."}}'
-  exit 0
+  emit_deny "BLOCKED: Direct write to pre-mortem clearance token path.
+Tokens must be created by write-clearance-token.sh (called by the /pre-mortem skill only)."
 fi
 
 # Validate token: must be a regular file (not symlink), JSON {ts, status}, correct status, not expired.
@@ -221,10 +243,4 @@ Token format: JSON {\"ts\": <epoch>, \"status\": \"PRE-MORTEM-COMPLETE\"} — ex
 
 Logged to state/hook-blocks.log for weekly review."
 
-jq -n --arg r "$REASON" '{
-  "hookSpecificOutput": {
-    "hookEventName": "PreToolUse",
-    "permissionDecision": "deny",
-    "permissionDecisionReason": $r
-  }
-}'
+emit_deny "$REASON"

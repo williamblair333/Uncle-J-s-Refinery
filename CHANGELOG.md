@@ -4,7 +4,7 @@
 
 ## 2026-12-06 — guards fail closed without jq
 
-- **Fixed:** grep-guard and edit-surface-guard exit 2 (block) instead of 1 (shown, not blocked) when jq is missing. Tests pin the block with no jq, and deny/allow cases with jq present.
+- **Fixed:** grep-guard and edit-surface-guard exit 2 (block) instead of 1 (shown, not blocked) when jq is missing. Tests pin the block with no jq, and deny/allow cases with jq present. Second review: a jq that is present but fails, or stdin that isn't a JSON object (`{not json`, `[]`), now blocks (exit 2) instead of allowing, and a deny whose `jq -n` fails falls back to a fixed deny JSON or exit 2. 18 cases red on the first version.
 
 ## 2026-12-06 — qf-alert defers quiet hours to qf-voice
 
