@@ -3,6 +3,9 @@
 ## 2026-12-06 — brief_lint content-fence fix; two prose cases still open
 
 - To pass literal paths to agy as text, put them in a fence labelled `content` (or text/md). Still open, same bug family: two strict xfails in `tests/test_brief_lint.py` from rhcsa-lab (11-27) where the content is in prose ("add this line to /etc/fstab: ...", "its %post section must run `...`"). This fix doesn't cover them; telling a write target from a read target in prose needs a riskier heuristic. Until then, put such content in a `content` fence.
+## 2026-12-06 — jsonl feeds now capped
+
+- delegate, ask_local, workaround-scan and offload-check rotate by rename at 5M (keep 6) via the 04:50 rotation cron. Other jsonl feeds stay uncapped until their readers read archives; then add a `jsonl` line. If a `<feed>.rotating` is ever left behind (a run killed mid-rotation), the next run reports an error and leaves it: gzip it into `<feed>.YYYYMMDD.gz` by hand, or move it back if the live feed is empty.
 ## 2026-12-06 — docs claims are checked
 
 - A new doc path or `just` recipe that doesn't exist now fails `tests/test_doc_claims.py`. Fix the doc, or, for a deliberate outside reference, add `doc|path|claim|reason` to `bench/doc-claims-baseline.txt`. After #557 lands, update STANDARDS docs-match-code evidence to name this checker (left out here to avoid a conflict on the same line).

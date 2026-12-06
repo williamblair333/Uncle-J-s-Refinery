@@ -113,6 +113,9 @@ def rotated_paths(path: Path) -> list[Path]:
         if match:
             archives.append((match.group(1), match.group(2) or "", archive))
     paths = [archive for _, _, archive in sorted(archives)]
+    rotating = path.with_name(path.name + ".rotating")  # mid-rotation (rotate_state.rename_rotate): newer than archives
+    if rotating.is_file():
+        paths.append(rotating)
     if path.exists():
         paths.append(path)
     return paths
