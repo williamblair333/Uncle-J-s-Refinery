@@ -321,12 +321,12 @@ def test_comments_only_config_falls_back_to_default_repos(audit, gitea):
     }
 
 
-def test_real_config_lists_34_unique_valid_repos(monkeypatch):
+def test_real_config_lists_35_unique_valid_repos(monkeypatch):
     monkeypatch.delenv("QF_DRIFT_REPOS", raising=False)
     configured_repos = runpy.run_path(str(ROOT / "scripts" / "qf_drift_audit.py"))["configured_repos"]
 
     repos = configured_repos()
 
-    assert len(repos) == len(set(repos)) == 34
+    assert len(repos) == len(set(repos)) == 35  # the 34 forge-locked repos + mtw2-public
     assert all(re.fullmatch(r"[A-Za-z0-9_.-]+", repo) for repo in repos)
     assert {REFINERY, "spore", "jigsaw"} <= set(repos)

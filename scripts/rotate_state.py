@@ -21,8 +21,10 @@ TAG = "qf-state-rotation"
 
 
 def cron_line(root):
-    script = shlex.quote(str(root / "scripts/rotate_state.py")).replace("%", r"\%")
-    return f"50 4 * * * PATH=/usr/local/bin:/usr/bin:/bin python3 {script} # {TAG}"
+    # Output goes to its own log like the other QF crons, so a failed night leaves a trace.
+    script, log = (shlex.quote(str(root / path)).replace("%", r"\%") for path in
+                   ("scripts/rotate_state.py", "state/qf-state-rotation.log"))
+    return f"50 4 * * * PATH=/usr/local/bin:/usr/bin:/bin python3 {script} >> {log} 2>&1 # {TAG}"
 
 
 def install_cron(line):
@@ -30,8 +32,18 @@ def install_cron(line):
                              env={**os.environ, "LC_ALL": "C"})
     if current.returncode and "no crontab for " not in current.stderr:
         raise OSError(current.stderr.strip() or "crontab -l failed")
-    if any(job.rstrip().endswith(f"# {TAG}") for job in current.stdout.splitlines()):
-        print("cron line already present")
+    lines = current.stdout.splitlines(keepends=True)
+    tagged = [i for i, job in enumerate(lines) if job.rstrip().endswith(f"# {TAG}")]
+    if tagged:
+        if [lines[i].rstrip("\n") for i in tagged] == [line]:
+            print("cron line already present")
+            return
+        # An older form of the line: replace it in place, and keep every other job byte for byte.
+        lines[tagged[0]] = line + "\n"
+        for i in reversed(tagged[1:]):
+            del lines[i]
+        subprocess.run(["crontab", "-"], input="".join(lines), text=True, check=True)
+        print(f"cron line updated: {line}")
         return
     jobs = current.stdout
     if jobs and not jobs.endswith("\n"):

@@ -1,5 +1,10 @@
 # Handoff — Uncle J's Refinery
 
+## 2026-12-05 — rotation cron log; mtw2-public in the drift audit
+
+- After merge: run `python3 scripts/rotate_state.py --install-cron` once. It now replaces the old `qf-state-rotation` line with the logging form and leaves every other job alone; save `crontab -l` first and diff after (one line changes). Then `bash scripts/qf-drift-audit.sh --update-baseline` once for `mtw2-public` (the list is now 35 repos).
+- Lesson: a test that fakes a system command must put the fake on PATH before it builds the subprocess environment. The first run of these tests used the real `crontab` and rewrote the live line (restored within minutes, diff-checked).
+
 ## 2026-12-05 — duplicate trees out of the jcodemunch index
 
 - `.jcodemunch.jsonc` (new): `extra_ignore_patterns` = `council/`, `council-pilot/`, `.claude/worktrees/`. Verified in the installed jcodemunch 1.108.529 source: `index_folder` loads the indexed folder's project config (`load_project_config(folder_path)`) and merges these patterns into the walk. Project configs may only tighten; this one only excludes paths (tested).

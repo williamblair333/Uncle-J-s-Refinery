@@ -2,6 +2,12 @@
 
 ---
 
+## 2026-12-05 — rotation cron logs its output; mtw2-public in the drift audit
+
+- **Changed:** `scripts/rotate_state.py --print-cron` adds `>> state/qf-state-rotation.log 2>&1`, like the other QF crons, and that log rotates itself (`config/state-rotation.txt`). `--install-cron` now replaces an older tagged line in place, keeping every other job byte for byte, instead of saying "already present".
+- **Fixed:** the rotation tests built their environment before the fake `crontab` went on PATH, so a first run rewrote the live `qf-state-rotation` line; it was restored at once. `run()` now builds the environment per call, and the fake asserts it is the `crontab` in use.
+- **Changed:** `config/qf-drift-repos.txt` adds `mtw2-public` (push whitelist `bill`), 35 repos in all (the pinned count in `tests/test_qf_drift_audit.py` follows); re-baseline once at merge.
+
 ## 2026-12-05 — duplicate trees kept out of the code index
 
 - **Changed:** new `.jcodemunch.jsonc` with `extra_ignore_patterns` for `council/`, `council-pilot/`, `.claude/worktrees/` (untracked duplicate trees, git-excluded only via `.git/info/exclude`, which the indexer doesn't read). Code recall@5 10 % → **55 %**; `bench/recall-baseline.json` code re-baselined.

@@ -2,6 +2,7 @@ import fcntl
 import gzip
 import os
 import re
+import shutil
 import subprocess
 import sys
 import time
@@ -20,10 +21,11 @@ def rotation(tmp_path):
     config = tmp_path / "rotation.txt"
     (root / "state").mkdir(parents=True)
     (home / ".claude/state").mkdir(parents=True)
-    env = {**os.environ, "QF_ROT_ROOT": str(root), "QF_ROT_HOME": str(home),
-           "QF_ROT_CONFIG": str(config)}
-
     def run(rules, *args):
+        # Built at call time, so a PATH set later (the fake crontab) reaches the script. Built once at
+        # fixture time, it ran the real crontab and rewrote the live qf-state-rotation line (2026-12-05).
+        env = {**os.environ, "QF_ROT_ROOT": str(root), "QF_ROT_HOME": str(home),
+               "QF_ROT_CONFIG": str(config)}
         config.write_text(rules)
         result = subprocess.run([sys.executable, str(SCRIPT), *args], env=env,
                                 capture_output=True, text=True)
@@ -184,4 +186,69 @@ def test_print_cron(rotation):
     line, = run("", "--print-cron").splitlines()
     assert line.startswith("50 4 * * * ")
     assert str(state.parent / "scripts/rotate_state.py") in line
+    assert f">> {state / 'qf-state-rotation.log'} 2>&1 # qf-state-rotation" in line
     assert line.endswith("# qf-state-rotation")
+
+
+FAKE_CRONTAB = """#!/bin/sh
+# Stands in for crontab: -l prints $TABLE, - replaces it from stdin.
+case "$1" in
+  -l) cat "$TABLE" ;;
+  -) cat > "$TABLE" ;;
+esac
+"""
+
+
+@pytest.fixture
+def fake_crontab(tmp_path, monkeypatch):
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    (bin_dir / "crontab").write_text(FAKE_CRONTAB)
+    (bin_dir / "crontab").chmod(0o755)
+    table = tmp_path / "table"
+    monkeypatch.setenv("PATH", f"{bin_dir}:{os.environ['PATH']}")
+    monkeypatch.setenv("TABLE", str(table))
+    assert shutil.which("crontab") == str(bin_dir / "crontab"), "the real crontab would be used"
+    yield table
+    assert table.exists(), "the fake crontab was never called"
+
+
+OTHERS = ("7 6 * * 1 python3 /r/scripts/qf_weekly_digest.py >> /r/state/d.log 2>&1 # qf-weekly-digest\n"
+          "30 2 * * * /r/scripts/memweave nightly # keep\n")
+
+
+def test_install_cron_replaces_an_old_line_and_keeps_every_other_job(rotation, fake_crontab):
+    state, _, run = rotation
+    old = "50 4 * * * PATH=/usr/local/bin:/usr/bin:/bin python3 /old/rotate_state.py # qf-state-rotation\n"
+    fake_crontab.write_text(OTHERS[:OTHERS.index("\n") + 1] + old + OTHERS[OTHERS.index("\n") + 1:])
+    out = run("", "--install-cron")
+    new, = run("", "--print-cron").splitlines()
+    assert "cron line updated" in out
+    assert fake_crontab.read_text() == OTHERS[:OTHERS.index("\n") + 1] + new + "\n" + OTHERS[OTHERS.index("\n") + 1:]
+
+
+def test_install_cron_leaves_the_current_line_alone(rotation, fake_crontab):
+    _, _, run = rotation
+    new, = run("", "--print-cron").splitlines()
+    fake_crontab.write_text(OTHERS + new + "\n")
+    assert "already present" in run("", "--install-cron")
+    assert fake_crontab.read_text() == OTHERS + new + "\n"
+
+
+def test_install_cron_adds_the_line_once(rotation, fake_crontab):
+    _, _, run = rotation
+    fake_crontab.write_text(OTHERS.rstrip("\n"))  # no trailing newline
+    run("", "--install-cron")
+    new, = run("", "--print-cron").splitlines()
+    assert fake_crontab.read_text() == OTHERS + new + "\n"
+    run("", "--install-cron")
+    assert fake_crontab.read_text().count("# qf-state-rotation") == 1
+
+
+def test_install_cron_collapses_duplicate_tagged_lines(rotation, fake_crontab):
+    _, _, run = rotation
+    old = "50 4 * * * python3 /old/rotate_state.py # qf-state-rotation\n"
+    fake_crontab.write_text(old + OTHERS + old)
+    run("", "--install-cron")
+    new, = run("", "--print-cron").splitlines()
+    assert fake_crontab.read_text() == new + "\n" + OTHERS
