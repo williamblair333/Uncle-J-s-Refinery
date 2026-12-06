@@ -5,6 +5,9 @@
 ## 2026-12-05 — ask-gate passes live physical-system approvals
 
 - **Changed:** `scripts/ask_gate.py` treats approvals for changes to a live physical system as outward-facing (`just apply`, "the real TV", "live house"…, read over the question's last paragraph), so they pass untouched. The 14-day bench found all 3 of its fires were hearth asking OK for live-house changes. Replay: 3 fires → 0, nothing else changed.
+## 2026-12-05 — known-item retrieval recall benchmark
+
+- Added `just recall-seed` and `just recall-bench` for known-item recall@5 across jcodemunch, jdocmunch and Memweave. Any matching document in the top five counts as a hit. A drop of more than 10 percentage points fails the benchmark.
 
 ## 2026-12-05 — state log rotation
 
