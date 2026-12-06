@@ -1,10 +1,6 @@
 # Handoff — Uncle J's Refinery
 
 
-
-## 2026-12-06 — grep-guard tracks cd for loop lists and OLDPWD (q67)
-
-- Found by the manager's bypass matrix on #585. The 22-case matrix itself wasn't copied into tests (Codex's sandbox couldn't read it); the two holes it found are covered.
 ## 2026-12-06 — use fragments, not the top of CHANGELOG/HANDOFF (A8)
 
 - New PRs: write `changelog.d/YYYY-MM-DD-<topic>.md` and `handoff.d/YYYY-MM-DD-<topic>.md` (full entry, starting `## YYYY-MM-DD — title`). Whoever lands a batch runs `just changelog` on a branch and opens a small PR with the compiled docs. Runbook: docs/RUNBOOKS.md, "Changelog and handoff fragments". After review: README files, symlinks, non-UTF-8 and blank fragments don't count, and other mandatory docs (e.g. SECURITY.md) can't be satisfied by a fragment. A fragment must be new content: a moved or copied existing file doesn't count. Without `scripts/doc_fragments.py` beside it, the gate falls back to requiring the docs. Compiled entries carry a `<!-- fragment: <file> -->` marker; leave it in place.
