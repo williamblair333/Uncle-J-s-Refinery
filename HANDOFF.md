@@ -6,6 +6,9 @@
 ## 2026-12-06 — five past incidents get regression tests
 
 - `tests/test_past_incidents.py` covers five incidents from the incident-controls audit that had no control: guardrails helpers, the doc-reindex `.summary.json` sidecar, health's U+2714 checkmark, skill-link's Stop unlink and just's apostrophe quoting. Each one was red against its pre-fix code. **Open:** 48 just recipes still interpolate a variadic argument unquoted (for example `just agy "it's here"` hands the shell an unbalanced quote). They're listed in `STILL_UNQUOTED`, which may only shrink. Fix each with `[positional-arguments]` + `"$@"`, minding any leading named parameters. The audit also missed a control: `tests/test_post_merge_worktree.py` already runs the hook through `.git/hooks` and checks that the log lands in the checkout's `state/`, which covers the 2026-06-16 PROJ_ROOT depth bug.
+## 2026-12-06 — recall held after the 1.108.532 lock
+
+- After each stack upgrade: run `just recall-bench` (all four tracks), then append a line to `bench/recall-history.jsonl`. A memory track that fails to score is the memweave lock contention fixed in the q40 PR (WAL + bounded retry), not something to work around. Memory drifting a point or two down as the corpus grows is expected; past 5 points, look before tuning.
 ## 2026-12-06 — SessionStart hooks benched
 
 - `just hook-bench --event SessionStart --days 14 --samples-out <file outside the repo>`. product-md-check injects about 1 KB into 88% of sessions, which is worth weighing at the hook review: it's the biggest fixed cost at session start. Not yet labelled (is each injection useful?), and four setup hooks are skipped by hook_bench's observability/setup rule.
