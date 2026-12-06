@@ -5,6 +5,16 @@
 ## 2026-12-06 — grep-guard tracks cd for loop lists and OLDPWD (q67)
 
 - Found by the manager's bypass matrix on #585. The 22-case matrix itself wasn't copied into tests (Codex's sandbox couldn't read it); the two holes it found are covered.
+## 2026-12-06 — use fragments, not the top of CHANGELOG/HANDOFF (A8)
+
+- New PRs: write `changelog.d/YYYY-MM-DD-<topic>.md` and `handoff.d/YYYY-MM-DD-<topic>.md` (full entry, starting `## YYYY-MM-DD — title`). Whoever lands a batch runs `just changelog` on a branch and opens a small PR with the compiled docs. Runbook: docs/RUNBOOKS.md, "Changelog and handoff fragments". After review: README files, symlinks, non-UTF-8 and blank fragments don't count, and other mandatory docs (e.g. SECURITY.md) can't be satisfied by a fragment. A fragment must be new content: a moved or copied existing file doesn't count. Without `scripts/doc_fragments.py` beside it, the gate falls back to requiring the docs. Compiled entries carry a `<!-- fragment: <file> -->` marker; leave it in place.
+## 2026-12-06 — gpu-mode tolerates a missing Ollama container (q61)
+
+- `scripts/gpu-mode.sh` warns instead of aborting when the ollama container isn't there, so mtw2 still starts Heretic and shared still re-enables the timers. If ollama exists but won't stop, mtw2 aborts before Heretic.
+## 2026-12-06 — credential-guard commit-message rule (q63 item 2)
+
+- A `git commit -m '<text naming the root home dir>'` is allowed when it's the whole command. Other prose (echo, rg/grep patterns, python -c strings) naming a credential path is still blocked, on purpose: put the text in a file with a cat/tee heredoc, or use `git commit -F <file>` with a file outside credential paths. #584 is closed as superseded. Not covered: `-a`/`--all`, and a `-C` dir with `~` or `$`.
+
 ## 2026-12-06 — pre-mortem token can't be written with Write/Edit (q65)
 
 - edit-surface-guard checks the token path before anything else. Found by Codex while re-checking #583; it predates that PR. Takes effect after merge and `bash install-reliability.sh` (the installed hooks are copies).
