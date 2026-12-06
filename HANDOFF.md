@@ -1,5 +1,10 @@
 # Handoff — Uncle J's Refinery
 
+## 2026-12-06 — every cron has an off switch
+
+- One line in `state/disabled-features` switches off any Refinery cron on this host. The six QF tags (#527) plus: uncle-j-jcodemunch-reindex, uncle-j-auto-maintain, uncle-j-jdocmunch-reindex, uncle-j-healthcheck-notify, uncle-j-agy-scratch-clean, uncle-j-gpu-watch (its --cron mode), uncle-j-memweave-sync, uncle-j-repo-scout, uncle-j-session-stats, uncle-j-stack-alerts-send, uncle-j-stack-alerts-poll and uncle-j-telegram-gateway. cron-catchup skips a switched-off job too. Delete the line to switch it back on.
+- Side effect to know: the post-merge hook calls the jcodemunch re-index script, so `uncle-j-jcodemunch-reindex` stops that too. Hooks still have no switch (frozen, on William's list).
+
 ## 2026-12-06 — a flaky test, fixed
 
 - `test_nested_worktree_is_own_checkout` failed locally while pytest's tmp counter was 300-309: it looked for a bare "30" in a message that includes the tmp path. It now matches "pid 30". CI never hit it, because its runners start the counter fresh.

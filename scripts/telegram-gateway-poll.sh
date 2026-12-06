@@ -4,7 +4,11 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-PROJ_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+PROJ_ROOT="${QF_TELEGRAM_GATEWAY_POLL_ROOT:-$(cd "$SCRIPT_DIR/.." && pwd)}"
+if grep -qxF "uncle-j-telegram-gateway" "$PROJ_ROOT/state/disabled-features" 2>/dev/null; then
+  printf 'switched off by state/disabled-features (%s)\n' "uncle-j-telegram-gateway"
+  exit 0
+fi
 OFFSET_FILE="$PROJ_ROOT/state/telegram-gateway-offset.txt"
 LOG_FILE="$PROJ_ROOT/state/telegram-gateway.log"
 ENV_FILE="$PROJ_ROOT/.env"

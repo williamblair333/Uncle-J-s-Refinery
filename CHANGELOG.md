@@ -2,6 +2,10 @@
 
 ---
 
+## 2026-12-06 — off switches for the older crons; catch-up honours them
+
+- **Added:** the 12 older uncle-j-* cron scripts skip a run when their tag is a line in `state/disabled-features` (the scripts wired to `uj_paths` read it from `$UJ_STATE`), and `cron_catchup.py` doesn't replay a switched-off job after a reboot. Tests: `tests/test_old_cron_switches.py`, plus a catch-up case in `tests/test_cron_catchup.py`.
+
 ## 2026-12-06 — flaky session-edit-guard test fixed
 
 - **Fixed:** `tests/test_session_edit_guard.py::test_nested_worktree_is_own_checkout` asserted a bare "30" was absent from a message that also holds pytest's tmp path, so it failed whenever the counter was pytest-30x. It now checks "pid 30".
