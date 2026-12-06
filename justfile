@@ -347,6 +347,7 @@ pr-merge-when-ready +prs:
     python3 scripts/gitea_pr.py merge-when-ready "$@"
 
 # record this host's Refinery checkout state to state/host-reports/<host>.json
+# passes flags through to scripts/host_report.py
 [positional-arguments]
 host-report *args:
     python3 scripts/host_report.py "$@"
