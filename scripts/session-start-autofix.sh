@@ -68,6 +68,15 @@ if [[ $UNP_RC -eq 1 ]]; then
     printf '                Land them via branch -> PR -> merge (git log --oneline origin/main..main)\n'
 fi
 
+# ── 1c2. freeplay game session left open ────────────────────────────────────
+FREEPLAY_OUT=$(bash "$REPO_ROOT/scripts/check-freeplay-session-age.sh" 2>/dev/null)
+FREEPLAY_RC=$?
+log "freeplay-age check: $FREEPLAY_OUT"
+if [[ $FREEPLAY_RC -eq 1 ]]; then
+    printf '    !! WARN     %s\n' "${FREEPLAY_OUT#OLD }"
+    printf '                When the game is over: freeplay restore (freeplay status shows what it stopped)\n'
+fi
+
 # ── 1d. Heal a lockfile already merged on origin/main ──────────────────────────
 LOCK_HEAL_OUT=$(timeout 40 python3 "$REPO_ROOT/scripts/uv-lock-pr.py" heal --repo "$REPO_ROOT" 2>&1)
 LOCK_HEAL_RC=$?

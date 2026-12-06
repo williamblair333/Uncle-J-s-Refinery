@@ -6,6 +6,20 @@
 
 - **Added:** `hooks/discipline/publish-guard.sh` + `publish_guard.py`, a PreToolUse guard (Bash and publishing MCP tools) that stops an agent publishing or uploading anatomy-lab invention material: Anatomy's `publish.mjs`, claude.ai artifact/Docs publishing, Drive uploads, Gmail sends, scp/sftp/rsync/rclone to a remote, curl/wget/gh uploads of files under the guarded root. No override. It never fails open (regex fallback). Wired by `install-reliability.sh`; `tests/test_publish_guard.py` (52 tests with hook-log).
 
+## 2026-12-05 — patentengine is local-only
+
+- **Changed:** `config/delegate-local-only.txt` adds `/opt/proj/patentengine`. agy, Codex and OpenAI now refuse there (`error: local_only`); use ask_heretic or do the work yourself. `features/antigravity/permissions.json` gets the matching `read_file(/opt/proj/patentengine)` deny.
+
+## 2026-12-05 — freeplay session-age warning
+
+- A freeplay session open since 2026-12-01 kept Heretic, chatterbox, whisper, and searxng down for four days and broke 10 GPU tests locally.
+- SessionStart and healthcheck now warn when an open session reaches 24 hours or its age is unknown, and list the stopped items. Set `FREEPLAY_MAX_AGE_H` to a positive integer to override the threshold. The check is detection only. Run `freeplay restore` when the game is over.
+
+## 2026-12-05 — QF nightly drift audit
+
+- Added a nightly audit of Gitea branch protection and runner inventory drift, including required file protection and push and admin-merge settings on `main`. Reports contain names and counts only.
+- **Not scheduled.** William runs `bash scripts/qf-drift-audit.sh --update-baseline` and `--check` manually before installing with `--install-cron`. After an approved change, only an explicit `--update-baseline` changes the baseline.
+
 ## 2026-12-05 — tests ignore an open freeplay session on the host
 
 - **Fixed:** `tests/conftest.py` sets `FREEPLAY_IGNORE=1` for test_comfy, test_gpu_watch and test_render_gpu_local_claude. An open `freeplay` game session made `render_gpu.restore()` keep Heretic parked, so 10 tests failed locally while CI passed.

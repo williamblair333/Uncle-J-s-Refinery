@@ -13,6 +13,25 @@
 - **Replay (14 days, 182 transcripts, 15,238 Bash calls): 0 blocks**; 338 calls the judge can't parse (heredocs, odd quoting) go to the fallback, and 0 of those would be blocked. No anatomy-lab session and no publish-tool call in the window, so the replay mainly shows no false positives; the block paths are covered by the tests.
 - **Goes live** when William merges and runs `bash install-reliability.sh` (new sessions). Pre-mortem: MEDIUM bundle (fail-open, false positives, bypassable): each mitigated in code and tests; William acknowledges at merge.
 
+## 2026-12-05 — patentengine added to the delegate local-only list
+
+- Why: its own `.gitignore` says per-part artifacts "hold unfiled invention disclosures", and it has `docs/disclosure-dates.md`. It's spec-only today (no `data/` yet), so this lands before any invention material does. Whole repo, as with anatomy-lab, because a cloud model working there could read `data/` by relative path.
+- Effect: cloud delegation from that project refuses with `local_only`; Heretic is the fallback (down while the freeplay session holds the GPU).
+- Also `features/antigravity/permissions.json` gets `read_file(/opt/proj/patentengine)` (agy's own deny; tests require one per local-only path). It reaches agy's live settings at the next antigravity rules install.
+- Checked read-only by the QF worker: file names, the README and .gitignore only; no disclosure content was opened.
+
+## 2026-12-05 — freeplay session-age warning
+
+- A freeplay session open since 2026-12-01 kept Heretic, chatterbox, whisper, and searxng down for four days and broke 10 GPU tests locally.
+- SessionStart and healthcheck now warn when an open session reaches 24 hours or its age is unknown, and list the stopped items. Set `FREEPLAY_MAX_AGE_H` to a positive integer to override the threshold. The check is detection only. Run `freeplay restore` when the game is over.
+
+## 2026-12-05 — QF nightly drift audit
+
+- The audit checks branch protection rules and runner inventory against the approved baseline for the Refinery and spore. It also checks required file protection and push and admin-merge settings on `main`. Reports and alerts contain names and counts only. The run log is `state/qf-drift-audit.log`.
+- **Not scheduled.** William manually runs `bash scripts/qf-drift-audit.sh --update-baseline`, then `bash scripts/qf-drift-audit.sh --check`. Once the check passes, he installs the daily 05:30 job with `bash scripts/qf-drift-audit.sh --install-cron`.
+- The baseline lives in `~/.local/state/quality-framework/drift-baseline` by default. Update it only after an approved change by running `--update-baseline` explicitly.
+- Live trial (2026-12-05, read-only, baseline in a scratch dir): both repos' `main` rules already meet the required-pattern, push, force-push and admin-override checks (`no drift`, exit 0). After flipping one key and dropping one runner from the copy, it reported `spore main: changed keys: enable_force_push` and `runners: +1 -0 (names: …)`, exit 1.
+
 ## 2026-12-05 — GPU tests no longer depend on host freeplay state
 
 - 10 local-only failures (7 test_comfy, test_render_gpu_local_claude lease test, test_gpu_watch sigkilled-holder test) were a `freeplay` game session open since 2026-12-01: `render_gpu.restore()` leaves Heretic parked while one is open, by design. An autouse fixture in `tests/conftest.py` now sets `FREEPLAY_IGNORE=1` for those three modules only; the modules that test the game-session path (test_render_gpu.py, test_heretic_sh.py) still control it themselves.
