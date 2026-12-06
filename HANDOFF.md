@@ -1,5 +1,9 @@
 # Handoff — Uncle J's Refinery
 
+## 2026-12-06 — guard fire benches: surface-write-guard is mostly false hits
+
+- On 14 days of real fires, 72% of surface-write-guard's blocks were false (appends to test files, writes under the scratchpad), and those blocks drove 8 of 25 sessions to a detour. grep-guard is 32% false (docs, data and run-output files). edit-surface-guard is 5% false. For the hook review (hooks are frozen): narrowing surface-write-guard's surface list to real runtime surfaces would remove most of its fires. Labels and samples stay local (stage4 guard-fire files).
+
 ## Overnight 12-05/06 — what merged, and what waits on William
 
 Quality-framework work run by the manager and worker sessions. 57 of PRs #491–#550 merged (times UTC, from the Gitea

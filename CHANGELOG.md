@@ -2,6 +2,11 @@
 
 ---
 
+## 2026-12-06 — real-fire benches for the three busiest guards
+
+- **Added:** `scripts/guard_fire_bench.py` (report-only): `rate` (fires against the calls each guard's matcher sees), `sample` (real fires joined to transcripts, kept only when the call matches the log line's own detail; writes outside the repo, 0600), `score` (TRUE/FALSE/UNSURE with a 95% interval). No hook changed.
+- **Result (14 days, 25 verified fires each, blind labels):** grep-guard fires on 4.6% of Bash calls, 32% of them false; surface-write-guard 2.1%, 72% false (mostly appends to test files and scratch writes); edit-surface-guard 3.6% of Edit/Write calls, 5% false.
+
 ## 2026-12-06 — overnight summary in HANDOFF
 
 - **Docs:** HANDOFF gets an "Overnight 12-05/06" section: each merged PR #491–#549 in one line, what's still open, and one consolidated decision list for William.
