@@ -242,3 +242,33 @@ def test_wrapper_print_cron(audit):
         f">> {audit.log} 2>&1 # qf-drift-audit\n"
     )
     assert not audit.requests and not audit.log.exists()
+
+
+@pytest.mark.parametrize("branch", ["master", "trunk"])
+def test_master_or_trunk_rule_counts_as_the_protected_trunk(audit, gitea, branch):
+    """forge-locks.sh protects master/trunk where a repo has no main; the audit accepts that rule."""
+    audit.rules["spore"][0]["rule_name"] = branch
+    audit.seed()
+    result = audit.run("--check")
+    assert result.returncode == 0, result.stdout
+    assert "missing protection rule" not in result.stdout
+
+    audit.rules["spore"][0]["enable_force_push"] = True
+    audit.seed()
+    result = audit.run("--check")
+    assert result.returncode == 1
+    assert f"spore {branch}: force push permitted (enable_force_push)" in result.stdout
+
+
+def test_main_wins_over_master_and_missing_names_all_targets(audit, gitea):
+    weak = dict(audit.rules["spore"][0], rule_name="master", enable_force_push=True)
+    audit.rules["spore"].append(weak)
+    audit.seed()
+    result = audit.run("--check")
+    assert result.returncode == 0, result.stdout          # main is judged; the weaker master rule is not
+
+    audit.rules["spore"] = [dict(audit.rules["spore"][0], rule_name="release")]
+    audit.seed()
+    result = audit.run("--check")
+    assert result.returncode == 1
+    assert "spore main: missing protection rule (looked for main, master, trunk)" in result.stdout
