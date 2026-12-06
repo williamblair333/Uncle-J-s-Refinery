@@ -2,6 +2,10 @@
 
 ---
 
+## 2026-12-06 — docs claims checker: named paths and recipes must exist
+
+- **Added:** `scripts/doc_claims.py` (`just doc-claims`, `tests/test_doc_claims.py`): every backticked repo path and every `just <recipe>` in README.md, CLAUDE.md, AGENTS.md and the top-level docs/*.md must exist. A bare file name passes if some tracked file has that name, a partial path if a tracked path ends with it, and a path git would ignore (state/, *.env, settings.local.json) counts as a runtime file. Placeholders, review/, MIME types and dated plans under docs/superpowers/ and docs/proposals/ are out of scope. The test fails only on misses not in `bench/doc-claims-baseline.txt`; today's 74 (82 occurrences) are all references outside this repo (upstream sources, other repos, model and install dirs, Windows-only files, history), each with its reason. No doc line needed fixing.
+
 ## 2026-12-06 — red/green bench: the next 5 most-used skills
 
 - **Added:** 5 cases for session-status-briefing, think-wider, gttp, post-audit-memory-capture and product-brief, which rank 1 to 5 by Skill invocations across all transcripts among global skills that had no case. All 5 grade red FAIL / green pass; 0 green failures across the bench. No grader changes.

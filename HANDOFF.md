@@ -1,5 +1,9 @@
 # Handoff — Uncle J's Refinery
 
+## 2026-12-06 — docs claims are checked
+
+- A new doc path or `just` recipe that doesn't exist now fails `tests/test_doc_claims.py`. Fix the doc, or, for a deliberate outside reference, add `doc|path|claim|reason` to `bench/doc-claims-baseline.txt`. After #557 lands, update STANDARDS docs-match-code evidence to name this checker (left out here to avoid a conflict on the same line).
+
 ## 2026-12-06 — red/green bench: 17 skills covered
 
 - 5 more skills have red/green cases (all show the skill is needed and works). 70 of 87 global skills still have none; the next by use are prior-art-check, product-focus-review, first-run-gate, referee and auditor.
