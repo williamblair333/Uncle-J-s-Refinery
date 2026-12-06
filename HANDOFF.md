@@ -5,6 +5,9 @@
 - Round 4 added occams-razor, skill-adoption-audit, red-team, slowest-loop-first and reading-screenshot-documents (all show the skill is needed and works). The skills left are used fewer than 5 times each in the transcripts, so further rounds test rarely invoked skills.
 
 ## 2026-12-06 — red/green bench: 22 skills covered (round 3)
+## 2026-12-06 — jsonl feeds now capped
+
+- delegate, ask_local, workaround-scan and offload-check rotate by rename at 5M (keep 6) via the 04:50 rotation cron. Other jsonl feeds stay uncapped until their readers read archives; then add a `jsonl` line. If a `<feed>.rotating` is ever left behind (a run killed mid-rotation), the next run reports an error and leaves it: gzip it into `<feed>.YYYYMMDD.gz` by hand, or move it back if the live feed is empty.
 ## 2026-12-06 — docs claims are checked
 
 - A new doc path or `just` recipe that doesn't exist now fails `tests/test_doc_claims.py`. Fix the doc, or, for a deliberate outside reference, add `doc|path|claim|reason` to `bench/doc-claims-baseline.txt`. After #557 lands, update STANDARDS docs-match-code evidence to name this checker (left out here to avoid a conflict on the same line).

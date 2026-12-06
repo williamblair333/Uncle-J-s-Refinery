@@ -6,6 +6,9 @@
 
 - **Added:** cases for occams-razor, skill-adoption-audit, red-team, slowest-loop-first and reading-screenshot-documents (10, 10, 8, 6, 5 Skill calls). All 5 grade red FAIL / green pass; 0 green failures; no grader changes. 27 of 87 global skills now have a case.
 
+## 2026-12-06 — jsonl feeds rotate by rename
+
+- **Changed:** `scripts/rotate_state.py` gains a `jsonl` rule that rotates an append-only feed by rename (to `<feed>.rotating`, a 1 s grace for any writer mid-append, then gzip into the usual archive name), so no line is lost; copytruncate would drop a line written between its copy and truncate. A `file` rule on a `.jsonl` is still refused, and `self-work.jsonl` stays protected. `config/state-rotation.txt` lists delegate, ask_local, workaround-scan and offload-check at 5M keeping 6. The readers (digest, rate limits, offload report) also read a `<feed>.rotating` left mid-rotation. Today's feeds are 3K to 192K, so nothing rotates yet.
 ## 2026-12-06 — docs claims checker: named paths and recipes must exist
 
 - **Added:** `scripts/doc_claims.py` (`just doc-claims`, `tests/test_doc_claims.py`): every backticked repo path and every `just <recipe>` in README.md, CLAUDE.md, AGENTS.md and the top-level docs/*.md must exist. A bare file name passes if some tracked file has that name, a partial path if a tracked path ends with it, and a path git would ignore (state/, *.env, settings.local.json) counts as a runtime file. Placeholders, review/, MIME types and dated plans under docs/superpowers/ and docs/proposals/ are out of scope. The test fails only on misses not in `bench/doc-claims-baseline.txt`; today's 74 (82 occurrences) are all references outside this repo (upstream sources, other repos, model and install dirs, Windows-only files, history), each with its reason. No doc line needed fixing.
