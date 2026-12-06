@@ -2,6 +2,10 @@
 
 ---
 
+## 2026-12-06 — gitea_pr: transient read errors while waiting are retried
+
+- **Fixed:** `scripts/gitea_pr.py merge-when-ready` gave up on PR #569 after one Gitea read `TimeoutError` although the PR was fine. Reads that get no answer (`GiteaTransientError`: timeouts, connection errors) are now retried until the deadline, and the count is printed. A merge POST with no reply re-reads the PR before deciding. Five new tests in `tests/test_gitea_pr.py`, all red against the old script.
+
 ## 2026-12-06 — lock-drift explains unexpected packages
 
 - **Changed:** `scripts/lock_drift.py` describes each unexpected package: required by, optional extra of, and imported by (`import`, `from`, `__import__` and `import_module` in .py and .pth files across site-packages and the repo). It prints the uninstall and undo commands as a hint and never runs them. `--json` adds `unexpected_detail`. The health hint names the orphan case. The scan runs only when something is unexpected (about 5 s).

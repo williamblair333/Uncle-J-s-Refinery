@@ -1,5 +1,8 @@
 # Handoff — Uncle J's Refinery
 
+## 2026-12-06 — gitea_pr waits ride out Gitea timeouts
+
+- `merge-when-ready` and `wait-ci` retry a read that gets no answer (timeout or connection error) until their deadline and print how many they retried. An HTTP error status is still final. A merge POST that gets no answer is never retried. The PR is read back (up to 5 tries) and counts as merged only if Gitea says so. If the read-back never answers, the output says UNKNOWN: check the PR before retrying.
 ## 2026-12-06 — lock-drift is where orphans show up
 
 - Every install path runs `uv sync --inexact` (install.sh, auto-maintain, the freshness fix line). That keeps `config/venv-extras.txt`, but it also keeps a package that left the lock forever. `just lock-drift` / health is now where those orphans show up. For each unexpected package it prints what requires it, which package lists it as an optional extra, and what imports it (a static scan of site-packages and this repo), plus the uninstall and undo commands. It never runs them. Removing from the shared venv is William's call. Open now: filelock 4.0.12, which has no dependents and no importers and has been out of the lock since 99feb4f (2026-06-13). The command is `uv pip uninstall --python .venv/bin/python filelock`, undo `uv pip install --python .venv/bin/python filelock==4.0.12`.
