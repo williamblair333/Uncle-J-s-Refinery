@@ -3,6 +3,9 @@
 ## 2026-12-06 — brief_lint content-fence fix; two prose cases still open
 
 - To pass literal paths to agy as text, put them in a fence labelled `content` (or text/md). Still open, same bug family: two strict xfails in `tests/test_brief_lint.py` from rhcsa-lab (11-27) where the content is in prose ("add this line to /etc/fstab: ...", "its %post section must run `...`"). This fix doesn't cover them; telling a write target from a read target in prose needs a riskier heuristic. Until then, put such content in a `content` fence.
+## 2026-12-06 — SKILLS.md is now gated
+
+- Changing a skill's description now fails `tests/test_skills_md_fresh.py` until `python3 scripts/gen-skills-reference.py` is rerun. docs-match-code stays partial: README.md and CLAUDE.md claims still have no checker.
 
 ## 2026-12-06 — jsonl readers ready for rotation (rotation itself not on yet)
 

@@ -5,6 +5,9 @@
 ## 2026-12-06 — brief_lint: paths in a content block are text, not read requests
 
 - **Fixed:** `scripts/delegate/brief_lint.py` flagged paths inside a fenced block of literal content (flashcards asking "What belongs in /etc/modprobe.d?") as read requests outside agy's roots, and refused the brief. A fence labelled `content`, `text`, `txt`, `plain`, `md` or `markdown` is now skipped; shell, unlabelled and other fences, and prose, are still checked. Tests in `tests/test_brief_lint.py` cover every label and a read in a bash fence, an unlabelled fence and prose that stays flagged.
+## 2026-12-06 — docs/SKILLS.md regenerated and kept current by a test
+
+- **Fixed:** `docs/SKILLS.md` had drifted since 2026-11-30 (3 skills uncounted, 4 descriptions out of date); regenerated. `tests/test_skills_md_fresh.py` now fails when it's stale, so a skill edit can't merge without regenerating. The generator no longer ends a description at "e.g." / "i.e." / "etc." / "vs" / "cf" (pin-upstream-gpu-tool was cut to "(e.g.").
 
 ## 2026-12-06 — jsonl feed readers see rotation archives
 
