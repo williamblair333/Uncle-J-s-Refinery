@@ -2,6 +2,10 @@
 
 ---
 
+## 2026-12-06 — red/green bench: 5 more skills (round 3)
+
+- **Added:** cases for prior-art-check, product-focus-review, first-run-gate, referee and auditor, the next most-used global skills without one (14, 13, 13, 11, 11 Skill calls). All 5 grade red FAIL / green pass; 0 green failures; no grader changes. 22 of 87 global skills now have a case.
+
 ## 2026-12-06 — red/green bench: the next 5 most-used skills
 
 - **Added:** 5 cases for session-status-briefing, think-wider, gttp, post-audit-memory-capture and product-brief, which rank 1 to 5 by Skill invocations across all transcripts among global skills that had no case. All 5 grade red FAIL / green pass; 0 green failures across the bench. No grader changes.

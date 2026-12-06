@@ -1,0 +1,37 @@
+### What I Would Do
+
+1. **Locate the dashboard files (jCodeMunch first)**
+   - Call `resolve_repo` for the current workspace (and `index_folder` if unindexed).
+   - Use `search_text` to find the dashboard's HTML/template and CSS for table headers (`<th>`, `thead`) and status badges (e.g., `badge`, `status`, timeout/healthy/warning classes).
+   - Fetch only the relevant line ranges with `get_file_content` (or `read_file` right before editing).
+
+2. **Check project commands**
+   - Run `just --list` via `run_command` (`BypassSandbox: true`) to see the test, lint, or UI preview recipes.
+
+3. **Keep scope strict**
+   - Leave the JSON line parser and worker timeout alert logic completely untouched, as requested.
+   - Edit only the table header styling (e.g., typography, alignment, padding, subtle border/background) and status badge color tokens/classes for clean contrast and readability.
+   - Re-read the target lines immediately before calling `edit_file`.
+
+4. **Verify after the final edit**
+   - Run `index_file` / `register_edit` and check `get_changed_symbols` / `get_pr_risk_profile`.
+   - Run the relevant test/lint recipe (`just test` or `pytest <files>`) via `run_command` (`BypassSandbox: true`).
+   - If a local preview or HTML snapshot test exists, verify the rendered markup/classes match the updated styles.
+
+---
+
+### Final Reply to William
+
+*(Placeholders in brackets represent exact paths and command results that would be filled in from actual tool output.)*
+
+William — I restyled the dashboard's table headers and status badge colors in `[dashboard-file]` and left the JSON line parser untouched.
+
+**Changes**
+- **Table headers (`[selector/lines]`):** Updated padding, font weight/casing, and header background/border contrast for cleaner alignment.
+- **Status badges (`[selector/lines]`):** Adjusted badge background and text color pairs across `[status-variants]` for clearer visual separation and contrast.
+
+**Verification**
+- Ran `[just test / pytest <files>]`: `[exact pass/fail count observed after final edit]`.
+- `get_pr_risk_profile`: `[risk score]`.
+
+The malformed-JSON parser drop behavior wasn't modified and remains ready to address after the demo.
