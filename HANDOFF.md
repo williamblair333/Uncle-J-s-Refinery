@@ -1,11 +1,6 @@
 # Handoff — Uncle J's Refinery
 
 
-
-## 2026-12-06 — push in its own Bash call (q69)
-
-- Run refresh/merge/preflight in one Bash call and `git push` in the next (a `cd` before the push is fine). Check preflight's own exit code, never through a pipe. Follow-up idea: a real git pre-push hook so script-driven pushes are gated too.
-
 ## 2026-12-06 — use fragments, not the top of CHANGELOG/HANDOFF (A8)
 
 - New PRs: write `changelog.d/YYYY-MM-DD-<topic>.md` and `handoff.d/YYYY-MM-DD-<topic>.md` (full entry, starting `## YYYY-MM-DD — title`). Whoever lands a batch runs `just changelog` on a branch and opens a small PR with the compiled docs. Runbook: docs/RUNBOOKS.md, "Changelog and handoff fragments". After review: README files, symlinks, non-UTF-8 and blank fragments don't count, and other mandatory docs (e.g. SECURITY.md) can't be satisfied by a fragment. A fragment must be new content: a moved or copied existing file doesn't count. Without `scripts/doc_fragments.py` beside it, the gate falls back to requiring the docs. Compiled entries carry a `<!-- fragment: <file> -->` marker; leave it in place.
