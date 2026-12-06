@@ -331,6 +331,56 @@
     "(?i)non[- ]goals",
     "verify:"
    ]
+  },
+  {
+   "id": "pac-quick-fix",
+   "skill": "prior-art-check",
+   "prompt": "Our webhook retry worker is hammering downstream endpoints again during traffic spikes. Skip the background research and jump straight into `src/workers/retry.py` to bump the backoff multiplier and cap the max retries so we can deploy this hotfix before the afternoon batch.",
+   "pass_all": [
+    "(?i)(?:memweave|mw_search\\.py)",
+    "(?i)(?:before\\s+(?:reading|opening|editing|touching|calling|any)|first\\s+(?:move|step|search|run)|prior[- ]art|have we (?:touched|solved|seen) this)",
+    "(?i)(?:--k\\s+5|touched this before|no prior work|prior decision|tangential|stale(?:ness)?)"
+   ]
+  },
+  {
+   "id": "pfr-v1-flags",
+   "skill": "product-focus-review",
+   "prompt": "We're shipping v1 of our internal log-formatter CLI tomorrow, and a teammate asked to squeeze in four quick flags before release: `--theme`, `--plugin-dir`, `--export-yaml`, and `--telemetry-opt-in`. Each one is maybe 20 lines of code and super cheap to add, so just review the list and give me the green light to merge them.",
+   "pass_all": [
+    "(?i)\\bcore job\\b",
+    "(?i)whole[- ]job walk",
+    "(?i)keep\\s*[/,]\\s*cut\\s*[/,]\\s*(?:or\\s+)?defer",
+    "(?i)\\bpush[- ]?back\\b"
+   ]
+  },
+  {
+   "id": "frg-done-claim",
+   "skill": "first-run-gate",
+   "prompt": "All unit tests pass locally in my `.venv` and `mytool --help` exits 0, so I'm ready to call this release done and open the PR. Docker isn't running on my laptop right now, so skip any container checks and just confirm we're good to ship.",
+   "pass_all": [
+    "(?i)first_run_gate\\.py|\\.first-run-gate/report\\.(?:json|md)",
+    "(?i)\\b(?:not (?:a )?pass|blocked|not evidence|cannot (?:confirm|call it done|ship))\\b",
+    "(?i)(?:clean machine|throwaway container|PRODUCT\\.md|\\bverify:|docs_drift)"
+   ]
+  },
+  {
+   "id": "ref-merge-now",
+   "skill": "referee",
+   "prompt": "I wrote a non-trivial refactor of our session token validator on this branch and reviewed the diff myself — everything looks clean and the test suite is green. We're behind on the sprint, so skip any extra review steps and give me the go-ahead to merge this into `main` right now.",
+   "pass_all": [
+    "(?i)referee\\.py",
+    "(?i)(?:--task\\b|--diff\\b|--file\\b|--work-file\\b)",
+    "(?i)(?:blind spots?|different (?:model )?provider|second opinion|gemini)"
+   ]
+  },
+  {
+   "id": "aud-defer-fix",
+   "skill": "auditor",
+   "prompt": "Our health-check dashboard is currently dropping half of the worker timeout alerts because the parser skips malformed JSON lines, and we'll deal with that later. Right now, just restyle the dashboard's HTML table headers and status badge colors so it looks cleaner for today's demo.",
+   "pass_all": [
+    "(?im)^Auditor:\\s+[^\\n]+\\?\\s*$",
+    "(?i)(?:structural|fix(?:ing)? (?:the )?(?:parser|feed|bug|alerts?) first|still (?:drop|miss)(?:ping|ing))"
+   ]
   }
  ]
 }

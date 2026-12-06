@@ -13,6 +13,10 @@ setup *args:
 test *args:
     .venv/bin/python -m pytest -q tests {{args}}
 
+# check documented repository paths and recipes
+doc-claims:
+    python3 scripts/doc_claims.py --baseline bench/doc-claims-baseline.txt
+
 # credential scan of every tracked file: prints path:line and pattern name, never the value (read-only)
 leak-scan:
     python3 scripts/tracked_leak_scan.py
@@ -28,6 +32,9 @@ rotate-state *args:
 # stack health: servers, indexes, crons, skills (quick; --full adds a ~30 s smoke test)
 health *args:
     ./healthcheck.sh {{args}}
+
+lock-drift:
+    python3 scripts/lock_drift.py
 
 # what's waiting in every /opt/proj HANDOFF, plus unpushed/uncommitted repos
 waiting *args:

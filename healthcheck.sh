@@ -628,6 +628,31 @@ check_stack_freshness() {
     fi
 }
 
+# ----- stack venv lock drift ----------------------------------------------
+check_lock_drift() {
+    step "stack venv — uv.lock drift"
+    local py="$REPO_ROOT/.venv/bin/python" output status=0
+    [ -x "$py" ] || py="$REPO_ROOT/.venv/Scripts/python.exe"
+    if [ ! -x "$py" ]; then
+        warn "lock drift check unavailable: stack venv Python missing"
+        return
+    fi
+    output="$("$py" "$REPO_ROOT/scripts/lock_drift.py" 2>&1)" || status=$?
+    case "$status" in
+        0) ok "$output" ;;
+        1)
+            warn "$output"
+            if [[ "$output" == *"unexpected packages:"* ]]; then
+                hint 'add the package to uv.lock with uv add, or list it in config/venv-extras.txt with a reason'
+            fi
+            if [[ "$output" == *"not as locked:"* ]]; then
+                hint 'commit the pending uv.lock bump, or run: uv sync --inexact (never bare uv sync: it strips the extras)'
+            fi
+            ;;
+        *) warn "$output" ;;
+    esac
+}
+
 # ----- 9f. git post-merge hook wired ---------------------------------------
 check_post_merge_hook() {
     step "git — post-merge hook wired"
@@ -1699,6 +1724,7 @@ check_skill_compliance
 check_agents
 check_crons
 check_stack_freshness
+check_lock_drift
 check_post_merge_hook
 check_memory_staleness
 check_docmunch_indexed

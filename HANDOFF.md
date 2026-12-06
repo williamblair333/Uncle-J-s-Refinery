@@ -7,6 +7,15 @@
 - Undo by hand: `sqlite3 ~/.uncle-j-memory/.memweave/index.sqlite 'PRAGMA journal_mode=DELETE;'` with no sync running (`ls /tmp/memweave-sync.lock.d` shows nothing).
 - Backups: nothing copies this store today (autark's off-site copy and the Gitea backups don't include it). Anything that starts copying it must use `sqlite3 index.sqlite ".backup dest"` or run `PRAGMA wal_checkpoint(TRUNCATE)` first; a plain file copy misses what's in `index.sqlite-wal`.
 
+## 2026-12-06 — docs claims are checked
+
+- A new doc path or `just` recipe that doesn't exist now fails `tests/test_doc_claims.py`. Fix the doc, or, for a deliberate outside reference, add `doc|path|claim|reason` to `bench/doc-claims-baseline.txt`. After #557 lands, update STANDARDS docs-match-code evidence to name this checker (left out here to avoid a conflict on the same line).
+## 2026-12-06 — red/green bench: 22 skills covered
+
+- Round 3 added prior-art-check, product-focus-review, first-run-gate, referee and auditor (all show the skill is needed and works). 65 global skills still have no case; each further round of 5 takes about 20 minutes of agy time.
+## 2026-12-06 — lock drift is now visible
+
+- `just lock-drift` / the health step: first run found the venv ahead of main's lock (jcodemunch-mcp 1.108.532 vs 1.108.529, plus filelock it pulls in). That's the auto-maintain lock bump waiting in #546; merging it clears the warning. A new package installed outside the lock must go in `config/venv-extras.txt` with a reason, or into the lock. The check's `uv` calls stop after 90 s, so a stalled index can't hang health.
 ## 2026-12-06 — SKILLS.md is now gated
 
 - Changing a skill's description now fails `tests/test_skills_md_fresh.py` until `python3 scripts/gen-skills-reference.py` is rerun. docs-match-code stays partial: README.md and CLAUDE.md claims still have no checker.
