@@ -8,6 +8,10 @@ FRAGMENT_DIRECTORIES = {"CHANGELOG.md": "changelog.d", "HANDOFF.md": "handoff.d"
 FRAGMENT_HINT = "Add a fragment (changelog.d/<date>-<topic>.md, handoff.d/<date>-<topic>.md) or stage the doc."
 
 
+def valid_fragment_name(name):
+    return "-->" not in name and all(ord(char) >= 0x20 and char != "\x7f" for char in name)
+
+
 def fragment_text(root, path, *, staged_entry=None):
     """Return valid fragment text, or None if this path cannot supply an entry."""
     if (
@@ -15,6 +19,7 @@ def fragment_text(root, path, *, staged_entry=None):
         or path.parts[0] not in FRAGMENT_DIRECTORIES.values()
         or not path.name.endswith(".md")
         or path.name.lower().startswith("readme")
+        or not valid_fragment_name(path.name)
     ):
         return None
 

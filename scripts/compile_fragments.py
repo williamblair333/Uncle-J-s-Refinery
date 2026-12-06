@@ -2,30 +2,62 @@
 """Compile pending changelog and handoff fragments from the checkout root."""
 
 import argparse
+import hashlib
 import os
 import re
+import sys
 import tempfile
 from pathlib import Path
 from stat import S_IMODE
 
-from doc_fragments import FRAGMENT_DIRECTORIES, fragment_text
+from doc_fragments import FRAGMENT_DIRECTORIES, fragment_text, valid_fragment_name
 
-ENTRY_START = re.compile(r"^(?:## |<!-- fragment: .* -->\r?$)", re.MULTILINE)
+ENTRY_START = re.compile(r"^(?:## |<!-- fragment: .* -->$)")
+FENCE_LINE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
 
 
 def collect_fragments(folder):
     fragments = {}
     for path in sorted(Path(folder).glob("*.md"), reverse=True):
+        if not valid_fragment_name(path.name):
+            print(f"Warning: ignoring fragment with invalid filename {str(path)!r}", file=sys.stderr)
+            continue
         text = fragment_text(Path("."), path)
         if text is not None:
             fragments[path] = text
     return fragments
 
 
-def insert_entries(document, entries, newline):
-    heading = ENTRY_START.search(document)
-    if heading:
-        return document[:heading.start()] + entries + newline * 2 + document[heading.start():]
+def scan_document(document):
+    markers = set()
+    insertion = None
+    fence = None
+    offset = 0
+    for raw_line in document.split("\n"):
+        line = raw_line.removesuffix("\r")
+        match = FENCE_LINE.match(line)
+        if fence is not None:
+            if match:
+                run, rest = match.groups()
+                if run[0] == fence[0] and len(run) >= len(fence) and not rest.strip(" \t"):
+                    fence = None
+        elif match and (match[1][0] == "~" or "`" not in match[2]):
+            fence = match[1]
+            fence_start = offset
+        elif ENTRY_START.match(line):
+            if insertion is None:
+                insertion = offset
+            if line.startswith("<!-- fragment: "):
+                markers.add(line)
+        offset += len(raw_line) + 1
+    if insertion is None and fence is not None:
+        insertion = fence_start
+    return markers, insertion
+
+
+def insert_entries(document, entries, newline, insertion):
+    if insertion is not None:
+        return document[:insertion] + entries + newline * 2 + document[insertion:]
 
     if document.strip() and not document.endswith("\n\n") and not document.endswith("\r\n\r\n"):
         document += newline if document.endswith("\n") else newline * 2
@@ -50,15 +82,16 @@ def compile_document(doc, fragments):
     first_line_end = document.find("\n")
     newline = "\r\n" if first_line_end > 0 and document[first_line_end - 1] == "\r" else "\n"
 
-    document_lines = set(document.replace("\r\n", "\n").split("\n"))
+    markers, insertion = scan_document(document)
     seen = set()
     duplicates = set()
     entries = []
     for path, text in fragments.items():
-        marker = f"<!-- fragment: {path.name} -->"
-        entry = text.replace("\r\n", "\n").strip("\n")
+        entry = text.replace("\r\n", "\n").replace("\r", "\n").strip("\n")
+        digest = hashlib.sha256(entry.encode("utf-8")).hexdigest()[:12]
+        marker = f"<!-- fragment: {path.name} sha256:{digest} -->"
         normalized = entry.rstrip()
-        if marker in document_lines:
+        if marker in markers:
             seen.add(normalized)
             continue
         if normalized in seen:
@@ -67,7 +100,7 @@ def compile_document(doc, fragments):
             entries.append(marker + newline + entry.replace("\n", newline))
         seen.add(normalized)
     if entries:
-        replace_document(doc, insert_entries(document, (newline * 2).join(entries), newline))
+        replace_document(doc, insert_entries(document, (newline * 2).join(entries), newline, insertion))
     # Keep the marked fragment available for retry until its duplicates are gone.
     for path in sorted(fragments, key=lambda path: path not in duplicates):
         path.unlink()

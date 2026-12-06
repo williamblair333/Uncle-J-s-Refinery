@@ -212,6 +212,30 @@ def test_staged_fragment_must_be_compilable(tmp_path, name):
     assert "• CHANGELOG.md" in result.stdout
 
 
+@pytest.mark.parametrize("name", ["a\nb.md", "a\x1fb.md", "a\x7fb.md", "a-->b.md"])
+def test_gate_and_compiler_reject_fragment_with_unsafe_name(tmp_path, name):
+    repo = make_repo(tmp_path, BASIC_CONFIG)
+    stage(repo, "script.sh")
+    stage(repo, "HANDOFF.md")
+    stage(repo, f"changelog.d/{name}", "## Unsafe entry\n")
+    doc = repo / "CHANGELOG.md"
+    original = "# Changelog\n"
+    doc.write_text(original)
+
+    gate = run_hook(repo)
+    result = subprocess.run(
+        [sys.executable, str(SCRIPT.with_name("compile_fragments.py"))],
+        cwd=repo, capture_output=True, text=True,
+    )
+    assert gate.returncode == 1
+    assert "• CHANGELOG.md" in gate.stdout
+    assert result.returncode == 0, result.stderr
+    assert "Warning:" in result.stderr
+    assert repr(f"changelog.d/{name}") in result.stderr
+    assert doc.read_text() == original
+    assert (repo / "changelog.d" / name).exists()
+
+
 def test_security_requires_the_doc(tmp_path):
     repo = make_repo(tmp_path, BASIC_CONFIG + "  - SECURITY.md\n")
     for name in ("script.sh", "CHANGELOG.md", "HANDOFF.md", "security.d/x.md"):
@@ -249,7 +273,7 @@ def test_gate_and_compiler_agree_on_mixed_fragment_directory(tmp_path):
         cwd=repo, capture_output=True, text=True,
     )
     assert result.returncode == 0, result.stderr
-    assert (repo / "CHANGELOG.md").read_text() == "# Changelog\n\n<!-- fragment: entry.md -->\n## Valid entry\n"
+    assert (repo / "CHANGELOG.md").read_text() == "# Changelog\n\n<!-- fragment: entry.md sha256:517af27175ce -->\n## Valid entry\n"
     assert not (repo / entry).exists()
     assert all((repo / "changelog.d" / name).read_bytes() == content for name, content in files.items())
     assert (repo / "changelog.d/link.md").is_symlink()
