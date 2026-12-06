@@ -3,6 +3,9 @@
 ## 2026-12-06 — SessionStart hooks benched
 
 - `just hook-bench --event SessionStart --days 14 --samples-out <file outside the repo>`. product-md-check injects about 1 KB into 88% of sessions, which is worth weighing at the hook review: it's the biggest fixed cost at session start. Not yet labelled (is each injection useful?), and four setup hooks are skipped by hook_bench's observability/setup rule.
+## 2026-12-06 — lock drift is now visible
+
+- `just lock-drift` / the health step: first run found the venv ahead of main's lock (jcodemunch-mcp 1.108.532 vs 1.108.529, plus filelock it pulls in). That's the auto-maintain lock bump waiting in #546; merging it clears the warning. A new package installed outside the lock must go in `config/venv-extras.txt` with a reason, or into the lock. The check's `uv` calls stop after 90 s, so a stalled index can't hang health.
 ## 2026-12-06 — SKILLS.md is now gated
 
 - Changing a skill's description now fails `tests/test_skills_md_fresh.py` until `python3 scripts/gen-skills-reference.py` is rerun. docs-match-code stays partial: README.md and CLAUDE.md claims still have no checker.

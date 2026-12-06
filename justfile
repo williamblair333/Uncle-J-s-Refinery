@@ -29,6 +29,9 @@ rotate-state *args:
 health *args:
     ./healthcheck.sh {{args}}
 
+lock-drift:
+    python3 scripts/lock_drift.py
+
 # what's waiting in every /opt/proj HANDOFF, plus unpushed/uncommitted repos
 waiting *args:
     python3 scripts/waiting_sweep.py {{args}}
