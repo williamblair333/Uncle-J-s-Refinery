@@ -1,0 +1,74 @@
+README.md|path|../skill-library|sibling checkout outside this repo
+README.md|path|./clickhouse/cpu.max.override|file in the langfuse docker deployment directory, outside this repo
+README.md|path|LICENSE.md|Claude Code's own license file, quoted; not this repo's
+README.md|path|doneyli/claude-code-langfuse-template|GitHub owner/repo or ref name, not a path
+docs/2026-10-03-repo-analysis.md|path|actions/cache|GitHub owner/repo or ref name, not a path
+docs/2026-10-03-repo-analysis.md|path|docs/JCODEMUNCH-CHANGES.md|dated analysis: names files as they were or were proposed on 2026-10-03
+docs/2026-10-03-repo-analysis.md|path|docs/handoff-archive/YYYY-MM.md|dated analysis: names files as they were or were proposed on 2026-10-03
+docs/2026-10-03-repo-analysis.md|path|williamblair333/Uncle-J-s-Refinery|GitHub owner/repo or ref name, not a path
+docs/2026-10-23-competitive-analysis.md|path|anthropics/claude-plugins-official|GitHub owner/repo or ref name, not a path
+docs/2026-10-23-competitive-analysis.md|path|wshobson/agents|GitHub owner/repo or ref name, not a path
+docs/LOCAL-AI.md|path|Qwen3.6-35B-A3B-Abliterated-Heretic-Q4_K_M/|model directory under the local models root, outside this repo
+docs/RELIABILITY.md|path|.claude/outcomes/rubric.md|file in the memory store, ~/.claude or a package cache, not this repo
+docs/RELIABILITY.md|path|MEMORY.md|file in the memory store, ~/.claude or a package cache, not this repo
+docs/RELIABILITY.md|path|_savings.json|file in the memory store, ~/.claude or a package cache, not this repo
+docs/RELIABILITY.md|path|local/|file in the memory store, ~/.claude or a package cache, not this repo
+docs/RELIABILITY.md|path|memory/|file in the memory store, ~/.claude or a package cache, not this repo
+docs/RELIABILITY.md|path|memory/vault/|historical: the vault mirror ran 2026-08-19 to 2026-11-22 and was removed
+docs/RELIABILITY.md|path|mirror_vault.py|historical: the vault mirror ran 2026-08-19 to 2026-11-22 and was removed
+docs/RELIABILITY.md|path|origin/main|git ref, platform or action name, not a path
+docs/RELIABILITY.md|path|premortem-audit.md|file in the memory store, ~/.claude or a package cache, not this repo
+docs/ROUTING-REFERENCE.md|path|.summary.json|upstream jcodemunch/jdocmunch source path cited as evidence, not this repo
+docs/ROUTING-REFERENCE.md|path|__tests__/|upstream jcodemunch/jdocmunch source path cited as evidence, not this repo
+docs/ROUTING-REFERENCE.md|path|a_test.py|upstream jcodemunch/jdocmunch source path cited as evidence, not this repo
+docs/ROUTING-REFERENCE.md|path|cmd/|upstream jcodemunch/jdocmunch source path cited as evidence, not this repo
+docs/ROUTING-REFERENCE.md|path|encoding/schemas/search_ast.py|upstream jcodemunch/jdocmunch source path cited as evidence, not this repo
+docs/ROUTING-REFERENCE.md|path|jcodemunch.handoff/v1|upstream jcodemunch/jdocmunch source path cited as evidence, not this repo
+docs/ROUTING-REFERENCE.md|path|memory/|a store or model name outside this repo
+docs/ROUTING-REFERENCE.md|path|parser/symbols.py|upstream jcodemunch/jdocmunch source path cited as evidence, not this repo
+docs/ROUTING-REFERENCE.md|path|retrieval/verdict.py|upstream jcodemunch/jdocmunch source path cited as evidence, not this repo
+docs/ROUTING-REFERENCE.md|path|runtime/confidence.py|upstream jcodemunch/jdocmunch source path cited as evidence, not this repo
+docs/ROUTING-REFERENCE.md|path|sentence-transformers/all-MiniLM-L6-v2|a store or model name outside this repo
+docs/ROUTING-REFERENCE.md|path|src/testimonials.tsx|upstream jcodemunch/jdocmunch source path cited as evidence, not this repo
+docs/ROUTING-REFERENCE.md|path|tools/_diagnostics_consume.py|upstream jcodemunch/jdocmunch source path cited as evidence, not this repo
+docs/ROUTING-REFERENCE.md|path|tools/_entry_points.py|upstream jcodemunch/jdocmunch source path cited as evidence, not this repo
+docs/ROUTING-REFERENCE.md|path|tools/_stop_rule.py|upstream jcodemunch/jdocmunch source path cited as evidence, not this repo
+docs/ROUTING-REFERENCE.md|path|tools/_test_paths.py|upstream jcodemunch/jdocmunch source path cited as evidence, not this repo
+docs/ROUTING-REFERENCE.md|path|tools/_utils.racket_reparse_reason|upstream jcodemunch/jdocmunch source path cited as evidence, not this repo
+docs/ROUTING-REFERENCE.md|path|tools/check_delete_safe.py|upstream jcodemunch/jdocmunch source path cited as evidence, not this repo
+docs/ROUTING-REFERENCE.md|path|tools/check_edit_safe.py|upstream jcodemunch/jdocmunch source path cited as evidence, not this repo
+docs/ROUTING-REFERENCE.md|path|tools/check_references.py|upstream jcodemunch/jdocmunch source path cited as evidence, not this repo
+docs/ROUTING-REFERENCE.md|path|tools/check_rename_safe.py|upstream jcodemunch/jdocmunch source path cited as evidence, not this repo
+docs/ROUTING-REFERENCE.md|path|tools/get_changed_symbols.py|upstream jcodemunch/jdocmunch source path cited as evidence, not this repo
+docs/ROUTING-REFERENCE.md|path|tools/search_symbols.py|upstream jcodemunch/jdocmunch source path cited as evidence, not this repo
+docs/STACK.md|path|../../jcodemunch-mcp-main/|sibling checkout outside this repo
+docs/STACK.md|path|../../jdatamunch-mcp-master/|sibling checkout outside this repo
+docs/STACK.md|path|../../jdocmunch-mcp-master/|sibling checkout outside this repo
+docs/STACK.md|path|.aitk_size.json|file in a model, tool or MCP install directory outside this repo
+docs/STACK.md|path|_session_live.json|file in a model, tool or MCP install directory outside this repo
+docs/STACK.md|path|chatterbox-nano/|file in a model, tool or MCP install directory outside this repo
+docs/STACK.md|path|config.json|file in a model, tool or MCP install directory outside this repo
+docs/STACK.md|path|config.jsonc|file in a model, tool or MCP install directory outside this repo
+docs/STACK.md|path|github.com/jgravelle/jmunch-console|file in a model, tool or MCP install directory outside this repo
+docs/STACK.md|path|whisper/ggml-large-v3-turbo-q5_0.bin|file in a model, tool or MCP install directory outside this repo
+docs/TOOLS-STANDARD.md|path|cups-usb-printer-fix.sh|example tool names from other repos the standard applies to
+docs/TOOLS-STANDARD.md|path|ssh-add-host.sh|example tool names from other repos the standard applies to
+docs/TOOLS-STANDARD.md|path|sshfs-add-mount.sh|example tool names from other repos the standard applies to
+docs/WINDOWS-PORT.md|path|.git/hooks/post-merge|exists only on the Windows install (venv layout, local probe, git hooks dir)
+docs/WINDOWS-PORT.md|path|.venv/Scripts|exists only on the Windows install (venv layout, local probe, git hooks dir)
+docs/WINDOWS-PORT.md|path|.venv/Scripts/python3.exe|exists only on the Windows install (venv layout, local probe, git hooks dir)
+docs/WINDOWS-PORT.md|path|linux/x86_64|git ref, platform or action name, not a path
+docs/WINDOWS-PORT.md|path|scripts/win/shell-probe.sh|exists only on the Windows install (venv layout, local probe, git hooks dir)
+docs/WINDOWS-PORT.md|path|state/win-port-probe.log|exists only on the Windows install (venv layout, local probe, git hooks dir)
+docs/ecc-import-proposal.md|path|_reviewed/ECC/|file in the external ECC repo the proposal reviews
+docs/ecc-import-proposal.md|path|agents/architect.md|file in the external ECC repo the proposal reviews
+docs/ecc-import-proposal.md|path|agents/code-reviewer.md|file in the external ECC repo the proposal reviews
+docs/ecc-import-proposal.md|path|agents/performance-optimizer.md|file in the external ECC repo the proposal reviews
+docs/ecc-import-proposal.md|path|agents/planner.md|file in the external ECC repo the proposal reviews
+docs/ecc-import-proposal.md|path|agents/python-reviewer.md|file in the external ECC repo the proposal reviews
+docs/ecc-import-proposal.md|path|agents/security-reviewer.md|file in the external ECC repo the proposal reviews
+docs/ecc-import-proposal.md|path|agents/silent-failure-hunter.md|file in the external ECC repo the proposal reviews
+docs/ecc-import-proposal.md|path|agents/tdd-guide.md|file in the external ECC repo the proposal reviews
+docs/ecc-import-proposal.md|path|dev.md|file in the external ECC repo the proposal reviews
+docs/ecc-import-proposal.md|path|research.md|file in the external ECC repo the proposal reviews
+docs/research-later.md|path|run_pi.sh|script in an external project noted for later research
