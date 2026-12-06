@@ -5,6 +5,12 @@
 ## 2026-12-06 — offline smoke covers ask_local
 
 - **Added:** `scripts/offline_smoke.py` checks ask_local inside the `unshare -rn` namespace: it brings up the namespace's loopback, starts a stub OpenAI-style backend there, and points ask_local at it (host config and log disabled). Smoke result: 4/4 pass with no network. STANDARDS offline-smoke → done. Drafted by agy as code only (its sandbox can't run unshare, by design); the namespace runs were done on the host.
+## 2026-12-06 — gitea_pr.py open meets the clean-machine gate
+
+- **Added:** `scripts/gitea_pr.py open` refuses a branch that changes install, hook or settings files unless `.first-run-gate/report.json` passed for that exact HEAD (the report the `gh pr create` gate already reads). `GITEA_PR_GATE_OVERRIDE=1` overrides and says so in the PR body. If git can't answer, it refuses. Tests: 8 new cases in `tests/test_gitea_pr.py`.
+## 2026-12-06 — every state log is rotated; STANDARDS gaps named
+
+- **Changed:** `config/state-rotation.txt` covers the 21 state logs the nightly rotation missed. hook-blocks.log is left out because it rotates itself, and the jsonl feeds because readers need multi-week windows. STANDARDS: state-rotation names its one remaining gap (jsonl feeds), and incident-to-control links `tests/test_gitea_pr.py` for the empty-PR and false-MERGED incidents.
 
 ## 2026-12-06 — verify, health and dream.sh agree on dreaming
 
