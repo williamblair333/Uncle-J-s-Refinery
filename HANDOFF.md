@@ -1,5 +1,8 @@
 # Handoff — Uncle J's Refinery
 
+## 2026-12-06 — a third set of past incidents gets regression tests
+
+- `tests/test_past_incidents_3.py` covers five more incidents: the dreaming formatter on 100 large traces with string observations, the canary pin with no `claude` binary, health's all-servers-down hint (restart, never `run: install.sh`), Langfuse checks skipping when Langfuse was never set up, and auto-maintain re-indexing after its own commits. Each one was red at its pre-fix revision. **Open, guard changes (frozen until William's hook review):** credential-guard still blocks a Python heredoc whose prose names the root home dir (the 2026-11-29 incident, still reproducible). grep-guard still blocks `for t in <other repo>/*.txt; do cat "$t"; done` from this repo (the 2026-11-29 caption-loop incident).
 ## 2026-12-06 — recall held after the 1.108.532 lock
 
 - After each stack upgrade: run `just recall-bench` (all four tracks), then append a line to `bench/recall-history.jsonl`. A memory track that fails to score is the memweave lock contention fixed in the q40 PR (WAL + bounded retry), not something to work around. Memory drifting a point or two down as the corpus grows is expected; past 5 points, look before tuning.

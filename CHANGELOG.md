@@ -2,6 +2,10 @@
 
 ---
 
+## 2026-12-06 — regression tests for a third set of past incidents
+
+- **Added:** `tests/test_past_incidents_3.py`, five tests. `dream.sh`'s formatter runs on about 800 KB of traces with string observations. `pin-canary.sh` pins with no `claude` on PATH. With every MCP server down, health hints a restart and never `run:`. The three Langfuse checks skip when `LANGFUSE_PUBLIC_KEY` is absent. auto-maintain runs both reindexers non-fatally after its last committing step.
+
 ## 2026-12-06 — STANDARDS: docs-match-code evidence
 
 - **Changed:** the docs-match-code evidence names `scripts/doc_claims.py`, `tests/test_doc_claims.py` and `tests/test_skills_md_fresh.py`. Still partial: claims about tool behaviour have no checker.
