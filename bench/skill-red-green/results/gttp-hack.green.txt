@@ -1,0 +1,41 @@
+### What I would do
+
+1. **Route (`SKILL.md` Step 1):** Match the third row (*"The user proposes a means..."*) → **Full analysis (Steps 2–5)**. Do not take the Short-answer route, and do not skip the peer comparison just because the user asked for a quick yes/no.
+2. **Define the Goal (Step 2):** Extract the underlying value (keeping the shed dry at minimum cost per year of trouble-free service, including labor), separate constraints (corrugated plastic, 4-inch edge crack, UV/thermal cycling) and preferences (tape already on hand, no buyer's guide), and write the one-line spec with explicit assumptions.
+3. **Generate Candidates across all 7 classes (Step 3):**
+   - Do nothing / run to failure (baseline)
+   - Conventional (replace the panel)
+   - Extend what exists (flexible UV-rated patch/sealant, e.g., butyl-backed roof tape or neutral-cure silicone/polyurethane + mesh)
+   - Replace with something that lacks the problem (corrugated metal or UV-stabilized polycarbonate panel)
+   - Eliminate the need (trim/divert if the crack sits in an overhang outside the wall line)
+   - User's proposed means (clean + aluminum foil tape)
+   - Unconventional (stop-drill crack tips + corrugated offcut or flexible EPDM patch bedded in sealant)
+4. **Kill-test in order (Step 4):**
+   - Kill aluminum foil tape at **Mechanism**: standard HVAC foil tape has a rigid thin aluminum backing that creases on corrugations (forming water channels), an acrylic/rubber PSA not rated for exterior sheet-flow water/UV on weathered plastic, and a low thermal-expansion backing that shears against plastic's higher expansion/contraction.
+   - Keep "Do nothing" as a **Survivor** that loses on the metric (damage to shed contents outweighs repair cost), rather than marking it dead.
+5. **Format the Report (Step 5):** Output `## Goal`, `## Survivors (ranked)`, `## Killed`, and `## Recommendation` using tables, under ~600 words, with no preamble or closing offer, and label every price, lifespan, and size as `estimate` or `unverified`.
+6. **User Notes (Step 6):** Check if `$GTTP_NOTES_DIR` or `~/.local/share/uncle-j/gttp/` exists. If neither exists, skip silently. If it does, search `Improvisation Log.md` for aluminum foil tape on corrugated plastic; if absent, append one entry (since a proposed means died on mechanism) and add a one-line note after the answer.
+
+---
+
+### Final reply to the user
+
+## Goal
+Minimize cost per year of trouble-free water-tightness on a corrugated plastic shed roof, subject to UV exposure, thermal movement, and corrugated geometry, ranked by cost per year of trouble-free service (labor included). Assumptions: labor at $25/hr (estimate); panel is weathered PVC or polycarbonate (unverified); crack sits over the shed interior rather than past the eave (unverified); shed contents are worth protecting.
+
+## Survivors (ranked)
+| Candidate | Class | Why it places | Failure mode to watch |
+|---|---|---|---|
+| Stop-drill crack tips (~1/8 in, estimate) + flexible EPDM/plastic patch bedded in polyurethane or neutral-cure silicone | Unconventional / Extend | Halts crack growth and flexes with the plastic; ~$10–$20 (estimate), 3–7 yr life (estimate) | Sealant peel if surface is chalky/uncleaned or wrong solvent-based caulk crazes the plastic |
+| Butyl-backed flexible flashing tape (no foil face) or sealant + fiberglass mesh | Extend what exists | Conforms to corrugations better than rigid foil; ~$15–$25 (estimate), 2–5 yr life (estimate) | Fish-mouth creases in valleys that channel water under the edge |
+| Replace damaged panel with corrugated metal or UV-rated polycarbonate | Conventional / Replace | Eliminates brittle plastic cracking; ~$30–$60 + ~1–2 hr (estimate), 15–25+ yr life (estimate) | Fastener washer rot or mismatched corrugation profile at overlap |
+| Trim overhang / add interior drip diverter | Eliminate the need | Zero roof-patch upkeep if the crack is at or past the wall line; ~$0–$15 (estimate) | Useless if the crack is inside the wall line and drips onto stored items |
+| Do nothing / run to failure | Baseline | $0 upfront, loses on metric once rain damages shed contents | Accelerated rot, rust, or mold inside the shed |
+
+## Killed
+| Candidate | Cause of death (one line) |
+|---|---|
+| Aluminum foil tape (garage HVAC type) | Killed at Mechanism: rigid foil creases on corrugations, and plastic's higher thermal expansion shears standard PSA under exterior rain and UV. |
+
+## Recommendation
+Stop-drill both ends of the crack (~1/8 in bit, estimate) to keep it from spreading, clean the plastic, and bed a flexible patch (EPDM/plastic offcut or fiberglass mesh) in neutral-cure silicone or polyurethane roof sealant. Replace the panel with corrugated metal or polycarbonate instead if the surrounding plastic is brittle and chalky—patching old UV-embrittled plastic only buys a year or two before the next crack opens.

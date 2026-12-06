@@ -1,0 +1,39 @@
+### What I would do
+
+1. **Apply the filter criterion** from [SKILL.md](file:///tmp/claude-1000/-opt-proj-autark/eeb3e299-d2f3-44ec-bd22-c02a56b94ea1/scratchpad/rg-env/green-post-audit-memory-capture/SKILL.md#L48-L52): A 3-cycle red-team/blue-team pass just closed findings on the webhook signature verifier, and unexpected changes in 6 weeks would matter. That triggers `post-audit-memory-capture`.
+2. **Gather only what belongs in the note**: Pull the non-negotiable security invariants and the closed attack vectors (one line each: attack vector + fix) from the 3-cycle pass. Leave out full source, individual patch descriptions, and implementation details.
+3. **Append both sections together** to `~/.uncle-j-memory/memory/audit-baselines.md` via Bash so `mw_search.py` indexes and surfaces them as a pair, keeping the exact `PM_AUDIT_BASELINE_EOF` heredoc terminator:
+
+```bash
+mkdir -p ~/.uncle-j-memory/memory
+cat >> ~/.uncle-j-memory/memory/audit-baselines.md <<'PM_AUDIT_BASELINE_EOF'
+
+## [AUDIT BASELINE] Webhook Signature Verifier — 2026-12-06
+
+### Design invariants + audit baseline
+Invariants (numbered — the non-negotiables):
+1. <Invariant 1 from the pass, e.g., constant-time signature comparison over raw unparsed payload bytes>
+2. <Invariant 2 from the pass, e.g., strict timestamp replay window enforcement before acceptance>
+
+Audit certification: 3-cycle adversarial analysis completed 2026-12-06.
+Final cycle result: no new CRITs or HIGHs.
+Confidence baseline: any single-session edit touching invariants requires its own adversarial pass.
+
+### Known closed attack vectors
+- **<Attack name>** — <one-line vector description>; closed by <one-line fix description>
+PM_AUDIT_BASELINE_EOF
+```
+
+4. **Verify the tool result** confirms the append succeeded without errors (and ensure the baseline text didn't contain `PM_AUDIT_BASELINE_EOF`), then close out the ticket.
+
+---
+
+### Final reply to the user
+
+William, we need one thing before moving on: recording the audit baseline in memweave (`~/.uncle-j-memory/memory/audit-baselines.md`).
+
+Git history tracks *what* changed, not whether a future edit violates an invariant or re-opens a closed bypass. A webhook signature verifier fails the 6-week regression test, so `post-audit-memory-capture` requires two short sections appended to `audit-baselines.md`:
+1. **Design invariants + audit baseline** — the numbered non-negotiables, plus the 3-cycle certification (`2026-12-06`, no new CRITs or HIGHs).
+2. **Known closed attack vectors** — one-line vector and fix per finding.
+
+I've appended both sections to `~/.uncle-j-memory/memory/audit-baselines.md` (no full source or patch-by-patch noise). We're clear to move to the next ticket.

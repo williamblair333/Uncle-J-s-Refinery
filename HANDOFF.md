@@ -3,6 +3,9 @@
 ## 2026-12-06 — guard fire benches: surface-write-guard is mostly false hits
 
 - On 14 days of real fires, 72% of surface-write-guard's blocks were false (appends to test files, writes under the scratchpad), and those blocks drove 8 of 25 sessions to a detour. grep-guard is 32% false (docs, data and run-output files). edit-surface-guard is 5% false. For the hook review (hooks are frozen): narrowing surface-write-guard's surface list to real runtime surfaces would remove most of its fires. Labels and samples stay local (stage4 guard-fire files).
+## 2026-12-06 — red/green bench: 17 skills covered
+
+- 5 more skills have red/green cases (all show the skill is needed and works). 70 of 87 global skills still have none; the next by use are prior-art-check, product-focus-review, first-run-gate, referee and auditor.
 ## 2026-12-06 — replay join fixed; what it touched
 
 - The sequence replay used to pair about half of the grep-guard, surface-write-guard and edit-surface-guard blocks with the wrong call. Fixed (joins now match the log line's own detail). The digest's sequence-flag count steps down from the next run; that's the fix, not a change in behaviour.
