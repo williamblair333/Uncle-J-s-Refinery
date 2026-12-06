@@ -3,6 +3,9 @@
 ## 2026-12-06 — recall held after the 1.108.532 lock
 
 - After each stack upgrade: run the four `just recall-bench --target ...` tracks one at a time (run back to back, the memory tracks once failed to score, apparently from contention), then append a line to `bench/recall-history.jsonl`. Memory drifting a point or two down as the corpus grows is expected; past 5 points, look before tuning.
+## 2026-12-06 — SKILLS.md is now gated
+
+- Changing a skill's description now fails `tests/test_skills_md_fresh.py` until `python3 scripts/gen-skills-reference.py` is rerun. docs-match-code stays partial: README.md and CLAUDE.md claims still have no checker.
 
 ## 2026-12-06 — jsonl readers ready for rotation (rotation itself not on yet)
 
