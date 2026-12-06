@@ -5,6 +5,9 @@
 ## 2026-12-06 — docs claims checker: named paths and recipes must exist
 
 - **Added:** `scripts/doc_claims.py` (`just doc-claims`, `tests/test_doc_claims.py`): every backticked repo path and every `just <recipe>` in README.md, CLAUDE.md, AGENTS.md and the top-level docs/*.md must exist. A bare file name passes if some tracked file has that name, a partial path if a tracked path ends with it, and a path git would ignore (state/, *.env, settings.local.json) counts as a runtime file. Placeholders, review/, MIME types and dated plans under docs/superpowers/ and docs/proposals/ are out of scope. The test fails only on misses not in `bench/doc-claims-baseline.txt`; today's 74 (82 occurrences) are all references outside this repo (upstream sources, other repos, model and install dirs, Windows-only files, history), each with its reason. No doc line needed fixing.
+## 2026-12-06 — docs/SKILLS.md regenerated and kept current by a test
+
+- **Fixed:** `docs/SKILLS.md` had drifted since 2026-11-30 (3 skills uncounted, 4 descriptions out of date); regenerated. `tests/test_skills_md_fresh.py` now fails when it's stale, so a skill edit can't merge without regenerating. The generator no longer ends a description at "e.g." / "i.e." / "etc." / "vs" / "cf" (pin-upstream-gpu-tool was cut to "(e.g.").
 
 ## 2026-12-06 — jsonl feed readers see rotation archives
 

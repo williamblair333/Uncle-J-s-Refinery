@@ -57,7 +57,9 @@ def parse_frontmatter(text: str) -> dict:
 
 def purpose(description: str) -> str:
     desc = " ".join(str(description or "").split())
-    sentences = re.findall(r".+?[.!?](?=\s|$)|.+$", desc)
+    # "e.g." and the like end no sentence: hide their dots from the split, then put them back.
+    desc = re.sub(r"\b(e\.g|i\.e|etc|vs|cf)\.", lambda m: m.group(0).replace(".", "\x00"), desc, flags=re.I)
+    sentences = [s.replace("\x00", ".") for s in re.findall(r".+?[.!?](?=\s|$)|.+$", desc)]
     text = ""
     for s in sentences:  # first sentence, extended while it is too short to say anything
         text = f"{text} {s.strip()}".strip()
