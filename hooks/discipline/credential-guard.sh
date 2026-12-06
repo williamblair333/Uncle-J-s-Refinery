@@ -110,9 +110,11 @@ strip_commit_messages() {
   q1="'[^'\\\\]*'"
   q2='"[^"$`\\]*"'
   msg="($q1|$q2)"
-  flag='(-a|--all|-q|--quiet|-s|--signoff|-n|--no-verify|--no-gpg-sign|--allow-empty|--allow-empty-message|--amend|--no-edit|-v|--verbose)'
+  # No -a/--all: it commits tracked changes, which a message naming them may describe.
+  flag='(-q|--quiet|-s|--signoff|-n|--no-verify|--no-gpg-sign|--allow-empty|--allow-empty-message|--amend|--no-edit|-v|--verbose)'
   opt="([[:space:]]+$flag|[[:space:]]+(-m|--message)[[:space:]]+$msg|[[:space:]]+--message=$msg)"
-  re="^[[:space:]]*git([[:space:]]+-C[[:space:]]+[A-Za-z0-9_./~-]+)?[[:space:]]+commit$opt+[[:space:]]*$"
+  # The -C dir must be literal: the guard sees ~ and $ unexpanded.
+  re="^[[:space:]]*git([[:space:]]+-C[[:space:]]+[A-Za-z0-9_./-]+)?[[:space:]]+commit$opt+[[:space:]]*$"
   [[ "$c" =~ $re ]] || return 1
   re2="(-m|--message)([[:space:]]+|=)$msg"
   while [[ "$c" =~ $re2 ]]; do

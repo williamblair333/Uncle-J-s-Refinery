@@ -93,6 +93,13 @@ NEAR_MISSES = [
     "git commit --template=/root/x -m 'x'",                        # unknown flag with a path
     "git commit -m 'x' /root/.ssh/config",                         # pathspec after the message
     "sudo git commit -m '/root'",
+    # Review r1: -a stages tracked changes, so a message naming .env may describe what it commits.
+    "git commit -a -m 'add .env'",
+    "git commit --all -m 'update /root notes'",
+    # Review r1: the guard sees ~ and $ unexpanded, so a -C value with them is judged as before.
+    "git -C ~/.ssh commit -m 'x'",
+    "git -C $HOME/.ssh commit -m 'x'",
+    "git -C ~ commit -m 'see /root'",
     "cat > /root/.ssh/x <<'EOF'\nhello\nEOF",                      # heredoc target still checked
 ]
 
@@ -101,7 +108,7 @@ PROSE_ALLOWED = [
     'git -C /tmp/repo commit -m "docs: container uses /root"',
     'git commit --no-gpg-sign -m "docs: container uses /root"',
     "git commit -m 'docs: the container keeps state in /root/.bashrc'",
-    "git commit -a -q -m 'title' -m 'body names /root'",
+    "git commit -q -m 'title' -m 'body names /root'",
     "git commit --message='fix: /root is the root home'",
     'git commit --allow-empty --message "note /root"',
 ]
