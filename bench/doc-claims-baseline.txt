@@ -72,3 +72,5 @@ docs/ecc-import-proposal.md|path|agents/tdd-guide.md|file in the external ECC re
 docs/ecc-import-proposal.md|path|dev.md|file in the external ECC repo the proposal reviews
 docs/ecc-import-proposal.md|path|research.md|file in the external ECC repo the proposal reviews
 docs/research-later.md|path|run_pi.sh|script in an external project noted for later research
+docs/RUNBOOKS.md|path|bin/|example directory names in the runbook gate's rules and known limits, in any repo the gate runs on
+docs/RUNBOOKS.md|path|tools/|example directory names in the runbook gate's rules and known limits, in any repo the gate runs on
