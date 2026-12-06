@@ -22,6 +22,7 @@ For operators setting up, checking, or removing the Refinery’s quality-framewo
 - [Hook bench](#hook-bench)
 - [Lock drift](#lock-drift)
 - [Doc claims](#doc-claims)
+- [Changelog and handoff fragments](#changelog-and-handoff-fragments)
 - [Clean-install gate](#clean-install-gate)
 - [Idempotence gate](#idempotence-gate)
 - [sudo-handoff-check Stop hook](#sudo-handoff-check-stop-hook)
@@ -574,6 +575,31 @@ Run `python3 scripts/doc_claims.py --baseline bench/doc-claims-baseline.txt --js
 #### Undo
 
 Nothing installed; delete a newly generated baseline or captured report if you want. Restore the earlier baseline if you overwrote it. There is no cron or feature tag.
+
+## Changelog and handoff fragments
+
+### Get inputs
+
+Use the date, a short topic, and the full changelog or handoff entry for the PR.
+
+### Install
+
+Use Python 3 and Just from the checkout root. The compiler comes with the checkout.
+
+### Configure
+
+The `mandatory` list in `.session-end.yml` names the documents the guards check when code changes.
+
+1. Write each full entry in `changelog.d/` or `handoff.d/` as `YYYY-MM-DD-<topic>.md`. Start with `## YYYY-MM-DD — title` and stage the fragment with your PR.
+2. To roll up pending entries, run `just changelog` and commit the updated documents and fragment deletions.
+
+### Verify
+
+Run `just changelog-check`. It exits 1 while fragments are pending and 0 once they have been compiled. Review the inserted entries and deletions with `git diff` before committing the rollup.
+
+### Undo
+
+Revert the PR to undo its changes. Fragments are plain files. Reverting a rollup restores its fragments and removes the compiled entries.
 
 ## Clean-install gate
 
