@@ -4,6 +4,13 @@
 ## 2026-12-06 — use fragments, not the top of CHANGELOG/HANDOFF (A8)
 
 - New PRs: write `changelog.d/YYYY-MM-DD-<topic>.md` and `handoff.d/YYYY-MM-DD-<topic>.md` (full entry, starting `## YYYY-MM-DD — title`). Whoever lands a batch runs `just changelog` on a branch and opens a small PR with the compiled docs. Runbook: docs/RUNBOOKS.md, "Changelog and handoff fragments". After review: README files, symlinks, non-UTF-8 and blank fragments don't count, and other mandatory docs (e.g. SECURITY.md) can't be satisfied by a fragment. A fragment must be new content: a moved or copied existing file doesn't count. Without `scripts/doc_fragments.py` beside it, the gate falls back to requiring the docs. Compiled entries carry a `<!-- fragment: <file> -->` marker; leave it in place.
+## 2026-12-06 — pre-mortem token can't be written with Write/Edit (q65)
+
+- edit-surface-guard checks the token path before anything else. Found by Codex while re-checking #583; it predates that PR. Takes effect after merge and `bash install-reliability.sh` (the installed hooks are copies).
+
+## 2026-12-06 — grep-guard allows out-of-repo loops (q63 item 3)
+
+- grep-guard resolves loop and `$(…)` file lists to real paths. All outside the repo: allowed. Any inside: each path judged by the usual source rule. Unsupported shapes (other expansions, more than one list in a word) keep the old conservative verdict. Bench: `~/qf-drop/stage4/grepguard-outside-ab2.jsonl`. After review: partly resolved lists, /proc, missing and symlinked paths use the old rule.
 
 ## 2026-12-06 — a fourth set of past incidents gets regression tests
 
