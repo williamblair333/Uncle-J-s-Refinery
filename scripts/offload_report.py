@@ -78,7 +78,7 @@ def read_jsonl(path: Path | str) -> list[dict[str, Any]]:
                             records.append(obj)
                     except Exception:
                         continue
-        except OSError:
+        except (OSError, EOFError):  # EOFError: a .gz archive cut short (rotation killed mid-write)
             continue
     return records
 

@@ -87,6 +87,30 @@ def test_rate_limits_load_feed_spans_a_rotation(tmp_path):
     assert [r[0] for r in rows] == [1.0, 2.0]
 
 
+def _truncated_archive(feed, day, rows):
+    """A .gz cut short, as if rotation were killed mid-write: gzip raises EOFError on it."""
+    data = gzip.compress("".join(json.dumps(r) + "\n" for r in rows).encode())
+    archive = feed.with_name(f"{feed.name}.{day}.gz")
+    archive.write_bytes(data[: len(data) // 2])
+    return archive
+
+
+def test_a_truncated_archive_is_noted_not_fatal(tmp_path):
+    feed = tmp_path / "state" / "delegate.jsonl"
+    _rows(feed, [_delegate(9.0)])
+    archive = _truncated_archive(feed, "20261201", [_delegate(float(i)) for i in range(50)])
+    notes = []
+    rows = list(digest.read_rotated(feed, digest.parse_delegate, "Delegate", notes))
+    assert rows[-1][0] == 9.0
+    assert f"Delegate archive {archive.name} unreadable (skipped)." in notes
+    assert not digest.feed_unavailable(notes, 0)  # one bad archive doesn't blank the whole feed
+    # rate limits and offload_report survive it too, and still count the readable rows
+    rows = qf_rate_limits.load_feed(tmp_path, "state/delegate.jsonl",
+                                    lambda line: digest.parse_delegate(line, include_status_error=True))
+    assert rows and rows[-1][0] == 9.0
+    assert offload_report.read_jsonl(feed)[-1]["ts"] == 9.0
+
+
 def test_offload_report_reads_archives(tmp_path):
     feed = tmp_path / "ask_local.jsonl"
     _rows(feed, [{"ts": 1, "ok": True}])

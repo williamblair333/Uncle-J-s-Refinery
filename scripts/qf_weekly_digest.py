@@ -125,11 +125,14 @@ def read_rotated(path, parse, label, notes, *, stats=None):
         notes.append(f"{label} feed missing.")
         return
     for each in paths:
-        yield from read_feed(each, parse, label if each == path else f"{label} archive {each.name}", notes,
-                             stats=stats)
+        archive = each != path
+        yield from read_feed(each, parse, f"{label} archive {each.name}" if archive else label, notes,
+                             stats=stats, archive=archive)
 
 
-def read_feed(path, parse, label, notes, *, stats=None):
+def read_feed(path, parse, label, notes, *, stats=None, archive=False):
+    # A bad archive is reported, but it doesn't mark the whole feed unavailable (feed_unavailable matches only
+    # "feed missing." / "feed unreadable."): the live file and the other archives still count.
     warnings = 0
     try:
         with (gzip.open(path, "rb") if path.name.endswith(".gz") else path.open("rb")) as feed:
@@ -142,8 +145,8 @@ def read_feed(path, parse, label, notes, *, stats=None):
                     warnings += 1
     except FileNotFoundError:
         notes.append(f"{label} feed missing.")
-    except OSError:
-        notes.append(f"{label} feed unreadable.")
+    except (OSError, EOFError):  # EOFError: a .gz archive cut short (rotation killed mid-write)
+        notes.append(f"{label} unreadable (skipped)." if archive else f"{label} feed unreadable.")
     if stats is not None:
         stats["invalid"] = stats.get("invalid", 0) + warnings  # summed when one feed spans several files
     if warnings:
