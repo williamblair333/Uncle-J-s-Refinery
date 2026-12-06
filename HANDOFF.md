@@ -1,5 +1,9 @@
 # Handoff — Uncle J's Refinery
 
+## 2026-12-06 — guard benches (behaviour-bench-per-hook)
+
+- Replay of 600 events per guard over 14 days. edit-surface-guard shows a 43% fire rate, but 241 of its 258 fires are replay-only (no clearance token in the sandbox); give its replay a stand-in token. surface-write-guard blocks scratchpad writes and `crontab -l >` reads (4 false positives of 6 sampled). credential-guard text-matches the ssh folder path inside notes and PR bodies. grep-guard counts a non-repo home folder as repo source. Fixes wait for the Stage 4 hook review.
+
 ## 2026-12-05 — QF crons have an off switch
 
 - Switch a QF cron off on this host with one line, and back on by deleting it: `echo qf-drift-audit >> state/disabled-features`. Tags: `qf-weekly-digest`, `qf-rate-limits`, `qf-drift-audit`, `qf-state-rotation`, `qf-break-glass-audit`, `uncle-j-ci-red-alert`. A switched-off run logs "switched off by state/disabled-features (<tag>)" and exits 0. `--print-cron`, `--install-cron` and the check/dry-run modes still work. `just health` lists everything in that file as "switched off on this host".

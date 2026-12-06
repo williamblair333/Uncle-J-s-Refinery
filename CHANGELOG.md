@@ -2,6 +2,10 @@
 
 ---
 
+## 2026-12-06 — PreToolUse guard benches: labels
+
+- **Added:** 20 labelled guard fires in `bench/hook-labels.jsonl` from a 14-day replay (`just hook-bench --hook guard`). surface-write-guard 4 false of 6 sampled (scratchpad files, `crontab -l >` reads), grep-guard 1 false of 6 (a non-repo folder), and stall, credential, session-edit and delete-guard samples all true. Report and proposed fixes: qf-drop/stage4/guard-benches.md (hooks frozen → William's list).
+
 ## 2026-12-05 — off switches for the QF crons
 
 - **Added:** `scripts/qf_switch.py`. The six QF cron scripts skip a run when their tag is a line in `state/disabled-features` (the file health's `feature_disabled` already reads), and `healthcheck.sh` lists what's switched off. A read error means "on". Tests: `tests/test_qf_switch.py`. Root overrides added for the tests: `QF_CI_RED_ALERT_ROOT`, `QF_DRIFT_AUDIT_ROOT`, `QF_BREAK_GLASS_AUDIT_ROOT`.
