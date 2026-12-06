@@ -3,6 +3,17 @@
 ## 2026-12-06 — a fourth set of past incidents gets regression tests
 
 - `tests/test_past_incidents_4.py`: local-claude starts in the invocation dir; the Stop hook dedupes simultaneous Telegram warnings; a session can edit its own non-git scratchpad while another session's scratchpad is also under /tmp; the Telegram gateway parses polled updates; the Windows job check reads schtasks, never crontab. Three were red at their pre-fix revision. Two couldn't be: the dedup shipped with the script, and the scratchpad case was already allowed by the earliest tracked guard. **Open finding (not a hook):** `scripts/gpu-mode.sh` mtw2 still runs `docker stop ollama` with no `|| true` under `set -e`, so on a host without an Ollama container it stops after writing `state/gpu-mode`, before starting Heretic (the 2026-11-30 incident, still live). A one-line fix.
+
+## 2026-12-06 — --no-ci is opt-in per repo
+
+- To let `gitea_pr merge --no-ci` work for a new repo with no CI, add `owner/name` to `config/gitea-no-ci-repos.txt` in a PR. A repo that later gains any CI (even webhook CI the helper can't see) must be removed from the list.
+
+## 2026-12-06 — gitea_pr merge --no-ci for repos without CI
+
+- `gitea_pr.py --repo bill/<repo> merge <pr> --no-ci` merges a repo that has no CI (qf-voice and others), where plain `merge` stops on "CI state is pending". It's allowed only when neither the PR's base ref nor its head commit has any CI file (`.gitea/workflows/**`, `.github/workflows/**`, `.forgejo/workflows/**`, `.gitea/scoped_workflows/**`, `.woodpecker/**`, `.woodpecker.y(a)ml`, `.drone.yml`; read through the recursive git tree, refusing if the tree is truncated or the ref is unreadable) and the head has zero statuses (Gitea's `statuses: null` counts as zero). Statuses are re-read just before the POST. `merge-when-ready --no-ci` applies the same checks per PR. Any failed check refuses (fail closed). Same head pinning and lost-reply re-read as plain merge. No more raw-API merges for those repos.
+## 2026-12-06 — incident controls audited: 106 still without one
+
+- `bench/incident-controls.md` maps 188 past incidents to their controls; 106 have a proposed control and none yet. Work them down a few per PR, cheapest first. The live bug it found (brief_lint reading literal flashcard paths as read requests) is fixed by #563; merge this PR after #563. docs/quality-framework/** is a protected path, so this PR needs William's break-glass.
 ## 2026-12-06 — spoken-alert quiet hours live in qf-voice
 
 - `qf-alert.sh` asks `qf-voice --quiet-now` (from qf-voice PR #4) unless `QF_ALERT_QUIET` is set. Before qf-voice #4 lands, the call fails with a usage error and falls back to the old 22-07 rule, so the merge order doesn't matter. qf-alert trusts the answer only when the exit code and word agree (0 + `quiet`, 1 + `speaking`), so a crashed qf-voice falls back to 22-07 instead of speaking at night. README "Spoken alerts" covers setup, the quiet key, the per-caller and global off switches, and how to check it.
