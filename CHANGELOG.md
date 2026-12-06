@@ -5,6 +5,9 @@
 ## 2026-12-06 — regression tests for a third set of past incidents
 
 - **Added:** `tests/test_past_incidents_3.py`, five tests. `dream.sh`'s formatter runs on about 800 KB of traces with string observations. `pin-canary.sh` pins with no `claude` on PATH. With every MCP server down, health hints a restart and never `run:`. The three Langfuse checks skip when `LANGFUSE_PUBLIC_KEY` is absent. auto-maintain runs both reindexers non-fatally after its last committing step.
+## 2026-12-06 — regression tests for five more past incidents
+
+- **Added:** `tests/test_past_incidents_2.py`, seven tests covering five incidents. The doc-reindex `repo_locked` reads an idle lockfile as free and a held one as locked, with no `flock` binary. grep-guard and edit-surface-guard never exit silently without `jq`. The job check finds every job in a schedule larger than a pipe buffer under `set -o pipefail`. A failing `claude plugin install` can't abort `install-reliability.sh` under `set -e`. Every `schtasks /` call sets `MSYS2_ARG_CONV_EXCL`.
 ## 2026-12-06 — just recipes pass every argument as its own word
 
 - **Fixed:** 48 recipes interpolated `{{args}}` into the shell line, so an argument holding an apostrophe broke the command (`just agy "it's here"`) and one holding a space was split in two. They now use `[positional-arguments]` + `"$@"`. `recall` and `hook-bench-export` use `quote()`. The ratchet in `tests/test_past_incidents.py` is now empty. A second test requires `[positional-arguments]` on every variadic recipe and fails on `{{args}}` or `{{quote(args)}}`, because `quote(args)` would join the arguments into one.
