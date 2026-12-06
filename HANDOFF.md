@@ -173,7 +173,7 @@ Parked: #556, the incident-to-control audit (188 incidents, 81 controlled). Its 
 
 **Done for you at your request (12-06 07:26):** the qf-voice user install was applied on dma64 (all 8 checks OK; `qf-voice.service` enabled; checkout on main 962ca24). anatomy-lab #5, the figure evidence checker, was merged (head c45ce49).
 
-Checked on clean main after #563: both clean-container gates pass (first-run 27.8 s; the real install.sh in 172 s against a 900 s target).
+Checked on clean main after #563: both clean-container gates pass (first-run gate: install step 27.7 s, first result 27.8 s; the real install.sh in 172 s against a 900 s target).
 
 **Decisions for William (one list, rebuilt 12-06 from BACKLOG owner:william; most urgent first)**
 0. **Restart your Claude Code sessions** when convenient: the running delegate and memweave MCP servers started before #563 and #566 and still run the old brief_lint and memweave reader.
