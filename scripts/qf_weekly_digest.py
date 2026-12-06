@@ -5,6 +5,7 @@ from collections import Counter, defaultdict
 from contextlib import contextmanager
 from datetime import date, datetime, time, timedelta
 import fcntl
+import gzip
 import json
 import math
 import os
@@ -102,10 +103,36 @@ def parse_workaround(line):
     return timestamp, hits
 
 
+def rotated_paths(path: Path) -> list[Path]:
+    """A feed's rotation archives (scripts/rotate_state.py: <name>.YYYYMMDD[-HHMMSS].gz), oldest first, then the
+    live file. Rotation copies then truncates, so archives and the live file never hold the same line."""
+    pattern = re.compile(re.escape(path.name) + r"\.([0-9]{8})(?:-([0-9]{6}))?\.gz")
+    archives = []
+    for archive in path.parent.glob(path.name + ".*.gz"):
+        match = pattern.fullmatch(archive.name)
+        if match:
+            archives.append((match.group(1), match.group(2) or "", archive))
+    paths = [archive for _, _, archive in sorted(archives)]
+    if path.exists():
+        paths.append(path)
+    return paths
+
+
+def read_rotated(path, parse, label, notes, *, stats=None):
+    """read_feed over a feed's archives and its live file. Missing only when neither exists."""
+    paths = rotated_paths(path)
+    if not paths:
+        notes.append(f"{label} feed missing.")
+        return
+    for each in paths:
+        yield from read_feed(each, parse, label if each == path else f"{label} archive {each.name}", notes,
+                             stats=stats)
+
+
 def read_feed(path, parse, label, notes, *, stats=None):
     warnings = 0
     try:
-        with path.open("rb") as feed:
+        with (gzip.open(path, "rb") if path.name.endswith(".gz") else path.open("rb")) as feed:
             for raw in feed:
                 if stats is not None:
                     stats["lines"] += 1
@@ -118,7 +145,7 @@ def read_feed(path, parse, label, notes, *, stats=None):
     except OSError:
         notes.append(f"{label} feed unreadable.")
     if stats is not None:
-        stats["invalid"] = warnings
+        stats["invalid"] = stats.get("invalid", 0) + warnings  # summed when one feed spans several files
     if warnings:
         notes.append(f"{label} parse warnings ({warnings}).")
 
@@ -250,7 +277,7 @@ def build_digest(root, home, monday, week, digest_path):
 
     backends = defaultdict(Counter)
     before = len(notes)
-    for ts, backend, ok in read_feed(state / "delegate.jsonl", parse_delegate, "Delegate", notes):
+    for ts, backend, ok in read_rotated(state / "delegate.jsonl", parse_delegate, "Delegate", notes):
         if start <= ts < end:
             backends[backend][ok] += 1
     ok = sum(c[True] for c in backends.values())
@@ -263,7 +290,7 @@ def build_digest(root, home, monday, week, digest_path):
 
     entries = hits = 0
     before = len(notes)
-    for ts, n in read_feed(home / ".claude/state/workaround-scan.jsonl", parse_workaround,
+    for ts, n in read_rotated(home / ".claude/state/workaround-scan.jsonl", parse_workaround,
                            "Workaround scan", notes):
         if start <= ts < end:
             entries += 1

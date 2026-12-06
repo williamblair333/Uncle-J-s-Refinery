@@ -2,6 +2,10 @@
 
 ---
 
+## 2026-12-06 — jsonl feed readers see rotation archives
+
+- **Changed:** the weekly digest (delegate and workaround-scan feeds), the rate limits (delegate and self-check-outcomes) and `offload_report.py` now read a feed's rotation archives (`<name>.YYYYMMDD[-HHMMSS].gz`, as `rotate_state.py` writes them) plus its live file, so a multi-week window survives a rotation. `qf_weekly_digest.rotated_paths` / `read_rotated` are the shared helpers; parse warnings name the archive they came from. Nothing rotates the jsonl feeds yet: that's a separate config change, after this.
+
 ## 2026-12-06 — overnight summary in HANDOFF
 
 - **Docs:** HANDOFF gets an "Overnight 12-05/06" section: each merged PR #491–#549 in one line, what's still open, and one consolidated decision list for William.
