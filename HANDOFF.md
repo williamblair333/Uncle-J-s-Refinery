@@ -1,5 +1,8 @@
 # Handoff — Uncle J's Refinery
 
+## 2026-12-06 — a third set of past incidents gets regression tests
+
+- `tests/test_past_incidents_3.py` covers five more incidents: the dreaming formatter on 100 large traces with string observations, the canary pin with no `claude` binary, health's all-servers-down hint (restart, never `run: install.sh`), Langfuse checks skipping when Langfuse was never set up, and auto-maintain re-indexing after its own commits. Each one was red at its pre-fix revision. **Open, guard changes (frozen until William's hook review):** credential-guard still blocks a Python heredoc whose prose names the root home dir (the 2026-11-29 incident, still reproducible). grep-guard still blocks `for t in <other repo>/*.txt; do cat "$t"; done` from this repo (the 2026-11-29 caption-loop incident).
 ## 2026-12-06 — five more past incidents get regression tests
 
 - `tests/test_past_incidents_2.py` covers five more incidents from the audit: the doc-reindex lock probe without `flock`, the guards without `jq`, the job check under pipefail with a large schedule (SIGPIPE), a failed plugin install aborting the installer, and the MSYS conversion of `schtasks /query`. Each was red at its pre-fix revision. The MSYS one was red only on a copy with the fix line removed, because the call came in with the fix. **Open finding:** without `jq`, grep-guard and edit-surface-guard now exit 1 with a message. Claude Code shows exit 1 but doesn't block (only exit 2 or a deny blocks), so edit-surface-guard's documented fail-closed still lets the edit through on a host without jq. Making that exit 2 is a hook change and needs approval.
