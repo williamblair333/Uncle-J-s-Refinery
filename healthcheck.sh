@@ -653,6 +653,24 @@ check_lock_drift() {
     esac
 }
 
+# ----- main checkout behind origin/main ----------------------------------------
+# 2026-12-06: the main checkout sat at #555 for 2.7 h while main moved on, because a local uv.lock edit made every
+# fast-forward abort and nothing said so; hooks and crons ran old code. --quick reads the last fetched origin/main
+# (no network); --full fetches first.
+check_main_sync() {
+    step "main checkout — at origin/main"
+    local output status=0 fetch=(--no-fetch)
+    [ "$MODE" = "full" ] && fetch=()
+    output="$(timeout 40 python3 "$REPO_ROOT/scripts/sync_main.py" --check "${fetch[@]}" --repo "$REPO_ROOT" 2>&1)" \
+        || status=$?
+    if [ "$status" -eq 0 ]; then
+        ok "$output"
+    else
+        warn "$output"
+        hint "run: just sync-main   (fast-forwards; drops only a uv.lock identical to origin/main's, never other changes)"
+    fi
+}
+
 # ----- 9f. git post-merge hook wired ---------------------------------------
 check_post_merge_hook() {
     step "git — post-merge hook wired"
@@ -1725,6 +1743,7 @@ check_agents
 check_crons
 check_stack_freshness
 check_lock_drift
+check_main_sync
 check_post_merge_hook
 check_memory_staleness
 check_docmunch_indexed
