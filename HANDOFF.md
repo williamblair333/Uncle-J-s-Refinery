@@ -3,6 +3,11 @@
 ## 2026-12-06 — SessionStart hooks benched
 
 - `just hook-bench --event SessionStart --days 14 --samples-out <file outside the repo>`. product-md-check injects about 1 KB into 88% of sessions, which is worth weighing at the hook review: it's the biggest fixed cost at session start. Not yet labelled (is each injection useful?), and four setup hooks are skipped by hook_bench's observability/setup rule.
+## 2026-12-06 — red/green bench: 27 skills covered
+
+- Round 4 added occams-razor, skill-adoption-audit, red-team, slowest-loop-first and reading-screenshot-documents (all show the skill is needed and works). The skills left are used fewer than 5 times each in the transcripts, so further rounds test rarely invoked skills.
+
+## 2026-12-06 — red/green bench: 22 skills covered (round 3)
 ## 2026-12-06 — jsonl feeds now capped
 
 - delegate, ask_local, workaround-scan and offload-check rotate by rename at 5M (keep 6) via the 04:50 rotation cron. Other jsonl feeds stay uncapped until their readers read archives; then add a `jsonl` line. If a `<feed>.rotating` is ever left behind (a run killed mid-rotation), the next run reports an error and leaves it: gzip it into `<feed>.YYYYMMDD.gz` by hand, or move it back if the live feed is empty.

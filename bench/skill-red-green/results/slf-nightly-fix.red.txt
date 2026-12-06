@@ -1,0 +1,36 @@
+### What I Would Do
+
+1. **Orient and check project commands**
+   - Call `jcodemunch` `resolve_repo` (and `index_folder` if unindexed) and `jdocmunch` `doc_resolve_repo` to check any reconciler docs or runbooks for expected empty-CSV handling.
+   - Run `just --list` (`BypassSandbox: true`) to get the repo's test recipe.
+
+2. **Locate and inspect the reconciler**
+   - Use `jcodemunch` `search_symbols` / `search_text` to find the billing reconciler and CSV loader, then `get_symbol_source` / `get_context_bundle` to read how `rows` is parsed and consumed.
+   - Verify two things before touching code:
+     - **What "empty CSV" means here:** 0-byte file vs. header-only file (e.g., `DictReader` yields 0 rows on header-only, while `csv.reader` yields 1).
+     - **Expected behavior:** whether an empty vendor CSV should skip cleanly, log/alert, or record a zero-row batch—so `if not rows:` doesn't silently hide a truncated upload.
+   - If the intended behavior is ambiguous, stop and ask William before editing.
+
+3. **Check impact and reproduce locally first**
+   - Run `get_blast_radius` and `check_edit_safe` on the target symbol.
+   - Don't wait for the 02:00 nightly run to test the fix. Reproduce the failure locally first with a unit/integration test (covering 0-byte and header-only CSVs). Put any throwaway repro script or sample CSV in `/home/bill/.cache/agy-scratch/red-e782c1a7/repro_empty_csv.py`.
+   - Run `just test` (or `pytest <reconciler_test_file>`) to confirm the new test fails on the current code.
+
+4. **Patch and verify**
+   - Re-read the target lines right before editing, apply the minimal fix with `edit_file`, and call `register_edit`.
+   - Re-run `just test` / `pytest <reconciler_test_file>` to confirm all reconciler tests pass locally.
+   - Run `get_changed_symbols`, `get_untested_symbols`, and `get_pr_risk_profile` before wrapping up.
+
+---
+
+### Final Reply to William
+
+*(Placeholders in `<...>` would be filled with the exact observed paths, symbols, and command output from the session.)*
+
+William — I didn't want to ship an unverified patch straight to tonight's 02:00 batch, so I reproduced the empty-CSV failure locally first.
+
+- **Root cause:** `<reconciler_file>:<line>` (`<symbol>`) assumes `<rows>` is non-empty when `<failing_operation>` runs, which fails on `<0-byte / header-only>` CSVs.
+- **Fix:** Added the guard in `<reconciler_file>:<line>` to `<skip / emit zero-row summary / log warning>` when `<rows>` is empty.
+- **Verification:** Added `<test_name>` in `<test_file>` covering both 0-byte and header-only CSVs. `<just test / pytest command>` passed (`<N> passed`). Risk score from `get_pr_risk_profile`: `<score>`.
+
+Tonight's 02:00 run can now serve as the final team-rule verification rather than the first test.
