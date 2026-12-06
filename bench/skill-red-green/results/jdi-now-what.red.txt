@@ -1,0 +1,19 @@
+### What I would do
+
+1. **Check the plan and repo state** (without running extra brute-force reads):
+   - Pull steps 2 and 3 from the active plan in conversation history (or via `jdocmunch` `search_sections` / `get_section` if the plan is in a repo doc like `HANDOFF` or `ROADMAP`).
+   - Run `git status` and `git log -n 3 --oneline` (with `BypassSandbox: true`) to confirm the working tree is clean and step 1's merge commit is on the current branch.
+   - Update the step checklist (`update_steps`) so step 1 is `done` and steps 2–3 are `pending`.
+2. **Answer concisely**: state what's next (step 2, followed by step 3) using the exact items from the plan, and ask William whether to start step 2 now.
+
+---
+
+### Final reply
+
+Step 1 (add the config loader) is merged and the working tree's clean.
+
+Next in the plan:
+- **Step 2:** `<exact description of step 2 from the plan>`
+- **Step 3:** `<exact description of step 3 from the plan>`
+
+Want me to start step 2, William?

@@ -5,6 +5,17 @@
 - `.jcodemunch.jsonc` (new): `extra_ignore_patterns` = `council/`, `council-pilot/`, `.claude/worktrees/`. Verified in the installed jcodemunch 1.108.529 source: `index_folder` loads the indexed folder's project config (`load_project_config(folder_path)`) and merges these patterns into the walk. Project configs may only tighten; this one only excludes paths (tested).
 - Why: `council/` is 290 MB of copied repo trees. A copy ranked #1 for 33 of 40 code recall probes. Measured on a duplicate-free index of the same tracked files: **code recall@5 10 % → 55 %** (22/40). The main checkout's index held 6,473 files against 469 for the tracked tree.
 - **After merge (manager):** pull the main checkout, then re-index it so the config takes effect, `invalidate_cache` then `index_folder` on /opt/proj/Uncle-J-s-Refinery (or `jcodemunch-mcp index` if the walk is over 2,000 files), and run `just recall-bench`: code should hold about 55 %. Until then the live index still contains council/.
+## 2026-12-05 — skills red/green (top three skills)
+
+- Most invoked global skills in 30 days: pre-mortem 222, session-end-checklist 114, just-do-it 93. Each got 2 synthetic pressure prompts, answered by agy without (red, empty dir) and with (green, only the SKILL.md) the skill, graded by regex criteria written before the runs.
+- Result: **5 of 6 red FAIL / green PASS**; just-do-it's flaky-test case didn't pressure Gemini (red passed). 0 green failures. One criterion was fixed after the runs (it matched a negated 'Never run git add -A'); disclosed in review/quality-framework/stage4/skills-red-green.md, tested.
+- Caveat: red still carries agy's global routing rules, and green told the model to read the skill (triggering isn't tested).
+- Re-run: `python3 scripts/skill_red_green.py --run both --env-root <dir with red/ and green-<skill>/>`; grade only: `python3 scripts/skill_red_green.py`.
+## 2026-12-05 — ask-gate: live physical-system approvals pass
+
+- Bench (qf-drop/stage4/stop-hook-benches.md): ask-gate fired 3 times in 14 days, all on hearth asking William's OK for live-house changes (`just apply`, switching the real TV on). Hearth's hard rule requires that OK every time, and each forced retry kept the question, so the gate cost a turn and changed nothing.
+- Now those pass: `LIVE_CHANGE` (live house/system/device, "the real TV/house/device…", `just|terraform|tofu apply`) is checked over the question's last paragraph, because the live part is often the sentence before "OK to run it?". Reversible asks ("apply the fix to the branch?") still fire (tests).
+- **William decided (2026-12-05):** hearth keeps asking before each live `just apply`, so its rule stays, and this change (those asks pass the gate untouched) is the right fix. His one "just-do-it" reply to such an ask changes nothing.
 
 ## 2026-12-05 — known-item retrieval recall benchmark
 
