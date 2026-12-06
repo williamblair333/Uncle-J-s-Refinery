@@ -2,6 +2,10 @@
 
 ---
 
+## 2026-12-06 — offline smoke covers ask_local
+
+- **Added:** `scripts/offline_smoke.py` checks ask_local inside the `unshare -rn` namespace: it brings up the namespace's loopback, starts a stub OpenAI-style backend there, and points ask_local at it (host config and log disabled). Smoke result: 4/4 pass with no network. STANDARDS offline-smoke → done. Drafted by agy as code only (its sandbox can't run unshare, by design); the namespace runs were done on the host.
+
 ## 2026-12-06 — off switches for the older crons; catch-up honours them
 
 - **Added:** the 12 older uncle-j-* cron scripts skip a run when their tag is a line in `state/disabled-features` (the scripts wired to `uj_paths` read it from `$UJ_STATE`), and `cron_catchup.py` doesn't replay a switched-off job after a reboot. Tests: `tests/test_old_cron_switches.py`, plus a catch-up case in `tests/test_cron_catchup.py`.

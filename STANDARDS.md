@@ -119,8 +119,8 @@ standards:
     area: operations
     bar: A smoke test with the network off proves search, memory and ask_local still answer
     why: offline-capable is one of William's four goals; nothing proves it today
-    status: partial
-    evidence: scripts/offline_smoke.py and tests/test_offline_smoke.py (just offline-smoke; runs in a fresh network namespace via unshare -rn). First real run 2026-12-05 passed 3 of 3 with no network attempts - jcodemunch 0.8 s (90 tools), jdocmunch 0.5 s (64), memweave 2.7 s (2). Partial because ask_local is not covered - its local model listens on the host loopback, which a fresh network namespace cannot reach
+    status: done
+    evidence: scripts/offline_smoke.py and tests/test_offline_smoke.py (just offline-smoke; runs in a fresh network namespace via unshare -rn). First real run 2026-12-05 passed 3 of 3 with no network attempts - jcodemunch 0.8 s (90 tools), jdocmunch 0.5 s (64), memweave 2.7 s (2). ask_local is checked too, against a stub OpenAI-style backend on the namespace's own loopback, which proves its server path offline (the real model isn't loaded in the smoke)
   - id: secrets-out-of-tree
     area: security
     bar: No credential is tracked in git, and a scan of tracked files runs in CI

@@ -1,5 +1,9 @@
 # Handoff — Uncle J's Refinery
 
+## 2026-12-06 — offline smoke: search, memory and ask_local all answer with the network off
+
+- `python3 scripts/offline_smoke.py` passes 4/4 (jcodemunch, jdocmunch, memweave, ask_local). ask_local runs against a stub backend on the namespace loopback, so this proves its path, not the real model. A worktree needs `.venv` and `.venv-memweave` links to the main checkout to run it.
+
 ## 2026-12-06 — every cron has an off switch
 
 - One line in `state/disabled-features` switches off any Refinery cron on this host. The six QF tags (#527) plus: uncle-j-jcodemunch-reindex, uncle-j-auto-maintain, uncle-j-jdocmunch-reindex, uncle-j-healthcheck-notify, uncle-j-agy-scratch-clean, uncle-j-gpu-watch (its --cron mode), uncle-j-memweave-sync, uncle-j-repo-scout, uncle-j-session-stats, uncle-j-stack-alerts-send, uncle-j-stack-alerts-poll and uncle-j-telegram-gateway. cron-catchup skips a switched-off job too. Delete the line to switch it back on.
