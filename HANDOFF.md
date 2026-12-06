@@ -77,11 +77,10 @@ Also merged elsewhere: bill/qf-voice #3 (user-level installer, not applied). Ope
 7. **Tier table:** approve or adjust `stage4/tier-retrofit.md`; each tier file then lands as its own PR.
 8. **MCP pins:** pin npx context7, uvx motherduck, uvx serena and uvx skill-scanner. This changes MCP registration on every host.
 9. **host-status:** create the bill/host-status repo; decide whether lvo-330 keeps a Refinery checkout; wire the host-report cron.
-10. **freeplay restore:** the game session open since 12-01 keeps Heretic, chatterbox, whisper, searxng and the chesslab timer stopped. Run `freeplay restore` when you're done.
-11. **Sequence detector v3:** scope it or not. v1/v2 F1 is 0.36 on fresh data, so it stays report-only.
-12. Low priority: the held-out label calls H61/H70/S13/H07; the a2 canary (deferred by you 12-05).
+10. **Sequence detector v3:** scope it or not. v1/v2 F1 is 0.36 on fresh data, so it stays report-only.
+11. Low priority: the held-out label calls H61/H70/S13/H07; the a2 canary (deferred by you 12-05).
 
-Settled since BACKLOG was written: the quiet window for spoken alerts (22–07, in `scripts/qf-alert.sh`; #500 merged).
+Settled since BACKLOG was written: the quiet window for spoken alerts (22–07, in `scripts/qf-alert.sh`; #500 merged); the freeplay restore (no session file in `~/.local/state/freeplay` since 12-05 20:07; Heretic, chatterbox, whisper and searxng are up).
 ## 2026-12-06 — skill merges: folded in, sources kept
 
 - Six skills are folded into five targets (see CHANGELOG); red/green shows each target needed and working.
