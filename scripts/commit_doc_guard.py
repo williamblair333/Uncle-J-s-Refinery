@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """PreToolUse(Bash) doc gate: block a `git commit` in THIS repo until the docs
-.session-end.yml declares mandatory are staged.
+.session-end.yml declares mandatory or their fragments are staged.
 
 Reads the hook payload on stdin. Prints a PreToolUse "deny" decision to
 block; prints nothing to allow. Always exits 0 and fails open: a broken guard
@@ -30,6 +30,8 @@ import shlex
 import subprocess
 import sys
 from dataclasses import dataclass, field
+
+from doc_fragments import FRAGMENT_HINT, docs_with_fragments
 
 SEPARATORS = {";", "&&", "||", "|", "&", "|&", "(", ")", ";;", "\n"}
 # git global options that take a separate argument.
@@ -220,7 +222,11 @@ def missing_docs(toplevel: str) -> list[str]:
         return []
     if types and not any(f.endswith(tuple(types)) for f in staged):
         return []
-    return [f for f in mandatory if f not in staged]
+    missing = [f for f in mandatory if f not in staged]
+    if not missing:
+        return []
+    covered = docs_with_fragments(toplevel, missing, staged=True)
+    return [doc for doc in missing if doc not in covered]
 
 
 def decide(command: str, cwd: str, repo_root: str) -> str | None:
@@ -255,7 +261,7 @@ def decide(command: str, cwd: str, repo_root: str) -> str | None:
             continue
         missing = missing_docs(toplevel)
         if missing:
-            return "Commit blocked - update first: " + " ".join(missing)
+            return "Commit blocked - missing docs: " + ", ".join(missing) + ". " + FRAGMENT_HINT
     return None
 
 
