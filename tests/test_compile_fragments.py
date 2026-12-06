@@ -68,15 +68,45 @@ def test_compiles_into_doc_without_entry_heading(checkout):
     assert doc.read_text() == "# Handoff\n\n## First entry\n"
 
 
-def test_retry_removes_fragment_already_in_document(checkout):
+@pytest.mark.parametrize("ending", [b"\n\n## Existing\n", b" \t\r\n\r\n"])
+def test_retry_removes_fragment_already_in_document(checkout, ending):
     doc = checkout / "CHANGELOG.md"
-    doc.write_text("# Changelog\n\n## Entry\n\nDetails\n\n## Existing\n")
+    doc.write_bytes(b"# Changelog\r\n\r\n## Entry\r\n\r\nDetails" + ending)
     before = doc.read_bytes()
     fragment = checkout / "changelog.d/retry.md"
     fragment.write_text("## Entry\n\nDetails\n")
     assert run_compiler(checkout).returncode == 0
     assert doc.read_bytes() == before
     assert not fragment.exists()
+
+
+def test_retry_inserts_fragment_that_matches_only_the_start_of_an_entry(checkout):
+    doc = checkout / "CHANGELOG.md"
+    fragment = checkout / "changelog.d/entry.md"
+    entry = "## Old\n\nDetails\n"
+    doc.write_text("# Changelog\n\n" + entry + "More\n")
+    fragment.write_text(entry)
+
+    result = run_compiler(checkout)
+    assert result.returncode == 0, result.stderr
+    assert doc.read_text() == "# Changelog\n\n" + entry + "\n" + entry + "More\n"
+    assert not fragment.exists()
+
+
+def test_compiles_duplicate_pending_fragments_once(checkout):
+    doc = checkout / "CHANGELOG.md"
+    before = doc.read_text()
+    first = checkout / "changelog.d/2026-12-06-entry.md"
+    duplicate = checkout / "changelog.d/2026-12-05-duplicate.md"
+    for path in (first, duplicate):
+        path.write_text("## Entry\n\nDetails\n")
+
+    result = run_compiler(checkout)
+    assert result.returncode == 0, result.stderr
+    assert doc.read_text() == before.replace("## Existing", "## Entry\n\nDetails\n\n## Existing")
+    assert not first.exists()
+    assert not duplicate.exists()
+    assert any(duplicate.name in line and "duplicate" in line.lower() for line in result.stdout.splitlines())
 
 
 def test_preserves_crlf_in_target_document(checkout):

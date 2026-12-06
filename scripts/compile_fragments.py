@@ -10,6 +10,8 @@ from stat import S_IMODE
 
 from doc_fragments import FRAGMENT_DIRECTORIES, fragment_text
 
+ENTRY_START = re.compile(r"(?=^## )", re.MULTILINE)
+
 
 def collect_fragments(folder):
     fragments = {}
@@ -21,7 +23,7 @@ def collect_fragments(folder):
 
 
 def insert_entries(document, entries, newline):
-    heading = re.search(r"^## ", document, re.MULTILINE)
+    heading = ENTRY_START.search(document)
     if heading:
         return document[:heading.start()] + entries + newline * 2 + document[heading.start():]
 
@@ -48,17 +50,27 @@ def compile_document(doc, fragments):
     first_line_end = document.find("\n")
     newline = "\r\n" if first_line_end > 0 and document[first_line_end - 1] == "\r" else "\n"
 
-    # Match complete lines so a longer entry on the same line does not count as a retry.
-    existing = "\n" + document.replace("\r\n", "\n") + "\n"
+    existing = {
+        block.rstrip()
+        for block in ENTRY_START.split(document.replace("\r\n", "\n"))[1:]
+    }
+    seen = set()
+    duplicates = set()
     entries = []
-    for text in fragments.values():
+    for path, text in fragments.items():
         entry = text.replace("\r\n", "\n").strip("\n")
-        if f"\n{entry}\n" not in existing:
+        normalized = entry.rstrip()
+        if normalized in seen:
+            duplicates.add(path)
+        elif normalized not in existing:
             entries.append(entry.replace("\n", newline))
+        seen.add(normalized)
     if entries:
         replace_document(doc, insert_entries(document, (newline * 2).join(entries), newline))
     for path in fragments:
         path.unlink()
+        if path in duplicates:
+            print(f"Dropped duplicate fragment: {path}")
 
 
 def main():

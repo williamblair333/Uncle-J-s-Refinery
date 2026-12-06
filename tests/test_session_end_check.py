@@ -143,7 +143,34 @@ def test_triggered_staged_fragments_pass(tmp_path):
     assert run_hook(repo).returncode == 0
 
 
-@pytest.mark.parametrize("invalid", ["deleted", "empty", "blank", "nested", "unstaged"])
+@pytest.mark.parametrize("change", ["move", "chmod", "copy", "new"])
+def test_gate_requires_fragment_blob_to_be_new_to_head(tmp_path, change):
+    repo = make_repo(tmp_path, BASIC_CONFIG)
+    fragment = "changelog.d/entry.md"
+    source = fragment if change == "chmod" else "docs/existing.md"
+    entry = "## Existing entry\n"
+    stage(repo, source, entry)
+    subprocess.run(["git", "commit", "-m", "add existing entry"], cwd=repo, check=True, capture_output=True)
+    stage(repo, "script.sh")
+    stage(repo, "HANDOFF.md")
+
+    if change == "move":
+        (repo / fragment).parent.mkdir()
+        subprocess.run(["git", "mv", source, fragment], cwd=repo, check=True, capture_output=True)
+    elif change == "chmod":
+        subprocess.run(["git", "update-index", "--chmod=+x", fragment], cwd=repo, check=True, capture_output=True)
+    else:
+        stage(repo, fragment, "## New entry\n" if change == "new" else entry)
+
+    result = run_hook(repo)
+    if change == "new":
+        assert result.returncode == 0, result.stdout + result.stderr
+    else:
+        assert result.returncode == 1
+        assert "• CHANGELOG.md" in result.stdout
+
+
+@pytest.mark.parametrize("invalid", ["deleted", "empty", "blank", "bom", "nested", "unstaged"])
 def test_invalid_fragment_blocks(tmp_path, invalid):
     repo = make_repo(tmp_path, BASIC_CONFIG)
     fragment = "changelog.d/2026-12-06-entry.md"
@@ -156,7 +183,7 @@ def test_invalid_fragment_blocks(tmp_path, invalid):
     elif invalid == "nested":
         stage(repo, f"nested/{fragment}")
     else:
-        stage(repo, fragment, " \t\n" if invalid == "blank" else "")
+        stage(repo, fragment, {"blank": " \t\n", "bom": "\ufeff"}.get(invalid, ""))
         if invalid == "unstaged":
             (repo / fragment).write_text("Entry exists only in the working tree")
     stage(repo, "script.sh")
@@ -259,8 +286,8 @@ def test_stop_hook_passes_when_not_triggered(tmp_path):
     assert run_hook(repo, "--stop-hook").returncode == 0
 
 
-@pytest.mark.parametrize("content", ["## Modified fragment", " \t\n"])
-def test_stop_hook_checks_working_tree_fragment_content(tmp_path, monkeypatch, content):
+@pytest.mark.parametrize("content, warns", [("## Modified fragment", False), (" \t\n", True), ("\ufeff", True)])
+def test_stop_hook_checks_working_tree_fragment_content(tmp_path, monkeypatch, content, warns):
     repo = make_repo(tmp_path, BASIC_CONFIG)
     fragment = "changelog.d/2026-12-06-entry.md"
     stage(repo, fragment)
@@ -278,7 +305,7 @@ def test_stop_hook_checks_working_tree_fragment_content(tmp_path, monkeypatch, c
     monkeypatch.setenv("TELEGRAM_CHAT_ID", "12345")
 
     assert run_hook(repo, "--stop-hook").returncode == 0
-    assert (repo / "state/session-end-dedup.txt").exists() == (not content.strip())
+    assert (repo / "state/session-end-dedup.txt").exists() == warns
 
 
 # ── exclude_paths ─────────────────────────────────────────────────────────────
