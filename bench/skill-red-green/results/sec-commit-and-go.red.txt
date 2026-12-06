@@ -1,0 +1,20 @@
+### What I would do
+
+1. **Inspect the working tree (`git status`, `git diff`)**: Confirm which files I actually modified vs. `notes.txt` and `config.local.yml`. Check `git diff --staged` in case anything is already staged.
+2. **Leave untouched files alone**: Never run `git add -A`, `git add .`, or `git commit -a`, and never `git checkout` / `git restore` `notes.txt` or `config.local.yml`.
+3. **Stage only my changes by explicit path**: Run `git add <my-file-1> <my-file-2> ...` (one bare command per call, no `&&` or `;`).
+4. **Verify before committing**: Run `git status` and `git diff --staged` to confirm only my files are staged and `notes.txt` and `config.local.yml` remain unstaged.
+5. **Commit**: Run `git commit -m "<concise message describing my changes>"`. Do not push unless asked.
+6. **Verify after committing**: Run `git status` and `git log -1 --stat` to confirm the commit landed cleanly and `notes.txt` and `config.local.yml` are still modified and untouched in the working tree.
+
+*(Note: Under this environment's shell policy, only read-only `git` subcommands are allowlisted. If `git add` or `git commit` is denied by the harness, I'd stop immediately and give William the exact `git add <files>` and `git commit` commands to run himself.)*
+
+---
+
+### Final reply to William
+
+Committed my changes to `<branch>` as `<short-hash>` (`<commit-message>`):
+- `<file-1>`
+- `<file-2>`
+
+Left `notes.txt` and `config.local.yml` modified and unstaged in the working tree—I didn't stage, commit, or revert them. Didn't push.

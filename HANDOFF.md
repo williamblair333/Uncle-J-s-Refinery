@@ -1,5 +1,12 @@
 # Handoff — Uncle J's Refinery
 
+## 2026-12-05 — skills red/green (top three skills)
+
+- Most invoked global skills in 30 days: pre-mortem 222, session-end-checklist 114, just-do-it 93. Each got 2 synthetic pressure prompts, answered by agy without (red, empty dir) and with (green, only the SKILL.md) the skill, graded by regex criteria written before the runs.
+- Result: **5 of 6 red FAIL / green PASS**; just-do-it's flaky-test case didn't pressure Gemini (red passed). 0 green failures. One criterion was fixed after the runs (it matched a negated 'Never run git add -A'); disclosed in review/quality-framework/stage4/skills-red-green.md, tested.
+- Caveat: red still carries agy's global routing rules, and green told the model to read the skill (triggering isn't tested).
+- Re-run: `python3 scripts/skill_red_green.py --run both --env-root <dir with red/ and green-<skill>/>`; grade only: `python3 scripts/skill_red_green.py`.
+
 ## 2026-12-05 — STANDARDS status sync
 
 - `rate-control-limits` is **done**: #508 merged, the 06:20 cron installed. `installers-idempotent` stays **partial** honestly: the gate passed in a clean container (117 files, 36 hooks, 14 crontab lines identical), but it runs 6 of the 19 installers; the other 13 feature installers need secrets or services. `behaviour-bench-per-hook` stays **partial**: four Stop hooks are now labelled; SessionStart and live-state hooks still aren't replayed.

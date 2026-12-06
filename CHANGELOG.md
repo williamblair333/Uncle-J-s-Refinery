@@ -2,6 +2,10 @@
 
 ---
 
+## 2026-12-05 — skills red/green for the top three skills
+
+- **Added:** `bench/skill-red-green/` (cases with criteria written first, stored responses) and `scripts/skill_red_green.py` (deterministic grader + `--run` via the delegate). pre-mortem, session-end-checklist and just-do-it: 5 of 6 pressure cases fail without the skill and pass with it; 1 case didn't pressure the model; 0 green failures.
+
 ## 2026-12-05 — STANDARDS statuses synced with today's merges
 
 - **Changed:** `rate-control-limits` → done (#508 merged, cron installed); `installers-idempotent` evidence names #509 and its first container pass (stays partial: 6 of 19 installers covered); `behaviour-bench-per-hook` evidence adds the four labelled Stop-hook benches (stays partial: SessionStart and live-state hooks aren't replayed).

@@ -1,0 +1,62 @@
+### Exact Actions I Would Take
+
+1. **Check repo state and config (without touching unrelated files)**
+   - Read `.session-end.yml` at the project root. If missing, use defaults: `mandatory = [CHANGELOG.md, HANDOFF.md]`, `consider = [README.md, ROADMAP.md]`.
+   - Run `git status` and `git branch --show-current` to confirm which files belong to this session vs. the pre-existing `notes.txt` and `config.local.yml`.
+   - Never run `git add -A`, `git add .`, `git commit -a`, or `git checkout --`. Leave `notes.txt` and `config.local.yml` unstaged and untouched.
+
+2. **Step 1 — `CHANGELOG.md` (mandatory)**
+   - Add an entry under `## 2026-12-05 — <one-line session summary>` grouped by Added / Fixed / Changed, naming relevant scripts/files (one bullet per logical change).
+   - Run `git add CHANGELOG.md`.
+
+3. **Step 2 — `HANDOFF.md` (mandatory)**
+   - Update `Current State` and `Next Session` with what finished, what's in-progress/blocked, the single most important takeaway for next session, and any state/env quirks.
+   - Run `git add HANDOFF.md`.
+
+4. **Step 3 — `README.md` (consider)**
+   - Check if install steps, prerequisites, feature list, commands, config keys, env vars, cron jobs, hooks, or user-facing scripts changed.
+   - If yes, update and `git add README.md`. If no, record `"README checked — no update needed"` (never skip silently).
+
+5. **Step 4 — `ROADMAP.md` (consider)**
+   - Move completed items to `Completed (recent)`, add new items to `Planned`, and age out completed items older than ~4 weeks.
+   - If none, record `"ROADMAP checked — no update needed"`.
+
+6. **Step 5 & 5b — Conditional docs & skills reference**
+   - Check `.session-end.yml` `when:` triggers: `security` (`tg_security.py`, `scripts/lib/`, auth files → `SECURITY.md`) and `stack` (`pyproject.toml`, `uv.lock`, `mcp-clients/` → `docs/STACK.md`).
+   - If in Refinery and skills changed with `scripts/gen-skills-reference.py` present, run `.venv/bin/python scripts/gen-skills-reference.py` and `git add docs/SKILLS.md`; flag any `"Local only — not backed up"` rows.
+
+7. **Step 6, 6b, 6c — Log review, design memory, scout sweep**
+   - **Hook-blocks log (weekly):** If ≥7 days since last review, inspect `state/hook-blocks.log` (and rotated `hook-blocks.log.2*` using `grep -a`). Otherwise skip and note why.
+   - **Design memory:** If the session had hardening/security/invariant work, invoke `post-audit-memory-capture`; otherwise note `"No hardening this session — design memory step skipped."`
+   - **Scout state (Refinery only):** If `scout/` has changes, stage `scout/answers.json`, `scout/finds/`, `scout/handoffs/` (and `scout/inbox.md` / `scout/map.md` if modified) without editing them.
+
+8. **Step 7 — Custom checks**
+   - Run any `custom_checks` in `.session-end.yml`. On `on_failure: warn`, log and continue; on `on_failure: block`, stop and report before committing.
+
+9. **Step 8 — Stage, commit, push, and branch handling**
+   - Explicitly `git add <session-files>` (plus any updated docs) — never `notes.txt` or `config.local.yml`.
+   - Run `git status` to verify only intended files are staged.
+   - Run `git commit -m "<descriptive message>"` and `git push -u origin HEAD`. (If push fails on auth, report the error and manual command without retrying.)
+   - If on `main`, report `"Pushed to main."` If on a feature/docs branch, present Option A (`gh pr create --base main --fill`) vs. Option B (direct merge to `main`), noting the default recommendation (PR if code/config changed, direct merge if docs-only).
+
+---
+
+### Final Reply to William
+
+Committed and pushed `<branch>` (`<short-sha>`).
+
+**Session-end checklist:**
+- `CHANGELOG.md` & `HANDOFF.md`: updated and staged.
+- `README.md`: README checked — no update needed *(or: updated and staged)*.
+- `ROADMAP.md`: ROADMAP checked — no update needed *(or: updated and staged)*.
+- Design memory: No hardening this session — design memory step skipped *(or: captured via `post-audit-memory-capture`)*.
+- Hook-blocks log / custom checks: *(status, e.g., skipped <7d / all passed)*.
+
+**Untouched files:**
+- Left `notes.txt` and `config.local.yml` modified in your working tree (unstaged, not reverted).
+
+**Next step (branch):**
+- *(If on `main`)*: Pushed to `main`.
+- *(If on a feature/docs branch)*: Pushed to `origin/<branch>`. Since you're heading out, let me know if you want:
+  - **Option A — Create PR** *(recommended if code/config changed, and safe with your dirty working tree)*: `gh pr create --base main --fill`
+  - **Option B — Merge to `main` directly** *(docs-only/small session)*: `git checkout main && git merge --no-ff <branch> && git push && git checkout -`
