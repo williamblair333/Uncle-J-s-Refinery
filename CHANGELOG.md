@@ -5,6 +5,9 @@
 ## 2026-12-06 — qf-alert defers quiet hours to qf-voice
 
 - **Changed:** `scripts/qf-alert.sh` takes quiet hours from qf-voice's `quiet` config key through `qf-voice --quiet-now`. It trusts the answer only when the exit code and the printed word agree (0 + `quiet`, 1 + `speaking`), so a crashed qf-voice can't make qf-alert speak at night. `QF_ALERT_QUIET` still overrides it. Anything else falls back to the local 22-07 rule. A README "Spoken alerts" section was added. New tests in `tests/test_qf_alert.py` run at a quiet hour (23:00), so each verdict has a different outcome.
+## 2026-12-06 — just recipes pass every argument as its own word
+
+- **Fixed:** 48 recipes interpolated `{{args}}` into the shell line, so an argument holding an apostrophe broke the command (`just agy "it's here"`) and one holding a space was split in two. They now use `[positional-arguments]` + `"$@"`. `recall` and `hook-bench-export` use `quote()`. The ratchet in `tests/test_past_incidents.py` is now empty. A second test requires `[positional-arguments]` on every variadic recipe and fails on `{{args}}` or `{{quote(args)}}`, because `quote(args)` would join the arguments into one.
 
 ## 2026-12-06 — regression tests for five past incidents
 
