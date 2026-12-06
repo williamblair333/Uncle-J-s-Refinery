@@ -1,5 +1,8 @@
 # Handoff — Uncle J's Refinery
 
+## 2026-12-06 — the clean-install gate sees plugin installs
+
+- The gate's `claude` stand-in now writes `installed_plugins.json` on `plugin install`, in the real CLI's shape. The gate fails unless superpowers and ralph-loop are registered at user scope. Before this, "FAIL: ... did not register" showed up in every gate log, and the gate couldn't tell a real failure from the stand-in. Red check: `GATE_SHIM_PLUGIN_FAIL=1 just install-gate` must end in `GATE: fail`.
 ## 2026-12-06 — memweave store switched to WAL (manager decision, for William's review)
 
 - The memory store `~/.uncle-j-memory/.memweave/index.sqlite` switches to WAL on the first sync or search after this merges (it persists in the file). Check: `.venv-memweave/bin/python scripts/memweave/mw_wal.py --check` prints `wal`.
