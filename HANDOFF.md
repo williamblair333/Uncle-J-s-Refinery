@@ -1,5 +1,9 @@
 # Handoff — Uncle J's Refinery
 
+## 2026-12-06 — lock drift is now visible
+
+- `just lock-drift` / the health step: first run found the venv ahead of main's lock (jcodemunch-mcp 1.108.532 vs 1.108.529, plus filelock it pulls in). That's the auto-maintain lock bump waiting in #546; merging it clears the warning. A new package installed outside the lock must go in `config/venv-extras.txt` with a reason, or into the lock.
+
 ## 2026-12-06 — replay join fixed; what it touched
 
 - The sequence replay used to pair about half of the grep-guard, surface-write-guard and edit-surface-guard blocks with the wrong call. Fixed (joins now match the log line's own detail). The digest's sequence-flag count steps down from the next run; that's the fix, not a change in behaviour.

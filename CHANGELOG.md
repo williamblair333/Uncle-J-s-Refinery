@@ -2,6 +2,10 @@
 
 ---
 
+## 2026-12-06 — health warns when the stack venv drifts from uv.lock
+
+- **Added:** `scripts/lock_drift.py` (`just lock-drift`, and a health step that only warns). It runs `uv sync --locked --dry-run` (never a real sync) and reports packages outside both the lock and `config/venv-extras.txt`, and locked packages at another version. The extras list names what's installed outside the lock on purpose (langfuse, turbovec, pysqlite3 from vendored source); their dependencies are allowed through the venv's own metadata. The hint for drift points at `uv sync --inexact`, never bare `uv sync`, which strips the extras.
+
 ## 2026-12-06 — sequence replay joins each block to the call its log line names
 
 - **Fixed:** `workaround_seq_report.build_replay_events` joined a hook-blocks.log line to the first blocked tool result within 120 s, which was often another guard's block. It now joins only to a call matching the line's own detail (`file=<path>` or `cmd=<command>`); lines without either keep the old behaviour. Checked on 14 days: about half the joins for the three busiest guards were wrong before; every join for them now matches its log line. `replay --log PATH` added, since a worktree has no `state/`.

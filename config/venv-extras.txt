@@ -1,0 +1,6 @@
+# install-langfuse.sh installs the SDK used by the tracing hook.
+langfuse
+# The memory stack uses this vector index, installed outside the lock.
+turbovec
+# install.sh force-reinstalls it from vendored source (same version as the lock), so uv sees a different build.
+pysqlite3
