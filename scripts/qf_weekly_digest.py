@@ -231,7 +231,9 @@ def build_digest(root, home, monday, week, digest_path):
         notes.append("Hook blocks feed missing.")
     # Rotation moves the log, so rows can be combined without deduplication.
     for path in paths:
-        for ts, status, guard in read_feed(path, parse_hook, "Hook blocks", notes):
+        # Archives get their file named, so old unparsed lines aren't read as this week's.
+        label = "Hook blocks" if path == hook_path else f"Hook blocks archive {path.name}"
+        for ts, status, guard in read_feed(path, parse_hook, label, notes):
             if status == "BLOCKED":
                 if start <= ts < end:
                     current[guard] += 1

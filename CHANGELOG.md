@@ -2,6 +2,10 @@
 
 ---
 
+## 2026-12-06 — weekly digest names the archive in parse-warning notes
+
+- **Changed:** `scripts/qf_weekly_digest.py` labels hook-log parse warnings from rotated archives with the file name (`Hook blocks archive hook-blocks.log.20261022 parse warnings (589).`). The W49 dry-run's two unnamed notes (589 and 293) were multi-line commands in archives from May to November, outside the window, and read as alarming. Counts are unchanged; every W49 count was checked against its source.
+
 ## 2026-12-06 — idempotence gate runs 10 feature installers
 
 - **Changed:** `scripts/idempotence-gate.sh` adds dreaming, session-stats, antigravity, cron-catchup, repo-scout and telegram-gateway. Inside the throwaway container it uses fake Telegram secrets, and shims for `gh`, `journalctl` and `curl` (Telegram calls only, including `curl -K -` config on stdin). Gate: pass (62 s).
