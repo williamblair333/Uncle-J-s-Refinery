@@ -3,6 +3,14 @@
 ## 2026-12-06 — PRs through gitea_pr.py meet the install gate
 
 - A branch touching install.sh, install-*.sh, prerequisites.sh, verify.sh, finish-install.sh, features/*/install.sh, hooks/**, features/*/hooks/** or any settings*.json needs a passing clean-machine gate for its HEAD before `gitea_pr.py open` will open it. Run `python3 features/product-quality/first_run_gate.py .` or `just install-gate`, then open. The override, `GITEA_PR_GATE_OVERRIDE=1`, is stamped into the PR body.
+## 2026-12-06 — STANDARDS partials, the gap to "done" for each (q17)
+
+- state-rotation: every state log is now rotated. Left: the jsonl feeds, which need archive-aware readers in the digest and rate limits before they can be capped.
+- clean-machine-gate: PRs opened through the Gitea API (all of ours, now via `scripts/gitea_pr.py`) never meet the `gh pr create` gate. Next: have `gitea_pr.py open` refuse when the branch touches install, hooks or settings and the install gate hasn't passed for that commit, the same way the push gate works.
+- installers-idempotent: 13 feature installers aren't run in the container because they need secrets or services. Next: stub those in the idempotence container.
+- offline-smoke: ask_local isn't covered, because its model listens on the host loopback, which a fresh network namespace can't reach. Next: a stub ask_local backend inside the namespace.
+- incident-to-control: today's incidents all have a control; HANDOFF entries before 2026-12-05 haven't been checked.
+- Others: secrets-out-of-tree waits for #532 (break-glass), kill-switch for the hook review, retrieval-recall-bench for the upgrade-path hook, deps-locked for the MCP npx/uvx pin decision.
 
 ## 2026-12-06 — dreaming's off switch works
 

@@ -11,5 +11,30 @@ file state/dreaming.log 1M 3
 file state/stack-alerts.log 1M 3
 file state/tools-sync.log 1M 3
 file state/qf-state-rotation.log 1M 3
+# 2026-12-06: every other state/*.log a script writes. None is read over a time window; health only names
+# cron-catchup.log and wheelhouse.log in "tail ..." hints. Not here, on purpose: state/hook-blocks.log (it rotates
+# itself at 1 MiB into hook-blocks.log.YYYYMMDD, which the digest reads) and the *.jsonl feeds (the weekly digest
+# and rate limits read them over multi-week windows; capping them needs archive-aware readers first).
+file state/healthcheck-notify.log 1M 3
+file state/scout.log 1M 3
+file state/cron-catchup.log 1M 3
+file state/clean-install-gate.log 1M 3
+file state/clean-install-gate-claude-calls.log 1M 3
+file state/vault-check.log 1M 3
+file state/stats.log 1M 3
+file state/smart-review-classifications.log 1M 3
+file state/qf-alert.log 1M 3
+file state/premortem-unaudited.log 1M 3
+file state/local-claude-proxy.log 1M 3
+file state/local_chat.log 1M 3
+file state/wheelhouse.log 1M 3
+file state/origin-main-regressions.log 1M 3
+file state/qf-drift-audit.log 1M 3
+file state/qf-break-glass-audit.log 1M 3
+file state/qf-weekly-digest.log 1M 3
+file state/qf-rate-limits.log 1M 3
+file state/gpu-watch.log 1M 3
+file state/agy-scratch-clean.log 1M 3
+file state/ci-red-alert.log 1M 3
 file ~/.claude/state/mcp-tool-log.txt 1M 3
 dir state/agy-logs 30d -

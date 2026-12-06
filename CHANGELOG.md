@@ -5,6 +5,9 @@
 ## 2026-12-06 — gitea_pr.py open meets the clean-machine gate
 
 - **Added:** `scripts/gitea_pr.py open` refuses a branch that changes install, hook or settings files unless `.first-run-gate/report.json` passed for that exact HEAD (the report the `gh pr create` gate already reads). `GITEA_PR_GATE_OVERRIDE=1` overrides and says so in the PR body. If git can't answer, it refuses. Tests: 8 new cases in `tests/test_gitea_pr.py`.
+## 2026-12-06 — every state log is rotated; STANDARDS gaps named
+
+- **Changed:** `config/state-rotation.txt` covers the 21 state logs the nightly rotation missed. hook-blocks.log is left out because it rotates itself, and the jsonl feeds because readers need multi-week windows. STANDARDS: state-rotation names its one remaining gap (jsonl feeds), and incident-to-control links `tests/test_gitea_pr.py` for the empty-PR and false-MERGED incidents.
 
 ## 2026-12-06 — verify, health and dream.sh agree on dreaming
 

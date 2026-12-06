@@ -144,13 +144,13 @@ standards:
     bar: Every incident in HANDOFF ends in a regression test or a gate, linked from the entry
     why: medicine's M&M rule — an incident is closed by a control, not a lesson
     status: partial
-    evidence: tests/test_check_bench.py, tests/test_crontab_guard.py, tests/test_post_merge_worktree.py, tests/test_rotate_state.py
+    evidence: tests/test_check_bench.py, tests/test_crontab_guard.py, tests/test_post_merge_worktree.py, tests/test_rotate_state.py, tests/test_gitea_pr.py (the empty-PR and false-MERGED incidents of 2026-12-05). Partial because HANDOFF entries before 2026-12-05 haven't been checked for a linked control
   - id: state-rotation
     area: operations
     bar: Every state/*.jsonl and log is rotated or capped
     why: unbounded logs fill the disk on the Pi first
     status: partial
-    evidence: scripts/rotate_state.py, config/state-rotation.txt, tests/test_rotate_state.py, just rotate-state (cron pending)
+    evidence: scripts/rotate_state.py, config/state-rotation.txt (every state log since 2026-12-06), tests/test_rotate_state.py, just rotate-state, cron daily 04:50 logging to state/qf-state-rotation.log. Partial because the state jsonl feeds are uncapped - the weekly digest and rate limits read them over multi-week windows, so capping them first needs archive-aware readers, as the digest already has for hook-blocks.log
 ideas:
   - id: nightly-chance-sweep
     idea: Run the local-model chance check (scripts/chance_check.py) overnight on the day's turn ends and send the flags, instead of blocking each stop; at a Stop hook it failed (about 4 of 12 flags real, 32 of 120 calls timed out with the GPU busy)
