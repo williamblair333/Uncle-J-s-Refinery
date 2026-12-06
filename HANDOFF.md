@@ -4,6 +4,20 @@
 
 - A sweep of README, HANDOFF and docs/ claims about today's tools and the guards against their code found 4 drifts. Fixed 3: push-guard "shlex" claims in README and RELIABILITY, and the closed grep-guard `in_repo()` caveat. Left 1 on purpose: HANDOFF's "34 repos" drift-audit line is a dated entry that was true when written; the later entry says 35.
 - Everything else checked matched, including the cron times, flags, env vars and paths for the digest, drift audit, rate limits, rotation, qf-alert, recall bench and post-merge hook.
+## 2026-12-06 — gitea_pr timeouts
+
+- A slow Gitea reply now ends `gitea_pr.py` with "request failed on <path>: TimeoutError" and exit 1, not a traceback. Raise `GITEA_TIMEOUT` (seconds, default 60) for a slow compare call on a big branch.
+## 2026-12-06 — a flaky test, fixed
+
+- `test_nested_worktree_is_own_checkout` failed locally while pytest's tmp counter was 300-309: it looked for a bare "30" in a message that includes the tmp path. It now matches "pid 30". CI never hit it, because its runners start the counter fresh.
+## 2026-12-06 — every tracked file is scanned for credentials, in CI
+
+- `just leak-scan` (`scripts/tracked_leak_scan.py`) runs the PR gate's named patterns (`docs/quality-framework/gates/leak_scan.py`) over every tracked file. It prints path:line and the pattern name, never the value, and exits 1 on a finding. The CI step that runs it is a separate PR, because workflow files need William's break-glass. The first full scan (12-06) found 8 matches in 5 files, all fake fixtures. Those files are listed by exact path, each with a reason, in `config/leak-scan-allow.txt`. Add a file there only when its fake credentials are the point of the file.
+- STANDARDS `secrets-out-of-tree` stays partial until that CI step lands. Before this, its evidence (`just audit`) was the invisible-Unicode sweep, not a credential scan.
+## 2026-12-05 — QF crons have an off switch
+
+- Switch a QF cron off on this host with one line, and back on by deleting it: `echo qf-drift-audit >> state/disabled-features`. Tags: `qf-weekly-digest`, `qf-rate-limits`, `qf-drift-audit`, `qf-state-rotation`, `qf-break-glass-audit`, `uncle-j-ci-red-alert`. A switched-off run logs "switched off by state/disabled-features (<tag>)" and exits 0. `--print-cron`, `--install-cron` and the check/dry-run modes still work. `just health` lists everything in that file as "switched off on this host".
+- Still without an off switch (inventory 12-05, `qf-drop/stage4/kill-switch-inventory.md`): most PreToolUse guards (edit-surface, grep, push, credential, delete, stall, publish, self-work budget, verify-before-delegate, preflight), the older uncle-j-* crons and several feature hooks. Hooks are frozen until the Stage 4 hook review, so that's on William's list. `DREAMING_ENABLED=0` is documented but `dream.sh` never reads it.
 
 ## 2026-12-06 — scripts/gitea_pr.py: open and merge PRs with the safety checks built in
 
