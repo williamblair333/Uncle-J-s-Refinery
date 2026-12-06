@@ -2,8 +2,8 @@
 
 ## 2026-12-06 — every tracked file is scanned for credentials, in CI
 
-- `just leak-scan` (`scripts/tracked_leak_scan.py`) runs the PR gate's named patterns (`docs/quality-framework/gates/leak_scan.py`) over every tracked file. It prints path:line and the pattern name, never the value, and exits 1 on a finding. CI runs it in the jscrub-audit job. The first full scan (12-06) found 8 matches in 5 files, all fake fixtures. Those files are listed by exact path, each with a reason, in `config/leak-scan-allow.txt`. Add a file there only when its fake credentials are the point of the file.
-- STANDARDS `secrets-out-of-tree` → done. Before this, its evidence (`just audit`) was the invisible-Unicode sweep, not a credential scan.
+- `just leak-scan` (`scripts/tracked_leak_scan.py`) runs the PR gate's named patterns (`docs/quality-framework/gates/leak_scan.py`) over every tracked file. It prints path:line and the pattern name, never the value, and exits 1 on a finding. The CI step that runs it is a separate PR, because workflow files need William's break-glass. The first full scan (12-06) found 8 matches in 5 files, all fake fixtures. Those files are listed by exact path, each with a reason, in `config/leak-scan-allow.txt`. Add a file there only when its fake credentials are the point of the file.
+- STANDARDS `secrets-out-of-tree` stays partial until that CI step lands. Before this, its evidence (`just audit`) was the invisible-Unicode sweep, not a credential scan.
 
 ## 2026-12-05 — tests can't change the real crontab
 
