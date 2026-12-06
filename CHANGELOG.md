@@ -5,6 +5,9 @@
 ## 2026-12-06 — brief_lint: paths in a content block are text, not read requests
 
 - **Fixed:** `scripts/delegate/brief_lint.py` flagged paths inside a fenced block of literal content (flashcards asking "What belongs in /etc/modprobe.d?") as read requests outside agy's roots, and refused the brief. A fence labelled `content`, `text`, `txt`, `plain`, `md` or `markdown` is now skipped; shell, unlabelled and other fences, and prose, are still checked. Tests in `tests/test_brief_lint.py` cover every label and a read in a bash fence, an unlabelled fence and prose that stays flagged.
+## 2026-12-06 — docs claims checker: named paths and recipes must exist
+
+- **Added:** `scripts/doc_claims.py` (`just doc-claims`, `tests/test_doc_claims.py`): every backticked repo path and every `just <recipe>` in README.md, CLAUDE.md, AGENTS.md and the top-level docs/*.md must exist. A bare file name passes if some tracked file has that name, a partial path if a tracked path ends with it, and a path git would ignore (state/, *.env, settings.local.json) counts as a runtime file. Placeholders, review/, MIME types and dated plans under docs/superpowers/ and docs/proposals/ are out of scope. The test fails only on misses not in `bench/doc-claims-baseline.txt`; today's 74 (82 occurrences) are all references outside this repo (upstream sources, other repos, model and install dirs, Windows-only files, history), each with its reason. No doc line needed fixing.
 ## 2026-12-06 — red/green bench: 5 more skills (round 3)
 
 - **Added:** cases for prior-art-check, product-focus-review, first-run-gate, referee and auditor, the next most-used global skills without one (14, 13, 13, 11, 11 Skill calls). All 5 grade red FAIL / green pass; 0 green failures; no grader changes. 22 of 87 global skills now have a case.
