@@ -5,6 +5,18 @@
 
 - grep-guard resolves loop and `$(…)` file lists to real paths. All outside the repo: allowed. Any inside: each path judged by the usual source rule. Unsupported shapes (other expansions, more than one list in a word) keep the old conservative verdict. Bench: `~/qf-drop/stage4/grepguard-outside-ab2.jsonl`. After review: partly resolved lists, /proc, missing and symlinked paths use the old rule.
 
+## 2026-12-06 — grep-guard and edit-surface-guard fail closed without jq
+
+- Approved by William 12-06 (q63 item 1). Without jq on PATH, both guards now exit 2: Claude Code blocks the call and shows "jq not found … install jq". Before, exit 1 let every call through. With jq present nothing changes: a replay of 421 real calls gave identical decisions. If a host ever lacks jq, install it with `!sudo apt install jq` (a human-run command; the guards block the session's own calls until then). Both hooks also block when jq errors or the input isn't a JSON object, and a deny can no longer fail open while being printed.
+
+
+## 2026-12-06 — --no-ci is opt-in per repo
+
+- To let `gitea_pr merge --no-ci` work for a new repo with no CI, add `owner/name` to `config/gitea-no-ci-repos.txt` in a PR. A repo that later gains any CI (even webhook CI the helper can't see) must be removed from the list.
+
+## 2026-12-06 — gitea_pr merge --no-ci for repos without CI
+
+- `gitea_pr.py --repo bill/<repo> merge <pr> --no-ci` merges a repo that has no CI (qf-voice and others), where plain `merge` stops on "CI state is pending". It's allowed only when neither the PR's base ref nor its head commit has any CI file (`.gitea/workflows/**`, `.github/workflows/**`, `.forgejo/workflows/**`, `.gitea/scoped_workflows/**`, `.woodpecker/**`, `.woodpecker.y(a)ml`, `.drone.yml`; read through the recursive git tree, refusing if the tree is truncated or the ref is unreadable) and the head has zero statuses (Gitea's `statuses: null` counts as zero). Statuses are re-read just before the POST. `merge-when-ready --no-ci` applies the same checks per PR. Any failed check refuses (fail closed). Same head pinning and lost-reply re-read as plain merge. No more raw-API merges for those repos.
 ## 2026-12-06 — incident controls audited: 106 still without one
 
 - `bench/incident-controls.md` maps 188 past incidents to their controls; 106 have a proposed control and none yet. Work them down a few per PR, cheapest first. The live bug it found (brief_lint reading literal flashcard paths as read requests) is fixed by #563; merge this PR after #563. docs/quality-framework/** is a protected path, so this PR needs William's break-glass.

@@ -6,6 +6,17 @@
 
 - **Fixed:** grep-guard now traces where a loop variable, `$(find …)`, `$(echo …)` or `$(printf '%s\n' …)` list points. If every path is outside the session's repo, the read is allowed, as the guard's message always promised (`for t in /opt/proj/<other>/*.txt; do cat "$t"; done`). A list that reaches the repo is judged path by path by the usual rule, so repo source (a glob, `..`, or a symlink outside that resolves into the repo) is still denied, and non-source repo files stay allowed. A loop variable inside a longer word (`$r/.claude/preflight.toml`) expands to the real paths. 23 cases, 8 red on main (4 false blocks, 4 reads of repo source main missed: via a symlink, a `$(find)` or `$(printf)` list, or a glob that also matches outside files). 3 more cases cover false blocks a first draft added. Replay of 3,000 real Bash calls: 1 decision changed (a false block of out-of-repo scripts, now allowed), 0 new denies. Review fix: a loop list with any item the guard can't resolve makes the variable risky again (old rule), paths under /proc, missing targets and any symlink in the chain fall back to the old rule, and three false blocks the first version added are gone (`$(printf '%s\n')` with no items, `$(find)` over a missing dir, a quoted multi-item non-source list). 9 more cases, all red on the previous head; the replay still shows 1 deny→allow and 0 allow→deny.
 
+## 2026-12-06 — guards fail closed without jq
+
+- **Fixed:** grep-guard and edit-surface-guard exit 2 (block) instead of 1 (shown, not blocked) when jq is missing. Tests pin the block with no jq, and deny/allow cases with jq present. Second review: a jq that is present but fails, or stdin that isn't a JSON object (`{not json`, `[]`), now blocks (exit 2) instead of allowing, and a deny whose `jq -n` fails falls back to a fixed deny JSON or exit 2. 18 cases red on the first version.
+
+
+## 2026-12-06 — gitea_pr --no-ci: per-repo allowlist and base re-check (review r3)
+
+- **Changed:** `--no-ci` now works only for repos listed in the tracked `config/gitea-no-ci-repos.txt` (bill/autark, bill/qf-voice), with no per-call override, because workflow detection is path-only and can't see scoped workflows, custom WORKFLOW_DIRS, `pull_request_target` or webhook CI. After the status reads the base branch is re-read, and a base that moved stops the merge. Known limit, documented in RUNBOOKS: a status landing between the last read and the merge POST can't be caught client-side. 5 new tests red on the old code; 49 pass.
+## 2026-12-06 — gitea_pr merge --no-ci
+
+- **Added:** `merge --no-ci` (and `merge-when-ready --no-ci`) for repos with no CI files on the PR's base ref or head commit and no statuses on the head (live Gitea's `statuses: null` included). Statuses are re-checked just before the POST. Otherwise it refuses with `STOP:` and the reason. Six new tests in `tests/test_gitea_pr.py`.
 ## 2026-12-06 — incident-to-control audit
 
 - **Added:** `bench/incident-controls.md` (moved from docs/quality-framework/ to bench/ at William's request, 2026-12-06): every incident in HANDOFF and CHANGELOG before 2026-12-05 (188), each with its regression test or gate (81) or a proposed control (107). `tests/test_incident_regressions.py` adds 2: grep-guard allows a read of an installed dependency (passes), and brief_lint treating literal flashcard paths as read requests (a live bug, fixed by #563; this PR must merge after #563).
