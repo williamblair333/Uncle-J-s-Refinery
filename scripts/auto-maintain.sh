@@ -42,11 +42,12 @@ log() {
 }
 info() { log "INFO  $*"; }
 warn() { log "WARN  $*"; }
+feature_disabled() { grep -qxF "$1" "$PROJ_ROOT/state/disabled-features" 2>/dev/null; }
 
 for arg in "$@"; do
     [[ "$arg" == "--dry-run" ]] && DRY_RUN=1
 done
-if [[ "$DRY_RUN" -eq 0 ]] && grep -qxF "uncle-j-auto-maintain" "$PROJ_ROOT/state/disabled-features" 2>/dev/null; then
+if [[ "$DRY_RUN" -eq 0 ]] && feature_disabled "uncle-j-auto-maintain"; then
     printf 'switched off by state/disabled-features (%s)\n' "uncle-j-auto-maintain"
     exit 0
 fi
@@ -608,6 +609,36 @@ else
         info "jdocmunch reindex step ok — outcome in state/jdocmunch-reindex.log"
     else
         warn "jdocmunch reindex failed (non-fatal — 01:30 cron will retry)"
+    fi
+fi
+
+# ── Post-upgrade recall bench ─────────────────────────────────────────────────
+if feature_disabled recall-bench; then
+    info "Recall bench switched off by state/disabled-features (recall-bench)"
+elif [[ "$DRY_RUN" -eq 1 && "${#PACKAGES_TO_UPGRADE[@]}" -gt 0 ]]; then
+    info "DRY RUN: would run recall bench"
+elif [[ "$UPGRADED" -eq 1 ]]; then
+    python3 "$PROJ_ROOT/scripts/recall_bench.py" run --record-history >> "$LOG" 2>&1
+    RECALL_RC=$?
+    if [[ "$RECALL_RC" -eq 1 ]]; then
+        warn "Recall bench dropped below the fixed baseline — see $LOG"
+    fi
+    # Exit 1 still means scoring completed and the history entry was saved.
+    if [[ "$RECALL_RC" -le 1 ]]; then
+        RECALL_SUMMARY=$(python3 "$PROJ_ROOT/scripts/recall_bench.py" compare 2>> "$LOG")
+        case $? in
+            0) info "$RECALL_SUMMARY" ;;
+            3)
+                warn "$RECALL_SUMMARY"
+                if [[ -n "${TELEGRAM_BOT_TOKEN:-}" && -n "${TELEGRAM_CHAT_ID:-}" ]]; then
+                    (source "$PROJ_ROOT/lib/notify.sh" && notify_send_text "$RECALL_SUMMARY") >> "$LOG" 2>&1 ||
+                        warn "Recall bench alert failed (non-fatal)"
+                fi
+                ;;
+            *) warn "Recall bench comparison failed (non-fatal) — see $LOG" ;;
+        esac
+    else
+        warn "Recall bench failed (non-fatal, exit $RECALL_RC) — see $LOG"
     fi
 fi
 

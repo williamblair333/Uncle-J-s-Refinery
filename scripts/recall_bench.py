@@ -4,7 +4,7 @@
 import argparse
 import ast
 from datetime import date
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 import io
 import json
 import os
@@ -36,6 +36,9 @@ TRACKED = {
 }
 PROBE_ID = re.compile(r"(?:code|docs|memory)-[0-9]+")
 WORD_SPAN = re.compile(WORD)
+HISTORY_PATH = Path("bench/recall-history.jsonl")
+HISTORY_METRICS = {target: target.replace("-", "_") for target in TARGETS}
+DEFAULT_MAX_DROP = Decimal("0.05")
 
 
 def probe_path(root, target):
@@ -243,6 +246,40 @@ def compare_baseline(scores, baseline):
     return int(bool(regressions))
 
 
+def compare_history(root, max_drop):
+    history = root / HISTORY_PATH
+    try:
+        lines = [line for line in history.read_text(encoding="utf-8").splitlines() if line.strip()]
+        if len(lines) < 2:
+            print("Recall bench: no baseline in run history")
+            return 0
+        previous, current = (json.loads(line, parse_float=Decimal) for line in lines[-2:])
+        if not isinstance(previous, dict) or not isinstance(current, dict):
+            raise ValueError("history entries must be JSON objects")
+        drops = []
+        compared = False
+        for target, metric in HISTORY_METRICS.items():
+            if metric in previous and metric in current:
+                compared = True
+                before = Decimal(str(previous[metric]))
+                after = Decimal(str(current[metric]))
+                if not (0 <= before <= 1 and 0 <= after <= 1):
+                    raise ValueError(f"invalid recall for {target}")
+                if before - after > max_drop:
+                    drops.append(f"{target} {before:.2%} → {after:.2%}")
+    except FileNotFoundError:
+        print("Recall bench: no baseline in run history")
+        return 0
+    except (OSError, ValueError, TypeError, InvalidOperation) as error:
+        print(f"Recall bench: could not compare history ({error})", file=sys.stderr)
+        return 2
+    if drops:
+        print(f"Recall bench regression (drop > {max_drop:.1%}): {', '.join(drops)}")
+        return 3
+    print("Recall bench: no regression" if compared else "Recall bench: no baseline for shared metrics")
+    return 0
+
+
 def run(args, root, commands):
     selected = (args.target,) if args.target else tuple(TARGETS)
     index_root = args.index_root.expanduser().resolve() if args.index_root is not None else None
@@ -277,6 +314,16 @@ def run(args, root, commands):
             print(f"{target}: {LOCK_RETRIES['count']} search(es) retried while memweave's store was locked by a sync")
         LOCK_RETRIES["count"] = 0
 
+    if args.record_history:
+        entry = {"date": date.today().isoformat(), "event": "recall bench run"}
+        entry.update({HISTORY_METRICS[target]: score["recall"] for target, score in scores.items()})
+        try:
+            with (root / HISTORY_PATH).open("a", encoding="utf-8") as stream:
+                stream.write(json.dumps(entry) + "\n")
+        except OSError as error:
+            print(f"Recall bench: could not record history ({error})", file=sys.stderr)
+            return 2
+
     if args.update_baseline:
         write_json(baseline_path, {**baseline, **scores})
         return 0
@@ -288,6 +335,16 @@ def positive_int(value):
     if number < 1:
         raise argparse.ArgumentTypeError("expected a positive integer")
     return number
+
+
+def drop_fraction(value):
+    try:
+        fraction = Decimal(value)
+    except InvalidOperation:
+        raise argparse.ArgumentTypeError("expected a number from 0 to 1") from None
+    if not fraction.is_finite() or not 0 <= fraction <= 1:
+        raise argparse.ArgumentTypeError("expected a number from 0 to 1")
+    return fraction
 
 
 def main(argv=None, *, root=ROOT, commands=None):
@@ -305,11 +362,19 @@ def main(argv=None, *, root=ROOT, commands=None):
     score.add_argument("--index-root", type=Path,
                        help="Checkout to resolve in the indexes (defaults to the main checkout)")
     score.add_argument("--update-baseline", action="store_true")
+    score.add_argument("--record-history", action="store_true",
+                       help="Append all four recall@5 scores to run history")
+    compare = subparsers.add_parser("compare", help="Compare the two latest history entries")
+    compare.add_argument("--max-drop", type=drop_fraction, default=DEFAULT_MAX_DROP)
     args = parser.parse_args(argv)
     root = root.resolve()
+    if args.command == "compare":
+        return compare_history(root, args.max_drop)
     if args.command == "run":
         if args.update_baseline and args.k != 5:
             parser.error("--update-baseline requires --k 5")
+        if args.record_history and (args.target or args.k != 5):
+            parser.error("--record-history requires all targets at --k 5")
         return run(args, root, commands or {name: spec[0] for name, spec in SERVERS.items()})
 
     target = args.target
