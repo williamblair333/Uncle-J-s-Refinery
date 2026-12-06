@@ -10,6 +10,9 @@
   - Writes into the main checkout: session-edit-guard.
   - A blocked delete routed around: the workaround-scan Stop hook.
   - **Still open:** an empty PR opened after a blocked commit (needs a "branch has commits ahead of base" check before a PR is opened), and the merge script that logged MERGED on a refusal (fixed to exit 1 on any non-200, but it lives in review/ with no test).
+## 2026-12-05 — install.sh cron lines use $HOME
+
+- The three cron lines that put `~/.local/bin` on PATH (jcodemunch and jdocmunch reindex, auto-maintain) said `/home/bill`. They now expand `$HOME` at install time, so they're right on tc-vmh-02 (user william). install.sh adds a line only when its tag is missing, so an existing wrong line stays: on tc-vmh-02, delete the three `uncle-j-*` tagged lines (`crontab -e`) and re-run `./install.sh --non-interactive`. On dma64 nothing changes ($HOME is /home/bill).
 
 ## 2026-12-05 — post-merge hook skips linked worktrees
 

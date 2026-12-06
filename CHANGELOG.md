@@ -5,6 +5,9 @@
 ## 2026-12-05 — test suite guard for the real crontab
 
 - **Added:** `tests/conftest.py` crontab guard (read-only pass-through, exit 97 on any change) and `tests/test_crontab_guard.py`. HANDOFF lists today's incidents and their controls; STANDARDS `incident-to-control` evidence points at the tests.
+## 2026-12-05 — install.sh cron PATH follows the installing user
+
+- **Fixed:** the reindex and auto-maintain cron lines in `install.sh` use `$HOME/.local/bin`, not a hard-coded `/home/bill/.local/bin` (tc-vmh-02 hand-back). Test: `tests/test_install_cron_home.py`.
 
 ## 2026-12-05 — post-merge hook acts only for the main checkout
 
