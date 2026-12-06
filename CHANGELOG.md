@@ -2,6 +2,11 @@
 
 ---
 
+## 2026-12-06 — memory search finds exact phrases again
+
+- **Fixed:** `scripts/memweave/mw_search.py` (the CLI and the MCP memory_search) sets the hybrid blend to vector 0.6 / text 0.4 with min_score 0.2. memweave's defaults (0.7 / 0.3, min 0.35) capped a keyword-only hit at 0.3, under the cutoff, so exact-phrase lookups returned nothing. Memory recall@5 27.5 % → 77.5 % (exact phrases), 46.7 % → 53.3 % (paraphrases). 0.5/0.5 was rejected: it scored 0 % on paraphrases at the default cutoff.
+- **Added:** a second memory bench track, `memory-paraphrase` (15 hand-written probes in private state), baseline 53.3 %. Tests: `tests/test_mw_search_config.py`, updated `tests/test_recall_bench.py`.
+
 ## 2026-12-06 — host drift report (hand-run)
 
 - **Added:** `scripts/host_report.py` + `just host-report [--fetch] [--print]`: this host's Refinery checkout state (head, branch, behind/ahead origin/main, dirty, unpushed) to `state/host-reports/<host>.json`. healthcheck gets a "host drift" step that warns on behind >5, unpushed, dirty or a report older than 7 days. No network unless `--fetch`, no cron or hook. Off switch: `host-report` in `state/disabled-features`. Tests: `tests/test_host_report.py`.
