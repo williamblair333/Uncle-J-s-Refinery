@@ -1,6 +1,6 @@
 # Incident controls before 2026-12-05
 
-This audit reviewed HANDOFF and CHANGELOG for reported operational failures before 2026-12-05. It records **188 incidents**, with a regression test or gate found for **82** and **106** still without a verified control, including **1** with strict-xfail reproductions (the flashcard brief_lint case was fixed by #563 on 2026-12-06).
+This audit reviewed HANDOFF and CHANGELOG for reported operational failures before 2026-12-05. It records **188 incidents**, with a regression test or gate found for **87** and **101** still without a verified control, including **1** with strict-xfail reproductions (the flashcard brief_lint case was fixed by #563 on 2026-12-06).
 
 Dates use the recorded incident date where available and otherwise the entry date. Repeated reports of the same failure are grouped. A control must exercise the failure mode or check the relevant invariant. The audit checked current repository evidence and ran only the new tests. Forge rules and host deployment were assessed from the records. The table links back to the incident headings and the current controls.
 
@@ -113,7 +113,7 @@ Dates use the recorded incident date where available and otherwise the entry dat
 | 2026-10-19 | Pi Wi-Fi outage made the host unreachable. | [2026-10-19 (ha-pi-01) — Wi-Fi outage fixed on host; PR branch ready but not pushed](../../HANDOFF.md#L2081) | none found |
 | 2026-10-19 | Gitea was down while the Pi fix was ready to push. | [2026-10-19 (ha-pi-01) — Wi-Fi outage fixed on host; PR branch ready but not pushed](../../HANDOFF.md#L2081) | none found |
 | 2026-10-18 | Overnight crons never ran while the host was powered off. | [2026-10-18 — cron catch-up installed](../../HANDOFF.md#L2098) | [`tests/test_cron_catchup.py::test_overnight_gap_runs_nightly_jobs_in_schedule_order`](../../tests/test_cron_catchup.py#L35) |
-| 2026-10-18 | Session-stats cron exceeded Langfuse's maximum request limit. | [2026-10-18 — cron catch-up installed](../../HANDOFF.md#L2098) | none found |
+| 2026-10-18 | Session-stats cron exceeded Langfuse's maximum request limit. | [2026-10-18 — cron catch-up installed](../../HANDOFF.md#L2098) | [`tests/test_past_incidents_5.py::test_session_stats_respects_langfuse_page_limit`](../../tests/test_past_incidents_5.py#L148) |
 | 2026-10-17 | Surface-write guard matched cp inside mcp and blocked a read-only call. | [2026-10-17 — live_preview stack tool (from the CLI-Anything review)](../../HANDOFF.md#L2269) | [`tests/test_surface_write_guard.py::test_widening_does_not_block_ordinary_work[claude-mcp-add-abs]`](../../tests/test_surface_write_guard.py#L190) |
 | 2026-10-16 | Guard tests wrote about 1,200 entries to the live hook log. | [2026-10-16 (afternoon) — just-do-it skill; guard false positives; referee retry](../../HANDOFF.md#L2316) | [`tests/test_grep_guard.py::test_denials_do_not_reach_the_live_log`](../../tests/test_grep_guard.py#L39) |
 | 2026-10-16 | Surface/edit guards blocked scratch writes; surface guard interpreted non-executable heredoc prose. | [2026-10-16 (afternoon) — just-do-it skill; guard false positives; referee retry](../../HANDOFF.md#L2316) | [`tests/test_surface_write_guard.py::test_scratch_writes_under_tmp_allowed`](../../tests/test_surface_write_guard.py#L332)<br>[`tests/test_surface_write_guard.py::test_cat_heredoc_body_is_not_scanned`](../../tests/test_surface_write_guard.py#L429)<br>[`tests/test_edit_surface_guard.py::test_non_surface_and_tmp_scratch_allowed`](../../tests/test_edit_surface_guard.py#L61) |
@@ -135,7 +135,7 @@ Dates use the recorded incident date where available and otherwise the entry dat
 | 2026-08-13 | grep-guard command newlines created malformed block log records. | [2026-08-13 — finished the hook-blocks review, and it found two guard bugs](../../HANDOFF.md#L3877) | [`tests/test_grep_guard.py::test_multiline_blocked_command_logs_exactly_one_line`](../../tests/test_grep_guard.py#L151) |
 | 2026-08-08 | Windows project MCP config shadowed Linux user entries and killed five servers at session start. | [2026-08-08 — fix: unshare the Windows .mcp.json (stack servers absent on Linux)](../../HANDOFF.md#L3943) | none found |
 | 2026-08-08 | Doc reindex treated .summary.json sidecars as repositories and failed. | [2026-08-08 — fix: jdocmunch-reindex .summary.json sidecar](../../HANDOFF.md#L3969) | none found |
-| 2026-08-08 | Shared Windows settings overwrote working Linux hook commands. | [2026-08-08 — fix: restore Linux project hooks + repair global force-rules Stop command](../../HANDOFF.md#L3989) | none found |
+| 2026-08-08 | Shared Windows settings overwrote working Linux hook commands. | [2026-08-08 — fix: restore Linux project hooks + repair global force-rules Stop command](../../HANDOFF.md#L3989) | [`tests/test_past_incidents_5.py::test_project_session_hooks_use_linux_commands`](../../tests/test_past_incidents_5.py#L208) |
 | 2026-08-08 | An embedded newline made the global Stop hook run its identifying tag as a command. | [2026-08-08 — fix: restore Linux project hooks + repair global force-rules Stop command](../../HANDOFF.md#L3989) | none found |
 | 2026-08-07 | A Stop rule repeatedly blocked a live turn and moved the retry-cap key. | [2026-08-07 — fix: force-rules brick bug + remove terse-reply rule](../../HANDOFF.md#L4012) | none found |
 | 2026-08-04 | A stack upgrade crossed the approval gate without the gate firing. | [2026-08-04 (session 7) — the upgrade landed; the gate that should have caught it did not](../../HANDOFF.md#L4122) | none found |
@@ -158,7 +158,7 @@ Dates use the recorded incident date where available and otherwise the entry dat
 | 2026-06-17 | Dreaming cron failed on oversized trace JSON, string observations and a missing Telegram token. | [2026-06-17 — fix(dreaming): unblock synthesis — ARG_MAX, string-observation crash, notify abort](../../HANDOFF.md#L4943) | none found |
 | 2026-06-16 | Pin-canary cron depended on a Claude session and failed unattended. | [2026-06-16 — fix(pin-canary): direct Python call, no Claude Code session required](../../HANDOFF.md#L4989) | none found |
 | 2026-06-16 | Healthcheck false failures repeatedly sent users through install.sh. | [2026-06-16 — fix(healthcheck): eliminate install.sh re-run loop](../../HANDOFF.md#L5036) | none found |
-| 2026-06-16 | Post-merge parent calculation pointed outside the checkout. | [2026-06-16 — fix(post-merge-hook): PROJ_ROOT depth off-by-one (introduced in PR #78)](../../HANDOFF.md#L5065) | none found |
+| 2026-06-16 | Post-merge parent calculation pointed outside the checkout. | [2026-06-16 — fix(post-merge-hook): PROJ_ROOT depth off-by-one (introduced in PR #78)](../../HANDOFF.md#L5065) | [`tests/test_past_incidents_5.py::test_post_merge_hook_writes_state_inside_checkout_not_git_dir`](../../tests/test_past_incidents_5.py#L138) |
 | 2026-06-14 | Telegram poll offset froze for 22 days, flooding the queue while another consumer advanced it. | [2026-06-14 — Telegram offset freeze resolved live + drain helper hardened (PR D)](../../HANDOFF.md#L5113) | [`tests/test_tg_security.py::test_record_then_read_approve`](../../tests/test_tg_security.py#L426)<br>[`scripts/telegram-gateway-poll.sh`](../../scripts/telegram-gateway-poll.sh) |
 | 2026-06-14 | A live incident-response probe using a negative offset discarded pending Telegram updates. | [2026-06-14 — Telegram offset freeze resolved live + drain helper hardened (PR D)](../../HANDOFF.md#L5113) | [`scripts/telegram-drain-offset.sh`](../../scripts/telegram-drain-offset.sh) (default inspection sends no offset and gates confirmation behind --confirm) |
 | 2026-06-14 | Memory export indexed injected skill bodies as conversation content. | [2026-06-14 — memweave corpus de-noised (skill-body filter) + uv.lock committed](../../HANDOFF.md#L5184) | [`tests/test_memweave_export.py::test_iter_turns_drops_skill_body_injection`](../../tests/test_memweave_export.py#L106) |
@@ -188,11 +188,11 @@ Dates use the recorded incident date where available and otherwise the entry dat
 | 2026-05-25 | MemPalace MCP was unavailable until Claude Code restarted. | [Current state (2026-05-25)](../../HANDOFF.md#L6916) | none found |
 | 2026-05-23 | HNSW link-list files grew to hundreds of GB and damaged the store. | [Current state](../../HANDOFF.md#L6996) | none found |
 | 2026-05-23 | Simultaneous session ends sent duplicate Telegram warnings. | [What happened (2026-05-15 → 2026-05-20)](../../HANDOFF.md#L7078) | none found |
-| 2026-05-21 | The Telegram gateway repeatedly notified on one rate-limit condition. | [What happened (2026-05-15 → 2026-05-20)](../../HANDOFF.md#L7078) | none found |
+| 2026-05-21 | The Telegram gateway repeatedly notified on one rate-limit condition. | [What happened (2026-05-15 → 2026-05-20)](../../HANDOFF.md#L7078) | [`tests/test_past_incidents_5.py::test_telegram_gateway_notifies_once_per_rate_limit_poll`](../../tests/test_past_incidents_5.py#L113) |
 | 2026-05-20 | Telegram gateway could not parse any polled updates after a heredoc consumed stdin. | [2026-05-20 (session 5)](../../HANDOFF.md#L7133) | none found |
 | 2026-05-20 | The installed jcodemunch MCP was shadowed by an older local registration. | [What happened (2026-05-15 → 2026-05-20)](../../HANDOFF.md#L7078) | [`tests/test_doctor_mcp_scope.py::test_fix_removes_from_the_right_scope_in_the_right_dir`](../../tests/test_doctor_mcp_scope.py#L76) |
 | 2026-05-20 | Install ended with a false-negative healthcheck before Claude restarted. | [What happened (2026-05-15 → 2026-05-20)](../../HANDOFF.md#L7078) | none found |
-| 2026-05-20 | Stop notifications fired for every interactive and automated session. | [What happened (2026-05-15 → 2026-05-20)](../../HANDOFF.md#L7078) | none found |
+| 2026-05-20 | Stop notifications fired for every interactive and automated session. | [What happened (2026-05-15 → 2026-05-20)](../../HANDOFF.md#L7078) | [`tests/test_past_incidents_5.py::test_session_notify_skips_without_opt_in_env`](../../tests/test_past_incidents_5.py#L47) |
 | 2026-05-20 | Rotating authentication caused Telegram gateway API calls to receive 401s. | [What happened (2026-05-15 → 2026-05-20)](../../HANDOFF.md#L7078) | none found |
 
 ## Incidents still needing a control
@@ -245,7 +245,6 @@ Dates use the recorded incident date where available and otherwise the entry dat
 - **2026-10-19 · A live Gitea credential was pasted in chat.** Run a credential scan before sending chat text that includes terminal output.
 - **2026-10-19 · Pi Wi-Fi outage made the host unreachable.** Exercise watchdog loss, recovery and cooldown under a fake clock.
 - **2026-10-19 · Gitea was down while the Pi fix was ready to push.** Probe forge reachability and alert after consecutive failed checks.
-- **2026-10-18 · Session-stats cron exceeded Langfuse's maximum request limit.** Stub Langfuse to reject limits above 100 and assert the report runs.
 - **2026-09-22 · First-run gate required a brief that it had copied outside the git-visible tree.** Create a fixture repo with no brief and assert the generated copy is visible to the gate.
 - **2026-09-20 · Quality gate reported green despite failing evidence checks.** Run the evidence gate on the original false-green case and assert a failing gate result.
 - **2026-08-28 · 07:00 freshness job paged nightly about work a later cron had yet to do.** Check a cron fixture orders the freshness report after all prerequisite jobs.
@@ -254,7 +253,6 @@ Dates use the recorded incident date where available and otherwise the entry dat
 - **2026-08-13 · CI signal stopped reflecting the relevant branch state.** Use a fixture with runs from multiple refs and assert status selects the target ref and head.
 - **2026-08-08 · Windows project MCP config shadowed Linux user entries and killed five servers at session start.** Run a clean Linux settings-scope check against a fixture with Windows project overrides.
 - **2026-08-08 · Doc reindex treated .summary.json sidecars as repositories and failed.** Supply a manifest and its summary sidecar and assert the drift scanner sees one repo.
-- **2026-08-08 · Shared Windows settings overwrote working Linux hook commands.** Assert the tracked Linux settings start hooks with the Linux interpreter in a platform fixture.
 - **2026-08-08 · An embedded newline made the global Stop hook run its identifying tag as a command.** Execute the rendered Stop command against stubs and assert the identifying tag is a comment.
 - **2026-08-07 · A Stop rule repeatedly blocked a live turn and moved the retry-cap key.** Replay a transcript with injected block feedback and assert the second Stop passes.
 - **2026-08-04 · A stack upgrade crossed the approval gate without the gate firing.** Feed a changelog fixture with the observed digest-field breaking change to the upgrade gate and require a blocking verdict.
@@ -274,7 +272,6 @@ Dates use the recorded incident date where available and otherwise the entry dat
 - **2026-06-17 · Dreaming cron failed on oversized trace JSON, string observations and a missing Telegram token.** Run the formatter with a large mixed trace fixture and notification disabled.
 - **2026-06-16 · Pin-canary cron depended on a Claude session and failed unattended.** Run the canary with Claude absent from PATH and the embedder stubbed.
 - **2026-06-16 · Healthcheck false failures repeatedly sent users through install.sh.** Feed the known-good install fixture to healthcheck and assert it does not request reinstall.
-- **2026-06-16 · Post-merge parent calculation pointed outside the checkout.** Invoke the hook from its real nested location in a fixture and assert checkout root resolution.
 - **2026-06-13 · Healthcheck falsely reported DuckDB down by misreading CLI checkmarks.** Parse a fixture with a successful DuckDB checkmark and assert healthy.
 - **2026-06-13 · Reliability install crashed when it reached the retired turbovecdb block.** Run the installer with legacy dependencies absent and assert later sections execute.
 - **2026-06-13 · A uv upgrade broke the installer’s pysqlite3 build path.** Exercise dependency installation with a stub uv that lacks the removed subcommand.
@@ -299,8 +296,6 @@ Dates use the recorded incident date where available and otherwise the entry dat
 - **2026-05-25 · MemPalace MCP was unavailable until Claude Code restarted.** Run a read-only MCP readiness check at the end of repair.
 - **2026-05-23 · HNSW link-list files grew to hundreds of GB and damaged the store.** Assert repeated fixture index updates preserve queryability and bound segment growth.
 - **2026-05-23 · Simultaneous session ends sent duplicate Telegram warnings.** Trigger two Stop events within fifteen seconds under a fake clock and require one send.
-- **2026-05-21 · The Telegram gateway repeatedly notified on one rate-limit condition.** Feed repeated rate-limit events and assert one notification per throttle window.
 - **2026-05-20 · Telegram gateway could not parse any polled updates after a heredoc consumed stdin.** Replay a gateway poll and notification using fixture replies and fake curl.
 - **2026-05-20 · Install ended with a false-negative healthcheck before Claude restarted.** Exercise a known-good install with the old process still running and assert the report requests restart.
-- **2026-05-20 · Stop notifications fired for every interactive and automated session.** Assert a fake sender is silent without opt-in and sends once with opt-in.
 - **2026-05-20 · Rotating authentication caused Telegram gateway API calls to receive 401s.** Replay a stale authorization response and assert the failure is surfaced without losing the queued request.
