@@ -5,6 +5,9 @@
 ## 2026-12-06 — regression tests for a third set of past incidents
 
 - **Added:** `tests/test_past_incidents_3.py`, five tests. `dream.sh`'s formatter runs on about 800 KB of traces with string observations. `pin-canary.sh` pins with no `claude` on PATH. With every MCP server down, health hints a restart and never `run:`. The three Langfuse checks skip when `LANGFUSE_PUBLIC_KEY` is absent. auto-maintain runs both reindexers non-fatally after its last committing step.
+## 2026-12-06 — regression tests for five past incidents
+
+- **Added:** `tests/test_past_incidents.py`, five tests that each reproduce a recorded failure. A fresh install-guardrails run hit an undefined helper. The doc reindex treated a `.summary.json` sidecar as a repo. Health misread `claude mcp list`'s ✔ as down. The Stop hook unlinked global skills. A just recipe broke on an apostrophe; this one is a ratchet that lists 48 recipes still exposed. Each test was red against the pre-fix code.
 ## 2026-12-06 — gitea_pr: transient read errors while waiting are retried
 
 - **Fixed:** `scripts/gitea_pr.py merge-when-ready` gave up on PR #569 after one Gitea read `TimeoutError` although the PR was fine. Reads that get no answer (`GiteaTransientError`: timeouts, connection errors) are now retried until the deadline, and the count is printed. A merge POST with no reply re-reads the PR before deciding. Five new tests in `tests/test_gitea_pr.py`, all red against the old script.
