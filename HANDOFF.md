@@ -1,5 +1,11 @@
 # Handoff — Uncle J's Refinery
 
+## 2026-12-05 — push-runs-tests preflight gate
+
+- After two failing pushes on 2026-12-05 (3c09143, e58ecc6), the push preflight now runs tests touching branch and tracked working-tree changes. A selected test failure or timeout blocks the push.
+- Covers sessions with the preflight-gate hook installed via `install-reliability.sh`. The full suite still runs in CI.
+- **Over the 90 s budget is not a dead end:** commit everything, then `python3 scripts/preflight_push_tests.py --full` (no time limit). A pass is recorded for that exact clean HEAD in the worktree's git dir, and the next push of it is allowed; a new commit or an uncommitted edit makes it stale.
+
 ## 2026-12-05 — freeplay session-age warning
 
 - A freeplay session open since 2026-12-01 kept Heretic, chatterbox, whisper, and searxng down for four days and broke 10 GPU tests locally.

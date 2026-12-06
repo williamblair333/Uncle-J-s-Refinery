@@ -2,6 +2,11 @@
 
 ---
 
+## 2026-12-05 — push-runs-tests preflight gate
+
+- Added a push preflight that runs tests touching changed files and blocks the push on failure or timeout.
+- Covers sessions with the preflight-gate hook installed via `install-reliability.sh`. The full suite still runs in CI.
+
 ## 2026-12-05 — freeplay session-age warning
 
 - A freeplay session open since 2026-12-01 kept Heretic, chatterbox, whisper, and searxng down for four days and broke 10 GPU tests locally.
