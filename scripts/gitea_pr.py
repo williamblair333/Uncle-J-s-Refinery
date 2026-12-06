@@ -2,13 +2,13 @@
 """Standard-library CLI for Gitea pull request workflows.
 
 Runbook gate. New recipes, entry points, schedules, and feature installers
-require a Runbook in a README or docs page changed by the proposed head branch,
-or in an existing top-level README or docs page that names each new entry point
-by its repo-relative path and each new recipe or module as `just <name>`.
+require a Runbook section in the top-level README, a docs page, or a changed
+nested README. The section must name each new entry point by its repo-relative
+path and each new recipe or module as `just <name>`.
 Module recipes can also be named as `just <module>::<recipe>` or
 `just <module> <recipe>`.
-For schedules, an existing Runbook must name the scheduled script path or
-`just <recipe>`. Schedules without an identifiable command require a changed doc.
+The section must also name scheduled commands. Schedules without an
+identifiable command require a changed doc.
 Document Get inputs, Install, Configure, Verify, and Undo, with a configuration
 knob or an explanation in Configure when there are no settings. Set
 GITEA_PR_NO_RUNBOOK to a reason to override the gate and record it in the PR.
@@ -414,6 +414,7 @@ RUNBOOK_CRON = re.compile(
 )
 CRON_SETTING = re.compile(r"^\s*(?:job|cron|schedule)\s*[:=]", re.IGNORECASE)
 CRON_PATH = r"(?:[\w.$~{}-]*/)+[\w.$~{}-]+"
+CRON_PROGRAM = re.compile(rf"{CRON_PATH}|[\w.-]+")
 CRON_RUNNER = r"(?:(?:[\w.-]*/)*(?:bash|sh|python(?:3(?:\.\d+)?)?))"
 MARKDOWN_HEADING = re.compile(r"^ {0,3}(#{1,6})(?:[ \t]+(.*?))?\s*$")
 MARKDOWN_FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
@@ -531,7 +532,7 @@ def _cron_command_names(command: str, depth: int = 0) -> set[str]:
             while words and words[0].startswith("-"):
                 words = words[1:]
         path = words[0] if words else ""
-        names.add(path.removeprefix("./") if re.fullmatch(CRON_PATH, path) else segment)
+        names.add(path.removeprefix("./") if CRON_PROGRAM.fullmatch(path) else segment)
     return names
 
 
@@ -614,6 +615,8 @@ def _runbook_triggers(
         schedule_names: set[str] = set()
         has_schedule = False
         mentions_crontab = False
+        service = path.endswith(".service")
+        timer = path.endswith(".timer")
         crontab = filename in {"cron", "crontab"} or filename.endswith(".cron") or "cron.d" in parts
         for line in patch.split("\n"):
             if line.startswith("@@ "):
@@ -621,6 +624,16 @@ def _runbook_triggers(
             if not in_hunk or not line.startswith("+"):
                 continue
             addition = line[1:].rstrip("\r")
+            unit_key, equals, unit_value = addition.partition("=")
+            if service and equals and unit_key.strip() == "ExecStart":
+                has_schedule = True
+                schedule_names |= _cron_command_names(unit_value.strip().lstrip("@-:+!|"))
+                continue
+            if timer and equals and unit_key.strip() == "OnCalendar":
+                has_schedule = True
+                # The directive sets the timing. The timer unit identifies the job.
+                schedule_names.add(path)
+                continue
             marker = RUNBOOK_SCHEDULE_MARKER.search(addition)
             cron = RUNBOOK_CRON.search(addition)
             mentions_crontab |= bool(RUNBOOK_CRONTAB.search(addition))
@@ -631,9 +644,12 @@ def _runbook_triggers(
                 prefix = addition[:cron.start()].rstrip()
                 if prefix.endswith(("\"", "'")):
                     command = command.removesuffix(prefix[-1]).rstrip()
+                # A standalone cron line can use a bare command. Embedded
+                # expressions still need context to distinguish them from prose.
                 if (
                     crontab or marker or CRON_SETTING.match(addition)
                     or CRON_COMMAND.match(command.lstrip("\"'")) or RUNBOOK_CRON_LABEL.search(command)
+                    or (not prefix and command and not re.fullmatch(r"[\d \t]+|#.*", command))
                 ):
                     has_schedule = True
                     schedule_names |= _cron_command_names(command)
@@ -644,20 +660,23 @@ def _runbook_triggers(
             has_schedule = not RUNBOOK_CRONTAB.search(old)
 
         new_destination = status.startswith(("A", "R", "C"))
-        if has_schedule or (new_destination and path.endswith((".service", ".timer"))):
+        if has_schedule or (new_destination and (service or timer)):
             triggers.append((path, "schedule"))
             schedules[path] = schedule_names
-        if not new_destination:
-            continue
-        if re.fullmatch(r"features/[^/]+/install\.sh", path):
+        if new_destination and re.fullmatch(r"features/[^/]+/install\.sh", path):
             triggers.append((path, "feature installer"))
             names.add(path)
-        if re.fullmatch(r"hooks/.+\.sh", path):
+        if new_destination and re.fullmatch(r"hooks/.+\.sh", path):
             triggers.append((path, "hook entry point"))
             names.add(path)
         elif re.match(r"(?:scripts/|bin/|features/[^/]+/)", path):
             content = _runbook_git("show", f"{head}:{path}")
-            if content.startswith("#!") or _has_python_main_guard(content):
+            shebang = content.startswith("#!")
+            main_guard = _has_python_main_guard(content)
+            if not (shebang or main_guard):
+                continue
+            old = "" if new_destination else _runbook_git("show", f"{merge_base}:{path}")
+            if (shebang and not old.startswith("#!")) or (main_guard and not _has_python_main_guard(old)):
                 triggers.append((path, "executable entry point"))
                 names.add(path)
     return triggers, names, schedules
@@ -876,11 +895,9 @@ def _check_runbook_gate(args: argparse.Namespace, base: str, head: str) -> tuple
         if not (general_doc or touched_doc):
             continue
         markdown = _runbook_git("show", f"{head}:{path}")
-        if not touched_doc and not _names_commands(markdown, names):
-            continue
         for section_text, section in _runbook_sections(markdown):
-            if not touched_doc and any(
-                not commands or not _names_commands(section_text, commands)
+            if not _names_commands(section_text, names) or any(
+                (not commands and not touched_doc) or not _names_commands(section_text, commands)
                 for commands in schedules.values()
             ):
                 continue
