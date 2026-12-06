@@ -1,0 +1,283 @@
+[
+  {
+    "id": "docs-001",
+    "phrase": "done and open steps",
+    "expect": [
+      "CHANGELOG.md"
+    ]
+  },
+  {
+    "id": "docs-002",
+    "phrase": "ollama is still installed but nothing",
+    "expect": [
+      "HANDOFF.md"
+    ]
+  },
+  {
+    "id": "docs-003",
+    "phrase": "select a paid cloud provider without",
+    "expect": [
+      "HANDOFF.md"
+    ]
+  },
+  {
+    "id": "docs-004",
+    "phrase": "prd must have clear acceptance criteria",
+    "expect": [
+      "docs/superpowers/plans/2026-04-22-hermes-features.md"
+    ]
+  },
+  {
+    "id": "docs-005",
+    "phrase": "check after the next reboot",
+    "expect": [
+      "HANDOFF.md"
+    ]
+  },
+  {
+    "id": "docs-006",
+    "phrase": "upstream splits into invisible",
+    "expect": [
+      "HANDOFF.md"
+    ]
+  },
+  {
+    "id": "docs-007",
+    "phrase": "bm25 fallback adapted for two chromadb",
+    "expect": [
+      "HANDOFF.md"
+    ]
+  },
+  {
+    "id": "docs-008",
+    "phrase": "check would fire on 61",
+    "expect": [
+      "CHANGELOG.md"
+    ]
+  },
+  {
+    "id": "docs-009",
+    "phrase": "text matches in docs",
+    "expect": [
+      "CHANGELOG.md"
+    ]
+  },
+  {
+    "id": "docs-010",
+    "phrase": "heredoc at line 189",
+    "expect": [
+      "docs/superpowers/plans/2026-05-14-dreaming-outcomes-multiagent.md"
+    ]
+  },
+  {
+    "id": "docs-011",
+    "phrase": "argues against a second agent runtime",
+    "expect": [
+      "CHANGELOG.md"
+    ]
+  },
+  {
+    "id": "docs-012",
+    "phrase": "call is currently at the bottom",
+    "expect": [
+      "docs/superpowers/plans/2026-05-26-telegram-agent-routing.md"
+    ]
+  },
+  {
+    "id": "docs-013",
+    "phrase": "reusable workflow or process was demonstrated",
+    "expect": [
+      "docs/superpowers/plans/2026-04-22-hermes-features.md"
+    ]
+  },
+  {
+    "id": "docs-014",
+    "phrase": "cap or warn on search count",
+    "expect": [
+      "ROADMAP.md"
+    ]
+  },
+  {
+    "id": "docs-015",
+    "phrase": "machine rebuild with no signal",
+    "expect": [
+      "CHANGELOG.md"
+    ]
+  },
+  {
+    "id": "docs-016",
+    "phrase": "reached its maximum iterations without finishing",
+    "expect": [
+      "README.md"
+    ]
+  },
+  {
+    "id": "docs-017",
+    "phrase": "io frontmatter is already the standard",
+    "expect": [
+      "docs/proposals/2026-10-03-hermes-convergence.md"
+    ]
+  },
+  {
+    "id": "docs-018",
+    "phrase": "replaced by improved session",
+    "expect": [
+      "CHANGELOG.md"
+    ]
+  },
+  {
+    "id": "docs-019",
+    "phrase": "expecting the wal patch to hold",
+    "expect": [
+      "HANDOFF.md"
+    ]
+  },
+  {
+    "id": "docs-020",
+    "phrase": "wheel's cache entry failed to deserialize",
+    "expect": [
+      "CHANGELOG.md"
+    ]
+  },
+  {
+    "id": "docs-021",
+    "phrase": "mirrors can't push stale code",
+    "expect": [
+      "docs/quality-framework/ITEM2-BACKUP.md"
+    ]
+  },
+  {
+    "id": "docs-022",
+    "phrase": "gitea actions jobs running",
+    "expect": [
+      "docs/proposals/2026-10-23-compressed-jcodemunch-guide.md"
+    ]
+  },
+  {
+    "id": "docs-023",
+    "phrase": "security tools are enabled",
+    "expect": [
+      "PORTING.md"
+    ]
+  },
+  {
+    "id": "docs-024",
+    "phrase": "source before treating it as fact",
+    "expect": [
+      "docs/RELIABILITY.md"
+    ]
+  },
+  {
+    "id": "docs-025",
+    "phrase": "serena and duckdb are registered",
+    "expect": [
+      "HANDOFF.md"
+    ]
+  },
+  {
+    "id": "docs-026",
+    "phrase": "found a real error",
+    "expect": [
+      "CHANGELOG.md"
+    ]
+  },
+  {
+    "id": "docs-027",
+    "phrase": "takes about 7 gb",
+    "expect": [
+      "README.md"
+    ]
+  },
+  {
+    "id": "docs-028",
+    "phrase": "query passed as argv",
+    "expect": [
+      "CHANGELOG.md"
+    ]
+  },
+  {
+    "id": "docs-029",
+    "phrase": "frontmatter updated to name these triggers",
+    "expect": [
+      "CHANGELOG.md"
+    ]
+  },
+  {
+    "id": "docs-030",
+    "phrase": "upgrade is a separate deliberate act",
+    "expect": [
+      "CHANGELOG.md"
+    ]
+  },
+  {
+    "id": "docs-031",
+    "phrase": "answering the request as stated instead",
+    "expect": [
+      "docs/superpowers/specs/2026-09-20-gttp-skill-design.md"
+    ]
+  },
+  {
+    "id": "docs-032",
+    "phrase": "delete this whole shim",
+    "expect": [
+      "CHANGELOG.md",
+      "HANDOFF.md"
+    ]
+  },
+  {
+    "id": "docs-033",
+    "phrase": "administrators must follow the rules",
+    "expect": [
+      "docs/quality-framework/BREAK-GLASS.md"
+    ]
+  },
+  {
+    "id": "docs-034",
+    "phrase": "package source before routing policy changes",
+    "expect": [
+      "docs/2026-10-23-competitive-analysis.md"
+    ]
+  },
+  {
+    "id": "docs-035",
+    "phrase": "dropped the tokens column",
+    "expect": [
+      "docs/RELIABILITY.md"
+    ]
+  },
+  {
+    "id": "docs-036",
+    "phrase": "notes updated to document manual",
+    "expect": [
+      "CHANGELOG.md"
+    ]
+  },
+  {
+    "id": "docs-037",
+    "phrase": "failing warn so cron",
+    "expect": [
+      "CHANGELOG.md"
+    ]
+  },
+  {
+    "id": "docs-038",
+    "phrase": "already blocks the push",
+    "expect": [
+      "HANDOFF.md"
+    ]
+  },
+  {
+    "id": "docs-039",
+    "phrase": "memweave before web search or re",
+    "expect": [
+      "PORTING.md"
+    ]
+  },
+  {
+    "id": "docs-040",
+    "phrase": "reaches the public mirror",
+    "expect": [
+      "HANDOFF.md"
+    ]
+  }
+]

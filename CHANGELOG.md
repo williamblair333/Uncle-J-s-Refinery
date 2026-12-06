@@ -2,6 +2,10 @@
 
 ---
 
+## 2026-12-05 — known-item retrieval recall benchmark
+
+- Added `just recall-seed` and `just recall-bench` for known-item recall@5 across jcodemunch, jdocmunch and Memweave. Any matching document in the top five counts as a hit. A drop of more than 10 percentage points fails the benchmark.
+
 ## 2026-12-05 — state log rotation
 
 - Added config-driven copytruncate rotation for state logs and age-based cleanup for Antigravity logs. JSONL feeds are deliberately excluded because `scripts/qf_weekly_digest.py` and `scripts/qf_rate_limits.py` read them over multi-week windows.
