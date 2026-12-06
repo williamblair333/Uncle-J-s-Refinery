@@ -3,6 +3,10 @@
 ## 2026-12-06 — a fourth set of past incidents gets regression tests
 
 - `tests/test_past_incidents_4.py`: local-claude starts in the invocation dir; the Stop hook dedupes simultaneous Telegram warnings; a session can edit its own non-git scratchpad while another session's scratchpad is also under /tmp; the Telegram gateway parses polled updates; the Windows job check reads schtasks, never crontab. Three were red at their pre-fix revision. Two couldn't be: the dedup shipped with the script, and the scratchpad case was already allowed by the earliest tracked guard. **Open finding (not a hook):** `scripts/gpu-mode.sh` mtw2 still runs `docker stop ollama` with no `|| true` under `set -e`, so on a host without an Ollama container it stops after writing `state/gpu-mode`, before starting Heretic (the 2026-11-30 incident, still live). A one-line fix.
+## 2026-12-06 — CI runs the tracked-files credential scan
+
+- The jscrub-audit job now runs `python3 scripts/tracked_leak_scan.py` (`just leak-scan`), so STANDARDS `secrets-out-of-tree` is done. This touches `.gitea/workflows/ci.yml`, so it merges by William's break-glass.
+
 ## 2026-12-06 — docs/RUNBOOKS.md: every QF tool, from the guide alone
 
 - `docs/RUNBOOKS.md` has a runbook for each of the 21 quality-framework tools (Get inputs, Install, Configure, Verify, Undo), copied from the code: flags, env vars, cron lines, output strings, exit codes and off-switch tags. It also has a "Must-act alerts" section (everything that reaches William through qf-alert.sh, and how to silence each) and a table of all 23 `state/disabled-features` tags. Not yet covered: sync-main (#575) and the runbook gate (#577); each adds its own section when it lands. Each tool's off switch (its `state/disabled-features` tag and what it doesn't stop) is in its Configure step.
