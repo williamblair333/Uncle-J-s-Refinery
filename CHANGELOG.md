@@ -4,7 +4,7 @@
 
 ## 2026-12-06 — overnight summary in HANDOFF
 
-- **Docs:** HANDOFF gets an "Overnight 12-05/06" section: each merged PR #491–#548 in one line, what's still open, and one consolidated decision list for William.
+- **Docs:** HANDOFF gets an "Overnight 12-05/06" section: each merged PR #491–#549 in one line, what's still open, and one consolidated decision list for William.
 
 ## 2026-12-06 — red/green bench covers 5 more skills
 

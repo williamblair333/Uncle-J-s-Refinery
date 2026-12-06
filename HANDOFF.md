@@ -2,8 +2,8 @@
 
 ## Overnight 12-05/06 — what merged, and what waits on William
 
-Quality-framework work run by the manager and worker sessions. 56 of PRs #491–#550 merged (times UTC, from the Gitea
-API). Still open: #532 (break-glass, William), #546 (auto-maintain uv.lock), #549 (skill merges, in review).
+Quality-framework work run by the manager and worker sessions. 57 of PRs #491–#550 merged (times UTC, from the Gitea
+API). Still open: #532 (break-glass, William), #546 (auto-maintain uv.lock).
 Closed unmerged: #550 (sequence detector v2; no gain on fresh data).
 
 **Merged, one line each**
@@ -63,6 +63,7 @@ Closed unmerged: #550 (sequence detector v2; no gain on fresh data).
 - #545 idempotence gate runs 10 feature installers; 4 more excluded for host paths in tracked config.
 - #547 digest parse-warning notes name the archive file.
 - #548 red/green bench: 10 cases for 5 more skills (6 show the skill works, 4 no pressure).
+- #549 six skills folded into five targets (additive; sources kept); one red/green case per target, all 5 pass green.
 
 Also merged elsewhere: bill/qf-voice #3 (user-level installer, not applied). Opened for William: bill/anatomy-lab #5.
 
@@ -72,7 +73,7 @@ Also merged elsewhere: bill/qf-voice #3 (user-level installer, not applied). Ope
 3. **#532 [break-glass]:** run the leak scan in CI (protected `.gitea/workflows`).
 4. **Spoken alerts:** `bash /opt/proj/qf-voice/scripts/install-user.sh apply --model-dir ~/.local/share/qf-voice-models` when you want them. Then curl the branch protection for bill/qf-voice (`qf-drop/qf-voice-bp.json`).
 5. **anatomy-lab #5:** review and merge the figure evidence checker. Its defaults are in the PR; all 4 figures are currently not done.
-6. **Skill deletions:** delete the 6 folded source skills and the grill-me alias, after #549 merges.
+6. **Skill deletions:** delete the 6 source skills #549 folded into their targets, and the grill-me alias.
 7. **Tier table:** approve or adjust `stage4/tier-retrofit.md`; each tier file then lands as its own PR.
 8. **MCP pins:** pin npx context7, uvx motherduck, uvx serena and uvx skill-scanner. This changes MCP registration on every host.
 9. **host-status:** create the bill/host-status repo; decide whether lvo-330 keeps a Refinery checkout; wire the host-report cron.
