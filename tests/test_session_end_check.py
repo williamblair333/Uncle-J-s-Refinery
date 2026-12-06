@@ -249,7 +249,7 @@ def test_gate_and_compiler_agree_on_mixed_fragment_directory(tmp_path):
         cwd=repo, capture_output=True, text=True,
     )
     assert result.returncode == 0, result.stderr
-    assert (repo / "CHANGELOG.md").read_text() == "# Changelog\n\n## Valid entry\n"
+    assert (repo / "CHANGELOG.md").read_text() == "# Changelog\n\n<!-- fragment: entry.md -->\n## Valid entry\n"
     assert not (repo / entry).exists()
     assert all((repo / "changelog.d" / name).read_bytes() == content for name, content in files.items())
     assert (repo / "changelog.d/link.md").is_symlink()
@@ -286,7 +286,11 @@ def test_stop_hook_passes_when_not_triggered(tmp_path):
     assert run_hook(repo, "--stop-hook").returncode == 0
 
 
-@pytest.mark.parametrize("content, warns", [("## Modified fragment", False), (" \t\n", True), ("\ufeff", True)])
+@pytest.mark.parametrize(
+    "content, warns",
+    [("## Modified fragment", False), (" \t\n", True), ("\ufeff", True), (None, True)],
+    ids=["modified", "blank", "bom", "chmod-only"],
+)
 def test_stop_hook_checks_working_tree_fragment_content(tmp_path, monkeypatch, content, warns):
     repo = make_repo(tmp_path, BASIC_CONFIG)
     fragment = "changelog.d/2026-12-06-entry.md"
@@ -294,7 +298,11 @@ def test_stop_hook_checks_working_tree_fragment_content(tmp_path, monkeypatch, c
     subprocess.run(["git", "commit", "-m", "add fragment"], cwd=repo, check=True, capture_output=True)
     stage(repo, "script.sh")
     stage(repo, "HANDOFF.md")
-    (repo / fragment).write_text(content)
+    if content is None:
+        subprocess.run(["git", "config", "core.fileMode", "true"], cwd=repo, check=True)
+        (repo / fragment).chmod(0o755)
+    else:
+        (repo / fragment).write_text(content)
 
     (repo / "state").mkdir()
     curl = repo / "curl"

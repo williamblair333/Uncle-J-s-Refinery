@@ -35,8 +35,12 @@ def test_compiles_newest_first_and_is_idempotent(checkout):
     result = run_compiler(checkout)
     assert result.returncode == 0, result.stderr
     expected = {
-        "CHANGELOG": "## Same date Z\n\n## Same date A\n\n## Older\n\nDetails\n\n",
-        "HANDOFF": "## Handoff\n\n",
+        "CHANGELOG": (
+            "<!-- fragment: 2026-12-06-z.md -->\n## Same date Z\n\n"
+            "<!-- fragment: 2026-12-06-a.md -->\n## Same date A\n\n"
+            "<!-- fragment: 2026-12-01-first.md -->\n## Older\n\nDetails\n\n"
+        ),
+        "HANDOFF": "<!-- fragment: 2026-12-05-handoff.md -->\n## Handoff\n\n",
     }
     for _ in range(2):
         for doc, entries in expected.items():
@@ -65,13 +69,13 @@ def test_compiles_into_doc_without_entry_heading(checkout):
     doc.write_text("# Handoff\n")
     (checkout / "handoff.d/2026-12-06-entry.md").write_text("## First entry")
     assert run_compiler(checkout).returncode == 0
-    assert doc.read_text() == "# Handoff\n\n## First entry\n"
+    assert doc.read_text() == "# Handoff\n\n<!-- fragment: 2026-12-06-entry.md -->\n## First entry\n"
 
 
 @pytest.mark.parametrize("ending", [b"\n\n## Existing\n", b" \t\r\n\r\n"])
 def test_retry_removes_fragment_already_in_document(checkout, ending):
     doc = checkout / "CHANGELOG.md"
-    doc.write_bytes(b"# Changelog\r\n\r\n## Entry\r\n\r\nDetails" + ending)
+    doc.write_bytes(b"# Changelog\r\n\r\n<!-- fragment: retry.md -->\r\n## Entry\r\n\r\nDetails" + ending)
     before = doc.read_bytes()
     fragment = checkout / "changelog.d/retry.md"
     fragment.write_text("## Entry\n\nDetails\n")
@@ -89,8 +93,54 @@ def test_retry_inserts_fragment_that_matches_only_the_start_of_an_entry(checkout
 
     result = run_compiler(checkout)
     assert result.returncode == 0, result.stderr
-    assert doc.read_text() == "# Changelog\n\n" + entry + "\n" + entry + "More\n"
+    assert doc.read_text() == "# Changelog\n\n<!-- fragment: entry.md -->\n" + entry + "\n" + entry + "More\n"
     assert not fragment.exists()
+
+
+def test_inserts_fragment_matching_text_inside_fenced_block(checkout):
+    doc = checkout / "CHANGELOG.md"
+    fragment = checkout / "changelog.d/entry.md"
+    entry = "## Example\n\nDetails\n"
+    original = "# Changelog\n\n## Existing\n\n```markdown\n" + entry + "## Next example\n```\n"
+    doc.write_text(original)
+    fragment.write_text(entry)
+
+    result = run_compiler(checkout)
+    assert result.returncode == 0, result.stderr
+    assert doc.read_text() == original.replace(
+        "## Existing", "<!-- fragment: entry.md -->\n" + entry + "\n## Existing", 1
+    )
+    assert not fragment.exists()
+
+
+def test_retry_removes_marked_fragment_with_multiple_headings(checkout):
+    doc = checkout / "CHANGELOG.md"
+    fragment = checkout / "changelog.d/entry.md"
+    entry = "## First\n\nDetails\n\n## Second\n\nMore details\n"
+    original = "# Changelog\n\n<!-- fragment: entry.md -->\n" + entry
+    doc.write_text(original)
+    fragment.write_text(entry)
+
+    result = run_compiler(checkout)
+    assert result.returncode == 0, result.stderr
+    assert doc.read_text() == original
+    assert not fragment.exists()
+
+
+def test_compiler_places_marker_directly_above_fragment(checkout):
+    doc = checkout / "CHANGELOG.md"
+    fragment = checkout / "changelog.d/entry.md"
+    fragment.write_text("## Entry\n")
+
+    result = run_compiler(checkout)
+    assert result.returncode == 0, result.stderr
+    marked_entry = "<!-- fragment: entry.md -->\n## Entry\n"
+    assert marked_entry in doc.read_text()
+
+    (checkout / "changelog.d/new.md").write_text("## New entry\n")
+    result = run_compiler(checkout)
+    assert result.returncode == 0, result.stderr
+    assert "<!-- fragment: new.md -->\n## New entry\n\n" + marked_entry in doc.read_text()
 
 
 def test_compiles_duplicate_pending_fragments_once(checkout):
@@ -103,7 +153,9 @@ def test_compiles_duplicate_pending_fragments_once(checkout):
 
     result = run_compiler(checkout)
     assert result.returncode == 0, result.stderr
-    assert doc.read_text() == before.replace("## Existing", "## Entry\n\nDetails\n\n## Existing")
+    assert doc.read_text() == before.replace(
+        "## Existing", f"<!-- fragment: {first.name} -->\n## Entry\n\nDetails\n\n## Existing"
+    )
     assert not first.exists()
     assert not duplicate.exists()
     assert any(duplicate.name in line and "duplicate" in line.lower() for line in result.stdout.splitlines())
@@ -114,7 +166,10 @@ def test_preserves_crlf_in_target_document(checkout):
     doc.write_bytes(b"# Changelog\r\n\r\n## Existing\r\n")
     (checkout / "changelog.d/entry.md").write_bytes(b"## Entry\n\nDetails\n")
     assert run_compiler(checkout).returncode == 0
-    assert doc.read_bytes() == b"# Changelog\r\n\r\n## Entry\r\n\r\nDetails\r\n\r\n## Existing\r\n"
+    assert doc.read_bytes() == (
+        b"# Changelog\r\n\r\n<!-- fragment: entry.md -->\r\n"
+        b"## Entry\r\n\r\nDetails\r\n\r\n## Existing\r\n"
+    )
 
 
 def test_failed_atomic_replace_leaves_document_and_fragment(checkout, monkeypatch):

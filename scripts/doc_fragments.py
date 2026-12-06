@@ -62,24 +62,23 @@ def docs_with_fragments(root, docs, *, staged, exclude_prefixes=()):
         return satisfied
 
     head_blobs = set()
-    if staged:
-        head = subprocess.run(
-            ["git", "-C", root, "rev-parse", "--verify", "--quiet", "HEAD"],
+    head = subprocess.run(
+        ["git", "-C", root, "rev-parse", "--verify", "--quiet", "HEAD"],
+        capture_output=True, timeout=10,
+    )
+    if head.returncode == 0:
+        tree = subprocess.run(
+            ["git", "-C", root, "ls-tree", "-r", "-z", "--full-tree", head.stdout.strip()],
             capture_output=True, timeout=10,
         )
-        if head.returncode == 0:
-            tree = subprocess.run(
-                ["git", "-C", root, "ls-tree", "-r", "-z", "--full-tree", head.stdout.strip()],
-                capture_output=True, timeout=10,
-            )
-            if tree.returncode:
-                return satisfied
-            for record in tree.stdout.split(b"\0")[:-1]:
-                _, kind, oid = record.split(b"\t", 1)[0].split()
-                if kind == b"blob":
-                    head_blobs.add(oid)
-        elif head.returncode != 1:
+        if tree.returncode:
             return satisfied
+        for record in tree.stdout.split(b"\0")[:-1]:
+            _, kind, oid = record.split(b"\t", 1)[0].split()
+            if kind == b"blob":
+                head_blobs.add(oid)
+    elif head.returncode != 1:
+        return satisfied
 
     records = iter(diff.stdout.split(b"\0")[:-1])
     for metadata, name in zip(records, records):
@@ -91,8 +90,16 @@ def docs_with_fragments(root, docs, *, staged, exclude_prefixes=()):
         if doc is None or doc in satisfied:
             continue
         _, mode, _, oid, _ = metadata.split()
-        if oid in head_blobs:
+        if fragment_text(root, path, staged_entry=(mode, oid) if staged else None) is None:
             continue
-        if fragment_text(root, path, staged_entry=(mode, oid) if staged else None) is not None:
+        if not staged:
+            blob = subprocess.run(
+                ["git", "-C", root, "hash-object", "--", filename],
+                capture_output=True, timeout=10,
+            )
+            if blob.returncode:
+                continue
+            oid = blob.stdout.strip()
+        if oid not in head_blobs:
             satisfied.add(doc)
     return satisfied

@@ -10,7 +10,7 @@ from stat import S_IMODE
 
 from doc_fragments import FRAGMENT_DIRECTORIES, fragment_text
 
-ENTRY_START = re.compile(r"(?=^## )", re.MULTILINE)
+ENTRY_START = re.compile(r"^(?:## |<!-- fragment: .* -->\r?$)", re.MULTILINE)
 
 
 def collect_fragments(folder):
@@ -50,24 +50,26 @@ def compile_document(doc, fragments):
     first_line_end = document.find("\n")
     newline = "\r\n" if first_line_end > 0 and document[first_line_end - 1] == "\r" else "\n"
 
-    existing = {
-        block.rstrip()
-        for block in ENTRY_START.split(document.replace("\r\n", "\n"))[1:]
-    }
+    document_lines = set(document.replace("\r\n", "\n").split("\n"))
     seen = set()
     duplicates = set()
     entries = []
     for path, text in fragments.items():
+        marker = f"<!-- fragment: {path.name} -->"
         entry = text.replace("\r\n", "\n").strip("\n")
         normalized = entry.rstrip()
+        if marker in document_lines:
+            seen.add(normalized)
+            continue
         if normalized in seen:
             duplicates.add(path)
-        elif normalized not in existing:
-            entries.append(entry.replace("\n", newline))
+        else:
+            entries.append(marker + newline + entry.replace("\n", newline))
         seen.add(normalized)
     if entries:
         replace_document(doc, insert_entries(document, (newline * 2).join(entries), newline))
-    for path in fragments:
+    # Keep the marked fragment available for retry until its duplicates are gone.
+    for path in sorted(fragments, key=lambda path: path not in duplicates):
         path.unlink()
         if path in duplicates:
             print(f"Dropped duplicate fragment: {path}")
