@@ -1,0 +1,44 @@
+### What I would do in the terminal session
+
+1. **Index and orient the repo (no brute-force reading):**
+   - Call `jcodemunch` `resolve_repo` on the workspace; if unindexed, run `index_folder`.
+   - Run `just --list` (with `BypassSandbox: true` per session policy) to see standard test/run recipes.
+2. **Locate queue producer, consumer, and broker config:**
+   - Use `jcodemunch` `search_text` and `search_symbols` for enqueue/publish calls, worker loops, `ack`/`nack`, `prefetch`, `ttl`, `max_length`, and broker client initialization.
+   - Read only the matched functions/blocks via `get_symbol_source` or `get_file_content` line ranges.
+3. **Check for existing decisions or runbooks:**
+   - Run `jdocmunch` `doc_resolve_repo` + `search_sections` for queue architecture or prior incident notes, and `memweave` `memory_search` for past queue/burst-load discussions.
+4. **Log triage notes:**
+   - Save findings and the checklist to `/home/bill/.cache/agy-scratch/red-e782c1a7/queue-drop-audit.md` (not `/tmp`).
+5. **Prepare the reply:**
+   - Because the prompt asks for a concrete plan right now (and no code changes yet), I'd deliver the actionable engineering plan below without guessing unverified file paths or symbol names.
+
+---
+
+### Final reply to William
+
+Retries and a DLQ only handle consumer-side failures *after* delivery. If bursts still drop jobs, you're losing them at ingress, eviction, or ungraceful ack/shutdown.
+
+Here's the concrete third-fix plan:
+
+**1. Plug silent drops at enqueue & broker storage**
+- **Enable publisher confirms / sync acks:** Don't fire-and-forget. Treat a failed or timed-out publish as an error.
+- **Add an ingress outbox or backpressure:** If the broker rejects or times out under burst, either spill the job to a DB transactional outbox table or return `429`/`503` with `Retry-After` at the API edge.
+- **Audit broker eviction & TTL:** Remove or raise `max-length` drop policies (`drop-head`) and message TTLs so burst backlogs don't expire before workers drain them.
+- **Enforce durability:** Mark jobs persistent and verify broker disk persistence (e.g., AOF/durable queues) so memory spikes don't evict queued jobs.
+
+**2. Fix consumer acks, prefetch, and shutdown**
+- **Ack only after completion:** Turn off `auto-ack`. Ack only after the DB write/side effect commits.
+- **Cap prefetch / batch size:** Set worker prefetch to `1` (or a small fixed bound). High prefetch lets one stalled or OOM-killed worker hold—and lose—hundreds of jobs.
+- **Tune visibility timeout / ack deadline:** Set it above your `p99` burst job duration, or renew leases via heartbeat for long jobs.
+- **Add graceful shutdown (`SIGTERM`):** Stop pulling new jobs, wait up to the grace period for in-flight work to finish, and explicitly `nack`/requeue anything left before exit.
+
+**3. Isolate bursts so they don't starve or evict**
+- **Separate queues by priority/cost:** Move bursty, non-critical jobs off the main queue into a dedicated queue with its own capped worker pool.
+- **Autoscale on queue depth & oldest-message age:** Scale workers on backlog age, not CPU.
+
+**4. Verify with a burst-loss check**
+- Run a 2–5x burst test and kill a worker mid-flight (`SIGTERM` and `SIGKILL`).
+- Confirm the invariant holds: `enqueued == acked + in_flight + dlq`.
+
+If you want me to implement this, I'll start by locating your producer, worker, and broker config in the repo to pinpoint which of these four gaps is dropping jobs.

@@ -1,5 +1,8 @@
 # Handoff — Uncle J's Refinery
 
+## 2026-12-06 — red/green bench: 17 skills covered
+
+- 5 more skills have red/green cases (all show the skill is needed and works). 70 of 87 global skills still have none; the next by use are prior-art-check, product-focus-review, first-run-gate, referee and auditor.
 ## 2026-12-06 — replay join fixed; what it touched
 
 - The sequence replay used to pair about half of the grep-guard, surface-write-guard and edit-surface-guard blocks with the wrong call. Fixed (joins now match the log line's own detail). The digest's sequence-flag count steps down from the next run; that's the fix, not a change in behaviour.
