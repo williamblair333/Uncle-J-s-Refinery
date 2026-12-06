@@ -14,6 +14,10 @@ else:
     from gates.common import gitea_get, get_list, paginated, repo_endpoint
 
 
+MERGE_MARKER = "Merged-by: gitea_pr.py"
+RAW_MERGE_CUTOFF = date(2026, 12, 6)
+
+
 def record_numbers(directory, owner, repo):
     qualified = f"{owner}/{repo}"
     # Saved rule snapshots contain only the rule. The filename identifies the PR.
@@ -60,6 +64,15 @@ def flags_for(get, endpoint, pr, rule, merged_at, records):
             flags.append("missing_status")
     if number in records:
         flags.append("break_glass_record")
+    if (pr.get("base") or {}).get("ref") == "main" and merged_at.astimezone(timezone.utc).date() > RAW_MERGE_CUTOFF:
+        merge_sha = pr.get("merge_commit_sha")
+        if not merge_sha:
+            flags.append("raw_merge")
+        else:
+            commit = get(f"{endpoint}/git/commits/{quote(merge_sha, safe='')}") or {}
+            message = (commit.get("commit") or {}).get("message") or commit.get("message") or ""
+            if MERGE_MARKER not in [line.strip() for line in message.splitlines()]:
+                flags.append("raw_merge")
     return flags
 
 

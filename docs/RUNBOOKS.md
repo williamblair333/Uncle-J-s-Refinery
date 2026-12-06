@@ -354,6 +354,12 @@ Run `bash features/cron-catchup/install.sh --uninstall`. It removes both the mar
 
 ## gitea_pr
 
+**Rule:** Every PR merge goes through `scripts/gitea_pr.py` (`merge` or `merge-when-ready`). `gitea_pr` checks CI, refuses stale or unmergeable PRs, and never re-sends a merge POST blindly. A raw merge—a `POST` to `/api/v1/repos/<owner>/<repo>/pulls/<n>/merge` from `curl` or another tool, or the web UI's merge button—skips those checks and is flagged by the break-glass audit (`raw_merge`, after `2026-12-06`). To merge a PR by hand, run:
+
+```sh
+python3 scripts/gitea_pr.py merge <n>
+```
+
 ### Runbook
 
 #### Get inputs

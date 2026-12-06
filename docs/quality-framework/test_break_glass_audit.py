@@ -143,6 +143,46 @@ class BreakGlassAuditTests(unittest.TestCase):
         self.assertEqual(stdout.getvalue(), "Audit failed: OSError\n")
         self.assertFalse(self.output.exists())
 
+    def test_raw_merge_after_cutoff_without_marker_is_flagged(self):
+        endpoint = "/api/v1/repos/bill/spore"
+        after_cutoff = "2026-12-07T00:00:00Z"
+        pr = self.pr(10, merged_at=after_cutoff, merge_commit_sha="merge10")
+        responses = {
+            f"{endpoint}/git/commits/merge10": {
+                "commit": {"message": "Merge pull request 'Manual' (#10) from feat into main\n"}
+            },
+        }
+        flags = break_glass_audit.flags_for(
+            responses.__getitem__, endpoint, pr, {},
+            break_glass_audit.timestamp(after_cutoff), set(),
+        )
+        self.assertEqual(flags, ["raw_merge"])
+
+    def test_marked_merge_after_cutoff_is_not_flagged(self):
+        endpoint = "/api/v1/repos/bill/spore"
+        after_cutoff = "2026-12-07T00:00:00Z"
+        pr = self.pr(11, merged_at=after_cutoff, merge_commit_sha="merge11")
+        responses = {
+            f"{endpoint}/git/commits/merge11": {
+                "commit": {"message": "Merge pull request 'Auto' (#11) from feat into main\n\nMerged-by: gitea_pr.py\n"}
+            },
+        }
+        flags = break_glass_audit.flags_for(
+            responses.__getitem__, endpoint, pr, {},
+            break_glass_audit.timestamp(after_cutoff), set(),
+        )
+        self.assertEqual(flags, [])
+
+    def test_unmarked_merge_on_or_before_cutoff_is_not_flagged(self):
+        endpoint = "/api/v1/repos/bill/spore"
+        on_cutoff = "2026-12-06T23:59:59Z"
+        pr = self.pr(12, merged_at=on_cutoff, merge_commit_sha="merge12")
+        flags = break_glass_audit.flags_for(
+            Mock(side_effect=AssertionError("should not fetch commit before cutoff")),
+            endpoint, pr, {}, break_glass_audit.timestamp(on_cutoff), set(),
+        )
+        self.assertEqual(flags, [])
+
 
 if __name__ == "__main__":
     unittest.main()
