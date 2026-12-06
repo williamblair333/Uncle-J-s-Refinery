@@ -150,7 +150,7 @@ standards:
     bar: Every state/*.jsonl and log is rotated or capped
     why: unbounded logs fill the disk on the Pi first
     status: partial
-    evidence: scripts/rotate_state.py, config/state-rotation.txt (every state log since 2026-12-06), tests/test_rotate_state.py, just rotate-state, cron daily 04:50 logging to state/qf-state-rotation.log. Partial because the state jsonl feeds are uncapped - the weekly digest and rate limits read them over multi-week windows, so capping them first needs archive-aware readers, as the digest already has for hook-blocks.log
+    evidence: scripts/rotate_state.py, config/state-rotation.txt (every state log since 2026-12-06), tests/test_rotate_state.py, just rotate-state, cron daily 04:50 logging to state/qf-state-rotation.log. Since 2026-12-06 the jsonl feeds that window readers use (delegate, ask_local, workaround-scan, offload-check) rotate by rename at 5M keeping 6, and their readers (digest, rate limits, offload report) read the .gz archives and a mid-rotation .rotating file (tests/test_rotated_feeds.py). Partial because the other jsonl feeds (self-check, agy-denials, delegate-trouble, ask-gate and smaller ones) are still uncapped until their readers are archive-aware
 ideas:
   - id: nightly-chance-sweep
     idea: Run the local-model chance check (scripts/chance_check.py) overnight on the day's turn ends and send the flags, instead of blocking each stop; at a Stop hook it failed (about 4 of 12 flags real, 32 of 120 calls timed out with the GPU busy)

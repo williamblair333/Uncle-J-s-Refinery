@@ -13,8 +13,16 @@ file state/tools-sync.log 1M 3
 file state/qf-state-rotation.log 1M 3
 # 2026-12-06: every other state/*.log a script writes. None is read over a time window; health only names
 # cron-catchup.log and wheelhouse.log in "tail ..." hints. Not here, on purpose: state/hook-blocks.log (it rotates
-# itself at 1 MiB into hook-blocks.log.YYYYMMDD, which the digest reads) and the *.jsonl feeds (the weekly digest
-# and rate limits read them over multi-week windows; capping them needs archive-aware readers first).
+# itself at 1 MiB into hook-blocks.log.YYYYMMDD, which the digest reads).
+#
+# jsonl feeds (2026-12-06): rotated by rename, not copytruncate, so a line written mid-rotation isn't lost (the
+# writers open, append one line and close). Only feeds whose window readers read the .gz archives are listed:
+# the digest, rate limits and offload report (#555). Add a feed here only after its readers do the same.
+# ~/.claude/state/self-work.jsonl stays out: rotate_state.py protects it. 5M with 6 kept is months of history.
+jsonl state/delegate.jsonl 5M 6
+jsonl state/ask_local.jsonl 5M 6
+jsonl ~/.claude/state/workaround-scan.jsonl 5M 6
+jsonl ~/.claude/state/offload-check.jsonl 5M 6
 file state/healthcheck-notify.log 1M 3
 file state/scout.log 1M 3
 file state/cron-catchup.log 1M 3
