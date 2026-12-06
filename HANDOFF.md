@@ -3,6 +3,9 @@
 ## 2026-12-06 — spoken-alert quiet hours live in qf-voice
 
 - `qf-alert.sh` asks `qf-voice --quiet-now` (from qf-voice PR #4) unless `QF_ALERT_QUIET` is set. Before qf-voice #4 lands, the call fails with a usage error and falls back to the old 22-07 rule, so the merge order doesn't matter. qf-alert trusts the answer only when the exit code and word agree (0 + `quiet`, 1 + `speaking`), so a crashed qf-voice falls back to 22-07 instead of speaking at night. README "Spoken alerts" covers setup, the quiet key, the per-caller and global off switches, and how to check it.
+## 2026-12-06 — five past incidents get regression tests
+
+- `tests/test_past_incidents.py` covers five incidents from the incident-controls audit that had no control: guardrails helpers, the doc-reindex `.summary.json` sidecar, health's U+2714 checkmark, skill-link's Stop unlink and just's apostrophe quoting. Each one was red against its pre-fix code. **Open:** 48 just recipes still interpolate a variadic argument unquoted (for example `just agy "it's here"` hands the shell an unbalanced quote). They're listed in `STILL_UNQUOTED`, which may only shrink. Fix each with `[positional-arguments]` + `"$@"`, minding any leading named parameters. The audit also missed a control: `tests/test_post_merge_worktree.py` already runs the hook through `.git/hooks` and checks that the log lands in the checkout's `state/`, which covers the 2026-06-16 PROJ_ROOT depth bug.
 ## 2026-12-06 — gitea_pr waits ride out Gitea timeouts
 
 - `merge-when-ready` and `wait-ci` retry a read that gets no answer (timeout or connection error) until their deadline and print how many they retried. An HTTP error status is still final. A merge POST that gets no answer is never retried. The PR is read back (up to 5 tries) and counts as merged only if Gitea says so. If the read-back never answers, the output says UNKNOWN: check the PR before retrying.
