@@ -76,6 +76,7 @@ One install sets up ten MCP servers, an offline memory store shared by all your 
   - [24. Prompt triggers (optional)](#24-prompt-triggers--naming-a-skill-invokes-it-optional)
   - [25. Wheelhouse (optional)](#25-wheelhouse--rebuild-the-venvs-with-no-network-optional)
 - [Daily usage](#daily-usage)
+- [Quality-framework runbooks](docs/RUNBOOKS.md)
 - [Troubleshooting](#troubleshooting)
 - [File map](#file-map)
 - [What lives where after install](#what-lives-where-after-install)
