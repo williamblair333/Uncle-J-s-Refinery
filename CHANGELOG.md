@@ -2,6 +2,10 @@
 
 ---
 
+## 2026-12-06 — HANDOFF: overnight part 2 and one ranked decision list
+
+- **Docs:** the HANDOFF "Overnight 12-05/06" section gains the second half (#546, #551–#574 merged; #575–#579 queued; #556 parked) and a rebuilt decision list from BACKLOG owner:william, ranked most urgent first, with exact commands where there are any.
+
 ## 2026-12-06 — regression tests for a third set of past incidents
 
 - **Added:** `tests/test_past_incidents_3.py`, five tests. `dream.sh`'s formatter runs on about 800 KB of traces with string observations. `pin-canary.sh` pins with no `claude` on PATH. With every MCP server down, health hints a restart and never `run:`. The three Langfuse checks skip when `LANGFUSE_PUBLIC_KEY` is absent. auto-maintain runs both reindexers non-fatally after its last committing step.

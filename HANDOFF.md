@@ -76,7 +76,7 @@
 ## Overnight 12-05/06 — what merged, and what waits on William
 
 Quality-framework work run by the manager and worker sessions. 57 of PRs #491–#550 merged (times UTC, from the Gitea
-API). Still open: #532 (break-glass, William), #546 (auto-maintain uv.lock).
+API). Still open then: #532 (break-glass, William), #546 (auto-maintain uv.lock; merged since).
 Closed unmerged: #550 (sequence detector v2; no gain on fresh data).
 
 **Merged, one line each**
@@ -140,20 +140,68 @@ Closed unmerged: #550 (sequence detector v2; no gain on fresh data).
 
 Also merged elsewhere: bill/qf-voice #3 (user-level installer, not applied). Opened for William: bill/anatomy-lab #5.
 
-**Decisions for William (one list, from BACKLOG; most urgent first)**
-1. **Crons:** schedule the weekly digest and the nightly drift audit? (Rotation, rate limits and drift are built but not scheduled.)
-2. **Hook review (hooks frozen until then):** off switches for the PreToolUse guards (`stage4/kill-switch-inventory.md`); the guard false-positive fixes (`stage4/guard-benches.md`); `$CLAUDE_PROJECT_DIR` instead of the host path in tracked `.claude/settings.json` (18) and `GEMINI.md` (2), which also lets 4 installers back into the idempotence gate.
-3. **#532 [break-glass]:** run the leak scan in CI (protected `.gitea/workflows`).
-4. **Spoken alerts:** `bash /opt/proj/qf-voice/scripts/install-user.sh apply --model-dir ~/.local/share/qf-voice-models` when you want them. Then curl the branch protection for bill/qf-voice (`qf-drop/qf-voice-bp.json`).
-5. **anatomy-lab #5:** review and merge the figure evidence checker. Its defaults are in the PR; all 4 figures are currently not done.
-6. **Skill deletions:** delete the 6 source skills #549 folded into their targets, and the grill-me alias.
-7. **Tier table:** approve or adjust `stage4/tier-retrofit.md`; each tier file then lands as its own PR.
-8. **MCP pins:** pin npx context7, uvx motherduck, uvx serena and uvx skill-scanner. This changes MCP registration on every host.
-9. **host-status:** create the bill/host-status repo; decide whether lvo-330 keeps a Refinery checkout; wire the host-report cron.
-10. **Sequence detector v3:** scope it or not. v1/v2 F1 is 0.36 on fresh data, so it stays report-only.
-11. Low priority: the held-out label calls H61/H70/S13/H07; the a2 canary (deferred by you 12-05).
+**Second half, merged after the first summary (#546 and #551 onward)**
+- #546 uv.lock bump from auto-maintain (jcodemunch-mcp 1.108.532); lock drift then showed only an orphan filelock.
+- #551 this section's first half and the first decision list.
+- #552 the sequence replay joins each hook-blocks line to the call its own detail names.
+- #553 red/green bench, next 5 most-used skills (5/5 show the skill works).
+- #554 real-fire replay benches for the three busiest guards (report-only; surface-write-guard 72% false).
+- #555 jsonl feed readers include rotation archives.
+- #557 docs/SKILLS.md regenerated; a test fails when it goes stale.
+- #558 health warns when the stack venv drifts from uv.lock (intentional extras allowed).
+- #559 red/green round 3, five more skills (5/5 work).
+- #560 doc paths and `just` recipes named in README/CLAUDE.md/AGENTS.md must exist (baseline with reasons).
+- #561 jsonl feeds rotate by rename, so no line is lost.
+- #562 red/green round 4, five more skills (5/5 work). Red/green volume stopped here: the remaining skills have under 5 uses each.
+- #563 brief_lint treats paths inside a content fence as text, not read requests.
+- #564 SessionStart hook replay bench (product-md-check fires in 88% of sessions, about 1 KB each).
+- #565 recall bench history file; re-run after jcodemunch 1.108.532 showed no drop over 5 points.
+- #567 STANDARDS docs-match-code evidence names doc_claims and the SKILLS.md test (still partial).
+- #566 memweave store in WAL mode, one reused reader connection, no schema writes on read; locked searches retried. The live store switches at its next sync.
+- #568 lock-drift says what requires and imports each unexpected package, and prints remove/undo hints without running them.
+- #569 regression tests for five past incidents that had no control.
+- #570 all 48 variadic just recipes pass arguments as separate words (an apostrophe broke them, e.g. `just agy "it's here"`).
+- #571 the clean-install gate's claude shim registers plugin installs; the gate asserts superpowers and ralph-loop.
+- #572 regression tests for five more past incidents.
+- #573 regression tests for a third set of past incidents.
+- #574 gitea_pr waits retry reads that get no answer; a merge POST with no reply is read back, never retried.
 
-Settled since BACKLOG was written: the quiet window for spoken alerts (22–07, in `scripts/qf-alert.sh`; #500 merged); the freeplay restore (no session file in `~/.local/state/freeplay` since 12-05 20:07; Heretic, chatterbox, whisper and searxng are up).
+**Still open at write time (queued, mergeable):** #575 health warns when the main checkout is behind origin/main, and `just sync-main` heals the identical-uv.lock case (after tonight's 2.7 h stuck-checkout incident). #576 qf-alert takes quiet hours from qf-voice's config. #577 runbook gate on `gitea_pr open` (11 review findings fixed). #578 `docs/RUNBOOKS.md` for every QF tool. #579 `gitea_pr merge --no-ci` for repos without CI.
+Also merged elsewhere: bill/qf-voice #4 (quiet/rate/volume keys, model download source).
+
+Parked: #556, the incident-to-control audit (188 incidents, 81 controlled). Its doc sits under the protected `docs/quality-framework/`, so it needs a break-glass merge or a move (decision 3). #532 also waits on a break-glass merge (decision 5).
+
+**Done for you at your request (12-06 07:26):** the qf-voice user install was applied on dma64 (all 8 checks OK; `qf-voice.service` enabled; checkout on main 962ca24). anatomy-lab #5, the figure evidence checker, was merged (head c45ce49).
+
+Checked on clean main after #563: both clean-container gates pass (first-run 27.8 s; the real install.sh in 172 s against a 900 s target).
+
+**Decisions for William (one list, rebuilt 12-06 from BACKLOG owner:william; most urgent first)**
+0. **Restart your Claude Code sessions** when convenient: the running delegate and memweave MCP servers started before #563 and #566 and still run the old brief_lint and memweave reader.
+1. **memweave WAL (q40, #566, merged):** the store switches to WAL on its next sync or search. Confirm, or reverse with `.venv-memweave/bin/python scripts/memweave/mw_wal.py --undo` (back up `~/.uncle-j-memory/.memweave/index.sqlite` first; a running memweave MCP server keeps the old code until its session restarts).
+2. **Memory-store backup:** `~/.uncle-j-memory` (1.4 GB) has no backup anywhere. Add it to the off-site plan? Whether it can be rebuilt from the source transcripts is not yet checked.
+3. **#556 [break-glass]:** merge the incident audit through break-glass, or say "move it" and its doc goes to an unprotected path (e.g. `bench/`).
+4. **Incident controls:** about 92 of the audit's uncontrolled incidents still have no test (15 got one tonight in #569, #572 and #573). Pick which kinds to build next, or let the worker keep taking mechanical ones 5 at a time.
+5. **#532 [break-glass]:** run `just leak-scan` in CI (protected `.gitea/workflows`). One break-glass merge; it's a secrets control.
+6. **Hook review (hooks stay frozen until then):**
+   - no-jq fail-open first: grep-guard and edit-surface-guard exit 1 without jq, and Claude Code blocks only on exit 2, so the edit goes through. Fix: `exit 2` in both no-jq branches, then tighten `tests/test_past_incidents_2.py` test 2 to "blocks". jq confirmed on dma64 only.
+   - 11-29 false positives, still live: credential-guard blocks Python-heredoc prose that names the root home dir; grep-guard blocks an out-of-repo caption loop (`for t in /opt/proj/<other>/*.txt; do cat "$t"; done`).
+   - surface-write-guard is 72% false on real fires (#554), plus the other guard-bench false positives (`stage4/guard-benches.md`).
+   - product-md-check injects about 1 KB into 88% of sessions (#564): trim it?
+   - off switches for the PreToolUse guards (`stage4/kill-switch-inventory.md`).
+   - `$CLAUDE_PROJECT_DIR` instead of the host path in tracked `.claude/settings.json` (18) and `GEMINI.md` (2).
+7. **CHANGELOG/HANDOFF churn:** every merge conflicts the next PR's doc tops (Gitea ignores merge=union), costing a refresh and a CI run per PR. Option: per-PR changelog fragments, assembled at release.
+7b. **CI downloads `just` from GitHub on every run** (a DNS failure turned #569 red tonight). Fix: cache or vendor it in the workflow; protected `.gitea/workflows`, so it's yours.
+8. **Crons:** schedule the weekly digest and the nightly drift audit? And may `just recall-bench` run in auto-maintain's upgrade path?
+9. **filelock orphan:** nothing requires or imports it (#568 shows why). `uv pip uninstall --python .venv/bin/python filelock`; undo `uv pip install --python .venv/bin/python filelock==4.0.12`.
+10. **Worktree cleanup:** `bash ~/qf-drop/stage4/worktree-cleanup.sh` (check), then `bash ~/qf-drop/stage4/worktree-cleanup.sh apply`. Tonight's worktrees join the list once their PRs merge.
+11. **Memory notes:** review and apply `stage4/memory-notes-proposed.patch` (27 files; its README has backup, dry-run, apply and undo).
+12. **Merge-gate policy:** may raw-API merges stay allowed, or must every merge go through `scripts/gitea_pr.py`?
+13. **Skill deletions:** delete the 6 source skills #549 folded into their targets, and the grill-me alias.
+14. **qf-voice branch protection:** curl it for bill/qf-voice (`qf-drop/qf-voice-bp.json`). Spoken alerts themselves are installed (see Done for you).
+15. **Tier table** (`stage4/tier-retrofit.md`), **MCP pins** (context7, motherduck, serena, skill-scanner; changes registration on every host), **host-status** repo and the lvo-330 checkout, **sequence detector v3** (v1/v2 F1 0.36 on fresh data).
+16. Low priority: held-out label calls H61/H70/S13/H07; the a2 canary (deferred by you 12-05).
+
+Settled since the first list: the quiet window for spoken alerts (now qf-voice's `quiet` key, default 22-07); the freeplay restore; anatomy-lab #5; the spoken-alerts install.
 ## 2026-12-06 — skill merges: folded in, sources kept
 
 - Six skills are folded into five targets (see CHANGELOG); red/green shows each target needed and working.
