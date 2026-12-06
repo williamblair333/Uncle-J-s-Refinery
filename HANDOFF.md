@@ -1,5 +1,10 @@
 # Handoff — Uncle J's Refinery
 
+
+## 2026-12-06 — pre-mortem token can't be written with Write/Edit (q65)
+
+- edit-surface-guard checks the token path before anything else. Found by Codex while re-checking #583; it predates that PR. Takes effect after merge and `bash install-reliability.sh` (the installed hooks are copies).
+
 ## 2026-12-06 — grep-guard and edit-surface-guard fail closed without jq
 
 - Approved by William 12-06 (q63 item 1). Without jq on PATH, both guards now exit 2: Claude Code blocks the call and shows "jq not found … install jq". Before, exit 1 let every call through. With jq present nothing changes: a replay of 421 real calls gave identical decisions. If a host ever lacks jq, install it with `!sudo apt install jq` (a human-run command; the guards block the session's own calls until then). Both hooks also block when jq errors or the input isn't a JSON object, and a deny can no longer fail open while being printed.

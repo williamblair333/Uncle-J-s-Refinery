@@ -2,6 +2,10 @@
 
 ---
 
+
+## 2026-12-06 — edit-surface-guard: a Write can't forge the pre-mortem token (q65)
+
+- **Fixed (security):** a Write or Edit to the clearance token path (`/tmp/premortem-cleared-<session>`) was allowed: the path has no extension, so the surface check exited 0 before the token-path deny. The token-path check now runs first and also catches `..`, `.` and a symlink that lands on the token path. 5 tests, all red before the fix. Replay of 1,734 real Write/Edit calls: 0 decisions changed.
 ## 2026-12-06 — guards fail closed without jq
 
 - **Fixed:** grep-guard and edit-surface-guard exit 2 (block) instead of 1 (shown, not blocked) when jq is missing. Tests pin the block with no jq, and deny/allow cases with jq present. Second review: a jq that is present but fails, or stdin that isn't a JSON object (`{not json`, `[]`), now blocks (exit 2) instead of allowing, and a deny whose `jq -n` fails falls back to a fixed deny JSON or exit 2. 18 cases red on the first version.
