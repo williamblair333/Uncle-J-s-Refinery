@@ -166,6 +166,17 @@ is_surface() {
 # innocuous-looking /tmp/notes.txt -> <repo>/hooks/x.sh edits the hook (red-team
 # 2026-10-23: the literal-only check let that through with no pre-mortem).
 _resolved=$(realpath -m -- "$FILE_PATH" 2>/dev/null) || _resolved=""
+
+# Block Write/Edit to any token path (token forgery) BEFORE the surface check: the token
+# path has no extension, so is_surface() calls it "not a surface" and the guard used to
+# exit 0 before reaching this deny (q65, 2026-12-06). Judge the path as written and where
+# it lands (`..`, `.`, or a symlink pointing at the token path).
+if [[ "$FILE_PATH" == "${BYPASS_PREFIX}"* || "$_resolved" == "${BYPASS_PREFIX}"* ]]; then
+  log_entry "BLOCKED token-path-write file=$FILE_PATH session=$SESSION_ID"
+  emit_deny "BLOCKED: Direct write to pre-mortem clearance token path.
+Tokens must be created by write-clearance-token.sh (called by the /pre-mortem skill only)."
+fi
+
 if ! is_surface "$FILE_PATH"; then
   [[ -n "$_resolved" ]] && is_surface "$_resolved" || exit 0
 fi
@@ -178,13 +189,6 @@ fi
 if [[ "$_resolved" == /tmp/?* && "$_resolved" != "${BYPASS_PREFIX}"* \
       && "$FILE_PATH" != "${BYPASS_PREFIX}"* ]]; then
   exit 0
-fi
-
-# Block Write/Edit tool directly to any token path (prevents token forgery via Write tool)
-if [[ "$FILE_PATH" == "${BYPASS_PREFIX}-"* ]]; then
-  log_entry "BLOCKED token-path-write file=$FILE_PATH session=$SESSION_ID"
-  emit_deny "BLOCKED: Direct write to pre-mortem clearance token path.
-Tokens must be created by write-clearance-token.sh (called by the /pre-mortem skill only)."
 fi
 
 # Validate token: must be a regular file (not symlink), JSON {ts, status}, correct status, not expired.
