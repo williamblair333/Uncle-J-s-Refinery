@@ -190,6 +190,21 @@ def test_counts_across_hook_log_rotation(sandbox):
     assert "canary-" not in markdown
 
 
+def test_archive_parse_warnings_name_the_file(sandbox):
+    root, _, out = sandbox
+    state = root / "state"
+    (state / "hook-blocks.log.20261022").write_text(
+        "2026-05-25 11:47:13 BLOCKED grep-guard cmd=first line\nsecond line of a multi-line cmd\n",
+        encoding="utf-8",
+    )
+    (state / "hook-blocks.log").write_text("not a hook line\n", encoding="utf-8")
+    result = run_digest(sandbox)
+    assert result.returncode == 0, result.stderr
+    markdown = (out / f"{WEEK}.md").read_text(encoding="utf-8")
+    assert "Hook blocks archive hook-blocks.log.20261022 parse warnings (2)." in markdown
+    assert "- Hook blocks parse warnings (1)." in markdown
+
+
 def test_missing_feeds(sandbox):
     _, _, out = sandbox
     result = run_digest(sandbox)

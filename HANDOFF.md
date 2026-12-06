@@ -1,5 +1,9 @@
 # Handoff — Uncle J's Refinery
 
+## 2026-12-06 — weekly digest: W49 counts verified, archive notes named
+
+- W49 dry-run (no `--send`): hook blocks, delegate, workaround scan, break-glass, sequence, sudo and meta counts all match their sources. Parse-warning notes for rotated hook logs now name the archive. Sequence and sudo stay a rolling 7 days before the run, not the `--week` window, as labelled.
+
 ## 2026-12-06 — idempotence gate: 10 feature installers; a host-path finding
 
 - `just idempotence-gate` now covers 10 feature installers and passes. Not covered: github-webhook, ralph-cron and stack-alerts (interactive only), focus-check (no installer), and four that dirty tracked files on any path other than dma64's.
