@@ -1,5 +1,8 @@
 # Handoff — Uncle J's Refinery
 
+## 2026-12-06 — credential-guard lets prose mention the root home dir
+
+- Approved by William 12-06 (q63 item 2). A new helper, `hooks/discipline/credential-guard-python.py`, parses Python heredocs and `python3 -c` with ast, and the shell side classifies git commit messages and grep patterns. Mentions of the root dir in data (strings written or printed, commit text, search patterns) pass. Real access (cat/ls/cp/tar/find, redirects, open(), os.listdir(), …) is still denied. Anything unparseable falls back to deny. A replay of 107 real calls flipped 3 prose cases to allow and 0 to deny. Several prose shapes are still denied (a commit message built with $(cat <<EOF), long scripted text substitutions); they're listed in the PR as follow-ups.
 ## 2026-12-06 — spoken-alert quiet hours live in qf-voice
 
 - `qf-alert.sh` asks `qf-voice --quiet-now` (from qf-voice PR #4) unless `QF_ALERT_QUIET` is set. Before qf-voice #4 lands, the call fails with a usage error and falls back to the old 22-07 rule, so the merge order doesn't matter. qf-alert trusts the answer only when the exit code and word agree (0 + `quiet`, 1 + `speaking`), so a crashed qf-voice falls back to 22-07 instead of speaking at night. README "Spoken alerts" covers setup, the quiet key, the per-caller and global off switches, and how to check it.

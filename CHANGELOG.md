@@ -2,6 +2,10 @@
 
 ---
 
+## 2026-12-06 — credential-guard: prose isn't access
+
+- **Fixed:** credential-guard no longer blocks the root home dir appearing in Python string data, git commit messages or grep patterns (the 2026-11-29 incident). Real access is still blocked, and unparseable commands fall back to deny. 117 tests, including 8 true-positive denials.
+
 ## 2026-12-06 — qf-alert defers quiet hours to qf-voice
 
 - **Changed:** `scripts/qf-alert.sh` takes quiet hours from qf-voice's `quiet` config key through `qf-voice --quiet-now`. It trusts the answer only when the exit code and the printed word agree (0 + `quiet`, 1 + `speaking`), so a crashed qf-voice can't make qf-alert speak at night. `QF_ALERT_QUIET` still overrides it. Anything else falls back to the local 22-07 rule. A README "Spoken alerts" section was added. New tests in `tests/test_qf_alert.py` run at a quiet hour (23:00), so each verdict has a different outcome.

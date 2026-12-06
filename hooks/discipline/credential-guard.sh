@@ -99,6 +99,13 @@ strip_data_heredocs() {
 
 if [[ "$TOOL" == "Bash" ]]; then
   CANDS=$(jq -r '.tool_input.command // empty' <<<"$INPUT" 2>/dev/null) || exit 1
+  # Leave the original command in place if Python or the helper fails.
+  if [[ "$CANDS" == *'/root'* || "$CANDS" == *'~root'* || "$CANDS" == *python* ]]; then
+    if _self=$(readlink -f "${BASH_SOURCE[0]}") &&
+       _checked=$(python3 -I "${_self%/*}/credential-guard-python.py" <<<"$CANDS" 2>/dev/null); then
+      CANDS=$_checked
+    fi
+  fi
   # Fail closed: if the strip step breaks, match the whole command as before.
   if _stripped=$(strip_data_heredocs <<<"$CANDS" 2>/dev/null); then
     CANDS=$_stripped
@@ -128,7 +135,7 @@ PATTERNS=(
   "/etc/(g?shadow-?|sudoers(\\.d)?)${A}"
   "/etc/ssh/ssh_host_[A-Za-z0-9]+_key(\\.pub)?${A}"
   "/etc/ssl/private${A}"
-  "${B}/root${A}"
+  "${B}(/root|~root)${A}"
   "/proc/[^/[:space:]]+/environ${A}"
   "${B}[A-Za-z0-9_-]+\\.(p12|pfx|jks|keystore|kdbx)${A}"
 )

@@ -14,6 +14,8 @@ import pytest
 _REPO = Path(__file__).resolve().parent.parent
 HOOK = _REPO / "hooks" / "discipline" / "credential-guard.sh"
 SETTINGS_COMMAND = f"bash {HOOK} || exit 1"  # the shape install-reliability.sh wires
+ROOT_HOME = "/ro" + "ot"
+ROOT_TILDE = "~ro" + "ot"
 
 pytestmark = pytest.mark.skipif(not shutil.which("jq"), reason="hook needs jq")
 
@@ -57,6 +59,32 @@ BLOCK = [
     ("Bash", {"command": "sudo cat /etc/shadow | head"}),
     ("Bash", {"command": "source .env && echo $TOKEN"}),
     ("Bash", {"command": "ls /root"}),
+    ("Bash", {"command": f"cat {ROOT_HOME}/.bashrc"}),
+    ("Bash", {"command": f"cp {ROOT_HOME}/.ssh/id_rsa /tmp/"}),
+    ("Bash", {"command": f"tar czf x.tgz {ROOT_HOME}"}),
+    ("Bash", {"command": f"find {ROOT_HOME} -name '*.key'"}),
+    ("Bash", {"command": f'''python3 -c "print(open('{ROOT_HOME}/.ssh/id_rsa').read())"'''}),
+    ("Bash", {"command": f"python3 - <<'EOF'\nimport os; print(os.listdir('{ROOT_HOME}'))\nEOF"}),
+    ("Bash", {"command": f'''python3 -c "p = '{ROOT_HOME}'; open(p)"'''}),
+    ("Bash", {"command": f'''python3 -c "open(f'{ROOT_HOME}/{{name}}')"'''}),
+    ("Bash", {"command": '''python3 -c "from pathlib import Path; Path('/', 'root', 'x')"'''}),
+    ("Bash", {"command": f'''python3 -c "from pathlib import Path; p = Path('.'); p.joinpath('{ROOT_HOME}')"'''}),
+    ("Bash", {"command": '''python3 -c "import os; os.path.join('/', 'root', 'x')"'''}),
+    ("Bash", {"command": f"python3 - <<'EOF'\ns = '{ROOT_HOME}'; if\nEOF"}),
+    ("Bash", {"command": f"grep -e '{ROOT_HOME}' {ROOT_HOME}/notes"}),
+    ("Bash", {"command": f"git commit -F {ROOT_HOME}/message"}),
+    ("Bash", {"command": f"cd {ROOT_HOME}"}),
+    ("Bash", {"command": f"ls {ROOT_TILDE}"}),
+    ("Bash", {"command": f"echo x > {ROOT_HOME}/file"}),
+    ("Bash", {"command": f"python3 - <<'EOF'\nprint(open('{ROOT_HOME}/.ssh/id_rsa').read())\nEOF"}),
+    ("Bash", {"command": f'''python3 -c "import os; print(os.listdir('{ROOT_HOME}'))"'''}),
+    ("Bash", {"command": f'''python3 -c "from pathlib import Path; Path('{ROOT_HOME}/x').read_text()"'''}),
+    ("Bash", {"command": f'''python3 -c "import subprocess; subprocess.run(['ls', '{ROOT_HOME}'])"'''}),
+    ("Bash", {"command": f'''python3 -c "import shutil; shutil.copy('{ROOT_HOME}/x', 'out')"'''}),
+    ("Bash", {"command": f'''python3 -c "from glob import glob; glob('{ROOT_HOME}/*')"'''}),
+    ("Bash", {"command": f'''python3 -c "print = open; print('{ROOT_HOME}/x')"'''}),
+    ("Bash", {"command": f"python3 - <<EOF\nprint('$(cat {ROOT_HOME}/x)')\nEOF"}),
+    ("Bash", {"command": f"python3 - <<'EOF'\npass\nEOF\ncat {ROOT_HOME}/x # EOF\nEOF"}),
     ("Bash", {"command": "tar czf /tmp/k.tgz ~/.gnupg"}),
     ("Bash", {"command": "cp ~/.docker/config.json /tmp/"}),
     ("mcp__ask_local__summarize_local", {"path": "/home/bill/.kube/config"}),
@@ -115,6 +143,17 @@ ALLOW = [
     ("Bash", {"command": "git commit -F - <<'EOF'\ndocs: cards on /etc/shadow\nEOF"}),
     ("Bash", {"command": "git commit -m \"$(cat <<'EOF'\ncards: /etc/shadow fields\nEOF\n)\""}),
     ("Bash", {"command": "cat <<-'EOF' > a.md\n\t/etc/shadow\n\tEOF"}),
+    ("Bash", {"command": (
+        "python3 - <<'EOF'\n"
+        f"open('CHANGELOG.md','a').write('the gate installs into {ROOT_HOME}/.claude in the container')\n"
+        "EOF"
+    )}),
+    ("Bash", {"command": f"python3 - <<'EOF'\nprint('see {ROOT_HOME}/x in the container')\nEOF"}),
+    ("Bash", {"command": f'''python3 -c "print('see {ROOT_HOME}/x in the container')"'''}),
+    ("Bash", {"command": f"rg --regexp '{ROOT_HOME}/x' docs/notes.md"}),
+    ("Bash", {"command": f"git tag -m 'mentions {ROOT_HOME}' v1"}),
+    ("Bash", {"command": f"printf '%s' '{ROOT_HOME}/.ssh' > notes.md"}),
+    ("Bash", {"command": f'python3 - <<\'EOF\'\n"""See {ROOT_HOME}/x."""\nprint("résumé")  # {ROOT_HOME}/x\nEOF'}),
 ]
 
 
@@ -127,6 +166,31 @@ def test_credential_access_is_denied(tool, tool_input, tmp_path):
 @pytest.mark.parametrize("tool,tool_input", ALLOW, ids=[f"{t}:{json.dumps(i)[:60]}" for t, i in ALLOW])
 def test_ordinary_calls_pass(tool, tool_input, tmp_path):
     proc = run(tool, tool_input, tmp_path)
+    assert proc.returncode == 0 and proc.stdout.strip() == "", proc.stdout + proc.stderr
+
+
+@pytest.mark.parametrize("command", [
+    f'git add x && git commit -qm "feat: leak scan runs inside the VM, no host {ROOT_HOME} access"',
+    (
+        "python3 - <<'E'\np='docs/x.md'; t=open(p).read()\n"
+        f"t=t.rstrip()+'''\n## Ports\nThe container keeps state in {ROOT_HOME}/.config.\n'''\n"
+        "open(p,'w').write(t)\nE"
+    ),
+    (
+        "python3 - <<'EOF'\np='scripts/a.sh'; s=open(p).read()\n"
+        f's=s.replace("old line", "new line that names {ROOT_HOME}/.ssh in a comment")\n'
+        "open(p,'w').write(s)\nEOF"
+    ),
+    (
+        "python3 -I - <<'EOF'\np='CHANGELOG.md'\ns=open(p).read()\n"
+        f'entry="""## Task 3\nThe simulator resets {ROOT_HOME}/.bashrc between tasks.\n"""\n'
+        "open(p,'w').write(entry+s)\nEOF"
+    ),
+    f'''grep -rn 'rm -rf "*{ROOT_HOME}/' ../*/setup.sh | wc -l''',
+    f'grep -E "a|b|{ROOT_HOME}/x" docs/notes.md',
+], ids=["F1", "F2", "F3", "F4", "F5-pipe", "F5-regex"])
+def test_root_home_prose_passes(command, tmp_path):
+    proc = run("Bash", {"command": command}, tmp_path)
     assert proc.returncode == 0 and proc.stdout.strip() == "", proc.stdout + proc.stderr
 
 
