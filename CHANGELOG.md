@@ -2,6 +2,10 @@
 
 ---
 
+## 2026-12-06 — runbooks for the quality-framework tools
+
+- **Added:** `docs/RUNBOOKS.md`: 21 runbooks, a must-act alerts section and the off-switch tag table, linked from the README Contents. Every flag and env var it names was checked present in that tool's code.
+
 ## 2026-12-06 — regression tests for five more past incidents
 
 - **Added:** `tests/test_past_incidents_2.py`, seven tests covering five incidents. The doc-reindex `repo_locked` reads an idle lockfile as free and a held one as locked, with no `flock` binary. grep-guard and edit-surface-guard never exit silently without `jq`. The job check finds every job in a schedule larger than a pipe buffer under `set -o pipefail`. A failing `claude plugin install` can't abort `install-reliability.sh` under `set -e`. Every `schtasks /` call sets `MSYS2_ARG_CONV_EXCL`.

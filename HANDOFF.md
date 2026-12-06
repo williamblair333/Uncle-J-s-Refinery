@@ -1,5 +1,8 @@
 # Handoff — Uncle J's Refinery
 
+## 2026-12-06 — docs/RUNBOOKS.md: every QF tool, from the guide alone
+
+- `docs/RUNBOOKS.md` has a runbook for each of the 21 quality-framework tools (Get inputs, Install, Configure, Verify, Undo), copied from the code: flags, env vars, cron lines, output strings, exit codes and off-switch tags. It also has a "Must-act alerts" section (everything that reaches William through qf-alert.sh, and how to silence each) and a table of all 23 `state/disabled-features` tags. Not yet covered: sync-main (#575) and the runbook gate (#577); each adds its own section when it lands.
 ## 2026-12-06 — five more past incidents get regression tests
 
 - `tests/test_past_incidents_2.py` covers five more incidents from the audit: the doc-reindex lock probe without `flock`, the guards without `jq`, the job check under pipefail with a large schedule (SIGPIPE), a failed plugin install aborting the installer, and the MSYS conversion of `schtasks /query`. Each was red at its pre-fix revision. The MSYS one was red only on a copy with the fix line removed, because the call came in with the fix. **Open finding:** without `jq`, grep-guard and edit-surface-guard now exit 1 with a message. Claude Code shows exit 1 but doesn't block (only exit 2 or a deny blocks), so edit-surface-guard's documented fail-closed still lets the edit through on a host without jq. Making that exit 2 is a hook change and needs approval.

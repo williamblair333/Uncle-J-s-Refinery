@@ -1,0 +1,664 @@
+# Quality-framework runbooks
+
+For operators setting up, checking, or removing the Refinery’s quality-framework tools. Run the examples from the checkout root as the account that will use the tool. HANDOFF and CHANGELOG are logs. Use these runbooks for operating instructions.
+
+## Contents
+
+- [Must-act alerts](#must-act-alerts)
+- [qf-alert](#qf-alert)
+- [Weekly digest](#weekly-digest)
+- [Drift audit](#drift-audit)
+- [Break-glass merge](#break-glass-merge)
+- [Break-glass audit](#break-glass-audit)
+- [Rate limits](#rate-limits)
+- [State rotation](#state-rotation)
+- [QF off switches](#qf-off-switches)
+- [Cron catch-up](#cron-catch-up)
+- [gitea_pr](#gitea_pr)
+- [Leak scan](#leak-scan)
+- [Host report](#host-report)
+- [Offline smoke](#offline-smoke)
+- [Recall bench](#recall-bench)
+- [Hook bench](#hook-bench)
+- [Lock drift](#lock-drift)
+- [Doc claims](#doc-claims)
+- [Clean-install gate](#clean-install-gate)
+- [Idempotence gate](#idempotence-gate)
+- [sudo-handoff-check Stop hook](#sudo-handoff-check-stop-hook)
+- [Memweave WAL](#memweave-wal)
+
+## Must-act alerts
+
+The following callers send William a Telegram message through `scripts/qf-alert.sh`. The helper also attempts speech through qf-voice, with spd-say as a fallback when qf-voice is unavailable. Set `QF_ALERT_VOICE=0` in the caller’s environment to silence speech while keeping Telegram. The default quiet window is 22:00–07:00 local time. The qf-voice repo’s README documents voice setup.
+
+| Caller | Trigger | Silence the job |
+| --- | --- | --- |
+| `scripts/qf-drift-audit.sh` | A normal audit finds branch protection or runner drift, or fails. Check and baseline-update modes suppress alerts. | Add `qf-drift-audit` to the off-switch file. |
+| `scripts/qf-break-glass-audit.sh` | Newly flagged merges with a protected file, missing successful status at merge time, or saved break-glass record. Audit failures also alert, including failures during seeding. | Add `qf-break-glass-audit` for normal runs. Avoid seeding while silenced. |
+| `scripts/qf_rate_limits.py` | L2: a backend’s trailing streak reaches five consecutive status errors. L4: zero blocks in seven days for a guard with a prior weekly median of at least ten. Pages are deduplicated by ISO week, limit and name after a successful send. Corrupt feeds also alert during normal runs. | Add `qf-rate-limits`. |
+| `scripts/qf_weekly_digest.py` | An explicitly requested summary send for a week without a sent marker, or a forced resend. The installed line writes reports only. | Add `qf-weekly-digest`, or omit the send options to keep reports. |
+
+A Claude session can also call the helper directly with alert text. There is no off-switch tag for direct calls. Stop invoking it to silence those Telegram messages.
+
+## qf-alert
+
+### Runbook
+
+#### Get inputs
+
+Have Bash, awk, `/usr/bin/python3`, `/usr/bin/curl`, and access to Telegram. The helper reads `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` from the checkout’s .env. For speech, make qf-voice or spd-say available on the executable search path along with timeout.
+
+#### Install
+
+Nothing to install; run: `bash scripts/qf-alert.sh "<text>"`.
+
+#### Configure
+
+Supply one nonempty message. There are no flags. Text beyond 4000 characters is replaced by an ellipsis after the first 4000. In .env, use one key=value assignment per line. The last assignment wins, with optional export prefix and matching quotes. Both credential keys are required and have no default.
+
+- `QF_ALERT_VOICE` defaults to unset. Use 0 to mute or 1 to enable speech in test mode.
+- `QF_ALERT_QUIET` defaults to `22-07`. Use an hour range with an exclusive end, or `off` or an empty value to disable quiet hours. Invalid ranges fall back to the default.
+- `QF_ALERT_HOUR` defaults to the current local hour and overrides the quiet-hours clock.
+- `QF_ALERT_ROOT` defaults to the checkout. Setting it enables test mode, which looks up curl on the executable search path and defaults to silent. The path must be below `TMPDIR`, which defaults to `/tmp`.
+- The internal Python call reads `QF_CHAT` and `QF_TEXT` from the environment the wrapper supplies. There are no caller defaults for these internal values.
+
+#### Verify
+
+Run `bash scripts/qf-alert.sh "<text>"` with a test message William expects. HTTP 200 prints `SENT` and exits 0. Delivery or setup failures print `FAIL: $1` with the reason substituted and exit 1. Invalid usage exits 2.
+
+#### Undo
+
+Stop calling the helper. There is no cron or feature tag. Nothing installed; delete `state/qf-alert.log` if you want. This discards the delivery history and leaves already sent messages in Telegram.
+
+## Weekly digest
+
+### Runbook
+
+#### Get inputs
+
+Have Python 3 and crontab for scheduling. The report uses `state/hook-blocks.log`, `state/delegate.jsonl` and supported archives, `~/.claude/state/workaround-scan.jsonl`, `~/.claude/projects`, saved break-glass records and the latest rate-limit report. The checkout supplies the optional workaround sequence, sudo handoff and meta-question report scripts. Missing inputs are marked `N/A (no data)`. For optional delivery, set up qf-alert first.
+
+#### Install
+
+Run `python3 scripts/qf_weekly_digest.py --print-cron` to print the resolved line and `python3 scripts/qf_weekly_digest.py --install-cron` to add it.
+
+```cron
+7 6 * * 1 PATH=/usr/local/bin:/usr/bin:/bin python3 {script} >> {log} 2>&1 # qf-weekly-digest
+```
+
+Here `{script}` is the absolute path to `scripts/qf_weekly_digest.py` and `{log}` is the absolute path to `state/qf-weekly-digest.log`. Ensure the state directory exists for cron’s redirection.
+
+#### Configure
+
+- `--week` takes `YYYY-Www` and defaults to the preceding complete local ISO week.
+- `--root` defaults to the script’s checkout. `--home` defaults to the current user’s home. `--out-dir` defaults to `state/qf-weekly-digest` under the selected checkout.
+- `--send` sends once per week. `--force-send` sends even with a marker. Both default to false.
+- `--print-cron` and `--install-cron` are mutually exclusive and default to false.
+- `QF_DIGEST_ALERT` defaults to the checkout’s `scripts/qf-alert.sh`. It is the executable used for delivery.
+
+The selected home is passed as `HOME` to child report and alert commands. There is no tool-specific config file. The off-switch file format is below.
+
+#### Verify
+
+Run `python3 scripts/qf_weekly_digest.py`. It prints the absolute path to the week’s Markdown file and writes it and latest.md. A successful send also prints `SENT` through the default sender. Exit 0 means success, already sent or switched off. Exit 1 means generation, cron or delivery failed. Argument errors exit 2. Cron install prints `cron line already present` or `cron line added: {line}`.
+
+#### Undo
+
+Add `qf-weekly-digest` to the off-switch file. Remove the entry with `crontab -l | grep -v '# qf-weekly-digest' | crontab -`. Delete the generated Markdown and cron log if you no longer need them. Keep `~/.local/state/quality-framework/digest-sent.txt` to preserve send deduplication. Delete .send.lock only with the job stopped and no send in progress.
+
+## Drift audit
+
+### Runbook
+
+#### Get inputs
+
+Have Bash, Python 3, flock and crontab. The audit reads Gitea branch protections and runner inventory. Supply a Gitea token in `GITEA_TOKEN` or configure the Git credential helper for `http://10.0.0.100:3000`. The default inventory requires Docker and sqlite3 in the gitea container, with read access to `/data/gitea/gitea.db`. Set up qf-alert for drift and failure notifications. The wrapper runs `scripts/qf_drift_audit.py`.
+
+#### Install
+
+From an approved live state, run `bash scripts/qf-drift-audit.sh --update-baseline`. Use `bash scripts/qf-drift-audit.sh --print-cron` to see the resolved line and `bash scripts/qf-drift-audit.sh --install-cron` to add it.
+
+```cron
+30 5 * * * PATH=/usr/local/bin:/usr/bin:/bin bash <checkout>/scripts/qf-drift-audit.sh >> <checkout>/state/qf-drift-audit.log 2>&1 # qf-drift-audit
+```
+
+#### Configure
+
+- With no option the wrapper audits and can notify. `--check` audits without notification and still logs. `--update-baseline` saves current branch rules and inventory without notification. `--print-cron` and `--install-cron` print or install the job. `-h` and `--help` print usage. Only one wrapper option is accepted. The Python entry point accepts the two audit options, both defaulting to false.
+- `QF_DRIFT_AUDIT_ROOT` defaults to the wrapper’s checkout and sets its script and cron paths. `QF_DRIFT_STATE` defaults to `~/.local/state/quality-framework` under the current `HOME` and holds the baseline and lock.
+- `QF_DRIFT_ALERT` defaults to Bash invoking `scripts/qf-alert.sh` in that checkout. An override is split on whitespace into a command and arguments.
+- `GITEA_TOKEN` is read from the environment. The wrapper uses the password from `git credential fill` only when the variable is unset, with `GIT_TERMINAL_PROMPT` set to 0. The Python script alone defaults to an empty token and fails.
+- `QF_DRIFT_GITEA` defaults to `http://10.0.0.100:3000` for API reads. The wrapper credential lookup uses the fixed host even if the API URL is overridden. `QF_DRIFT_OWNER` defaults to `bill`.
+- `QF_DRIFT_RUNNERS_CMD` defaults to the Docker command in the source, which queries the non-deleted action runners in the read-only database. An override is shell-split, runs without the token and supplies inventory as one row per line.
+- `QF_DRIFT_REPOS` defaults to reading `config/qf-drift-repos.txt`. An override is a comma-separated repo list. The file uses one bare repo name per line, strips inline comments after # and ignores blank lines. Empty or unreadable config falls back to Uncle-J-s-Refinery and spore.
+
+#### Verify
+
+Run `bash scripts/qf-drift-audit.sh --check`. A clean comparison prints `no drift` and exits 0. A baseline update prints `saved {path.relative_to(baseline)}` for each snapshot. Exit 1 is drift or failure. Exit 2 is usage. A normal run also returns 0 if switched off or the lock is held.
+
+#### Undo
+
+Add `qf-drift-audit` to the off-switch file and run `crontab -l | grep -v '# qf-drift-audit' | crontab -`. Keep the approved drift-baseline directory to resume comparisons, or restore an earlier copy to undo a baseline update. Removing it requires seeding again. The cron log and drift-audit.lock can be removed with the job stopped and idle. The audit only reads live Gitea settings.
+
+## Break-glass merge
+
+### Runbook
+
+#### Get inputs
+
+William needs Python 3, Git with a working credential helper, and access to the Gitea API with permission to edit the base branch rule and merge. Have the open PR number, owner/repo and a reason. Coordinate with anyone else merging. The script refuses a failed required check. [Break-glass procedure](quality-framework/BREAK-GLASS.md)
+
+#### Install
+
+There is no installer or schedule. Run `python3 docs/quality-framework/break_glass.py bill/<repo> <pr-number> "<reason>"` after previewing. It saves the rule, posts a break-glass commit status, temporarily relaxes required statuses and protected file patterns, attempts the merge and restores and verifies the rule.
+
+#### Configure
+
+Positionals are repo, positive PR number and reason, all required. `--dry-run` defaults to false and saves the rule snapshot while previewing API writes. `GITEA_URL` defaults to `http://10.0.0.100:3000` and selects both the API and Git credential lookup. The token is the password returned by `git credential fill`. There is no tool-specific config file.
+
+#### Verify
+
+Run `python3 docs/quality-framework/break_glass.py --dry-run bill/<repo> <pr-number> "<reason>"`. It prints the snapshot path and `DRY RUN - would send:` plus the planned writes, with exit 0. A verified restoration in a live run prints `RESTORED OK` on stderr. Exit 0 means merged and restored, 1 means merge unconfirmed or unsuccessful with the rule restored, 2 means usage or an early refusal/failure, and 3 means restoration failed.
+
+#### Undo
+
+There is no feature tag, cron or automatic merge undo. On exit 3, restore the base-branch rule in Gitea’s Settings → Branches using the saved JSON and verify the fields before further merges. To undo an already merged change, open a revert PR against the base branch and merge it under normal protection. Preserve the snapshots in `~/.local/state/quality-framework/break-glass` and `~/.local/state/quality-framework/break-glass.log` for recovery and audit. Deleting snapshots can remove audit evidence. The commit status stays on the forge.
+
+## Break-glass audit
+
+### Runbook
+
+#### Get inputs
+
+Have Bash, Python 3, Git, flock, crontab and date with relative-day support. Provide Gitea API read access for PRs, protections, files and statuses. Supply `GITEA_TOKEN` or configure the Git credential helper for the audit server. Keep the merge snapshots available for local audit evidence. Set up qf-alert for notifications.
+
+#### Install
+
+Run `bash scripts/qf-break-glass-audit.sh --install-cron`. To mark existing flags as seen, run `bash scripts/qf-break-glass-audit.sh --seed` once. There is no print-cron option.
+
+```cron
+40 5 * * * PATH=/usr/local/bin:/usr/bin:/bin bash <checkout>/scripts/qf-break-glass-audit.sh >> <checkout>/state/qf-break-glass-audit.log 2>&1 # qf-break-glass-audit
+```
+
+Ensure the checkout state directory exists for the redirection.
+
+#### Configure
+
+- Wrapper options `--seed` and `--install-cron` default to off. With neither, audit and alert. Python options `--owner`, `--repos` (comma-separated) and `--since` (ISO date, UTC midnight) are required. `--records` defaults to `~/.local/state/quality-framework/break-glass`. `--json` defaults to unset and writes findings to the selected path when given.
+- `QF_BREAK_GLASS_AUDIT_ROOT` defaults to the wrapper’s checkout. `QF_AUDIT_REPOS` defaults to `Uncle-J-s-Refinery,spore`. The wrapper fixes the owner at `bill`.
+- `QF_AUDIT_DAYS` defaults to 14, with one to three digits accepted. `QF_AUDIT_GITEA` defaults to `http://10.0.0.100:3000`. The wrapper exports this as `GITEA_URL` for the Python API client. For a direct Python run, the client also defaults to that URL and requires a nonempty environment token.
+- `GITEA_TOKEN` defaults to the Git credential helper’s password if unset or empty. The helper invocation sets `GIT_TERMINAL_PROMPT` to 0.
+- `QF_AUDIT_STATE` defaults to `~/.local/state/quality-framework` under `HOME`. The wrapper stores its lock and break-glass-audit-seen.txt there. The seen list stores one owner/repo#pr key per line.
+- `QF_AUDIT_CMD` defaults to `python3 -E -s <checkout>/docs/quality-framework/break_glass_audit.py`. `QF_AUDIT_ALERT` defaults to Bash invoking the checkout’s `scripts/qf-alert.sh`. Both overrides are test seams.
+- There is no separate config file.
+
+#### Verify
+
+Run `bash scripts/qf-break-glass-audit.sh` after seeding. With no new findings the expected output is `$(ts) OK no new flags ($(tail -n1 "$work/out.txt"))`, with the final Python line in the form `{len(flagged)} flagged PR(s)`. Newly alerted findings print `$(ts) ALERTED $count: $(tr '\n' ' ' < "$work/new.txt")`. Wrapper exits are 0 for success or a skip, 1 for audit or delivery failure, and 2 for usage or invalid days. For a report without notifying, set the API credential in the environment and run `python3 docs/quality-framework/break_glass_audit.py --owner bill --repos Uncle-J-s-Refinery,spore --since "<YYYY-MM-DD>"` with your start date. The direct Python audit exits 0 even with findings and 2 on audit or usage errors.
+
+#### Undo
+
+Add `qf-break-glass-audit` to the off-switch file and run `crontab -l | grep -v '# qf-break-glass-audit' | crontab -`. Keep the seen list to avoid repeats. Removing it makes current flags eligible again. The cron log and break-glass-audit.lock may be removed after stopping the job and letting any active run finish. The tool makes no changes to Gitea.
+
+## Rate limits
+
+### Runbook
+
+#### Get inputs
+
+Have Python 3, crontab for scheduling and qf-alert for paging. The inputs are `state/delegate.jsonl`, `state/hook-blocks.log`, their supported rotation archives, and `state/self-check-outcomes.jsonl`. Missing data can be reported without a threshold decision.
+
+#### Install
+
+Run `python3 scripts/qf_rate_limits.py --print-cron` to see the resolved line and `python3 scripts/qf_rate_limits.py --install-cron` to install it.
+
+```cron
+20 6 * * * PATH=/usr/local/bin:/usr/bin:/bin python3 {script} >> {log} 2>&1 # qf-rate-limits
+```
+
+The fields resolve to the absolute paths for `scripts/qf_rate_limits.py` and `state/qf-rate-limits.log`. Ensure the state directory exists first.
+
+#### Configure
+
+- `--check` prints threshold assessments without recording or paging. `--print-cron` prints and `--install-cron` installs. All three default to false and are mutually exclusive.
+- `QF_RL_ROOT` defaults to the script’s checkout. `QF_RL_HOME` defaults to the user’s home and is passed to the sender. `QF_RL_NOW` defaults to the current Unix time and overrides the evaluation clock.
+- `QF_RL_ALERT` defaults to the checkout’s `scripts/qf-alert.sh` and selects the sender executable.
+- Thresholds are in code. There is no threshold config file. The presence of `state/self-check-classifier-validated` marks the L5 classifier validated. L1, L3 and L5 write backlog items. L2 and L4 page.
+
+#### Verify
+
+Run `python3 scripts/qf_rate_limits.py --check`. The table begins with `| Limit | Name | Counts | Crossed |`. Delivery on a normal run prints `SENT` or `FAIL alert`. Exit 0 means evaluation succeeded or the normal run was switched off. Exit 1 means feed, runtime, install or delivery failure. Usage errors exit 2.
+
+#### Undo
+
+Add `qf-rate-limits` to the off-switch file and run `crontab -l | grep -v '# qf-rate-limits' | crontab -`. The output directory `state/qf-rate-limits` contains latest.json and .run.lock and can be removed when idle. This clears the digest’s latest rate-limit input. Keep `state/qf-rate-limits-sent.txt` and `state/qf-rate-limits-backlog.md` to preserve deduplication and review history. The cron log is disposable if you no longer need it.
+
+## State rotation
+
+### Runbook
+
+#### Get inputs
+
+Have Python 3, filesystem write access to the configured logs and directories, and crontab for scheduling. Review `config/state-rotation.txt` and preview before enabling deletion.
+
+#### Install
+
+Run `python3 scripts/rotate_state.py --print-cron` and `python3 scripts/rotate_state.py --install-cron`. Ensure the state directory exists for the log redirect.
+
+```cron
+50 4 * * * PATH=/usr/local/bin:/usr/bin:/bin python3 {script} >> {log} 2>&1 # qf-state-rotation
+```
+
+The fields expand to the absolute paths for `scripts/rotate_state.py` and `state/qf-state-rotation.log`.
+
+#### Configure
+
+- `--check` previews changes, `--print-cron` prints the line and `--install-cron` installs or updates it. All three default to false and are mutually exclusive.
+- `QF_ROT_ROOT` defaults to the checkout. `QF_ROT_HOME` defaults to the user’s home and resolves home-relative rules. `QF_ROT_CONFIG` defaults to `config/state-rotation.txt` under the selected root.
+- The config accepts `file|jsonl <path> <size> <keep>` or `dir <path> <days>d -`. Use one rule per line. Blank lines and comments starting at # are ignored. Paths are repo-relative, absolute or home-relative, and may use globs. Sizes are bytes with optional binary K or M suffix. Retention counts are integers. File rules gzip and truncate, JSONL rules rename and gzip, and directory rules delete old regular files directly inside the directory. Hook block and self-work feeds and their archives are protected.
+
+#### Verify
+
+Run `python3 scripts/rotate_state.py --check`. When work is due, it prints `would rotate {source} -> {archive}` or `would delete {path}`. If no work is due, success can be silent. Exit 0 means success or skip, 1 means a rotation, config or setup error, and 2 means argument error. Installation prints `cron line added: {line}`, `cron line updated: {line}` or `cron line already present`.
+
+#### Undo
+
+Add `qf-state-rotation` to the off-switch file and remove the schedule with `crontab -l | grep -v '# qf-state-rotation' | crontab -`. The cron log and `state/.rotate.lock` may be removed when idle. Preserve gzip archives if their history is needed. Recover truncated or renamed data from the archives and preserve any newer live data when restoring. Keep a leftover .rotating file until its contents are recovered. Pruned archives and expired files require a backup to restore. There is no automatic rollback.
+
+## QF off switches
+
+### Runbook
+
+#### Get inputs
+
+Have write access to the checkout’s state directory. Use the exact tag from the table.
+
+#### Install
+
+There is no installer or command-line entry point for `scripts/qf_switch.py`. Create or edit the per-host file `state/disabled-features`.
+
+#### Configure
+
+Put one tag on each line. Use bare tags with no indentation or inline comments so both the Python helper and the shell readers match them. The Python helper strips surrounding whitespace and treats a missing, unreadable or invalid UTF-8 file as enabled. It reads no environment variables and has no flags.
+
+| Tag | Job or check it switches off |
+| --- | --- |
+| `qf-weekly-digest` | Weekly digest generation and sends |
+| `qf-rate-limits` | Normal rate-limit recording and alerts |
+| `qf-drift-audit` | Normal drift audit and alerts |
+| `qf-state-rotation` | Live state rotation |
+| `qf-break-glass-audit` | Normal break-glass audit and alerts |
+| `uncle-j-ci-red-alert` | Live CI red alert |
+| `host-report` | Host report |
+| `dreaming` | Nightly dreaming and its health/verify expectations |
+| `session-stats` | Healthcheck’s session-stats check and cron expectation |
+| `healthcheck-notify` | Healthcheck’s notification cron expectation |
+| `clean-room-wall` | Healthcheck’s clean-room wall check |
+| `uncle-j-jcodemunch-reindex` | Code index refresh |
+| `uncle-j-auto-maintain` | Live auto-maintenance |
+| `uncle-j-jdocmunch-reindex` | Document index refresh |
+| `uncle-j-healthcheck-notify` | Healthcheck notification job |
+| `uncle-j-agy-scratch-clean` | Live AGY scratch cleanup |
+| `uncle-j-gpu-watch` | GPU watch in cron mode |
+| `uncle-j-memweave-sync` | Memweave sync |
+| `uncle-j-repo-scout` | Live repo scout run |
+| `uncle-j-session-stats` | Session stats in cron mode |
+| `uncle-j-stack-alerts-send` | Stack alert sender |
+| `uncle-j-stack-alerts-poll` | Stack alert poller |
+| `uncle-j-telegram-gateway` | Telegram gateway polling |
+
+Cron catch-up also checks each eligible job’s parsed name against the file. A preceding marker comment takes precedence, followed by a trailing marker, then the first 60 characters of the command.
+
+#### Verify
+
+For a tag already set, run the corresponding normal command from its runbook. For example, with `host-report` present, `python3 scripts/host_report.py` prints `switched off by state/disabled-features (host-report)` and exits 0. The Python helper itself returns a Boolean and has no CLI success message or exit-code contract.
+
+#### Undo
+
+Delete the relevant line to re-enable that job. Deleting the whole file re-enables every tag. The helper creates no files and the switches leave scheduled entries in place.
+
+## Cron catch-up
+
+### Runbook
+
+#### Get inputs
+
+Have Bash, Python 3, crontab, Git for the auto-maintenance check, and nice and ionice for the scheduled command. The installer requires journalctl with a persistent journal and JSON boot listing (systemd 251 or newer). The runner needs two boots in the journal and a readable user crontab.
+
+#### Install
+
+Run `bash features/cron-catchup/install.sh`. The helper writes a marker on its own line followed by the entry below. The installer expands the user’s home and checkout paths. There are no install-cron or print-cron options.
+
+```cron
+# uncle-j-cron-catchup
+@reboot sleep 120 && PATH=<home>/.local/bin:/usr/local/bin:/usr/bin:/bin nice -n 10 ionice -c3 python3 <checkout>/scripts/cron_catchup.py >> <checkout>/state/cron-catchup.log 2>&1
+```
+
+#### Configure
+
+`--dry-run` defaults to false and previews without replaying commands or recording the boot as caught up. The installer’s `--uninstall` defaults to off. The runner reads no individual environment variable or separate config file. The installer uses `HOME` for the cron executable search path and supplies no fallback. The crontab selects jobs with fixed numerical minutes and hours, wildcard day-of-month and month, and either wildcard or numerical weekdays. Each eligible job runs once for its latest due time inside the downtime gap, in due-time order. The off-switch file can exclude individual jobs. Auto-maintenance requires main and no tracked changes.
+
+#### Verify
+
+Run `python3 scripts/cron_catchup.py --dry-run`. It prints `[{stamp()}] down {start:%F %T} -> {end:%F %T}`, then `nothing missed` or rows such as `would run {job.name} (due {due:%F %H:%M})`. Successful install prints `    OK  Runs 2 min after each boot`. Runner exit 0 covers successful runs and previews, 1 covers replay failures or timeouts, and 2 covers argument errors. Journal or crontab errors can raise an exception and fail the run.
+
+#### Undo
+
+Run `bash features/cron-catchup/install.sh --uninstall`. It removes both the marker and command and prints `    OK  Cron entry removed. state/cron-catchup.* are kept.` There is no dedicated off-switch tag for the boot entry. Delete the log and lock only when idle. Keep `state/cron-catchup.json` to preserve the boot marker, since deleting it allows another live invocation to replay jobs this boot. Undo any replayed job’s changes using that job’s own procedure.
+
+## gitea_pr
+
+### Runbook
+
+#### Get inputs
+
+Have Python 3, Git, and a Gitea API token with access to the target repo and operation. The helper uses the environment token or the password from `git credential fill` for the resolved host. Use a checkout with an origin remote for URL/repo discovery or supply both explicitly. Opening a PR also needs the pushed head branch, a title and local Git history through the base ref.
+
+#### Install
+
+There is no installer. Run the subcommand for the operation, substituting your branch, title, PR number or commit SHA.
+
+```sh
+python3 scripts/gitea_pr.py open --head "<branch>" --title "<title>"
+python3 scripts/gitea_pr.py wait-ci "<sha>"
+python3 scripts/gitea_pr.py merge "<pr>"
+python3 scripts/gitea_pr.py merge-when-ready "<pr>" "<pr>"
+```
+
+#### Configure
+
+| Subcommand | Inputs and defaults |
+| --- | --- |
+| `open` | Required `--head` and `--title`. `--base` defaults to `main`. Optional mutually exclusive `--body-file` (file path) and `--body` (text) default to unset. |
+| `wait-ci` | Required SHA. `--interval` defaults to 30 seconds and `--deadline` to 2400 seconds. |
+| `merge` | Required PR number. Allows a success or empty CI state. |
+| `merge-when-ready` | One or more PR numbers. Waits for a mergeable PR with successful CI. `--interval` defaults to 30 seconds and `--deadline` to 3600 seconds. |
+
+All four accept `--repo`, defaulting to unset. It takes precedence over `GITEA_REPO`, which falls back to origin. `GITEA_URL` falls back to the URL derived from origin. `GITEA_TOKEN` falls back to the credential helper. `GITEA_TIMEOUT` defaults to 60 seconds per API request. `GITEA_REREAD_PAUSE` defaults to 5 seconds between recovery reads after a merge request gets no answer.
+
+For `open`, the clean-machine gate checks changes against the local origin base ref. If installer, hook or settings files match the source’s gate patterns, the helper requires `.first-run-gate/report.json` with JSON fields `state` equal to `pass` and `git_head` equal to the full current HEAD. Produce this report with `python3 features/product-quality/first_run_gate.py .` or `just install-gate`. `GITEA_PR_GATE_OVERRIDE` defaults to empty. A value of 1 permits opening without the matching pass and records the override in the PR body. The helper refuses empty and duplicate PRs.
+
+#### Verify
+
+Run `python3 scripts/gitea_pr.py wait-ci "<sha>"`. A successful CI state prints `success` from the returned state. This command prints any terminal state and exits 0, so check the state itself. A deadline prints `DEADLINE` and exits 1. Opening prints `opened PR #{number}`. A confirmed merge normally prints `merged PR #{pr}`. Exit 1 covers refusals, deadlines and handled API errors or unknown merge outcomes. Argument errors exit 2.
+
+#### Undo
+
+There is no feature tag, cron or close/revert subcommand. Close an unwanted open PR in Gitea. For an already merged change, use a revert PR. The helper leaves PR state on the forge. The first-run gate report belongs to the gate and removing it can make a subsequent open fail.
+
+## Leak scan
+
+### Runbook
+
+#### Get inputs
+
+Have Python 3 and Git. The scanner uses Git’s tracked file list, checks current working-tree content and imports patterns from the PR gate. It prints finding locations and pattern names without the matched values.
+
+#### Install
+
+Nothing to install; run: `python3 scripts/tracked_leak_scan.py`.
+
+#### Configure
+
+`--root` sets the checkout to scan and defaults to the script’s checkout. There are no environment settings. `config/leak-scan-allow.txt` uses exact repo-relative paths, one per line, with a reason after #. Blank lines and comment text are ignored. Keep exceptions limited to fixtures.
+
+#### Verify
+
+Run `python3 scripts/tracked_leak_scan.py`. The clean summary has the source format `leak scan: {scanned} tracked files scanned, {skipped} skipped (binary, over 2 MB or unreadable), {len(findings)} finding(s)`, with zero findings. Exit 0 is clean, 1 means findings and 2 means setup or argument error.
+
+#### Undo
+
+Nothing installed; delete any captured stdout if you want. The scanner writes no files and has no feature tag.
+
+## Host report
+
+### Runbook
+
+#### Get inputs
+
+Have Python 3 and Git, a checkout and the local origin/main ref for divergence counts. A fetch also needs access to the configured origin using Git’s normal credentials.
+
+#### Install
+
+Nothing to install; run: `python3 scripts/host_report.py`.
+
+#### Configure
+
+`--fetch` runs `git fetch -q origin main` with a 20-second timeout. `--print` prints JSON without saving it. Both default to false. `HOST_REPORT_ROOT` defaults to the script’s checkout and selects the Git worktree and state directory. There is no tool-specific config file.
+
+#### Verify
+
+Run `python3 scripts/host_report.py --print`. Success prints a JSON object with keys `host`, `head`, `branch`, `time`, `behind`, `ahead`, `origin_main_as_of`, `dirty` and `unpushed`. Check `fetch` for `ok` or `failed` if requested. JSON output and the off-switch message exit 0. Invalid checkout prints `not a git repo: {root}` and exits 2, as do argument errors.
+
+#### Undo
+
+Add `host-report` to the off-switch file. Nothing installed; delete `state/host-reports/<host>.json` if you want. This clears the saved input to healthcheck. Fetch can update Git refs and objects. There is no built-in fetch undo.
+
+## Offline smoke
+
+### Runbook
+
+#### Get inputs
+
+Have Python 3, Linux unshare with permission to create the namespace, and ip for bringing up its loopback interface. The check launches .venv/bin/jcodemunch-mcp and .venv/bin/jdocmunch-mcp, .venv-memweave/bin/python with `scripts/memweave/mw_mcp.py`, and .venv/bin/python with `scripts/ask_local/server.py`. ask_local uses an in-process stub on loopback and needs no model-service credential.
+
+#### Install
+
+Nothing to install; run: `python3 scripts/offline_smoke.py`.
+
+#### Configure
+
+- `--no-unshare` uses the existing namespace. `--namespace-child` is an internal child marker. Both default to false.
+- `--timeout` defaults to 60 seconds per server and must be finite and positive. `--servers` defaults to all four and accepts comma-separated names `jcodemunch,jdocmunch,memweave,ask_local`. `--json` defaults to false and selects JSON output.
+- The internal child reads `OFFLINE_SMOKE_INSIDE`, default unset, set to 1 by the launcher. The wrapper supplies the ask_local subprocess with `ASK_LOCAL_BACKEND` set to openai, `ASK_LOCAL_URL` set to the local stub URL, `ASK_LOCAL_MODEL` set to stub, `ASK_LOCAL_CONFIG` and `ASK_LOCAL_LOG` empty, and `ASK_LOCAL_TIMEOUT` set to 20. There is no smoke-test config file.
+
+#### Verify
+
+Run `python3 scripts/offline_smoke.py`. All four passing prints `OFFLINE SMOKE: pass (4/4)` using the source format `OFFLINE SMOKE: pass ({len(records)}/{len(records)})`. An unavailable stub bind can report a skip and still exit 0. Inspect the result rows and stderr signatures. The public exits are 0 for pass or skips, 1 for a completed check with failures and 2 for namespace/setup or argument failure. The namespace child uses 10 for completed checks with failures, which the launcher maps to 1.
+
+#### Undo
+
+Nothing installed; delete any captured report if you want. The wrapper cleans up its temporary subprocesses and writes no report file. There is no cron or feature tag.
+
+## Recall bench
+
+### Runbook
+
+#### Get inputs
+
+Have Python 3 and Git for seeding tracked code and docs. Scoring needs the jcodemunch code index, jdocmunch docs index or Memweave memory index for the selected target and their installed MCP server executables. Have the probe JSON and a corresponding baseline. Memory seeding needs the local memory corpus. Keep memory probes private.
+
+#### Install
+
+Nothing to install; run: `python3 scripts/recall_bench.py run --target code`. To generate probes, run `python3 scripts/recall_bench.py seed --target code`. Use the corresponding target for docs or memory. The memory-paraphrase target takes an existing hand-written set and has no seed mode.
+
+#### Configure
+
+- `seed` requires `--target` with code, docs or memory. `--n` defaults to 50, `--seed` to 20261205, and `--corpus` to `~/.uncle-j-memory/memory`. `--output` is an optional override for memory only and must be outside repositories.
+- `run` accepts `--target` with code, docs, memory or memory-paraphrase, and defaults to all four. `--k` defaults to 5. `--index-root` defaults to the main checkout resolved for the index. `--update-baseline` defaults to false and requires k=5.
+- No environment settings are read by the benchmark. Probe files are bench/recall-probes-{target}.json for code and docs and ~/.local/state/quality-framework/recall-probes-{target}.json for memory targets. Probe objects contain an ID, a phrase and expected paths. `bench/recall-baseline.json` maps targets to recall, probe count and date.
+
+#### Verify
+
+Run `python3 scripts/recall_bench.py run --target code`. The scorer prints `{target}: probes={count} hits={hits} recall@{args.k}={score:.2%}` and the missed IDs. Exit 0 means scoring passed or the requested baseline update succeeded. Exit 1 means recall dropped more than ten percentage points below baseline. Exit 2 covers missing baseline, handled scoring or seeding errors, and usage. A successful seed prints `{target}: seeded {len(probes)} of {args.n} requested probes`.
+
+#### Undo
+
+Nothing installed; delete generated memory probes if you want. Restore earlier copies of any probe or baseline JSON overwritten by seeding or a baseline update. There is no cron, feature tag or index mutation by the benchmark.
+
+## Hook bench
+
+### Runbook
+
+#### Get inputs
+
+Have Python 3, Bash for hook replay and Git to check an in-repo export destination. Use local Claude transcripts in `~/.claude/projects` and hooks from project and global Claude settings, or provide an existing bundle. Hook-specific commands may have additional dependencies. Exports and sample files can contain private transcript text or hook output.
+
+#### Install
+
+Nothing to install; run: `python3 scripts/hook_bench.py`.
+
+#### Configure
+
+- `--days` defaults to 7. `--max-events` defaults to 800 per hook, with 0 for all. `--samples` defaults to 3 per hook.
+- `--hook` filters by hook-name substring. `--skill` filters by skill name and suppresses hooks. `--event` selects PreToolUse, PostToolUse, UserPromptSubmit, Stop or SessionStart. All default to unset. Normal replay excludes SessionStart unless explicitly selected.
+- `--samples-out` defaults to unset. Set it to an outside-repo file for private SessionStart sample JSONL.
+- `--json` defaults to false. `--label` defaults to unset and accepts `KEY true|false [note...]`, appending the verdict to `bench/hook-labels.jsonl`.
+- `--export` and `--from` default to unset and select a bundle destination or source. Use an ignored path or a directory outside the repo for exports. Export cannot be combined with an event filter or an input bundle. `--with-responses` defaults to false and includes PostToolUse events carrying tool output when exporting.
+- There is no individual environment setting read by the benchmark. It supplies a temporary environment to replayed hooks.
+- `config/hook-bench.json` is a JSON object. `post_tool_replay` lists allowed PostToolUse command substrings, `skip` lists command substrings to skip, `live_state` and `leaks_state` map command substrings to reasons to avoid replay, and `names` maps command patterns to display names.
+
+#### Verify
+
+Run `python3 scripts/hook_bench.py`. The text report begins `hook bench — last {days:g} days, transcripts in {PROJECTS}`. A label prints `labelled {a.label[0]} {a.label[1]}` and an export prints `exported {n_events} events, {n_hooks} hooks to {dest}`. Exit 0 means the invocation completed. Consult the report for hook errors. Argument errors exit 2.
+
+#### Undo
+
+Nothing installed; delete exported bundles, sample files or captured reports if you want. To undo an appended verdict, remove its entry from `bench/hook-labels.jsonl` or restore the earlier file. The temporary replay directory is cleaned up on completion. There is no cron or feature tag.
+
+## Lock drift
+
+### Runbook
+
+#### Get inputs
+
+Have Python 3, uv, the checkout’s `uv.lock`, the target venv’s Python, and `config/venv-extras.txt`. The check asks uv for an exact locked dry run and inspects installed package metadata. The wrapper reads no credentials.
+
+#### Install
+
+Nothing to install; run: `python3 scripts/lock_drift.py`.
+
+#### Configure
+
+`--venv` defaults to the checkout’s .venv. `--extras` defaults to `config/venv-extras.txt`, one package name per line with optional # comments and blank lines. The check allows the documented extras and their dependencies. `--json` defaults to false. `LOCK_DRIFT_TIMEOUT` defaults to 90 seconds per subprocess. The script sets `UV_PROJECT_ENVIRONMENT` to the selected venv and `UV_PYTHON_DOWNLOADS` to never for the uv call.
+
+#### Verify
+
+Run `python3 scripts/lock_drift.py`. A clean environment prints `Stack venv matches uv.lock (allowing documented extras).` and exits 0. Exit 1 means drift and 2 means setup or usage failure.
+
+#### Undo
+
+Nothing installed; delete any captured report if you want. The command makes no package changes. If you separately ran a removal command printed in the report, the same report gives its undo command.
+
+## Doc claims
+
+### Runbook
+
+#### Get inputs
+
+Have Python 3, Git and the checkout’s Markdown and justfile. The checker uses just to list recipes when available and can read recipe headers directly when the binary is missing. Use `bench/doc-claims-baseline.txt` to exempt known findings.
+
+#### Install
+
+Nothing to install; run: `python3 scripts/doc_claims.py --baseline bench/doc-claims-baseline.txt`.
+
+#### Configure
+
+`--json` defaults to false and emits the misses as JSON. `--baseline` defaults to unset and reads a list of known misses. `--write-baseline` defaults to unset and writes the remaining misses to a selected path with TODO reasons. Baseline lines use `doc|kind|claim|reason`. Blank lines and comment lines are ignored. No environment variables are read directly.
+
+#### Verify
+
+Run `python3 scripts/doc_claims.py --baseline bench/doc-claims-baseline.txt --json`. A clean check prints `[]` and exits 0. The default text format prints nothing for a clean check. Exit 1 means unresolved claims, and 2 means setup, baseline or argument error.
+
+#### Undo
+
+Nothing installed; delete a newly generated baseline or captured report if you want. Restore the earlier baseline if you overwrote it. There is no cron or feature tag.
+
+## Clean-install gate
+
+### Runbook
+
+#### Get inputs
+
+Have Bash, Git, Docker with a running daemon, tar and disk space for the image, checkout and uv cache. The container needs network access for install dependencies and model downloads. The gate uses a Claude shim and does not read a live Claude credential.
+
+#### Install
+
+Nothing to install; run: `bash scripts/clean-install-gate.sh`. This runs the real installer inside a disposable container.
+
+#### Configure
+
+- `--worktree` packages tracked and non-ignored untracked files as they are on disk. The default packages HEAD. `--inside` is the internal container entry point, off on the host.
+- `GATE_IMAGE` defaults to `debian:bookworm-slim`. `GATE_CACHE` defaults to `$HOME/.cache/uncle-j-install-gate`. `HOME` comes from the shell. `GATE_SHIM_PLUGIN_FAIL` defaults to 0. A value of 1 simulates plugin install failure.
+- `HOST_UID` and `HOST_GID` are supplied by the host launcher for ownership of artifacts and fall back to 0 inside the container. The shim reads `GATE_DIR` (default `/gate`) for its call log and `CLAUDE_HOME` (default the shim user’s ~/.claude) for plugin state.
+- There is no gate-specific config file.
+
+#### Verify
+
+Run `bash scripts/clean-install-gate.sh`. Success ends with `GATE: pass (${INSTALL_SECONDS} s; target 900 s)` and exits 0. Exit 1 means the installer or a check failed. Exit 2 means Docker was unavailable or the source archive could not be prepared.
+
+#### Undo
+
+Nothing installed; delete `state/clean-install-gate.log` and `state/clean-install-gate-claude-calls.log` if you want. The temporary container and staging directory are removed automatically. The uv cache can be removed when no other gate uses it, at the cost of repeat downloads. There is no cron or feature tag.
+
+## Idempotence gate
+
+### Runbook
+
+#### Get inputs
+
+Have Bash, Git, Docker with a running daemon, tar and disk space for the image and uv cache. The container needs network access for install dependencies. The gate uses shims for external calls. It runs installers twice and compares captured state and Claude calls.
+
+#### Install
+
+Nothing to install; run: `bash scripts/idempotence-gate.sh`.
+
+#### Configure
+
+`--worktree` checks tracked and non-ignored untracked files from disk. The default checks HEAD. `--inside` is the internal container mode, off on the host. `GATE_IMAGE` defaults to `debian:bookworm-slim`. `GATE_CACHE` defaults to `$HOME/.cache/uncle-j-install-gate`. `HOME` comes from the shell. The launcher passes `HOST_UID` and `HOST_GID` to fix artifact ownership, with 0 as the container fallback for each. There is no gate-specific config file.
+
+#### Verify
+
+Run `bash scripts/idempotence-gate.sh`. Success prints `GATE: pass ($(cat "$work/seconds") s)` with elapsed seconds and exits 0. Exit 1 means differences. Exit 2 means blocked, including invalid usage or a container that did not complete.
+
+#### Undo
+
+Nothing installed; delete `state/idempotence-gate.log` if you want. The container and temporary staging directory are removed automatically. Keep the shared uv cache for repeat runs, or delete it when other gates are idle. There is no cron or feature tag.
+
+## sudo-handoff-check Stop hook
+
+### Runbook
+
+#### Get inputs
+
+Have Claude Code, Bash, readlink with canonical path support, Python 3 and jq for installer wiring. Keep the checkout available because the installed hook symlink resolves back to it. The wrapper runs `scripts/sudo_handoff_check.py`. The hook reads Stop-event JSON on stdin, with assistant text or a readable transcript and the working directory for relative paths. No credential is required.
+
+#### Install
+
+Run `bash install-reliability.sh`. This is the reliability layer installer and also installs other components. It links discipline hooks under the Claude directory and, if settings.json exists, uses jq to add an entry to its Stop hooks if a command containing sudo-handoff-check.sh is absent. The entry uses `bash ~/.claude/hooks/discipline/sudo-handoff-check.sh || exit 0` with a timeout of 10 seconds.
+
+#### Configure
+
+The hook accepts no flags. `SUDO_HANDOFF_CHECK` defaults to unset, with `off` bypassing the check. `CLAUDE_CODE_ENTRYPOINT` defaults to empty, and a value beginning with sdk bypasses the check. `SUDO_HANDOFF_LOG` defaults to `~/.claude/state/sudo-handoff.jsonl`, with one block record per line containing time, working directory, path count and reasons. The installer uses `CLAUDE_HOME` or defaults to `$HOME/.claude` for its settings and links. The wired command still uses the literal default hook location shown above. Claude settings are JSON, with the command inside the `hooks.Stop` array.
+
+#### Verify
+
+Run `bash hooks/discipline/sudo-handoff-check.sh` with Stop payload JSON on stdin. An empty object exercises the quiet path, which emits no stdout and exits 0. A privileged handoff involving an untrusted source with a missing or invalid hash returns JSON with `"decision": "block"` and a reason starting `Privileged handoff requires a verified source hash. Add the indicated line for each file:`. It still exits 0 because Claude acts on the JSON. Errors fail open. Check installer output for `sudo-handoff-check Stop hook wired into settings.json` or `sudo-handoff-check Stop hook already wired in settings.json`.
+
+#### Undo
+
+Set `SUDO_HANDOFF_CHECK=off` in Claude’s environment to bypass the check. To remove it, delete just its command entry from the Stop array and remove the installed sudo-handoff-check.sh symlink. The JSONL log can be deleted if the history is no longer needed. There is no cron or feature-file tag.
+
+## Memweave WAL
+
+### Runbook
+
+#### Get inputs
+
+Have the Memweave venv’s Python with sqlite3, an existing index database at `~/.uncle-j-memory/.memweave/index.sqlite` or a supplied path, and permission to change its journal mode. Wait for transactions to finish before switching. Keep users of the store on the same host. Back up using SQLite’s backup mechanism or after a checkpoint. [Memweave WAL upstream note](upstream/memweave-wal.md)
+
+#### Install
+
+Run `.venv-memweave/bin/python scripts/memweave/mw_wal.py` to set WAL mode. The indexer and search path also attempt this on open. The mode is stored in the database. There is no cron.
+
+#### Configure
+
+`--db` defaults to the index path above. `--check` reads the current mode without changing it, and takes precedence if combined with `--undo`, which requests DELETE journal mode. Both default to false. There are no environment variables or config files read by the helper.
+
+#### Verify
+
+Run `.venv-memweave/bin/python scripts/memweave/mw_wal.py --check`. A store using WAL prints `wal`. Successful checks and switches exit 0. A deferred switch prints `deferred` and an absent database on a switch prints `missing`. Both exit 1. Argument errors exit 2. A check can raise an SQLite error when the database cannot be opened.
+
+#### Undo
+
+Stop indexers and search clients that automatically request WAL, then run `.venv-memweave/bin/python scripts/memweave/mw_wal.py --undo`. Success prints `delete`. A later index or search can re-enable WAL because there is no persistent off switch in this helper. Preserve the index and its SQLite sidecar files. Let SQLite manage them when changing modes, since committed pages may still be in the WAL.
