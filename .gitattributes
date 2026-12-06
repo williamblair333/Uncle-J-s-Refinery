@@ -29,6 +29,15 @@
 *.ini text eol=lf
 *.txt text eol=lf
 
+# ── Session docs — union merge ──────────────────────────────────────────
+# Every PR adds a dated section at the top of these two files, so two open PRs always conflicted
+# there (8+ times on 2026-12-05). The built-in union driver keeps both sides' lines instead.
+# Order within the merged top is not guaranteed and one blank line between new sections may be
+# lost; both are cosmetic. Verified locally; whether Gitea's mergeable check honours it is being
+# watched on the next two PRs; revert this block if they still show as conflicted.
+CHANGELOG.md merge=union
+HANDOFF.md merge=union
+
 # ── Lock files — LF ─────────────────────────────────────────────────────
 uv.lock text eol=lf
 
