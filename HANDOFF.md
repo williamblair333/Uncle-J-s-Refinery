@@ -3,6 +3,9 @@
 ## 2026-12-06 — jsonl feeds now capped
 
 - delegate, ask_local, workaround-scan and offload-check rotate by rename at 5M (keep 6) via the 04:50 rotation cron. Other jsonl feeds stay uncapped until their readers read archives; then add a `jsonl` line. If a `<feed>.rotating` is ever left behind (a run killed mid-rotation), the next run reports an error and leaves it: gzip it into `<feed>.YYYYMMDD.gz` by hand, or move it back if the live feed is empty.
+## 2026-12-06 — SKILLS.md is now gated
+
+- Changing a skill's description now fails `tests/test_skills_md_fresh.py` until `python3 scripts/gen-skills-reference.py` is rerun. docs-match-code stays partial: README.md and CLAUDE.md claims still have no checker.
 
 ## 2026-12-06 — jsonl readers ready for rotation (rotation itself not on yet)
 
