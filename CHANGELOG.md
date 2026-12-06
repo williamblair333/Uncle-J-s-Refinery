@@ -6,6 +6,19 @@
 
 - Alerts launch `qf-voice` in the background before reading Telegram credentials, with `spd-say` as the fallback. Set `QF_ALERT_VOICE=0` to disable speech. Test mode requires `QF_ALERT_VOICE=1` to enable it. Quiet hours `QF_ALERT_QUIET` (default `22-07`): no speech, Telegram unchanged.
 
+## 2026-12-05 — publish-guard hook (QF Stage 3)
+
+- **Added:** `hooks/discipline/publish-guard.sh` + `publish_guard.py`, a PreToolUse guard (Bash and publishing MCP tools) that stops an agent publishing or uploading anatomy-lab invention material: Anatomy's `publish.mjs`, claude.ai artifact/Docs publishing, Drive uploads, Gmail sends, scp/sftp/rsync/rclone to a remote, curl/wget/gh uploads of files under the guarded root. No override. It never fails open (regex fallback). Wired by `install-reliability.sh`; `tests/test_publish_guard.py` (52 tests with hook-log).
+
+## 2026-12-05 — push-runs-tests preflight gate
+
+- Added a push preflight that runs tests touching changed files and blocks the push on failure or timeout.
+- Covers sessions with the preflight-gate hook installed via `install-reliability.sh`. The full suite still runs in CI.
+
+## 2026-12-05 — drift audit accepts master/trunk as the protected branch
+
+- **Changed:** `scripts/qf_drift_audit.py` checks the required settings on the first of `main`, `master`, `trunk` that has a rule (the same order `forge-locks.sh` uses), and names that branch in its findings. A repo with none reports "missing protection rule (looked for main, master, trunk)".
+
 ## 2026-12-05 — patentengine is local-only
 
 - **Changed:** `config/delegate-local-only.txt` adds `/opt/proj/patentengine`. agy, Codex and OpenAI now refuse there (`error: local_only`); use ask_heretic or do the work yourself. `features/antigravity/permissions.json` gets the matching `read_file(/opt/proj/patentengine)` deny.
