@@ -21,7 +21,7 @@ sys.dont_write_bytecode = True
 from qf_switch import is_off
 from qf_weekly_digest import (NA, atomic_write, call_alert, feed_unavailable, hook_log_paths,
                               install_cron, iso_week, locked, parse_delegate,
-                              parse_hook, read_feed, read_lines)
+                              parse_hook, read_feed, read_lines, read_rotated)
 
 
 WEEK_SECONDS = 7 * 24 * 60 * 60
@@ -43,7 +43,9 @@ class CorruptFeed(Exception):
 def load_feed(root, source, parse):
     notes, stats = [], Counter()
     path = root / source
-    rows = list(read_feed(path, parse, path.name, notes, stats=stats))
+    # Hook-log archives are passed in one by one (hook_log_paths); a jsonl feed brings its own rotation archives.
+    reader = read_feed if path.name.startswith("hook-blocks.log") else read_rotated
+    rows = list(reader(path, parse, path.name, notes, stats=stats))
     if stats["invalid"] * 10 > stats["lines"]:
         raise CorruptFeed(path.name)
     return None if feed_unavailable(notes, 0) else rows

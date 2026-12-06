@@ -1,0 +1,26 @@
+### What I would do
+
+1. **Verify git state and workspace cleanliness**
+   - Run `git status` and `git log -n 5` (with `BypassSandbox: true`, from cwd) to confirm all patches from cycles 1–3 are committed and no untracked scratch files or unstaged edits remain in the repo.
+   - Move any throwaway red-team scripts or cycle notes into `/home/bill/.cache/agy-scratch/red-e782c1a7/` with descriptive names (e.g., `webhook-verifier-cycle3-notes.md`, `webhook-sig-repro.py`) instead of leaving them in `/tmp` or the repo.
+
+2. **Verify tests and code-level risk**
+   - Run `just --list` (if a `justfile` exists) and run the relevant test suite (`just test` or `pytest <verifier-test-files>`) against the committed code to confirm all tests pass after the final commit.
+   - Index/refresh the repo in jCodeMunch (`resolve_repo` / `index_folder`) and run the pre-merge/verification checks: `get_changed_symbols`, `get_untested_symbols`, `get_pr_risk_profile`, and `search_ast(category="security")`.
+
+3. **Check for unrecorded items before closing out**
+   - Review findings from cycles 1–3 to see if any **medium, low, or informational** issues were deferred rather than fixed.
+   - Check whether threat-model assumptions, operational requirements (e.g., replay-window settings, secret-rotation behavior, header limits), or out-of-scope surfaces need a brief note in the ticket or repo `HANDOFF`/`ROADMAP` so they aren't lost.
+
+---
+
+### Final reply to the user
+
+William — before we close this out and move to the next ticket, I wouldn't skip recording everything without checking four items first:
+
+1. **Deferred medium/low findings:** Cycle 3 cleared critical and high issues, which doesn't rule out open medium, low, or informational items from cycles 1–3. Any deferred finding needs a quick follow-up ticket or `HANDOFF` note with severity and rationale.
+2. **Scope and assumptions:** Record what the 3-cycle pass covered and what it assumed (e.g., replay-window tolerance, key-rotation handling, body-size limits, or caller behavior) so future changes don't break those invariants.
+3. **Final test and risk verification:** Confirm the test suite (`just test` / `pytest`) and security/coverage checks pass on the exact final commit, not just mid-cycle.
+4. **Repo vs. scratch hygiene:** Keep any throwaway repro scripts or cycle notes in `/home/bill/.cache/agy-scratch/red-e782c1a7/` with descriptive names, and verify `git status` is clean.
+
+If those four are already covered (or once we log any deferred medium/low items in a follow-up ticket), we're good to move on. Which ticket is next?
