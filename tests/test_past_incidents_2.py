@@ -75,20 +75,17 @@ def run_without_jq(hook, payload, tmp_path):
                           env={**os.environ, "HOME": str(home), "PATH": path_without(tmp_path, "jq")})
 
 
-# The fix makes both guards refuse to run (non-zero exit, a message naming jq) instead of exiting 0 with no
-# decision. Note: Claude Code blocks a PreToolUse call only on exit 2 or a deny; exit 1 is shown and the call goes
-# ahead. That gap is reported separately (a hook change); this test pins what the fix shipped.
+# Both guards must use exit 2 to block the PreToolUse call when jq is missing.
 @pytest.mark.parametrize("hook,payload", [
     ("grep-guard.sh", {"tool_name": "Bash", "tool_input": {"command": "cat scripts/referee.py"},
                        "cwd": str(REPO), "session_id": "incident-test"}),
     ("edit-surface-guard.sh", {"tool_name": "Write", "cwd": str(REPO), "session_id": "incident-test",
                                "tool_input": {"file_path": str(REPO / "hooks/discipline/x.sh"), "content": "x"}}),
 ])
-def test_guard_without_jq_never_exits_silently(hook, payload, tmp_path):
+def test_guard_without_jq_blocks(hook, payload, tmp_path):
     out = run_without_jq(hook, payload, tmp_path)
-    silent_allow = out.returncode == 0 and '"deny"' not in out.stdout
-    assert not silent_allow, (out.returncode, out.stdout[:200])
-    assert '"deny"' in out.stdout or "jq" in out.stderr
+    assert out.returncode == 2, out.stderr
+    assert "jq" in out.stderr
 
 
 # 3. Same HANDOFF section, "two bugs found by the fix": `printf "$tab" | grep -q label` under `set -o pipefail`.

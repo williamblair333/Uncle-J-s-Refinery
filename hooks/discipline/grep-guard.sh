@@ -6,6 +6,7 @@
 # OUTSIDE the repo (jcode can't help), in-place edits (sed -i), and ALL output
 # redirections / heredocs (writes — incl. the pre-mortem audit sink and clearance-token
 # flows).
+# Missing jq makes the guard fail closed with a blocking PreToolUse exit 2.
 #
 # Detection is PER COMMAND-SEGMENT: a source file is only flagged when it is an argument
 # to THAT segment's read-tool command. So `pytest a.py | tail -8` is allowed (a.py is
@@ -205,11 +206,11 @@ hook_log_append() {
 }
 # <<< hook_log_append
 
-# jq is required. Without it the parse below yields an empty CMD and the guard
-# exits 0 — allowing every command it exists to screen. Fail loudly instead.
+# Claude Code blocks the tool call and shows stderr on PreToolUse exit 2.
 if ! command -v jq >/dev/null 2>&1; then
   echo "grep-guard: jq not found on PATH — guard cannot evaluate commands" >&2
-  exit 1
+  echo "install jq (apt install jq) or the guard blocks every call" >&2
+  exit 2
 fi
 
 INPUT=$(cat)

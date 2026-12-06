@@ -5,6 +5,7 @@
 #   Written by: ~/.claude/hooks/pre-mortem-guard/write-clearance-token.sh (skill only)
 #   Expiry: 2h session-scoped — one pre-mortem covers all related edits in the session
 # FAIL CLOSED: parse errors → deny (never fall back to "unknown")
+# Missing jq makes the guard fail closed with a blocking PreToolUse exit 2.
 set -uo pipefail
 
 # See grep-guard.sh: projects root is /opt/proj on Linux, /c/opt/proj under MSYS.
@@ -18,13 +19,11 @@ LOG="${_PROJ_ROOT:-/opt/proj}/Uncle-J-s-Refinery/state/hook-blocks.log"
 BYPASS_PREFIX="/tmp/premortem-cleared"
 TOKEN_MAX_AGE=7200
 
-# This guard is documented FAIL CLOSED, but every deny it emits is produced by
-# `jq -n`. With jq absent the deny prints nothing, Claude Code sees an empty
-# decision, and the edit proceeds — fail closed inverts to fail open. Refuse to
-# run rather than pretend to guard.
+# Claude Code blocks the tool call and shows stderr on PreToolUse exit 2.
 if ! command -v jq >/dev/null 2>&1; then
   echo "edit-surface-guard: jq not found on PATH — cannot emit a decision" >&2
-  exit 1
+  echo "install jq (apt install jq) or the guard blocks every call" >&2
+  exit 2
 fi
 
 INPUT=$(cat)
