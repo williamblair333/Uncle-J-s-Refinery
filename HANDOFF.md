@@ -3,7 +3,7 @@
 
 ## 2026-12-06 — grep-guard allows out-of-repo loops (q63 item 3)
 
-- grep-guard resolves loop and `$(…)` file lists to real paths. All outside the repo: allowed. Any inside: each path judged by the usual source rule. Unsupported shapes (other expansions, more than one list in a word) keep the old conservative verdict. Bench: `~/qf-drop/stage4/grepguard-outside-ab2.jsonl`.
+- grep-guard resolves loop and `$(…)` file lists to real paths. All outside the repo: allowed. Any inside: each path judged by the usual source rule. Unsupported shapes (other expansions, more than one list in a word) keep the old conservative verdict. Bench: `~/qf-drop/stage4/grepguard-outside-ab2.jsonl`. After review: partly resolved lists, /proc, missing and symlinked paths use the old rule.
 
 ## 2026-12-06 — incident controls audited: 106 still without one
 

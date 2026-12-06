@@ -639,14 +639,14 @@ def test_no_python3_falls_back_to_legacy_and_still_denies(tmp_path):
 
 @pytest.fixture
 def outside_files(tmp_path):
-    for name in ("a.txt", "b.txt"):
+    for name in ("a.txt", "b.txt", "a.py"):
         (tmp_path / name).write_text("outside\n")
     return tmp_path
 
 
 @pytest.mark.parametrize("command", [
     'for t in {tmp}/*.txt; do cat "$t"; done',
-    'for f in /usr/share/doc/*/copyright; do head -3 "$f"; done',
+    'for t in {tmp}/a.py; do cat "$t"; done',
     'for t in {tmp}/a.txt {tmp}/b.txt; do cat "$t"; done',
     # A list reaching the repo is judged per path by the usual rule: non-source repo files stay allowed.
     'for t in {tmp}/a.txt {repo}/README.md; do cat "$t"; done',
@@ -661,6 +661,34 @@ def outside_files(tmp_path):
 ])
 def test_literal_external_lists_allowed(outside_files, command):
     assert _run(command.format(tmp=outside_files, repo=REPO), REPO) is False
+
+
+@pytest.mark.parametrize("item", ['"$UNKNOWN"', '$(cat list)', '"$P"/scripts/referee.py'])
+def test_partially_resolved_loop_lists_denied(outside_files, item):
+    assert _run(f'for f in /tmp/x.txt {item}; do cat "$f"; done', REPO) is True
+    command = f'for f in {outside_files}/a.txt README.md {item}; do cat "$f"; done'
+    assert _run(command, REPO) is True
+
+
+@pytest.mark.parametrize("target", ["link/a.py", "proc", "missing.py"])
+def test_unresolved_loop_paths_denied(outside_files, target):
+    external = outside_files / "external"
+    external.mkdir()
+    (external / "a.py").touch()
+    (outside_files / "link").symlink_to(external, target_is_directory=True)
+    # In the hook's process, this proc path resolves to an existing outside file.
+    path = ("/proc/self/cwd/" + os.path.relpath(external / "a.py", os.getcwd())
+            if target == "proc" else outside_files / target)
+    assert _run(f'for f in {outside_files}/a.txt {path}; do cat "$f"; done', REPO) is True
+
+
+@pytest.mark.parametrize("command", [
+    "cat $(printf '%s\\n')",
+    "cat $(find {tmp}/grep-guard-review-missing -name '*.md')",
+    'cat "$(printf \'%s\\n\' README.md AGENTS.md)"',
+])
+def test_empty_or_quoted_non_source_lists_allowed(outside_files, command):
+    assert _run(command.format(tmp=outside_files), REPO) is False
 
 
 @pytest.mark.parametrize("command", [

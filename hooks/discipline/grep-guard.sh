@@ -804,8 +804,9 @@ def expand(word, state, analyzer):
         markers = re.findall(r"\x03[0-9]+\x03", result)
         if len(markers) == 1 and DYN not in result and markers[0] in analyzer.path_lists:
             marker = markers[0]
-            paths, _ = analyzer.path_lists[marker]
-            return analyzer.path_list((result.replace(marker, p) for p in paths), state.cwds)
+            paths, resolution, fallback = analyzer.path_lists[marker]
+            return analyzer.path_list((result.replace(marker, p) for p in paths), state.cwds,
+                                      result.replace(marker, fallback), resolution is None)
         result = re.sub(r"\x03[0-9]+\x03", DYN + ".py", result)
     return result
 
@@ -1160,19 +1161,32 @@ def literal_paths(words, cwds):
 
 
 def outside_paths(paths, cwds, recursive=False):
+    """Return None if a spelling cannot be resolved in the reader's context."""
     if not paths or not REPO_ROOTS:
-        return False
+        return None
+    outside = True
     for path in paths:
         for cwd in ("",) if path.startswith("/") else cwds:
             if not cwd and not path.startswith("/"):
-                return False
+                return None
             absolute = posixpath.join(cwd, path)
-            for spelling in (absolute, os.path.realpath(absolute)):
+            component = "/"
+            for part in absolute.split("/"):
+                if not part or part == ".":
+                    continue
+                component = posixpath.join(component, part)
+                if posixpath.normpath(component) == "/proc" or os.path.islink(component):
+                    return None
+            try:
+                resolved = os.path.realpath(absolute, strict=True)
+            except OSError:
+                return None
+            for spelling in (absolute, resolved):
                 if any(spelling == root or spelling.startswith(root + "/")
                        or (recursive and root.startswith(spelling.rstrip("/") + "/"))
                        for root in REPO_ROOTS):
-                    return False
-    return True
+                    outside = False
+    return outside
 
 
 def find_paths(words, cwds):
@@ -1222,6 +1236,8 @@ def find_paths(words, cwds):
             if visited > FIND_LIST_CAP:
                 return None
             link = os.path.islink(path)
+            if not link and not os.path.exists(path):
+                continue
             directory = not link and os.path.isdir(path)
             type_matches = (filetype is None or (filetype == "l" and link)
                             or (filetype == "d" and directory)
@@ -1249,12 +1265,11 @@ class Analyzer:
         self.text_all = cmd
         self.path_lists = {}
 
-    def path_list(self, paths, cwds):
-        if not paths:
-            return RISKY
-        marker = PATH_LIST + str(len(self.path_lists)) + PATH_LIST
+    def path_list(self, paths, cwds, fallback, unresolved=False):
         paths = set(paths)
-        self.path_lists[marker] = (paths, outside_paths(paths, cwds))
+        marker = PATH_LIST + str(len(self.path_lists)) + PATH_LIST
+        resolution = None if unresolved else outside_paths(paths, cwds)
+        self.path_lists[marker] = (paths, resolution, fallback)
         return marker
 
     def output_paths(self, rec, cur, lines=False):
@@ -1280,8 +1295,12 @@ class Analyzer:
             return
         if path is not None:
             if path in self.path_lists:
-                paths, outside_at_binding = self.path_lists[path]
-                if not outside_at_binding or not outside_paths(paths, cwds, kind == "R"):
+                paths, outside_at_binding, fallback = self.path_lists[path]
+                outside_at_read = outside_paths(paths, cwds, kind == "R")
+                if outside_at_binding is None or outside_at_read is None:
+                    self.emit(kind, cwds, fallback)
+                if not outside_at_binding or not outside_at_read:
+                    # Keep checking known paths for reads that reach repo source.
                     for concrete in sorted(paths):
                         self.emit(kind, cwds, concrete)
                 return
@@ -1511,10 +1530,14 @@ class Analyzer:
             if value in substitutions:
                 producer_rec, quoted = substitutions[value]
                 paths = self.output_paths(producer_rec, cur)
-                if paths is not None or producer_rec["words"][:1] == ["find"]:
-                    ambiguous = (quoted or assignment) and paths and len(paths) > 1
-                    marker = RISKY if ambiguous else self.path_list(paths, cur.cwds)
-                    value = DYN + ".py" if marker is RISKY else marker
+                if paths:
+                    if (quoted or assignment) and len(paths) > 1:
+                        value = DYN + ".py" if any(SRC_EXT.search(p) for p in paths) else DYN
+                    else:
+                        value = self.path_list(paths, cur.cwds, DYN)
+                    return word[:assignment.start(2)] + value if assignment else value
+                if paths is None and producer_rec["words"][:1] == ["find"]:
+                    value = DYN + ".py"
                     return word[:assignment.start(2)] + value if assignment else value
             word = re.sub(r"\x00sub[0-9]+\x00", DYN, word)
             return expand(word, cur, self)
@@ -1528,25 +1551,32 @@ class Analyzer:
             items = [expand_input(w) for w in raw[3:]] if raw[2:3] == ["in"] else [DYN]
             paths = set()
             literal = True
+            unresolved = False
             for word in items:
                 if word in self.path_lists:
-                    paths.update(self.path_lists[word][0])
+                    tracked, resolution, _ = self.path_lists[word]
+                    paths.update(tracked)
+                    unresolved |= resolution is None
                 elif (matches := literal_paths([word], cur.cwds)) is not None:
                     paths.update(matches)
                 else:
                     literal = False
             risky = any(DYN in w or SRC_EXT.search(w) or re.search(r"[*?\[]", w) for w in items)
-            if paths and (
-                (not literal and not outside_paths(paths, cur.cwds))
-                or (literal and (risky or any(w in self.path_lists for w in items)
-                                 or any(p.startswith("/") for p in paths)
-                                 or any(outside_paths([p], cur.cwds) for p in paths)
-                                 or any(os.path.islink(posixpath.join(c, p))
-                                        for p in paths for c in cur.cwds)))
-            ):
-                succ.vars[raw[1]] = self.path_list(paths, cur.cwds)
+            tracked_items = any(w in self.path_lists for w in items)
+            if not literal and paths:
+                succ.vars[raw[1]] = RISKY
+            elif paths and (risky or tracked_items or any(p.startswith("/") for p in paths)
+                            or any(outside_paths([p], cur.cwds) for p in paths)
+                            or any(os.path.islink(posixpath.join(c, p))
+                                   for p in paths for c in cur.cwds)):
+                old_risky = tracked_items or any(
+                    DYN in w or SRC_EXT.search(w) or (re.search(r"[*?\[]", w) and not ALLOWED.search(w))
+                    for w in items
+                )
+                fallback = DYN + ".py" if old_risky else DYN
+                succ.vars[raw[1]] = self.path_list(paths, cur.cwds, fallback, unresolved)
             else:
-                succ.vars[raw[1]] = RISKY if risky or any(w in self.path_lists for w in items) else None
+                succ.vars[raw[1]] = RISKY if risky or tracked_items else None
             return succ, False
         words = [x for w in raw for x in brace_expand(expand_input(w))]
         # Leading keywords (`if cat x.py; then`, `! grep …`, `{ cat x; }`).
@@ -1562,8 +1592,8 @@ class Analyzer:
             if (len(words) >= 2 and raw[:-1] in (["while", "read"], ["while", "read", "-r"])
                     and not rec["redirected"]):
                 paths = self.output_paths(producer, cur, lines=True)
-                if paths is not None and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", words[-1]):
-                    succ.vars[words[-1]] = self.path_list(paths, cur.cwds)
+                if paths and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", words[-1]):
+                    succ.vars[words[-1]] = self.path_list(paths, cur.cwds, DYN + ".py")
                     return succ, False
             for w in words[1:]:
                 if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", w):
