@@ -2,6 +2,9 @@
 
 ---
 
+## 2026-12-06 — runbook gate on gitea_pr open
+
+- **Added:** `scripts/gitea_pr.py open` requires a Runbook section (Get inputs / Install / Configure / Verify / Undo) in a repo doc for PRs that add a recipe, entry point, hook, schedule or feature installer. Override with `GITEA_PR_NO_RUNBOOK=<reason>`. 20 tests, plus 38 regression cases from the review (schedule-only bypass, --head ignored, rename bypass, basename matching, step stealing, hollow steps and knob regex, recipe/cron/main-guard detection, inline fences). All 38 were red on the first version. A second review added 19 more cases (repo-name false trigger, fetch-failure fallback, fences, Setext, cron wrappers, module recipes), all red before the fix. A third review added 11 cases, all red before the fix: a wrapped cron line (flock, timeout, env, nice, ionice, uv run, nohup, `flock -c`) whose command is documented is now accepted, a base that can't be fetched or found no longer skips the clean-machine gate (only `GITEA_PR_GATE_OVERRIDE=1` passes), and `<!--` inside an inline code span is text. A fourth review added 11 more, all red before the fix: the schedule detector shares the wrapper list (nohup, sudo, stdbuf, setsid, chronic now count), a code span that crosses a line break keeps `<!--` as text, and a cron segment the gate can't name (`$HOME/bin/tool`, `~/bin/tool`, a bare program, `$(…)`) must be named in the runbook as written, so it fails closed.
 ## 2026-12-06 — guards fail closed without jq
 
 - **Fixed:** grep-guard and edit-surface-guard exit 2 (block) instead of 1 (shown, not blocked) when jq is missing. Tests pin the block with no jq, and deny/allow cases with jq present. Second review: a jq that is present but fails, or stdin that isn't a JSON object (`{not json`, `[]`), now blocks (exit 2) instead of allowing, and a deny whose `jq -n` fails falls back to a fixed deny JSON or exit 2. 18 cases red on the first version.
