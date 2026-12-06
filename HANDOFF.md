@@ -5,6 +5,17 @@
 
 - A `git commit -m '<text naming the root home dir>'` is allowed when it's the whole command. Other prose (echo, rg/grep patterns, python -c strings) naming a credential path is still blocked, on purpose: put the text in a file with a cat/tee heredoc, or use `git commit -F <file>` with a file outside credential paths. #584 is closed as superseded. Not covered: `-a`/`--all`, and a `-C` dir with `~` or `$`.
 
+## 2026-12-06 — pre-mortem token can't be written with Write/Edit (q65)
+
+- edit-surface-guard checks the token path before anything else. Found by Codex while re-checking #583; it predates that PR. Takes effect after merge and `bash install-reliability.sh` (the installed hooks are copies).
+
+## 2026-12-06 — grep-guard allows out-of-repo loops (q63 item 3)
+
+- grep-guard resolves loop and `$(…)` file lists to real paths. All outside the repo: allowed. Any inside: each path judged by the usual source rule. Unsupported shapes (other expansions, more than one list in a word) keep the old conservative verdict. Bench: `~/qf-drop/stage4/grepguard-outside-ab2.jsonl`. After review: partly resolved lists, /proc, missing and symlinked paths use the old rule.
+
+## 2026-12-06 — a fourth set of past incidents gets regression tests
+
+- `tests/test_past_incidents_4.py`: local-claude starts in the invocation dir; the Stop hook dedupes simultaneous Telegram warnings; a session can edit its own non-git scratchpad while another session's scratchpad is also under /tmp; the Telegram gateway parses polled updates; the Windows job check reads schtasks, never crontab. Three were red at their pre-fix revision. Two couldn't be: the dedup shipped with the script, and the scratchpad case was already allowed by the earliest tracked guard. **Open finding (not a hook):** `scripts/gpu-mode.sh` mtw2 still runs `docker stop ollama` with no `|| true` under `set -e`, so on a host without an Ollama container it stops after writing `state/gpu-mode`, before starting Heretic (the 2026-11-30 incident, still live). A one-line fix. The scratchpad test was hollow (session and target in the same non-git dir); now it fails when the guard's `root is None` branch is removed.
 ## 2026-12-06 — gitea_pr waits survive a one-off 401
 
 - In `merge-when-ready` and `wait-ci`, a 401 or 403 on a waiting read re-reads the token (`GITEA_TOKEN` or `git credential fill`) and retries that read once. A second refusal stops with `STOP: Gitea refused the token twice …`. A merge POST is never re-sent on 401/403. Seen live 12-06 08:23, when the merge loop died on a single 401 and the token was fine on re-test. Also: a merge POST answered `405 {"message":"Please try again later"}` (Gitea busy right after another merge, seen 08:46) re-reads the PR. If it's merged, that's success. If it's still open with the same head, the same pinned merge is re-POSTed after `GITEA_BUSY_PAUSE` (15 s), up to 3 times. Every other 405 stays final. After review: refresh is once per PR wait, old and new tokens are both redacted, and `--no-ci` re-checks its guard before any busy-405 retry.
