@@ -6,7 +6,7 @@
 
 - **Changed:** `scripts/rotate_state.py --print-cron` adds `>> state/qf-state-rotation.log 2>&1`, like the other QF crons, and that log rotates itself (`config/state-rotation.txt`). `--install-cron` now replaces an older tagged line in place, keeping every other job byte for byte, instead of saying "already present".
 - **Fixed:** the rotation tests built their environment before the fake `crontab` went on PATH, so a first run rewrote the live `qf-state-rotation` line; it was restored at once. `run()` now builds the environment per call, and the fake asserts it is the `crontab` in use.
-- **Changed:** `config/qf-drift-repos.txt` adds `mtw2-public` (push whitelist `bill`); re-baseline once at merge.
+- **Changed:** `config/qf-drift-repos.txt` adds `mtw2-public` (push whitelist `bill`), 35 repos in all (the pinned count in `tests/test_qf_drift_audit.py` follows); re-baseline once at merge.
 
 ## 2026-12-05 — ask-gate passes live physical-system approvals
 

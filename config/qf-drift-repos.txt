@@ -1,7 +1,8 @@
 # Repos the nightly drift audit (scripts/qf_drift_audit.py) checks. One per line; # comments.
 # QF_DRIFT_REPOS (comma-separated) overrides this file. After changing it, run
 # `bash scripts/qf-drift-audit.sh --update-baseline` once (William), or the new repos report "no baseline".
-# 2026-12-05: the 34 repos with forge locks (forge-locks.sh: 31 created + 3 already protected).
+# 2026-12-05: the 34 repos with forge locks (forge-locks.sh: 31 created + 3 already protected),
+# plus mtw2-public (push whitelist rule William created) = 35.
 Uncle-J-s-Refinery
 spore
 jigsaw                 # pre-existing rule; flagged until qf-drop/council/jigsaw-protection-fix.sh is applied
