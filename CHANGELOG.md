@@ -2,6 +2,10 @@
 
 ---
 
+## 2026-12-06 — idempotence gate runs 10 feature installers
+
+- **Changed:** `scripts/idempotence-gate.sh` adds dreaming, session-stats, antigravity, cron-catchup, repo-scout and telegram-gateway. Inside the throwaway container it uses fake Telegram secrets, and shims for `gh`, `journalctl` and `curl` (Telegram calls only, including `curl -K -` config on stdin). Gate: pass (62 s).
+- **Found:** auto-skill, skill-manager, telegram-notify and gemini-integration rewrite tracked `.claude/settings.json` and `GEMINI.md` with the installing checkout's absolute path. The tracked copies hard-code `/opt/proj/Uncle-J-s-Refinery` (18 and 2 times), so any other path dirties the tree. Left out of the gate with that reason until the hook commands stop hard-coding the path.
 ## 2026-12-06 — offline smoke covers ask_local
 
 - **Added:** `scripts/offline_smoke.py` checks ask_local inside the `unshare -rn` namespace: it brings up the namespace's loopback, starts a stub OpenAI-style backend there, and points ask_local at it (host config and log disabled). Smoke result: 4/4 pass with no network. STANDARDS offline-smoke → done. Drafted by agy as code only (its sandbox can't run unshare, by design); the namespace runs were done on the host.
