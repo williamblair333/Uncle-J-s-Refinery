@@ -2,7 +2,18 @@
 
 ## 2026-12-06 — gitea_pr waits survive a one-off 401
 
-- In `merge-when-ready` and `wait-ci`, a 401 or 403 on a waiting read re-reads the token (`GITEA_TOKEN` or `git credential fill`) and retries that read once. A second refusal stops with `STOP: Gitea refused the token twice …`. A merge POST is never re-sent on 401/403. Seen live 12-06 08:23, when the merge loop died on a single 401 and the token was fine on re-test. Also: a merge POST answered `405 {"message":"Please try again later"}` (Gitea busy right after another merge, seen 08:46) re-reads the PR. If it's merged, that's success. If it's still open with the same head, the same pinned merge is re-POSTed after `GITEA_BUSY_PAUSE` (15 s), up to 3 times. Every other 405 stays final.
+- In `merge-when-ready` and `wait-ci`, a 401 or 403 on a waiting read re-reads the token (`GITEA_TOKEN` or `git credential fill`) and retries that read once. A second refusal stops with `STOP: Gitea refused the token twice …`. A merge POST is never re-sent on 401/403. Seen live 12-06 08:23, when the merge loop died on a single 401 and the token was fine on re-test. Also: a merge POST answered `405 {"message":"Please try again later"}` (Gitea busy right after another merge, seen 08:46) re-reads the PR. If it's merged, that's success. If it's still open with the same head, the same pinned merge is re-POSTed after `GITEA_BUSY_PAUSE` (15 s), up to 3 times. Every other 405 stays final. After review: refresh is once per PR wait, old and new tokens are both redacted, and `--no-ci` re-checks its guard before any busy-405 retry.
+
+## 2026-12-06 — --no-ci is opt-in per repo
+
+- To let `gitea_pr merge --no-ci` work for a new repo with no CI, add `owner/name` to `config/gitea-no-ci-repos.txt` in a PR. A repo that later gains any CI (even webhook CI the helper can't see) must be removed from the list.
+
+## 2026-12-06 — gitea_pr merge --no-ci for repos without CI
+
+- `gitea_pr.py --repo bill/<repo> merge <pr> --no-ci` merges a repo that has no CI (qf-voice and others), where plain `merge` stops on "CI state is pending". It's allowed only when neither the PR's base ref nor its head commit has any CI file (`.gitea/workflows/**`, `.github/workflows/**`, `.forgejo/workflows/**`, `.gitea/scoped_workflows/**`, `.woodpecker/**`, `.woodpecker.y(a)ml`, `.drone.yml`; read through the recursive git tree, refusing if the tree is truncated or the ref is unreadable) and the head has zero statuses (Gitea's `statuses: null` counts as zero). Statuses are re-read just before the POST. `merge-when-ready --no-ci` applies the same checks per PR. Any failed check refuses (fail closed). Same head pinning and lost-reply re-read as plain merge. No more raw-API merges for those repos.
+## 2026-12-06 — incident controls audited: 106 still without one
+
+- `bench/incident-controls.md` maps 188 past incidents to their controls; 106 have a proposed control and none yet. Work them down a few per PR, cheapest first. The live bug it found (brief_lint reading literal flashcard paths as read requests) is fixed by #563; merge this PR after #563. docs/quality-framework/** is a protected path, so this PR needs William's break-glass.
 ## 2026-12-06 — spoken-alert quiet hours live in qf-voice
 
 - `qf-alert.sh` asks `qf-voice --quiet-now` (from qf-voice PR #4) unless `QF_ALERT_QUIET` is set. Before qf-voice #4 lands, the call fails with a usage error and falls back to the old 22-07 rule, so the merge order doesn't matter. qf-alert trusts the answer only when the exit code and word agree (0 + `quiet`, 1 + `speaking`), so a crashed qf-voice falls back to 22-07 instead of speaking at night. README "Spoken alerts" covers setup, the quiet key, the per-caller and global off switches, and how to check it.

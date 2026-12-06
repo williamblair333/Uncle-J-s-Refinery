@@ -4,7 +4,17 @@
 
 ## 2026-12-06 — gitea_pr: one token re-read after a 401/403 while waiting
 
-- **Fixed:** a single HTTP 401 ended `merge-when-ready`. Waiting reads now re-resolve the token and retry once (counted in the output); a merge POST is never retried. New `GiteaAuthError`. A busy merge 405 ("try again later") is re-read, then re-POSTed up to 3 times with the same pinned head; other 405s stay final. The new tests are red against the old script, apart from the other-405-stays-final cases.
+- **Fixed:** a single HTTP 401 ended `merge-when-ready`. Waiting reads now re-resolve the token and retry once (counted in the output); a merge POST is never retried. New `GiteaAuthError`. A busy merge 405 ("try again later") is re-read, then re-POSTed up to 3 times with the same pinned head; other 405s stay final. The new tests are red against the old script, apart from the other-405-stays-final cases. Review fix (after #579): one token refresh per PR wait (a second 401/403 stops), every token seen in the process is redacted from printed errors, `--no-ci` checks use the refreshed token, and a busy-405 re-POST re-runs the no-CI guard (status count and base re-read) first. 10 new tests red on the previous head.
+
+## 2026-12-06 — gitea_pr --no-ci: per-repo allowlist and base re-check (review r3)
+
+- **Changed:** `--no-ci` now works only for repos listed in the tracked `config/gitea-no-ci-repos.txt` (bill/autark, bill/qf-voice), with no per-call override, because workflow detection is path-only and can't see scoped workflows, custom WORKFLOW_DIRS, `pull_request_target` or webhook CI. After the status reads the base branch is re-read, and a base that moved stops the merge. Known limit, documented in RUNBOOKS: a status landing between the last read and the merge POST can't be caught client-side. 5 new tests red on the old code; 49 pass.
+## 2026-12-06 — gitea_pr merge --no-ci
+
+- **Added:** `merge --no-ci` (and `merge-when-ready --no-ci`) for repos with no CI files on the PR's base ref or head commit and no statuses on the head (live Gitea's `statuses: null` included). Statuses are re-checked just before the POST. Otherwise it refuses with `STOP:` and the reason. Six new tests in `tests/test_gitea_pr.py`.
+## 2026-12-06 — incident-to-control audit
+
+- **Added:** `bench/incident-controls.md` (moved from docs/quality-framework/ to bench/ at William's request, 2026-12-06): every incident in HANDOFF and CHANGELOG before 2026-12-05 (188), each with its regression test or gate (81) or a proposed control (107). `tests/test_incident_regressions.py` adds 2: grep-guard allows a read of an installed dependency (passes), and brief_lint treating literal flashcard paths as read requests (a live bug, fixed by #563; this PR must merge after #563).
 ## 2026-12-06 — qf-alert defers quiet hours to qf-voice
 
 - **Changed:** `scripts/qf-alert.sh` takes quiet hours from qf-voice's `quiet` config key through `qf-voice --quiet-now`. It trusts the answer only when the exit code and the printed word agree (0 + `quiet`, 1 + `speaking`), so a crashed qf-voice can't make qf-alert speak at night. `QF_ALERT_QUIET` still overrides it. Anything else falls back to the local 22-07 rule. A README "Spoken alerts" section was added. New tests in `tests/test_qf_alert.py` run at a quiet hour (23:00), so each verdict has a different outcome.

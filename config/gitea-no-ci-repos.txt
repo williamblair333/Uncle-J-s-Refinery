@@ -1,0 +1,5 @@
+# Workflow detection is path-only. It can miss CI from scoped workflows, custom
+# WORKFLOW_DIRS, pull_request_target on the default branch, or an external webhook
+# CI like Jenkins. Opt in per repository here. Entries apply to every call.
+bill/autark
+bill/qf-voice

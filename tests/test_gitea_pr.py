@@ -5,6 +5,7 @@ from __future__ import annotations
 import http.server
 import json
 import os
+import shutil
 import subprocess
 import sys
 import threading
@@ -18,6 +19,14 @@ from typing import Any
 
 SCRIPT_PATH = Path(__file__).resolve().parent.parent / "scripts" / "gitea_pr.py"
 SECRET_TOKEN = "tok-SECRET-123"
+OLD_TOKEN = "tok-retired-456"
+NEW_TOKEN = "tok-replacement-789"
+THIRD_TOKEN = "tok-next-012"
+PR_PATH = "/api/v1/repos/o/r/pulls/1"
+STATUS_PATH = "/api/v1/repos/o/r/commits/abc123/status"
+BASE_PATH = "/api/v1/repos/o/r/branches/main"
+MERGE_PATH = f"{PR_PATH}/merge"
+NO_STATUSES = {"state": "pending", "total_count": 0, "statuses": None}
 
 
 @dataclass
@@ -32,6 +41,12 @@ class RecordedRequest:
 class FakeGiteaState:
     pr_responses: list[dict[str, Any]] = field(default_factory=list)
     status_responses: list[dict[str, Any]] = field(default_factory=list)
+    contents_responses: dict[str, tuple[int, Any]] = field(default_factory=dict)
+    branch_shas: dict[str, str] = field(default_factory=lambda: {"main": "base123"})
+    branch_responses: dict[str, list[tuple[int, Any]]] = field(default_factory=dict)
+    tree_responses: dict[str, tuple[int, Any]] = field(default_factory=lambda: {
+        sha: (200, {"tree": [], "truncated": False}) for sha in ("base123", "abc123")
+    })
     open_pulls: list[dict[str, Any]] = field(default_factory=list)
     compare_response: dict[str, Any] = field(default_factory=lambda: {"total_commits": 1})
     created_pr: dict[str, Any] = field(default_factory=lambda: {"number": 42})
@@ -41,8 +56,7 @@ class FakeGiteaState:
     compare_delay: float = 0.0
     pr_delays: list[float] = field(default_factory=list)  # one per PR GET, in order; past the end, none
     status_delays: list[float] = field(default_factory=list)
-    pr_unauthorized_gets: int = 0
-    status_unauthorized_gets: int = 0
+    get_auth_errors: dict[tuple[str, str], int] = field(default_factory=dict)
     merge_delay: float = 0.0
     requests: list[RecordedRequest] = field(default_factory=list)
     _pr_idx: int = 0
@@ -50,14 +64,17 @@ class FakeGiteaState:
 
     def next_pr(self) -> dict[str, Any]:
         if not self.pr_responses:
-            return {"number": 1, "state": "open", "mergeable": True, "merged": False, "head": {"sha": "abc123"}}
+            return {
+                "number": 1, "state": "open", "mergeable": True, "merged": False,
+                "base": {"ref": "main"}, "head": {"sha": "abc123"},
+            }
         idx = min(self._pr_idx, len(self.pr_responses) - 1)
         self._pr_idx += 1
         return self.pr_responses[idx]
 
     def next_status(self) -> dict[str, Any]:
         if not self.status_responses:
-            return {"state": "success"}
+            return NO_STATUSES
         idx = min(self._status_idx, len(self.status_responses) - 1)
         self._status_idx += 1
         return self.status_responses[idx]
@@ -93,28 +110,48 @@ class FakeGiteaServer:
                 state.requests.append(
                     RecordedRequest("GET", self.path, self.headers.get("Authorization"), None)
                 )
-                if "/compare/" in parsed.path:
+                auth_error = state.get_auth_errors.get((parsed.path, self.headers.get("Authorization", "")))
+                if auth_error:
+                    self._send_json(auth_error, {"message": "unauthorized"})
+                    return
+                if parsed.path == "/api/v1/repos/o/r":
+                    self._send_json(200, {"default_branch": "main"})
+                elif parsed.path.startswith("/api/v1/repos/o/r/contents/"):
+                    if urllib.parse.parse_qs(parsed.query) == {"ref": ["main"]}:
+                        directory = parsed.path.removeprefix("/api/v1/repos/o/r/contents/")
+                        self._send_json(*state.contents_responses.get(directory, (404, {"message": "not found"})))
+                    else:
+                        self._send_json(400, {"message": "expected ref=main"})
+                elif "/compare/" in parsed.path:
                     if state.compare_delay > 0:
                         time.sleep(state.compare_delay)
                     self._send_json(200, state.compare_response)
                 elif parsed.path == "/api/v1/repos/o/r/pulls" and "state=open" in parsed.query:
                     self._send_json(200, state.open_pulls)
                 elif parsed.path.startswith("/api/v1/repos/o/r/pulls/"):
-                    if state.pr_unauthorized_gets:
-                        state.pr_unauthorized_gets -= 1
-                        self._send_json(401, {"message": "unauthorized"})
-                        return
                     if state.pr_delays:
                         time.sleep(state.pr_delays.pop(0))
                     self._send_json(200, state.next_pr())
                 elif parsed.path.startswith("/api/v1/repos/o/r/commits/") and parsed.path.endswith("/status"):
-                    if state.status_unauthorized_gets:
-                        state.status_unauthorized_gets -= 1
-                        self._send_json(401, {"message": "unauthorized"})
-                        return
                     if state.status_delays:
                         time.sleep(state.status_delays.pop(0))
                     self._send_json(200, state.next_status())
+                elif parsed.path.startswith("/api/v1/repos/o/r/branches/"):
+                    ref = urllib.parse.unquote(parsed.path.removeprefix("/api/v1/repos/o/r/branches/"))
+                    sha = state.branch_shas.get(ref)
+                    responses = state.branch_responses.get(ref)
+                    if responses:
+                        self._send_json(*responses.pop(0))
+                    elif sha:
+                        self._send_json(200, {"name": ref, "commit": {"id": sha}})
+                    else:
+                        self._send_json(404, {"message": "branch not found"})
+                elif parsed.path.startswith("/api/v1/repos/o/r/git/trees/"):
+                    sha = parsed.path.removeprefix("/api/v1/repos/o/r/git/trees/")
+                    if urllib.parse.parse_qs(parsed.query) == {"recursive": ["true"]}:
+                        self._send_json(*state.tree_responses.get(sha, (404, {"message": "tree not found"})))
+                    else:
+                        self._send_json(400, {"message": "expected recursive=true"})
                 else:
                     self._send_json(404, {"message": "not found"})
 
@@ -201,6 +238,7 @@ def run_cli(
     cwd: Path | None = None,
     extra_env: dict[str, str] | None = None,
     expect_requests: bool = True,
+    script_path: Path = SCRIPT_PATH,
 ) -> subprocess.CompletedProcess[str]:
     """Run scripts/gitea_pr.py as a subprocess and verify secret hygiene."""
     env = os.environ.copy()
@@ -210,18 +248,20 @@ def run_cli(
     if extra_env:
         env.update(extra_env)
     proc = subprocess.run(
-        [sys.executable, str(SCRIPT_PATH), *cli_args],
+        [sys.executable, str(script_path), *cli_args],
         cwd=cwd or _DEFAULT_CWD,
         capture_output=True,
         text=True,
         env=env,
         check=False,
     )
-    assert SECRET_TOKEN not in proc.stdout
-    assert SECRET_TOKEN not in proc.stderr
+    for token in (SECRET_TOKEN, OLD_TOKEN, NEW_TOKEN, THIRD_TOKEN):
+        assert token not in proc.stdout
+        assert token not in proc.stderr
     if expect_requests:
         assert server.state.requests
-    assert all(req.auth == f"token {SECRET_TOKEN}" for req in server.state.requests)
+    if env["GITEA_TOKEN"]:
+        assert all(req.auth == f"token {env['GITEA_TOKEN']}" for req in server.state.requests)
     return proc
 
 
@@ -283,6 +323,238 @@ def test_merge_ci_failure_exits_1_without_merge_post() -> None:
     assert not any(r.method == "POST" and r.path.endswith("/merge") for r in state.requests)
 
 
+@pytest.fixture
+def no_ci_script(tmp_path: Path) -> Path:
+    script = tmp_path / "scripts" / SCRIPT_PATH.name
+    script.parent.mkdir()
+    shutil.copyfile(SCRIPT_PATH, script)
+    config_dir = tmp_path / "config"
+    config_dir.mkdir()
+    (config_dir / "gitea-no-ci-repos.txt").write_text("o/r\n", encoding="utf-8")
+    return script
+
+
+@pytest.mark.parametrize("allowlist", [None, "# o/r\n\nother/repo\n"], ids=["missing", "unlisted"])
+def test_merge_no_ci_requires_listed_repo(no_ci_script: Path, allowlist: str | None) -> None:
+    config = no_ci_script.parent.parent / "config" / "gitea-no-ci-repos.txt"
+    if allowlist is None:
+        config.unlink()
+    else:
+        config.write_text(allowlist, encoding="utf-8")
+
+    state = FakeGiteaState()
+    with FakeGiteaServer(state) as srv:
+        proc = run_cli(srv, "merge", "1", "--no-ci", script_path=no_ci_script)
+    assert proc.returncode == 1
+    assert "STOP: --no-ci is not allowed for o/r; add it to config/gitea-no-ci-repos.txt" in proc.stdout
+    assert [(r.method, r.path) for r in state.requests] == [("GET", "/api/v1/repos/o/r/pulls/1")]
+
+
+def test_merge_no_ci_repo_allowlist_entries() -> None:
+    config = SCRIPT_PATH.parent.parent / "config" / "gitea-no-ci-repos.txt"
+    entries = {line.partition("#")[0].strip() for line in config.read_text(encoding="utf-8").splitlines()}
+    assert {"bill/autark", "bill/qf-voice"} <= entries
+
+
+@pytest.mark.parametrize(
+    ("second_response", "stop_message"),
+    [
+        ((200, {"commit": {"id": "newbase123"}}), "base main moved from base123 to newbase during the check; run again"),
+        ((500, {"message": "server error"}), "could not recheck base main: HTTP 500"),
+    ],
+    ids=["moved", "read-error"],
+)
+def test_merge_no_ci_rechecks_base(
+    no_ci_script: Path, second_response: tuple[int, Any], stop_message: str,
+) -> None:
+    state = FakeGiteaState(branch_responses={
+        "main": [(200, {"commit": {"id": "base123"}}), second_response],
+    })
+    with FakeGiteaServer(state) as srv:
+        proc = run_cli(srv, "merge", "1", "--no-ci", script_path=no_ci_script)
+    assert proc.returncode == 1
+    assert f"STOP: {stop_message}" in proc.stdout
+    assert not any(r.method == "POST" for r in state.requests)
+
+
+@pytest.mark.parametrize("repo_entry", ["o/r", "O/R"], ids=["exact-case", "mixed-case"])
+def test_merge_no_ci_merges_with_null_statuses(no_ci_script: Path, repo_entry: str) -> None:
+    config = no_ci_script.parent.parent / "config" / "gitea-no-ci-repos.txt"
+    config.write_text(f"# Repositories allowed to skip CI\n\n  {repo_entry}  # opt-in\n", encoding="utf-8")
+    state = FakeGiteaState(status_responses=[NO_STATUSES])
+    with FakeGiteaServer(state) as srv:
+        proc = run_cli(srv, "merge", "1", "--no-ci", script_path=no_ci_script)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert "CI was skipped because the PR base and head have no workflows" in proc.stdout
+    assert [(r.method, r.path) for r in state.requests][-4:] == [
+        ("GET", "/api/v1/repos/o/r/commits/abc123/status"),
+        ("GET", "/api/v1/repos/o/r/commits/abc123/status"),
+        ("GET", "/api/v1/repos/o/r/branches/main"),
+        ("POST", "/api/v1/repos/o/r/pulls/1/merge"),
+    ]
+    merge_posts = [r for r in state.requests if r.method == "POST" and r.path.endswith("/merge")]
+    assert len(merge_posts) == 1
+    assert merge_posts[0].body == {"Do": "merge", "head_commit_id": "abc123"}
+
+
+def _workflow_tree(path: str) -> tuple[int, Any]:
+    return 200, {"tree": [{"path": path, "type": "blob"}], "truncated": False}
+
+
+@pytest.mark.parametrize(
+    ("directory", "filename"),
+    [(".gitea/workflows", "ci.yml"), (".github/workflows", "ci.yaml")],
+)
+def test_merge_no_ci_refuses_workflow(no_ci_script: Path, directory: str, filename: str) -> None:
+    state = FakeGiteaState(contents_responses={directory: (200, [{"name": filename, "type": "file"}])})
+    state.tree_responses["base123"] = _workflow_tree(f"{directory}/{filename}")
+    with FakeGiteaServer(state) as srv:
+        proc = run_cli(srv, "merge", "1", "--no-ci", script_path=no_ci_script)
+    assert proc.returncode == 1
+    assert f"STOP: workflows found at {directory}/{filename}" in proc.stdout
+    assert not any(r.method == "POST" for r in state.requests)
+
+
+def test_merge_no_ci_refuses_pending_head_status(no_ci_script: Path) -> None:
+    state = FakeGiteaState(
+        status_responses=[{"state": "pending", "total_count": 1, "statuses": [{"status": "pending"}]}],
+    )
+    with FakeGiteaServer(state) as srv:
+        proc = run_cli(srv, "merge", "1", "--no-ci", script_path=no_ci_script)
+    assert proc.returncode == 1
+    assert "STOP: head has 1 CI status" in proc.stdout
+    assert not any(r.method == "POST" for r in state.requests)
+
+
+def test_merge_no_ci_refuses_workflow_lookup_error(no_ci_script: Path) -> None:
+    state = FakeGiteaState(contents_responses={".github/workflows": (500, {"message": "server error"})})
+    state.tree_responses["base123"] = (500, {"message": "server error"})
+    with FakeGiteaServer(state) as srv:
+        proc = run_cli(srv, "merge", "1", "--no-ci", script_path=no_ci_script)
+    assert proc.returncode == 1
+    assert "STOP: could not check workflows: HTTP 500" in proc.stdout
+    assert not any(r.method == "POST" for r in state.requests)
+
+
+@pytest.mark.parametrize("resolve_ref", [False, True], ids=["branch-404", "tree-404"])
+def test_merge_no_ci_refuses_unreadable_base_ref(no_ci_script: Path, resolve_ref: bool) -> None:
+    state = FakeGiteaState(pr_responses=[{
+        "state": "open", "base": {"ref": "release/missing"}, "head": {"sha": "abc123"},
+    }])
+    expected_path = "/branches/release/missing"
+    if resolve_ref:
+        state.branch_shas["release/missing"] = "missing123"
+        expected_path = "/git/trees/missing123?recursive=true"
+    with FakeGiteaServer(state) as srv:
+        proc = run_cli(srv, "merge", "1", "--no-ci", script_path=no_ci_script)
+    assert proc.returncode == 1
+    assert f"STOP: could not check workflows: HTTP 404 on /api/v1/repos/o/r{expected_path}" in proc.stdout
+    assert not any(r.method == "POST" for r in state.requests)
+
+
+def test_merge_no_ci_refuses_nested_workflow_on_pr_base(no_ci_script: Path) -> None:
+    path = ".gitea/workflows/ci/test.yml"
+    state = FakeGiteaState(
+        pr_responses=[{"state": "open", "base": {"ref": "release/next"}, "head": {"sha": "abc123"}}],
+        contents_responses={".gitea/workflows": (200, [{"name": "ci", "type": "dir"}])},
+    )
+    state.branch_shas["release/next"] = "release123"
+    state.tree_responses["release123"] = _workflow_tree(path)
+    with FakeGiteaServer(state) as srv:
+        proc = run_cli(srv, "merge", "1", "--no-ci", script_path=no_ci_script)
+    assert proc.returncode == 1
+    assert f"STOP: workflows found at {path} on release/next" in proc.stdout
+    assert not any(r.method == "POST" for r in state.requests)
+
+
+def test_merge_no_ci_refuses_workflow_only_on_pr_head(no_ci_script: Path) -> None:
+    path = ".gitea/workflows/new.yml"
+    state = FakeGiteaState()
+    state.tree_responses["abc123"] = _workflow_tree(path)
+    with FakeGiteaServer(state) as srv:
+        proc = run_cli(srv, "merge", "1", "--no-ci", script_path=no_ci_script)
+    assert proc.returncode == 1
+    assert f"STOP: workflows found at {path} on abc123" in proc.stdout
+    assert not any(r.method == "POST" for r in state.requests)
+
+
+@pytest.mark.parametrize("path", [
+    ".woodpecker.yml", ".woodpecker.yaml", ".woodpecker/pipeline.yml",
+    ".drone.yml", ".forgejo/workflows/ci.yaml", ".gitea/scoped_workflows/ci.yml",
+])
+def test_merge_no_ci_refuses_additional_ci_locations(no_ci_script: Path, path: str) -> None:
+    state = FakeGiteaState()
+    state.tree_responses["base123"] = _workflow_tree(path)
+    with FakeGiteaServer(state) as srv:
+        proc = run_cli(srv, "merge", "1", "--no-ci", script_path=no_ci_script)
+    assert proc.returncode == 1
+    assert f"STOP: workflows found at {path}" in proc.stdout
+    assert not any(r.method == "POST" for r in state.requests)
+
+
+def test_merge_no_ci_refuses_truncated_tree(no_ci_script: Path) -> None:
+    state = FakeGiteaState()
+    state.tree_responses["base123"] = (200, {"tree": [], "truncated": True})
+    with FakeGiteaServer(state) as srv:
+        proc = run_cli(srv, "merge", "1", "--no-ci", script_path=no_ci_script)
+    assert proc.returncode == 1
+    assert "STOP: could not check workflows: truncated git tree for base123" in proc.stdout
+    assert not any(r.method == "POST" for r in state.requests)
+
+
+def test_merge_no_ci_refuses_status_appearing_before_post(no_ci_script: Path) -> None:
+    state = FakeGiteaState(status_responses=[
+        NO_STATUSES, {"state": "pending", "total_count": 1, "statuses": [{"status": "pending"}]},
+    ])
+    with FakeGiteaServer(state) as srv:
+        proc = run_cli(srv, "merge", "1", "--no-ci", script_path=no_ci_script)
+    assert proc.returncode == 1
+    assert [r.path for r in state.requests].count("/api/v1/repos/o/r/commits/abc123/status") == 2
+    assert "STOP: head has 1 CI status" in proc.stdout
+    assert not any(r.method == "POST" for r in state.requests)
+
+
+def test_merge_when_ready_no_ci_merges_no_ci_pr(no_ci_script: Path) -> None:
+    state = FakeGiteaState(pr_responses=[
+        {"state": "open", "mergeable": False, "base": {"ref": "main"}, "head": {"sha": "abc123"}},
+        {"state": "open", "mergeable": True, "base": {"ref": "main"}, "head": {"sha": "abc123"}},
+    ])
+    with FakeGiteaServer(state) as srv:
+        proc = run_cli(
+            srv, "merge-when-ready", "1", "--no-ci", "--interval", "0", "--deadline", "2",
+            expect_requests=False, script_path=no_ci_script,
+        )
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    paths = [r.path for r in state.requests]
+    assert paths[:2] == ["/api/v1/repos/o/r/pulls/1"] * 2
+    assert paths[-4:] == ["/api/v1/repos/o/r/commits/abc123/status"] * 2 + [
+        "/api/v1/repos/o/r/branches/main",
+        "/api/v1/repos/o/r/pulls/1/merge",
+    ]
+
+
+def test_merge_when_ready_no_ci_refuses_workflow_on_second_pr(no_ci_script: Path) -> None:
+    state = FakeGiteaState(pr_responses=[
+        {"state": "open", "mergeable": True, "base": {"ref": "main"}, "head": {"sha": "abc123"}},
+        {"state": "open", "mergeable": True, "base": {"ref": "main"}, "head": {"sha": "def456"}},
+    ])
+    state.tree_responses["def456"] = _workflow_tree(".gitea/workflows/ci.yml")
+    with FakeGiteaServer(state) as srv:
+        proc = run_cli(srv, "merge-when-ready", "1", "2", "--no-ci", expect_requests=False, script_path=no_ci_script)
+    assert proc.returncode == 1, proc.stdout + proc.stderr
+    assert "STOP: workflows found at .gitea/workflows/ci.yml on def456" in proc.stdout
+    assert [r.path for r in state.requests if r.method == "POST"] == ["/api/v1/repos/o/r/pulls/1/merge"]
+
+
+def test_merge_without_no_ci_refuses_pending_even_with_zero_statuses() -> None:
+    state = FakeGiteaState(status_responses=[NO_STATUSES])
+    with FakeGiteaServer(state) as srv:
+        proc = run_cli(srv, "merge", "1")
+    assert proc.returncode == 1
+    assert "STOP: CI state is pending" in proc.stdout
+    assert not any(r.method == "POST" for r in state.requests)
+
+
 def test_merge_405_while_open_exits_1_with_405_in_output() -> None:
     state = FakeGiteaState(
         pr_responses=[
@@ -339,6 +611,7 @@ def test_merge_busy_reply(
     open_pr = {"number": 1, "state": "open", "mergeable": True, "merged": False, "head": {"sha": "abc123"}}
     state = FakeGiteaState(
         pr_responses=[open_pr, {**open_pr, **pr_after}],
+        status_responses=[{"state": "success"}],
         merge_responses=[
             (405, {"message": message}) if message is not None else (200, {"merged": True})
             for message in messages
@@ -536,6 +809,7 @@ TIMEOUT_ENV = {"GITEA_TIMEOUT": "0.5", "GITEA_REREAD_PAUSE": "0"}
 def test_merge_when_ready_retries_a_read_timeout_while_waiting() -> None:
     state = FakeGiteaState(
         pr_responses=[{"number": 14, "state": "open", "mergeable": True, "head": {"sha": "sha14"}}],
+        status_responses=[{"state": "success"}],
         pr_delays=[2.0],  # the first PR read times out
     )
     with FakeGiteaServer(state) as srv:
@@ -570,6 +844,7 @@ def test_merge_post_without_reply_is_re_read_and_counts_as_merged_when_it_landed
             {"number": 15, "state": "open", "mergeable": True, "merged": False, "head": {"sha": "s15"}},
             {"number": 15, "state": "closed", "mergeable": False, "merged": True, "head": {"sha": "s15"}},
         ],
+        status_responses=[{"state": "success"}],
         merge_delay=2.0,  # the merge goes through server-side but the reply never arrives in time
     )
     with FakeGiteaServer(state) as srv:
@@ -582,6 +857,7 @@ def test_merge_post_without_reply_is_re_read_and_counts_as_merged_when_it_landed
 def test_merge_post_without_reply_fails_when_the_re_read_shows_it_did_not_merge() -> None:
     state = FakeGiteaState(
         pr_responses=[{"number": 16, "state": "open", "mergeable": True, "merged": False, "head": {"sha": "s16"}}],
+        status_responses=[{"state": "success"}],
         merge_delay=2.0,
     )
     with FakeGiteaServer(state) as srv:
@@ -591,49 +867,196 @@ def test_merge_post_without_reply_fails_when_the_re_read_shows_it_did_not_merge(
     assert len([r for r in state.requests if r.method == "POST" and r.path.endswith("/merge")]) == 1
 
 
-def test_merge_when_ready_refreshes_token_after_pr_401() -> None:
-    state = FakeGiteaState(pr_unauthorized_gets=1)
+@pytest.fixture
+def rotating_credentials(tmp_path: Path) -> dict[str, str]:
+    token_file = tmp_path / "tokens"
+    token_file.write_text(f"{OLD_TOKEN}\n{NEW_TOKEN}\n{THIRD_TOKEN}\n", encoding="utf-8")
+    helper = tmp_path / "credential-helper"
+    helper.write_text(
+        '#!/bin/sh\n'
+        'read -r token < "$GITEA_TEST_TOKENS"\n'
+        'sed -i "1d" "$GITEA_TEST_TOKENS"\n'
+        'printf "username=test\\npassword=%s\\n" "$token"\n',
+        encoding="utf-8",
+    )
+    helper.chmod(0o700)
+    return {
+        "GITEA_TOKEN": "",
+        "GITEA_TEST_TOKENS": str(token_file),
+        "GIT_CONFIG_COUNT": "2",
+        "GIT_CONFIG_KEY_0": "credential.helper",
+        "GIT_CONFIG_VALUE_0": "",
+        "GIT_CONFIG_KEY_1": "credential.helper",
+        "GIT_CONFIG_VALUE_1": f'!"{helper}"',
+        "GIT_TERMINAL_PROMPT": "0",
+        "GITEA_BUSY_PAUSE": "0",
+    }
+
+
+def test_merge_when_ready_refreshes_token_after_pr_401(rotating_credentials: dict[str, str]) -> None:
+    state = FakeGiteaState(
+        get_auth_errors={(PR_PATH, f"token {OLD_TOKEN}"): 401},
+        status_responses=[{"state": "success"}],
+    )
     with FakeGiteaServer(state) as srv:
-        proc = run_cli(srv, "merge-when-ready", "1", "--interval", "0")
+        proc = run_cli(srv, "merge-when-ready", "1", "--interval", "0", extra_env=rotating_credentials)
     assert proc.returncode == 0, proc.stdout + proc.stderr
     assert "1 token refresh(es) after HTTP 401" in proc.stdout
     assert "merged PR #1" in proc.stdout
-    assert [(r.method, r.path) for r in state.requests] == [
-        ("GET", "/api/v1/repos/o/r/pulls/1"),
-        ("GET", "/api/v1/repos/o/r/pulls/1"),
-        ("GET", "/api/v1/repos/o/r/commits/abc123/status"),
-        ("POST", "/api/v1/repos/o/r/pulls/1/merge"),
+    assert [(r.method, r.path, r.auth) for r in state.requests] == [
+        ("GET", PR_PATH, f"token {OLD_TOKEN}"),
+        ("GET", PR_PATH, f"token {NEW_TOKEN}"),
+        ("GET", STATUS_PATH, f"token {NEW_TOKEN}"),
+        ("POST", MERGE_PATH, f"token {NEW_TOKEN}"),
     ]
 
 
-def test_wait_ci_refreshes_token_after_status_401() -> None:
-    state = FakeGiteaState(status_unauthorized_gets=1)
+def test_wait_ci_refreshes_token_after_status_401(rotating_credentials: dict[str, str]) -> None:
+    state = FakeGiteaState(
+        get_auth_errors={(STATUS_PATH, f"token {OLD_TOKEN}"): 401},
+        status_responses=[{"state": "success"}],
+    )
     with FakeGiteaServer(state) as srv:
-        proc = run_cli(srv, "wait-ci", "abc123", "--interval", "0")
+        proc = run_cli(srv, "wait-ci", "abc123", "--interval", "0", extra_env=rotating_credentials)
     assert proc.returncode == 0, proc.stdout + proc.stderr
     assert "1 token refresh(es) after HTTP 401" in proc.stdout
     assert "success" in proc.stdout.splitlines()
-    assert [r.path for r in state.requests] == ["/api/v1/repos/o/r/commits/abc123/status"] * 2
+    assert [(r.method, r.path, r.auth) for r in state.requests] == [
+        ("GET", STATUS_PATH, f"token {OLD_TOKEN}"),
+        ("GET", STATUS_PATH, f"token {NEW_TOKEN}"),
+    ]
 
 
-def test_merge_when_ready_stops_after_two_pr_401s() -> None:
-    state = FakeGiteaState(pr_unauthorized_gets=2)
+def test_merge_when_ready_stops_after_two_pr_401s(rotating_credentials: dict[str, str]) -> None:
+    state = FakeGiteaState(get_auth_errors={
+        (PR_PATH, f"token {OLD_TOKEN}"): 401,
+        (PR_PATH, f"token {NEW_TOKEN}"): 401,
+    })
     with FakeGiteaServer(state) as srv:
-        proc = run_cli(srv, "merge-when-ready", "1", "--interval", "0")
+        proc = run_cli(srv, "merge-when-ready", "1", "--interval", "0", extra_env=rotating_credentials)
     assert proc.returncode == 1
-    assert (
-        "STOP: Gitea refused the token twice (HTTP 401) on /api/v1/repos/o/r/pulls/1; "
-        "check `git credential fill` / GITEA_TOKEN"
-    ) in proc.stderr
+    assert f"STOP: Gitea refused the token twice (HTTP 401) on {PR_PATH}" in proc.stderr
     assert "1 token refresh(es) after HTTP 401" in proc.stdout
-    assert [(r.method, r.path) for r in state.requests] == [("GET", "/api/v1/repos/o/r/pulls/1")] * 2
+    assert [(r.method, r.path, r.auth) for r in state.requests] == [
+        ("GET", PR_PATH, f"token {OLD_TOKEN}"),
+        ("GET", PR_PATH, f"token {NEW_TOKEN}"),
+    ]
+
+
+@pytest.mark.parametrize("command", ["merge", "merge-when-ready"])
+def test_merge_stops_when_status_read_is_refused_after_pr_refresh(
+    rotating_credentials: dict[str, str], command: str,
+) -> None:
+    state = FakeGiteaState(
+        get_auth_errors={(PR_PATH, f"token {OLD_TOKEN}"): 401, (STATUS_PATH, f"token {NEW_TOKEN}"): 403},
+        status_responses=[{"state": "success"}],
+    )
+    with FakeGiteaServer(state) as srv:
+        proc = run_cli(srv, command, "1", extra_env=rotating_credentials)
+    assert proc.returncode == 1
+    assert f"STOP: Gitea refused the token twice (HTTP 403) on {STATUS_PATH}" in proc.stderr
+    assert [(r.method, r.path, r.auth) for r in state.requests] == [
+        ("GET", PR_PATH, f"token {OLD_TOKEN}"),
+        ("GET", PR_PATH, f"token {NEW_TOKEN}"),
+        ("GET", STATUS_PATH, f"token {NEW_TOKEN}"),
+    ]
+
+
+def test_merge_when_ready_redacts_old_and_new_tokens_after_refresh(rotating_credentials: dict[str, str]) -> None:
+    state = FakeGiteaState(
+        get_auth_errors={(PR_PATH, f"token {OLD_TOKEN}"): 401},
+        status_responses=[{"state": "success"}],
+        merge_code=500,
+        merge_body={"message": f"tokens: {OLD_TOKEN} {NEW_TOKEN}"},
+    )
+    with FakeGiteaServer(state) as srv:
+        proc = run_cli(srv, "merge-when-ready", "1", extra_env=rotating_credentials)
+    assert proc.returncode == 1
+    assert 'merge failed: HTTP 500 {"message": "tokens: [redacted] [redacted]"}' in proc.stdout
+
+
+@pytest.mark.parametrize("command", ["merge", "merge-when-ready"])
+@pytest.mark.parametrize("retry_guard", ["passes", "status-appears", "base-moves"])
+def test_no_ci_rechecks_guard_before_busy_retry_with_refreshed_token(
+    no_ci_script: Path, rotating_credentials: dict[str, str], command: str, retry_guard: str,
+) -> None:
+    base = (200, {"commit": {"id": "base123"}})
+    state = FakeGiteaState(
+        get_auth_errors={
+            (path, f"token {OLD_TOKEN}"): 401
+            for path in (PR_PATH, STATUS_PATH, BASE_PATH, "/api/v1/repos/o/r/git/trees/base123",
+                         "/api/v1/repos/o/r/git/trees/abc123")
+        },
+        status_responses=[NO_STATUSES, NO_STATUSES],
+        branch_responses={"main": [base, base, base]},
+        merge_responses=[(405, {"message": "Please try again later"})],
+    )
+    if retry_guard == "status-appears":
+        state.status_responses.append({"total_count": 1})
+    if retry_guard == "base-moves":
+        state.branch_responses["main"][-1] = (200, {"commit": {"id": "changed"}})
+
+    with FakeGiteaServer(state) as srv:
+        proc = run_cli(srv, command, "1", "--no-ci", script_path=no_ci_script, extra_env=rotating_credentials)
+
+    expected = [
+        ("GET", PR_PATH),
+        ("GET", PR_PATH),
+        ("GET", BASE_PATH),
+        ("GET", "/api/v1/repos/o/r/git/trees/base123?recursive=true"),
+        ("GET", "/api/v1/repos/o/r/git/trees/abc123?recursive=true"),
+        ("GET", STATUS_PATH),
+        ("GET", STATUS_PATH),
+        ("GET", BASE_PATH),
+        ("POST", MERGE_PATH),
+        ("GET", PR_PATH),
+        ("GET", STATUS_PATH),
+    ]
+    if retry_guard != "status-appears":
+        expected.append(("GET", BASE_PATH))
+    if retry_guard == "passes":
+        expected.append(("POST", MERGE_PATH))
+        assert proc.returncode == 0, proc.stdout + proc.stderr
+    else:
+        assert proc.returncode == 1
+        assert {
+            "status-appears": "STOP: head has 1 CI status",
+            "base-moves": "STOP: base main moved",
+        }[retry_guard] in proc.stdout
+    assert [(r.method, r.path) for r in state.requests] == expected
+    assert [r.auth for r in state.requests] == [f"token {OLD_TOKEN}"] + [f"token {NEW_TOKEN}"] * (len(expected) - 1)
 
 
 def test_merge_when_ready_does_not_retry_merge_post_after_401() -> None:
-    state = FakeGiteaState(merge_code=401, merge_body={"message": f"refused token {SECRET_TOKEN}"})
+    state = FakeGiteaState(
+        status_responses=[{"state": "success"}],
+        merge_code=401,
+        merge_body={"message": f"refused token {SECRET_TOKEN}"},
+    )
     with FakeGiteaServer(state) as srv:
         proc = run_cli(srv, "merge-when-ready", "1", "--interval", "0")
     assert proc.returncode == 1
     assert "merge failed: HTTP 401" in proc.stdout
     assert "token refresh" not in proc.stdout
-    assert [r.path for r in state.requests if r.method == "POST"] == ["/api/v1/repos/o/r/pulls/1/merge"]
+    assert [(r.method, r.path) for r in state.requests] == [
+        ("GET", PR_PATH), ("GET", STATUS_PATH), ("POST", MERGE_PATH),
+    ]
+
+
+def test_merge_does_not_retry_merge_post_after_403(rotating_credentials: dict[str, str]) -> None:
+    state = FakeGiteaState(
+        get_auth_errors={(PR_PATH, f"token {OLD_TOKEN}"): 401},
+        status_responses=[{"state": "success"}],
+        merge_code=403,
+        merge_body={"message": f"refused tokens {OLD_TOKEN} {NEW_TOKEN}"},
+    )
+    with FakeGiteaServer(state) as srv:
+        proc = run_cli(srv, "merge", "1", extra_env=rotating_credentials)
+    assert proc.returncode == 1
+    assert "merge failed: HTTP 403" in proc.stdout
+    assert [(r.method, r.path, r.auth) for r in state.requests] == [
+        ("GET", PR_PATH, f"token {OLD_TOKEN}"),
+        ("GET", PR_PATH, f"token {NEW_TOKEN}"),
+        ("GET", STATUS_PATH, f"token {NEW_TOKEN}"),
+        ("POST", MERGE_PATH, f"token {NEW_TOKEN}"),
+    ]
