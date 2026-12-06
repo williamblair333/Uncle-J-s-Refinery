@@ -2,6 +2,10 @@
 
 ---
 
+## 2026-12-06 — gitea_pr: a timeout is a clean error
+
+- **Fixed:** `scripts/gitea_pr.py` turned a socket timeout while reading the reply (a bare TimeoutError, not a URLError) into a traceback. It's now a one-line error and exit 1, and the timeout is `GITEA_TIMEOUT` (default 60 s; it was a fixed 30). Seen live on the compare call. Test added.
+
 ## 2026-12-06 — gitea_pr: PR open/merge tool
 
 - **Added:** `scripts/gitea_pr.py` (`open`, `merge`, `merge-when-ready`, `wait-ci`) and just recipes `pr-open`, `pr-merge`, `pr-merge-when-ready`. It refuses empty and duplicate PRs, pins the head on merge, and exits 1 on any refused merge (405 included). Tests: `tests/test_gitea_pr.py` (fake Gitea; token never in output).

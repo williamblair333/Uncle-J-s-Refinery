@@ -1,5 +1,9 @@
 # Handoff — Uncle J's Refinery
 
+## 2026-12-06 — gitea_pr timeouts
+
+- A slow Gitea reply now ends `gitea_pr.py` with "request failed on <path>: TimeoutError" and exit 1, not a traceback. Raise `GITEA_TIMEOUT` (seconds, default 60) for a slow compare call on a big branch.
+
 ## 2026-12-06 — scripts/gitea_pr.py: open and merge PRs with the safety checks built in
 
 - `just pr-open --head BRANCH --title T --body-file F` refuses a branch with no commits ahead of base (the empty-PR incident) and a head that already has an open PR. `just pr-merge N` pins the head commit, stops on non-green CI, and exits 0 only on a real merge: a 405 exits 1 unless a re-read shows the PR merged (the false-"MERGED" incident). `just pr-merge-when-ready N...` waits up to 60 min per PR for mergeable + green CI, in order. `python3 scripts/gitea_pr.py wait-ci SHA`.
