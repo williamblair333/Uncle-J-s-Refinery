@@ -59,3 +59,29 @@ def test_a_long_lived_store_sees_documents_indexed_after_it_opened(mw, tmp_path)
     assert not any("late.md" in r.path for r in before)
     assert not any("late.md" in r.path for r in unindexed)
     assert any("late.md" in r.path for r in after)
+
+
+def test_the_vector_side_of_a_long_lived_store_is_fresh_too(mw, tmp_path):
+    # The token test above matches on full text. This one shares no word between query and document, so only the
+    # vector side (sqlite-vec) can find it.
+    search, provider = mw
+    (tmp_path / "memory").mkdir()
+    for i, topic in enumerate(["router firewall rules and port forwarding", "nightly backup rotation schedule"]):
+        (tmp_path / "memory" / f"n{i}.md").write_text(f"# Note {i}\n\nThis note is about {topic}.\n")
+    _index(tmp_path)
+    query = "a cephalopod tossing citrus fruit on a coastal tower"
+
+    async def go():
+        store = await search.open_store(str(tmp_path), provider)
+        try:
+            (tmp_path / "memory" / "late.md").write_text(
+                "# Late\n\nAn octopus juggled seven tangerines on top of the lighthouse.\n")
+            _index(tmp_path)
+            return await search.search_store(str(tmp_path), query, k=5, min_score=0.0, provider=provider,
+                                             store=store)
+        finally:
+            await store.close()
+
+    results = asyncio.run(go())
+    assert results and "late.md" in results[0].path
+    assert (results[0].vector_score or 0) > 0 and not results[0].text_score
