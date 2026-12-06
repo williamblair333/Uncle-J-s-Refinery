@@ -326,9 +326,9 @@ esac
 # RESIDUAL (accepted; this is a token-routing guard, not a sandbox): interpreters
 # (`python3 -c "open('x.py')"`, awk, less, nl, …), git show/grep, a command held in
 # a variable or array, code produced at run time (base64 | bash), and an xargs/find
-# whose file list arrives on stdin from outside the repo but is judged by cwd.
+# whose file list arrives on stdin from an untraceable producer and is judged by cwd.
 IFS= read -r -d '' GG_PROG <<'PY' || true
-import codecs, os, posixpath, re, sys
+import codecs, fnmatch, os, posixpath, re, sys
 
 cmd = sys.stdin.buffer.read().decode("utf-8", "surrogateescape")
 SESSION_CWD = sys.argv[1] if len(sys.argv) > 1 else ""
@@ -496,6 +496,7 @@ class Lexer:
         self.items = []
         self.nest = 0
         self.funcdef = False
+        self.substitutions = {}
 
     def run(self):
         self.parse(0, None)
@@ -512,6 +513,20 @@ class Lexer:
             self.nest -= 1
         self.items.append(("close",))
         return j
+
+    def substitution(self, i, buf, quoted=False):
+        start = len(self.items)
+        end = self.sub(i)
+        token = DYN + "sub" + str(start) + DYN
+        body = self.items[start + 1:-1]
+        while body and body[-1] == ("op", ";"):
+            body.pop()
+        if len(body) == 1 and body[0][0] == "cmd":
+            self.substitutions[token] = (body[0][1], quoted)
+            buf.append(token)
+        else:
+            buf.append(DYN)
+        return end
 
     def backtick(self, i, buf):
         s, n, out = self.s, self.n, []
@@ -569,7 +584,7 @@ class Lexer:
                     i += 2; continue
                 buf.append(c); i += 1; continue
             if c == "$" and i + 1 < n and s[i + 1] == "(":
-                i = self.sub(i + 2); buf.append(DYN); continue
+                i = self.substitution(i + 2, buf, quoted=True); continue
             if c == "$":
                 i = self.var(i, buf); continue
             if c == "`":
@@ -598,7 +613,7 @@ class Lexer:
 
     def parse(self, i, term):
         s, n = self.s, self.n
-        rec = {"words": [], "in": [], "stdin": []}
+        rec = {"words": [], "in": [], "stdin": [], "redirected": False}
         st = {"buf": [], "inword": False, "quoted": False, "redir": None, "here": None,
               "lead_q": False}
         pending = []
@@ -627,7 +642,7 @@ class Lexer:
             endword()
             if rec["words"] or rec["stdin"] or rec["in"]:
                 self.items.append(("cmd", rec))
-            rec = {"words": [], "in": [], "stdin": []}
+            rec = {"words": [], "in": [], "stdin": [], "redirected": False}
 
         def word(text, quoted=False):
             if not st["inword"] and quoted:
@@ -664,7 +679,7 @@ class Lexer:
                     txt = codecs.decode("".join(raw), "unicode_escape")
                 except Exception:
                     txt = DYN
-                word(txt, True); i = j + 1; continue
+                word(txt.replace(PATH_LIST, DYN), True); i = j + 1; continue
             if c == '"' or (c == "$" and s.startswith('$"', i)):
                 if not st["inword"]:
                     st["lead_q"] = True
@@ -672,7 +687,8 @@ class Lexer:
                 st["inword"] = True; st["quoted"] = True
                 i = self.dq(i, st["buf"], '"'); continue
             if c == "$" and s.startswith("$(", i):
-                i = self.sub(i + 2); word(DYN); continue
+                st["inword"] = True
+                i = self.substitution(i + 2, st["buf"]); continue
             if c == "$":
                 st["inword"] = True
                 i = self.var(i, st["buf"]); continue
@@ -695,6 +711,7 @@ class Lexer:
                 pending.clear()
                 op(";"); continue
             if c == "&" and s.startswith("&>", i):
+                rec["redirected"] = True
                 endword(); st["redir"] = "out"; i += 2
                 if i < n and s[i] == ">":
                     i += 1
@@ -731,6 +748,7 @@ class Lexer:
                 self.items.append(("close",))
                 paren -= 1; i += 1; continue
             if c in "<>":
+                rec["redirected"] = True
                 fd_in = c == "<"
                 if st["inword"] and not st["quoted"] and "".join(st["buf"]).isdigit():
                     st.update(buf=[], inword=False)          # fd number: 2>&1
@@ -760,6 +778,7 @@ class Lexer:
 
 
 # ── State: possible working directories and literal variables ─────────────────
+PATH_LIST = "\x03"                  # marker for a tracked path list
 RISKY = ("RISKY",)    # a variable that may hold a file name read from somewhere
 
 
@@ -778,11 +797,16 @@ class State:
             if a is RISKY or b is RISKY:
                 out.vars[k] = RISKY
             else:
-                out.vars[k] = a if (k in self.vars and k in other.vars and a == b) else None
+                if a == b:
+                    out.vars[k] = a
+                elif any(isinstance(v, str) and v.startswith(PATH_LIST) for v in (a, b)):
+                    out.vars[k] = RISKY
+                else:
+                    out.vars[k] = None
         return out
 
 
-def expand(word, state):
+def expand(word, state, analyzer):
     """Replace \x01NAME\x02 by the variable's literal value, or DYN when unknown."""
     def rep(m):
         name = m.group(1)
@@ -798,7 +822,16 @@ def expand(word, state):
     if (word == "~" or word.startswith("~/")) and "HOME" in state.vars:
         h = state.vars["HOME"]
         word = (DYN if (h is None or h is RISKY) else h) + word[1:]
-    return re.sub("\x01([A-Za-z_][A-Za-z0-9_]*)\x02", rep, word)
+    result = re.sub("\x01([A-Za-z_][A-Za-z0-9_]*)\x02", rep, word)
+    if PATH_LIST in result and not re.fullmatch(r"\x03[0-9]+\x03", result):
+        markers = re.findall(r"\x03[0-9]+\x03", result)
+        if len(markers) == 1 and DYN not in result and markers[0] in analyzer.path_lists:
+            marker = markers[0]
+            paths, resolution, fallback = analyzer.path_lists[marker]
+            return analyzer.path_list((result.replace(marker, p) for p in paths), state.cwds,
+                                      result.replace(marker, fallback), resolution is None)
+        result = re.sub(r"\x03[0-9]+\x03", DYN + ".py", result)
+    return result
 
 
 def brace_expand(word, cap=64):
@@ -1115,16 +1148,185 @@ def unwrap(words, cmd_cwds):
 
 
 # ── Analysis ──────────────────────────────────────────────────────────────────
+# Bound filesystem work and keep unsupported shell expansions on the old path.
+GLOB_LIST_CAP = 10000
+FIND_LIST_CAP = 2000
+PLAIN_PATH = re.compile(r"[/A-Za-z0-9_.+@%:,=*?\[\]-]+")
+
+
+def literal_paths(words, cwds):
+    """Include the literal spelling (quoted or unmatched) and glob matches."""
+    import glob
+    from itertools import islice
+
+    paths = set()
+    for word in words:
+        if not PLAIN_PATH.fullmatch(word) or word.startswith("-"):
+            return None
+        paths.add(word)
+        if not glob.has_magic(word):
+            continue
+        # Include dotfiles because dotglob may be enabled in the user's shell.
+        if sys.version_info < (3, 11) or "[[" in word or "**" in word:
+            return None
+        for cwd in ("",) if word.startswith("/") else cwds:
+            if not cwd and not word.startswith("/"):
+                return None
+            prefix = cwd.rstrip("/") + "/" if cwd else ""
+            for match in islice(glob.iglob(glob.escape(prefix) + word, include_hidden=True), GLOB_LIST_CAP + 1):
+                path = match[len(prefix):]
+                if not PLAIN_PATH.fullmatch(path) or any(c in path for c in "*?["):
+                    return None
+                paths.add(path)
+                if len(paths) > GLOB_LIST_CAP:
+                    return None
+    return paths
+
+
+def outside_paths(paths, cwds, recursive=False):
+    """Return None if a spelling cannot be resolved in the reader's context."""
+    if not paths or not REPO_ROOTS:
+        return None
+    outside = True
+    for path in paths:
+        for cwd in ("",) if path.startswith("/") else cwds:
+            if not cwd and not path.startswith("/"):
+                return None
+            absolute = posixpath.join(cwd, path)
+            component = "/"
+            for part in absolute.split("/"):
+                if not part or part == ".":
+                    continue
+                component = posixpath.join(component, part)
+                if posixpath.normpath(component) == "/proc" or os.path.islink(component):
+                    return None
+            try:
+                resolved = os.path.realpath(absolute, strict=True)
+            except OSError:
+                return None
+            for spelling in (absolute, resolved):
+                if any(spelling == root or spelling.startswith(root + "/")
+                       or (recursive and root.startswith(spelling.rstrip("/") + "/"))
+                       for root in REPO_ROOTS):
+                    outside = False
+    return outside
+
+
+def find_paths(words, cwds):
+    """Trace a plain find with literal roots and read-only predicates."""
+    starts = []
+    i = 2 if words[1:2] == ["-P"] else 1
+    while i < len(words) and not words[i].startswith("-") and PLAIN_PATH.fullmatch(words[i]):
+        if any(c in words[i] for c in "*?["):
+            return None
+        starts.append(words[i])
+        i += 1
+    if not starts:
+        return None
+    maxdepth = FIND_LIST_CAP
+    name = filetype = None
+    while i < len(words):
+        flag = words[i]
+        i += 1
+        if flag == "-print" and i == len(words):
+            break
+        if i == len(words):
+            return None
+        value = words[i]
+        i += 1
+        if flag == "-maxdepth" and value.isascii() and value.isdecimal() and len(value) < 10:
+            maxdepth = int(value)
+        elif flag == "-type" and value in ("f", "d", "l") and filetype is None:
+            filetype = value
+        elif flag == "-name" and PLAIN_PATH.fullmatch(value) and "[[" not in value and name is None:
+            name = value
+        else:
+            return None
+
+    pending = []
+    for start in starts:
+        for cwd in ("",) if start.startswith("/") else cwds:
+            if not cwd and not start.startswith("/"):
+                return None
+            prefix = cwd.rstrip("/") + "/" if cwd else ""
+            pending.append((prefix + start, prefix, 0))
+    paths = []
+    visited = 0
+    try:
+        while pending:
+            path, prefix, depth = pending.pop()
+            visited += 1
+            if visited > FIND_LIST_CAP:
+                return None
+            link = os.path.islink(path)
+            if not link and not os.path.exists(path):
+                continue
+            directory = not link and os.path.isdir(path)
+            type_matches = (filetype is None or (filetype == "l" and link)
+                            or (filetype == "d" and directory)
+                            or (filetype == "f" and not link and os.path.isfile(path)))
+            if type_matches and (name is None or fnmatch.fnmatchcase(posixpath.basename(path.rstrip("/")), name)):
+                # Output used by a shell word list can undergo field splitting and globbing.
+                result = path[len(prefix):]
+                if not PLAIN_PATH.fullmatch(result) or any(c in result for c in "*?["):
+                    return None
+                paths.append(result)
+            if directory and depth < maxdepth:
+                with os.scandir(path) as entries:
+                    for entry in entries:
+                        pending.append((entry.path, prefix, depth + 1))
+                        if visited + len(pending) > FIND_LIST_CAP:
+                            return None
+    except OSError:
+        return None
+    return paths
+
+
 class Analyzer:
     def __init__(self):
         self.records = []
         self.text_all = cmd
+        self.path_lists = {}
+
+    def path_list(self, paths, cwds, fallback, unresolved=False):
+        paths = set(paths)
+        marker = PATH_LIST + str(len(self.path_lists)) + PATH_LIST
+        resolution = None if unresolved else outside_paths(paths, cwds)
+        self.path_lists[marker] = (paths, resolution, fallback)
+        return marker
+
+    def output_paths(self, rec, cur, lines=False):
+        if not rec or rec["redirected"] or not rec["words"]:
+            return None
+        words = [expand(word, cur, self) for word in rec["words"]]
+        if words[0] == "find":
+            return find_paths(words, cur.cwds)
+        if words[0] == "echo" and not lines:
+            paths = words[1:]
+        elif words[:2] in (["printf", r"%s\n"], ["printf", "%s\n"]):
+            paths = words[2:]
+        else:
+            return None
+        if all(PLAIN_PATH.fullmatch(path) and not path.startswith("-")
+               and not any(c in path for c in "*?[") for path in paths):
+            return paths
+        return None
 
     def emit(self, kind, cwds, path=None):
         if kind == "D":
             self.records.append(("D", "", path or "deny"))
             return
         if path is not None:
+            if path in self.path_lists:
+                paths, outside_at_binding, fallback = self.path_lists[path]
+                outside_at_read = outside_paths(paths, cwds, kind == "R")
+                if outside_at_binding is None or outside_at_read is None:
+                    self.emit(kind, cwds, fallback)
+                if not outside_at_binding or not outside_at_read:
+                    # Keep checking known paths for reads that reach repo source.
+                    for concrete in sorted(paths):
+                        self.emit(kind, cwds, concrete)
+                return
             if "\n" in path or "\x1f" in path or VO in path:
                 self.records.append(("D", "", "unrepresentable path"))
                 return
@@ -1261,24 +1463,25 @@ class Analyzer:
                     any(SRC_PATH.search(w) for w in re.split(r"[\s\"'=]+", reach[1])):
                 self.emit("D", None, "function or alias wrapping a read")
             state = State({""} | state.cwds, {k: None for k in state.vars})
-        self.walk(items, depth, state, text)
+        self.walk(items, depth, state, text, lx.substitutions)
 
-    def walk(self, items, depth, state, text):
+    def walk(self, items, depth, state, text, substitutions):
         stack = []
         cur = state
         ctl = 0
+        loop_vars = {}
         chain_or = False
         prev_op = None
         last = None          # (old_state, success_state, may_fail, definite, in_pipe)
         for idx, it in enumerate(items):
             kind = it[0]
             if kind == "open":
-                stack.append((cur.copy(), ctl, chain_or, prev_op))
+                stack.append((cur.copy(), ctl, chain_or, prev_op, loop_vars.copy()))
                 chain_or = False; last = None; prev_op = None
                 continue
             if kind == "close":
                 if stack:
-                    cur, ctl, chain_or, prev_op = stack.pop()
+                    cur, ctl, chain_or, prev_op, loop_vars = stack.pop()
                 else:
                     cur = State({""} | cur.cwds, {k: None for k in cur.vars})
                 last = (cur.copy(), cur.copy(), False, True, False)
@@ -1290,11 +1493,13 @@ class Analyzer:
                     if in_pipe or o in ("|", "&"):
                         # A pipeline stage's effects stay in its subshell — but the
                         # stage may be `while read f; do …; done`, whose body shares
-                        # it. RISKY taint is kept (never loosens a verdict).
+                        # it, including the tracked list for that loop variable.
                         cur = old.copy()
                         for k, v in succ.vars.items():
                             if v is RISKY:
                                 cur.vars[k] = RISKY
+                            elif k in loop_vars.get(ctl, ()) and v in self.path_lists:
+                                cur.vars[k] = v
                     elif o == "&&" and not chain_or:
                         cur = succ
                     elif may_fail or not definite or o == "||":
@@ -1320,29 +1525,83 @@ class Analyzer:
             in_pipe = prev_op == "|" or nxt in ("|", "&")
             definite = ctl == 0 and prev_op not in ("&&", "||")
             old = cur.copy()
-            succ, may_fail = self.command(rec, depth, cur, prev_op == "|", text)
+            producer = None
+            if prev_op == "|" and idx >= 2 and items[idx - 2][0] == "cmd":
+                producer = items[idx - 2][1]
+            succ, may_fail = self.command(rec, depth, cur, prev_op == "|", text,
+                                          substitutions, producer)
             words0 = [w for w in rec["words"]]
             if words0 and words0[0] in OPEN_KW:
                 ctl += 1
+                if words0[0] in ("for", "select", "while"):
+                    loop_vars[ctl] = {k for k, v in succ.vars.items()
+                                          if v in self.path_lists and v != old.vars.get(k)}
             if words0 and words0[0] in CLOSE_KW:
+                for name in loop_vars.pop(ctl, ()):
+                    old.vars[name] = RISKY
+                    succ = succ.copy()
+                    succ.vars[name] = RISKY
                 ctl = max(0, ctl - 1)
             last = (old, succ, may_fail, definite, in_pipe)
 
-    def command(self, rec, depth, cur, piped_in, text):
+    def command(self, rec, depth, cur, piped_in, text, substitutions, producer):
         """Judge one simple command; return (state if it succeeds, may_fail)."""
         raw = rec["words"]
-        # `for NAME in LIST` / `select`: NAME takes each LIST word. If any could name
-        # source (a source extension, a glob, or run-time text) the loop variable is
-        # RISKY — a read of it is judged as a source read.
+        def expand_input(word):
+            assignment = ASSIGN.fullmatch(word)
+            value = assignment[2] if assignment else word
+            if value in substitutions:
+                producer_rec, quoted = substitutions[value]
+                paths = self.output_paths(producer_rec, cur)
+                if paths:
+                    if (quoted or assignment) and len(paths) > 1:
+                        value = DYN + ".py" if any(SRC_EXT.search(p) for p in paths) else DYN
+                    else:
+                        value = self.path_list(paths, cur.cwds, DYN)
+                    return word[:assignment.start(2)] + value if assignment else value
+                if paths is None and producer_rec["words"][:1] == ["find"]:
+                    value = DYN + ".py"
+                    return word[:assignment.start(2)] + value if assignment else value
+            word = re.sub(r"\x00sub[0-9]+\x00", DYN, word)
+            return expand(word, cur, self)
+
+        # A literal list can prove where the read lands, even when the names
+        # have source extensions or come from a glob.
         if len(raw) >= 2 and raw[0] in ("for", "select"):
+            # Non-source literal names wholly inside the repo keep their previous
+            # behavior (e.g. a loop over explicitly named Markdown files).
             succ = cur.copy()
-            items = [expand(w, cur) for w in raw[3:]] if len(raw) > 2 and raw[2] == "in" else [DYN]
-            # A glob of allowed files (`qa-*.log`, `/tmp/…/*`) can't name source.
-            risky = any(DYN in w or SRC_EXT.search(w)
-                        or (re.search(r"[*?\[]", w) and not ALLOWED.search(w)) for w in items)
-            succ.vars[raw[1]] = RISKY if risky else None
+            items = [expand_input(w) for w in raw[3:]] if raw[2:3] == ["in"] else [DYN]
+            paths = set()
+            literal = True
+            unresolved = False
+            for word in items:
+                if word in self.path_lists:
+                    tracked, resolution, _ = self.path_lists[word]
+                    paths.update(tracked)
+                    unresolved |= resolution is None
+                elif (matches := literal_paths([word], cur.cwds)) is not None:
+                    paths.update(matches)
+                else:
+                    literal = False
+            risky = any(DYN in w or SRC_EXT.search(w) or re.search(r"[*?\[]", w) for w in items)
+            tracked_items = any(w in self.path_lists for w in items)
+            if not literal and paths:
+                succ.vars[raw[1]] = RISKY
+            elif paths and (risky or tracked_items or any(p.startswith("/") for p in paths)
+                            or any(outside_paths([p], cur.cwds) for p in paths)
+                            or any(os.path.islink(posixpath.join(c, p))
+                                   for p in paths for c in cur.cwds)):
+                old_risky = tracked_items or any(
+                    DYN in w or SRC_EXT.search(w) or (re.search(r"[*?\[]", w) and not ALLOWED.search(w))
+                    for w in items
+                )
+                fallback = DYN + ".py" if old_risky else DYN
+                succ.vars[raw[1]] = self.path_list(paths, cur.cwds, fallback, unresolved)
+            else:
+                succ.vars[raw[1]] = RISKY if risky or tracked_items else None
             return succ, False
-        words = [x for w in raw for x in brace_expand(expand(w, cur))]
+        words = [x for w in raw for x in brace_expand(expand_input(w))]
         # Leading keywords (`if cat x.py; then`, `! grep …`, `{ cat x; }`).
         while words and (words[0] in SKIP_KW or words[0] in OPEN_KW or words[0] in CLOSE_KW):
             if words[0] == "case":
@@ -1352,13 +1611,20 @@ class Analyzer:
         # `read NAME…` / mapfile: the names come from input the guard can't see.
         if words and base(words[0]) in ("read", "mapfile", "readarray"):
             succ = cur.copy()
+            # Only the simple pipeline form binds a whole line to a single variable.
+            if (len(words) >= 2 and raw[:-1] in (["while", "read"], ["while", "read", "-r"])
+                    and not rec["redirected"]):
+                paths = self.output_paths(producer, cur, lines=True)
+                if paths and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", words[-1]):
+                    succ.vars[words[-1]] = self.path_list(paths, cur.cwds, DYN + ".py")
+                    return succ, False
             for w in words[1:]:
                 if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", w):
                     succ.vars[w] = RISKY
             if not any(re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", w) for w in words[1:]):
                 succ.vars["REPLY"] = RISKY
             for f in rec["in"]:
-                self.emit("F", cur.cwds, expand(f, cur))
+                self.emit("F", cur.cwds, expand_input(f))
             return succ, False
         lead = words
         # Pure assignments: update literal variables.
@@ -1366,9 +1632,11 @@ class Analyzer:
             succ = cur.copy()
             for w in words:
                 name, val = ASSIGN.match(w).groups()
-                succ.vars[name] = None if (DYN in val or "+=" in w.split("=", 1)[0] + "=") else val
+                succ.vars[name] = (RISKY if DYN + ".py" == val else None) if DYN in val else val
+                if "+=" in w.split("=", 1)[0] + "=":
+                    succ.vars[name] = None
             for f in rec["in"]:
-                self.emit("F", cur.cwds, expand(f, cur))
+                self.emit("F", cur.cwds, expand_input(f))
             return succ, False
         if words and base(words[0]) in ("export", "declare", "typeset", "local", "readonly"):
             succ = cur.copy()
@@ -1408,12 +1676,12 @@ class Analyzer:
                 judged = True
             if judged:
                 for f in rec["in"]:
-                    self.emit("F", cwds, expand(f, cur))
+                    self.emit("F", cwds, expand_input(f))
         if not inner:
             return cur, False
         w0 = inner[0]
         b0 = base(w0)
-        dynamic_tool = False
+        dynamic_tool = w0 in self.path_lists
         args = inner[1:]
         if DYN in w0:
             # A run-time word in command position (`$(echo cat)`, `$X`, and the
@@ -1460,6 +1728,8 @@ class Analyzer:
 
 
 try:
+    if PATH_LIST in cmd:
+        sys.exit(2)
     if len(cmd) > 65536:
         sys.exit(3)
     a = Analyzer()
