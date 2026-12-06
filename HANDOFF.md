@@ -1,5 +1,9 @@
 # Handoff — Uncle J's Refinery
 
+## 2026-12-06 — incident controls audited: 107 still without one
+
+- `docs/quality-framework/incident-controls.md` maps 188 past incidents to their controls; 107 have a proposed control and none yet. Work them down a few per PR, cheapest first. One live bug found: brief_lint reads literal paths inside a flashcard brief as read requests (strict xfail in tests/test_incident_regressions.py; fixing it flips the xfail).
+
 ## Overnight 12-05/06 — what merged, and what waits on William
 
 Quality-framework work run by the manager and worker sessions. 57 of PRs #491–#550 merged (times UTC, from the Gitea

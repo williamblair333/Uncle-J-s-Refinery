@@ -2,6 +2,10 @@
 
 ---
 
+## 2026-12-06 — incident-to-control audit
+
+- **Added:** `docs/quality-framework/incident-controls.md`: every incident in HANDOFF and CHANGELOG before 2026-12-05 (188), each with its regression test or gate (81) or a proposed control (107). `tests/test_incident_regressions.py` adds 2: grep-guard allows a read of an installed dependency (passes), and brief_lint treating literal flashcard paths as read requests (a live bug, pinned as strict xfail, not fixed here).
+
 ## 2026-12-06 — overnight summary in HANDOFF
 
 - **Docs:** HANDOFF gets an "Overnight 12-05/06" section: each merged PR #491–#549 in one line, what's still open, and one consolidated decision list for William.
