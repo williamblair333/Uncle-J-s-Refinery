@@ -2,6 +2,9 @@
 
 ---
 
+## 2026-12-06 — flaky session-edit-guard test fixed
+
+- **Fixed:** `tests/test_session_edit_guard.py::test_nested_worktree_is_own_checkout` asserted a bare "30" was absent from a message that also holds pytest's tmp path, so it failed whenever the counter was pytest-30x. It now checks "pid 30".
 ## 2026-12-06 — tracked-files credential scan
 
 - **Added:** `scripts/tracked_leak_scan.py` + `just leak-scan` (the CI step is a separate PR): the PR gate's patterns over the whole tracked tree, places only, with a per-file fixture allowlist (`config/leak-scan-allow.txt`). Tests: `tests/test_tracked_leak_scan.py` (the real tree must scan clean).
