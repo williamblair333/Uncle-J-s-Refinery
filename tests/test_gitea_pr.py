@@ -38,6 +38,9 @@ class FakeGiteaState:
     merge_code: int = 200
     merge_body: dict[str, Any] = field(default_factory=lambda: {"merged": True})
     compare_delay: float = 0.0
+    pr_delays: list[float] = field(default_factory=list)  # one per PR GET, in order; past the end, none
+    status_delays: list[float] = field(default_factory=list)
+    merge_delay: float = 0.0
     requests: list[RecordedRequest] = field(default_factory=list)
     _pr_idx: int = 0
     _status_idx: int = 0
@@ -94,8 +97,12 @@ class FakeGiteaServer:
                 elif parsed.path == "/api/v1/repos/o/r/pulls" and "state=open" in parsed.query:
                     self._send_json(200, state.open_pulls)
                 elif parsed.path.startswith("/api/v1/repos/o/r/pulls/"):
+                    if state.pr_delays:
+                        time.sleep(state.pr_delays.pop(0))
                     self._send_json(200, state.next_pr())
                 elif parsed.path.startswith("/api/v1/repos/o/r/commits/") and parsed.path.endswith("/status"):
+                    if state.status_delays:
+                        time.sleep(state.status_delays.pop(0))
                     self._send_json(200, state.next_status())
                 else:
                     self._send_json(404, {"message": "not found"})
@@ -108,6 +115,8 @@ class FakeGiteaServer:
                 if self.path == "/api/v1/repos/o/r/pulls":
                     self._send_json(201, state.created_pr)
                 elif self.path.startswith("/api/v1/repos/o/r/pulls/") and self.path.endswith("/merge"):
+                    if state.merge_delay:
+                        time.sleep(state.merge_delay)
                     self._send_json(state.merge_code, state.merge_body)
                 else:
                     self._send_json(404, {"message": "not found"})
@@ -458,3 +467,67 @@ def test_gate_triggers_on_matching_patterns(tmp_path: Path, changed_file: str) -
     assert proc.returncode == 1
     assert changed_file in proc.stdout
     assert not any(r.method == "POST" and r.path.endswith("/pulls") for r in state.requests)
+
+
+# ── q40/q49 (2026-12-06): a read that gets no answer while waiting is transient ─────────────────────────────────────
+# merge-when-ready died on one TimeoutError reading PR #569 although the PR was fine. Waits now retry reads with no
+# answer until the deadline and count them; a merge POST with no answer is re-read, never retried blind.
+TIMEOUT_ENV = {"GITEA_TIMEOUT": "0.5", "GITEA_REREAD_PAUSE": "0"}
+
+
+def test_merge_when_ready_retries_a_read_timeout_while_waiting() -> None:
+    state = FakeGiteaState(
+        pr_responses=[{"number": 14, "state": "open", "mergeable": True, "head": {"sha": "sha14"}}],
+        pr_delays=[2.0],  # the first PR read times out
+    )
+    with FakeGiteaServer(state) as srv:
+        proc = run_cli(srv, "merge-when-ready", "14", "--interval", "0", "--deadline", "60", extra_env=TIMEOUT_ENV)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert "transient: request failed on /api/v1/repos/o/r/pulls/14" in proc.stdout
+    assert "1 transient read error(s) retried while waiting" in proc.stdout
+    assert len([r for r in state.requests if r.method == "POST" and r.path.endswith("/merge")]) == 1
+
+
+def test_wait_ci_retries_a_status_read_timeout() -> None:
+    state = FakeGiteaState(status_responses=[{"state": "success"}], status_delays=[2.0])
+    with FakeGiteaServer(state) as srv:
+        proc = run_cli(srv, "wait-ci", "sha1", "--interval", "0", "--deadline", "60", extra_env=TIMEOUT_ENV)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert "success" in proc.stdout
+    assert "1 transient read error(s) retried while waiting" in proc.stdout
+
+
+def test_wait_ci_still_stops_at_the_deadline_when_reads_never_answer() -> None:
+    state = FakeGiteaState(status_responses=[{"state": "success"}], status_delays=[2.0] * 20)
+    with FakeGiteaServer(state) as srv:
+        proc = run_cli(srv, "wait-ci", "sha1", "--interval", "0", "--deadline", "1.2", extra_env=TIMEOUT_ENV)
+    assert proc.returncode == 1
+    assert "DEADLINE" in proc.stdout
+    assert "transient read error(s) retried" in proc.stdout
+
+
+def test_merge_post_without_reply_is_re_read_and_counts_as_merged_when_it_landed() -> None:
+    state = FakeGiteaState(
+        pr_responses=[
+            {"number": 15, "state": "open", "mergeable": True, "merged": False, "head": {"sha": "s15"}},
+            {"number": 15, "state": "closed", "mergeable": False, "merged": True, "head": {"sha": "s15"}},
+        ],
+        merge_delay=2.0,  # the merge goes through server-side but the reply never arrives in time
+    )
+    with FakeGiteaServer(state) as srv:
+        proc = run_cli(srv, "merge-when-ready", "15", "--interval", "0", extra_env=TIMEOUT_ENV)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert "confirmed by re-read" in proc.stdout
+    assert len([r for r in state.requests if r.method == "POST" and r.path.endswith("/merge")]) == 1
+
+
+def test_merge_post_without_reply_fails_when_the_re_read_shows_it_did_not_merge() -> None:
+    state = FakeGiteaState(
+        pr_responses=[{"number": 16, "state": "open", "mergeable": True, "merged": False, "head": {"sha": "s16"}}],
+        merge_delay=2.0,
+    )
+    with FakeGiteaServer(state) as srv:
+        proc = run_cli(srv, "merge", "16", extra_env=TIMEOUT_ENV)
+    assert proc.returncode == 1
+    assert "not merged after the merge request got no answer" in proc.stdout
+    assert len([r for r in state.requests if r.method == "POST" and r.path.endswith("/merge")]) == 1

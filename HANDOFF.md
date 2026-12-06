@@ -3,6 +3,9 @@
 ## 2026-12-06 — a third set of past incidents gets regression tests
 
 - `tests/test_past_incidents_3.py` covers five more incidents: the dreaming formatter on 100 large traces with string observations, the canary pin with no `claude` binary, health's all-servers-down hint (restart, never `run: install.sh`), Langfuse checks skipping when Langfuse was never set up, and auto-maintain re-indexing after its own commits. Each one was red at its pre-fix revision. **Open, guard changes (frozen until William's hook review):** credential-guard still blocks a Python heredoc whose prose names the root home dir (the 2026-11-29 incident, still reproducible). grep-guard still blocks `for t in <other repo>/*.txt; do cat "$t"; done` from this repo (the 2026-11-29 caption-loop incident).
+## 2026-12-06 — gitea_pr waits ride out Gitea timeouts
+
+- `merge-when-ready` and `wait-ci` retry a read that gets no answer (timeout or connection error) until their deadline and print how many they retried. An HTTP error status is still final. A merge POST that gets no answer is never retried. The PR is read back (up to 5 tries) and counts as merged only if Gitea says so. If the read-back never answers, the output says UNKNOWN: check the PR before retrying.
 ## 2026-12-06 — the clean-install gate sees plugin installs
 
 - The gate's `claude` stand-in now writes `installed_plugins.json` on `plugin install`, in the real CLI's shape. The gate fails unless superpowers and ralph-loop are registered at user scope. Before this, "FAIL: ... did not register" showed up in every gate log, and the gate couldn't tell a real failure from the stand-in. Red check: `GATE_SHIM_PLUGIN_FAIL=1 just install-gate` must end in `GATE: fail`.
