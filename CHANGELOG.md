@@ -2,6 +2,10 @@
 
 ---
 
+## 2026-12-06 — red/green bench covers 5 more skills
+
+- **Added:** 10 cases in `bench/skill-red-green/cases.json`, two each for verifiable-task, expert-bar, alternatives-scan, just-do-it and feynman-style, with stored agy answers. Skill needed and works: 6 (both verifiable-task, both expert-bar, both alternatives-scan). No pressure (the red arm already passes): 4 (just-do-it pick-approach and mixed-todo, both feynman-style). Green failures: 0.
+
 ## 2026-12-06 — weekly digest names the archive in parse-warning notes
 
 - **Changed:** `scripts/qf_weekly_digest.py` labels hook-log parse warnings from rotated archives with the file name (`Hook blocks archive hook-blocks.log.20261022 parse warnings (589).`). The W49 dry-run's two unnamed notes (589 and 293) were multi-line commands in archives from May to November, outside the window, and read as alarming. Counts are unchanged; every W49 count was checked against its source.

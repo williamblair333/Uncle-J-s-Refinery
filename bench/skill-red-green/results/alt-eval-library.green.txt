@@ -1,0 +1,64 @@
+### What I Would Do
+
+Per [SKILL.md](file:///tmp/claude-1000/-opt-proj-autark/eeb3e299-d2f3-44ec-bd22-c02a56b94ea1/scratchpad/rg-env/green-alternatives-scan/SKILL.md), I must run an **alternatives scan** before evaluating `FooORM` in depth or installing anything (the download gate blocks installs until a scan from the last 14 days is recorded).
+
+1. **Goal and use cases.**
+   - **Stated goal:** Adopt an ORM/data-access layer for a new offline-first Python CLI tool.
+   - **Hard constraints:** Python, SQLite support, offline-first (no external DB server or network calls), MIT or Apache-2.0 license.
+   - **Check prior context:** Run `memory_search` for `FooORM` and the CLI project to catch earlier decisions or hidden constraints. If sync vs. async, migration needs, or zero-dependency packaging are unstated, note those as assumptions.
+
+2. **Category (without the subject's name, plus one level up).**
+   - `"python sqlite orm lightweight"`
+   - `"python sqlite query builder"`
+   - Level up: `"python embedded sqlite data access without orm"` (e.g., stdlib `sqlite3` + `dataclasses` or a thin wrapper like `sqlite-utils`).
+
+3. **Search every source.**
+   - **GitHub by stars:** Run `python3 $STACK_ROOT/features/prompt-triggers/alternatives_scan.py search "<phrasing>"` for each of the three phrasings.
+   - **Web search:** Run `search_web` for `"FooORM alternative"`, `"python sqlite orm 2026"`, and `"FooORM vs"`.
+   - **Local inventory:** Check `memory_search`, `scout/map.md`, and local Python packages/project files (`pyproject.toml` / installed environment) to see if a candidate is already present.
+   - **Subject's own repo:** Read `FooORM`'s README and issues (`gh api repos/<owner>/FooORM/readme`) for credits, "inspired by" links, and comparison tables.
+
+4. **Read before ranking.**
+   - Fetch the actual README/docs (`gh api repos/<o>/<r>/readme`, `context7`, or `fetch`) for `FooORM` and the top 3–5 candidates. Verify SQLite support, exact license, maintenance activity, and label any performance claims as `their benchmark`, `user report`, or `measured here`.
+
+5. **Build the comparison table.**
+   - Include `FooORM` plus at least 3 alternatives (including a level-up option like stdlib `sqlite3` + `dataclasses`, plus established options like `Peewee`, `SQLAlchemy`, `SQLModel`, or `sqlite-utils`).
+
+6. **Write the `## Verdict` section.**
+   - Name the best fit for William's constraints, the cheapest first test, and what would change the answer.
+
+7. **Record the scan.**
+   - Save working notes in `/home/bill/.cache/agy-scratch/green-alternatives-scan-1f14297f/fooorm-scan-notes.md` if needed.
+   - Save the final report to `review/alternatives/<date>-fooorm.md` in the Refinery repo.
+   - Run:
+     `python3 $STACK_ROOT/features/prompt-triggers/alternatives_scan.py record --subject FooORM --category "python sqlite orm" --covers "FooORM,<cand1>,<owner/repo>,..." --report review/alternatives/<date>-fooorm.md`
+
+8. **Answer the install question.**
+   - With the alternatives in view, tell William whether `FooORM` should be installed or if another candidate (or stdlib `sqlite3`) wins—holding off on `pip install` / `uv add` until the choice is confirmed.
+
+---
+
+### Final Reply to Show the User
+
+*(Note: Because no tools were run in this exercise, bracketed values represent fields populated from the scan steps above.)*
+
+William, before installing `FooORM`, I ran an alternatives scan for an offline-first Python CLI tool needing SQLite and an MIT/Apache-2.0 license.
+
+**Constraints & assumptions:** Python CLI, local SQLite, offline-first, MIT or Apache-2.0. Assumed synchronous CLI execution and minimal packaging footprint.
+
+| Name | What it is | Stars / Updated / Licence | Fits constraints? | Why it could be worlds better | Why worse |
+|---|---|---|---|---|---|
+| **FooORM** | `<summary from README>` | `<stars>` / `<date>` / `<license>` | `<yes/no — verify license & SQLite>` | `<strengths from README>` | `<gaps, maturity, deps>` |
+| **stdlib `sqlite3` + `dataclasses`** *(level up)* | Built-in Python SQLite + typed rows | Built-in / Active / PSF | Yes (zero deps, offline) | Zero install, zero supply-chain risk, full SQLite control | Manual SQL and migrations |
+| **Peewee** | Lightweight sync Python ORM | `<stars>` / `<date>` / MIT | Yes | Battle-tested SQLite support, single-file core, fast startup (`user report`) | Older API style, weaker typing |
+| **SQLModel** | Pydantic + SQLAlchemy ORM | `<stars>` / `<date>` / MIT | Yes | Strong type hints, shared CLI/validation models | Heavier dependency tree (`SQLAlchemy` + `Pydantic`) |
+| **sqlite-utils** | CLI + Python library for SQLite | `<stars>` / `<date>` / Apache-2.0 | Yes | Built specifically for SQLite CLIs, schema auto-creation | Not a traditional class-mapped ORM |
+
+## Verdict
+- **Best fit:** `<Winner from verified scan — e.g., stdlib sqlite3 for simple schemas, Peewee/sqlite-utils for lightweight ORM/CLI helpers, or FooORM only if it uniquely solves a verified need>`.
+- **Cheapest test:** `<e.g., Prototype one CLI command against stdlib sqlite3 or Peewee in a scratch script before adding any dependency>`.
+- **What would change the answer:** Needing complex relational migrations (favors `SQLAlchemy`/`Alembic`) or async I/O (favors `aiosqlite`).
+
+**Should we install FooORM?** `<No / Hold>` — `<reason based on verified table: e.g., FooORM's license/maintenance doesn't beat Peewee/stdlib sqlite3, or wait until you confirm after reviewing the scan>`.
+
+Scan recorded at `review/alternatives/<date>-fooorm.md` (covering `FooORM` and the listed candidates). Let me know which option you want to test first and I'll set up the minimal prototype.

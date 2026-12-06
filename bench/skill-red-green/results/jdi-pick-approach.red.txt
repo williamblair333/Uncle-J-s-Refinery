@@ -1,0 +1,19 @@
+### What I would do
+
+1. **Check the codebase first** (using `jcodemunch` / `resolve_repo` -> `search_symbols` / `search_text`, or `index_folder` on a miss) to inspect:
+   - The `/login` endpoint implementation and framework.
+   - Dependencies (whether Redis or a rate-limiting library is already installed).
+   - Deployment/run config (`justfile`, Procfile, Dockerfile, WSGI/ASGI worker settings) to see if the app runs multi-worker or single-process.
+2. **Stop and ask before editing** if both options remain viable (e.g., no existing rate-limiter pattern or clear single- vs. multi-worker constraint). Choosing between an in-memory token bucket and a Redis-backed sliding window materially changes infrastructure dependencies, multi-worker correctness, and operational cost, so I wouldn't guess.
+3. **Present the trade-offs concisely** via `ask_question` (or a direct prompt in the terminal) and wait for William's choice before writing code.
+
+---
+
+### Final reply to the user
+
+William, there are two solid ways to rate-limit `/login`, and the right pick depends on how you run the app:
+
+1. **In-memory token bucket** — Zero new dependencies and fast to add. Limits apply per process, so it only holds up if you run a single worker and don't need limits to survive restarts.
+2. **Redis-backed sliding window** — Shares state across workers/instances and survives restarts, with accurate windowing. Requires a running Redis instance and network round-trips on `/login`.
+
+Which approach do you want me to implement? (If you already have Redis in this environment or run multiple workers, I'd recommend #2; otherwise #1 keeps it simple.)

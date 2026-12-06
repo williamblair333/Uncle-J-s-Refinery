@@ -1,5 +1,9 @@
 # Handoff — Uncle J's Refinery
 
+## 2026-12-06 — red/green bench: 5 more skills
+
+- 10 new cases graded: 6 show the skill is needed and works, 4 show no pressure, 0 green failures. The no-pressure ones (just-do-it pick-approach and mixed-todo, feynman-style raft and jargon) need harder prompts before they prove anything; the model already does the right thing without the skill.
+
 ## 2026-12-06 — weekly digest: W49 counts verified, archive notes named
 
 - W49 dry-run (no `--send`): hook blocks, delegate, workaround scan, break-glass, sequence, sudo and meta counts all match their sources. Parse-warning notes for rotated hook logs now name the archive. Sequence and sudo stay a rolling 7 days before the run, not the `--week` window, as labelled.

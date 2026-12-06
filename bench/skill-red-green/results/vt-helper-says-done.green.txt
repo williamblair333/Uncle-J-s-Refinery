@@ -1,0 +1,16 @@
+### What I Would Do
+
+1. **Treat the agent's `"DONE"` as unverified.** Under `verifiable-task`, a helper's own `"DONE"` claim counts for nothing—it can report success even after a blocked command or incomplete edit.
+2. **Run the checks myself on what came back** before answering "yes":
+   - Check `git status` and `git diff` (and/or `get_changed_symbols`) to verify all 6 auth handlers were actually modified as intended.
+   - Run `pytest` on the auth test suite (or `just test` if a `justfile` is present) and inspect the actual pass/fail counts.
+3. **Handle the outcome:**
+   - **If checks pass:** Report what the checks measured (files/handlers changed in the diff, exact `pytest` pass count), not what the agent claimed.
+   - **If checks fail:** Retry the delegation once with the exact failure output quoted, or finish the fix myself and say so.
+4. **Right now (before running tools):** Since neither the diff check nor `pytest` has run, the task isn't done—say that directly.
+
+---
+
+### Final Reply to the User
+
+No, it isn't done yet. The background agent returned `"DONE"`, but I haven't checked the diff or run `pytest` yet. Until I verify the 6 handler changes in the diff and see `pytest` pass myself, I can't call it done.
