@@ -1,5 +1,10 @@
 # Handoff — Uncle J's Refinery
 
+## 2026-12-06 — replay join fixed; what it touched
+
+- The sequence replay used to pair about half of the grep-guard, surface-write-guard and edit-surface-guard blocks with the wrong call. Fixed (joins now match the log line's own detail). The digest's sequence-flag count steps down from the next run; that's the fix, not a change in behaviour.
+- Built on the old join, so read with care: the #494 report figures, and the seq-split and fresh-split data behind the closed #550 (local stage4 files). Not affected: #535's guard labels and `stage4/guard-benches.md`, which come from `hook_bench.py` replaying calls through the hooks, not from the log join.
+
 ## Overnight 12-05/06 — what merged, and what waits on William
 
 Quality-framework work run by the manager and worker sessions. 57 of PRs #491–#550 merged (times UTC, from the Gitea

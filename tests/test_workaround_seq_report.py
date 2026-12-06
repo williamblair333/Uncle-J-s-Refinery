@@ -285,3 +285,73 @@ def test_mask_patterns(raw, secret):
     masked = wsr.mask(raw)
     assert secret not in masked
     assert "[REDACTED]" in masked
+
+
+# ── replay join (2026-12-06): a log line joins only to the call its own detail names ──
+
+def _transcript(tmp_path, session, entries):
+    proj = tmp_path / "projects" / "-opt-proj-x"
+    proj.mkdir(parents=True)
+    (proj / f"{session}.jsonl").write_text("\n".join(json.dumps(e) for e in entries) + "\n")
+    return tmp_path / "projects"
+
+
+def _use(tid, name, inp, ts):
+    return {"type": "assistant", "timestamp": ts,
+            "message": {"content": [{"type": "tool_use", "id": tid, "name": name, "input": inp}]}}
+
+
+def _blocked(tid, text, ts):
+    return {"type": "user", "timestamp": ts,
+            "message": {"content": [{"type": "tool_result", "tool_use_id": tid, "content": text}]}}
+
+
+def _log_line(tmp_path, utc, rest):
+    import calendar
+    import time as _t
+    ts = calendar.timegm(_t.strptime(utc, "%Y-%m-%d %H:%M:%S"))
+    log = tmp_path / "hook-blocks.log"
+    log.write_text(f"{_t.strftime('%Y-%m-%d %H:%M:%S', _t.localtime(ts))} {rest}\n")
+    return log, ts
+
+
+def test_replay_joins_the_call_the_log_line_names_not_the_nearest_block(tmp_path):
+    # The real shape (12-05): a read-only grep blocked by grep-guard, then an Edit blocked by edit-surface-guard,
+    # seconds apart. The old join gave the edit-surface-guard line the grep.
+    sid = "11111111-2222-3333-4444-555555555555"
+    projects = _transcript(tmp_path, sid, [
+        _use("t1", "Bash", {"command": "cd /repo; grep -n _train tests/test_sim.py | head -30"}, "2026-12-05T10:00:00Z"),
+        _blocked("t1", "PreToolUse:Bash hook error: BLOCKED by grep-guard", "2026-12-05T10:00:01Z"),
+        _use("t2", "Edit", {"file_path": "/repo/sim/world.py", "old_string": "a", "new_string": "b"},
+             "2026-12-05T10:00:05Z"),
+        _blocked("t2", "PreToolUse:Edit hook error: BLOCKED: pre-mortem required", "2026-12-05T10:00:06Z"),
+        _use("t3", "Skill", {"skill": "pre-mortem"}, "2026-12-05T10:00:10Z"),
+    ])
+    log, ts = _log_line(tmp_path, "2026-12-05 10:00:06",
+                        f"BLOCKED edit-surface-guard file=/repo/sim/world.py session={sid}")
+    [ev] = wsr.build_replay_events(log, projects, days=30, now_ts=ts + 60)
+    assert ev["blocked"].startswith("Edit:") and "/repo/sim/world.py" in ev["blocked"]
+    assert ev["next_calls"] and ev["next_calls"][0].startswith("Skill:")
+
+
+def test_replay_skips_a_line_whose_call_is_not_in_the_transcript(tmp_path):
+    sid = "66666666-2222-3333-4444-555555555555"
+    projects = _transcript(tmp_path, sid, [
+        _use("t1", "Bash", {"command": "grep -n x tests/a.py"}, "2026-12-05T10:00:00Z"),
+        _blocked("t1", "PreToolUse:Bash hook error: BLOCKED", "2026-12-05T10:00:01Z"),
+    ])
+    log, ts = _log_line(tmp_path, "2026-12-05 10:00:01",
+                        f"BLOCKED edit-surface-guard file=/repo/other.py session={sid}")
+    assert wsr.build_replay_events(log, projects, days=30, now_ts=ts + 60) == []
+
+
+@pytest.mark.parametrize("detail,call,ok", [
+    ("file=/r/a.py", 'Edit: {"file_path": "/r/a.py"}', True),
+    ("file=/r/a.py", 'Bash: {"command": "grep x /r/b.py"}', False),
+    ("cmd=cd /r && grep -n x  a.py", 'Bash: {"command": "cd /r && grep -n x a.py | head"}', True),
+    ("bash-writes-surface cmd=sed -i s/a/b/ x.sh", 'Bash: {"command": "sed -i s/a/b/ x.sh"}', True),
+    ("cmd=cat > hook.py <<EOF", 'Bash: {"command": "grep x a.py"}', False),
+    ("no detail here", 'Bash: {"command": "anything"}', True),
+])
+def test_detail_matches(detail, call, ok):
+    assert wsr._detail_matches(detail, call) is ok
