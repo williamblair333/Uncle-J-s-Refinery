@@ -3,6 +3,31 @@
 ## 2026-12-06 — dreaming's off switch works
 
 - `DREAMING_ENABLED=0` in `state/dreaming.env`, or `dreaming` in `state/disabled-features`, now really stops the nightly dream. dream.sh logs the skip and exits before touching claude. Health shows na for dreaming on a host that never installed it, instead of a failure.
+## 2026-12-06 — memory search: hybrid weights fixed, two tracks
+
+- Cause of the 27.5 % memory recall: linear hybrid scoring where a channel that didn't return a chunk scores 0. With memweave's 0.7/0.3 and min_score 0.35, a perfect keyword-only hit tops out at 0.3 and is filtered. Now 0.6/0.4, min 0.2 (constants at the top of `scripts/memweave/mw_search.py`).
+- Measured before choosing: 40 exact-phrase probes and 15 paraphrase probes written before any run (`~/.local/state/quality-framework/recall-probes-memory-paraphrase.json`). Today 27.5 % / 46.7 %; chosen 77.5 % / 53.3 %; 0.5/0.5 at min 0.35 gave 77.5 % / 0 % (rejected). `just recall-bench` now scores both tracks.
+- Precision trade: min_score 0.2 lets weaker hits through. Every caller caps results at k: the CLI's `--k` defaults to 5, and the MCP memory_search's `k` defaults to 5. No hook runs a memory search by itself; the prior-art step is a reminder. If prior-art hits look noisier, raise MIN_SCORE toward 0.25; the bench showed no recall change between 0.2 and 0.3 at 0.5/0.5.
+## 2026-12-06 — login PATH check (hand-back bug 6)
+
+- `just health` now warns when a fresh login shell doesn't have `~/.local/bin` on PATH (a restored machine with no profile file), and prints the fix. dma64 passes. It's advisory: a slow profile shows "couldn't check", not a failure.
+
+## 2026-12-06 — uv.lock bump committed
+
+- auto-maintain upgrades the stack and edits `uv.lock` but never commits it (lockfiles go by PR). This lands the bump it left in the main checkout: jcodemunch-mcp 1.108.529, jdocmunch-mcp 1.153.0, matching the installed venv. The manager reverts the main checkout's copy before pulling.
+
+## 2026-12-06 — host drift, step 1
+
+- Run `just host-report --fetch` on a host to record its checkout state; `just health` shows a host drift line per report. The first run on dma64 showed the main checkout 8 commits behind with 1 dirty file (auto-maintain's uv.lock).
+- Reports stay on the host that made them until William creates the shared `bill/host-status` repo. Design for the push step and the triggers: qf-drop/stage4/host-drift-design.md (the triggers touch hooks and crons, so they wait).
+
+## 2026-12-06 — deps-locked: memweave venv pinned, MCP servers still float
+
+- `install.sh` pins the `.venv-memweave` packages to dma64's versions. To upgrade: bump the pins, re-run that install step, and check `just recall-bench --target memory`. On a host whose Python has no onnxruntime 1.26.0 wheel, install.sh's import check will say so.
+- Still floating (lockfile sweep 12-06, agy draft checked against the files): `npx -y @upstash/context7-mcp`, `uvx mcp-server-motherduck`, `uvx --from git+https://github.com/oraios/serena` (git HEAD) and `uvx --from cisco-ai-skill-scanner`, in install.sh, finish-install.sh, verify.sh and the mcp-clients templates. Pinning those changes what every host registers, so it's a separate decision. `uv lock --check` passes. The main checkout carries an uncommitted uv.lock bump (jcodemunch-mcp 1.108.510→1.108.529, jdocmunch-mcp 1.151.6→1.153.0) that should be committed or reverted.
+## 2026-12-06 — guard benches (behaviour-bench-per-hook)
+
+- Replay of 600 events per guard over 14 days. edit-surface-guard shows a 43% fire rate, but 241 of its 258 fires are replay-only (no clearance token in the sandbox); give its replay a stand-in token. surface-write-guard blocks scratchpad writes and `crontab -l >` reads (4 false positives of 6 sampled). credential-guard text-matches the ssh folder path inside notes and PR bodies. grep-guard counts a non-repo home folder as repo source. Fixes wait for the Stage 4 hook review.
 
 ## 2026-12-06 — docs-match-code sweep
 

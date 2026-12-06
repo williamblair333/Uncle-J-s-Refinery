@@ -284,3 +284,7 @@ pr-merge pr *args:
 # wait until each PR is mergeable with green CI, then merge them in order
 pr-merge-when-ready +prs:
     python3 scripts/gitea_pr.py merge-when-ready {{prs}}
+
+# record this host's Refinery checkout state to state/host-reports/<host>.json
+host-report *args:
+    python3 scripts/host_report.py {{args}}
