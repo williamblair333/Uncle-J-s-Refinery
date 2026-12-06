@@ -2,6 +2,10 @@
 
 ---
 
+## 2026-12-05 — push gate works in worktrees cut before it existed
+
+- **Fixed:** the `push-runs-tests` gate takes its script from the main repo (git common dir) and falls back to the main repo's `.venv`. A branch from before #506 has no script, so the gate failed closed on every push from its worktree.
+
 ## 2026-12-05 — push-runs-tests preflight gate
 
 - Added a push preflight that runs tests touching changed files and blocks the push on failure or timeout.

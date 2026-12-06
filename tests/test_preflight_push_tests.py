@@ -160,6 +160,32 @@ def test_full_run_does_not_record_failures_or_dirty_trees(repo):
     assert dirty.returncode == 1 and "not recorded" in dirty.stdout
 
 
+def test_gate_works_in_a_worktree_cut_before_the_gate_existed(repo, capsys):
+    """2026-12-05: a branch from before #506 had no scripts/preflight_push_tests.py, so the gate failed closed on
+    every push from its worktree. The run command now takes the script (and .venv) from the main repo."""
+    old = subprocess.run(["git", "rev-parse", "HEAD"], cwd=repo, capture_output=True, text=True).stdout.strip()
+    # The main repo gets the gate and a .venv; the old commit has neither.
+    (repo / ".claude").mkdir()
+    shutil.copyfile(CONFIG, repo / ".claude/preflight.toml")
+    (repo / "scripts").mkdir()
+    shutil.copyfile(SCRIPT, repo / "scripts" / SCRIPT.name)
+    (repo / ".venv").symlink_to(sys.prefix, target_is_directory=True)
+    git(repo, "add", ".claude", "scripts")
+    git(repo, "commit", "-qm", "add the gate")
+    wt = repo.parent / "old-worktree"
+    git(repo, "worktree", "add", "-q", "-b", "old-branch", str(wt), old)
+    assert not (wt / "scripts").exists() and not (wt / ".venv").exists()
+    (wt / "widget.py").write_text("VALUE = 2\n")                 # a failing change in the old worktree
+    payload = {"tool_name": "Bash", "tool_input": {"command": "git push origin old-branch"}, "cwd": str(wt)}
+    assert pg.main(io.StringIO(json.dumps(payload)), trusted={repo}) == 0
+    reason = json.loads(capsys.readouterr().out)["hookSpecificOutput"]["permissionDecisionReason"]
+    assert "No such file" not in reason                           # the 2026-12-05 failure mode
+    assert "AssertionError: widget broke" in reason               # a real verdict on the worktree's change
+    (wt / "widget.py").write_text("VALUE = 1  # back\n")
+    assert pg.main(io.StringIO(json.dumps(payload)), trusted={repo}) == 0
+    assert capsys.readouterr().out == ""                          # passes once the change is fixed
+
+
 def test_no_base_skips(repo):
     git(repo, "update-ref", "-d", "refs/remotes/origin/main")
     result = run_check(repo)
