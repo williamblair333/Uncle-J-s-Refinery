@@ -1,5 +1,9 @@
 # Handoff — Uncle J's Refinery
 
+## 2026-12-06 — guard benches (behaviour-bench-per-hook)
+
+- Replay of 600 events per guard over 14 days. edit-surface-guard shows a 43% fire rate, but 241 of its 258 fires are replay-only (no clearance token in the sandbox); give its replay a stand-in token. surface-write-guard blocks scratchpad writes and `crontab -l >` reads (4 false positives of 6 sampled). credential-guard text-matches the ssh folder path inside notes and PR bodies. grep-guard counts a non-repo home folder as repo source. Fixes wait for the Stage 4 hook review.
+
 ## 2026-12-06 — docs-match-code sweep
 
 - A sweep of README, HANDOFF and docs/ claims about today's tools and the guards against their code found 4 drifts. Fixed 3: push-guard "shlex" claims in README and RELIABILITY, and the closed grep-guard `in_repo()` caveat. Left 1 on purpose: HANDOFF's "34 repos" drift-audit line is a dated entry that was true when written; the later entry says 35.
