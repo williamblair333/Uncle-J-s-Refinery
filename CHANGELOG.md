@@ -5,6 +5,9 @@
 ## 2026-12-06 — recall re-run after the jcodemunch 1.108.532 lock
 
 - **Added:** `bench/recall-history.jsonl`, one line per recall run with the stack versions. Re-run after #546: code 55%, docs 57.5%, memory 75% (down 2.5 from 77.5, within the 5-point bar; nightly corpus growth adds near-match transcripts), memory-paraphrase 53.3%. No tuning, and the baseline file is unchanged. The 2026-12-05 line carries no stack versions: they weren't recorded at the time.
+## 2026-12-06 — brief_lint: paths in a content block are text, not read requests
+
+- **Fixed:** `scripts/delegate/brief_lint.py` flagged paths inside a fenced block of literal content (flashcards asking "What belongs in /etc/modprobe.d?") as read requests outside agy's roots, and refused the brief. A fence labelled `content`, `text`, `txt`, `plain`, `md` or `markdown` is now skipped; shell, unlabelled and other fences, and prose, are still checked. Tests in `tests/test_brief_lint.py` cover every label and a read in a bash fence, an unlabelled fence and prose that stays flagged.
 ## 2026-12-06 — red/green bench: 5 more skills (round 4)
 
 - **Added:** cases for occams-razor, skill-adoption-audit, red-team, slowest-loop-first and reading-screenshot-documents (10, 10, 8, 6, 5 Skill calls). All 5 grade red FAIL / green pass; 0 green failures; no grader changes. 27 of 87 global skills now have a case.

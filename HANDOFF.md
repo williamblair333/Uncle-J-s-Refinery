@@ -3,6 +3,9 @@
 ## 2026-12-06 — recall held after the 1.108.532 lock
 
 - After each stack upgrade: run `just recall-bench` (all four tracks), then append a line to `bench/recall-history.jsonl`. A memory track that fails to score is the memweave lock contention fixed in the q40 PR (WAL + bounded retry), not something to work around. Memory drifting a point or two down as the corpus grows is expected; past 5 points, look before tuning.
+## 2026-12-06 — brief_lint content-fence fix; two prose cases still open
+
+- To pass literal paths to agy as text, put them in a fence labelled `content` (or text/md). Still open, same bug family: two strict xfails in `tests/test_brief_lint.py` from rhcsa-lab (11-27) where the content is in prose ("add this line to /etc/fstab: ...", "its %post section must run `...`"). This fix doesn't cover them; telling a write target from a read target in prose needs a riskier heuristic. Until then, put such content in a `content` fence.
 ## 2026-12-06 — red/green bench: 27 skills covered
 
 - Round 4 added occams-razor, skill-adoption-audit, red-team, slowest-loop-first and reading-screenshot-documents (all show the skill is needed and works). The skills left are used fewer than 5 times each in the transcripts, so further rounds test rarely invoked skills.
