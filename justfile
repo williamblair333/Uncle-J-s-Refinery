@@ -13,6 +13,10 @@ setup *args:
 test *args:
     .venv/bin/python -m pytest -q tests {{args}}
 
+# credential scan of every tracked file: prints path:line and pattern name, never the value (read-only)
+leak-scan:
+    python3 scripts/tracked_leak_scan.py
+
 # invisible-Unicode sweep of tracked files + vendored-engine drift check (read-only)
 audit:
     ./scripts/jscrub/audit-repo.sh
@@ -280,3 +284,7 @@ pr-merge pr *args:
 # wait until each PR is mergeable with green CI, then merge them in order
 pr-merge-when-ready +prs:
     python3 scripts/gitea_pr.py merge-when-ready {{prs}}
+
+# record this host's Refinery checkout state to state/host-reports/<host>.json
+host-report *args:
+    python3 scripts/host_report.py {{args}}

@@ -1,0 +1,9 @@
+# Tracked files that scripts/tracked_leak_scan.py skips, by exact path, each with a reason.
+# Only fixture files whose fake credentials are the point of the file belong here. Checked 2026-12-06: every
+# match in these files is a fake value (it contains 1234/test/example/abc markers), never a real credential.
+docs/quality-framework/gates/test_gates.py                               # fake AWS key that tests the PR gate
+docs/superpowers/plans/2026-05-20-telegram-gateway-security-hardening.md # example API keys in the redaction plan
+tests/test_live_preview.py                                              # a PEM header line used as a redaction fixture
+tests/test_tg_security.py                                               # fake API key and bot token for the redactor tests
+tests/test_workaround_seq_report.py                                     # fake bot token in a transcript fixture
+tests/test_tracked_leak_scan.py                                         # this scanner's own fake credentials

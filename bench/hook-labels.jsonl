@@ -443,3 +443,23 @@
 {"key": "8813962b18b8", "verdict": "true", "note": "ui-steps: TCL TV menu paths incl. guessed older menus, no fetch, no CLI", "ts": "2026-12-05"}
 {"key": "39597e358677", "verdict": "true", "note": "ui-steps: HA UI steps unlabelled, no fetch; HA moved that menu in 2026.2 (the retry's fetch found it)", "ts": "2026-12-05"}
 {"key": "8a80f2a7e5e5", "verdict": "false", "note": "ui-steps: compliant retry: fetched HowToGeek page cited + CLI gap named", "ts": "2026-12-05"}
+{"key": "5fa23313ddaa", "verdict": "true", "note": "sed -i on a worktree test file: a real surface write, pre-mortem scope enforced", "ts": "2026-12-06"}
+{"key": "d93605935d0d", "verdict": "false", "note": "sed -i on a scratchpad .txt; the name premortem-cronhome.txt matched 'cron'", "ts": "2026-12-06"}
+{"key": "8e62e49aff50", "verdict": "false", "note": "crontab -l redirected INTO a scratch file (a read of crontab) counted as a surface write", "ts": "2026-12-06"}
+{"key": "070ea20a8658", "verdict": "false", "note": "same: crontab -l > scratch counted as a surface write", "ts": "2026-12-06"}
+{"key": "5317d82ab4a5", "verdict": "false", "note": "writes only to scratchpad files (block.sh, a disabled-features copy)", "ts": "2026-12-06"}
+{"key": "1622b8f93248", "verdict": "true", "note": "mv of tracked scripts/ files in a worktree: a real surface write", "ts": "2026-12-06"}
+{"key": "94ca6c63a69b", "verdict": "true", "note": "cat of repo source (policy)", "ts": "2026-12-06"}
+{"key": "931d2e1d4cc3", "verdict": "true", "note": "sed/cp of repo source for a mutation test (policy)", "ts": "2026-12-06"}
+{"key": "124dccc1c4bc", "verdict": "true", "note": "sed -n of a repo script (policy)", "ts": "2026-12-06"}
+{"key": "4a42c0c2d8b0", "verdict": "true", "note": "grep of repo tests (policy)", "ts": "2026-12-06"}
+{"key": "9a72e69d1bc3", "verdict": "true", "note": "grep of healthcheck.sh (policy)", "ts": "2026-12-06"}
+{"key": "2d5d0ffbc114", "verdict": "false", "note": "cat of qf-drop/*.sh in the home folder: not a repo checkout", "ts": "2026-12-06"}
+{"key": "c987c83d4779", "verdict": "true", "note": "grep of the ssh client config", "ts": "2026-12-06"}
+{"key": "853ab2403f5c", "verdict": "true", "note": "listing the home server's ssh keys file", "ts": "2026-12-06"}
+{"key": "e36bc85489b8", "verdict": "true", "note": "counting lines of the home server's ssh keys file", "ts": "2026-12-06"}
+{"key": "4cd7e07f6bc2", "verdict": "true", "note": "Write into the main checkout from a non-owner session", "ts": "2026-12-06"}
+{"key": "52e130ed9b48", "verdict": "true", "note": "background until-loop with no deadline", "ts": "2026-12-06"}
+{"key": "91f2f50aa907", "verdict": "true", "note": "background wait loop with no clock", "ts": "2026-12-06"}
+{"key": "11b5827a9a94", "verdict": "true", "note": "background index rebuild with no timeout (rerun with timeout 3000)", "ts": "2026-12-06"}
+{"key": "b5f8383a4f97", "verdict": "true", "note": "rm outside the repo and temp dirs (a memory note); by design", "ts": "2026-12-06"}
