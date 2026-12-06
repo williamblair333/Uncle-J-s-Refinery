@@ -4,7 +4,7 @@
 
 ## 2026-12-05 — patentengine is local-only
 
-- **Changed:** `config/delegate-local-only.txt` adds `/opt/proj/patentengine`. agy, Codex and OpenAI now refuse there (`error: local_only`); use ask_heretic or do the work yourself.
+- **Changed:** `config/delegate-local-only.txt` adds `/opt/proj/patentengine`. agy, Codex and OpenAI now refuse there (`error: local_only`); use ask_heretic or do the work yourself. `features/antigravity/permissions.json` gets the matching `read_file(/opt/proj/patentengine)` deny.
 
 ## 2026-12-05 — freeplay session-age warning
 

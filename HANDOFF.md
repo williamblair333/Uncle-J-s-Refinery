@@ -4,6 +4,7 @@
 
 - Why: its own `.gitignore` says per-part artifacts "hold unfiled invention disclosures", and it has `docs/disclosure-dates.md`. It's spec-only today (no `data/` yet), so this lands before any invention material does. Whole repo, as with anatomy-lab, because a cloud model working there could read `data/` by relative path.
 - Effect: cloud delegation from that project refuses with `local_only`; Heretic is the fallback (down while the freeplay session holds the GPU).
+- Also `features/antigravity/permissions.json` gets `read_file(/opt/proj/patentengine)` (agy's own deny; tests require one per local-only path). It reaches agy's live settings at the next antigravity rules install.
 - Checked read-only by the QF worker: file names, the README and .gitignore only; no disclosure content was opened.
 
 ## 2026-12-05 — freeplay session-age warning
