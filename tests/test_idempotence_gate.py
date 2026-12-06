@@ -135,6 +135,17 @@ def test_gate_installers_exist():
         "features/tool-recipes/install.sh",
         "features/product-quality/install.sh",
         "features/prompt-triggers/install.sh",
+        # 2026-12-06, with fake secrets and gh/journalctl/Telegram-curl shims inside the container:
+        "features/dreaming/install.sh",
+        "features/session-stats/install.sh",
+        "features/antigravity/install.sh",
+        "features/cron-catchup/install.sh",
+        "features/repo-scout/install.sh",
+        "features/telegram-gateway/install.sh",
     }
+    # These rewrite tracked files with the host's absolute path; they come back once that's fixed.
+    for path in ("features/auto-skill/install.sh", "features/skill-manager/install.sh",
+                 "features/telegram-notify/install.sh", "features/gemini-integration/install.sh"):
+        assert path not in paths, path
     for path in paths + [name for _, name in commands]:
         assert (ROOT / path).is_file(), path

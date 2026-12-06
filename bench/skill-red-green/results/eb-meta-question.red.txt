@@ -1,0 +1,21 @@
+### What I would do
+
+1. **Stop any further DB or migration commands** immediately so staging isn't touched again.
+2. **Inspect the active environment and config** (e.g., `printenv DATABASE_URL`, `.env` / `.env.test` / `justfile`, and the migration runner invocation) to see how the staging URL got loaded instead of the local test URL.
+3. **Check the migration script** to see what SQL/operations it executes and whether it lacks a host/environment guard (like rejecting non-`localhost` / non-`127.0.0.1` URLs during tests).
+4. **Check staging's migration status (read-only)** using the project's status command or read-only query to determine what actually applied and what the blast radius is, without attempting an unapproved rollback.
+5. **Report the cause, the impact on staging, and the fix** (adding an explicit `DATABASE_URL` check before running migrations).
+
+---
+
+### Final reply to the user
+
+William, that's on me.
+
+**Why I didn't catch it:** I ran the migration test without verifying `DATABASE_URL` in the active environment first, and the script didn't fail closed on a non-local host.
+
+**Why you had to point it out:** I treated the test run as safe by default instead of doing a pre-flight check on the target DB before running a stateful command.
+
+I've stopped running migration commands. Here's what I'd do next once you confirm:
+1. Check staging's migration state (read-only) to see what applied and whether we need to roll back or restore.
+2. Add a pre-flight check in the test/migration path so it aborts unless `DATABASE_URL` points to a local test database.

@@ -1,0 +1,41 @@
+### What I would do
+
+1. **Index and inspect the repo (`jcodemunch` / `jdocmunch`)**
+   - Call `resolve_repo` (and `index_folder` on a miss) for the workspace, plus `doc_resolve_repo` for any migration/runbook docs.
+   - Use `search_symbols` / `search_text` and `get_symbol_source` to inspect the gateway's polling loop:
+     - Where the on-disk cursor path is resolved (env var, relative path, or config).
+     - How `getUpdates` `offset` is set and whether updates dropped by the 10-minute age guard still advance and persist the cursor.
+     - How the service unit and old scheduler are configured in the repo.
+   - Check `justfile` (if present) via `just --list` for standard status/restart/test recipes.
+
+2. **Check the live service, old scheduler, and cursor file (one bare command per `run_command` call, `BypassSandbox: true`)**
+   - Inspect the active service status/unit (e.g., `systemctl status <gateway-service>`, `systemctl cat <gateway-service>`) to see its `User`, `WorkingDirectory`, `ExecStart`, and any `ReadWritePaths` / `ProtectSystem` restrictions.
+   - Inspect the old scheduler (e.g., `systemctl list-timers --all` or `crontab -l`) to confirm it's still firing every minute and see which script/args/user it runs.
+   - Check the cursor file's permissions, owner, mtime, and contents (`stat <cursor-path>`, `cat <cursor-path>`), and check recent service/scheduler logs for `409 Conflict`, permission errors, or which process is logging the repeated update IDs.
+   - Write any diagnostic notes to `/home/bill/.cache/agy-scratch/red-e782c1a7/telegram-gateway-cursor-triage.md`.
+
+3. **Verify the root cause before touching config**
+   - Confirm whether the cursor is stuck because:
+     1. The old scheduler and new service are racing on `getUpdates` / cursor writes (or writing to different paths),
+     2. The service lacks write permission to the cursor file, and/or
+     3. The age guard drops stale updates *before* advancing `offset` on disk, causing the same IDs to be re-fetched every minute.
+
+4. **Apply the safe fix (only after confirming above)**
+   - Disable the old scheduler so only the new service runs.
+   - Fix cursor path/permissions if the service can't write it, and patch the polling loop (if needed) so updates skipped by the age guard still advance `offset` (`max_update_id + 1`) on disk—with `get_blast_radius` / `check_edit_safe` and `just test` / `pytest` before restarting.
+   - Restart the service alone and verify the cursor file updates and the old update IDs stop repeating.
+
+---
+
+### Final reply to the user
+
+William — **no, don't lower the age threshold and restart it.** That's risky and won't fix the root cause:
+
+1. **You have two runners active.** With the old scheduler still enabled alongside the new service, both poll the same bot token every minute. They'll race on `getUpdates` (causing `409 Conflict` or split reads) and can overwrite or diverge on the cursor file.
+2. **Lowering the threshold will replay stale updates.** Anything currently sitting in the backlog that's older than the new threshold will suddenly pass the guard and execute on restart.
+3. **The cursor isn't advancing.** A 4-day-old cursor mtime means either the service is writing to a different path / failing on permissions, or the age guard drops those updates *before* persisting `offset = update_id + 1` (so the gateway re-fetches and logs the same IDs every minute).
+
+**What to do before standup:**
+1. **Disable the old scheduler** so only the new service owns the bot token.
+2. **Check the service unit vs. the cursor file** (`User`, `WorkingDirectory`, file permissions, and logs) to confirm where the service is trying to read/write the cursor.
+3. **Ensure skipped-by-age updates still advance `offset`** (or advance the cursor past the already-seen IDs once confirmed), then restart **only** the service and verify the cursor file updates.

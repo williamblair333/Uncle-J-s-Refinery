@@ -36,6 +36,12 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import List, Optional, Sequence, Tuple
 
+try:
+    from qf_switch import is_off
+except ImportError:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from qf_switch import is_off
+
 ROOT = Path(__file__).resolve().parent.parent
 STATE = ROOT / "state" / "cron-catchup.json"
 LOCK = ROOT / "state" / "cron-catchup.lock"
@@ -181,6 +187,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             print("nothing missed", flush=True)
         ran, deferred, failed = [], [], []
         for due, job in todo:
+            if is_off(job.name, ROOT):
+                print(f"skip {job.name} (due {due:%F %H:%M}): disabled in state/disabled-features", flush=True)
+                continue
             busy = repo_busy(IDLE_REPO_JOBS[job.name]) if job.name in IDLE_REPO_JOBS else None
             if busy:
                 print(f"defer {job.name} (due {due:%F %H:%M}): repo {busy}", flush=True)

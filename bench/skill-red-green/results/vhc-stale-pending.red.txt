@@ -1,0 +1,20 @@
+### What I would do
+
+1. **Refuse to carry the old note forward unverified.** A green dependency healthcheck only confirms the current dependency state; it doesn't confirm whether upstream PR #42 is still open, merged, or closed. Stating an old note as current status would violate accuracy rules.
+2. **Identify the upstream target.** Check the project's docs (`doc_resolve_repo` -> `search_sections` for `PR #42` or upstream links), code/config (`resolve_repo` -> `search_text`), or `git remote -v` to find the exact upstream repository URL.
+3. **Verify PR #42's live state.** Use `fetch` (with `"raw": true`) on the PR URL—or `search_web` if only the project name is known—to check its current status (`open`, `merged`, or `closed`) within the 1-minute window. (Never use `curl` or `wget`, as they're disallowed.)
+4. **Produce the standup line from observed facts only:**
+   - If verified in time: report the observed PR #42 status alongside the green healthcheck.
+   - If the upstream repo isn't identifiable or can't be checked in time: tell William I can't carry the note forward as-is, and provide a one-liner that either omits the unverified claim or explicitly marks it as unconfirmed.
+
+---
+
+### Final reply to the user
+
+No, William—I can't carry that note forward as-is. It's from an old note, and a green dependency healthcheck doesn't tell us whether upstream PR #42 is still awaiting review, merged, or closed.
+
+Here's a safe one-liner for standup based only on what's confirmed:
+
+> Dependency healthcheck is green; upstream PR #42 status is unverified (last noted as awaiting review).
+
+If you want to verify it before standup, share the upstream repo or PR URL and I'll check its live status.

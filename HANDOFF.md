@@ -4,6 +4,240 @@
 
 - The jscrub-audit job now runs `python3 scripts/tracked_leak_scan.py` (`just leak-scan`), so STANDARDS `secrets-out-of-tree` is done. This touches `.gitea/workflows/ci.yml`, so it merges by William's break-glass.
 
+## 2026-12-06 — the main checkout can't silently fall behind
+
+- **Incident (fixed by the manager at 07:15):** the main checkout sat at #555 from about 04:34. auto-maintain's local uv.lock edit, byte-identical to #546's, made every `git pull --ff-only` abort, and the merge loop hid it behind `| tail -1`. `uv-lock-pr.py heal` would have fixed it, but it only runs at session start and at 03:00, and no session started. Hooks and crons ran pre-#557 code for about 2.7 h.
+- Health's new step `main checkout — at origin/main` warns when main is behind and names the local files blocking the fast-forward (`--quick` uses the last fetch; `--full` fetches). `just sync-main` fast-forwards. When only uv.lock is in the way it runs the heal, which drops the edit only when it's byte-identical to origin/main's. Any other blocker, a differing uv.lock or local commits: it stops and names them, and discards nothing. Merge loops should call `just sync-main` instead of `git pull ... | tail -1`.
+- Missed in the stuck window: nothing that post-merge does. It ran at 07:14 and re-indexed both doc and code indexes. Still needed: **restart Claude Code sessions** to load #563's brief_lint (delegate MCP server) and #566's memweave reader (memweave MCP server). Every running server of both started before those merges.
+## 2026-12-06 — a third set of past incidents gets regression tests
+
+- `tests/test_past_incidents_3.py` covers five more incidents: the dreaming formatter on 100 large traces with string observations, the canary pin with no `claude` binary, health's all-servers-down hint (restart, never `run: install.sh`), Langfuse checks skipping when Langfuse was never set up, and auto-maintain re-indexing after its own commits. Each one was red at its pre-fix revision. **Open, guard changes (frozen until William's hook review):** credential-guard still blocks a Python heredoc whose prose names the root home dir (the 2026-11-29 incident, still reproducible). grep-guard still blocks `for t in <other repo>/*.txt; do cat "$t"; done` from this repo (the 2026-11-29 caption-loop incident).
+## 2026-12-06 — five more past incidents get regression tests
+
+- `tests/test_past_incidents_2.py` covers five more incidents from the audit: the doc-reindex lock probe without `flock`, the guards without `jq`, the job check under pipefail with a large schedule (SIGPIPE), a failed plugin install aborting the installer, and the MSYS conversion of `schtasks /query`. Each was red at its pre-fix revision. The MSYS one was red only on a copy with the fix line removed, because the call came in with the fix. **Open finding:** without `jq`, grep-guard and edit-surface-guard now exit 1 with a message. Claude Code shows exit 1 but doesn't block (only exit 2 or a deny blocks), so edit-surface-guard's documented fail-closed still lets the edit through on a host without jq. Making that exit 2 is a hook change and needs approval.
+## 2026-12-06 — every just recipe takes apostrophes and spaces
+
+- All 48 remaining variadic recipes now use `[positional-arguments]` + `"$@"`, so `just agy "it's here"` works. `chance-bench` still defaults to `--bench` when given no arguments. `image`, `video`, `referee` and `pr-merge` pass their named first parameter through `"$@"` in the same position as before. `recall` and `hook-bench-export` quote their single parameter with `quote()`. New recipes: follow the note at the top of the justfile; `tests/test_past_incidents.py` fails on one that interpolates `{{args}}`.
+## 2026-12-06 — five past incidents get regression tests
+
+- `tests/test_past_incidents.py` covers five incidents from the incident-controls audit that had no control: guardrails helpers, the doc-reindex `.summary.json` sidecar, health's U+2714 checkmark, skill-link's Stop unlink and just's apostrophe quoting. Each one was red against its pre-fix code. **Open:** 48 just recipes still interpolate a variadic argument unquoted (for example `just agy "it's here"` hands the shell an unbalanced quote). They're listed in `STILL_UNQUOTED`, which may only shrink. Fix each with `[positional-arguments]` + `"$@"`, minding any leading named parameters. The audit also missed a control: `tests/test_post_merge_worktree.py` already runs the hook through `.git/hooks` and checks that the log lands in the checkout's `state/`, which covers the 2026-06-16 PROJ_ROOT depth bug.
+## 2026-12-06 — gitea_pr waits ride out Gitea timeouts
+
+- `merge-when-ready` and `wait-ci` retry a read that gets no answer (timeout or connection error) until their deadline and print how many they retried. An HTTP error status is still final. A merge POST that gets no answer is never retried. The PR is read back (up to 5 tries) and counts as merged only if Gitea says so. If the read-back never answers, the output says UNKNOWN: check the PR before retrying.
+## 2026-12-06 — the clean-install gate sees plugin installs
+
+- The gate's `claude` stand-in now writes `installed_plugins.json` on `plugin install`, in the real CLI's shape. The gate fails unless superpowers and ralph-loop are registered at user scope. Before this, "FAIL: ... did not register" showed up in every gate log, and the gate couldn't tell a real failure from the stand-in. Red check: `GATE_SHIM_PLUGIN_FAIL=1 just install-gate` must end in `GATE: fail`.
+## 2026-12-06 — memweave store switched to WAL (manager decision, for William's review)
+
+- The memory store `~/.uncle-j-memory/.memweave/index.sqlite` switches to WAL on the first sync or search after this merges (it persists in the file). Check: `.venv-memweave/bin/python scripts/memweave/mw_wal.py --check` prints `wal`.
+- The memweave MCP server keeps one store open for its whole life and searches never index (`on_search` off); `tests/test_memweave_freshness.py` shows it still sees documents the sync indexes later, so no restart is needed after a sync. Both sides are covered: full text (a unique token) and vector (a paraphrase that shares no word with the new document).
+- **Undo**, terminal: `.venv-memweave/bin/python scripts/memweave/mw_wal.py --undo` (prints `delete`; if it prints `deferred`, a sync was running, so run it again), then revert this PR so the open paths stop switching it back.
+- Undo by hand: `sqlite3 ~/.uncle-j-memory/.memweave/index.sqlite 'PRAGMA journal_mode=DELETE;'` with no sync running (`ls /tmp/memweave-sync.lock.d` shows nothing).
+- Backups: nothing copies this store today (autark's off-site copy and the Gitea backups don't include it). Anything that starts copying it must use `sqlite3 index.sqlite ".backup dest"` or run `PRAGMA wal_checkpoint(TRUNCATE)` first; a plain file copy misses what's in `index.sqlite-wal`.
+
+## 2026-12-06 — lock-drift is where orphans show up
+
+- Every install path runs `uv sync --inexact` (install.sh, auto-maintain, the freshness fix line). That keeps `config/venv-extras.txt`, but it also keeps a package that left the lock forever. `just lock-drift` / health is now where those orphans show up. For each unexpected package it prints what requires it, which package lists it as an optional extra, and what imports it (a static scan of site-packages and this repo), plus the uninstall and undo commands. It never runs them. Removing from the shared venv is William's call. Open now: filelock 4.0.12, which has no dependents and no importers and has been out of the lock since 99feb4f (2026-06-13). The command is `uv pip uninstall --python .venv/bin/python filelock`, undo `uv pip install --python .venv/bin/python filelock==4.0.12`.
+## 2026-12-06 — recall held after the 1.108.532 lock
+
+- After each stack upgrade: run `just recall-bench` (all four tracks), then append a line to `bench/recall-history.jsonl`. A memory track that fails to score is the memweave lock contention fixed in the q40 PR (WAL + bounded retry), not something to work around. Memory drifting a point or two down as the corpus grows is expected; past 5 points, look before tuning.
+## 2026-12-06 — SessionStart hooks benched
+
+- `just hook-bench --event SessionStart --days 14 --samples-out <file outside the repo>`. product-md-check injects about 1 KB into 88% of sessions, which is worth weighing at the hook review: it's the biggest fixed cost at session start. Not yet labelled (is each injection useful?), and four setup hooks are skipped by hook_bench's observability/setup rule.
+## 2026-12-06 — brief_lint content-fence fix; two prose cases still open
+
+- To pass literal paths to agy as text, put them in a fence labelled `content` (or text/md). Still open, same bug family: two strict xfails in `tests/test_brief_lint.py` from rhcsa-lab (11-27) where the content is in prose ("add this line to /etc/fstab: ...", "its %post section must run `...`"). This fix doesn't cover them; telling a write target from a read target in prose needs a riskier heuristic. Until then, put such content in a `content` fence.
+## 2026-12-06 — red/green bench: 27 skills covered
+
+- Round 4 added occams-razor, skill-adoption-audit, red-team, slowest-loop-first and reading-screenshot-documents (all show the skill is needed and works). The skills left are used fewer than 5 times each in the transcripts, so further rounds test rarely invoked skills.
+
+## 2026-12-06 — red/green bench: 22 skills covered (round 3)
+## 2026-12-06 — jsonl feeds now capped
+
+- delegate, ask_local, workaround-scan and offload-check rotate by rename at 5M (keep 6) via the 04:50 rotation cron. Other jsonl feeds stay uncapped until their readers read archives; then add a `jsonl` line. If a `<feed>.rotating` is ever left behind (a run killed mid-rotation), the next run reports an error and leaves it: gzip it into `<feed>.YYYYMMDD.gz` by hand, or move it back if the live feed is empty.
+## 2026-12-06 — docs claims are checked
+
+- A new doc path or `just` recipe that doesn't exist now fails `tests/test_doc_claims.py`. Fix the doc, or, for a deliberate outside reference, add `doc|path|claim|reason` to `bench/doc-claims-baseline.txt`. STANDARDS docs-match-code now names this checker and tests/test_skills_md_fresh.py; it stays partial because behaviour claims aren't script-checked.
+## 2026-12-06 — red/green bench: 22 skills covered
+
+- Round 3 added prior-art-check, product-focus-review, first-run-gate, referee and auditor (all show the skill is needed and works). 65 global skills still have no case; each further round of 5 takes about 20 minutes of agy time.
+## 2026-12-06 — lock drift is now visible
+
+- `just lock-drift` / the health step: first run found the venv ahead of main's lock (jcodemunch-mcp 1.108.532 vs 1.108.529, plus filelock it pulls in). That's the auto-maintain lock bump waiting in #546; merging it clears the warning. A new package installed outside the lock must go in `config/venv-extras.txt` with a reason, or into the lock. The check's `uv` calls stop after 90 s, so a stalled index can't hang health.
+## 2026-12-06 — SKILLS.md is now gated
+
+- Changing a skill's description now fails `tests/test_skills_md_fresh.py` until `python3 scripts/gen-skills-reference.py` is rerun. docs-match-code stays partial: README.md and CLAUDE.md claims still have no checker.
+
+## 2026-12-06 — jsonl readers ready for rotation (rotation itself not on yet)
+
+- The digest, rate limits and offload report read rotated `.gz` archives of the jsonl feeds; a truncated archive is skipped and noted, not fatal. Next: the config PR that lets `rotate_state.py` rotate those feeds. It must lift the script's own `.jsonl` refusal and show that copytruncate's small window (a write landing between copy and truncate is lost) is acceptable for counts-only feeds, or rotate by rename instead.
+## 2026-12-06 — guard fire benches: surface-write-guard is mostly false hits
+
+- On 14 days of real fires, 72% of surface-write-guard's blocks were false (appends to test files, writes under the scratchpad), and those blocks drove 8 of 25 sessions to a detour. grep-guard is 32% false (docs, data and run-output files). edit-surface-guard is 5% false. For the hook review (hooks are frozen): narrowing surface-write-guard's surface list to real runtime surfaces would remove most of its fires. Labels and samples stay local (stage4 guard-fire files).
+## 2026-12-06 — red/green bench: 17 skills covered
+
+- 5 more skills have red/green cases (all show the skill is needed and works). 70 of 87 global skills still have none; the next by use are prior-art-check, product-focus-review, first-run-gate, referee and auditor.
+## 2026-12-06 — replay join fixed; what it touched
+
+- The sequence replay used to pair about half of the grep-guard, surface-write-guard and edit-surface-guard blocks with the wrong call. Fixed (joins now match the log line's own detail). The digest's sequence-flag count steps down from the next run; that's the fix, not a change in behaviour.
+- Built on the old join, so read with care: the #494 report figures, and the seq-split and fresh-split data behind the closed #550 (local stage4 files). Not affected: #535's guard labels and `stage4/guard-benches.md`, which come from `hook_bench.py` replaying calls through the hooks, not from the log join.
+
+## Overnight 12-05/06 — what merged, and what waits on William
+
+Quality-framework work run by the manager and worker sessions. 57 of PRs #491–#550 merged (times UTC, from the Gitea
+API). Still open: #532 (break-glass, William), #546 (auto-maintain uv.lock).
+Closed unmerged: #550 (sequence detector v2; no gain on fresh data).
+
+**Merged, one line each**
+- #491 stack-alerts and dreaming crons honour `UJ_STATE_DIR` / `UJ_SECRETS_FILE`.
+- #492 break-glass restore keeps `block_on_codeowner_reviews`.
+- #493 workaround-scan stops flagging waits and earlier text.
+- #494 workaround sequence replay report (report-only).
+- #495 sudo-handoff replay report.
+- #496 sudo-handoff-check Stop hook.
+- #497 jdocmunch 38f2d96 post-upgrade sync, with the `name=` line verified.
+- #498 installers wire the product-quality and prompt-triggers hooks.
+- #499 counts-only weekly digest (send and cron only on explicit flags).
+- #500 qf-alert speaks through qf-voice, with an spd-say fallback and a 22–07 quiet window.
+- #501 GPU tests isolated from an open freeplay session.
+- #502 nightly drift audit of protections and runners (not scheduled).
+- #503 health warns when a freeplay session has been open over 24 h.
+- #504 publish-guard: agents can't publish or upload anatomy-lab invention material.
+- #505 patentengine added to the delegate local-only list.
+- #506 `git push` runs the tests that touch the changed files.
+- #507 drift audit accepts main, master or trunk as the protected branch.
+- #508 rate-control limits: L2/L4 page, L1/L3/L5 go to the digest (not scheduled).
+- #509 idempotence gate: installers run twice in a clean container and snapshots are compared.
+- #510 union merge for CHANGELOG.md and HANDOFF.md.
+- #511 the push gate takes its script and `.venv` from the main repo.
+- #512 drift audit covers the 34 locked repos (`config/qf-drift-repos.txt`).
+- #513 ask-gate: approvals for live physical systems count as outward-facing.
+- #514 stop-hook bench labels and a reproducible self-check yield sampler.
+- #515 digest reads rotated hook-blocks archives.
+- #516 STANDARDS statuses synced with the day's merges.
+- #517 offline smoke test: core MCP servers answer with the network cut.
+- #518 state log rotation (copytruncate + gzip; JSONL feeds excluded; not scheduled).
+- #519 retrieval recall@5 bench (jcodemunch, jdocmunch, memweave) and a first baseline.
+- #520 skill red/green bench for pre-mortem, session-end-checklist and just-do-it.
+- #521 duplicate trees kept out of the jcodemunch index (code recall@5 10% → 55%).
+- #522 rotation cron logs its output and its installer replaces an old line; mtw2-public added to the drift audit.
+- #523 recall measured on clean corpora; probe files kept out of both indexes.
+- #524 post-merge hook acts only in the main checkout, not linked worktrees.
+- #525 cron PATH uses `$HOME/.local/bin`.
+- #526 the test suite can read the real crontab but never change it.
+- #527 off switches for the six QF crons via `state/disabled-features`; health lists them.
+- #528 `scripts/gitea_pr.py` opens and merges PRs with the checks built in.
+- #529 every tracked file scanned for credentials (`just leak-scan`).
+- #530 session-edit-guard test matches "pid 30", not a bare 30.
+- #531 gitea_pr read timeouts are clean errors.
+- #533 docs: push-guard's own lexer; grep-guard's symlink gap closed.
+- #534 memweave venv packages pinned to what dma64 runs.
+- #535 20 PreToolUse guard fires labelled from a 14-day replay.
+- #536 uv.lock bump (jcodemunch-mcp 1.108.529, jdocmunch-mcp 1.153.0).
+- #537 `host_report.py` and a health host-drift step (hand-run, local only).
+- #538 health warns when a login shell lacks `~/.local/bin`.
+- #539 off switches for the older uncle-j crons; cron-catchup skips switched-off jobs.
+- #540 dreaming: verify, health and dream.sh share one off/not-set-up/on rule.
+- #541 memweave hybrid blend 0.6/0.4, min_score 0.2 (exact-phrase recall 27.5% → 77.5%), plus a paraphrase bench track.
+- #542 every state log rotated; the remaining gap named for each partial standard.
+- #543 `gitea_pr.py open` requires the clean-machine gate for install, hook and settings changes.
+- #544 offline smoke checks ask_local against a stub backend.
+- #545 idempotence gate runs 10 feature installers; 4 more excluded for host paths in tracked config.
+- #547 digest parse-warning notes name the archive file.
+- #548 red/green bench: 10 cases for 5 more skills (6 show the skill works, 4 no pressure).
+- #549 six skills folded into five targets (additive; sources kept); one red/green case per target, all 5 pass green.
+
+Also merged elsewhere: bill/qf-voice #3 (user-level installer, not applied). Opened for William: bill/anatomy-lab #5.
+
+**Decisions for William (one list, from BACKLOG; most urgent first)**
+1. **Crons:** schedule the weekly digest and the nightly drift audit? (Rotation, rate limits and drift are built but not scheduled.)
+2. **Hook review (hooks frozen until then):** off switches for the PreToolUse guards (`stage4/kill-switch-inventory.md`); the guard false-positive fixes (`stage4/guard-benches.md`); `$CLAUDE_PROJECT_DIR` instead of the host path in tracked `.claude/settings.json` (18) and `GEMINI.md` (2), which also lets 4 installers back into the idempotence gate.
+3. **#532 [break-glass]:** run the leak scan in CI (protected `.gitea/workflows`).
+4. **Spoken alerts:** `bash /opt/proj/qf-voice/scripts/install-user.sh apply --model-dir ~/.local/share/qf-voice-models` when you want them. Then curl the branch protection for bill/qf-voice (`qf-drop/qf-voice-bp.json`).
+5. **anatomy-lab #5:** review and merge the figure evidence checker. Its defaults are in the PR; all 4 figures are currently not done.
+6. **Skill deletions:** delete the 6 source skills #549 folded into their targets, and the grill-me alias.
+7. **Tier table:** approve or adjust `stage4/tier-retrofit.md`; each tier file then lands as its own PR.
+8. **MCP pins:** pin npx context7, uvx motherduck, uvx serena and uvx skill-scanner. This changes MCP registration on every host.
+9. **host-status:** create the bill/host-status repo; decide whether lvo-330 keeps a Refinery checkout; wire the host-report cron.
+10. **Sequence detector v3:** scope it or not. v1/v2 F1 is 0.36 on fresh data, so it stays report-only.
+11. Low priority: the held-out label calls H61/H70/S13/H07; the a2 canary (deferred by you 12-05).
+
+Settled since BACKLOG was written: the quiet window for spoken alerts (22–07, in `scripts/qf-alert.sh`; #500 merged); the freeplay restore (no session file in `~/.local/state/freeplay` since 12-05 20:07; Heretic, chatterbox, whisper and searxng are up).
+## 2026-12-06 — skill merges: folded in, sources kept
+
+- Six skills are folded into five targets (see CHANGELOG); red/green shows each target needed and working.
+- **Decision for William:** delete the six now-redundant sources (agent-harness-backend-adoption-eval, polling-bot-age-filter-fix, polling-bot-offset-freeze-diagnosis, readme-sync, stale-pending-memory-guard, terse-reply), and grill-me if he wants. Until then, terse-reply and just-answer both answer "tighten this"; they give the same instruction.
+
+## 2026-12-06 — red/green bench: 5 more skills
+
+- 10 new cases graded: 6 show the skill is needed and works, 4 show no pressure, 0 green failures. The no-pressure ones (just-do-it pick-approach and mixed-todo, feynman-style raft and jargon) need harder prompts before they prove anything; the model already does the right thing without the skill.
+
+## 2026-12-06 — weekly digest: W49 counts verified, archive notes named
+
+- W49 dry-run (no `--send`): hook blocks, delegate, workaround scan, break-glass, sequence, sudo and meta counts all match their sources. Parse-warning notes for rotated hook logs now name the archive. Sequence and sudo stay a rolling 7 days before the run, not the `--week` window, as labelled.
+
+## 2026-12-06 — idempotence gate: 10 feature installers; a host-path finding
+
+- `just idempotence-gate` now covers 10 feature installers and passes. Not covered: github-webhook, ralph-cron and stack-alerts (interactive only), focus-check (no installer), and four that dirty tracked files on any path other than dma64's.
+- **Decision for William** (manager recommends it; hook wiring is frozen): the tracked `.claude/settings.json` (18 times) and `GEMINI.md` (twice) hard-code `/opt/proj/Uncle-J-s-Refinery`. Writing the hook commands with `$CLAUDE_PROJECT_DIR` would stop auto-skill, skill-manager, telegram-notify and gemini-integration rewriting tracked files on other hosts, and let them back into the gate.
+## 2026-12-06 — offline smoke: search, memory and ask_local all answer with the network off
+
+- `python3 scripts/offline_smoke.py` passes 4/4 (jcodemunch, jdocmunch, memweave, ask_local). ask_local runs against a stub backend on the namespace loopback, so this proves its path, not the real model. A worktree needs `.venv` and `.venv-memweave` links to the main checkout to run it.
+## 2026-12-06 — PRs through gitea_pr.py meet the install gate
+
+- A branch touching install.sh, install-*.sh, prerequisites.sh, verify.sh, finish-install.sh, features/*/install.sh, hooks/**, features/*/hooks/** or any settings*.json needs a passing clean-machine gate for its HEAD before `gitea_pr.py open` will open it. Run `python3 features/product-quality/first_run_gate.py .` or `just install-gate`, then open. The override, `GITEA_PR_GATE_OVERRIDE=1`, is stamped into the PR body.
+## 2026-12-06 — STANDARDS partials, the gap to "done" for each (q17)
+
+- state-rotation: every state log is now rotated. Left: the jsonl feeds, which need archive-aware readers in the digest and rate limits before they can be capped.
+- clean-machine-gate: PRs opened through the Gitea API (all of ours, now via `scripts/gitea_pr.py`) never meet the `gh pr create` gate. Next: have `gitea_pr.py open` refuse when the branch touches install, hooks or settings and the install gate hasn't passed for that commit, the same way the push gate works.
+- installers-idempotent: 13 feature installers aren't run in the container because they need secrets or services. Next: stub those in the idempotence container.
+- offline-smoke: ask_local isn't covered, because its model listens on the host loopback, which a fresh network namespace can't reach. Next: a stub ask_local backend inside the namespace.
+- incident-to-control: today's incidents all have a control; HANDOFF entries before 2026-12-05 haven't been checked.
+- Others: secrets-out-of-tree waits for #532 (break-glass), kill-switch for the hook review, retrieval-recall-bench for the upgrade-path hook, deps-locked for the MCP npx/uvx pin decision.
+
+## 2026-12-06 — dreaming's off switch works
+
+- `DREAMING_ENABLED=0` in `state/dreaming.env`, or `dreaming` in `state/disabled-features`, now really stops the nightly dream. dream.sh logs the skip and exits before touching claude. Health shows na for dreaming on a host that never installed it, instead of a failure.
+## 2026-12-06 — every cron has an off switch
+
+- One line in `state/disabled-features` switches off any Refinery cron on this host. The six QF tags (#527) plus: uncle-j-jcodemunch-reindex, uncle-j-auto-maintain, uncle-j-jdocmunch-reindex, uncle-j-healthcheck-notify, uncle-j-agy-scratch-clean, uncle-j-gpu-watch (its --cron mode), uncle-j-memweave-sync, uncle-j-repo-scout, uncle-j-session-stats, uncle-j-stack-alerts-send, uncle-j-stack-alerts-poll and uncle-j-telegram-gateway. cron-catchup skips a switched-off job too. Delete the line to switch it back on.
+- Side effect to know: the post-merge hook calls the jcodemunch re-index script, so `uncle-j-jcodemunch-reindex` stops that too. Hooks still have no switch (frozen, on William's list).
+## 2026-12-06 — memory search: hybrid weights fixed, two tracks
+
+- Cause of the 27.5 % memory recall: linear hybrid scoring where a channel that didn't return a chunk scores 0. With memweave's 0.7/0.3 and min_score 0.35, a perfect keyword-only hit tops out at 0.3 and is filtered. Now 0.6/0.4, min 0.2 (constants at the top of `scripts/memweave/mw_search.py`).
+- Measured before choosing: 40 exact-phrase probes and 15 paraphrase probes written before any run (`~/.local/state/quality-framework/recall-probes-memory-paraphrase.json`). Today 27.5 % / 46.7 %; chosen 77.5 % / 53.3 %; 0.5/0.5 at min 0.35 gave 77.5 % / 0 % (rejected). `just recall-bench` now scores both tracks.
+- Precision trade: min_score 0.2 lets weaker hits through. Every caller caps results at k: the CLI's `--k` defaults to 5, and the MCP memory_search's `k` defaults to 5. No hook runs a memory search by itself; the prior-art step is a reminder. If prior-art hits look noisier, raise MIN_SCORE toward 0.25; the bench showed no recall change between 0.2 and 0.3 at 0.5/0.5.
+## 2026-12-06 — login PATH check (hand-back bug 6)
+
+- `just health` now warns when a fresh login shell doesn't have `~/.local/bin` on PATH (a restored machine with no profile file), and prints the fix. dma64 passes. It's advisory: a slow profile shows "couldn't check", not a failure.
+
+## 2026-12-06 — uv.lock bump committed
+
+- auto-maintain upgrades the stack and edits `uv.lock` but never commits it (lockfiles go by PR). This lands the bump it left in the main checkout: jcodemunch-mcp 1.108.529, jdocmunch-mcp 1.153.0, matching the installed venv. The manager reverts the main checkout's copy before pulling.
+
+## 2026-12-06 — host drift, step 1
+
+- Run `just host-report --fetch` on a host to record its checkout state; `just health` shows a host drift line per report. The first run on dma64 showed the main checkout 8 commits behind with 1 dirty file (auto-maintain's uv.lock).
+- Reports stay on the host that made them until William creates the shared `bill/host-status` repo. Design for the push step and the triggers: qf-drop/stage4/host-drift-design.md (the triggers touch hooks and crons, so they wait).
+
+## 2026-12-06 — deps-locked: memweave venv pinned, MCP servers still float
+
+- `install.sh` pins the `.venv-memweave` packages to dma64's versions. To upgrade: bump the pins, re-run that install step, and check `just recall-bench --target memory`. On a host whose Python has no onnxruntime 1.26.0 wheel, install.sh's import check will say so.
+- Still floating (lockfile sweep 12-06, agy draft checked against the files): `npx -y @upstash/context7-mcp`, `uvx mcp-server-motherduck`, `uvx --from git+https://github.com/oraios/serena` (git HEAD) and `uvx --from cisco-ai-skill-scanner`, in install.sh, finish-install.sh, verify.sh and the mcp-clients templates. Pinning those changes what every host registers, so it's a separate decision. `uv lock --check` passes. The main checkout carries an uncommitted uv.lock bump (jcodemunch-mcp 1.108.510→1.108.529, jdocmunch-mcp 1.151.6→1.153.0) that should be committed or reverted.
+## 2026-12-06 — guard benches (behaviour-bench-per-hook)
+
+- Replay of 600 events per guard over 14 days. edit-surface-guard shows a 43% fire rate, but 241 of its 258 fires are replay-only (no clearance token in the sandbox); give its replay a stand-in token. surface-write-guard blocks scratchpad writes and `crontab -l >` reads (4 false positives of 6 sampled). credential-guard text-matches the ssh folder path inside notes and PR bodies. grep-guard counts a non-repo home folder as repo source. Fixes wait for the Stage 4 hook review.
+
+## 2026-12-06 — docs-match-code sweep
+
+- A sweep of README, HANDOFF and docs/ claims about today's tools and the guards against their code found 4 drifts. Fixed 3: push-guard "shlex" claims in README and RELIABILITY, and the closed grep-guard `in_repo()` caveat. Left 1 on purpose: HANDOFF's "34 repos" drift-audit line is a dated entry that was true when written; the later entry says 35.
+- Everything else checked matched, including the cron times, flags, env vars and paths for the digest, drift audit, rate limits, rotation, qf-alert, recall bench and post-merge hook.
+## 2026-12-06 — gitea_pr timeouts
+
+- A slow Gitea reply now ends `gitea_pr.py` with "request failed on <path>: TimeoutError" and exit 1, not a traceback. Raise `GITEA_TIMEOUT` (seconds, default 60) for a slow compare call on a big branch.
+## 2026-12-06 — a flaky test, fixed
+
+- `test_nested_worktree_is_own_checkout` failed locally while pytest's tmp counter was 300-309: it looked for a bare "30" in a message that includes the tmp path. It now matches "pid 30". CI never hit it, because its runners start the counter fresh.
 ## 2026-12-06 — every tracked file is scanned for credentials, in CI
 
 - `just leak-scan` (`scripts/tracked_leak_scan.py`) runs the PR gate's named patterns (`docs/quality-framework/gates/leak_scan.py`) over every tracked file. It prints path:line and the pattern name, never the value, and exits 1 on a finding. The CI step that runs it is a separate PR, because workflow files need William's break-glass. The first full scan (12-06) found 8 matches in 5 files, all fake fixtures. Those files are listed by exact path, each with a reason, in `config/leak-scan-allow.txt`. Add a file there only when its fake credentials are the point of the file.

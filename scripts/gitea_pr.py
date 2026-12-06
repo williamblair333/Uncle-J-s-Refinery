@@ -13,11 +13,30 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from pathlib import Path
 from typing import Any
+
+GATE_PATH_PATTERNS: tuple[str, ...] = (
+    "install.sh",
+    "install-*.sh",
+    "prerequisites.sh",
+    "verify.sh",
+    "finish-install.sh",
+    "features/*/install.sh",
+    "hooks/**",
+    "features/*/hooks/**",
+    ".claude/settings*.json",
+    "**/settings*.json",
+)
 
 
 class GiteaAPIError(RuntimeError):
     """Error raised for Gitea API failures without leaking credentials."""
+
+
+class GiteaTransientError(GiteaAPIError):
+    """No answer at all: a read timeout or a connection error. Worth retrying while waiting; an HTTP error
+    status is an answer and stays a plain GiteaAPIError."""
 
 
 def _parse_remote_url(remote_url: str) -> tuple[str, str]:
@@ -111,8 +130,9 @@ def api_request(
         headers["Content-Type"] = "application/json"
 
     req = urllib.request.Request(url, data=data, headers=headers, method=method)
+    timeout = float(os.environ.get("GITEA_TIMEOUT") or 60)
     try:
-        with urllib.request.urlopen(req, timeout=30) as resp:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
             raw = resp.read().decode("utf-8", errors="replace")
             parsed = json.loads(raw) if raw.strip() else None
             return resp.status, parsed, raw
@@ -128,7 +148,11 @@ def api_request(
             return exc.code, parsed, raw
         raise GiteaAPIError(f"HTTP {exc.code} on {path}") from None
     except urllib.error.URLError as exc:
-        raise GiteaAPIError(f"request failed on {path}: {exc.reason}") from None
+        raise GiteaTransientError(f"request failed on {path}: {exc.reason}") from None
+    except OSError as exc:
+        # A timeout while reading the reply is a bare TimeoutError, not a URLError (seen live 2026-12-06 on
+        # the compare call). Name the type only.
+        raise GiteaTransientError(f"request failed on {path}: {type(exc).__name__}") from None
 
 
 def _get_pr(base_url: str, token: str, repo: str, pr: str) -> dict[str, Any]:
@@ -149,14 +173,20 @@ def _get_commit_status(base_url: str, token: str, repo: str, sha: str) -> str:
 
 def _attempt_merge(base_url: str, token: str, repo: str, pr: str, sha: str) -> int:
     """POST merge for a PR pinned to sha; verify real merge on non-200."""
-    code, _, raw = api_request(
-        base_url,
-        token,
-        "POST",
-        f"/api/v1/repos/{repo}/pulls/{pr}/merge",
-        payload={"Do": "merge", "head_commit_id": sha},
-        allow_error_status=True,
-    )
+    try:
+        code, _, raw = api_request(
+            base_url,
+            token,
+            "POST",
+            f"/api/v1/repos/{repo}/pulls/{pr}/merge",
+            payload={"Do": "merge", "head_commit_id": sha},
+            allow_error_status=True,
+        )
+    except GiteaTransientError as exc:
+        # No answer to the merge itself: it may have gone through. Re-read the PR before deciding, never retry
+        # the POST blind.
+        print(f"merge request got no answer ({exc}); re-reading PR #{pr}")
+        return _merged_after_lost_reply(base_url, token, repo, pr)
     if code == 200:
         print(f"merged PR #{pr}")
         return 0
@@ -169,8 +199,119 @@ def _attempt_merge(base_url: str, token: str, repo: str, pr: str, sha: str) -> i
     return 1
 
 
+def _match_gate_pattern(path: str, pattern: str) -> bool:
+    """Match a git-relative POSIX path against a gate glob pattern."""
+    parts = pattern.split("/")
+    regex_parts: list[str] = ["^"]
+    for idx, part in enumerate(parts):
+        if part == "**":
+            if idx == 0 and len(parts) > 1:
+                regex_parts.append("(?:.+/)?")
+            elif idx == len(parts) - 1:
+                regex_parts.append("/.*" if idx > 0 else ".*")
+            else:
+                regex_parts.append("(?:/.+)?")
+        else:
+            if idx > 0 and parts[idx - 1] != "**":
+                regex_parts.append("/")
+            seg = "".join("[^/]*" if ch == "*" else re.escape(ch) for ch in part)
+            regex_parts.append(seg)
+    regex_parts.append("$")
+    return re.match("".join(regex_parts), path) is not None
+
+
+def _check_clean_machine_gate(base: str) -> tuple[bool, str]:
+    """Enforce clean-machine gate on PRs touching install/hook/settings files.
+
+    Returns (allowed, body_suffix). Fails closed if git commands fail.
+    """
+    top_proc = subprocess.run(
+        ["git", "rev-parse", "--show-toplevel"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if top_proc.returncode != 0 or not top_proc.stdout.strip():
+        print("refusing: unable to determine git repo root for clean-machine gate")
+        return False, ""
+    repo_root = top_proc.stdout.strip()
+
+    head_proc = subprocess.run(
+        ["git", "rev-parse", "HEAD"],
+        cwd=repo_root,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if head_proc.returncode != 0 or not head_proc.stdout.strip():
+        print("refusing: unable to determine git HEAD for clean-machine gate")
+        return False, ""
+    head_sha = head_proc.stdout.strip()
+    short_sha = head_sha[:7]
+
+    diff_proc = subprocess.run(
+        ["git", "diff", "--name-only", f"origin/{base}...HEAD"],
+        cwd=repo_root,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if diff_proc.returncode != 0:
+        detail = diff_proc.stderr.strip() or f"exit {diff_proc.returncode}"
+        print(f"refusing: git diff against origin/{base}...HEAD failed ({detail})")
+        return False, ""
+
+    changed = [line.strip() for line in diff_proc.stdout.splitlines() if line.strip()]
+    matching = [
+        path for path in changed
+        if any(_match_gate_pattern(path, pat) for pat in GATE_PATH_PATTERNS)
+    ]
+    if not matching:
+        return True, ""
+
+    report_path = Path(repo_root) / ".first-run-gate" / "report.json"
+    gate_passed = False
+    if report_path.is_file():
+        try:
+            report = json.loads(report_path.read_text(encoding="utf-8"))
+            if (
+                isinstance(report, dict)
+                and report.get("state") == "pass"
+                and report.get("git_head") == head_sha
+            ):
+                gate_passed = True
+        except (OSError, json.JSONDecodeError, ValueError):
+            gate_passed = False
+
+    if gate_passed:
+        return True, ""
+
+    if os.environ.get("GITEA_PR_GATE_OVERRIDE", "") == "1":
+        suffix = (
+            f"\n\n> Opened with GITEA_PR_GATE_OVERRIDE=1: no clean-machine gate pass "
+            f"for {short_sha} (changes install/hook/settings files)."
+        )
+        return True, suffix
+
+    if len(matching) <= 5:
+        names_preview = ", ".join(matching)
+    else:
+        names_preview = ", ".join(matching[:5]) + f", +{len(matching) - 5} more"
+    print(
+        f"refusing: this branch changes install, hook or settings files ({names_preview}) "
+        f"and has no passing clean-machine gate for {short_sha}. "
+        f"Run: python3 features/product-quality/first_run_gate.py . (or just install-gate), "
+        f"then open again."
+    )
+    return False, ""
+
+
 def cmd_open(args: argparse.Namespace, base_url: str, repo: str, token: str) -> int:
-    """Open a new pull request after checking compare commits and duplicates."""
+    """Open a new pull request after checking gate, compare commits, and duplicates."""
+    allowed, body_suffix = _check_clean_machine_gate(args.base)
+    if not allowed:
+        return 1
+
     base_q = urllib.parse.quote(args.base, safe="")
     head_q = urllib.parse.quote(args.head, safe="")
     _, compare_data, _ = api_request(
@@ -202,6 +343,8 @@ def cmd_open(args: argparse.Namespace, base_url: str, repo: str, token: str) -> 
             body = fh.read()
     else:
         body = args.body
+    if body_suffix:
+        body += body_suffix
 
     _, created, _ = api_request(
         base_url,
@@ -222,6 +365,35 @@ def cmd_open(args: argparse.Namespace, base_url: str, repo: str, token: str) -> 
     return 0
 
 
+REREAD_ATTEMPTS = 5
+REREAD_PAUSE = float(os.environ.get("GITEA_REREAD_PAUSE") or 5)
+
+
+def _merged_after_lost_reply(base_url: str, token: str, repo: str, pr: str) -> int:
+    """After a merge POST with no reply: 0 if the PR reads back merged, 1 if it reads back open and unmerged.
+    The read-back itself retries transient errors a few times; if it never answers, say so and fail."""
+    for attempt in range(1, REREAD_ATTEMPTS + 1):
+        try:
+            pr_after = _get_pr(base_url, token, repo, pr)
+        except GiteaTransientError as exc:
+            print(f"re-read {attempt}/{REREAD_ATTEMPTS} got no answer ({exc})")
+            if attempt < REREAD_ATTEMPTS:
+                time.sleep(REREAD_PAUSE)
+            continue
+        if pr_after.get("merged") is True:
+            print(f"merged PR #{pr} (confirmed by re-read after the merge request got no answer)")
+            return 0
+        print(f"PR #{pr} is {pr_after.get('state')} and not merged after the merge request got no answer")
+        return 1
+    print(f"UNKNOWN: could not read PR #{pr} back after the merge request; check it before retrying")
+    return 1
+
+
+def _note_retries(count: int) -> None:
+    if count:
+        print(f"{count} transient read error(s) retried while waiting")
+
+
 def cmd_merge(args: argparse.Namespace, base_url: str, repo: str, token: str) -> int:
     """Merge a PR if CI is success or empty, verifying HTTP 200."""
     pr_data = _get_pr(base_url, token, repo, str(args.pr))
@@ -239,49 +411,67 @@ def cmd_merge(args: argparse.Namespace, base_url: str, repo: str, token: str) ->
 
 
 def cmd_merge_when_ready(args: argparse.Namespace, base_url: str, repo: str, token: str) -> int:
-    """Poll each PR until mergeable and CI success, then merge in order."""
+    """Poll each PR until mergeable and CI success, then merge in order. A read that gets no answer while waiting
+    (timeout, connection error) is retried until the deadline and counted; the merge POST is never retried blind."""
+    retries = 0
     for pr in args.prs:
         pr_str = str(pr)
         end_time = time.monotonic() + args.deadline
         while True:
-            pr_data = _get_pr(base_url, token, repo, pr_str)
-            if pr_data.get("state") == "closed":
-                print(f"PR #{pr_str} already closed; skipped")
-                break
+            try:
+                pr_data = _get_pr(base_url, token, repo, pr_str)
+                if pr_data.get("state") == "closed":
+                    print(f"PR #{pr_str} already closed; skipped")
+                    break
 
-            sha = pr_data.get("head", {}).get("sha", "")
-            mergeable = pr_data.get("mergeable") is True
-            ci_state = _get_commit_status(base_url, token, repo, sha) if sha else ""
+                sha = pr_data.get("head", {}).get("sha", "")
+                mergeable = pr_data.get("mergeable") is True
+                ci_state = _get_commit_status(base_url, token, repo, sha) if sha else ""
+            except GiteaTransientError as exc:
+                retries += 1
+                print(f"transient: {exc}; retrying")
+                mergeable, ci_state, sha = False, "", ""
 
             if mergeable and ci_state == "success":
                 rc = _attempt_merge(base_url, token, repo, pr_str, sha)
                 if rc != 0:
+                    _note_retries(retries)
                     return rc
                 break
 
             now = time.monotonic()
             if now >= end_time:
                 print(f"DEADLINE waiting for PR #{pr_str}")
+                _note_retries(retries)
                 return 1
 
             sleep_for = min(args.interval, max(0.0, end_time - now))
             if sleep_for > 0:
                 time.sleep(sleep_for)
+    _note_retries(retries)
     return 0
 
 
 def cmd_wait_ci(args: argparse.Namespace, base_url: str, repo: str, token: str) -> int:
-    """Poll commit status until non-pending and non-empty or deadline."""
+    """Poll commit status until non-pending and non-empty or deadline; reads with no answer are retried."""
     end_time = time.monotonic() + args.deadline
+    retries = 0
     while True:
-        ci_state = _get_commit_status(base_url, token, repo, args.sha)
+        try:
+            ci_state = _get_commit_status(base_url, token, repo, args.sha)
+        except GiteaTransientError as exc:
+            retries += 1
+            print(f"transient: {exc}; retrying")
+            ci_state = ""
         if ci_state not in ("", "pending"):
             print(ci_state)
+            _note_retries(retries)
             return 0
 
         now = time.monotonic()
         if now >= end_time:
             print("DEADLINE")
+            _note_retries(retries)
             return 1
 
         sleep_for = min(args.interval, max(0.0, end_time - now))

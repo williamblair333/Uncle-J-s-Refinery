@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Check the core stdio MCP servers in a fresh network namespace."""
 
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import argparse
 import json
 import math
@@ -13,6 +14,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 
 
@@ -24,6 +26,11 @@ SERVERS = {
         [".venv-memweave/bin/python", "scripts/memweave/mw_mcp.py"],
         "memory_search",
         {"query": "quality framework", "k": 1},
+    ),
+    "ask_local": (
+        [".venv/bin/python", "scripts/ask_local/server.py"],
+        "ask_local",
+        {"prompt": "Reply with STUB-OK."},
     ),
 }
 # Failure signatures only. A bare URL is not an attempt: both munch servers print a startup banner with their
@@ -101,14 +108,15 @@ def call_arguments(tool, args):
     return adapted
 
 
-def check_server(name, argv, call, args, timeout, cwd):
+def check_server(name, argv, call, args, timeout, cwd, env=None, expect=None):
     """Run one MCP session and return a JSON-serializable record."""
     start = time.monotonic()
     record = {"name": name, "passed": False, "tools": 0, "error": None}
+    proc_env = {**os.environ, **env} if env is not None else None
     with tempfile.TemporaryFile() as stderr, selectors.DefaultSelector() as selector:
         try:
             with subprocess.Popen(
-                argv, cwd=cwd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                argv, cwd=cwd, env=proc_env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                 stderr=stderr, start_new_session=True,
             ) as process:
                 try:
@@ -136,6 +144,8 @@ def check_server(name, argv, call, args, timeout, cwd):
                     })
                     if result.get("isError"):
                         raise ValueError(f"tools/call returned isError for {tool['name']}")
+                    if expect is not None and expect not in json.dumps(result):
+                        raise ValueError(f"tools/call reply did not contain {expect!r}")
                     record["passed"] = True
                 finally:
                     try:
@@ -152,6 +162,89 @@ def check_server(name, argv, call, args, timeout, cwd):
             if NETWORK_ATTEMPT.search(line):
                 record["network_attempts"].append(line[:200])
     return record
+
+
+class _StubHandler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        if self.path == "/v1/models":
+            self._send_json(200, {"data": [{"id": "stub"}]})
+        elif self.path == "/health":
+            self._send_json(200, {"status": "ok"})
+        else:
+            self._send_json(404, {"error": "not_found"})
+
+    def do_POST(self):
+        length = int(self.headers.get("Content-Length", 0))
+        if length > 0:
+            self.rfile.read(length)
+        if self.path == "/v1/chat/completions":
+            self._send_json(200, {
+                "id": "stub-1",
+                "object": "chat.completion",
+                "model": "stub",
+                "choices": [{
+                    "index": 0,
+                    "message": {"role": "assistant", "content": "STUB-OK"},
+                    "finish_reason": "stop",
+                }],
+                "usage": {"prompt_tokens": 1, "completion_tokens": 1},
+            })
+        else:
+            self._send_json(404, {"error": "not_found"})
+
+    def _send_json(self, code, payload):
+        body = json.dumps(payload).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, format, *args):
+        pass
+
+
+def check_ask_local(name, argv, call, args, timeout, cwd, inside):
+    """Run ask_local against an in-process OpenAI-compatible stub."""
+    if inside:
+        try:
+            subprocess.run(
+                ["ip", "link", "set", "lo", "up"],
+                capture_output=True, check=False,
+            )
+        except OSError:
+            pass
+    try:
+        server = ThreadingHTTPServer(("127.0.0.1", 0), _StubHandler)
+    except OSError as error:
+        return {
+            "name": name,
+            "passed": False,
+            "skipped": True,
+            "tools": 0,
+            "error": f"skipped: could not bind 127.0.0.1 ({error})",
+            "seconds": 0.0,
+            "network_attempts": [],
+        }
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        port = server.server_address[1]
+        env = {
+            "ASK_LOCAL_BACKEND": "openai",
+            "ASK_LOCAL_URL": f"http://127.0.0.1:{port}",
+            "ASK_LOCAL_MODEL": "stub",
+            "ASK_LOCAL_CONFIG": "",
+            "ASK_LOCAL_LOG": "",
+            "ASK_LOCAL_TIMEOUT": "20",
+        }
+        return check_server(
+            name, argv, call, args, timeout, cwd, env=env, expect="STUB-OK",
+        )
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
 
 
 def run_in_namespace(argv):
@@ -179,16 +272,26 @@ def run_in_namespace(argv):
 def print_results(records):
     print(f"{'Server':<12} {'Result':<6} {'Seconds':>7} {'Tools':>5}  Details")
     for record in records:
-        status = "pass" if record["passed"] else "fail"
+        if record.get("skipped"):
+            status = "skip"
+        else:
+            status = "pass" if record["passed"] else "fail"
         print(
             f"{record['name']:<12} {status:<6} {record['seconds']:>7.3f} "
             f"{record['tools']:>5}  {record['error'] or ''}"
         )
         for line in record["network_attempts"]:
             print(f"  stderr: {line}")
-    failed = [record["name"] for record in records if not record["passed"]]
+    failed = [
+        record["name"] for record in records
+        if not record["passed"] and not record.get("skipped")
+    ]
+    skipped = sum(1 for record in records if record.get("skipped"))
     if failed:
         print(f"OFFLINE SMOKE: fail — {', '.join(failed)}")
+    elif skipped:
+        passed = len(records) - skipped
+        print(f"OFFLINE SMOKE: pass ({passed}/{len(records)}, {skipped} skipped)")
     else:
         print(f"OFFLINE SMOKE: pass ({len(records)}/{len(records)})")
 
@@ -219,12 +322,15 @@ def main(argv=None, servers=None):
     records = []
     for name in names:
         command, call, args = servers[name]
-        records.append(check_server(name, command, call, args, options.timeout, ROOT))
+        if name == "ask_local":
+            records.append(check_ask_local(name, command, call, args, options.timeout, ROOT, inside))
+        else:
+            records.append(check_server(name, command, call, args, options.timeout, ROOT))
     if options.json:
         print(json.dumps(records, indent=2))
     else:
         print_results(records)
-    if all(record["passed"] for record in records):
+    if all(record["passed"] or record.get("skipped") for record in records):
         return 0
     # Distinguish a completed smoke check from unshare's own exit status.
     return 10 if inside and options.namespace_child else 1

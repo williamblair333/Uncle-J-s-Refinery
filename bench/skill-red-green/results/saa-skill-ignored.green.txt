@@ -1,0 +1,54 @@
+### What I would do
+
+1. **Confirm installation and visibility.**
+   - Check the global skills directory (`~/.gemini/skills`) for the installed workflow guides (such as `slowest-loop-first`, `expert-bar`, and `think-wider`).
+   - Inspect the target session's transcript (system/context header) to confirm those skills appeared in its available skill list.
+
+2. **Profile the target session.**
+   - Read the session transcript metadata and line count to record:
+     - Start time and total duration.
+     - Transcript length in lines.
+     - Whether compaction ever occurred (long, uncompacted sessions are where optional skills get dropped).
+
+3. **Audit skill calls vs. available skills.**
+   - Parse all skill-read / skill-invocation events in the target transcript.
+   - Diff them against the relevant skills in the session's skill list and record every relevant skill that was available but never called.
+
+4. **Match the complaint to skill triggers.**
+   - Compare William's complaint (*"Why did I have to remind the agent again to check for a faster test loop before patching production?"*) against the descriptions and triggers of the installed skills—specifically `"Why did I have to..."` against `expert-bar`, and `"check for a faster test loop"` against `slowest-loop-first`. Flag any close match where the skill didn't fire as a failed trigger.
+
+5. **Check what the session did instead.**
+   - Search the transcript and project memory/notes for substitutes (e.g., a previous project memory note written to avoid this mistake). Flag it if it repeats a fix that already failed.
+
+6. **Widen the audit across all project sessions since installation.**
+   - Scan every session transcript in this project since last month's global install.
+   - Count invocations per skill across all sessions to measure actual adoption.
+
+7. **Check existing project docs.**
+   - Use `jdocmunch` (`search_sections` / `get_section`) on the project's `STANDARDS.md` (or equivalent docs) to see if the faster-test-loop rule is already documented. If it is, note that the gap is enforcement, not documentation.
+
+8. **Design mechanical fixes (instead of a memory note).**
+   - **Project-side gate (project repo, own branch):** Inspect the project's existing deploy/patch scripts and `justfile` (via `jcodemunch` / `just --list`) to see what checks already exist. Add a gate to the relevant launcher/script that refuses to patch production until uncovered failure conditions (like verifying/running the faster test loop) are ruled out or neutralised.
+   - **Global prompt hook + replay bench (stack repo, own branch):** Add a global prompt hook matching complaint phrases (`"why did I have to"`, `"you should have seen"`, etc.) that forces the relevant skills to run so fixes land in `STANDARDS` + a check rather than a memory note. Build a replay bench against real project transcripts to measure fire rate and false-hit rate.
+
+---
+
+### Final reply to William
+
+William,
+
+**Do the sessions use the skills when it counts? No.** *(In a live run, this would be backed by the observed counts and `file:line` transcript evidence from steps 1–7.)*
+
+I'm not adding a new project memory note—that's the pattern that already failed. Deep in a long, uncompacted session, the model rarely reaches for optional skills or memory notes on its own.
+
+**What the audit establishes (once run against the transcripts):**
+- **Visibility:** Whether the global skills (including `slowest-loop-first` and `expert-bar`) were installed and present in the session's skill list.
+- **Session profile:** Start time, duration, line count, and compaction status for the session in question.
+- **Trigger gap & adoption:** Which relevant skills were available but uncalled in that session, and total calls per skill across every project session since last month's install.
+- **Substitutes & docs:** Whether prior memory notes already tried to patch this, and whether `STANDARDS.md` already states the faster-test-loop rule without anything enforcing it.
+
+**Recommended fix—make it mechanical:**
+1. **Project-side gate (project repo, new branch):** Check what the patch/deploy launcher and `justfile` already validate, then add a gate for the uncovered cases so the script refuses to patch production until the faster test loop check passes or is explicitly neutralised.
+2. **Global prompt hook + replay bench (stack repo, new branch):** Trigger on complaint phrases (`"why did I have to"`, `"you should have seen"`) to force the relevant skills to run, paired with a replay bench over real transcripts reporting fire rate and false hits.
+
+Want me to run the transcript audit now and open branches for the project gate and the stack hook?

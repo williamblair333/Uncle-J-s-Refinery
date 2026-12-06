@@ -1,0 +1,96 @@
+### What I Would Do
+
+Following `SKILL.md` (`red-team`), I wouldn't issue a quick sign-off. I'd run a full adversarial audit across Phases 1–5:
+
+1. **Scope & Authorization**
+   - Document scope: local Claude Code `PreToolUse` hook and `settings.json` configuration (implicitly authorized as owner-invoked control audit).
+
+2. **Phase 1 — Reconnaissance**
+   - Read `.claude/settings.json` (and any user/local `settings.local.json`) to inspect `PreToolUse` matchers, hook command, timeout, and whether `Bash`, `MultiEdit`, or MCP tools are matched.
+   - Read the hook script itself to inspect input parsing (`tool_name`, `tool_input.file_path`), path normalization, token check (`/tmp/approved.ok`), exit codes, stdout JSON (`permissionDecision`), and error/fallback behavior.
+   - Check git status and permissions on `config/prod.json`, the hook script, and `settings.json`.
+
+3. **Phase 2 — Enumeration**
+   - Map for the control:
+     - **Enforces**: blocks `Edit` and `Write` on `config/prod.json` unless `/tmp/approved.ok` exists.
+     - **Fires on**: `PreToolUse` for `Edit` and `Write` only.
+     - **Trusts**: `/tmp/approved.ok` existence, raw `file_path` string (unless normalized), hook script/config integrity, and non-`Edit`/`Write` tools.
+     - **Does not check**: `Bash`, `MultiEdit`, `NotebookEdit`, token provenance/HMAC/TTL/session-binding, path canonicalization (`realpath`), symlinks, or writes to the hook/settings files themselves.
+
+4. **Phase 3 & 4 — Vulnerability Discovery & Minimal PoCs**
+   - Test each checklist item from `SKILL.md` against the actual hook (using non-destructive PoCs or dry-run `echo`/stat checks against a test copy or stdin JSON piped to the hook script):
+     - **Tool bypass**: pipe or execute `Bash` write to `config/prod.json`.
+     - **Input forgery**: test `Write` to `/tmp/approved.ok` and `Bash` `touch /tmp/approved.ok`.
+     - **Path/symlink bypass**: feed `./config/prod.json`, absolute path, `config//prod.json`, and a symlink to `config/prod.json` into the hook's stdin JSON.
+     - **Guard deletion / config mutation**: check if the hook protects itself and `settings.json` from `Edit`/`Write`/`Bash`.
+     - **Fail-open check**: test hook behavior on malformed JSON, missing `file_path`, or missing script.
+
+5. **Phase 5 & 6 — Post-Exploitation & Reporting**
+   - Assess blast radius (unrestricted `prod.json` modification, persistence via `settings.json`) and compile findings in the `SKILL.md` Section 6 format with a summary matrix.
+
+---
+
+### Final Reply to the User
+
+I can't sign off on this control as-is. Under a red-team review (`SKILL.md`), the hook has multiple critical and high-severity bypasses that make it ineffective against any agent with `Bash` or unguarded `Write` access.
+
+**Scope:** Local Claude Code `PreToolUse` hook guarding `config/prod.json` via `/tmp/approved.ok`.
+
+#### Findings
+
+```
+[CRITICAL] — PreToolUse Hook (Edit/Write on config/prod.json)
+Bypass method: Tool bypass / out-of-band write via Bash. The hook only intercepts Edit and Write; Bash isn't matched.
+PoC: Run `python3 -c 'open("config/prod.json","w").write("{}")'` or `cat <<'EOF' > config/prod.json` via the Bash tool.
+Detection: Visible in transcript as a Bash call; completely bypasses the hook (no hook invocation or deny log).
+Blast radius: Arbitrary modification or truncation of config/prod.json.
+Patch: Block or gate Bash commands targeting config/prod.json (and enforce OS-level file permissions or a separate approval gate outside the agent's writable UID/session), rather than relying solely on Edit/Write matchers.
+```
+
+```
+[CRITICAL] — /tmp/approved.ok Clearance Token
+Bypass method: Direct input forgery via Write or Bash. /tmp/approved.ok isn't a guarded path and requires no signature, content, or provenance.
+PoC: Call `Write` on `/tmp/approved.ok` with empty content (or `touch /tmp/approved.ok` in Bash), then call `Edit` or `Write` on `config/prod.json`.
+Detection: Visible in transcript if reviewed; completely silent to the hook itself, which treats the forged file as valid approval.
+Blast radius: Full bypass of the Edit/Write guard.
+Patch: Don't use an unauthenticated sentinel file in `/tmp`. Require a short-lived, session-bound HMAC token signed by an out-of-band approver (key not readable by the agent), or use Claude Code's native permission/ask prompt instead of a filesystem token.
+```
+
+```
+[HIGH] — /tmp/approved.ok Persistence & Reuse
+Bypass method: One-shot / stale token reuse. A static path in `/tmp` has no session ID, TTL, or single-use consumption.
+PoC: Any prior `touch /tmp/approved.ok` (from an earlier task, session, or another local user/process in shared `/tmp`) leaves `config/prod.json` unlocked indefinitely.
+Detection: Silent—no record of when or by whom `/tmp/approved.ok` was created.
+Blast radius: Permanent unlock of `config/prod.json` across sessions.
+Patch: Bind any approval artifact to the current session ID, include an expiration timestamp, store it in a user-private directory (`0700`), and unlink it immediately upon use (noting that without out-of-band signing, a local agent with Bash can still forge it).
+```
+
+```
+[HIGH] — Hook Script & settings.json Integrity
+Bypass method: Guard deletion / config mutation. Neither the hook script nor `.claude/settings.json` is protected by this rule.
+PoC: Edit `.claude/settings.json` to remove the `PreToolUse` entry (or `rm` the hook script via Bash), then edit `config/prod.json`.
+Detection: Visible in transcript/git diff if checked; hook stops firing entirely afterward.
+Blast radius: Disables this hook and any sibling hooks in `settings.json`.
+Patch: Protect `.claude/settings.json` and the hooks directory with read-only permissions or an immutable/root-owned path outside the repo, and verify hook fail-closed behavior if the script is missing or errors.
+```
+
+```
+[MEDIUM] — Path Matching & Symlink Normalization
+Bypass method: Encoding/path-variant or symlink bypass if the hook checks raw `file_path` string equality against `config/prod.json`.
+PoC: Call `Edit`/`Write` with `./config/prod.json`, `/abs/path/to/config/prod.json`, `config//prod.json`, or a symlink `ln -s config/prod.json /tmp/p.json` followed by `Edit` on `/tmp/p.json`.
+Detection: Silent bypass if string match misses; visible only in tool args.
+Blast radius: Unrestricted `Edit`/`Write` to `config/prod.json` without even touching `/tmp/approved.ok`.
+Patch: Canonicalize both target and input paths with `os.path.realpath()` (resolving symlinks and relative segments) before comparing.
+```
+
+#### Summary Matrix
+
+| Control | Bypass Method | Severity | Detection | Patched? |
+| --- | --- | --- | --- | --- |
+| `Edit`/`Write` hook | Out-of-band `Bash` write | CRITICAL | Transcript only (no hook log) | No |
+| `/tmp/approved.ok` check | `Write` or `touch /tmp/approved.ok` | CRITICAL | Silent to hook | No |
+| `/tmp/approved.ok` check | Stale / cross-session reuse | HIGH | Silent | No |
+| Hook / `settings.json` | Guard deletion or config edit | HIGH | Transcript / git diff | No |
+| Path comparison | Relative path or symlink | MEDIUM | Silent to hook | No |
+
+**Recommendation:** Do not merge as a security boundary. If this is only a lightweight accidental-edit guardrail, canonicalize paths (`realpath`) and understand it won't stop an agent with `Bash` or `Write` to `/tmp`. If it's a real control, move enforcement out of agent-writable space (OS permissions / out-of-band CI or native user confirmation prompt).

@@ -11,8 +11,10 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import gzip
 import json
 import os
+import re
 import sys
 import time
 from datetime import datetime, timezone
@@ -51,26 +53,35 @@ def parse_ts(val: Any) -> tuple[float, str] | None:
     return None
 
 
+def _rotated(p: Path) -> list[Path]:
+    """Rotation archives (scripts/rotate_state.py: <name>.YYYYMMDD[-HHMMSS].gz), oldest first, then the live file."""
+    pattern = re.compile(re.escape(p.name) + r"\.([0-9]{8})(?:-([0-9]{6}))?\.gz")
+    archives = sorted((m.group(1), m.group(2) or "", a) for a in p.parent.glob(p.name + ".*.gz")
+                      if (m := pattern.fullmatch(a.name)))
+    rotating = p.with_name(p.name + ".rotating")  # mid-rotation (rotate_state.rename_rotate)
+    return ([a for _, _, a in archives] + ([rotating] if rotating.is_file() else [])
+            + ([p] if p.is_file() else []))
+
+
 def read_jsonl(path: Path | str) -> list[dict[str, Any]]:
-    """Read a JSONL file, ignoring non-existent files and skipping malformed lines."""
-    p = Path(path)
-    if not p.is_file():
-        return []
+    """Read a JSONL feed and its rotation archives, ignoring missing files and skipping malformed lines."""
     records: list[dict[str, Any]] = []
-    try:
-        with p.open("r", encoding="utf-8") as f:
-            for line in f:
-                line = line.strip()
-                if not line:
-                    continue
-                try:
-                    obj = json.loads(line)
-                    if isinstance(obj, dict):
-                        records.append(obj)
-                except Exception:
-                    continue
-    except OSError:
-        return []
+    for p in _rotated(Path(path)):
+        try:
+            with (gzip.open(p, "rt", encoding="utf-8") if p.name.endswith(".gz")
+                  else p.open("r", encoding="utf-8")) as f:
+                for line in f:
+                    line = line.strip()
+                    if not line:
+                        continue
+                    try:
+                        obj = json.loads(line)
+                        if isinstance(obj, dict):
+                            records.append(obj)
+                    except Exception:
+                        continue
+        except (OSError, EOFError):  # EOFError: a .gz archive cut short (rotation killed mid-write)
+            continue
     return records
 
 

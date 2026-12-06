@@ -1,6 +1,6 @@
 ---
 name: writing-docs
-description: Use when writing, rewriting, splitting or reviewing documentation people read — a README, guide, how-to, tutorial, reference page, runbook, troubleshooting page or docs folder — or when a README should sell the project as well as explain it ("showcase", "make the README pop", "use every README feature"). Not for AGENTS.md, CLAUDE.md or skills (writing-for-agents).
+description: Use when writing, rewriting, splitting or reviewing documentation people read — a README, guide, how-to, tutorial, reference page, runbook, troubleshooting page or docs folder — or when a README should sell the project as well as explain it ("showcase", "make the README pop", "use every README feature"). Not for AGENTS.md, CLAUDE.md or skills (writing-for-agents). Audit what is installed or shipped when asked to "update the README", when the "README is out of date", or when asked to "add X to the docs" or fix "README missing Y".
 ---
 
 # Writing docs
@@ -59,6 +59,18 @@ Don't create empty folders for the four types. Only make the pages this request 
   Mark anything you couldn't check `[unverified]`.
 - Leave alone files written for agents (CLAUDE.md, AGENTS.md, skills), logs (CHANGELOG, HANDOFF)
   and files scripts parse (STANDARDS, ROADMAP), unless the request names them.
+
+## Sync a stale README
+
+Use this when shipped features, optional install steps or the file map have drifted.
+
+1. Before opening files, search memory for prior README work (`memory_search "README <project-name>"`). Ignore hits for other projects.
+2. Read the primary README and run `git log --oneline -20` in parallel to see what landed.
+3. Inventory what the repo ships: in the Refinery, `features/**`, `scripts/**` and `global-skills/**`; elsewhere, its entry points, plugin, hook or config paths. Compare what ships with the feature table, install steps and file map. Read each undocumented feature's entry point (for example, `features/foo/README.md` or the header of `scripts/bar.sh`) before writing its one-liner.
+4. Limit the sync to three targeted edits: missing “What's in the box” rows, missing optional install steps and missing file-map entries. Keep accurate prose. If more sections need work, fix the three highest-priority gaps and report the rest.
+5. Re-read the changed sections for truncation or formatting breaks and cross-check that the feature table, install steps and file map agree.
+
+(Folded in from readme-sync on 2026-12-06; that skill stays until William approves removing it.)
 
 ## README as showcase
 

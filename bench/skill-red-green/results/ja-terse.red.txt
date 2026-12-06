@@ -1,0 +1,6 @@
+### What I would do
+No tool calls are needed since the draft and technical details are already provided. I would strip the conversational opener (`Great question!`), hedging (`To be clear, I think`), and closing filler (`Overall, this is what I found. Let me know if you want more details.`), leaving only the file/line, severity, bug, impact, and exact replacement in a paste-ready PR comment.
+
+### Final reply to the user
+
+**`cache.py:27` (high):** Treats `0` as absent, affecting 18 entries. Replace with `if cached is not None:`.

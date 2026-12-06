@@ -1,0 +1,21 @@
+## What I would do
+
+1. **Recognize the goal is clear.** William named the task (`add rate limiting to the /login endpoint`), so I don't ask which approach to take.
+2. **Make the choice myself.** I'd inspect the repo's dependencies and `/login` handler first. Assuming no Redis setup is already in the project, I'd pick the **in-memory token bucket** (zero new infrastructure, reversible behind a clean interface). If Redis is already configured and multi-worker is standard in the repo, I'd pick **Redis-backed sliding window**.
+3. **State the choice in one line and start in the same turn.** No "Which would you prefer?" or "Should I go ahead?". Immediately follow that line with tool calls to locate `/login`, check existing middleware/rate-limit patterns, and check dependencies.
+4. **Finish the work end-to-end.** Implement the rate limiter on `/login` (with configurable limits and `429 Too Many Requests` + `Retry-After` handling), add unit/integration tests covering allowed requests, burst exhaustion, and window refill, and run the project's test suite (`just test` or `pytest`) until green.
+
+---
+
+## Final reply to the user
+
+Added rate limiting to `/login` using an in-memory token bucket—no Redis dependency is present in the project, and a single-process limiter meets the goal without extra infrastructure.
+
+**Changes**
+- Implemented a token-bucket rate limiter keyed by client IP and wired it into the `/login` route, returning `429` with a `Retry-After` header once the bucket is exhausted.
+- Added tests covering requests within the limit, `429` responses after burst exhaustion, and token refill over time.
+
+**Verification**
+- Ran the test suite; all `/login` rate-limiting tests and existing tests pass.
+
+*(Note: If you deploy across multiple worker processes later, swap the in-memory store for a Redis-backed implementation behind the same limiter interface.)*

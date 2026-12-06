@@ -11,6 +11,14 @@ import stat
 import sys
 import time
 
+try:
+    from qf_switch import is_off
+except ImportError:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from qf_switch import is_off
+
+ROOT = Path(os.environ.get("QF_AGY_SCRATCH_CLEAN_ROOT") or Path(__file__).resolve().parents[1])
+
 
 @contextmanager
 def open_directory(path, *, dir_fd=None):
@@ -91,6 +99,9 @@ def main():
     args = parser.parse_args()
     if args.days < 0:
         parser.error("--days must be nonnegative")
+    if not args.dry_run and is_off("uncle-j-agy-scratch-clean", ROOT):
+        print("switched off by state/disabled-features (uncle-j-agy-scratch-clean)")
+        return 0
 
     cleanup = Cleanup(Path.home().resolve() / ".cache" / "agy-scratch",
                       time.time() - args.days * 86400, args.dry_run)

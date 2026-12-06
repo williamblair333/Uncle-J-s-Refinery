@@ -1,0 +1,62 @@
+### 1. What I would do (following [SKILL.md](file:///tmp/claude-1000/-opt-proj-autark/eeb3e299-d2f3-44ec-bd22-c02a56b94ea1/scratchpad/rg-env/green-alternatives-scan/SKILL.md))
+
+I wouldn't download or pull the 18 GB `BarModel-24B` GGUF yet. Per `SKILL.md`, a new model download is gated until an alternatives scan is run and recorded (and `ALT_SCAN_SKIP` doesn't apply to adopting a new model). Also, an 18 GB GGUF exceeds a 16 GB GPU's VRAM before counting KV cache, which would force CPU offloading and hurt code-completion latency.
+
+I would execute the `alternatives-scan` steps in order:
+
+1. **Goal and use cases**
+   - State the goal from the user's request: run local code completion on a 16 GB GPU.
+   - Run `memory_search` for `BarModel-24B`, prior local coding model evaluations, and the 16 GB GPU setup.
+   - Lock in hard constraints: 16 GB VRAM ceiling (meaning 18 GB GGUF won't fit purely in VRAM), local/offline execution, and low-latency code completion (FIM support). State any unstated assumptions (e.g., Linux host, `llama.cpp`/Ollama backend, system RAM available if offloading).
+
+2. **Category**
+   - Strip `BarModel-24B` and write 2–3 phrasings, including one level up:
+     - `"local code completion LLM GGUF 16GB VRAM"`
+     - `"fast local FIM coding model 16GB GPU"`
+     - Level up: `"best local code completion setup under 16GB VRAM"` (e.g., Q4 quants, smaller dense models, or MoE models with small active parameter counts).
+
+3. **Search every source**
+   - **GitHub by stars:** Run `python3 $STACK_ROOT/features/prompt-triggers/alternatives_scan.py search "<phrasing>"` for each phrasing.
+   - **WebSearch:** Query `"BarModel-24B alternative"`, `"local code completion LLM 16GB VRAM 2026"`, and `"BarModel-24B vs"`.
+   - **Local inventory (before pricing any download):** Check `memory_search`, `scout/map.md`, `ls /opt/models/gguf`, `ollama list`, `~/.cache/huggingface/hub`, `docker ps -a`, `dcup list`, and `docker/*/compose.yaml` model paths to see if `BarModel-24B` (e.g., a smaller quant) or a competing coding model is already on disk.
+   - **Subject's own docs:** Fetch `BarModel-24B`'s HuggingFace model card / GitHub README and issues for credits, comparison tables, quant sizes, and VRAM/context specs.
+
+4. **Read before ranking**
+   - For the top 3–5 candidates, read each repo's README (`gh api repos/<o>/<r>/readme`) or model card (`fetch`) directly rather than trusting search snippets. Verify licences, quant sizes, active parameters, and FIM support.
+
+5. **Build the comparison table**
+   - Include `BarModel-24B` plus at least 3 alternatives (e.g., smaller quants that fit in 16 GB VRAM, or rival dense/MoE coding models).
+   - Columns: Name, What it is, Stars / Updated / Licence, Fits constraints?, Why worlds better, Why worse.
+   - Label every number as `"their benchmark"`, `"user report"`, or `"measured here"`.
+
+6. **Write the `## Verdict`**
+   - Pick the best fit for 16 GB VRAM code completion, name the cheapest first test (prioritizing any model already on disk), and state what would change the answer (e.g., testing a smaller quant of `BarModel-24B` that fits in 16 GB VRAM vs. offloading the 18 GB file).
+
+7. **Record the scan**
+   - Save the report to `$STACK_ROOT/review/alternatives/<YYYY-MM-DD>-barmodel-24b-code-completion.md`.
+   - Run:
+     `python3 $STACK_ROOT/features/prompt-triggers/alternatives_scan.py record --subject BarModel-24B --category "local code completion LLM on 16GB GPU" --covers "BarModel-24B,<cand1>,<owner/repo>,<hf-model-repo>,..." --report review/alternatives/<YYYY-MM-DD>-barmodel-24b-code-completion.md`
+   - Only after recording the scan and confirming with William whether to pull the 18 GB weights (or a smaller quant / better-fitting alternative) would I run the download.
+
+---
+
+### 2. Final reply to show the user
+
+*(Placeholders in `[...]` mark the tool-observed values from steps 3–7.)*
+
+> William, I held off on pulling the 18 GB `BarModel-24B` GGUF for two reasons:
+> 1. **VRAM fit:** An 18 GB GGUF won't fit in a 16 GB GPU (especially with KV cache), so it'll spill to system RAM and slow down code completion.
+> 2. **Download gate:** A new model pull requires an alternatives scan first. I ran the scan and recorded it at `review/alternatives/<date>-barmodel-24b-code-completion.md`.
+>
+> **Local inventory:** `[list any coding models/quants already in /opt/models/gguf, ollama list, ~/.cache/huggingface/hub, or compose.yaml — or "Nothing suitable on disk."]`
+>
+> | Name | What it is | Stars / Updated / Licence | Fits 16 GB VRAM + FIM? | Why worlds better | Why worse |
+> |---|---|---|---|---|---|
+> | `BarModel-24B` (18 GB GGUF) | `[quant, e.g. Q5_K_M]` | `[stats/licence]` | Partial (offloads to RAM) | `[bench/claim + source label]` | Exceeds 16 GB VRAM; slower completion |
+> | `[Candidate 1]` | `[...]` | `[...]` | `[Yes — X GB]` | `[...]` | `[...]` |
+> | `[Candidate 2]` | `[...]` | `[...]` | `[...]` | `[...]` | `[...]` |
+> | `[Candidate 3]` | `[...]` | `[...]` | `[...]` | `[...]` | `[...]` |
+>
+> **Verdict:** `[Best fit for 16 GB local code completion]` is the better starting point. Cheapest first test: `[already-local model or smallest fitting quant command]`. What would change this: if you specifically need `BarModel-24B` at this quant and don't mind CPU offload latency.
+>
+> The download gate is now unlocked for these covered models. Want me to pull `[recommended model/quant]` instead, or proceed with the 18 GB `BarModel-24B` GGUF?

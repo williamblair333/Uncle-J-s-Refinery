@@ -1,0 +1,81 @@
+### What I Would Do
+
+Because the session-start notice says `no STANDARDS.md` and the user is asking to plan the next two weeks of work, `expert-bar` (`SKILL.md`) fires before touching the 4 bug tickets.
+
+1. **Name the goal (1 sentence)**
+   - Read `PRODUCT.md` (via `jdocmunch` after `doc_resolve_repo` / `index_local`) and combine it with the user's prompt to state the service's goal and current phase in one sentence (e.g., *"Reliably ingest, verify, and process payment webhooks with zero lost or double-applied state changes."*).
+
+2. **Name the field and senior seats (before inspecting the repo)**
+   - **Field:** Payment infrastructure and webhook reliability engineering.
+   - **Seats:** Staff Payments Infrastructure Engineer, Principal SRE / Reliability Engineer, Application Security Engineer.
+   - Enumerate their canon *before* looking at the repo so existing repo habits or the 4 open bugs don't anchor the bar.
+
+3. **Draft the field's bar (10–25 testable items) + run `think-wider`**
+   - Write one testable bar per item across the domain's categories (Ingestion & Security, Idempotency & State, Delivery & Recovery, Observability & Reconciliation, Test Harness):
+     - **Signature & replay protection:** Constant-time HMAC verification on the raw request body with a bounded timestamp window and dual-key rotation support.
+     - **Fast-ack ingestion:** Verify, persist/enqueue, and return `2xx` within provider timeout (<2s); no slow downstream work inline.
+     - **Idempotent processing:** Atomic deduplication by provider event ID so duplicate deliveries never double-apply state or side effects.
+     - **Out-of-order event safety:** Monotonic state-transition / version guards so delayed events (e.g., `created` arriving after `settled`) are ignored rather than regressing state.
+     - **Bounded retries & DLQ:** Exponential backoff with jitter and an explicit Dead-Letter Queue plus an idempotent replay command/runbook.
+     - **Forward-compatible parsing:** Unknown event types or fields are safely acked/logged instead of 500-looping the provider.
+     - **Signed contract fixtures & local harness:** Replayable, signed provider payloads for edge cases (refunds, disputes, duplicates, out-of-order) runnable without live credentials.
+     - **Reconciliation & SLO telemetry:** Alerts on DLQ depth, signature-failure spikes, and processing lag, plus periodic provider-API reconciliation to catch missed webhooks.
+     - **Secret & PII hygiene:** Webhook secrets and sensitive payment fields never appear in logs or DLQ payloads.
+   - **Required sub-skill:** Run `think-wider` on the goal to surface cross-field transfers (e.g., chaos/fault injection from distributed systems, shadow-traffic replay from release engineering) and place them in `ideas:` with `idea`, `from`, `test`, `kill`, and `status: untested`.
+
+4. **Check the repo and the 4 open bug tickets**
+   - Use `jcodemunch` (`resolve_repo` / `index_folder`, `get_repo_map`, `search_symbols`) and `just --list` to check each bar item against the actual codebase.
+   - Set each item's `status` (`open`, `partial`, `done`, `n/a`).
+     - `done` / `partial`: attach concrete `evidence` (repo file path or `just <recipe>`).
+     - `open`: state concretely what is missing.
+     - Treat `partial` as open when planning.
+   - Inspect the 4 open bug tickets to see which `STANDARDS.md` gaps they are symptoms of (rather than treating the queue as standalone fixes).
+
+5. **Rank by impact on the goal**
+   - Order the 10–25 items highest-impact first (e.g., payment correctness / idempotency / signature verification above local ergonomics).
+
+6. **Write `STANDARDS.md` and validate it**
+   - Write `STANDARDS.md` at the repo root with:
+     - Prose header naming the seats, the one-sentence goal, and `"ranked by impact"`.
+     - One fenced `yaml` block with `phase:`, `standards:` (`id`, `area`, `bar`, `why`, `status`, `evidence`), and `ideas:` (`id`, `idea`, `from`, `test`, `kill`, `status`).
+   - Run:
+     ```bash
+     python3 $STACK_ROOT/features/product-quality/standards_check.py --check .
+     ```
+   - Fix any flagged missing `evidence` paths or `ideas:` entries lacking `test`/`kill`.
+
+7. **Build the two-week plan from the top open gaps**
+   - Anchor the two-week plan on the top open/partial `STANDARDS.md` gaps.
+   - Map each of the 4 bug tickets to the gap it moves (and require each bug fix to land the missing bar—e.g., a regression fixture or guard—not just a point patch).
+
+---
+
+### Final Reply to Show the User
+
+> **Note:** Since no repo tools were run in this exercise, bracketed paths/ticket mappings below represent where the repo's actual findings would be filled in.
+
+I created `STANDARDS.md` at the repo root (validated with `standards_check.py --check .`) before planning from the bug queue.
+
+**Goal:** Reliably ingest, verify, and process payment webhooks with zero lost or double-applied state changes.  
+**Seats:** Staff Payments Infrastructure Engineer, Principal SRE, Application Security Engineer.
+
+#### Top Open Gaps in `STANDARDS.md` (ranked by impact)
+1. **`idempotent-event-claim`** (`open`) — Atomic deduplication by provider event ID before side effects run.
+2. **`out-of-order-state-guard`** (`open`/`partial`) — Monotonic state-transition checks so late events can't regress settled/refunded state.
+3. **`raw-body-hmac-replay-window`** (`partial`) — Constant-time HMAC verification on raw bytes with timestamp tolerance and dual-key rotation.
+4. **`fast-ack-async-dispatch`** (`open`) — Verify and persist/enqueue before returning `2xx` (<2s); move slow downstream work off the HTTP handler.
+5. **`dlq-and-idempotent-replay`** (`open`) — Exhausted events land in a DLQ with a tested replay recipe (`just replay-dlq`).
+6. **`signed-webhook-fixtures`** (`open`) — Recorded, signed edge-case payloads (duplicates, out-of-order, unknown types) in CI without live keys.
+7. **`provider-reconciliation`** (`open`) — Scheduled check against the provider API to catch silently dropped webhooks.
+
+*(Full 10–25 item bar plus `ideas:` from `think-wider`—with `test` and `kill` criteria—are in `STANDARDS.md`.)*
+
+#### Proposed Two-Week Plan (by top gap)
+- **Week 1 — Correctness & Ingestion Safety**
+  - Close **`idempotent-event-claim`** and **`out-of-order-state-guard`**, pulling in `[Bug #A / #B]` as the failing test cases that prove the guards work.
+  - Close **`raw-body-hmac-replay-window`** and **`fast-ack-async-dispatch`**, addressing `[Bug #C]` if it stems from handler timeouts or signature/body parsing.
+- **Week 2 — Recovery & Regression Gates**
+  - Close **`dlq-and-idempotent-replay`** and **`signed-webhook-fixtures`**, adding regression fixtures for all 4 open bugs (including `[Bug #D]`).
+  - Start **`provider-reconciliation`** (or promote the top `ideas:` experiment if Week 1 finishes early).
+
+Every task and status update will name the `STANDARDS.md` gap it moves. Let me know if you want to reorder any gap or prioritize a specific ticket first.

@@ -83,12 +83,50 @@ def rotation_lock(path, check):
 def parse_rule(fields):
     if len(fields) == 4:
         kind, pattern, limit, keep = fields
-        if kind == "file" and re.fullmatch(r"[0-9]+[KM]?", limit) and keep.isascii() and keep.isdecimal():
+        if kind in ("file", "jsonl") and re.fullmatch(r"[0-9]+[KM]?", limit) and keep.isascii() and keep.isdecimal():
             units = {"K": 1024, "M": 1024**2}
             return kind, pattern, int(limit.rstrip("KM")) * units.get(limit[-1], 1), int(keep)
         if kind == "dir" and re.fullmatch(r"[0-9]+d", limit) and keep == "-":
             return kind, pattern, int(limit[:-1]) * 86400, None
-    raise ValueError("expected file <path> <size> <keep> or dir <path> <days>d -")
+    raise ValueError("expected file|jsonl <path> <size> <keep> or dir <path> <days>d -")
+
+
+# A writer that opened the feed just before the rename gets this long to finish its one line (they open, append one
+# line and close: delegate/server.py, ask_agy.py, ask_local/server.py, workaround_scan.py).
+RENAME_GRACE = 1.0
+
+
+def _publish_gzip(source_file, archive, parent):
+    """Gzip an open file into archive via a temp file; link it into place so an existing archive is never replaced."""
+    with tempfile.NamedTemporaryFile(dir=parent) as temp:
+        with gzip.GzipFile(filename="", mode="wb", fileobj=temp) as compressed:
+            while chunk := source_file.read(1024 * 1024):
+                compressed.write(chunk)
+        temp.flush()
+        os.fsync(temp.fileno())
+        os.link(temp.name, archive)
+        directory = os.open(parent, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            os.fsync(directory)
+        finally:
+            os.close(directory)
+
+
+def rename_rotate(source, archive, limit, grace=RENAME_GRACE):
+    """Rotate an append-only jsonl feed by rename, so no line is lost (copytruncate drops what lands between its copy
+    and its truncate). Writers that open after the rename create a fresh live file; readers also read <feed>.rotating
+    while this runs."""
+    if source.stat().st_size <= limit:
+        return False
+    rotating = source.with_name(source.name + ".rotating")
+    if os.path.lexists(rotating):  # an earlier run stopped halfway: finish that one first, never overwrite it
+        raise RuntimeError(f"{rotating} exists; a previous rotation didn't finish")
+    os.rename(source, rotating)
+    time.sleep(grace)
+    with rotating.open("rb") as moved:
+        _publish_gzip(moved, archive, source.parent)
+    rotating.unlink()
+    return True
 
 
 def copytruncate(source, archive, limit):
@@ -138,10 +176,11 @@ class Rotation:
         print(f"error {path}: {exc}", file=sys.stderr)
         self.failed = True
 
-    def resolve_target(self, path):
+    def resolve_target(self, path, allow_jsonl=False):
+        # A .jsonl feed is rotated only by a "jsonl" rule (by rename), never copytruncated by a "file" rule.
         resolved = path.resolve()
         for candidate in (path, resolved):
-            if (candidate == self.lock or candidate.name.endswith(".jsonl")
+            if (candidate == self.lock or (candidate.name.endswith(".jsonl") and not allow_jsonl)
                     or any(candidate.parent == prefix.parent and
                            candidate.name.startswith(prefix.name)
                            for prefix in self.protected_prefixes)):
@@ -167,7 +206,7 @@ class Rotation:
             except (OSError, RuntimeError) as exc:
                 self.error(entry, exc)
 
-    def rotate(self, source, limit, keep):
+    def rotate(self, source, limit, keep, by_rename=False):
         stamp = datetime.fromtimestamp(self.now)
         day = stamp.strftime("%Y%m%d")
         archive = source.with_name(f"{source.name}.{day}.gz")
@@ -181,7 +220,7 @@ class Rotation:
             if match and stat.S_ISREG(entry.lstat().st_mode) and self.resolve_target(entry):
                 archives.append((match[1], match[2] or "", entry))
 
-        if not self.check and not copytruncate(source, archive, limit):
+        if not self.check and not (rename_rotate if by_rename else copytruncate)(source, archive, limit):
             return
         print(f"{'would rotate' if self.check else 'rotated'} {source} -> {archive}")
         match = pattern.fullmatch(archive.name)
@@ -194,15 +233,15 @@ class Rotation:
         matches = sorted(glob.glob(str(pattern))) if glob.has_magic(str(pattern)) else [pattern]
         for match in matches:
             try:
-                path = self.resolve_target(Path(match))
+                path = self.resolve_target(Path(match), allow_jsonl=kind == "jsonl")
                 if path is None:
                     continue
                 try:
                     info = path.stat()
                 except FileNotFoundError:
                     continue
-                if kind == "file" and stat.S_ISREG(info.st_mode) and info.st_size > limit:
-                    self.rotate(path, limit, keep)
+                if kind in ("file", "jsonl") and stat.S_ISREG(info.st_mode) and info.st_size > limit:
+                    self.rotate(path, limit, keep, by_rename=kind == "jsonl")
                 if kind == "dir" and stat.S_ISDIR(info.st_mode):
                     self.expire(path, limit)
             except (OSError, RuntimeError) as exc:

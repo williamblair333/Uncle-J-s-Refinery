@@ -1,7 +1,9 @@
+from functools import partial
 import json
 from pathlib import Path
 import subprocess
 import sys
+from unittest.mock import Mock
 
 import pytest
 
@@ -135,6 +137,46 @@ def test_missing_baseline(repo, capsys):
     assert "--update-baseline" in capsys.readouterr().out
 
 
+LOCKED_PAYLOAD = {"error": "search_failed", "detail": "database is locked"}
+
+
+def test_tool_call_retries_locked_search(monkeypatch):
+    monkeypatch.setitem(bench.LOCK_RETRIES, "count", 0)
+    payload = {"results": [{"path": "one.md"}]}
+    client = Mock()
+    client.request.side_effect = [
+        {"structuredContent": LOCKED_PAYLOAD},
+        {"structuredContent": payload},
+    ]
+
+    assert bench.tool_call(client, "memory_search", {"query": "q"}, sleeps=(0, 0, 0)) == payload
+    assert client.request.call_count == 2
+    assert bench.LOCK_RETRIES["count"] == 1
+
+
+def test_tool_call_counts_server_retries(monkeypatch):
+    monkeypatch.setitem(bench.LOCK_RETRIES, "count", 0)
+    payload = {"results": [], "retries": 3}
+    client = Mock()
+    client.request.return_value = {"structuredContent": payload}
+
+    assert bench.tool_call(client, "memory_search", {"query": "q"}, sleeps=(0, 0, 0)) == payload
+    assert client.request.call_count == 1
+    assert bench.LOCK_RETRIES["count"] == 3
+
+
+def test_tool_call_raises_when_lock_retries_are_exhausted(monkeypatch):
+    monkeypatch.setitem(bench.LOCK_RETRIES, "count", 0)
+    client = Mock()
+    client.request.return_value = {"structuredContent": LOCKED_PAYLOAD}
+    sleeps = (0, 0, 0)
+
+    with pytest.raises(ValueError, match="memory_search returned a search or index error"):
+        bench.tool_call(client, "memory_search", {"query": "q"}, sleeps=sleeps)
+    assert client.request.call_count == len(sleeps) + 1
+    assert bench.LOCK_RETRIES["count"] == len(sleeps)
+
+
 @pytest.fixture
 def fake_server(tmp_path):
     script = tmp_path / "fake_mcp.py"
@@ -147,6 +189,7 @@ import sys
 search, resolver, field = sys.argv[1:]
 index_root = Path(os.environ.get("FAKE_MCP_INDEX_ROOT", Path.cwd()))
 initialized = False
+lock_first_search = os.environ.get("FAKE_MCP_LOCK_FIRST_SEARCH") == "1"
 for line in sys.stdin:
     message = json.loads(line)
     method = message["method"]
@@ -180,6 +223,9 @@ for line in sys.stdin:
             rows = [{field: "wrong"}] * 4 + [{field: hit}]
             payload = {"results": rows if args["query"].startswith("Hit") else []}
         if search == "memory_search":
+            if lock_first_search:
+                payload = {"error": "search_failed", "detail": "database is locked"}
+                lock_first_search = False
             result = {"structuredContent": payload}
         else:
             result = {"content": [{"type": "text", "text": json.dumps(payload)}],
@@ -192,13 +238,27 @@ for line in sys.stdin:
     }
 
 
+def test_memory_targets_recover_from_lock_back_to_back(repo, monkeypatch, fake_server):
+    monkeypatch.setenv("FAKE_MCP_LOCK_FIRST_SEARCH", "1")
+    monkeypatch.setitem(bench.LOCK_RETRIES, "count", 0)
+    monkeypatch.setattr(bench, "tool_call", partial(bench.tool_call, sleeps=(0, 0, 0)))
+
+    for retry_count, target in enumerate(("memory", "memory-paraphrase"), start=1):
+        probes = [{"id": "memory-001", "phrase": f"Hit the {target} phrase", "expect": ["one.md"]}]
+        assert bench.score_target(repo, target, probes, 5, fake_server) == []
+        assert bench.LOCK_RETRIES["count"] == retry_count
+
+
 def test_run_with_compact_schemas(repo, tmp_path, monkeypatch, fake_server, capsys):
     monkeypatch.setenv("HOME", str(tmp_path))
+    def prefix(target):  # both memory tracks use memory-NNN ids
+        return "memory" if target.startswith("memory") else target
+
     for target in bench.TARGETS:
-        expected = "one.md" if target == "memory" else "nested/one.md"
+        expected = "one.md" if target.startswith("memory") else "nested/one.md"
         bench.write_json(bench.probe_path(repo, target), [
-            {"id": f"{target}-001", "phrase": "Hit the private phrase", "expect": [expected]},
-            {"id": f"{target}-002", "phrase": "Miss the private phrase", "expect": [expected]},
+            {"id": f"{prefix(target)}-001", "phrase": "Hit the private phrase", "expect": [expected]},
+            {"id": f"{prefix(target)}-002", "phrase": "Miss the private phrase", "expect": [expected]},
         ])
 
     assert bench.main(["run", "--update-baseline"], root=repo, commands=fake_server) == 0
@@ -207,7 +267,7 @@ def test_run_with_compact_schemas(repo, tmp_path, monkeypatch, fake_server, caps
     baseline = json.loads(baseline_path.read_text())
     for target in bench.TARGETS:
         assert f"{target}: probes=2 hits=1 recall@5=50.00%" in output
-        assert f"{target}: missed IDs: {target}-002" in output
+        assert f"{target}: missed IDs: {prefix(target)}-002" in output
         assert set(baseline[target]) == {"recall", "probes", "date"}
         assert baseline[target]["recall"] == 0.5
     assert "private phrase" not in output + baseline_path.read_text()

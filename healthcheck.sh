@@ -85,6 +85,28 @@ feature_disabled() {
     [ -f "$f" ] && grep -qxF "$1" "$f"
 }
 
+# Dreaming state: "off" (disabled-features has `dreaming` or dreaming.env sets
+# DREAMING_ENABLED=0), "not-set-up" (dreaming.env missing and not off), or "on".
+dreaming_state() {
+    local df="$REPO_ROOT/state/disabled-features"
+    local envf="$REPO_ROOT/state/dreaming.env"
+    if [ -f "$df" ] && grep -qxF "dreaming" "$df"; then
+        echo "off"
+        return 0
+    fi
+    if [ ! -f "$envf" ]; then
+        echo "not-set-up"
+        return 0
+    fi
+    local enabled
+    enabled="$(grep -E '^[[:space:]]*(export[[:space:]]+)?DREAMING_ENABLED=' "$envf" 2>/dev/null | tail -n 1 | sed -E "s/^[[:space:]]*(export[[:space:]]+)?DREAMING_ENABLED=//; s/[[:space:]]*#.*$//; s/^[\"']//; s/[\"']$//; s/^[[:space:]]*//; s/[[:space:]]*$//" || true)"
+    if [ "$enabled" = "0" ]; then
+        echo "off"
+    else
+        echo "on"
+    fi
+}
+
 if [ -r "$REPO_ROOT/state/disabled-features" ]; then
     _disabled_list=""
     while IFS= read -r _line || [ -n "$_line" ]; do
@@ -384,9 +406,18 @@ check_skills() {
     step "skills — dreaming, outcomes, orchestrator installed"
     local missing=0
     for skill in "${_REQUIRED_SKILLS[@]}"; do
-        if [ "$skill" = dream-synthesizer ] && feature_disabled dreaming; then
-            na "skill: $skill (dreaming disabled on this host)"
-            continue
+        if [ "$skill" = dream-synthesizer ]; then
+            case "$(dreaming_state)" in
+                off)
+                    na "skill: $skill (dreaming disabled on this host)"
+                    continue
+                    ;;
+                not-set-up)
+                    na "skill: $skill (dreaming not set up on this host)"
+                    hint "dreaming not set up on this host (features/dreaming/install.sh)"
+                    continue
+                    ;;
+            esac
         fi
         if [ -f "$HOME/.claude/skills/$skill/SKILL.md" ]; then
             ok "skill: $skill"
@@ -397,15 +428,24 @@ check_skills() {
             missing=$((missing+1))
         fi
     done
-    if feature_disabled dreaming; then
-        na "/dream slash command (dreaming disabled on this host)"
-    elif [ -f "$HOME/.claude/commands/dream.md" ]; then
-        ok "/dream slash command installed"
-    else
-        bad "/dream command missing"
-        hint "run: bash $REPO_ROOT/features/dreaming/install.sh"
-        record_fail "dream-command"
-    fi
+    case "$(dreaming_state)" in
+        off)
+            na "/dream slash command (dreaming disabled on this host)"
+            ;;
+        not-set-up)
+            na "/dream slash command (dreaming not set up on this host)"
+            hint "dreaming not set up on this host (features/dreaming/install.sh)"
+            ;;
+        on)
+            if [ -f "$HOME/.claude/commands/dream.md" ]; then
+                ok "/dream slash command installed"
+            else
+                bad "/dream command missing"
+                hint "run: bash $REPO_ROOT/features/dreaming/install.sh"
+                record_fail "dream-command"
+            fi
+            ;;
+    esac
     if feature_disabled session-stats; then
         na "/stats slash command + stats cron (session-stats disabled on this host)"
         return
@@ -585,6 +625,49 @@ check_stack_freshness() {
     else
         warn "one or more packages behind HEAD — run check-stack-freshness.sh for details"
         hint "run: cd $REPO_ROOT && uv lock --upgrade-package jcodemunch-mcp --upgrade-package jdatamunch-mcp --upgrade-package jdocmunch-mcp && uv sync --inexact"
+    fi
+}
+
+# ----- stack venv lock drift ----------------------------------------------
+check_lock_drift() {
+    step "stack venv — uv.lock drift"
+    local py="$REPO_ROOT/.venv/bin/python" output status=0
+    [ -x "$py" ] || py="$REPO_ROOT/.venv/Scripts/python.exe"
+    if [ ! -x "$py" ]; then
+        warn "lock drift check unavailable: stack venv Python missing"
+        return
+    fi
+    output="$("$py" "$REPO_ROOT/scripts/lock_drift.py" 2>&1)" || status=$?
+    case "$status" in
+        0) ok "$output" ;;
+        1)
+            warn "$output"
+            if [[ "$output" == *"unexpected packages:"* ]]; then
+                hint 'add the package to uv.lock with uv add, or list it in config/venv-extras.txt with a reason; one that nothing requires or imports is an orphan uv sync --inexact kept, and removing it (the command above) is William'\''s call'
+            fi
+            if [[ "$output" == *"not as locked:"* ]]; then
+                hint 'commit the pending uv.lock bump, or run: uv sync --inexact (never bare uv sync: it strips the extras)'
+            fi
+            ;;
+        *) warn "$output" ;;
+    esac
+}
+
+# ----- main checkout behind origin/main ----------------------------------------
+# 2026-12-06: the main checkout sat at #555 for 2.7 h while main moved on, because a local uv.lock edit made every
+# fast-forward abort and nothing said so; hooks and crons ran old code. --quick reads the last fetched origin/main
+# (no network); --full fetches first.
+check_main_sync() {
+    step "main checkout — at origin/main"
+    local output status=0 fetch=(--no-fetch)
+    [ "$MODE" = "full" ] && fetch=()
+    output="$(timeout 40 python3 "$REPO_ROOT/scripts/sync_main.py" --check "${fetch[@]}" --repo "$REPO_ROOT" 2>&1)" \
+        || status=$?
+    if [ "$status" -eq 0 ]; then
+        ok "$output"
+    else
+        warn "$output"
+        hint "run: just sync-main   (fast-forwards; drops only a uv.lock identical to origin/main's, never other changes)"
     fi
 }
 
@@ -1189,8 +1272,12 @@ check_memweave_fresh() {
         record_fail "memweave-index-missing"
         return
     fi
-    local mtime now age_h
+    local mtime wal_mtime now age_h
     mtime="$(stat -c %Y "$idx" 2>/dev/null || echo 0)"
+    # In WAL mode (2026-12-06) new writes land in index.sqlite-wal until a checkpoint, so the main file's mtime can
+    # lag: the newer of the two is when the index last changed.
+    wal_mtime="$(stat -c %Y "$idx-wal" 2>/dev/null || echo 0)"
+    (( wal_mtime > mtime )) && mtime=$wal_mtime
     now="$(date +%s)"
     age_h=$(( (now - mtime) / 3600 ))
     if (( age_h <= 48 )); then
@@ -1557,6 +1644,87 @@ check_ram_revisit() {
     warn "$msg"
 }
 
+# ----- login PATH: does a fresh login shell put ~/.local/bin on PATH? --------
+# verify.sh adds ~/.local/bin to PATH itself, so it can't see a host whose login shell never does. On 2026-12-01
+# tc-vmh-02, restored with no ~/.profile, had dcup, uv and claude off PATH in every new terminal (hand-back bug 6).
+# A clean environment (env -i), so this session's PATH doesn't hide the gap. Under a timeout, with no stdin, so a
+# slow or chatty profile can't stall health. Advisory only.
+check_login_path() {
+    step "login PATH"
+    if [ "$PLATFORM" = "windows" ]; then
+        na "login PATH: not checked on Windows"
+        return
+    fi
+    local out
+    out=$(env -i HOME="$HOME" USER="${USER:-}" PATH=/usr/local/bin:/usr/bin:/bin \
+          timeout 5 bash -lc 'case ":$PATH:" in *":$HOME/.local/bin:"*) echo LOGINPATH=HAS ;; *) echo LOGINPATH=MISSING ;; esac' \
+          </dev/null 2>/dev/null | grep -o 'LOGINPATH=[A-Z]*' | tail -n1)
+    case "$out" in
+        LOGINPATH=HAS) ok "a login shell puts ~/.local/bin on PATH" ;;
+        LOGINPATH=MISSING)
+            warn "a login shell doesn't put ~/.local/bin on PATH, so dcup, uv and claude aren't found in new terminals"
+            hint "no ~/.profile? cp -n /etc/skel/.profile ~/.profile, then open a new terminal" ;;
+        *) na "login PATH: couldn't check (bash -l failed or took over 5 s)" ;;
+    esac
+}
+
+# ----- host drift: per-host checkout state reports (advisory only) -----------
+check_host_drift() {
+    step "host drift"
+    local found=0 f out
+    for f in "$REPO_ROOT/state/host-reports/"*.json; do
+        [ -f "$f" ] || continue
+        found=$((found + 1))
+        out=$(python3 -c '
+import datetime, json, sys
+p = sys.argv[1]
+try:
+    with open(p, encoding="utf-8") as fh:
+        d = json.load(fh)
+except Exception as e:
+    print(f"WARN {p}: unreadable report ({e})")
+    sys.exit(0)
+host = d.get("host") or p.rsplit("/", 1)[-1].removesuffix(".json")
+behind = d.get("behind")
+unpushed = d.get("unpushed") or 0
+dirty = d.get("dirty") or 0
+t_raw = d.get("time") or ""
+reasons = []
+if isinstance(behind, int) and behind > 5:
+    reasons.append(f"behind={behind}")
+if isinstance(unpushed, int) and unpushed > 0:
+    reasons.append(f"unpushed={unpushed}")
+if isinstance(dirty, int) and dirty > 0:
+    reasons.append(f"dirty={dirty}")
+try:
+    ts = t_raw.replace("Z", "+00:00")
+    dt = datetime.datetime.fromisoformat(ts)
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=datetime.timezone.utc)
+    if datetime.datetime.now(datetime.timezone.utc) - dt > datetime.timedelta(days=7):
+        reasons.append(f"stale: no report since {dt.date().isoformat()}")
+except Exception:
+    fallback = t_raw or "?"
+    reasons.append(f"stale: no report since {fallback}")
+if reasons:
+    print(f"WARN {host}: " + ", ".join(reasons))
+else:
+    branch = d.get("branch") or "?"
+    head = d.get("head") or "?"
+    b_str = behind if behind is not None else "?"
+    print(f"OK {host}: {branch} ({head}), behind={b_str}, unpushed={unpushed}, dirty={dirty}")
+' "$f" 2>/dev/null) || out="WARN $f: failed to parse report"
+        if [[ "$out" == WARN\ * ]]; then
+            warn "${out#WARN }"
+        else
+            ok "${out#OK }"
+        fi
+    done
+    if [ "$found" -eq 0 ]; then
+        na "host drift: no reports (run python3 scripts/host_report.py on each host)"
+    fi
+}
+
 # ===== main =================================================================
 # verify.sh is install-time (uvx cache warmup takes ~5s); run it only in
 # --full mode. --quick sticks to runtime invariants for a ~6s session-start
@@ -1574,6 +1742,8 @@ check_skill_compliance
 check_agents
 check_crons
 check_stack_freshness
+check_lock_drift
+check_main_sync
 check_post_merge_hook
 check_memory_staleness
 check_docmunch_indexed
@@ -1602,6 +1772,8 @@ check_repo_scout
 check_cron_catchup
 check_gpu_mode
 check_ram_revisit
+check_host_drift
+check_login_path
 if [ "$MODE" = "full" ]; then
     check_verify
     check_smoke_hook

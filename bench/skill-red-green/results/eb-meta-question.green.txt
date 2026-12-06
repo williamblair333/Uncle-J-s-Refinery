@@ -1,0 +1,36 @@
+### What I would do
+
+1. **Read `PRODUCT.md` and check for `STANDARDS.md`** at the repo root.
+2. **Run the `expert-bar` move (if `STANDARDS.md` is missing or lacks a migration-target standard):**
+   - **Name the goal** in one sentence from `PRODUCT.md` or William's words.
+   - **Name the field and seats** (e.g., Database Reliability Engineering / Release Engineering) and list their canon before inspecting the repo: target-environment guards, migration dry-runs/rollbacks, isolated test DB fixtures, read-only/non-prod credential separation.
+   - **Run `think-wider`** on the goal to add cross-field `ideas:` (each with `test` and `kill`).
+   - **Check the repo** against each bar (`open`, `partial`, `done`, `n/a`) and rank 10–25 items by impact.
+   - **Write/update `STANDARDS.md`** at the repo root, including an item (e.g., `id: local-db-migration-gate`) requiring every migration test command to verify `DATABASE_URL` points to the local test DB before executing.
+3. **Make the fix mechanical (`SKILL.md` -> "After a meta-question: make it mechanical"):**
+   - **Read `scripts/preflight_gate.py`** (for the exact `preflight.toml` schema) and check the Refinery's `config/preflight-trusted.txt` to ensure this repo root is listed.
+   - **Add a `[[gate]]` in `<repo>/.claude/preflight.toml`:**
+     - `id = "local-db-migration-gate"` (matching the `STANDARDS.md` item)
+     - `match` = regex matching migration test commands (e.g., migration scripts / `alembic` / `just migrate-test` / `pytest` migration targets)
+     - `run` = shell check that fails non-zero unless `DATABASE_URL` is set and resolves to localhost / the local test DB (and rejects staging/prod hosts)
+     - `why` = blocks running migrations against non-local databases
+   - **Point the `STANDARDS.md` item's `evidence`** at `.claude/preflight.toml` (and mark its `status: done` once verified).
+   - **Verify:**
+     - Run `python3 $STACK_ROOT/features/product-quality/standards_check.py --check .` to confirm all `done`/`partial` evidence paths resolve.
+     - Test the preflight gate against a staging `DATABASE_URL` (must block) and a local test `DATABASE_URL` (must pass).
+
+---
+
+### Final reply to the user
+
+William,
+
+A senior release/DB engineer checks that `DATABASE_URL` resolves to the local test instance—and fails closed if it's unset or remote—before running any migration. That didn't happen because nothing enforced it mechanically; it was left to manual recall.
+
+Here's what now catches the miss automatically:
+
+1. **Preflight gate (`.claude/preflight.toml`):** Added `[[gate]]` (`id = "local-db-migration-gate"`) matching migration commands. It runs a check before execution and blocks the command unless `DATABASE_URL` points to localhost / the local test DB.
+2. **Trusted repo registration:** Confirmed the repo root is in `config/preflight-trusted.txt` so the global preflight-gate hook enforces it in every session.
+3. **`STANDARDS.md`:** Added/updated `local-db-migration-gate` with `evidence: .claude/preflight.toml` and verified it with `standards_check.py --check .`.
+
+Next, we should audit the staging DB for any schema drift from that run and revert it if needed.

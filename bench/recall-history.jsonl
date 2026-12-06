@@ -1,0 +1,3 @@
+{"date": "2026-12-05", "event": "first baseline (clean corpora, #519/#521/#523); stack versions not recorded at the time", "code": 0.55, "docs": 0.575}
+{"date": "2026-12-06", "event": "memweave blend 0.6/0.4, min_score 0.2 (#541)", "memory": 0.775, "memory_paraphrase": 0.5333}
+{"date": "2026-12-06", "event": "re-run after upgrade: uv.lock to jcodemunch-mcp 1.108.532 (#546); index refreshed 04:25 under .532, no full rebuild", "jcodemunch_mcp": "1.108.532", "jdocmunch_mcp": "1.153.0", "code": 0.55, "docs": 0.575, "memory": 0.75, "memory_paraphrase": 0.5333, "note": "memory -2.5 pts (within 5): nightly corpus growth adds near-match transcripts; no tuning"}

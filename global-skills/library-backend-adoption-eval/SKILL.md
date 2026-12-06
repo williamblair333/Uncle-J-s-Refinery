@@ -1,6 +1,6 @@
 ---
 name: library-backend-adoption-eval
-description: Structured evaluation of a new library as a potential backend replacement. Use when considering migrating from one backend (DB, index, vector store, cache) to another — covers architecture fit, performance claims, risks, creative experiments, and recommendation.
+description: Structured evaluation of a new library as a potential backend replacement. Use when considering migrating from one backend (DB, index, vector store, cache) to another — covers architecture fit, performance claims, risks, creative experiments, and recommendation. Use for go/no-go decisions on load-bearing persistence, search, or messaging replacements such as a vector DB or queue.
 ---
 
 ## When to use
@@ -36,3 +36,14 @@ When a new library emerges as a candidate to replace an existing backend. Especi
 - "4 days old and the author admits bugs" is a hard blocker for production; "4 days old but rebuildable derived cache" changes the calculus.
 - A parallel shadow index experiment (new backend alongside old, compare recall + timing) is almost always the right first step when the migration cost is high.
 - Migration cost is not just tooling — re-embedding N vectors at batch rate is wall-clock time, plan for it.
+
+## Load-bearing replacement checklist
+
+- Run the prior-art check first. Quote any prior decision verbatim before continuing.
+- Gather the incumbent's failure history and workarounds, the candidate's repo, PR or issue URL, and our row counts, concurrency pattern and access frequency. Fetch the discussion (`gh pr view <URL>` or `gh issue view <URL>`), read migration docs linked from it or the repo README, and search memweave for the component's contrib backlog in parallel.
+- Trace where writes land, who owns the source of truth, how locks and file handles behave under multi-process access, and what state can be recovered after a crash.
+- Keep the six assessment sections in Steps. Connect the architecture to actual bugs, workarounds and incident sessions. Add a notes column to explain credibility: benchmark methodology, comparable scale, and author versus independent results. Include community size among the risks and consider an upstream contribution under Creative angles.
+- Use one clear stance. **Adopt now** gives the migration path and timeline. **Experiment first** gives a production-safe experiment. **Not yet** names the conditions that would justify an experiment. Keep libraries younger than 30 days out of load-bearing production.
+- After the recommendation is accepted or rejected, append `<library> eval <date>: <one-sentence decision + key reason>` to a note in `~/.uncle-j-memory/memory/`. The Stop hook and nightly `sync_memory.sh` make the decision searchable; session auto-ingestion captures the reasoning.
+
+(Folded in from agent-harness-backend-adoption-eval on 2026-12-06; that skill stays until William approves removing it.)

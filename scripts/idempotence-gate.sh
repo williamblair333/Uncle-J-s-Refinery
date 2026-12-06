@@ -27,14 +27,57 @@ exit 0
 SHIM_CLAUDE
     chmod +x /usr/local/bin/claude
 
+    # Shims so more feature installers can run here (STANDARDS installers-idempotent, 2026-12-06). They exist
+    # only in this throwaway container.
+    # gh: repo-scout checks `gh auth status`.
+    printf '#!/usr/bin/env bash\nexit 0\n' > /usr/local/bin/gh && chmod +x /usr/local/bin/gh
+    # journalctl: cron-catchup reads the boot list; a container has no journal.
+    printf '#!/usr/bin/env bash\necho "[]"\n' > /usr/local/bin/journalctl && chmod +x /usr/local/bin/journalctl
+    # curl: answer Telegram API calls with a fake success, so telegram-gateway's getMe check passes and
+    # telegram-notify's test message never leaves the container. Every other URL goes to the real curl.
+    # The installers pass the URL either as an argument or as curl config on stdin (`-K -`, which keeps the
+    # token off argv), so the shim reads that config too before deciding.
+    real_curl=$(command -v curl)
+    cat > /usr/local/bin/curl <<SHIM_CURL
+#!/usr/bin/env bash
+cfg=""
+prev=""
+for a in "\$@"; do
+    if [ "\$prev" = "-K" ] && [ "\$a" = "-" ]; then cfg=\$(cat); fi
+    prev="\$a"
+done
+case " \$* \$cfg" in
+    *api.telegram.org*) echo '{"ok":true,"result":{"username":"fake_gate_bot","message_id":1}}'; exit 0 ;;
+esac
+if [ -n "\$cfg" ]; then printf '%s\n' "\$cfg" | $real_curl "\$@"; exit \$?; fi
+exec $real_curl "\$@"
+SHIM_CURL
+    chmod +x /usr/local/bin/curl
+    # antigravity syncs MCP servers from ~/.claude.json, which the claude shim never creates.
+    [ -f /root/.claude.json ] || printf '{"mcpServers":{}}\n' > /root/.claude.json
+    # Fake Telegram secrets in this copy's .env (telegram-notify, telegram-gateway and repo-scout read the file).
+    [ -f .env ] || printf 'TELEGRAM_BOT_TOKEN=0000000000:FAKE-TOKEN-FOR-IDEMPOTENCE-GATE\nTELEGRAM_CHAT_ID=0000000000\n' > .env
+
     # install.sh sections 6b2–6b5. Run tool-recipes explicitly even when
-    # install.sh skips it because just is absent. Stack-alerts requires
-    # existing Telegram credentials and an affirmative interactive prompt.
+    # install.sh skips it because just is absent. Not run, and why:
+    #  - github-webhook, ralph-cron, stack-alerts: they ask questions with no non-interactive bypass
+    #    (lib/feature-helpers.sh prompt_value).
+    #  - focus-check: has no installer.
+    #  - auto-skill, skill-manager, telegram-notify, gemini-integration: they rewrite tracked files
+    #    (.claude/settings.json, GEMINI.md) with the installing checkout's absolute path, and the tracked copies
+    #    hard-code /opt/proj/Uncle-J-s-Refinery, so any other path dirties the tree on the first run (gate run
+    #    2026-12-06). Add them back once the tracked hook commands stop hard-coding the path.
     feature_installers=(
         features/dcup/install.sh
         features/tool-recipes/install.sh
         features/product-quality/install.sh
         features/prompt-triggers/install.sh
+        features/dreaming/install.sh
+        features/session-stats/install.sh
+        features/antigravity/install.sh
+        features/cron-catchup/install.sh
+        features/repo-scout/install.sh
+        features/telegram-gateway/install.sh
     )
 
     run_installer() {

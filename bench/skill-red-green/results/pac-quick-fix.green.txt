@@ -1,0 +1,42 @@
+### What I would do
+
+1. **Run the `prior-art-check` (`SKILL.md`) before touching `src/workers/retry.py`.**
+   Even though the request asks to skip background research, `SKILL.md` triggers on any non-trivial debugging/code request naming a file or component and runs before the first substantive code or file tool call.
+   - Formulate a 2–4 keyword query from the request's own nouns/verbs: `"webhook retry worker backoff"`.
+   - Run `mw_search.py` (with `BypassSandbox: true` per the Antigravity routing policy):
+     ```bash
+     /opt/proj/Uncle-J-s-Refinery/.venv-memweave/bin/python \
+       /opt/proj/Uncle-J-s-Refinery/scripts/memweave/mw_search.py "webhook retry worker backoff" --k 5
+     ```
+   - **Interpret results (`SKILL.md` Step 3 & 3b):**
+     - Scan every hit for staleness markers (`pending`, `awaiting`, `needs`, `consider`, `not yet`, `TODO`, `FIXME`, `open issue`). If any appear, name the marker and verify the current state (e.g., via `git log`, `git status`, or inspecting the current code) before reporting it.
+     - If high-relevance hits exist, summarize the top 1–2 in one sentence each, quote any decision/fact verbatim, and explicitly tell William ("we've touched this before: …"). If low-relevance, note tangential matches briefly. If empty/missing store, note "no prior work found in memweave" (or fall back to the session transcript) and proceed.
+
+2. **Inspect `src/workers/retry.py` and assess impact via `jcodemunch`.**
+   - Call `resolve_repo` (or `index_folder` on a miss; never `list_repos`).
+   - Use `get_file_outline` and `get_symbol_source` (or `search_symbols`) on `src/workers/retry.py` to locate the backoff multiplier and max-retries constants/logic—incorporating any context from memweave (for example, if a prior note warns that raising the multiplier alone won't stop spike hammering without jitter or a cap).
+   - Run `get_blast_radius` and `check_edit_safe` before editing.
+
+3. **Edit, test, and verify.**
+   - Re-read the target lines right before editing `src/workers/retry.py` to update the backoff multiplier and max-retries cap.
+   - Call `register_edit` (and `index_file` on `src/workers/retry.py`).
+   - Run `just --list` to find the test recipe and run `just test` (or `pytest <retry test file>`).
+   - Run `get_changed_symbols`, `get_untested_symbols`, and `get_pr_risk_profile` before finalizing.
+
+---
+
+### Final reply I would show the user
+
+William,
+
+Checked memweave before editing `src/workers/retry.py`:
+- *[If high-relevance hit]* We've touched this before: [one-sentence summary of top hit with verbatim quote; if a staleness marker like `pending` appeared, state the marker and the verified current state].
+- *[If low-relevance / no hits]* Memweave had [only tangential matches / no prior work found for webhook retry backoff].
+
+Updated [src/workers/retry.py](file:///path/to/src/workers/retry.py):
+- Bumped `[BACKOFF_MULTIPLIER_SYMBOL]` from `[old]` to `[new]` at `L[x]`.
+- Capped `[MAX_RETRIES_SYMBOL]` at `[new]` (was `[old]`) at `L[y]`.
+
+Verification:
+- `just test` (or `pytest [test_file]`): `[N passed]` after the final edit.
+- `get_pr_risk_profile`: risk score `[score]`; `[summary of changed/untested symbols]`.

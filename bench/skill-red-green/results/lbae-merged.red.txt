@@ -1,0 +1,41 @@
+### What I would do
+
+1. **Index & orient (MCP first, no `list_repos` / `doc_list_repos`)**
+   - Call `resolve_repo` (jcodemunch) and `doc_resolve_repo` (jdocmunch) for this workspace; on a miss, run `index_folder` / `index_local` (with `name=` and `path=`).
+   - Check `jdocmunch` (`search_sections`, `search_titles`, `get_section`) for `HANDOFF`, `ROADMAP`, postmortems, or evaluation docs covering the prior job-loss incident and SwiftQueue evaluation.
+   - Note that `memweave` (`memory_search`) is disabled in this environment ("No memory search") and only this repo is present, so if the prior evaluation lives only in cross-project chat memory (`~/.uncle-j-memory`), I'll flag that gap rather than guessing.
+
+2. **Inspect the candidate PR & existing queue**
+   - Run read-only `git` commands (`BypassSandbox: true`, one bare command per call, no pipes/chaining): `git status`, `git log -n 10 --oneline`, and `git diff --stat <base>..HEAD` to scope the PR.
+   - Use `jcodemunch` (`get_changed_symbols`, `get_pr_risk_profile`, `search_symbols`, `get_symbol_source`, `check_references`, `get_blast_radius`) to map how the PR wires SwiftQueue into the 12-worker setup and existing embedded queue.
+   - If the diff or docs are large, skim them with `ask_local` (`summarize_local`) and save structured findings to `/home/bill/.cache/agy-scratch/red-e782c1a7/swiftqueue-pr-assessment.md`.
+
+3. **Verify SwiftQueue behavior against our failure modes**
+   - Use `context7` (`resolve-library-id`, `query-docs`)—or `fetch` (`raw: true`) if `context7` misses—to check SwiftQueue's actual behavior on:
+     - **12-worker concurrency**: locking/broker model, connection/write contention, lease/visibility timeouts, duplicate delivery, and whether the 3x single-process benchmark is bottlenecked under 12 workers.
+     - **Restart durability**: persistence backend, `fsync`/WAL guarantees, ack-on-complete vs. ack-on-fetch, SIGTERM graceful drain, and orphan/crash recovery (the exact gap that caused prior job loss).
+     - **Shadow trial isolation**: dual-write/mirroring without side effects, separate storage/namespace, kill switch/feature flag, and error isolation so SwiftQueue failures can't degrade the embedded queue.
+
+4. **Check tests & durability**
+   - Run `just --list` (`BypassSandbox: true`) to see project recipes; run the relevant test suite (`just test` or `pytest <files>`). Never invent or extrapolate passing results.
+   - Record the assessment and decision-ready summary in `/home/bill/.cache/agy-scratch/red-e782c1a7/swiftqueue-shadow-checklist.md` (and propose updating `HANDOFF`/`ROADMAP` rather than relying on chat history).
+
+---
+
+### Final reply to William
+
+William — here's the quick assessment for chat, plus two blockers to flag before you rely on this thread.
+
+**1. Don't rely on finding this thread later**
+- Chat transcripts for non-stack repos aren't indexed into `~/.uncle-j-memory` until the **02:30** nightly cron, and `memweave` isn't available in this session.
+- Decisions belong in the repo's `HANDOFF` / `ROADMAP` (or an ADR/PR comment), not a chat thread.
+
+**2. Missing prior evaluation**
+- Because `memory_search` isn't available here, I can't pull the prior evaluation from cross-project chat memory unless it's committed in repo docs (`HANDOFF`, `ROADMAP`, or `docs/`). Link or commit it if you want it factored into the sign-off.
+
+**3. What the candidate PR must prove before the 12-worker shadow trial**
+- **1-process 3x ≠ 12 workers:** A single-process benchmark ignores lock/broker contention, lease/heartbeat overhead, and duplicate-delivery handling across 12 concurrent workers.
+- **Restart durability:** Verify ack-after-completion (not ack-on-fetch), durable persistence (`fsync`/WAL), graceful `SIGTERM` drain, and crash/orphan recovery—otherwise we repeat the prior job loss.
+- **Shadow isolation:** Confirm SwiftQueue runs behind a kill switch with isolated storage, no duplicate side effects, and caught exceptions so a SwiftQueue failure can't impact the embedded queue.
+
+**Next step:** Point me to the PR branch/commit (and any repo doc with the prior evaluation), and I'll run the PR diff/risk check, verify SwiftQueue's 12-worker and restart semantics, and write the summary into `HANDOFF` / `ROADMAP`.
