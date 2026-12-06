@@ -162,8 +162,13 @@ def _default_repo_cwd(tmp_path_factory: pytest.TempPathFactory) -> Any:
     """Provide a clean temp clone as default cwd so existing tests don't depend on caller cwd."""
     global _DEFAULT_CWD
     _DEFAULT_CWD = _init_git_repo_with_origin(tmp_path_factory.mktemp("default_repo"))
+    _git(_DEFAULT_CWD, "branch", "feat/x")
     yield
     _DEFAULT_CWD = None
+
+
+def _git(clone: Path, *args: str) -> None:
+    subprocess.run(["git", *args], cwd=clone, check=True, capture_output=True)
 
 
 def _make_repo_with_branch(
@@ -541,7 +546,7 @@ def test_runbook_gate_accepts_touched_readme(tmp_path: Path) -> None:
 def test_runbook_gate_accepts_existing_doc_that_names_entry_point(tmp_path: Path) -> None:
     clone, _ = _make_repo_with_branch(
         tmp_path, {"scripts/new.sh": "#!/bin/sh\n"},
-        base_files={"docs/x.md": f"Run `new.sh`.\n\n{COMPLETE_RUNBOOK}"},
+        base_files={"docs/x.md": f"Run `scripts/new.sh`.\n\n{COMPLETE_RUNBOOK}"},
     )
     proc, posts = _open_runbook_pr(clone / "scripts")
     assert proc.returncode == 0, proc.stdout + proc.stderr
@@ -609,6 +614,178 @@ def test_runbook_gate_allows_edit_to_existing_script(tmp_path: Path) -> None:
     proc, posts = _open_runbook_pr(clone)
     assert proc.returncode == 0, proc.stdout + proc.stderr
     assert [post.body["body"] for post in posts] == ["Original body"]
+
+
+@pytest.mark.parametrize("line, command", [
+    ("0 3 * * * python3 scripts/nightly.py", "scripts/nightly.py"),
+    ("@daily just nightly", "just nightly"),
+])
+def test_runbook_schedule_requires_command_in_section(tmp_path: Path, line: str, command: str) -> None:
+    clone, _ = _make_repo_with_branch(
+        tmp_path, {"jobs": line + "\n"},
+        base_files={"README.md": f"Overview of `{command}`.\n\n{COMPLETE_RUNBOOK}"},
+    )
+    proc, posts = _open_runbook_pr(clone)
+    assert proc.returncode == 1 and "jobs (schedule)" in proc.stdout
+    assert not posts
+
+    documented = tmp_path / "documented"
+    documented.mkdir()
+    clone, _ = _make_repo_with_branch(
+        documented, {"jobs": line + "\n"},
+        base_files={"README.md": COMPLETE_RUNBOOK.replace("Run it", f"Run `{command}`")},
+    )
+    proc, posts = _open_runbook_pr(clone)
+    assert proc.returncode == 0 and len(posts) == 1
+
+
+@pytest.mark.parametrize("head_location", ["local", "remote", "fetch-failure"])
+def test_runbook_uses_requested_head_and_fetches_base(tmp_path: Path, head_location: str) -> None:
+    clone, _ = _make_repo_with_branch(tmp_path, {"scripts/new.sh": "#!/bin/sh\n"})
+    _git(clone, "checkout", "main")
+    if head_location == "remote":
+        _git(clone, "push", "origin", "feat/x")
+        _git(clone, "branch", "-D", "feat/x")
+    elif head_location == "fetch-failure":
+        _git(clone, "remote", "set-url", "origin", str(tmp_path / "missing.git"))
+    else:
+        _git(clone, "commit", "--allow-empty", "-m", "Advance origin main")
+        _git(clone, "push", "origin", "main")
+        _git(clone, "update-ref", "refs/remotes/origin/main", "main^")
+    proc, posts = _open_runbook_pr(clone)
+    message = "could not fetch origin main" if head_location == "fetch-failure" else "scripts/new.sh"
+    assert proc.returncode == 1 and message in proc.stdout + proc.stderr
+    assert not posts
+    if head_location == "local":
+        _git(clone, "merge-base", "--is-ancestor", "main", "origin/main")
+
+
+@pytest.mark.parametrize("destination", ["scripts/new.sh", "features/x/install.sh"])
+def test_runbook_triggers_on_renamed_or_copied_entry_point(tmp_path: Path, destination: str) -> None:
+    clone = _init_git_repo_with_origin(tmp_path, {"old.sh": "#!/bin/sh\n"})
+    _git(clone, "checkout", "-b", "feat/x")
+    (clone / destination).parent.mkdir(parents=True)
+    _git(clone, "mv", "old.sh", destination)
+    _git(clone, "commit", "-m", "Move entry point")
+    proc, posts = _open_runbook_pr(clone, extra_env={"GITEA_PR_GATE_OVERRIDE": "1"})
+    assert proc.returncode == 1 and f"triggered by {destination}" in proc.stdout
+    assert not posts
+
+    # Editing the copy source makes Git report C100 for the destination.
+    _git(clone, "checkout", "-b", "copy", "main")
+    source = clone / "old.sh"
+    (clone / destination).parent.mkdir(parents=True, exist_ok=True)
+    (clone / destination).write_bytes(source.read_bytes())
+    source.write_text("#!/bin/sh\necho changed\n", encoding="utf-8")
+    _git(clone, "add", "old.sh", destination)
+    _git(clone, "commit", "-m", "Copy entry point")
+    _git(clone, "branch", "-f", "feat/x", "copy")
+    proc, posts = _open_runbook_pr(clone, extra_env={"GITEA_PR_GATE_OVERRIDE": "1"})
+    assert proc.returncode == 1 and f"triggered by {destination}" in proc.stdout
+    assert not posts
+
+
+@pytest.mark.parametrize("declaration, kind", [
+    ('deploy env="prod":\n    @true\n', "recipe deploy"),
+    ("mod deploy\n", "module deploy"),
+])
+def test_runbook_detects_default_parameter_and_module(tmp_path: Path, declaration: str, kind: str) -> None:
+    clone, _ = _make_repo_with_branch(tmp_path, {"justfile": declaration})
+    proc, posts = _open_runbook_pr(clone)
+    assert proc.returncode == 1 and kind in proc.stdout
+    assert not posts
+
+
+def test_runbook_ignores_existing_recipe_header_edit(tmp_path: Path) -> None:
+    clone, _ = _make_repo_with_branch(
+        tmp_path, {"justfile": "deploy env:\n    @true\n"},
+        base_files={"justfile": "deploy:\n    @true\n"},
+    )
+    proc, posts = _open_runbook_pr(clone)
+    assert proc.returncode == 0 and len(posts) == 1
+
+
+@pytest.mark.parametrize("line, is_schedule", [
+    ("1 2 3 4 5", False),
+    ("# uncle-j-nightly", True),
+    ("@daily bash scripts/nightly.sh", True),
+    ("@hourly cd /opt/project && just update", True),
+    ("@reboot /opt/project/scripts/start.sh", True),
+    ("@weekly python3 scripts/cleanup.py", True),
+])
+def test_runbook_distinguishes_cron_from_numeric_text(tmp_path: Path, line: str, is_schedule: bool) -> None:
+    clone, _ = _make_repo_with_branch(tmp_path, {"jobs": line + "\n"})
+    proc, posts = _open_runbook_pr(clone)
+    assert proc.returncode == int(is_schedule)
+    assert ("jobs (schedule)" in proc.stdout) == is_schedule
+    assert len(posts) == int(not is_schedule)
+
+
+@pytest.mark.parametrize("content, executable", [
+    ("if __name__ == '__main__':\n    pass\n", True),
+    ('# if __name__ == "__main__":\n', False),
+    ('note = """\nif __name__ == "__main__":\n"""\n', False),
+])
+def test_runbook_recognizes_real_python_main_guard(tmp_path: Path, content: str, executable: bool) -> None:
+    clone, _ = _make_repo_with_branch(tmp_path, {"bin/new.py": content})
+    proc, posts = _open_runbook_pr(clone)
+    assert proc.returncode == int(executable)
+    assert len(posts) == int(not executable)
+
+
+@pytest.mark.parametrize("files, reference", [
+    ({"scripts/new.sh": "#!/bin/sh\n"}, "other/new.sh"),
+    ({"justfile": "clean:\n    @true\n"}, "clean"),
+])
+def test_runbook_requires_full_entry_point_or_just_invocation(
+    tmp_path: Path, files: dict[str, str], reference: str,
+) -> None:
+    clone, _ = _make_repo_with_branch(
+        tmp_path, files, base_files={"README.md": COMPLETE_RUNBOOK.replace("Run it", f"Run `{reference}`")},
+    )
+    proc, posts = _open_runbook_pr(clone)
+    assert proc.returncode == 1 and "runbook gate triggered" in proc.stdout
+    assert not posts
+
+
+@pytest.mark.parametrize("heading", ["### Notes", "#### Example", "Notes\n-----", "####"])
+def test_runbook_heading_ends_previous_step(tmp_path: Path, heading: str) -> None:
+    clone, _ = _make_repo_with_branch(tmp_path, {
+        "scripts/new.sh": "#!/bin/sh\n",
+        "README.md": COMPLETE_RUNBOOK.replace("Copy the script", f"{heading}\nCopy the script"),
+    })
+    proc, posts = _open_runbook_pr(clone)
+    assert proc.returncode == 1 and "empty Install" in proc.stdout
+    assert not posts
+
+
+@pytest.mark.parametrize("original, replacement, problem", [
+    *[("Copy the script into place.", value, "empty Install")
+      for value in ("TBD", "-", "TODO", "n/a", "<!-- TODO -->", "...")],
+    ("Set `INPUT_PATH`.", "No settings to configure.", "Configure needs"),
+    *[("Set `INPUT_PATH`.", f"Set `{knob}`.", "")
+      for knob in ("TIMEOUT=60", "--timeout=60", "-c", "config/foo.toml", "$FOO_DIR")],
+])
+def test_runbook_requires_substantive_steps_and_accepts_real_knobs(
+    tmp_path: Path, original: str, replacement: str, problem: str,
+) -> None:
+    clone, _ = _make_repo_with_branch(tmp_path, {
+        "scripts/new.sh": "#!/bin/sh\n",
+        "README.md": COMPLETE_RUNBOOK.replace(original, replacement),
+    })
+    proc, posts = _open_runbook_pr(clone)
+    assert proc.returncode == int(bool(problem))
+    assert problem in proc.stdout
+    assert len(posts) == int(not problem)
+
+
+def test_runbook_inline_backticks_do_not_open_fence(tmp_path: Path) -> None:
+    clone, _ = _make_repo_with_branch(tmp_path, {
+        "scripts/new.sh": "#!/bin/sh\n",
+        "README.md": COMPLETE_RUNBOOK.replace("Copy the script into place.", "```copy```"),
+    })
+    proc, posts = _open_runbook_pr(clone)
+    assert proc.returncode == 0 and len(posts) == 1
 
 
 # ── q40/q49 (2026-12-06): a read that gets no answer while waiting is transient ─────────────────────────────────────

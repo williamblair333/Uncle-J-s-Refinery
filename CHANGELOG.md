@@ -4,7 +4,7 @@
 
 ## 2026-12-06 — runbook gate on gitea_pr open
 
-- **Added:** `scripts/gitea_pr.py open` requires a Runbook section (Get inputs / Install / Configure / Verify / Undo) in a repo doc for PRs that add a recipe, entry point, hook, schedule or feature installer. Override with `GITEA_PR_NO_RUNBOOK=<reason>`. 20 new tests in `tests/test_gitea_pr.py`.
+- **Added:** `scripts/gitea_pr.py open` requires a Runbook section (Get inputs / Install / Configure / Verify / Undo) in a repo doc for PRs that add a recipe, entry point, hook, schedule or feature installer. Override with `GITEA_PR_NO_RUNBOOK=<reason>`. 20 tests, plus 38 regression cases from the review (schedule-only bypass, --head ignored, rename bypass, basename matching, step stealing, hollow steps and knob regex, recipe/cron/main-guard detection, inline fences). All 38 were red on the first version.
 ## 2026-12-06 — just recipes pass every argument as its own word
 
 - **Fixed:** 48 recipes interpolated `{{args}}` into the shell line, so an argument holding an apostrophe broke the command (`just agy "it's here"`) and one holding a space was split in two. They now use `[positional-arguments]` + `"$@"`. `recall` and `hook-bench-export` use `quote()`. The ratchet in `tests/test_past_incidents.py` is now empty. A second test requires `[positional-arguments]` on every variadic recipe and fails on `{{args}}` or `{{quote(args)}}`, because `quote(args)` would join the arguments into one.
