@@ -4,6 +4,12 @@
 
 - A new doc path or `just` recipe that doesn't exist now fails `tests/test_doc_claims.py`. Fix the doc, or, for a deliberate outside reference, add `doc|path|claim|reason` to `bench/doc-claims-baseline.txt`. After #557 lands, update STANDARDS docs-match-code evidence to name this checker (left out here to avoid a conflict on the same line).
 
+## 2026-12-06 — jsonl readers ready for rotation (rotation itself not on yet)
+
+- The digest, rate limits and offload report read rotated `.gz` archives of the jsonl feeds; a truncated archive is skipped and noted, not fatal. Next: the config PR that lets `rotate_state.py` rotate those feeds. It must lift the script's own `.jsonl` refusal and show that copytruncate's small window (a write landing between copy and truncate is lost) is acceptable for counts-only feeds, or rotate by rename instead.
+## 2026-12-06 — guard fire benches: surface-write-guard is mostly false hits
+
+- On 14 days of real fires, 72% of surface-write-guard's blocks were false (appends to test files, writes under the scratchpad), and those blocks drove 8 of 25 sessions to a detour. grep-guard is 32% false (docs, data and run-output files). edit-surface-guard is 5% false. For the hook review (hooks are frozen): narrowing surface-write-guard's surface list to real runtime surfaces would remove most of its fires. Labels and samples stay local (stage4 guard-fire files).
 ## 2026-12-06 — red/green bench: 17 skills covered
 
 - 5 more skills have red/green cases (all show the skill is needed and works). 70 of 87 global skills still have none; the next by use are prior-art-check, product-focus-review, first-run-gate, referee and auditor.

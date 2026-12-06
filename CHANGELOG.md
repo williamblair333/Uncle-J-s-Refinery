@@ -6,6 +6,13 @@
 
 - **Added:** `scripts/doc_claims.py` (`just doc-claims`, `tests/test_doc_claims.py`): every backticked repo path and every `just <recipe>` in README.md, CLAUDE.md, AGENTS.md and the top-level docs/*.md must exist. A bare file name passes if some tracked file has that name, a partial path if a tracked path ends with it, and a path git would ignore (state/, *.env, settings.local.json) counts as a runtime file. Placeholders, review/, MIME types and dated plans under docs/superpowers/ and docs/proposals/ are out of scope. The test fails only on misses not in `bench/doc-claims-baseline.txt`; today's 74 (82 occurrences) are all references outside this repo (upstream sources, other repos, model and install dirs, Windows-only files, history), each with its reason. No doc line needed fixing.
 
+## 2026-12-06 — jsonl feed readers see rotation archives
+
+- **Changed:** the weekly digest (delegate and workaround-scan feeds), the rate limits (delegate and self-check-outcomes) and `offload_report.py` now read a feed's rotation archives (`<name>.YYYYMMDD[-HHMMSS].gz`, as `rotate_state.py` writes them) plus its live file, so a multi-week window survives a rotation. `qf_weekly_digest.rotated_paths` / `read_rotated` are the shared helpers; parse warnings name the archive they came from, and an unreadable or truncated archive is skipped with a note instead of blanking the feed. Nothing rotates the jsonl feeds yet: that's a separate config change, after this.
+## 2026-12-06 — real-fire benches for the three busiest guards
+
+- **Added:** `scripts/guard_fire_bench.py` (report-only): `rate` (fires against the calls each guard's matcher sees), `sample` (real fires joined to transcripts, kept only when the call matches the log line's own detail; writes outside the repo, 0600), `score` (TRUE/FALSE/UNSURE with a 95% interval). No hook changed.
+- **Result (14 days, 25 verified fires each, blind labels):** grep-guard fires on 4.6% of Bash calls, 32% of them false; surface-write-guard 2.1%, 72% false (mostly appends to test files and scratch writes); edit-surface-guard 3.6% of Edit/Write calls, 5% false.
 ## 2026-12-06 — red/green bench: the next 5 most-used skills
 
 - **Added:** 5 cases for session-status-briefing, think-wider, gttp, post-audit-memory-capture and product-brief, which rank 1 to 5 by Skill invocations across all transcripts among global skills that had no case. All 5 grade red FAIL / green pass; 0 green failures across the bench. No grader changes.
