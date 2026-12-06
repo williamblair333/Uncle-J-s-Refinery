@@ -2,6 +2,12 @@
 
 ---
 
+## 2026-12-05 — rotation cron logs its output; mtw2-public in the drift audit
+
+- **Changed:** `scripts/rotate_state.py --print-cron` adds `>> state/qf-state-rotation.log 2>&1`, like the other QF crons, and that log rotates itself (`config/state-rotation.txt`). `--install-cron` now replaces an older tagged line in place, keeping every other job byte for byte, instead of saying "already present".
+- **Fixed:** the rotation tests built their environment before the fake `crontab` went on PATH, so a first run rewrote the live `qf-state-rotation` line; it was restored at once. `run()` now builds the environment per call, and the fake asserts it is the `crontab` in use.
+- **Changed:** `config/qf-drift-repos.txt` adds `mtw2-public` (push whitelist `bill`); re-baseline once at merge.
+
 ## 2026-12-05 — ask-gate passes live physical-system approvals
 
 - **Changed:** `scripts/ask_gate.py` treats approvals for changes to a live physical system as outward-facing (`just apply`, "the real TV", "live house"…, read over the question's last paragraph), so they pass untouched. The 14-day bench found all 3 of its fires were hearth asking OK for live-house changes. Replay: 3 fires → 0, nothing else changed.

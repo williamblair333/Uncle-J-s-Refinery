@@ -1,5 +1,10 @@
 # Handoff — Uncle J's Refinery
 
+## 2026-12-05 — rotation cron log; mtw2-public in the drift audit
+
+- After merge: run `python3 scripts/rotate_state.py --install-cron` once. It now replaces the old `qf-state-rotation` line with the logging form and leaves every other job alone; save `crontab -l` first and diff after (one line changes). Then `bash scripts/qf-drift-audit.sh --update-baseline` once for `mtw2-public`.
+- Lesson: a test that fakes a system command must put the fake on PATH before it builds the subprocess environment. The first run of these tests used the real `crontab` and rewrote the live line (restored within minutes, diff-checked).
+
 ## 2026-12-05 — ask-gate: live physical-system approvals pass
 
 - Bench (qf-drop/stage4/stop-hook-benches.md): ask-gate fired 3 times in 14 days, all on hearth asking William's OK for live-house changes (`just apply`, switching the real TV on). Hearth's hard rule requires that OK every time, and each forced retry kept the question, so the gate cost a turn and changed nothing.

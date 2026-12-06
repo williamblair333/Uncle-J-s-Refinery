@@ -10,5 +10,6 @@ file state/session-start-autofix.log 1M 3
 file state/dreaming.log 1M 3
 file state/stack-alerts.log 1M 3
 file state/tools-sync.log 1M 3
+file state/qf-state-rotation.log 1M 3
 file ~/.claude/state/mcp-tool-log.txt 1M 3
 dir state/agy-logs 30d -

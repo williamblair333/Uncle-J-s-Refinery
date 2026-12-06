@@ -27,6 +27,7 @@ magicians-almanac-web
 marketing-kit
 moneymaker
 mtw2
+mtw2-public            # push whitelist [bill], created by William 2026-12-05
 neraas
 partikus
 patentengine
