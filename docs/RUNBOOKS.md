@@ -23,6 +23,7 @@ For operators setting up, checking, or removing the Refinery’s quality-framewo
 - [Hook bench](#hook-bench)
 - [Lock drift](#lock-drift)
 - [Doc claims](#doc-claims)
+- [Changelog and handoff fragments](#changelog-and-handoff-fragments)
 - [Clean-install gate](#clean-install-gate)
 - [Idempotence gate](#idempotence-gate)
 - [sudo-handoff-check Stop hook](#sudo-handoff-check-stop-hook)
@@ -389,6 +390,10 @@ All four accept `--repo`, defaulting to unset. It takes precedence over `GITEA_R
 
 For `open`, the clean-machine gate checks changes against the local origin base ref. If installer, hook or settings files match the source’s gate patterns, the helper requires `.first-run-gate/report.json` with JSON fields `state` equal to `pass` and `git_head` equal to the full current HEAD. Produce this report with `python3 features/product-quality/first_run_gate.py .` (the clean-install gate, `just install-gate`, does not write it). `GITEA_PR_GATE_OVERRIDE` defaults to empty. A value of 1 permits opening without the matching pass and records the override in the PR body. The helper refuses empty and duplicate PRs.
 
+The `open` runbook gate requires a Runbook section in the top-level README, a Markdown page under `docs/`, or a changed nested README. That section must name each new entry point, recipe, and scheduled command, or name the timer unit for an `OnCalendar=` schedule. Use a changed document for schedules with no identifiable command. Include Get inputs, Install, Configure, Verify, and Undo. Set `GITEA_PR_NO_RUNBOOK` to a reason to override this gate and record the reason in the PR body.
+
+**Known limits.** The cron parser does not inspect commands inside `$(...)` in arguments, and command matching can distinguish `"$HOME"/x` from `$HOME/x` when quoting differs. The gate cannot see a cron line that a script echoes into `/etc/cron.d` at run time. Shebang scripts outside `scripts/`, `bin/`, and `features/*/` (for example, under `tools/`) do not count as executable entry points. Escaped backticks combined with HTML comments can confuse the Markdown parser. For the companion push hook, `jq` can return junk with exit status 0, and an stdin payload of `{}` supplies no `tool_input` for the hook to inspect.
+
 #### Verify
 
 Run `python3 scripts/gitea_pr.py wait-ci "<sha>"`. A successful CI state prints `success` from the returned state. This command prints any terminal state and exits 0, so check the state itself. A deadline prints `DEADLINE` and exits 1. Opening prints `opened PR #{number}`. A confirmed merge normally prints `merged PR #{pr}`. Exit 1 covers refusals, deadlines and handled API errors or unknown merge outcomes. Argument errors exit 2.
@@ -576,6 +581,31 @@ Run `python3 scripts/doc_claims.py --baseline bench/doc-claims-baseline.txt --js
 #### Undo
 
 Nothing installed; delete a newly generated baseline or captured report if you want. Restore the earlier baseline if you overwrote it. There is no cron or feature tag.
+
+## Changelog and handoff fragments
+
+### Get inputs
+
+Use the date, a short topic, and the full changelog or handoff entry for the PR.
+
+### Install
+
+Use Python 3 and Just from the checkout root. The compiler comes with the checkout.
+
+### Configure
+
+The `mandatory` list in `.session-end.yml` names the documents the guards check when code changes.
+
+1. Write each full entry in `changelog.d/` or `handoff.d/` as `YYYY-MM-DD-<topic>.md`. Start with `## YYYY-MM-DD — title` and stage the fragment with your PR.
+2. To roll up pending entries, run `just changelog` and commit the updated documents and fragment deletions.
+
+### Verify
+
+Run `just changelog-check`. It exits 1 while fragments are pending and 0 once they have been compiled. Review the inserted entries and deletions with `git diff` before committing the rollup.
+
+### Undo
+
+Revert the PR to undo its changes. Fragments are plain files. Reverting a rollup restores its fragments and removes the compiled entries.
 
 ## Clean-install gate
 
