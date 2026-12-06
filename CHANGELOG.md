@@ -6,6 +6,9 @@
 
 - **Added:** `docs/RUNBOOKS.md`: 21 runbooks, a must-act alerts section and the off-switch tag table, linked from the README Contents. Every flag and env var it names was checked present in that tool's code, and every off-switch tag a tool's code checks is named in its Configure step (with its scope). Review fixes: `gitea_pr open` needs `--body`/`--body-file`; only `first_run_gate.py` writes the gate report; L4 is zero events, not zero blocks.
 
+## 2026-12-06 — main checkout sync: health warns, `just sync-main` fixes the safe case
+
+- **Added:** `scripts/sync_main.py`. `--check` reports how far main is behind origin/main and which local files block the fast-forward. A plain run fetches and fast-forwards; when only uv.lock blocks, it delegates to `uv-lock-pr.py heal` (byte-identical only). Health step `check_main_sync`; recipe `just sync-main`. Tests: `tests/test_sync_main.py` (8).
 ## 2026-12-06 — regression tests for a third set of past incidents
 
 - **Added:** `tests/test_past_incidents_3.py`, five tests. `dream.sh`'s formatter runs on about 800 KB of traces with string observations. `pin-canary.sh` pins with no `claude` on PATH. With every MCP server down, health hints a restart and never `run:`. The three Langfuse checks skip when `LANGFUSE_PUBLIC_KEY` is absent. auto-maintain runs both reindexers non-fatally after its last committing step.
