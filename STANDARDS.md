@@ -126,7 +126,7 @@ standards:
     bar: No credential is tracked in git, and a scan of tracked files runs in CI
     why: the repo is mirrored to GitHub
     status: partial
-    evidence: just audit
+    evidence: just leak-scan runs scripts/tracked_leak_scan.py over every tracked file, and tests/test_tracked_leak_scan.py requires the real tree to scan clean. Partial until the CI step lands (a separate PR, since workflow files need William's break-glass)
   - id: kill-switch-per-feature
     area: operations
     bar: Every hook and cron can be switched off with one documented line, and health reports what's off
