@@ -1,3 +1,3 @@
-## 2026-12-06 — every merge goes through gitea_pr; the audit flags raw merges (A9)
+## 2026-12-06 — PR merge rule and raw-merge audit (A9)
 
-- **Added:** the rule is in RUNBOOKS (gitea_pr checks CI, refuses stale or unmergeable PRs, and never re-sends a merge POST blindly; a raw merge is a POST to the merge endpoint from another tool, or the web UI's button). `gitea_pr.py` merges now carry `Merged-by: gitea_pr.py` (Gitea's `MergeMessageField`), and the break-glass audit flags `raw_merge` for a merge into main after 2026-12-06 whose merge commit lacks that line. 17 tests red before; 223 pass.
+- RUNBOOKS directs routine PR merges through `gitea_pr.py`, which checks CI, refuses stale or unmergeable PRs, and never re-sends a merge POST blindly. Both `gitea_pr.py` and `break_glass.py` set their own `Merged-by:` line through Gitea's `MergeMessageField`. From `2026-12-07T00:00:00Z` inclusive, the audit flags `raw_merge` only for PRs merged into `main` without either marker. Existing break-glass flags still apply. The marker check serves as an honest-mistake detector. Anyone can type a marker, and a rebase or squash can carry it over.

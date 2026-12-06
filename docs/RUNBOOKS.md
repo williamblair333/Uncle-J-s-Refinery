@@ -354,7 +354,11 @@ Run `bash features/cron-catchup/install.sh --uninstall`. It removes both the mar
 
 ## gitea_pr
 
-**Rule:** Every PR merge goes through `scripts/gitea_pr.py` (`merge` or `merge-when-ready`). `gitea_pr` checks CI, refuses stale or unmergeable PRs, and never re-sends a merge POST blindly. A raw merge—a `POST` to `/api/v1/repos/<owner>/<repo>/pulls/<n>/merge` from `curl` or another tool, or the web UI's merge button—skips those checks and is flagged by the break-glass audit (`raw_merge`, after `2026-12-06`). To merge a PR by hand, run:
+**Merge rule.** Use `scripts/gitea_pr.py` (`merge` or `merge-when-ready`) for PR merges. Use `break_glass.py` for the documented break-glass procedure. `gitea_pr` checks CI, refuses stale or unmergeable PRs, and never re-sends a merge POST blindly. A direct `POST` to `/api/v1/repos/<owner>/<repo>/pulls/<n>/merge` or a merge through the web UI skips those checks.
+
+The audit checks only PRs merged into `main` at or after `2026-12-07T00:00:00Z` for `raw_merge`. It flags merges without either marker line, `Merged-by: gitea_pr.py` or `Merged-by: break_glass.py`. Break-glass merges still receive their usual audit flags. The `raw_merge` flag serves as an honest-mistake detector and is not a control. Anyone can type a marker into a merge message, and a rebase or squash can carry the marker over.
+
+To merge a PR by hand, run the following command.
 
 ```sh
 python3 scripts/gitea_pr.py merge <n>

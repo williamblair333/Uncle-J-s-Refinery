@@ -1,3 +1,3 @@
-## 2026-12-06 — merge only with gitea_pr (A9)
+## 2026-12-06 — PR merge rule and raw-merge audit (A9)
 
-- `python3 scripts/gitea_pr.py merge <n>` (or merge-when-ready). A web-UI or curl merge now shows up as `raw_merge` in the break-glass audit from 2026-12-07 on.
+- Use `python3 scripts/gitea_pr.py merge <n>` or `merge-when-ready` for routine PR merges. Use `break_glass.py` for the documented break-glass procedure. The audit flags `raw_merge` only for PRs merged into `main` at or after `2026-12-07T00:00:00Z` whose merge commit lacks both tools' marker lines. Existing break-glass flags still apply. The marker check serves as an honest-mistake detector. Anyone can type a marker, and a rebase or squash can carry it over.

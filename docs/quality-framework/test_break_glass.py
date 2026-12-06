@@ -100,6 +100,14 @@ class BreakGlassTests(unittest.TestCase):
         self.assertEqual(rc, 0)
         self.assertIn("RESTORED OK", err)
 
+        merge_payloads = [
+            body for method, path, body in self.calls
+            if method == "POST" and path == "/api/v1/repos/bill/demo/pulls/42/merge"
+        ]
+        self.assertEqual(merge_payloads, [
+            {"Do": "merge", "MergeMessageField": "Merged-by: break_glass.py"},
+        ])
+
         post_status_idx = next(
             i for i, (m, p, _) in enumerate(self.calls)
             if m == "POST" and p.endswith("/statuses/deadbeef")
