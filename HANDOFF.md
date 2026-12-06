@@ -5,6 +5,9 @@
 ## 2026-12-06 — host-status push (q60)
 
 - After merge: on dma64 run `python3 scripts/host_report.py --print-cron`, then `--install-cron`, then `--push` and `--read-all` to verify. lvo-330 and tc-vmh-03 by hand (commands in RUNBOOKS "Host report"). Wiring `--read-all` into dma64's health check is a follow-up.
+## 2026-12-06 — pre-mortem token can't be written with Write/Edit (q65)
+
+- edit-surface-guard checks the token path before anything else. Found by Codex while re-checking #583; it predates that PR. Takes effect after merge and `bash install-reliability.sh` (the installed hooks are copies).
 
 ## 2026-12-06 — grep-guard allows out-of-repo loops (q63 item 3)
 
