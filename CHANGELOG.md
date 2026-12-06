@@ -3,6 +3,9 @@
 ---
 
 
+## 2026-12-06 — gpu-mode: a host with no Ollama container still switches (q61)
+
+- **Fixed:** `just gpu mtw2` ran `docker stop ollama` under `set -e`; on a host with no Ollama container it stopped there, after turning the Klarheit timers off and before starting Heretic. `just gpu shared` had the same stop at `docker start ollama`, before the timers came back. Both now warn and carry on. 2 tests, red before the fix (found by the q57 incident tests). Review fix: only a missing container is skipped. If the container exists and won't stop (or still reports running), mtw2 exits before starting Heretic, since both together overflowed RAM on 11-24. 3 more tests red before.
 ## 2026-12-06 — credential-guard: a commit message may name the root home dir (q63 item 2, redo)
 
 - **Changed:** when the whole Bash command is `git [-C <dir>] commit` with known no-argument flags and `-m`/`--message` values bash can't expand (single quotes, or double quotes with no `$`, backtick or backslash), the message text is no longer matched. The `-C` dir, `-F` files, pathspecs and anything chained, piped or multi-line are judged as before. Replaces #584, whose shell/Python masking let 41 real reads through (agy review, each replayed). 79 tests: the 41 bypasses, 16 near-misses and 14 other prose commands stay denied; 8 commit-message cases are allowed (all red on main). Replay of 3,000 real Bash calls: 0 decisions changed. Review fix: `-a`/`--all` is no longer an allowed flag (it commits tracked changes the message may name), and a `-C` dir containing `~` or `$` is judged as before. 5 more near-miss cases.
