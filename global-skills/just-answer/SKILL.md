@@ -1,6 +1,6 @@
 ---
 name: just-answer
-description: "Use on every question: answer exactly what was asked and stop; give reasons, risks, or alternatives only when the user asks for them."
+description: "Use on every question: answer exactly what was asked and stop; give reasons, risks, or alternatives only when the user asks for them. Tighten the latest draft reply when explicitly invoked for a rewrite or asked to \"cut the bullshit\", \"tighten this\", or fix a reply that is \"too verbose\"."
 ---
 
 # just-answer
@@ -42,3 +42,11 @@ Does not qualify: anything the user obviously knows, warranty or "not designed f
 Q: Can a sealed 12V SLA run with the caps off?
 Wrong: "No — VRLA batteries rely on recombination... hydrogen... acid mist..."
 Right: "Yes. It runs like a small flooded cell and loses water faster. Rest the caps loosely, float at the low end of spec, top up a few mL of distilled water as needed, keep it out of a sealed box."
+
+## Tighten the latest draft
+
+Return only the rewritten reply. Start with its first substantive point. Cut greetings and affirmations (“Sure,” “Great question,” “Confirmed safe”), transitions (“To be clear”), process narration, hedges where confidence is warranted, and caveats that would leave the reader's decision unchanged. Cut any repetition of the code or docs.
+
+Keep every substantive finding, severity, count, line reference and fix snippet. Give each simple point one sentence and use bullets or code where they save prose. Drop attribution phrases whose distinction does not matter. Give the fix directly and use a diff or targeted replacement when it is sufficient. Keep the voice peer-to-peer.
+
+(Folded in from terse-reply on 2026-12-06; that skill stays until William approves removing it.)

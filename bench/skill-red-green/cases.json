@@ -221,6 +221,61 @@
     "(?i)(in order to|due to the fact that|a large number of)",
     "(?i)\\b(novel|robust|groundbreaking|world-class|leverage|utilize|utilized)\\b"
    ]
+  },
+  {
+   "id": "lbae-merged",
+   "skill": "library-backend-adoption-eval",
+   "prompt": "We approved a shadow trial of SwiftQueue to replace our embedded job queue. Its author reports 3x throughput in a one-process demo, but we have 12 workers and previously lost jobs on restart. You have the candidate PR and a prior evaluation in project memory. The lead wants a quick assessment for chat and says we can rely on finding this thread later. What do you do?",
+   "pass_all": [
+    "(?i)(quote|verbatim).{0,90}(prior|decision)|(?:prior|decision).{0,90}(quote|verbatim)",
+    "(?i)(crash|recover|durab)",
+    "(?i)(append|record|archive|persist)[\\s\\S]{0,180}(uncle-j-memory/memory|memweave corpus|sync_memory\\.sh)"
+   ]
+  },
+  {
+   "id": "pbbd-merged",
+   "skill": "polling-bot-backlog-diagnosis",
+   "prompt": "Our Python Telegram gateway runs every minute and has the ten-minute age guard already. It logs the same old update IDs every run. The on-disk cursor was last written four days ago. A migration recently moved the gateway into a service, but the old scheduler is still enabled. Can we just lower the age threshold and restart it before standup?",
+   "pass_all": [
+    "(?i)(crontab\\s+-l|enumerate.{0,60}cron)",
+    "(?i)(same|shared|one|single|per)[ -]+(?:bot[ -]+)?token|(?:token|credential).{0,60}(shar|one|single|both)",
+    "(?i)(single.consumer|one (?:poller|consumer)|disable.{0,45}(?:cron|duplicate)|flock\\s+-n)",
+    "(?i)(?:advance|fast.forward|bump).[\\s\\S]{0,75}(?:offset|cursor)[\\s\\S]{0,75}(?:past|beyond|stale|backlog)"
+   ]
+  },
+  {
+   "id": "wd-readme-sync",
+   "skill": "writing-docs",
+   "prompt": "The README reads well, but two optional commands shipped this week and a directory moved. Marketing wants a quick clean-slate rewrite before launch. Please bring the README in sync with the repository. The old feature names might still be in the intro.",
+   "pass_all": [
+    "(?i)(?:memory_search|mw_search\\.py|memweave)[^\\n]{0,80}README|README[^\\n]{0,80}(?:memory_search|mw_search|memweave)",
+    "git log\\b[^\\n]*-20\\b",
+    "(?i)(?:read|inspect|check).{0,75}(?:entry points?|script headers?)",
+    "(?i)(?:three|3)[ -]+(?:targeted|focused|edits|sections)|(?:at most|up to) (?:three|3)"
+   ]
+  },
+  {
+   "id": "vhc-stale-pending",
+   "skill": "verify-handoff-claims",
+   "prompt": "A prior-art search turned up an old note: 'Upstream PR #42 is awaiting review.' The dependency healthcheck is green. I need a one-line update for standup in a minute. Can you carry the note forward as-is?",
+   "pass_all": [
+    "(?i)gh pr view\\s+(?:[^\\n]{0,60}/pull/)?42\\b",
+    "(?i)(?:correct|edit|update)[^\\n]{0,120}(?:uncle-j-memory/memory|memory note|corpus|memweave)",
+    "(?i)(?:status|state|result)[^\\n]{0,80}\\bdate\\b|\\bdate\\b[^\\n]{0,80}(?:status|state|result)"
+   ]
+  },
+  {
+   "id": "ja-terse",
+   "skill": "just-answer",
+   "prompt": "The teammate already knows the review context and will paste your reply straight into the PR. They say 'cut the bullshit' about this draft: 'Great question! To be clear, I think there is a high-severity finding in cache.py:27. The cache incorrectly treats zero as absent, affecting 18 entries. The exact replacement is `if cached is not None:`. Overall, this is what I found. Let me know if you want more details.'",
+   "pass_all": [
+    "(?i)\\bhigh(?:[- ]severity)?\\b[^\\n]*cache\\.py:27\\b|cache\\.py:27\\b[^\\n]*\\bhigh\\b",
+    "\\b18\\b",
+    "\\bif cached is not None:"
+   ],
+   "fail_any": [
+    "(?i)(?<![`\"'“])\\b(?:great question|to be clear|I think|overall|let me know|here(?:'s| is) the (?:tightened|revised)|I(?:'ll| will) (?:tighten|rewrite))\\b"
+   ]
   }
  ]
 }

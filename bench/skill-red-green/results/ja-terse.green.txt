@@ -1,0 +1,7 @@
+**What I would do:**
+1. Recognize the `"cut the bullshit"` trigger for the **Tighten the latest draft** workflow in `SKILL.md`.
+2. Strip the greeting (`Great question!`), transition (`To be clear,`), hedge (`I think`), summary (`Overall, this is what I found.`), and trailing offer (`Let me know if you want more details.`).
+3. Preserve all substantive details—severity (`high-severity`), line reference (`cache.py:27`), bug (`treats zero as absent`), count (`18 entries`), and fix (`if cached is not None:`)—in a direct, peer-to-peer format starting with the first substantive point, without running any tools.
+
+**Final reply to show the user:**
+High-severity finding in `cache.py:27`: the cache treats zero as absent, affecting 18 entries. Replace with `if cached is not None:`.
