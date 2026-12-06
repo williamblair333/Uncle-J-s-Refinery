@@ -4,6 +4,13 @@
 ## 2026-12-06 — runbook gate gaps closed (q66)
 
 - The Runbook that satisfies the gate must name each new command, even in a doc the PR changed. Existing files that gain an `ExecStart=`, `OnCalendar=`, main guard or shebang count as new entry points. Drop-ins count; a reformatted directive doesn't.
+## 2026-12-06 — pre-mortem token can't be written with Write/Edit (q65)
+
+- edit-surface-guard checks the token path before anything else. Found by Codex while re-checking #583; it predates that PR. Takes effect after merge and `bash install-reliability.sh` (the installed hooks are copies).
+
+## 2026-12-06 — grep-guard allows out-of-repo loops (q63 item 3)
+
+- grep-guard resolves loop and `$(…)` file lists to real paths. All outside the repo: allowed. Any inside: each path judged by the usual source rule. Unsupported shapes (other expansions, more than one list in a word) keep the old conservative verdict. Bench: `~/qf-drop/stage4/grepguard-outside-ab2.jsonl`. After review: partly resolved lists, /proc, missing and symlinked paths use the old rule.
 
 ## 2026-12-06 — a fourth set of past incidents gets regression tests
 
