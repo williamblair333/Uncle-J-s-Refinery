@@ -350,3 +350,8 @@ pr-merge-when-ready +prs:
 [positional-arguments]
 host-report *args:
     python3 scripts/host_report.py "$@"
+
+# preview merged worktree cleanup (pass --apply to remove)
+[positional-arguments]
+worktree-cleanup *args:
+    python3 scripts/worktree_cleanup.py "$@"

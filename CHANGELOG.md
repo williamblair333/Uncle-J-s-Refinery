@@ -3,6 +3,10 @@
 ---
 
 
+
+## 2026-12-06 — worktree cleanup (A3)
+
+- **Added:** `just worktree-cleanup` (`scripts/worktree_cleanup.py`). Dry run by default: one KEEP/REMOVE line per worktree with its reason and tip sha. `--apply` fetches first, then removes only worktrees that are clean (a `.venv` link and `.first-run-gate/` don't count), unlocked, not the main checkout, and whose tip is already in `origin/main`; it uses `git worktree remove` and `git branch -d`, never force. Dry run on the live repo today: 69 REMOVE, the rest KEEP. 5 tests.
 ## 2026-12-06 — credential-guard: a commit message may name the root home dir (q63 item 2, redo)
 
 - **Changed:** when the whole Bash command is `git [-C <dir>] commit` with known no-argument flags and `-m`/`--message` values bash can't expand (single quotes, or double quotes with no `$`, backtick or backslash), the message text is no longer matched. The `-C` dir, `-F` files, pathspecs and anything chained, piped or multi-line are judged as before. Replaces #584, whose shell/Python masking let 41 real reads through (agy review, each replayed). 79 tests: the 41 bypasses, 16 near-misses and 14 other prose commands stay denied; 8 commit-message cases are allowed (all red on main). Replay of 3,000 real Bash calls: 0 decisions changed. Review fix: `-a`/`--all` is no longer an allowed flag (it commits tracked changes the message may name), and a `-C` dir containing `~` or `$` is judged as before. 5 more near-miss cases.
