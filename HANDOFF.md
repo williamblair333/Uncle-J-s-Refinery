@@ -2,7 +2,7 @@
 
 ## 2026-12-06 — gitea_pr merge --no-ci for repos without CI
 
-- `gitea_pr.py --repo bill/<repo> merge <pr> --no-ci` merges a repo that has no CI (qf-voice and others), where plain `merge` stops on "CI state is pending". It's allowed only when the default branch has no `.gitea/workflows` or `.github/workflows` files and the head has zero statuses. Any failed check refuses (fail closed). Same head pinning and lost-reply re-read as plain merge. No more raw-API merges for those repos.
+- `gitea_pr.py --repo bill/<repo> merge <pr> --no-ci` merges a repo that has no CI (qf-voice and others), where plain `merge` stops on "CI state is pending". It's allowed only when neither the PR's base ref nor its head commit has any CI file (`.gitea/workflows/**`, `.github/workflows/**`, `.forgejo/workflows/**`, `.gitea/scoped_workflows/**`, `.woodpecker/**`, `.woodpecker.y(a)ml`, `.drone.yml`; read through the recursive git tree, refusing if the tree is truncated or the ref is unreadable) and the head has zero statuses (Gitea's `statuses: null` counts as zero). Statuses are re-read just before the POST. `merge-when-ready --no-ci` applies the same checks per PR. Any failed check refuses (fail closed). Same head pinning and lost-reply re-read as plain merge. No more raw-API merges for those repos.
 ## 2026-12-06 — the main checkout can't silently fall behind
 
 - **Incident (fixed by the manager at 07:15):** the main checkout sat at #555 from about 04:34. auto-maintain's local uv.lock edit, byte-identical to #546's, made every `git pull --ff-only` abort, and the merge loop hid it behind `| tail -1`. `uv-lock-pr.py heal` would have fixed it, but it only runs at session start and at 03:00, and no session started. Hooks and crons ran pre-#557 code for about 2.7 h.

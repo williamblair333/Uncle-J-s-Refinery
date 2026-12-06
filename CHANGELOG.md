@@ -4,7 +4,7 @@
 
 ## 2026-12-06 — gitea_pr merge --no-ci
 
-- **Added:** `merge --no-ci` for repos with no workflow files on the default branch and no statuses on the head. Otherwise it refuses with `STOP:` and the reason. Six new tests in `tests/test_gitea_pr.py`.
+- **Added:** `merge --no-ci` (and `merge-when-ready --no-ci`) for repos with no CI files on the PR's base ref or head commit and no statuses on the head (live Gitea's `statuses: null` included). Statuses are re-checked just before the POST. Otherwise it refuses with `STOP:` and the reason. Six new tests in `tests/test_gitea_pr.py`.
 
 ## 2026-12-06 — main checkout sync: health warns, `just sync-main` fixes the safe case
 

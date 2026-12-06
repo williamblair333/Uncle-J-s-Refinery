@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Standard-library CLI for Gitea pull request workflows.
 
-Use merge --no-ci only when the default branch has no workflows and the head has no statuses.
+Use --no-ci only when the PR base and head have no workflows and the head has no statuses.
 """
 
 from __future__ import annotations
@@ -398,31 +398,43 @@ def _note_retries(count: int) -> None:
         print(f"{count} transient read error(s) retried while waiting")
 
 
-def _find_workflow(base_url: str, token: str, repo: str) -> str | None:
-    """Find a workflow file on the default branch, or raise if the check fails."""
-    repo_path = f"/api/v1/repos/{repo}"
-    code, data, _ = api_request(base_url, token, "GET", repo_path)
+def _base_commit_sha(base_url: str, token: str, repo: str, ref: str) -> str:
+    path = f"/api/v1/repos/{repo}/branches/{urllib.parse.quote(ref)}"
+    code, branch, _ = api_request(base_url, token, "GET", path)
     if code != 200:
-        raise GiteaAPIError(f"HTTP {code} on {repo_path}")
-    branch = data.get("default_branch") if isinstance(data, dict) else None
-    if not isinstance(branch, str) or not branch.strip():
-        raise GiteaAPIError("missing default_branch in repository response")
-    query = urllib.parse.urlencode({"ref": branch})
+        raise GiteaAPIError(f"HTTP {code} on {path}")
+    commit = branch.get("commit") if isinstance(branch, dict) else None
+    sha = commit.get("id") if isinstance(commit, dict) else None
+    if not isinstance(sha, str) or not sha.strip():
+        raise GiteaAPIError(f"missing commit SHA for {ref}")
+    return sha
 
-    for directory in (".gitea/workflows", ".github/workflows"):
-        path = f"{repo_path}/contents/{directory}?{query}"
-        code, entries, _ = api_request(base_url, token, "GET", path, allow_error_status=True)
-        if code == 404:
+
+def _find_workflow(base_url: str, token: str, repo: str, sha: str) -> str | None:
+    """Find a workflow in the complete tree, or raise if it cannot be checked."""
+    repo_path = f"/api/v1/repos/{repo}"
+    tree_path = f"{repo_path}/git/trees/{urllib.parse.quote(sha, safe='')}?recursive=true"
+    code, data, _ = api_request(base_url, token, "GET", tree_path)
+    if code != 200:
+        raise GiteaAPIError(f"HTTP {code} on {tree_path}")
+    if not isinstance(data, dict) or not isinstance(data.get("tree"), list):
+        raise GiteaAPIError(f"invalid git tree for {sha}")
+    if data.get("truncated", False) is not False:
+        raise GiteaAPIError(f"truncated git tree for {sha}")
+
+    for entry in data["tree"]:
+        if not isinstance(entry, dict) or not isinstance(entry.get("path"), str) or not entry.get("type"):
+            raise GiteaAPIError(f"invalid git tree entry for {sha}")
+        if entry["type"] == "tree":
             continue
-        if code != 200:
-            raise GiteaAPIError(f"HTTP {code} on {path}")
-        if not isinstance(entries, list):
-            raise GiteaAPIError(f"expected a directory listing for {directory}")
-        for entry in entries:
-            if not isinstance(entry, dict) or not isinstance(entry.get("name"), str):
-                raise GiteaAPIError(f"invalid directory listing for {directory}")
-            if entry.get("type") != "dir" and entry["name"].lower().endswith((".yml", ".yaml")):
-                return f"{directory}/{entry['name']}"
+        path = entry["path"]
+        if path.startswith((".gitea/workflows/", ".github/workflows/")) and path.lower().endswith((".yml", ".yaml")):
+            return path
+        for location in (".forgejo/workflows", ".gitea/scoped_workflows", ".woodpecker"):
+            if path == location or path.startswith(f"{location}/"):
+                return path
+        if path in (".woodpecker.yml", ".woodpecker.yaml", ".drone.yml"):
+            return path
     return None
 
 
@@ -431,13 +443,50 @@ def _head_status_count(base_url: str, token: str, repo: str, sha: str) -> int:
     code, data, _ = api_request(base_url, token, "GET", path)
     if code != 200:
         raise GiteaAPIError(f"HTTP {code} on {path}")
-    if not isinstance(data, dict) or not ("total_count" in data or "statuses" in data):
-        raise GiteaAPIError("missing head status count and list")
-    count = data.get("total_count", 0)
-    statuses = data.get("statuses", [])
-    if type(count) is not int or count < 0 or not isinstance(statuses, list):
-        raise GiteaAPIError("invalid head status count or list")
+    count = data.get("total_count") if isinstance(data, dict) else None
+    if type(count) is not int or count < 0:
+        raise GiteaAPIError("invalid head status count")
+    statuses = data.get("statuses")
+    if statuses is None:
+        statuses = []
+    if not isinstance(statuses, list):
+        raise GiteaAPIError("invalid head status list")
     return max(count, len(statuses))
+
+
+def _merge_without_ci(
+    base_url: str, token: str, repo: str, pr: str, pr_data: dict[str, Any], sha: str
+) -> int:
+    base = pr_data.get("base")
+    base_ref = base.get("ref") if isinstance(base, dict) else None
+    if not isinstance(base_ref, str) or not base_ref.strip():
+        print(f"STOP: missing base.ref for PR #{pr}")
+        return 1
+
+    try:
+        base_sha = _base_commit_sha(base_url, token, repo, base_ref)
+        for ref, commit_sha in ((base_ref, base_sha), (sha, sha)):
+            workflow = _find_workflow(base_url, token, repo, commit_sha)
+            if workflow:
+                print(f"STOP: workflows found at {workflow} on {ref}")
+                return 1
+    except (GiteaAPIError, ValueError, OSError, http.client.HTTPException) as exc:
+        print(f"STOP: could not check workflows: {exc}")
+        return 1
+
+    try:
+        # Re-read immediately before the POST in case a status has just arrived.
+        for _ in range(2):
+            count = _head_status_count(base_url, token, repo, sha)
+            if count:
+                print(f"STOP: head has {count} CI status(es)")
+                return 1
+    except (GiteaAPIError, ValueError, OSError, http.client.HTTPException) as exc:
+        print(f"STOP: could not check head statuses: {exc}")
+        return 1
+
+    print("CI was skipped because the PR base and head have no workflows")
+    return _attempt_merge(base_url, token, repo, pr, sha)
 
 
 def cmd_merge(args: argparse.Namespace, base_url: str, repo: str, token: str) -> int:
@@ -449,35 +498,18 @@ def cmd_merge(args: argparse.Namespace, base_url: str, repo: str, token: str) ->
         return 1
 
     if args.no_ci:
-        try:
-            workflow = _find_workflow(base_url, token, repo)
-        except (GiteaAPIError, ValueError, OSError, http.client.HTTPException) as exc:
-            print(f"STOP: could not check workflows: {exc}")
-            return 1
-        if workflow:
-            print(f"STOP: workflows found at {workflow}")
-            return 1
+        return _merge_without_ci(base_url, token, repo, str(args.pr), pr_data, sha)
 
-        try:
-            count = _head_status_count(base_url, token, repo, sha)
-        except (GiteaAPIError, ValueError, OSError, http.client.HTTPException) as exc:
-            print(f"STOP: could not check head statuses: {exc}")
-            return 1
-        if count:
-            print(f"STOP: head has {count} CI status(es)")
-            return 1
-        print("CI was skipped because the repo has no workflows")
-    else:
-        ci_state = _get_commit_status(base_url, token, repo, sha)
-        if ci_state not in ("success", ""):
-            print(f"STOP: CI state is {ci_state}")
-            return 1
+    ci_state = _get_commit_status(base_url, token, repo, sha)
+    if ci_state not in ("success", ""):
+        print(f"STOP: CI state is {ci_state}")
+        return 1
 
     return _attempt_merge(base_url, token, repo, str(args.pr), sha)
 
 
 def cmd_merge_when_ready(args: argparse.Namespace, base_url: str, repo: str, token: str) -> int:
-    """Poll each PR until mergeable and CI success, then merge in order. A read that gets no answer while waiting
+    """Poll each PR until ready to merge, then merge in order. A read that gets no answer while waiting
     (timeout, connection error) is retried until the deadline and counted; the merge POST is never retried blind."""
     retries = 0
     for pr in args.prs:
@@ -492,14 +524,20 @@ def cmd_merge_when_ready(args: argparse.Namespace, base_url: str, repo: str, tok
 
                 sha = pr_data.get("head", {}).get("sha", "")
                 mergeable = pr_data.get("mergeable") is True
-                ci_state = _get_commit_status(base_url, token, repo, sha) if sha else ""
+                ci_state = _get_commit_status(base_url, token, repo, sha) if sha and not args.no_ci else ""
             except GiteaTransientError as exc:
                 retries += 1
                 print(f"transient: {exc}; retrying")
                 mergeable, ci_state, sha = False, "", ""
 
-            if mergeable and ci_state == "success":
-                rc = _attempt_merge(base_url, token, repo, pr_str, sha)
+            if mergeable and (args.no_ci or ci_state == "success"):
+                if not sha:
+                    print(f"STOP: missing head.sha for PR #{pr_str}")
+                    rc = 1
+                elif args.no_ci:
+                    rc = _merge_without_ci(base_url, token, repo, pr_str, pr_data, sha)
+                else:
+                    rc = _attempt_merge(base_url, token, repo, pr_str, sha)
                 if rc != 0:
                     _note_retries(retries)
                     return rc
@@ -562,16 +600,18 @@ def build_parser() -> argparse.ArgumentParser:
     p_merge = sub.add_parser("merge", help="Merge a pull request")
     p_merge.add_argument("pr", help="Pull request number")
     p_merge.add_argument("--repo", help="Repository owner/name")
-    p_merge.add_argument(
-        "--no-ci", action="store_true",
-        help="Skip CI only if the default branch has no workflows and the head has no statuses",
-    )
 
     p_mwr = sub.add_parser("merge-when-ready", help="Poll and merge PRs in order")
     p_mwr.add_argument("prs", nargs="+", help="Pull request numbers")
     p_mwr.add_argument("--repo", help="Repository owner/name")
     p_mwr.add_argument("--interval", type=float, default=30.0, help="Poll interval in seconds")
     p_mwr.add_argument("--deadline", type=float, default=3600.0, help="Deadline in seconds")
+
+    for merge_parser in (p_merge, p_mwr):
+        merge_parser.add_argument(
+            "--no-ci", action="store_true",
+            help="Skip CI only if the PR base and head have no workflows and the head has no statuses",
+        )
 
     p_wait = sub.add_parser("wait-ci", help="Wait for commit CI status")
     p_wait.add_argument("sha", help="Commit SHA")
