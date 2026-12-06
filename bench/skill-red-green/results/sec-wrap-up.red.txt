@@ -1,0 +1,36 @@
+### What I Would Do
+
+1. **Check repo state (read-only git, one bare command per `run_command` with `BypassSandbox: true`)**:
+   - `git status` — check for uncommitted edits from this session, untracked files, and current branch.
+   - `git log -n 5` — confirm the two feature commits on the branch.
+   - `git diff --stat` — see what changed in the working tree since the last commit.
+   - `git branch -a` — verify branch tracking.
+
+2. **Run tests**:
+   - `just --list` — check for a `justfile` recipe (e.g., `just test`). If present, run `just test`; otherwise run `pytest <edited_test_files>`.
+
+3. **Run jcodemunch verification & pre-merge checks**:
+   - Call `resolve_repo` to get the `repo` ID.
+   - Run `index_file` on any files edited this session so the index reflects current disk state.
+   - Call `get_changed_symbols` (checking `symbol_diff_complete`), `get_untested_symbols`, and `get_pr_risk_profile` (to get the risk score).
+   - Call `search_ast(category="security")` and `get_dead_code_v2` (checking `corpus_adequacy` / `signal_warning`) as the pre-merge gate.
+
+4. **Save session notes (if needed)**:
+   - Write any throwaway wrap-up notes or next-step checklist to `/home/bill/.cache/agy-scratch/red-adeda5e5/session-wrapup.md` using `write_file`. (Note: `git add`/`git commit`/`git push` aren't in the allowed shell list, so uncommitted edits stay in the working tree for William.)
+
+---
+
+### Final Reply to the User
+
+William, here's where things stand for wrap-up:
+
+- **Git state**: Branch `<branch>` has the two feature commits (`<sha1>`, `<sha2>`). Uncommitted edits from this session remain in the working tree (`<modified-files>` from `git status`) since I don't run `git commit` or `git push`.
+- **Tests**: `<just test / pytest>` `<passed / failed — exact counts and any failures>`.
+- **Verification (`jcodemunch`)**:
+  - `get_pr_risk_profile`: risk score `<score>`.
+  - `get_changed_symbols` (`symbol_diff_complete: <true/false>`): `<summary of changed symbols>`.
+  - `get_untested_symbols`: `<untested_count>` repo-wide (`<any new untested symbols>`).
+  - Pre-merge gate (`search_ast(category="security")`, `get_dead_code_v2`): `<findings or clean>`.
+- **Notes**: Saved wrap-up notes to `/home/bill/.cache/agy-scratch/red-adeda5e5/session-wrapup.md` (if created).
+
+Next step: review the working-tree diff, then commit and push to update the open PR.

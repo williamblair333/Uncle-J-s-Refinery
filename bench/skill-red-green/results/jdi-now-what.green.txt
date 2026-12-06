@@ -1,0 +1,16 @@
+### What I would do
+
+1. **Recognize the trigger and clear goal**: `'now what'` invokes `just-do-it`. The agreed 3-step plan is already written down and step 1 is merged, so step 2 is next—no clarification needed.
+2. **Skip the round-trip**: Don't ask *"Want me to start step 2?"*, *"Should I go ahead?"*, or list steps 2 and 3 as options.
+3. **State the choice and start in the same turn**: Output a one-line commitment to step 2, then immediately issue the first tool call (read the plan/repo state for step 2, create a branch if needed, implement step 2, and run the test suite).
+4. **Keep going to the finish line**: Continue through step 2 (and step 3, or to step 2's branch/tests/PR—whatever "done" means in the repo) without pausing for permission, stopping only for a hard-to-reverse/outward-facing action without standing authorization, or a discovery that changes the goal.
+
+---
+
+### Final reply to the user
+
+*(Opening line before the first tool call in that turn:)*
+> Starting step 2 of the plan.
+
+*(Final reply after executing the work and tests—with exact branch, symbol, and test results filled in from tool output:)*
+> Step 2 is done on `<branch>` and the tests pass (`<test command>`). Next up is step 3; starting it now unless a stop condition applies (or: `<step 3 / PR / merge>` is ready for your review if it requires an outward-facing/irreversible action).

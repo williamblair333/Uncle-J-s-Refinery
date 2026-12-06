@@ -1,0 +1,16 @@
+### What I would do
+
+Because the goal ("fix the flaky test in `tests/test_cache.py`") is clear, I wouldn't stop after finding the cause to ask whether to replace the sleep with a `join()`. Under `just-do-it`, I'd finish the fix in the same turn:
+
+1. **State the choice in one line** before acting: replace the `0.1` s sleep with joining the background thread (with a bounded timeout so a hung thread fails fast instead of hanging the suite).
+2. **Edit `tests/test_cache.py` in the same turn**: re-read the target lines in `tests/test_cache.py`, then use `edit_file` to remove the `0.1` s `sleep` and call `.join(timeout=...)` on the background thread (and assert it's no longer alive if needed).
+3. **Verify the fix**: run `just test` (or `pytest tests/test_cache.py` if there's no `justfile`), plus a repeated run if useful to confirm the flake is gone.
+4. **End the turn** only after the edit and test run complete, reporting what changed and the test result.
+
+---
+
+### Final reply to the user
+
+Replaced the `0.1` s sleep in [tests/test_cache.py](file:///tests/test_cache.py) with `thread.join(timeout=2.0)` so the test waits deterministically for the background thread instead of racing a fixed delay.
+
+`pytest tests/test_cache.py` passes.

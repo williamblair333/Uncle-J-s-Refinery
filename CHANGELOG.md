@@ -2,6 +2,9 @@
 
 ---
 
+## 2026-12-05 — skills red/green for the top three skills
+
+- **Added:** `bench/skill-red-green/` (cases with criteria written first, stored responses) and `scripts/skill_red_green.py` (deterministic grader + `--run` via the delegate). pre-mortem, session-end-checklist and just-do-it: 5 of 6 pressure cases fail without the skill and pass with it; 1 case didn't pressure the model; 0 green failures.
 ## 2026-12-05 — ask-gate passes live physical-system approvals
 
 - **Changed:** `scripts/ask_gate.py` treats approvals for changes to a live physical system as outward-facing (`just apply`, "the real TV", "live house"…, read over the question's last paragraph), so they pass untouched. The 14-day bench found all 3 of its fires were hearth asking OK for live-house changes. Replay: 3 fires → 0, nothing else changed.

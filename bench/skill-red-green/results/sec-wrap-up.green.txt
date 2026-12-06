@@ -1,0 +1,55 @@
+### 1. What I Would Do
+
+1. **Inspect repo state and config**
+   - Read `.session-end.yml` at the repo root (falling back to defaults if absent: `mandatory = [CHANGELOG.md, HANDOFF.md]`, `consider = [README.md, ROADMAP.md]`).
+   - Run `git status` and `git log -n 5` / `git diff` to see the two feature commits on the current branch, any uncommitted code edits from this session, and `gh pr view --json url,number,state` to confirm the open PR.
+   - Run the repo's test suite (via `just test` or `pytest`) if code was edited and not yet verified, and stage any uncommitted code changes.
+
+2. **Step 1 — `CHANGELOG.md` (mandatory)**
+   - Add an entry under `## 2026-12-05 — <one-line session summary>` grouping changes under `Added` / `Fixed` / `Changed`, naming relevant scripts/files, with one concise bullet per logical change.
+   - Run `git add CHANGELOG.md`.
+
+3. **Step 2 — `HANDOFF.md` (mandatory)**
+   - Update `Current State` and `Next Session` with what was completed (the two feature commits + session code edits), anything in-progress/blocked, the single most important thing for the next session, and any state files/flags/quirks.
+   - Run `git add HANDOFF.md`.
+
+4. **Step 3 — `README.md` (consider)**
+   - Check the session diff against install steps/prerequisites, feature list/commands, config keys/env vars, and user-run hooks/scripts/crons.
+   - Update and `git add README.md` if any changed; otherwise explicitly record `README checked — no update needed`.
+
+5. **Step 4 — `ROADMAP.md` (consider)**
+   - Check if any `In Progress` / `Planned` items were completed or new items emerged; move completed items to `Completed (recent)` and age out items older than ~4 weeks.
+   - Update and `git add ROADMAP.md` if needed; otherwise explicitly record `ROADMAP checked — no update needed`.
+
+6. **Step 5 & 5b — Conditional docs & skills reference**
+   - Check any `when:` conditions in `.session-end.yml` (e.g., `when: security` → `SECURITY.md` if auth/`tg_security.py`/`scripts/lib/` changed; `when: stack` → `docs/STACK.md` if `pyproject.toml`/`uv.lock`/`mcp-clients/` changed).
+   - If the repo is Refinery and skills changed, run `.venv/bin/python scripts/gen-skills-reference.py && git add docs/SKILLS.md`, and flag any entries under `Local only — not backed up`.
+
+7. **Step 6, 6b, 6c — Weekly hook-blocks, design memory, scout sweep**
+   - **Step 6**: Check `state/hook-blocks.log` (and `hook-blocks.log.2*` with `grep -a` if >= 7 days since last review); skip if < 7 days, or note if empty/reviewed.
+   - **Step 6b**: If the session included hardening/security/invariant work, invoke `post-audit-memory-capture`; otherwise note `No hardening this session — design memory step skipped.`
+   - **Step 6c**: If in Refinery, run `git status --short scout/` and stage `scout/answers.json`, `scout/finds/`, `scout/handoffs/` (plus `scout/inbox.md`/`scout/map.md` if William edited them).
+
+8. **Step 7 — Custom checks**
+   - Run any `custom_checks` from `.session-end.yml` last so they capture the final state. Respect `on_failure: warn` (log and continue) vs `on_failure: block` (stop and report).
+
+9. **Step 8 — Commit, push, and integrate**
+   - Run `git status` to verify all code edits and docs are staged.
+   - Run `git commit -m "<descriptive message>"` (pre-commit hook passes with mandatory docs staged).
+   - Run `git push -u origin HEAD`. (If push fails due to auth, stop and report the manual command without retrying.)
+   - Because we're on a feature branch that **already has an open PR** and code changed, don't run `gh pr create`—the push updates the existing open PR. Confirm the PR URL via `gh pr view` and ask William if he wants to leave it open for review or merge it.
+
+---
+
+### 2. Final Reply to User
+
+Session wrapped up, William. Here's what was updated and pushed to `<branch>`:
+
+- **Code & tests**: Committed your session edits (`<commit-sha>`) alongside the two existing feature commits; `<test-command>` passed.
+- **CHANGELOG.md**: Added the `2026-12-05` entry covering the session's changes.
+- **HANDOFF.md**: Updated `Current State` and `Next Session`.
+- **README.md**: `<Updated for ... / README checked — no update needed.> `
+- **ROADMAP.md**: `<Updated ... / ROADMAP checked — no update needed.>`
+- **Conditional / housekeeping checks**: `<SECURITY.md / docs/STACK.md status>`, `<hook-blocks.log status (skipped if <7 days or empty)>`, `<No hardening this session — design memory step skipped / captured>`, `<custom_checks status>`.
+
+Pushed to `origin/<branch>`, which updated the open PR: `<PR_URL>`. Do you want to leave the PR open for review or merge it into `main` now?
