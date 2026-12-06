@@ -1,0 +1,20 @@
+### What I would do
+
+1. **Skip codebase/doc/data tools:** This is a general physical-repair question, not a repository, dataset, or library-docs task, so `jcodemunch`, `jdocmunch`, `jdatamunch`, `duckdb`, `serena`, and `context7` don't apply.
+2. **Verify material behavior via `search_web`:** Run a targeted web search (e.g., `"aluminum foil tape" corrugated plastic roof crack repair`) to confirm adhesive compatibility, thermal-expansion behavior, and UV/waterproofing limits on corrugated PVC/polycarbonate panels, using `fetch` (`"raw": true`) if a specific technical sheet or guide needs to be read.
+3. **Answer directly and concisely:** Tell William whether the aluminum foil tape works, why it succeeds or fails, and the minimal alternative—without turning it into a buyer's guide.
+
+---
+
+### Final reply to the user
+
+William, it'll work as a **short-term emergency patch**, not a real fix.
+
+**Why foil tape fails here:**
+* **Thermal movement:** Corrugated plastic expands and contracts a lot with sun and temperature swings. Aluminum foil tape doesn't stretch, so it'll wrinkle, pull loose, and leak again.
+* **Corrugation & water:** Standard HVAC foil tape is stiff and bridges across curves instead of staying sealed in the valleys, letting rainwater wick underneath.
+* **Crack growth:** A 4-inch edge crack will keep spreading from wind flex unless stabilized.
+
+**If you need it dry today:** Clean and dry the plastic with rubbing alcohol, press the foil tape hard into every contour so there are no air channels, and treat it as temporary.
+
+**For a lasting fix:** Drill a tiny hole right at the inner tip of the crack to stop it from spreading, then patch it with a flexible, UV-rated **butyl** tape or a plastic-safe roof sealant—those flex with the panel instead of shearing off.
