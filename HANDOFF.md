@@ -5,6 +5,13 @@
 - Bench (qf-drop/stage4/stop-hook-benches.md): ask-gate fired 3 times in 14 days, all on hearth asking William's OK for live-house changes (`just apply`, switching the real TV on). Hearth's hard rule requires that OK every time, and each forced retry kept the question, so the gate cost a turn and changed nothing.
 - Now those pass: `LIVE_CHANGE` (live house/system/device, "the real TV/house/device…", `just|terraform|tofu apply`) is checked over the question's last paragraph, because the live part is often the sentence before "OK to run it?". Reversible asks ("apply the fix to the branch?") still fire (tests).
 - **Open question for William:** his reply to one of the three ("OK to apply PR #48's Away TV fix?") was "just-do-it". If he doesn't want to be asked per apply, that's a change to hearth's own rule, not to this gate.
+## 2026-12-05 — state log rotation
+
+- Use `just rotate-state --check` to preview rotation and expiration. The daily 04:50 cron entry is pending installation. JSONL feeds are deliberately excluded because `scripts/qf_weekly_digest.py` and `scripts/qf_rate_limits.py` read them over multi-week windows.
+
+## 2026-12-05 — STANDARDS status sync
+
+- `rate-control-limits` is **done**: #508 merged, the 06:20 cron installed. `installers-idempotent` stays **partial** honestly: the gate passed in a clean container (117 files, 36 hooks, 14 crontab lines identical), but it runs 6 of the 19 installers; the other 13 feature installers need secrets or services. `behaviour-bench-per-hook` stays **partial**: four Stop hooks are now labelled; SessionStart and live-state hooks still aren't replayed.
 
 ## 2026-12-05 — drift audit covers the 34 locked repos
 
@@ -22,6 +29,12 @@
 - The alert text is on the speech child's argv while it runs (about 0.1 s for qf-voice; up to 30 s for spd-say). It's the same text Telegram receives, and dma64 is single-user.
 
 ## 2026-12-05 — install.sh wires the product-quality and prompt-triggers hooks (this PR)
+
+## 2026-12-05 — offline MCP smoke check
+
+- The first real run is pending. From the main checkout with both virtual environments present, run `just offline-smoke` and inspect the per-server results and any network attempts reported from stderr.
+
+- First real run (2026-12-05): **pass 3/3**, no network attempts (jcodemunch 0.8 s/90 tools, jdocmunch 0.5 s/64, memweave 2.7 s/2). A bare URL no longer counts as an attempt (the munch servers' startup banners carry their GitHub link). **ask_local isn't covered:** its model is on the host loopback, unreachable from a fresh netns; the STANDARDS item stays partial for that.
 
 ## 2026-12-05 — push gate fix for old worktrees
 

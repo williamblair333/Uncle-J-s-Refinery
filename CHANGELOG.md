@@ -5,6 +5,13 @@
 ## 2026-12-05 — ask-gate passes live physical-system approvals
 
 - **Changed:** `scripts/ask_gate.py` treats approvals for changes to a live physical system as outward-facing (`just apply`, "the real TV", "live house"…, read over the question's last paragraph), so they pass untouched. The 14-day bench found all 3 of its fires were hearth asking OK for live-house changes. Replay: 3 fires → 0, nothing else changed.
+## 2026-12-05 — state log rotation
+
+- Added config-driven copytruncate rotation for state logs and age-based cleanup for Antigravity logs. JSONL feeds are deliberately excluded because `scripts/qf_weekly_digest.py` and `scripts/qf_rate_limits.py` read them over multi-week windows.
+
+## 2026-12-05 — STANDARDS statuses synced with today's merges
+
+- **Changed:** `rate-control-limits` → done (#508 merged, cron installed); `installers-idempotent` evidence names #509 and its first container pass (stays partial: 6 of 19 installers covered); `behaviour-bench-per-hook` evidence adds the four labelled Stop-hook benches (stays partial: SessionStart and live-state hooks aren't replayed).
 
 ## 2026-12-05 — drift audit covers the 34 locked repos
 
@@ -16,6 +23,10 @@
 ## 2026-12-05 — qf-alert speaks local alerts
 
 - Alerts launch `qf-voice` in the background before reading Telegram credentials, with `spd-say` as the fallback. Set `QF_ALERT_VOICE=0` to disable speech. Test mode requires `QF_ALERT_VOICE=1` to enable it. Quiet hours `QF_ALERT_QUIET` (default `22-07`): no speech, Telegram unchanged.
+
+## 2026-12-05 — offline MCP smoke check
+
+- Added `just offline-smoke` to check jcodemunch, jdocmunch, and Memweave in an isolated network namespace and report network attempts logged to stderr.
 
 ## 2026-12-05 — push gate works in worktrees cut before it existed
 

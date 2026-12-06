@@ -17,6 +17,10 @@ test *args:
 audit:
     ./scripts/jscrub/audit-repo.sh
 
+# rotate state logs and expire old files (use --check to preview)
+rotate-state *args:
+    python3 scripts/rotate_state.py {{args}}
+
 # stack health: servers, indexes, crons, skills (quick; --full adds a ~30 s smoke test)
 health *args:
     ./healthcheck.sh {{args}}
@@ -253,3 +257,6 @@ tool-mine *args:
 [positional-arguments]
 inbox *args:
     cd {{quote(invocation_directory())}} && python3 {{quote(source_directory() / "scripts/inbox.py")}} "$@"
+
+offline-smoke:
+    python3 scripts/offline_smoke.py
