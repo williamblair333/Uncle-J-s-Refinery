@@ -85,6 +85,20 @@ feature_disabled() {
     [ -f "$f" ] && grep -qxF "$1" "$f"
 }
 
+if [ -r "$REPO_ROOT/state/disabled-features" ]; then
+    _disabled_list=""
+    while IFS= read -r _line || [ -n "$_line" ]; do
+        _line="${_line#"${_line%%[![:space:]]*}"}"
+        _line="${_line%"${_line##*[![:space:]]}"}"
+        [ -n "$_line" ] || continue
+        _disabled_list="${_disabled_list:+$_disabled_list, }$_line"
+    done < "$REPO_ROOT/state/disabled-features"
+    if [ -n "$_disabled_list" ]; then
+        na "switched off on this host: $_disabled_list"
+    fi
+    unset _disabled_list _line
+fi
+
 # Scheduled jobs. Linux registers them with cron; Windows has no cron daemon and
 # uses Task Scheduler under the same job names. One accessor so the checks below
 # do not care which is in use.

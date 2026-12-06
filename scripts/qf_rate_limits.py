@@ -18,6 +18,7 @@ import time
 
 sys.dont_write_bytecode = True
 
+from qf_switch import is_off
 from qf_weekly_digest import (NA, atomic_write, call_alert, feed_unavailable, hook_log_paths,
                               install_cron, iso_week, locked, parse_delegate,
                               parse_hook, read_feed, read_lines)
@@ -258,6 +259,9 @@ def main(argv=None):
             for row in rows:
                 crossed = "yes" if row["crossed"] else "-"
                 print(f"| {row['limit']} | {row['name']} | {assessment(row)} | {crossed} |")
+            return 0
+        if is_off("qf-rate-limits", root):
+            print("switched off by state/disabled-features (qf-rate-limits)")
             return 0
         out = root / "state/qf-rate-limits"
         out.mkdir(parents=True, exist_ok=True)
