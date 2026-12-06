@@ -1,5 +1,9 @@
 # Handoff — Uncle J's Refinery
 
+## 2026-12-06 — uv.lock bump committed
+
+- auto-maintain upgrades the stack and edits `uv.lock` but never commits it (lockfiles go by PR). This lands the bump it left in the main checkout: jcodemunch-mcp 1.108.529, jdocmunch-mcp 1.153.0, matching the installed venv. The manager reverts the main checkout's copy before pulling.
+
 ## 2026-12-06 — host drift, step 1
 
 - Run `just host-report --fetch` on a host to record its checkout state; `just health` shows a host drift line per report. The first run on dma64 showed the main checkout 8 commits behind with 1 dirty file (auto-maintain's uv.lock).

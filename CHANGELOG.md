@@ -2,6 +2,10 @@
 
 ---
 
+## 2026-12-06 — uv.lock: jcodemunch-mcp 1.108.529, jdocmunch-mcp 1.153.0
+
+- **Changed:** `uv.lock` records the versions auto-maintain installed but left uncommitted: jcodemunch-mcp 1.108.510 → 1.108.529, jdocmunch-mcp 1.151.6 → 1.153.0 (the same as `uv pip list` in the stack venv). `uv lock --check` passes.
+
 ## 2026-12-06 — host drift report (hand-run)
 
 - **Added:** `scripts/host_report.py` + `just host-report [--fetch] [--print]`: this host's Refinery checkout state (head, branch, behind/ahead origin/main, dirty, unpushed) to `state/host-reports/<host>.json`. healthcheck gets a "host drift" step that warns on behind >5, unpushed, dirty or a report older than 7 days. No network unless `--fetch`, no cron or hook. Off switch: `host-report` in `state/disabled-features`. Tests: `tests/test_host_report.py`.
