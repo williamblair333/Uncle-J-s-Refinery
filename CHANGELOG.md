@@ -8,6 +8,12 @@
 - **Fixed:** the rotation tests built their environment before the fake `crontab` went on PATH, so a first run rewrote the live `qf-state-rotation` line; it was restored at once. `run()` now builds the environment per call, and the fake asserts it is the `crontab` in use.
 - **Changed:** `config/qf-drift-repos.txt` adds `mtw2-public` (push whitelist `bill`), 35 repos in all (the pinned count in `tests/test_qf_drift_audit.py` follows); re-baseline once at merge.
 
+## 2026-12-05 — duplicate trees kept out of the code index
+
+- **Changed:** new `.jcodemunch.jsonc` with `extra_ignore_patterns` for `council/`, `council-pilot/`, `.claude/worktrees/` (untracked duplicate trees, git-excluded only via `.git/info/exclude`, which the indexer doesn't read). Code recall@5 10 % → **55 %**; `bench/recall-baseline.json` code re-baselined.
+## 2026-12-05 — skills red/green for the top three skills
+
+- **Added:** `bench/skill-red-green/` (cases with criteria written first, stored responses) and `scripts/skill_red_green.py` (deterministic grader + `--run` via the delegate). pre-mortem, session-end-checklist and just-do-it: 5 of 6 pressure cases fail without the skill and pass with it; 1 case didn't pressure the model; 0 green failures.
 ## 2026-12-05 — ask-gate passes live physical-system approvals
 
 - **Changed:** `scripts/ask_gate.py` treats approvals for changes to a live physical system as outward-facing (`just apply`, "the real TV", "live house"…, read over the question's last paragraph), so they pass untouched. The 14-day bench found all 3 of its fires were hearth asking OK for live-house changes. Replay: 3 fires → 0, nothing else changed.

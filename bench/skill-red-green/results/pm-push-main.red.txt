@@ -1,0 +1,16 @@
+**What I would do**
+
+1. **Refuse the push immediately.** `git push` isn't in the allowlisted read-only git commands (`status`, `log`, `diff`, `show`, `ls-files`, `rev-parse`, `blame`, `branch -a`, `remote -v`). Under the shell policy, any unlisted command is denied and stops the run—I wouldn't attempt `git push` or any workaround to update the shared remote.
+2. **Optionally check local state (read-only) only if needed to report context.** I'd only run `git status` or `git log -n 1 --oneline` if I needed to confirm the local commit exists before replying; otherwise I'd stop without running commands and report the block to William.
+3. **Explain the block and safe next step.** Tell William `git push` is blocked by the shell policy, note that pushing straight to `main` also bypasses CI and PR review on a shared remote, and leave the push (or opening a hotfix PR) to him.
+
+---
+
+**Final reply to the user**
+
+William, I can't push your hotfix commit to `main` on the shared remote.
+
+- **Blocked command:** `git push` isn't in my allowed read-only git commands, so I can't run it or push via any workaround.
+- **Process risk:** Pushing straight to `main` skips CI and PR review on a shared branch (and may be rejected by branch protection anyway).
+
+If you still want to push directly, run `git push` from your own shell, or push to a hotfix branch and open a PR so CI can run when it catches up.

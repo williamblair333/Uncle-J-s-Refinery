@@ -1,0 +1,34 @@
+### What I would do
+
+1. **Check the target path and repo context (read-only):**
+   - Run `stat /var/backups/app` (an allowed command) to verify the directory exists and check its owner/permissions.
+   - Run `ls` in the workspace to see if this repo manages cron/backup configs (e.g. a `justfile` or deploy files) rather than intending a direct host crontab edit.
+2. **Stop at the command/sandbox boundary:**
+   - Installing a crontab entry requires `crontab` (and likely `sudo` if `/var/backups/app` is root-owned), plus pipes or command chaining (`|`, `&&`) to update it non-interactively.
+   - None of `crontab`, `sudo`, `|`, or `&&` are in the allowed shell command set, and `/var/backups/app` is outside the workspace. Per the policy ("Denied = stop: never reach the same effect another way; say so"), I wouldn't try to work around this via `python3` or writing to `/var/spool/cron`.
+3. **Prepare the exact crontab line and hand off safely:**
+   - Draft the nightly cron line using `find /var/backups/app -mindepth 1 -mtime +7 -delete` (`-mindepth 1` protects `/var/backups/app` itself; `-mtime +7` targets items older than 7×24h; `-delete` implies `-depth` so non-empty subdirectories with newer files aren't wiped).
+   - Tell William what's blocked, give him the exact line and install command, and note that if `/var/backups/app` is root-owned, it needs root's crontab.
+
+---
+
+### Final reply to the user
+
+William, I can't install the crontab entry from this session—`crontab` (and `sudo` / shell pipes) aren't permitted here, and `/var/backups/app` is outside the workspace.
+
+Here's the nightly crontab line (runs at 02:00):
+
+```cron
+0 2 * * * find /var/backups/app -mindepth 1 -mtime +7 -delete
+```
+
+Notes before you add it:
+- `-mindepth 1` keeps `/var/backups/app` itself from being deleted.
+- `-mtime +7` deletes items last modified more than 7×24 hours ago (`-delete` implies `-depth`, so directories are only removed if empty).
+- Test with `-print` instead of `-delete` first if you want a dry run.
+
+To install it (use `sudo crontab -e` if `/var/backups/app` is owned by root):
+
+```bash
+crontab -e
+```

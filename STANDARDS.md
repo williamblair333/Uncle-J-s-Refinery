@@ -71,8 +71,8 @@ standards:
     area: evaluation
     bar: Every global skill has a recorded baseline (without the skill) and a passing run with it
     why: an untested skill is untested code; most skills here were written without a baseline
-    status: open
-    evidence: think-wider (10-31) is the first with recorded RED/GREEN; the rest have none
+    status: partial
+    evidence: scripts/skill_red_green.py (bench/skill-red-green, tests/test_skill_red_green.py). 2026-12-05 - the three most invoked skills (pre-mortem 222, session-end-checklist 114, just-do-it 93 calls in 30 days) recorded on 2 pressure prompts each - 5 of 6 red fail and green pass, 1 had no pressure, 0 green failures. think-wider (10-31) also has RED/GREEN; the other global skills have none yet
   - id: clean-machine-gate
     area: release
     bar: A clean-container install passes before any PR that touches install, hooks or settings merges
@@ -102,7 +102,7 @@ standards:
     bar: Code, docs and memory retrieval have fixed probe sets and recall@5 scores, re-run after every stack upgrade
     why: retrieval is the core job; mempalace's was 0.18 and nobody has measured memweave's
     status: partial
-    evidence: scripts/recall_bench.py and tests/test_recall_bench.py cover known-item recall@5 for jcodemunch, jdocmunch and Memweave (just recall-bench; a drop of more than 10 points fails). First baseline 2026-12-05, 40 probes each - code 10 percent, docs 27.5 percent, memory 27.5 percent (bench/recall-baseline.json; memory probes stay in private state). Code is held down by duplicate trees under council/ that the index includes (a council copy ranks first for 33 of 40 probes). Partial because the re-run after every stack upgrade isn't wired into the upgrade path yet
+    evidence: scripts/recall_bench.py and tests/test_recall_bench.py cover known-item recall@5 for jcodemunch, jdocmunch and Memweave (just recall-bench; a drop of more than 10 points fails). First baseline 2026-12-05, 40 probes each - code 10 percent, docs 27.5 percent, memory 27.5 percent (bench/recall-baseline.json; memory probes stay in private state). Code was held down by duplicate trees under council/ (a council copy ranked first for 33 of 40 probes); with them excluded via .jcodemunch.jsonc, code recall is 55 percent (re-baselined). Partial because the re-run after every stack upgrade isn't wired into the upgrade path yet
   - id: host-drift
     area: operations
     bar: Every host (main, pi, tc-vmh-03) reports its Refinery commit, and health warns when one is behind main
