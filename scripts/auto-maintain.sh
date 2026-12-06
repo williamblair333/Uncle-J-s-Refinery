@@ -10,7 +10,7 @@
 set -uo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-PROJ_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+PROJ_ROOT="${QF_AUTO_MAINTAIN_ROOT:-$(cd "$SCRIPT_DIR/.." && pwd)}"
 LOCKFILE="$PROJ_ROOT/uv.lock"
 ENV_FILE="$PROJ_ROOT/.env"
 LOG="$PROJ_ROOT/state/auto-maintain.log"
@@ -46,6 +46,10 @@ warn() { log "WARN  $*"; }
 for arg in "$@"; do
     [[ "$arg" == "--dry-run" ]] && DRY_RUN=1
 done
+if [[ "$DRY_RUN" -eq 0 ]] && grep -qxF "uncle-j-auto-maintain" "$PROJ_ROOT/state/disabled-features" 2>/dev/null; then
+    printf 'switched off by state/disabled-features (%s)\n' "uncle-j-auto-maintain"
+    exit 0
+fi
 [[ "$DRY_RUN" -eq 1 ]] && info "DRY RUN — no changes will be made"
 
 [[ -f "$ENV_FILE" ]] && set -a && source "$ENV_FILE" && set +a

@@ -32,7 +32,11 @@ set -euo pipefail
 
 # Derived from this script's location rather than hardcoded, so the same file works
 # on Linux (/opt/proj/...) and Windows Git Bash (C:/opt/proj/...).
-REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+REPO="${QF_MEMWEAVE_SYNC_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)}"
+if grep -qxF "uncle-j-memweave-sync" "$REPO/state/disabled-features" 2>/dev/null; then
+  printf 'switched off by state/disabled-features (%s)\n' "uncle-j-memweave-sync"
+  exit 0
+fi
 # Resolve both venv layouts: Windows puts the interpreter in Scripts/, POSIX in bin/.
 VENV="$REPO/.venv-memweave/Scripts/python.exe"
 [ -x "$VENV" ] || VENV="$REPO/.venv-memweave/bin/python"
