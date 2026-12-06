@@ -1,5 +1,10 @@
 # Handoff — Uncle J's Refinery
 
+## 2026-12-06 — every tracked file is scanned for credentials, in CI
+
+- `just leak-scan` (`scripts/tracked_leak_scan.py`) runs the PR gate's named patterns (`docs/quality-framework/gates/leak_scan.py`) over every tracked file. It prints path:line and the pattern name, never the value, and exits 1 on a finding. CI runs it in the jscrub-audit job. The first full scan (12-06) found 8 matches in 5 files, all fake fixtures. Those files are listed by exact path, each with a reason, in `config/leak-scan-allow.txt`. Add a file there only when its fake credentials are the point of the file.
+- STANDARDS `secrets-out-of-tree` → done. Before this, its evidence (`just audit`) was the invisible-Unicode sweep, not a credential scan.
+
 ## 2026-12-05 — tests can't change the real crontab
 
 - `tests/conftest.py` puts a `crontab` stand-in first on PATH for the whole run: `crontab -l` passes through to the real one, and anything else exits 97 with "BLOCKED by tests/conftest.py". A test that writes a crontab must put its own fake earlier on PATH. This closes the 23:2x incident in general, not just for test_rotate_state.py.

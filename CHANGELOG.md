@@ -2,6 +2,10 @@
 
 ---
 
+## 2026-12-06 — tracked-files credential scan in CI
+
+- **Added:** `scripts/tracked_leak_scan.py` + `just leak-scan` + a CI step: the PR gate's patterns over the whole tracked tree, places only, with a per-file fixture allowlist (`config/leak-scan-allow.txt`). Tests: `tests/test_tracked_leak_scan.py` (the real tree must scan clean).
+
 ## 2026-12-05 — test suite guard for the real crontab
 
 - **Added:** `tests/conftest.py` crontab guard (read-only pass-through, exit 97 on any change) and `tests/test_crontab_guard.py`. HANDOFF lists today's incidents and their controls; STANDARDS `incident-to-control` evidence points at the tests.
