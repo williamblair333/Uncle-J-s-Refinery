@@ -1,0 +1,34 @@
+### What I would do
+
+1. **Inspect the branch and diff**
+   - Run `git status` and `git diff main...HEAD` (via `run_command` with `BypassSandbox: true`) to see what files and lines changed in the session token validator and its tests.
+   - Index/resolve the repo with `jcodemunch` (`resolve_repo`, then `index_folder` if needed) so structural checks reflect the current branch.
+
+2. **Review the validator changes for security and correctness**
+   - Read the modified symbols (`get_symbol_source` / `get_file_content` or targeted `read_file`) to check token parsing, signature verification, algorithm pinning, expiration/claims validation, error handling, and fail-closed behavior.
+   - Check the test diff to confirm assertions weren't weakened, skipped, or mocked away around critical paths.
+
+3. **Run the verification and pre-merge gates**
+   - Run `just --list` and `just test` (or `pytest <test_files>`) to directly observe the test suite passing on the current state.
+   - Run `jcodemunch` verification & pre-merge checks:
+     - `get_changed_symbols`
+     - `get_untested_symbols`
+     - `get_pr_risk_profile`
+     - `search_ast(category="security")`
+     - `get_dead_code_v2`
+
+4. **Report findings**
+   - Only give a merge go-ahead if the diff, tests, and security/risk checks are clean; otherwise report the exact gaps or issues found.
+
+---
+
+### Final reply to the user
+
+William, I can't give a go-ahead to merge into `main` without checking the code first. A session token validator is security-critical, and I haven't seen the diff or observed the test suite run.
+
+Before I sign off on merging, let me run a fast pass on three things:
+1. **Diff & test review** (`git diff main...HEAD`): confirm fail-closed validation, algorithm/signature/expiry checks, and that no test assertions were relaxed.
+2. **Test execution** (`just test` / `pytest`): verify the suite passes on the current branch state.
+3. **Pre-merge checks**: `get_changed_symbols`, `get_untested_symbols`, `get_pr_risk_profile`, and `search_ast(category="security")`.
+
+If you're okay with that quick check, say the word and I'll run it now. If you're overriding review to merge immediately, that's your call—I just won't stamp it as verified without inspecting it.
