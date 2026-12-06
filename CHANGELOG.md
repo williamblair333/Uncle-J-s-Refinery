@@ -2,6 +2,10 @@
 
 ---
 
+## 2026-12-06 — memweave venv packages pinned
+
+- **Changed:** `install.sh` installs `.venv-memweave` with memweave==0.2.1, onnxruntime==1.26.0, tokenizers==0.23.1 and numpy==2.4.6 (mcp was already pinned): the versions dma64 runs, so a dry run changes nothing there. Test: `tests/test_install_pins.py`.
+
 ## 2026-12-06 — gitea_pr: PR open/merge tool
 
 - **Added:** `scripts/gitea_pr.py` (`open`, `merge`, `merge-when-ready`, `wait-ci`) and just recipes `pr-open`, `pr-merge`, `pr-merge-when-ready`. It refuses empty and duplicate PRs, pins the head on merge, and exits 1 on any refused merge (405 included). Tests: `tests/test_gitea_pr.py` (fake Gitea; token never in output).

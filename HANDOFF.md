@@ -1,5 +1,10 @@
 # Handoff — Uncle J's Refinery
 
+## 2026-12-06 — deps-locked: memweave venv pinned, MCP servers still float
+
+- `install.sh` pins the `.venv-memweave` packages to dma64's versions. To upgrade: bump the pins, re-run that install step, and check `just recall-bench --target memory`. On a host whose Python has no onnxruntime 1.26.0 wheel, install.sh's import check will say so.
+- Still floating (lockfile sweep 12-06, agy draft checked against the files): `npx -y @upstash/context7-mcp`, `uvx mcp-server-motherduck`, `uvx --from git+https://github.com/oraios/serena` (git HEAD) and `uvx --from cisco-ai-skill-scanner`, in install.sh, finish-install.sh, verify.sh and the mcp-clients templates. Pinning those changes what every host registers, so it's a separate decision. `uv lock --check` passes. The main checkout carries an uncommitted uv.lock bump (jcodemunch-mcp 1.108.510→1.108.529, jdocmunch-mcp 1.151.6→1.153.0) that should be committed or reverted.
+
 ## 2026-12-06 — scripts/gitea_pr.py: open and merge PRs with the safety checks built in
 
 - `just pr-open --head BRANCH --title T --body-file F` refuses a branch with no commits ahead of base (the empty-PR incident) and a head that already has an open PR. `just pr-merge N` pins the head commit, stops on non-green CI, and exits 0 only on a real merge: a 405 exits 1 unless a re-read shows the PR merged (the false-"MERGED" incident). `just pr-merge-when-ready N...` waits up to 60 min per PR for mergeable + green CI, in order. `python3 scripts/gitea_pr.py wait-ci SHA`.
