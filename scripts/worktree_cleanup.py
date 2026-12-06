@@ -2,17 +2,71 @@
 """Preview or remove clean Git worktrees whose commits are merged."""
 
 import argparse
+from contextvars import ContextVar
 import os
 from pathlib import Path
+import pwd
 import subprocess
 import sys
 import tempfile
+
+
+_git_identity = ContextVar("_git_identity", default=None)
+
+
+class RootOwnedRepository(Exception):
+    pass
+
+
+def common_git_dir(repo):
+    checkout = Path(repo).resolve()
+    for directory in (checkout, *checkout.parents):
+        git_dir = directory / ".git"
+        if git_dir.is_dir():
+            break
+        if git_dir.is_file():
+            marker = git_dir.read_bytes().removesuffix(b"\n").removesuffix(b"\r")
+            if not marker.startswith(b"gitdir: "):
+                raise OSError(f"Invalid Git directory pointer: {git_dir}")
+            git_dir = (directory / os.fsdecode(marker[len(b"gitdir: "):])).resolve()
+            break
+    else:
+        raise OSError(f"Could not find a Git directory for {repo}")
+
+    try:
+        common = (git_dir / "commondir").read_bytes().removesuffix(b"\n").removesuffix(b"\r")
+    except FileNotFoundError:
+        return git_dir.resolve()
+    return (git_dir / os.fsdecode(common)).resolve()
+
+
+def git_identity(repo):
+    if os.geteuid() != 0:
+        return {}
+    uid = os.stat(common_git_dir(repo)).st_uid
+    if uid == 0:
+        raise RootOwnedRepository("repository is owned by root; refusing to run git as root")
+    try:
+        owner = pwd.getpwuid(uid)
+    except KeyError as exc:
+        raise OSError(f"No user account for repository owner UID {uid}") from exc
+    env = dict(os.environ, HOME=owner.pw_dir)
+    # Use the repository discovered from --repo for both ownership and Git operations.
+    env.pop("GIT_DIR", None)
+    env.pop("GIT_COMMON_DIR", None)
+    return dict(user=uid, group=owner.pw_gid, extra_groups=[], env=env)
+
+
+def git_options(repo):
+    identity = _git_identity.get()
+    return git_identity(repo) if identity is None else identity
 
 
 def git(repo, *args):
     return subprocess.run(
         ["git", "--no-optional-locks", "-C", repo, *args],
         capture_output=True, encoding=sys.getfilesystemencoding(), errors="surrogateescape",
+        **git_options(repo),
     )
 
 
@@ -152,19 +206,36 @@ def remove_worktree(repo, path, exclusions):
 
     # Git checks untracked files again during removal. Supply the exceptions
     # for this command only, preserving the existing global ignore rules.
+    identity = git_options(repo)
     configured = git(path, "config", "--path", "--get", "core.excludesFile")
     if configured.returncode == 0:
         existing = Path(configured.stdout.removesuffix("\n"))
         if not existing.is_absolute():
             existing = Path(path) / existing
     else:
-        config_home = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
+        env = identity.get("env", os.environ)
+        home = Path(env["HOME"]) if identity else Path.home()
+        config_home = Path(env.get("XDG_CONFIG_HOME") or home / ".config")
         existing = config_home / "git" / "ignore"
+
+    if identity:
+        # Read the Git-configured path with the same permissions as Git.
+        original = subprocess.run(
+            [sys.executable, "-I", "-c",
+             "from pathlib import Path; import sys; path = Path(sys.argv[1]); "
+             "sys.stdout.buffer.write(path.read_bytes() if path.is_file() else b'')",
+             existing],
+            check=True, capture_output=True, **identity,
+        ).stdout
+    else:
+        original = existing.read_bytes() if existing.is_file() else b""
 
     with tempfile.TemporaryDirectory(prefix="worktree-cleanup-") as temp:
         ignore_file = Path(temp) / "exclude"
-        original = existing.read_bytes() if existing.is_file() else b""
         ignore_file.write_bytes(original + b"\n" + "\n".join(exclusions).encode() + b"\n")
+        if identity:
+            os.chown(ignore_file, identity["user"], identity["group"])
+            os.chown(temp, identity["user"], identity["group"])
         return git(repo, "-c", f"core.excludesFile={ignore_file}", "worktree", "remove", "--", path)
 
 
@@ -188,7 +259,7 @@ def apply(repo, checkout, base, candidates, proc_root="/proc"):
 
         try:
             removed = remove_worktree(repo, path, exclusions)
-        except OSError as exc:
+        except (OSError, subprocess.CalledProcessError) as exc:
             print(f"Could not remove {path!r}: {exc}", file=sys.stderr)
             failed = True
             continue
@@ -221,7 +292,9 @@ def main(argv=None, proc_root="/proc"):
     if not args.base.startswith("origin/"):
         parser.error("--base must start with 'origin/'")
 
+    identity_token = None
     try:
+        identity_token = _git_identity.set(git_identity(args.repo))
         root = git(args.repo, "rev-parse", "--show-toplevel")
         root.check_returncode()
         checkout = Path(root.stdout.removesuffix("\n")).resolve()
@@ -255,9 +328,15 @@ def main(argv=None, proc_root="/proc"):
                       file=sys.stderr)
                 return 2
         return apply(args.repo, checkout, base_tip, candidates, proc_root=proc_root) if args.apply else 0
+    except RootOwnedRepository as exc:
+        print(exc, file=sys.stderr)
+        return 2
     except (OSError, subprocess.CalledProcessError) as exc:
         print(f"Worktree cleanup failed: {getattr(exc, 'stderr', None) or exc}", file=sys.stderr)
         return 1
+    finally:
+        if identity_token is not None:
+            _git_identity.reset(identity_token)
 
 
 if __name__ == "__main__":

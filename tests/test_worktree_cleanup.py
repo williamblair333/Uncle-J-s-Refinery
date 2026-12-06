@@ -2,6 +2,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+from types import SimpleNamespace
 
 import pytest
 
@@ -19,6 +20,7 @@ def git(repo, *args):
 
 RUN_WITH_EMPTY_PROC = (
     "import sys; sys.path.insert(0, sys.argv[1]); import worktree_cleanup as w; "
+    "w.os.geteuid = lambda: 1000; "
     "sys.exit(w.main(sys.argv[3:], proc_root=sys.argv[2]))"
 )
 
@@ -37,6 +39,7 @@ def cleanup(repo, *args, proc_root=None):
 
 @pytest.fixture
 def checkout(tmp_path, monkeypatch):
+    monkeypatch.setattr(os, "geteuid", lambda: 1000)
     monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
     monkeypatch.setenv("GIT_CONFIG_GLOBAL", os.devnull)
     origin = tmp_path / "origin.git"
@@ -275,3 +278,76 @@ def test_base_must_start_with_origin(checkout):
     result = cleanup(repo, "--base", "main")
     assert result.returncode == 2
     assert "origin/" in result.stderr
+
+
+def mock_git_dir_owner(monkeypatch, git_dir, uid):
+    real_stat = os.stat
+
+    def stat(path, *args, **kwargs):
+        result = real_stat(path, *args, **kwargs)
+        if path == git_dir:
+            fields = list(result)
+            fields[4] = uid
+            return os.stat_result(fields)
+        return result
+
+    monkeypatch.setattr(os, "stat", stat)
+
+
+@pytest.mark.parametrize("entry,euid", [("main", 0), ("linked", 0), ("main", 1000)])
+def test_git_identity_for_apply(checkout, tmp_path, monkeypatch, entry, euid):
+    repo, paths = checkout
+    selected = repo if entry == "main" else paths["dirty"]
+    if entry == "linked":
+        git_dir = repo / ".git" / "worktrees" / "dirty"
+        (selected / ".git").write_text(f"gitdir: {os.path.relpath(git_dir, selected)}\n")
+        mock_git_dir_owner(monkeypatch, git_dir, 0)
+    proc_root = tmp_path / "proc"
+    proc_root.mkdir()
+    home = tmp_path / "owner-home"
+    home.mkdir()
+    monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)
+    monkeypatch.setattr(os, "geteuid", lambda: euid)
+    mock_git_dir_owner(monkeypatch, repo / ".git", 4242)
+    owner = SimpleNamespace(pw_gid=4343, pw_dir=str(home))
+    monkeypatch.setattr("pwd.getpwuid", {4242: owner}.__getitem__)
+    monkeypatch.setattr(os, "chown", lambda *args: None)
+    real_run = subprocess.run
+    git_calls = []
+
+    def run(command, **kwargs):
+        if command[0] == "git":
+            git_calls.append((command[4:], kwargs.copy()))
+        # Execute in the test account after recording the requested credentials.
+        for option in ("user", "group", "extra_groups"):
+            kwargs.pop(option, None)
+        return real_run(command, **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", run)
+    assert worktree_cleanup.main(
+        ["--repo", str(selected), "--apply"], proc_root=proc_root,
+    ) == 0
+    assert {"rev-parse", "fetch", "worktree", "status", "merge-base", "for-each-ref",
+            "branch", "config", "-c"} <= {args[0] for args, _ in git_calls}
+    for _, kwargs in git_calls:
+        if euid == 0:
+            assert kwargs.get("user") == 4242
+            assert kwargs["group"] == 4343
+            assert kwargs["extra_groups"] == []
+            assert kwargs["env"]["HOME"] == str(home)
+        else:
+            assert {"user", "group", "extra_groups", "env"}.isdisjoint(kwargs)
+
+
+def test_refuses_root_owned_repo_before_git(tmp_path, monkeypatch, capsys):
+    git_dir = tmp_path / ".git"
+    git_dir.mkdir()
+    monkeypatch.setattr(os, "geteuid", lambda: 0)
+    mock_git_dir_owner(monkeypatch, git_dir, 0)
+
+    def run(*args, **kwargs):
+        pytest.fail("ran a subprocess for a root-owned repository")
+
+    monkeypatch.setattr(subprocess, "run", run)
+    assert worktree_cleanup.main(["--repo", str(tmp_path), "--apply"]) == 2
+    assert capsys.readouterr().err.strip() == "repository is owned by root; refusing to run git as root"
