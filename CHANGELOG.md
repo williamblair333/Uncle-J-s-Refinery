@@ -5,6 +5,9 @@
 ## 2026-12-06 — regression tests for a third set of past incidents
 
 - **Added:** `tests/test_past_incidents_3.py`, five tests. `dream.sh`'s formatter runs on about 800 KB of traces with string observations. `pin-canary.sh` pins with no `claude` on PATH. With every MCP server down, health hints a restart and never `run:`. The three Langfuse checks skip when `LANGFUSE_PUBLIC_KEY` is absent. auto-maintain runs both reindexers non-fatally after its last committing step.
+## 2026-12-06 — clean-install gate checks plugin registration
+
+- **Changed:** `scripts/clean-install-gate.sh`'s `claude` stand-in registers `plugin install` in `~/.claude/plugins/installed_plugins.json`: version 2, and per plugin a list of {scope, installPath, version, installedAt, lastUpdated}, matching the real file's keys. The gate now asserts that superpowers and ralph-loop are registered at user scope. `GATE_SHIM_PLUGIN_FAIL=1` makes the stand-in fail like a broken install, and the gate must then fail. Tests: `tests/test_clean_install_gate_shim.py`.
 
 ## 2026-12-06 — memweave store in WAL mode; locked searches retried
 
