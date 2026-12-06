@@ -3,6 +3,7 @@
 ## 2026-12-06 — memweave store switched to WAL (manager decision, for William's review)
 
 - The memory store `~/.uncle-j-memory/.memweave/index.sqlite` switches to WAL on the first sync or search after this merges (it persists in the file). Check: `.venv-memweave/bin/python scripts/memweave/mw_wal.py --check` prints `wal`.
+- The memweave MCP server keeps one store open for its whole life and searches never index (`on_search` off); `tests/test_memweave_freshness.py` shows it still sees documents the sync indexes later, so no restart is needed after a sync.
 - **Undo**, terminal: `.venv-memweave/bin/python scripts/memweave/mw_wal.py --undo` (prints `delete`; if it prints `deferred`, a sync was running, so run it again), then revert this PR so the open paths stop switching it back.
 - Undo by hand: `sqlite3 ~/.uncle-j-memory/.memweave/index.sqlite 'PRAGMA journal_mode=DELETE;'` with no sync running (`ls /tmp/memweave-sync.lock.d` shows nothing).
 - Backups: nothing copies this store today (autark's off-site copy and the Gitea backups don't include it). Anything that starts copying it must use `sqlite3 index.sqlite ".backup dest"` or run `PRAGMA wal_checkpoint(TRUNCATE)` first; a plain file copy misses what's in `index.sqlite-wal`.

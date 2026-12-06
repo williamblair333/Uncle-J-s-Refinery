@@ -35,7 +35,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from onnx_provider import OnnxMiniLMProvider  # noqa: E402
 
 from memweave import MemWeave, MemoryConfig  # noqa: E402
-from memweave.config import EmbeddingConfig, HybridConfig, QueryConfig  # noqa: E402
+from memweave.config import EmbeddingConfig, HybridConfig, QueryConfig, SyncConfig  # noqa: E402
 
 DEFAULT_WORKSPACE = os.path.expanduser("~/.uncle-j-memory")
 # Hybrid scoring is linear (vector_weight * vec + text_weight * bm25) and a hit missing from one channel scores 0
@@ -72,6 +72,10 @@ def _config(workspace, provider):
         progress=False,
         query=QueryConfig(hybrid=HybridConfig(vector_weight=VECTOR_WEIGHT, text_weight=TEXT_WEIGHT),
                           min_score=MIN_SCORE),
+        # memweave's default (sync.on_search=True) re-indexes inside search() whenever the store looks dirty at
+        # open, i.e. a search became a second writer racing sync_memory.sh. Indexing is the sync's job; searches only
+        # read. 2026-12-06, q40.
+        sync=SyncConfig(on_search=False),
     )
 
 
