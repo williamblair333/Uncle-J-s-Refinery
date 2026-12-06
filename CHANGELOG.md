@@ -5,6 +5,9 @@
 ## 2026-12-06 — recall re-run after the jcodemunch 1.108.532 lock
 
 - **Added:** `bench/recall-history.jsonl`, one line per recall run with the stack versions. Re-run after #546: code 55%, docs 57.5%, memory 75% (down 2.5 from 77.5, within the 5-point bar; nightly corpus growth adds near-match transcripts), memory-paraphrase 53.3%. No tuning, and the baseline file is unchanged. The 2026-12-05 line carries no stack versions: they weren't recorded at the time.
+## 2026-12-06 — docs claims checker: named paths and recipes must exist
+
+- **Added:** `scripts/doc_claims.py` (`just doc-claims`, `tests/test_doc_claims.py`): every backticked repo path and every `just <recipe>` in README.md, CLAUDE.md, AGENTS.md and the top-level docs/*.md must exist. A bare file name passes if some tracked file has that name, a partial path if a tracked path ends with it, and a path git would ignore (state/, *.env, settings.local.json) counts as a runtime file. Placeholders, review/, MIME types and dated plans under docs/superpowers/ and docs/proposals/ are out of scope. The test fails only on misses not in `bench/doc-claims-baseline.txt`; today's 74 (82 occurrences) are all references outside this repo (upstream sources, other repos, model and install dirs, Windows-only files, history), each with its reason. No doc line needed fixing.
 ## 2026-12-06 — red/green bench: 5 more skills (round 3)
 
 - **Added:** cases for prior-art-check, product-focus-review, first-run-gate, referee and auditor, the next most-used global skills without one (14, 13, 13, 11, 11 Skill calls). All 5 grade red FAIL / green pass; 0 green failures; no grader changes. 22 of 87 global skills now have a case.
