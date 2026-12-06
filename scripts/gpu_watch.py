@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import subprocess
 import sys
 import time
@@ -21,7 +22,13 @@ from pathlib import Path
 
 import render_gpu
 
-ROOT = Path(__file__).resolve().parents[1]
+try:
+    from qf_switch import is_off
+except ImportError:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from qf_switch import is_off
+
+ROOT = Path(os.environ.get("QF_GPU_WATCH_ROOT") or Path(__file__).resolve().parents[1])
 STATE = ROOT / "state" / "gpu-watch.json"
 
 
@@ -162,6 +169,9 @@ def main(argv=None) -> int:
     mode.add_argument("--check", action="store_true", help="print findings only (default)")
     mode.add_argument("--cron", action="store_true", help="also recover stale render leases and alert on change")
     args = ap.parse_args(argv)
+    if args.cron and is_off("uncle-j-gpu-watch", ROOT):
+        print("switched off by state/disabled-features (uncle-j-gpu-watch)")
+        return 0
     if args.cron:
         try:
             if render_gpu.recover():

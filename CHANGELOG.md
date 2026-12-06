@@ -6,6 +6,12 @@
 
 - **Added:** `scripts/gitea_pr.py open` refuses a branch that changes install, hook or settings files unless `.first-run-gate/report.json` passed for that exact HEAD (the report the `gh pr create` gate already reads). `GITEA_PR_GATE_OVERRIDE=1` overrides and says so in the PR body. If git can't answer, it refuses. Tests: 8 new cases in `tests/test_gitea_pr.py`.
 
+## 2026-12-06 — verify, health and dream.sh agree on dreaming
+
+- **Fixed:** dreaming is off (a `dreaming` line in `state/disabled-features`, or `DREAMING_ENABLED=0` in `state/dreaming.env`), not set up (no `dreaming.env`), or on. verify.sh, healthcheck.sh (`dreaming_state`) and dream.sh now all use that rule. Before, a host that never installed dreaming passed verify but failed health, and `DREAMING_ENABLED=0` (documented) was never read (tc-vmh-02 hand-back gap 8). Tests: `tests/test_dream_switch.py`.
+## 2026-12-06 — off switches for the older crons; catch-up honours them
+
+- **Added:** the 12 older uncle-j-* cron scripts skip a run when their tag is a line in `state/disabled-features` (the scripts wired to `uj_paths` read it from `$UJ_STATE`), and `cron_catchup.py` doesn't replay a switched-off job after a reboot. Tests: `tests/test_old_cron_switches.py`, plus a catch-up case in `tests/test_cron_catchup.py`.
 ## 2026-12-06 — memory search finds exact phrases again
 
 - **Fixed:** `scripts/memweave/mw_search.py` (the CLI and the MCP memory_search) sets the hybrid blend to vector 0.6 / text 0.4 with min_score 0.2. memweave's defaults (0.7 / 0.3, min 0.35) capped a keyword-only hit at 0.3, under the cutoff, so exact-phrase lookups returned nothing. Memory recall@5 27.5 % → 77.5 % (exact phrases), 46.7 % → 53.3 % (paraphrases). 0.5/0.5 was rejected: it scored 0 % on paraphrases at the default cutoff.
