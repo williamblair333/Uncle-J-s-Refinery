@@ -777,6 +777,14 @@ bash scripts/refinery-doctor.sh --check embed-model  # single check
 
 Scripts can read the last line, which says `DOCTOR: ok` or `DOCTOR: N migration(s) available`. With `--fix`, the doctor keeps a backup in `.env.bak`. It writes the new contents to `.env.tmp` and then renames that file into place. Exit code 0 means the settings are current. Exit code 1 means changes are pending.
 
+### Spoken alerts
+
+`scripts/qf-alert.sh "<text>"` sends one Telegram message and, when qf-voice is installed, speaks it too (spd-say is the fallback). Session ALERTs, the drift audit, the break-glass audit, the weekly digest and the L2/L4 rate-limit pages all go through it. Setting up the voice, the model download and every speech setting are in the qf-voice README (`/opt/proj/qf-voice/README.md`).
+
+- **Quiet hours** live in qf-voice's config, `~/.config/qf-voice/config.toml`: `quiet = "22-07"` by default, `quiet = ""` for never. qf-alert asks `qf-voice --quiet-now`, so one setting covers both. `QF_ALERT_QUIET=HH-HH` in a caller's environment overrides it for that caller.
+- **Silence one caller:** `QF_ALERT_VOICE=0`. **Silence all speech:** `mode = "off"` in the qf-voice config. Telegram is sent either way.
+- **Check it:** `qf-voice --quiet-now` prints `quiet` or `speaking`.
+
 ---
 
 ## Troubleshooting

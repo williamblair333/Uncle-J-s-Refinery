@@ -2,6 +2,10 @@
 
 ---
 
+## 2026-12-06 — qf-alert defers quiet hours to qf-voice
+
+- **Changed:** `scripts/qf-alert.sh` takes quiet hours from qf-voice's `quiet` config key through `qf-voice --quiet-now`. `QF_ALERT_QUIET` still overrides it, and any answer other than quiet or speaking falls back to the local 22-07 rule. A README "Spoken alerts" section was added. Three new tests in `tests/test_qf_alert.py`.
+
 ## 2026-12-06 — clean-install gate checks plugin registration
 
 - **Changed:** `scripts/clean-install-gate.sh`'s `claude` stand-in registers `plugin install` in `~/.claude/plugins/installed_plugins.json`: version 2, and per plugin a list of {scope, installPath, version, installedAt, lastUpdated}, matching the real file's keys. The gate now asserts that superpowers and ralph-loop are registered at user scope. `GATE_SHIM_PLUGIN_FAIL=1` makes the stand-in fail like a broken install, and the gate must then fail. Tests: `tests/test_clean_install_gate_shim.py`.

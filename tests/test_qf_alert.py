@@ -181,13 +181,45 @@ def test_quiet_hours(tmp_path, quiet, hour, speaks):
         assert not argv.exists()
 
 
-def voice_stub(tmp_path, name, *, slow=False):
+@pytest.mark.parametrize("verdict,speaks", [(0, False), (1, True), (2, True)])
+def test_quiet_hours_come_from_qf_voice_config(tmp_path, verdict, speaks):
+    """With QF_ALERT_QUIET and QF_ALERT_HOUR unset, `qf-voice --quiet-now` decides (q51): 0 quiet, 1 speaking.
+    Any other answer (2 = config error) falls back to the local rule, which at a fixed midday hour speaks."""
+    _, _, env = make(tmp_path)
+    voice_env(tmp_path, env)
+    del env["QF_ALERT_HOUR"]
+    env.pop("QF_ALERT_QUIET", None)
+    argv = voice_stub(tmp_path, "qf-voice", quiet_rc=verdict)
+    fake_date = tmp_path / "bin" / "date"
+    fake_date.write_text("#!/bin/bash\n[ \"$1\" = +%H ] && { echo 12; exit; }\nexec /usr/bin/date \"$@\"\n")
+    fake_date.chmod(0o755)
+    r = run(env, "config alert")
+    assert r.returncode == 0 and r.stdout.strip() == "SENT"
+    if speaks:
+        assert read_voice_argv(argv) == ["--", "config alert"]
+    else:
+        time.sleep(0.5)
+        assert not argv.exists()
+
+
+def test_qf_alert_quiet_overrides_qf_voice(tmp_path):
+    _, _, env = make(tmp_path)
+    voice_env(tmp_path, env)
+    env["QF_ALERT_QUIET"] = "off"
+    argv = voice_stub(tmp_path, "qf-voice", quiet_rc=0)  # qf-voice would say quiet; the override wins
+    r = run(env, "override alert")
+    assert r.returncode == 0
+    assert read_voice_argv(argv) == ["--", "override alert"]
+
+
+def voice_stub(tmp_path, name, *, slow=False, quiet_rc=None):
     stub = tmp_path / "bin" / name
     argv = tmp_path / f"{name}.argv"
     pending = shlex.quote(str(argv.with_suffix(".pending")))
     environ = shlex.quote(str(tmp_path / f"{name}.env"))
+    quiet = "" if quiet_rc is None else f'[ "$1" = --quiet-now ] && exit {quiet_rc}\n'
     stub.write_text(f"""#!/bin/bash
-env > {environ}
+{quiet}env > {environ}
 printf '%s\\n' "$@" > {pending}
 mv {pending} {shlex.quote(str(argv))}
 """ + ("exec sleep 20\n" if slow else ""))

@@ -14,7 +14,8 @@
 #
 # Also speaks alerts through qf-voice, with spd-say as a fallback. Set QF_ALERT_VOICE=0 to disable speech.
 # Test mode defaults to silent unless QF_ALERT_VOICE=1. The qf-voice config setting mode = "off" silences it centrally.
-# Quiet hours (QF_ALERT_QUIET, default 22-07): no speech, Telegram still sent.
+# Quiet hours come from qf-voice's config key `quiet` (default 22-07; see quiet_now below); QF_ALERT_QUIET overrides.
+# No speech in quiet hours; Telegram is still sent.
 #
 # Env (tests only): QF_ALERT_ROOT overrides the stack root; it must be under ${TMPDIR:-/tmp}, and only then is curl
 # taken from PATH (a stub) instead of /usr/bin/curl.
@@ -36,8 +37,16 @@ text=$1
 [ "${#text}" -le $MAX ] || text="${text:0:$MAX}…"
 
 # Quiet hours: no speech from START to END (local hours, END exclusive; wraps midnight), Telegram unchanged.
-# QF_ALERT_QUIET=HH-HH (default 22-07, William 2026-12-05); "off" or "" disables. A malformed value keeps the default.
+# The setting lives in qf-voice's config (`quiet = "22-07"`, "" = never): when qf-voice is installed and
+# QF_ALERT_QUIET is unset, `qf-voice --quiet-now` decides (exit 0 quiet, 1 speaking; anything else falls through).
+# QF_ALERT_QUIET=HH-HH still overrides it (default 22-07, William 2026-12-05); "off" or "" disables; a malformed value
+# keeps the default. QF_ALERT_HOUR (tests) also uses the local rule.
 quiet_now() {
+  local voice rc
+  if [ -z "${QF_ALERT_QUIET+x}" ] && [ -z "${QF_ALERT_HOUR:-}" ] && voice=$(command -v qf-voice); then
+    env -u TELEGRAM_BOT_TOKEN -u TELEGRAM_CHAT_ID timeout 5 "$voice" --quiet-now >/dev/null 2>&1; rc=$?
+    case $rc in 0) return 0 ;; 1) return 1 ;; esac
+  fi
   local spec=${QF_ALERT_QUIET-22-07} hour start end
   case "$spec" in off|"") return 1 ;; esac
   [[ "$spec" =~ ^([01]?[0-9]|2[0-3])-([01]?[0-9]|2[0-3])$ ]] || spec=22-07
