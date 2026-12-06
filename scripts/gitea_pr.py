@@ -5,6 +5,8 @@ Runbook gate. New recipes, entry points, schedules, and feature installers
 require a Runbook in a README or docs page changed by the proposed head branch,
 or in an existing top-level README or docs page that names each new entry point
 by its repo-relative path and each new recipe or module as `just <name>`.
+Module recipes can also be named as `just <module>::<recipe>` or
+`just <module> <recipe>`.
 For schedules, an existing Runbook must name the scheduled script path or
 `just <recipe>`. Schedules without an identifiable command require a changed doc.
 Document Get inputs, Install, Configure, Verify, and Undo, with a configuration
@@ -264,7 +266,7 @@ def _check_clean_machine_gate(base: str) -> tuple[bool, str]:
     short_sha = head_sha[:7]
 
     diff_proc = subprocess.run(
-        ["git", "diff", "--name-only", f"origin/{base}...HEAD"],
+        ["git", "diff", "--name-only", f"{base}...HEAD"],
         cwd=repo_root,
         capture_output=True,
         text=True,
@@ -272,7 +274,7 @@ def _check_clean_machine_gate(base: str) -> tuple[bool, str]:
     )
     if diff_proc.returncode != 0:
         detail = diff_proc.stderr.strip() or f"exit {diff_proc.returncode}"
-        print(f"refusing: git diff against origin/{base}...HEAD failed ({detail})")
+        print(f"refusing: git diff against {base}...HEAD failed ({detail})")
         return False, ""
 
     changed = [line.strip() for line in diff_proc.stdout.splitlines() if line.strip()]
@@ -343,9 +345,11 @@ CRON_FIELDS = (
 )
 CRON_EXPRESSION = r"[ \t]+".join(CRON_FIELDS)
 RUNBOOK_SCHEDULE_MARKER = re.compile(
-    r"\bcrontab\b|(?<![\w-])--install-cron(?![\w-])|\buncle-j-[\w-]+",
+    r"(?<![\w-])--install-cron(?![\w-])",
     re.IGNORECASE,
 )
+RUNBOOK_CRONTAB = re.compile(r"\bcrontab\b", re.IGNORECASE)
+RUNBOOK_CRON_LABEL = re.compile(r"(?<=\S)[ \t]+#[ \t]+uncle-j-[\w-]+[ \t]*$")
 RUNBOOK_CRON = re.compile(
     rf"(?<![\w*/,.@-])(?:{CRON_EXPRESSION}|"
     r"@(?:reboot|yearly|annually|monthly|weekly|daily|midnight|hourly))(?=$|[ \t\"'])",
@@ -354,14 +358,19 @@ RUNBOOK_CRON = re.compile(
 CRON_SETTING = re.compile(r"^\s*(?:job|cron|schedule)\s*[:=]", re.IGNORECASE)
 CRON_PATH = r"(?:[\w.$~{}-]*/)+[\w.$~{}-]+"
 CRON_RUNNER = r"(?:(?:[\w.-]*/)*(?:bash|sh|python(?:3(?:\.\d+)?)?))"
-CRON_COMMAND = re.compile(rf"(?:{CRON_PATH}|{CRON_RUNNER}|cd|just)(?=$|[\s\"'])")
+CRON_COMMAND = re.compile(
+    rf"(?:{CRON_PATH}|{CRON_RUNNER}|cd|just|flock|env|timeout|nice|uv|ionice)(?=$|[\s\"'])"
+    r"|[A-Za-z_][\w]*="
+)
 CRON_INVOCATION = re.compile(
     rf"(?:^|&&|\|\||;|\|)\s*(?:(?:[\w.-]*/)*just[ \t]+(?P<recipe>[\w-]+(?:::[\w-]+)*)|"
     rf"(?:{CRON_RUNNER}[ \t]+(?:-\S+[ \t]+)*)?[\"']?(?P<path>{CRON_PATH}))"
     r"(?=$|[\s\"';&|>])"
 )
 MARKDOWN_HEADING = re.compile(r"^ {0,3}(#{1,6})(?:[ \t]+(.*?))?\s*$")
+MARKDOWN_FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
 SETEXT_UNDERLINE = re.compile(r"^ {0,3}(=+|-+)[ \t]*$")
+MARKDOWN_BLOCK = re.compile(r"^ {0,3}(?:>|[-*+](?=\s|$)|\d{1,9}[.)](?=\s|$)|([-*_])(?:[ \t]*\1){2,}[ \t]*$)")
 RUNBOOK_LABEL = re.compile(
     r"^\s*(?:[-*+]\s+)?\*\*(Get inputs|Install|Configure|Verify|Undo):?\*\*"
     r"(?:[ \t]*:[ \t]*|[ \t]+|$)(.*)$", re.IGNORECASE,
@@ -377,7 +386,7 @@ def _runbook_git(*args: str, failure: str = "could not read git data") -> str:
     )
     if proc.returncode != 0:
         detail = proc.stderr.decode(errors="replace").strip()
-        raise GiteaAPIError(f"refusing: runbook gate {failure} ({detail})")
+        raise GiteaAPIError(f"{failure} ({detail})")
     return proc.stdout.decode(errors="surrogateescape")
 
 
@@ -432,7 +441,7 @@ def _runbook_triggers(
             new = _just_entries(_runbook_git("show", f"{head}:{path}"))
             for kind, name in sorted(new - old):
                 triggers.append((path, f"{kind} {name}"))
-                names.add(f"just {name}")
+                names.add(f"just {name}::" if kind == "module" else f"just {name}")
 
         # A path-limited diff would treat a renamed file as entirely new.
         diff_target = (
@@ -447,6 +456,7 @@ def _runbook_triggers(
         in_hunk = False
         schedule_names: set[str] = set()
         has_schedule = False
+        mentions_crontab = False
         crontab = filename in {"cron", "crontab"} or filename.endswith(".cron") or "cron.d" in parts
         for line in patch.split("\n"):
             if line.startswith("@@ "):
@@ -456,17 +466,26 @@ def _runbook_triggers(
             addition = line[1:].rstrip("\r")
             marker = RUNBOOK_SCHEDULE_MARKER.search(addition)
             cron = RUNBOOK_CRON.search(addition)
+            mentions_crontab |= bool(RUNBOOK_CRONTAB.search(addition))
             if marker:
                 has_schedule = True
             if cron:
                 command = addition[cron.end():].lstrip(" \t\"'")
-                if crontab or marker or CRON_SETTING.match(addition) or CRON_COMMAND.match(command):
+                if (
+                    crontab or marker or CRON_SETTING.match(addition)
+                    or CRON_COMMAND.match(command) or RUNBOOK_CRON_LABEL.search(command)
+                ):
                     has_schedule = True
                     for invocation in CRON_INVOCATION.finditer(command):
                         if invocation["recipe"]:
                             schedule_names.add(f"just {invocation['recipe']}")
                         else:
                             schedule_names.add(invocation["path"].removeprefix("./"))
+
+        if mentions_crontab and not has_schedule:
+            old_path = renamed.get(path, path)
+            old = "" if status == "A" else _runbook_git("show", f"{merge_base}:{old_path}")
+            has_schedule = not RUNBOOK_CRONTAB.search(old)
 
         new_destination = status.startswith(("A", "R", "C"))
         if has_schedule or (new_destination and path.endswith((".service", ".timer"))):
@@ -488,32 +507,52 @@ def _runbook_triggers(
     return triggers, names, schedules
 
 
+def _markdown_lines(markdown: str) -> Iterator[tuple[str, bool, bool]]:
+    """Yield lines with fence delimiter and fenced content flags."""
+    fence = ""
+    in_comment = False
+    for line in markdown.splitlines():
+        if fence:
+            marker = MARKDOWN_FENCE.match(line)
+            if marker and marker[1].startswith(fence) and not marker[2].strip():
+                fence = ""
+            yield line, not fence, bool(fence)
+            continue
+        marker = MARKDOWN_FENCE.match(line) if not in_comment else None
+        if marker and not (marker[1][0] == "`" and "`" in marker[2]):
+            fence = marker[1]
+            yield line, True, False
+            continue
+
+        clean = ""
+        while line:
+            if in_comment:
+                _, end, line = line.partition("-->")
+                in_comment = not end
+            else:
+                prefix, start, line = line.partition("<!--")
+                clean += prefix
+                in_comment = bool(start)
+        yield clean, False, False
+
+
 def _runbook_sections(markdown: str) -> Iterator[tuple[str, dict[str, str]]]:
     """Yield each Runbook section's text and parsed steps."""
     level = 0
     step = ""
     steps: dict[str, str] = {}
-    fence = ""
     section_lines: list[str] = []
-    lines = re.sub(r"<!--.*?(?:-->|\Z)", "", markdown, flags=re.S).splitlines()
+    lines = list(_markdown_lines(markdown))
     skip_underline = False
-    for line, following in zip(lines, lines[1:] + [""]):
+    for (line, delimiter, fenced), (following, _, _) in zip(lines, lines[1:] + [("", False, False)]):
         if skip_underline:
             skip_underline = False
             continue
-        fence_marker = re.match(r"^ {0,3}(`{3,}|~{3,})(.*)$", line)
-        if fence:
+        if delimiter or fenced:
             if level:
                 section_lines.append(line)
-            if fence_marker and fence_marker[1].startswith(fence) and not fence_marker[2].strip():
-                fence = ""
-            elif step:
+            if fenced and step:
                 steps[step] += line + "\n"
-            continue
-        if fence_marker and not (fence_marker[1][0] == "`" and "`" in fence_marker[2]):
-            fence = fence_marker[1]
-            if level:
-                section_lines.append(line)
             continue
 
         heading = MARKDOWN_HEADING.match(line)
@@ -522,7 +561,10 @@ def _runbook_sections(markdown: str) -> Iterator[tuple[str, dict[str, str]]]:
         if heading:
             title = re.sub(r"(?:^|[ \t]+)#+$", "", heading[2] or "").strip().lower()
             depth = len(heading[1])
-        elif line.strip() and not line.startswith(("    ", "\t")):
+        elif (
+            line.strip() and not line.startswith(("    ", "\t"))
+            and not MARKDOWN_BLOCK.match(line) and not RUNBOOK_LABEL.match(line)
+        ):
             underline = SETEXT_UNDERLINE.match(following)
             if underline:
                 title = line.strip().lower()
@@ -591,7 +633,11 @@ def _names_commands(text: str, names: set[str]) -> bool:
     for name in names:
         pattern = re.escape(name)
         if name.startswith("just "):
-            pattern = r"just[ \t]+" + re.escape(name.removeprefix("just "))
+            target = name.removeprefix("just ")
+            if target.endswith("::"):
+                pattern = r"just[ \t]+" + re.escape(target[:-2]) + r"(?:(?:::|[ \t]+)[\w-]+)?"
+            else:
+                pattern = r"just[ \t]+" + re.escape(target)
         elif not name.startswith("/"):
             pattern = r"(?:\./)?" + pattern
         if not re.search(rf"(?<![\w./-]){pattern}(?![\w/-]|\.[\w.]|::)", text):
@@ -599,13 +645,8 @@ def _names_commands(text: str, names: set[str]) -> bool:
     return True
 
 
-def _check_runbook_gate(args: argparse.Namespace) -> tuple[bool, str]:
+def _check_runbook_gate(args: argparse.Namespace, base: str, head: str) -> tuple[bool, str]:
     """Return (allowed, body_suffix) for the proposed head branch."""
-    base = f"refs/remotes/origin/{args.base}"
-    try:
-        head = _runbook_git("rev-parse", "--verify", f"refs/heads/{args.head}^{{commit}}").strip()
-    except GiteaAPIError:
-        head = _runbook_git("rev-parse", "--verify", f"refs/remotes/origin/{args.head}^{{commit}}").strip()
     revision = f"{base}...{head}"
     entries = _runbook_git(
         "diff", "--no-relative", "--find-copies", "--name-status", "-z",
@@ -666,18 +707,51 @@ def _check_runbook_gate(args: argparse.Namespace) -> tuple[bool, str]:
     return False, ""
 
 
+def _fetch_branch(branch: str) -> str:
+    remote_ref = f"refs/remotes/origin/{branch}"
+    try:
+        _runbook_git(
+            "fetch", "origin", f"+refs/heads/{branch}:{remote_ref}",
+            failure=f"could not fetch origin {branch}",
+        )
+    except GiteaAPIError as exc:
+        if not _local_commit(remote_ref):
+            raise GiteaAPIError(f"{exc}. No local {remote_ref}") from exc
+        print(f"warning: {exc}. Using local {remote_ref}", file=sys.stderr)
+    return remote_ref
+
+
+def _local_commit(ref: str) -> str:
+    try:
+        return _runbook_git("rev-parse", "--verify", f"{ref}^{{commit}}").strip()
+    except GiteaAPIError:
+        return ""
+
+
 def cmd_open(args: argparse.Namespace, base_url: str, repo: str, token: str) -> int:
     """Open a pull request after checking both gates, compare commits, and duplicates."""
-    _runbook_git(
-        "fetch", "origin", f"+refs/heads/{args.base}:refs/remotes/origin/{args.base}",
-        failure=f"could not fetch origin {args.base}",
-    )
-    allowed, body_suffix = _check_clean_machine_gate(args.base)
-    if not allowed:
-        return 1
-    allowed, runbook_suffix = _check_runbook_gate(args)
-    if not allowed:
-        return 1
+    body_suffix = runbook_suffix = ""
+    try:
+        base = _fetch_branch(args.base)
+    except GiteaAPIError as exc:
+        reason = os.environ.get("GITEA_PR_NO_RUNBOOK", "").strip()
+        if not reason:
+            raise GiteaAPIError(f"refusing: {exc}") from exc
+        base = f"refs/heads/{args.base}"
+        print(f"warning: {exc}. Proceeding with GITEA_PR_NO_RUNBOOK", file=sys.stderr)
+        runbook_suffix = f"\n\n> Runbook gate overridden: {reason}"
+
+    if not runbook_suffix or _local_commit(base):
+        allowed, body_suffix = _check_clean_machine_gate(base)
+        if not allowed:
+            return 1
+    if not runbook_suffix:
+        head = _local_commit(f"refs/heads/{args.head}")
+        if not head:
+            head = _fetch_branch(args.head)
+        allowed, runbook_suffix = _check_runbook_gate(args, base, head)
+        if not allowed:
+            return 1
 
     base_q = urllib.parse.quote(args.base, safe="")
     head_q = urllib.parse.quote(args.head, safe="")

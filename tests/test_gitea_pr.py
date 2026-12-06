@@ -5,6 +5,7 @@ from __future__ import annotations
 import http.server
 import json
 import os
+import runpy
 import subprocess
 import sys
 import threading
@@ -506,6 +507,45 @@ def _open_runbook_pr(
     return proc, [request for request in state.requests if request.method == "POST"]
 
 
+@pytest.fixture
+def open_runbook(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]):
+    """Exercise the CLI and real git operations with an in-process Gitea API stub."""
+    cli = runpy.run_path(str(SCRIPT_PATH))
+    main = cli["main"]
+
+    def open_pr(
+        clone: Path, *, body_args: tuple[str, str] = ("--body", "Original body"),
+        extra_env: dict[str, str] | None = None,
+    ) -> tuple[subprocess.CompletedProcess[str], list[RecordedRequest]]:
+        posts = []
+
+        def api_request(base_url, token, method, path, *, payload=None):
+            if method == "POST" and path.endswith("/pulls"):
+                posts.append(RecordedRequest(method, path, f"token {token}", payload))
+                return 201, {"number": 42}, {}
+            if method == "GET" and "/compare/" in path:
+                return 200, {"total_commits": 1}, {}
+            if method == "GET" and path.endswith("/pulls?state=open"):
+                return 200, [], {}
+            pytest.fail(f"Unexpected request: {method} {path}")
+
+        argv = ["open", "--head", "feat/x", "--title", "T", *body_args]
+        with monkeypatch.context() as patch:
+            patch.chdir(clone)
+            patch.setitem(main.__globals__, "api_request", api_request)
+            env = {
+                "GITEA_URL": "http://127.0.0.1", "GITEA_REPO": "o/r", "GITEA_TOKEN": SECRET_TOKEN,
+                "GITEA_PR_NO_RUNBOOK": "", "GITEA_PR_GATE_OVERRIDE": "", **(extra_env or {}),
+            }
+            for key, value in env.items():
+                patch.setenv(key, value)
+            returncode = main(argv)
+        output = capsys.readouterr()
+        return subprocess.CompletedProcess(argv, returncode, output.out, output.err), posts
+
+    return open_pr
+
+
 @pytest.mark.parametrize(
     "path, content, kind",
     [
@@ -639,25 +679,52 @@ def test_runbook_schedule_requires_command_in_section(tmp_path: Path, line: str,
     assert proc.returncode == 0 and len(posts) == 1
 
 
-@pytest.mark.parametrize("head_location", ["local", "remote", "fetch-failure"])
-def test_runbook_uses_requested_head_and_fetches_base(tmp_path: Path, head_location: str) -> None:
+def test_runbook_uses_requested_head_and_fetches_base(tmp_path: Path) -> None:
     clone, _ = _make_repo_with_branch(tmp_path, {"scripts/new.sh": "#!/bin/sh\n"})
     _git(clone, "checkout", "main")
-    if head_location == "remote":
-        _git(clone, "push", "origin", "feat/x")
-        _git(clone, "branch", "-D", "feat/x")
-    elif head_location == "fetch-failure":
-        _git(clone, "remote", "set-url", "origin", str(tmp_path / "missing.git"))
-    else:
-        _git(clone, "commit", "--allow-empty", "-m", "Advance origin main")
-        _git(clone, "push", "origin", "main")
-        _git(clone, "update-ref", "refs/remotes/origin/main", "main^")
+    _git(clone, "commit", "--allow-empty", "-m", "Advance origin main")
+    _git(clone, "push", "origin", "main")
+    _git(clone, "update-ref", "refs/remotes/origin/main", "main^")
     proc, posts = _open_runbook_pr(clone)
-    message = "could not fetch origin main" if head_location == "fetch-failure" else "scripts/new.sh"
-    assert proc.returncode == 1 and message in proc.stdout + proc.stderr
+    assert proc.returncode == 1 and "scripts/new.sh" in proc.stdout
     assert not posts
-    if head_location == "local":
-        _git(clone, "merge-base", "--is-ancestor", "main", "origin/main")
+    _git(clone, "merge-base", "--is-ancestor", "main", "origin/main")
+
+
+def test_open_fetches_and_gates_remote_only_head(tmp_path: Path, open_runbook) -> None:
+    clone, _ = _make_repo_with_branch(tmp_path, {"scripts/new.sh": "#!/bin/sh\n"})
+    _git(clone, "push", "origin", "feat/x")
+    _git(clone, "checkout", "main")
+    _git(clone, "branch", "-D", "feat/x")
+    _git(clone, "update-ref", "-d", "refs/remotes/origin/feat/x")
+    proc, posts = open_runbook(clone)
+    assert proc.returncode == 1 and "scripts/new.sh (executable entry point)" in proc.stdout
+    assert not posts
+    _git(clone, "rev-parse", "--verify", "refs/remotes/origin/feat/x")
+
+
+@pytest.mark.parametrize("base_state", ["cached", "missing", "override"])
+def test_open_handles_base_fetch_failure(tmp_path: Path, base_state: str, open_runbook) -> None:
+    files = (
+        {"scripts/new.sh": "#!/bin/sh\n"} if base_state == "override"
+        else {"docs/example.md": "Example\n"}
+    )
+    clone, _ = _make_repo_with_branch(tmp_path, files)
+    _git(clone, "remote", "set-url", "origin", str(tmp_path / "missing.git"))
+    if base_state != "cached":
+        _git(clone, "update-ref", "-d", "refs/remotes/origin/main")
+    env = {"GITEA_PR_NO_RUNBOOK": "origin offline"} if base_state == "override" else {}
+    proc, posts = open_runbook(clone, extra_env=env)
+    output = proc.stdout + proc.stderr
+    assert "could not fetch origin main" in output
+    assert proc.returncode == int(base_state == "missing"), output
+    assert len(posts) == int(base_state != "missing")
+    if base_state == "cached":
+        assert "warning:" in output and "refs/remotes/origin/main" in output
+    elif base_state == "missing":
+        assert "refusing:" in output and "runbook gate" not in output
+    else:
+        assert "Runbook gate overridden: origin offline" in posts[0].body["body"]
 
 
 @pytest.mark.parametrize("destination", ["scripts/new.sh", "features/x/install.sh"])
@@ -707,7 +774,7 @@ def test_runbook_ignores_existing_recipe_header_edit(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize("line, is_schedule", [
     ("1 2 3 4 5", False),
-    ("# uncle-j-nightly", True),
+    ("# uncle-j-nightly", False),
     ("@daily bash scripts/nightly.sh", True),
     ("@hourly cd /opt/project && just update", True),
     ("@reboot /opt/project/scripts/start.sh", True),
@@ -786,6 +853,83 @@ def test_runbook_inline_backticks_do_not_open_fence(tmp_path: Path) -> None:
     })
     proc, posts = _open_runbook_pr(clone)
     assert proc.returncode == 0 and len(posts) == 1
+
+
+@pytest.mark.parametrize("command", [
+    "cd /opt/proj/Uncle-J-s-Refinery",
+    "echo .uncle-j-memory",
+    "echo UNCLE-J-AGY-START",
+    "crontab -l > updated",
+])
+def test_runbook_ignores_existing_script_schedule_mentions(tmp_path: Path, command: str, open_runbook) -> None:
+    clone, _ = _make_repo_with_branch(
+        tmp_path, {"scripts/old.sh": f"#!/bin/sh\n{command}\n"},
+        base_files={"scripts/old.sh": "#!/bin/sh\ncrontab -l > old\n"},
+    )
+    proc, posts = open_runbook(clone)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert len(posts) == 1
+
+
+def test_runbook_recognizes_only_trailing_case_sensitive_cron_label(tmp_path: Path, open_runbook) -> None:
+    clone, _ = _make_repo_with_branch(tmp_path, {"jobs": "0 3 * * * tool # uncle-j-foo\n"})
+    proc, posts = open_runbook(clone)
+    assert proc.returncode == 1 and "jobs (schedule)" in proc.stdout
+    assert not posts
+
+    (clone / "jobs").write_text("0 3 * * * tool # UNCLE-J-FOO\n"
+                               "0 3 * * * tool # uncle-j-foo disabled\n")
+    _git(clone, "commit", "-am", "Replace cron label with non-matching text")
+    proc, posts = open_runbook(clone)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert len(posts) == 1
+
+
+def test_runbook_preserves_html_comment_opener_in_fenced_code(tmp_path: Path, open_runbook) -> None:
+    clone, _ = _make_repo_with_branch(tmp_path, {
+        "scripts/new.sh": "#!/bin/sh\n",
+        "README.md": COMPLETE_RUNBOOK.replace(
+            "Copy the script into place.",
+            "<!--\n## Hidden heading\n-->\n~~~html\n<!--\n~~~\nCopy the script.",
+        ),
+    })
+    proc, posts = open_runbook(clone)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert len(posts) == 1
+
+
+def test_runbook_keeps_list_item_before_thematic_break(tmp_path: Path, open_runbook) -> None:
+    clone, _ = _make_repo_with_branch(tmp_path, {
+        "scripts/new.sh": "#!/bin/sh\n",
+        "README.md": COMPLETE_RUNBOOK.replace("Copy the script into place.", "- Copy the script.\n---"),
+    })
+    proc, posts = open_runbook(clone)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert len(posts) == 1
+
+
+@pytest.mark.parametrize("wrapper", [
+    "flock -n /tmp/nightly.lock", "env MODE=prod", "MODE=prod", "timeout 30",
+    "nice -n 10", "uv run", "ionice -c 3",
+])
+def test_runbook_detects_wrapped_cron_commands(tmp_path: Path, wrapper: str, open_runbook) -> None:
+    clone, _ = _make_repo_with_branch(tmp_path, {"jobs": f"0 3 * * * {wrapper} python3 scripts/nightly.py\n"})
+    proc, posts = open_runbook(clone)
+    assert proc.returncode == 1 and "jobs (schedule)" in proc.stdout
+    assert not posts
+
+
+def test_runbook_accepts_both_just_module_recipe_invocations(tmp_path: Path, open_runbook) -> None:
+    for index, invocation in enumerate(("just deploy::nightly", "just deploy nightly")):
+        repo = tmp_path / str(index)
+        repo.mkdir()
+        clone, _ = _make_repo_with_branch(
+            repo, {"justfile": "mod deploy\n", "deploy.just": "nightly:\n    @true\n"},
+            base_files={"README.md": COMPLETE_RUNBOOK.replace("Run it", f"Run `{invocation}`")},
+        )
+        proc, posts = open_runbook(clone)
+        assert proc.returncode == 0, proc.stdout + proc.stderr
+        assert len(posts) == 1
 
 
 # ── q40/q49 (2026-12-06): a read that gets no answer while waiting is transient ─────────────────────────────────────

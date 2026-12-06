@@ -4,7 +4,7 @@
 
 ## 2026-12-06 — runbook gate on gitea_pr open
 
-- **Added:** `scripts/gitea_pr.py open` requires a Runbook section (Get inputs / Install / Configure / Verify / Undo) in a repo doc for PRs that add a recipe, entry point, hook, schedule or feature installer. Override with `GITEA_PR_NO_RUNBOOK=<reason>`. 20 tests, plus 38 regression cases from the review (schedule-only bypass, --head ignored, rename bypass, basename matching, step stealing, hollow steps and knob regex, recipe/cron/main-guard detection, inline fences). All 38 were red on the first version.
+- **Added:** `scripts/gitea_pr.py open` requires a Runbook section (Get inputs / Install / Configure / Verify / Undo) in a repo doc for PRs that add a recipe, entry point, hook, schedule or feature installer. Override with `GITEA_PR_NO_RUNBOOK=<reason>`. 20 tests, plus 38 regression cases from the review (schedule-only bypass, --head ignored, rename bypass, basename matching, step stealing, hollow steps and knob regex, recipe/cron/main-guard detection, inline fences). All 38 were red on the first version. A second review added 19 more cases (repo-name false trigger, fetch-failure fallback, fences, Setext, cron wrappers, module recipes), all red before the fix.
 ## 2026-12-06 — main checkout sync: health warns, `just sync-main` fixes the safe case
 
 - **Added:** `scripts/sync_main.py`. `--check` reports how far main is behind origin/main and which local files block the fast-forward. A plain run fetches and fast-forwards; when only uv.lock blocks, it delegates to `uv-lock-pr.py heal` (byte-identical only). Health step `check_main_sync`; recipe `just sync-main`. Tests: `tests/test_sync_main.py` (8).
