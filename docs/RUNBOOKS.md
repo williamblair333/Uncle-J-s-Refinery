@@ -379,6 +379,10 @@ python3 scripts/gitea_pr.py merge-when-ready "<pr>" "<pr>"
 | `merge` | Required PR number. Allows a success or empty CI state. |
 | `merge-when-ready` | One or more PR numbers. Waits for a mergeable PR with successful CI. `--interval` defaults to 30 seconds and `--deadline` to 3600 seconds. |
 
+`merge` and `merge-when-ready` accept `--no-ci` for repositories listed in `config/gitea-no-ci-repos.txt`. The helper checks the PR base and head for workflows and requires zero head statuses.
+
+Known limit: a CI status that lands between the last status read and the merge POST can't be caught client-side; Gitea's merge endpoint has no atomic zero-status check.
+
 All four accept `--repo`, defaulting to unset. It takes precedence over `GITEA_REPO`, which falls back to origin. `GITEA_URL` falls back to the URL derived from origin. `GITEA_TOKEN` falls back to the credential helper. `GITEA_TIMEOUT` defaults to 60 seconds per API request. `GITEA_REREAD_PAUSE` defaults to 5 seconds between recovery reads after a merge request gets no answer.
 
 For `open`, the clean-machine gate checks changes against the local origin base ref. If installer, hook or settings files match the source’s gate patterns, the helper requires `.first-run-gate/report.json` with JSON fields `state` equal to `pass` and `git_head` equal to the full current HEAD. Produce this report with `python3 features/product-quality/first_run_gate.py .` (the clean-install gate, `just install-gate`, does not write it). `GITEA_PR_GATE_OVERRIDE` defaults to empty. A value of 1 permits opening without the matching pass and records the override in the PR body. The helper refuses empty and duplicate PRs.
