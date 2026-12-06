@@ -1,5 +1,10 @@
 # Handoff — Uncle J's Refinery
 
+## 2026-12-05 — docs recall: a clean corpus
+
+- The docs index had grown to 3649 docs: the council/ copies plus the bench's own probe files, which ranked first for their own phrases (docs recall fell 27.5 % → 12.5 %). Rebuilt with `jdocmunch-mcp index-local --rebuild --extra-ignore-pattern` for `council/`, `council-pilot/`, `.claude/worktrees/` and `bench/recall-probes-*.json`: 310 docs, matching the tracked doc files. The patterns are stored with the index, so the 01:30 refresh and post-merge refreshes keep them. Docs recall@5 is 57.5 % (re-baselined).
+- If the docs index is ever rebuilt from scratch somewhere else, pass the same four patterns; `.jcodemunch.jsonc` holds them for the code index.
+
 ## 2026-12-05 — rotation cron log; mtw2-public in the drift audit
 
 - After merge: run `python3 scripts/rotate_state.py --install-cron` once. It now replaces the old `qf-state-rotation` line with the logging form and leaves every other job alone; save `crontab -l` first and diff after (one line changes). Then `bash scripts/qf-drift-audit.sh --update-baseline` once for `mtw2-public` (the list is now 35 repos).

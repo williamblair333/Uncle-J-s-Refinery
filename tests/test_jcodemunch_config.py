@@ -19,7 +19,7 @@ def _load_jsonc(text: str) -> dict:
 def test_config_parses_and_excludes_duplicate_trees():
     cfg = _load_jsonc((ROOT / ".jcodemunch.jsonc").read_text(encoding="utf-8"))
     patterns = cfg["extra_ignore_patterns"]
-    for needed in ("council/", "council-pilot/", ".claude/worktrees/"):
+    for needed in ("council/", "council-pilot/", ".claude/worktrees/", "bench/recall-probes-*.json"):
         assert needed in patterns, needed
 
 

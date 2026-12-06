@@ -2,6 +2,11 @@
 
 ---
 
+## 2026-12-05 — recall bench on clean corpora
+
+- **Fixed:** the docs index held the council/ copies and the bench's own probe files (3649 docs); rebuilt without them (310 docs). Docs recall@5 12.5 % → 57.5 %, re-baselined in `bench/recall-baseline.json`; STANDARDS `retrieval-recall-bench` records that the first scores were measured on polluted corpora.
+- **Changed:** `.jcodemunch.jsonc` also excludes `bench/recall-probes-*.json`, so no index contains the test that measures it.
+
 ## 2026-12-05 — rotation cron logs its output; mtw2-public in the drift audit
 
 - **Changed:** `scripts/rotate_state.py --print-cron` adds `>> state/qf-state-rotation.log 2>&1`, like the other QF crons, and that log rotates itself (`config/state-rotation.txt`). `--install-cron` now replaces an older tagged line in place, keeping every other job byte for byte, instead of saying "already present".

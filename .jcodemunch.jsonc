@@ -9,6 +9,9 @@
   "extra_ignore_patterns": [
     "council/",
     "council-pilot/",
-    ".claude/worktrees/"
+    ".claude/worktrees/",
+    // The recall bench's own probe phrases: a corpus mustn't contain the test that measures it (2026-12-05,
+    // the docs index ranked bench/recall-probes-docs.json #1 for its own probes).
+    "bench/recall-probes-*.json"
   ]
 }
