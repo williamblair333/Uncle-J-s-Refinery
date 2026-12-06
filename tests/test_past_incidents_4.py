@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.test_session_edit_guard import make_proc_entry, make_socket
+from tests.test_session_edit_guard import make_checkout, make_proc_entry, make_socket
 
 REPO = Path(__file__).resolve().parents[1]
 
@@ -93,17 +93,21 @@ def test_stop_hook_deduplicates_identical_telegram_warnings(tmp_path):
 
 def scratchpad_edit_decision(script_path, tmp_path):
     guard = runpy.run_path(str(script_path))
-    own = tmp_path / "a/scratch"
+    # The session works in a git checkout and writes to its own scratchpad outside any checkout,
+    # while another live session sits in a different non-git directory. Same root (None) for
+    # both non-git paths must not read as "another session owns this checkout".
+    checkout = make_checkout(tmp_path / "a/repo")
+    scratch = tmp_path / "a/scratch"
     other = tmp_path / "b/scratch"
-    for directory in (own, other):
+    for directory in (scratch, other):
         directory.mkdir(parents=True)
     proc, sockets = tmp_path / "proc", tmp_path / "sockets"
-    make_proc_entry(proc, 10, cwd=own)
-    make_proc_entry(proc, 100, parent_pid=10, cmdline=b"python3\0", cwd=own)
+    make_proc_entry(proc, 10, cwd=checkout)
+    make_proc_entry(proc, 100, parent_pid=10, cmdline=b"python3\0", cwd=checkout)
     make_proc_entry(proc, 20, cwd=other)
     for pid in (10, 20):
         make_socket(sockets, pid)
-    data = {"cwd": str(own), "tool_input": {"file_path": str(own / "notes.md")}}
+    data = {"cwd": str(checkout), "tool_input": {"file_path": str(scratch / "notes.md")}}
     return guard["decide"](data, sockets, proc, 100)
 
 

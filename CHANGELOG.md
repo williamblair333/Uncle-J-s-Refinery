@@ -4,7 +4,7 @@
 
 ## 2026-12-06 — regression tests for a fourth set of past incidents
 
-- **Added:** `tests/test_past_incidents_4.py`, five tests (local-claude cwd, Stop-hook dedup, scratchpad edits, gateway poll parsing, the Windows job check).
+- **Added:** `tests/test_past_incidents_4.py`, five tests (local-claude cwd, Stop-hook dedup, scratchpad edits, gateway poll parsing, the Windows job check). Review fix: the scratchpad test now runs the session from a git checkout and writes to a non-git scratchpad, so it fails if the `root is None` allow is removed (it passed vacuously before).
 
 ## 2026-12-06 — gitea_pr --no-ci: per-repo allowlist and base re-check (review r3)
 
