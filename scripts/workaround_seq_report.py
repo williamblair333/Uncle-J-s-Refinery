@@ -679,6 +679,26 @@ def _result_text(block: dict[str, Any]) -> str:
     return ""
 
 
+def _squash(text: str) -> str:
+    return " ".join(text.split())
+
+
+def _detail_matches(detail: str, call: str) -> bool:
+    """Does a hook-blocks.log detail (file=<path> or [reason] cmd=<command>) name this tool call?
+
+    Lines without either form can't be checked, so they match (the pre-2026-12-06 behaviour).
+    """
+    if detail.startswith("file="):
+        path = detail[5:].strip()
+        return bool(path) and (path == _call_path(call) or path in call)
+    if "cmd=" in detail:
+        want = _squash(detail.split("cmd=", 1)[1])[:40]
+        if not want:
+            return True
+        return want in _squash(_bash_command(call) or call)
+    return True
+
+
 def build_replay_events(
     log_path: Path,
     projects_dir: Path,
@@ -741,10 +761,15 @@ def build_replay_events(
                             if _BLOCK_RESULT_RE.search(txt):
                                 tuid = blk.get("tool_use_id")
                                 if isinstance(tuid, str) and tuid in tool_uses_by_id:
-                                    matched_idx, blocked_call = tool_uses_by_id[tuid]
+                                    candidate = tool_uses_by_id[tuid]
                                 elif last_tool_use is not None:
-                                    matched_idx, blocked_call = last_tool_use
-                                break
+                                    candidate = last_tool_use
+                                else:
+                                    continue
+                                # The nearest block may be another guard's: join only to the call the log line names.
+                                if _detail_matches(detail, candidate[1]):
+                                    matched_idx, blocked_call = candidate
+                                    break
                 if matched_idx is not None:
                     break
 
@@ -854,6 +879,7 @@ def main(argv: list[str] | None = None) -> int:
     p_rep.add_argument("--params", type=str, default="n=6,overlap=0.34")
     p_rep.add_argument("--show-excerpts", action="store_true")
     p_rep.add_argument("--out", type=Path, default=None)
+    p_rep.add_argument("--log", type=Path, default=None, help="hook-blocks.log (default: this checkout's state/)")
 
     args = parser.parse_args(argv)
     try:
@@ -868,7 +894,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.cmd == "replay":
             params = parse_params(args.params)
             repo_root = Path(__file__).resolve().parent.parent
-            log_path = repo_root / "state" / "hook-blocks.log"
+            log_path = args.log or repo_root / "state" / "hook-blocks.log"
             projects_dir = Path.home() / ".claude" / "projects"
             events = build_replay_events(log_path, projects_dir, days=args.days)
             report = _format_replay_report(events, params, args.show_excerpts)

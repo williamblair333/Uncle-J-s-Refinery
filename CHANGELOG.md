@@ -5,6 +5,10 @@
 ## 2026-12-06 — jsonl feed readers see rotation archives
 
 - **Changed:** the weekly digest (delegate and workaround-scan feeds), the rate limits (delegate and self-check-outcomes) and `offload_report.py` now read a feed's rotation archives (`<name>.YYYYMMDD[-HHMMSS].gz`, as `rotate_state.py` writes them) plus its live file, so a multi-week window survives a rotation. `qf_weekly_digest.rotated_paths` / `read_rotated` are the shared helpers; parse warnings name the archive they came from, and an unreadable or truncated archive is skipped with a note instead of blanking the feed. Nothing rotates the jsonl feeds yet: that's a separate config change, after this.
+## 2026-12-06 — sequence replay joins each block to the call its log line names
+
+- **Fixed:** `workaround_seq_report.build_replay_events` joined a hook-blocks.log line to the first blocked tool result within 120 s, which was often another guard's block. It now joins only to a call matching the line's own detail (`file=<path>` or `cmd=<command>`); lines without either keep the old behaviour. Checked on 14 days: about half the joins for the three busiest guards were wrong before; every join for them now matches its log line. `replay --log PATH` added, since a worktree has no `state/`.
+- **Measurement change, not behaviour:** the 14-day replay goes from 1,333 events / 508 flagged to 1,205 / 461. The weekly digest's "Sequence flags" will step down for this reason.
 
 ## 2026-12-06 — overnight summary in HANDOFF
 
