@@ -618,23 +618,26 @@ if feature_disabled recall-bench; then
 elif [[ "$DRY_RUN" -eq 1 && "${#PACKAGES_TO_UPGRADE[@]}" -gt 0 ]]; then
     info "DRY RUN: would run recall bench"
 elif [[ "$UPGRADED" -eq 1 ]]; then
-    python3 "$PROJ_ROOT/scripts/recall_bench.py" run --record-history >> "$LOG" 2>&1
+    recall_timeout=${RECALL_BENCH_TIMEOUT:-1800}
+    RECALL_OUTPUT=$(timeout "$recall_timeout" python3 "$PROJ_ROOT/scripts/recall_bench.py" run --record-history 2>&1)
     RECALL_RC=$?
-    if [[ "$RECALL_RC" -eq 1 ]]; then
-        warn "Recall bench dropped below the fixed baseline — see $LOG"
-    fi
-    # Exit 1 still means scoring completed and the history entry was saved.
-    if [[ "$RECALL_RC" -le 1 ]]; then
-        RECALL_SUMMARY=$(python3 "$PROJ_ROOT/scripts/recall_bench.py" compare 2>> "$LOG")
+    printf '%s\n' "$RECALL_OUTPUT" >> "$LOG"
+    recall_recorded_pattern=$'(^|\n)history: recorded [0-9]{4}-[0-9]{2}-[0-9]{2}($|\n)'
+    if [[ "$RECALL_RC" -eq 124 ]]; then
+        warn "Recall bench timed out (run, limit $recall_timeout seconds)"
+    elif [[ "$RECALL_RC" -le 1 && "$RECALL_OUTPUT" =~ $recall_recorded_pattern ]]; then
+        RECALL_SUMMARY=$(timeout "$recall_timeout" python3 "$PROJ_ROOT/scripts/recall_bench.py" compare 2>> "$LOG")
         case $? in
             0) info "$RECALL_SUMMARY" ;;
             3)
                 warn "$RECALL_SUMMARY"
                 if [[ -n "${TELEGRAM_BOT_TOKEN:-}" && -n "${TELEGRAM_CHAT_ID:-}" ]]; then
-                    (source "$PROJ_ROOT/lib/notify.sh" && notify_send_text "$RECALL_SUMMARY") >> "$LOG" 2>&1 ||
+                    RECALL_HTML=$(sed 's/\&/\&amp;/g; s/</\&lt;/g; s/>/\&gt;/g' <<< "$RECALL_SUMMARY")
+                    (source "$PROJ_ROOT/lib/notify.sh" && notify_send_text "$RECALL_HTML") >> "$LOG" 2>&1 ||
                         warn "Recall bench alert failed (non-fatal)"
                 fi
                 ;;
+            124) warn "Recall bench timed out (compare, limit $recall_timeout seconds)" ;;
             *) warn "Recall bench comparison failed (non-fatal) — see $LOG" ;;
         esac
     else

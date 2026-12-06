@@ -501,9 +501,9 @@ Nothing to install; run: `python3 scripts/recall_bench.py run --target code`. To
 #### Configure
 
 - `seed` requires `--target` with code, docs or memory. `--n` defaults to 50, `--seed` to 20261205, and `--corpus` to `~/.uncle-j-memory/memory`. `--output` is an optional override for memory only and must be outside repositories.
-- `run` accepts `--target` with code, docs, memory or memory-paraphrase, and defaults to all four. `--k` defaults to 5. `--index-root` defaults to the main checkout resolved for the index. `--update-baseline` defaults to false and requires k=5. `--record-history` (all targets, k=5 only) appends the four scores to `bench/recall-history.jsonl`.
-- `compare` reads the last two entries of `bench/recall-history.jsonl` and exits 3 with a one-line summary when any target dropped by more than `--max-drop` (default `0.05`, absolute), 0 otherwise or with no baseline, 2 if the history can't be read.
-- After a stack upgrade, `scripts/auto-maintain.sh` runs `recall_bench.py run --record-history` right after the re-index, then `compare`; a drop logs a WARN and sends a Telegram alert. It never fails the maintenance run. In DRY_RUN it only logs "would run recall bench". Off switch: the line `recall-bench` in `state/disabled-features`.
+- `run` accepts `--target` with code, docs, memory or memory-paraphrase, and defaults to all four. `--k` defaults to 5. `--index-root` defaults to the main checkout resolved for the index. `--update-baseline` defaults to false and requires k=5. `--record-history` (all targets, k=5 only) appends the four scores to gitignored `state/recall-history.jsonl` and prints `history: recorded <date>`. The tracked `bench/recall-history.jsonl` is a historical record.
+- `compare` reads the latest entries in `state/recall-history.jsonl`. It prints a one-line summary and exits 3 if any target drops more than `--max-drop` from the previous run (default 5 percentage points) or scores more than 10 percentage points below its pinned value in `bench/recall-baseline.json`. The pinned check works from the first recorded run and reports “below baseline.” Exit 0 means no regression was found, including when no history exists. Exit 2 means available history or baseline data could not be read or interpreted.
+- After a stack upgrade, `scripts/auto-maintain.sh` runs `recall_bench.py run --record-history` right after re-indexing. It runs `compare` only after that invocation confirms an append. Set `RECALL_BENCH_TIMEOUT` to change the per-command limit in seconds (default 1800). Exit 124 logs “Recall bench timed out” and maintenance continues. A comparison regression logs a WARN and sends an HTML-escaped alert when Telegram is configured. Bench failures are non-fatal. In DRY_RUN it only logs “would run recall bench.” To disable it, add the line `recall-bench` to `state/disabled-features`.
 - No environment settings are read by the benchmark. Probe files are bench/recall-probes-{target}.json for code and docs and ~/.local/state/quality-framework/recall-probes-{target}.json for memory targets. Probe objects contain an ID, a phrase and expected paths. `bench/recall-baseline.json` maps targets to recall, probe count and date.
 
 #### Verify
@@ -512,7 +512,7 @@ Run `python3 scripts/recall_bench.py run --target code`. The scorer prints `{tar
 
 #### Undo
 
-Nothing installed; delete generated memory probes if you want. Restore earlier copies of any probe or baseline JSON overwritten by seeding or a baseline update. The benchmark mutates no index. To stop the post-upgrade run, add `recall-bench` to `state/disabled-features`; to drop a recorded run, delete its line from `bench/recall-history.jsonl`. By hand after an upgrade: `python3 scripts/recall_bench.py run --record-history`, then `python3 scripts/recall_bench.py compare`.
+Nothing installed; delete generated memory probes if you want. Restore earlier copies of any probe or baseline JSON overwritten by seeding or a baseline update. The benchmark mutates no index. To stop the post-upgrade run, add `recall-bench` to `state/disabled-features`; to drop a recorded run, delete its line from `state/recall-history.jsonl`. By hand after an upgrade: `python3 scripts/recall_bench.py run --record-history`, then `python3 scripts/recall_bench.py compare`.
 
 ## Hook bench
 

@@ -267,22 +267,29 @@ def test_sourced_lib_has_no_side_effects(tmp_path):
     assert list(tmp_path.iterdir()) == []
 
 
-@pytest.mark.parametrize("upgraded,dry,disabled,run_rc,compare_rc,steps,message", [
-    (1, 0, False, 0, 0, ["recall run", "recall compare"], "no regression"),
-    (1, 0, False, 1, 3, ["recall run", "recall compare", "alert"], "WARN  Recall bench regression"),
-    (1, 0, True, 0, 0, [], "Recall bench switched off"),
-    (1, 0, False, 2, 0, ["recall run"], "Recall bench failed (non-fatal"),
-    (1, 0, False, 0, 2, ["recall run", "recall compare"], "Recall bench comparison failed"),
-    (0, 1, False, 0, 0, [], "would run recall bench"),
-    (0, 0, False, 0, 0, [], "auto-maintain complete"),
+@pytest.mark.parametrize("upgraded,dry,disabled,run_rc,compare_rc,steps,message,timeout_stage", [
+    (1, 0, False, 0, 0, ["recall run", "recall compare"], "no regression", ""),
+    (1, 0, False, 1, 3, ["recall run", "recall compare", "alert"], "WARN  Recall bench regression", ""),
+    (1, 0, True, 0, 0, [], "Recall bench switched off", ""),
+    (1, 0, False, 1, 3, ["recall run"], "Recall bench failed (non-fatal", ""),
+    (1, 0, False, 2, 0, ["recall run"], "Recall bench failed (non-fatal", ""),
+    (1, 0, False, 0, 2, ["recall run", "recall compare"], "Recall bench comparison failed", ""),
+    (0, 1, False, 0, 0, [], "would run recall bench", ""),
+    (0, 0, False, 0, 0, [], "auto-maintain complete", ""),
+    (1, 0, False, 0, 0, ["recall run"], "WARN  Recall bench timed out", "run"),
+    (1, 0, False, 0, 0, ["recall run", "recall compare"], "WARN  Recall bench timed out", "compare"),
 ])
-def test_post_upgrade_recall_bench(tmp_path, upgraded, dry, disabled, run_rc, compare_rc, steps, message):
+def test_post_upgrade_recall_bench(
+    tmp_path, upgraded, dry, disabled, run_rc, compare_rc, steps, message, timeout_stage,
+):
+    raw_summary = "Recall bench regression (drop > 5.0%): code 80% → 65% below baseline < 80% & falling"
+    escaped_summary = raw_summary.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
     (tmp_path / "state").mkdir()
     if disabled:
         (tmp_path / "state/disabled-features").write_text("recall-bench\n")
     (tmp_path / "lib").mkdir()
     (tmp_path / "lib/notify.sh").write_text(
-        'notify_send_text() { [[ "$1" == "Recall bench regression" ]] && echo alert; }\n'
+        'notify_send_text() { [[ "$1" == "$ESCAPED_SUMMARY" ]] && echo alert; }\n'
     )
     body = SCRIPT.read_text(encoding="utf-8")
     helpers = body[body.index("log() {"):body.index('for arg in "$@"')]
@@ -301,24 +308,44 @@ def test_post_upgrade_recall_bench(tmp_path, upgraded, dry, disabled, run_rc, co
         TELEGRAM_BOT_TOKEN=stub
         TELEGRAM_CHAT_ID=stub
         bash() { basename "$1" >> "$LOG"; }
+        timeout() {
+            [[ "$1" == "$EXPECTED_TIMEOUT" ]] || return 99
+            shift
+            if [[ "$3" == "$TIMEOUT_STAGE" ]]; then
+                echo "recall $3" >> "$LOG"
+                return 124
+            fi
+            "$@"
+        }
         python3() {
             [[ "$1" == "$PROJ_ROOT/scripts/recall_bench.py" ]] || return 99
             echo "recall $2" >> "$LOG"
             if [[ "$2" == run ]]; then
                 [[ "$3" == --record-history ]] || return 99
-                return "$4_RUN_RC"
+                [[ "$RECORDED" == 1 ]] && echo "history: recorded 2026-12-06"
+                return "$RUN_RC"
             fi
             case "$COMPARE_RC" in
                 0) echo "no regression" ;;
-                3) echo "Recall bench regression" ;;
+                3) echo "$RAW_SUMMARY" ;;
             esac
             return "$COMPARE_RC"
         }
     '''
     result = subprocess.run(
-        ["bash", "-c", setup.replace('"$4_RUN_RC"', '"$RUN_RC"') + helpers + tail,
+        ["bash", "-c", setup + helpers + tail,
          "bash", str(tmp_path), str(upgraded), str(dry)],
-        env={"PATH": "/usr/bin:/bin", "RUN_RC": str(run_rc), "COMPARE_RC": str(compare_rc)},
+        env={
+            "PATH": "/usr/bin:/bin",
+            "RUN_RC": str(run_rc),
+            "COMPARE_RC": str(compare_rc),
+            "RECORDED": str(int(run_rc == 0 or "alert" in steps)),
+            "RAW_SUMMARY": raw_summary,
+            "ESCAPED_SUMMARY": escaped_summary,
+            "TIMEOUT_STAGE": timeout_stage,
+            "EXPECTED_TIMEOUT": "42" if timeout_stage else "1800",
+            **({"RECALL_BENCH_TIMEOUT": "42"} if timeout_stage else {}),
+        },
         capture_output=True, text=True, timeout=30,
     )
     assert result.returncode == 0, result.stderr

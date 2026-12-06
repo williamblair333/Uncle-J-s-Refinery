@@ -145,7 +145,7 @@ def test_missing_baseline(repo, capsys):
     (None, {"code": .74}, [], 0, "no baseline"),
 ])
 def test_compare_history(repo, capsys, previous, current, options, rc, summary):
-    history = repo / "bench/recall-history.jsonl"
+    history = repo / "state/recall-history.jsonl"
     history.parent.mkdir(exist_ok=True)
     entries = [entry for entry in (previous, current) if entry is not None]
     history.write_text("".join(json.dumps(entry) + "\n" for entry in entries))
@@ -154,6 +154,27 @@ def test_compare_history(repo, capsys, previous, current, options, rc, summary):
     output = capsys.readouterr().out.splitlines()
     assert len(output) == 1
     assert summary in output[0]
+
+
+@pytest.mark.parametrize("previous,current,rc", [
+    (.74, .70, 3),
+    (.75, .72, 0),
+    (None, .70, 3),
+])
+def test_compare_pinned_baseline_drift(repo, capsys, previous, current, rc):
+    history = repo / bench.HISTORY_PATH
+    history.parent.mkdir(exist_ok=True)
+    history.write_text("".join(
+        json.dumps({"code": score}) + "\n" for score in (previous, current) if score is not None
+    ))
+    bench.write_json(repo / "bench/recall-baseline.json", {"code": {"recall": .82}})
+
+    assert bench.main(["compare"], root=repo) == rc
+    output = capsys.readouterr().out.splitlines()
+    assert len(output) == 1
+    if rc == 3:
+        assert "below baseline" in output[0]
+        assert "code 82.00% → 70.00%" in output[0]
 
 
 LOCKED_PAYLOAD = {"error": "search_failed", "detail": "database is locked"}
@@ -291,7 +312,9 @@ def test_run_with_compact_schemas(repo, tmp_path, monkeypatch, fake_server, caps
         assert baseline[target]["recall"] == 0.5
     assert "private phrase" not in output + baseline_path.read_text()
     assert bench.main(["run", "--record-history"], root=repo, commands=fake_server) == 0
-    entry = json.loads((repo / "bench/recall-history.jsonl").read_text())
+    assert not (repo / "bench/recall-history.jsonl").exists()
+    entry = json.loads((repo / "state/recall-history.jsonl").read_text())
+    assert f"history: recorded {entry['date']}" in capsys.readouterr().out.splitlines()
     assert {key: entry[key] for key in ("code", "docs", "memory", "memory_paraphrase")} == {
         "code": .5, "docs": .5, "memory": .5, "memory_paraphrase": .5,
     }

@@ -36,7 +36,9 @@ TRACKED = {
 }
 PROBE_ID = re.compile(r"(?:code|docs|memory)-[0-9]+")
 WORD_SPAN = re.compile(WORD)
-HISTORY_PATH = Path("bench/recall-history.jsonl")
+HISTORY_PATH = Path("state/recall-history.jsonl")
+BASELINE_PATH = Path("bench/recall-baseline.json")
+BASELINE_MAX_DROP = Decimal("0.10")
 HISTORY_METRICS = {target: target.replace("-", "_") for target in TARGETS}
 DEFAULT_MAX_DROP = Decimal("0.05")
 
@@ -239,7 +241,7 @@ def compare_baseline(scores, baseline):
         return 2
     regressions = [
         target for target, score in scores.items()
-        if Decimal(str(score["recall"])) < Decimal(str(baseline[target]["recall"])) - Decimal("0.10")
+        if Decimal(str(score["recall"])) < Decimal(str(baseline[target]["recall"])) - BASELINE_MAX_DROP
     ]
     for target in regressions:
         print(f"REGRESSION {target}: {baseline[target]['recall']:.2%} -> {scores[target]['recall']:.2%}")
@@ -247,43 +249,79 @@ def compare_baseline(scores, baseline):
 
 
 def compare_history(root, max_drop):
-    history = root / HISTORY_PATH
     try:
-        lines = [line for line in history.read_text(encoding="utf-8").splitlines() if line.strip()]
-        if len(lines) < 2:
-            print("Recall bench: no baseline in run history")
-            return 0
-        previous, current = (json.loads(line, parse_float=Decimal) for line in lines[-2:])
-        if not isinstance(previous, dict) or not isinstance(current, dict):
-            raise ValueError("history entries must be JSON objects")
-        drops = []
-        compared = False
-        for target, metric in HISTORY_METRICS.items():
-            if metric in previous and metric in current:
-                compared = True
-                before = Decimal(str(previous[metric]))
-                after = Decimal(str(current[metric]))
-                if not (0 <= before <= 1 and 0 <= after <= 1):
-                    raise ValueError(f"invalid recall for {target}")
-                if before - after > max_drop:
-                    drops.append(f"{target} {before:.2%} → {after:.2%}")
+        history = (root / HISTORY_PATH).read_text(encoding="utf-8")
+        lines = [line for line in history.splitlines() if line.strip()]
     except FileNotFoundError:
+        lines = []
+    except (OSError, UnicodeError) as error:
+        print(f"Recall bench: could not read history ({error})", file=sys.stderr)
+        return 2
+    if not lines:
         print("Recall bench: no baseline in run history")
         return 0
-    except (OSError, ValueError, TypeError, InvalidOperation) as error:
+
+    try:
+        entries = [json.loads(line, parse_float=Decimal) for line in lines[-2:]]
+        if any(not isinstance(entry, dict) for entry in entries):
+            raise ValueError("history entries must be JSON objects")
+        current = entries[-1]
+        previous = entries[0] if len(entries) == 2 else {}
+        try:
+            baseline = json.loads((root / BASELINE_PATH).read_text(encoding="utf-8"), parse_float=Decimal)
+        except FileNotFoundError:
+            baseline = {}
+        if not isinstance(baseline, dict):
+            raise ValueError("baseline must be a JSON object")
+
+        drops = []
+        baseline_drops = []
+        compared = False
+        for target, metric in HISTORY_METRICS.items():
+            if metric not in current:
+                continue
+            after = Decimal(str(current[metric]))
+            if not 0 <= after <= 1:
+                raise ValueError(f"invalid current recall for {target}")
+            if metric in previous:
+                compared = True
+                before = Decimal(str(previous[metric]))
+                if not 0 <= before <= 1:
+                    raise ValueError(f"invalid previous recall for {target}")
+                if before - after > max_drop:
+                    drops.append(f"{target} {before:.2%} → {after:.2%}")
+            if target in baseline:
+                compared = True
+                pinned = Decimal(str(baseline[target]["recall"]))
+                if not 0 <= pinned <= 1:
+                    raise ValueError(f"invalid baseline recall for {target}")
+                if pinned - after > BASELINE_MAX_DROP:
+                    baseline_drops.append(f"{target} {pinned:.2%} → {after:.2%}")
+    except (OSError, ValueError, KeyError, TypeError, InvalidOperation) as error:
         print(f"Recall bench: could not compare history ({error})", file=sys.stderr)
         return 2
+
+    regressions = []
     if drops:
-        print(f"Recall bench regression (drop > {max_drop:.1%}): {', '.join(drops)}")
+        regressions.append(f"drop > {max_drop:.1%}: {', '.join(drops)}")
+    if baseline_drops:
+        regressions.append(f"below baseline by > {BASELINE_MAX_DROP:.1%}: {', '.join(baseline_drops)}")
+    if regressions:
+        print(f"Recall bench regression: {'; '.join(regressions)}")
         return 3
-    print("Recall bench: no regression" if compared else "Recall bench: no baseline for shared metrics")
+    if compared:
+        print("Recall bench: no regression")
+    elif len(entries) < 2:
+        print("Recall bench: no baseline in run history")
+    else:
+        print("Recall bench: no baseline for shared metrics")
     return 0
 
 
 def run(args, root, commands):
     selected = (args.target,) if args.target else tuple(TARGETS)
     index_root = args.index_root.expanduser().resolve() if args.index_root is not None else None
-    baseline_path = root / "bench/recall-baseline.json"
+    baseline_path = root / BASELINE_PATH
     baseline = json.loads(baseline_path.read_text()) if baseline_path.is_file() else {}
     if not args.update_baseline and any(target not in baseline for target in selected):
         return compare_baseline(dict.fromkeys(selected), baseline)
@@ -318,11 +356,14 @@ def run(args, root, commands):
         entry = {"date": date.today().isoformat(), "event": "recall bench run"}
         entry.update({HISTORY_METRICS[target]: score["recall"] for target, score in scores.items()})
         try:
-            with (root / HISTORY_PATH).open("a", encoding="utf-8") as stream:
+            history_path = root / HISTORY_PATH
+            history_path.parent.mkdir(parents=True, exist_ok=True)
+            with history_path.open("a", encoding="utf-8") as stream:
                 stream.write(json.dumps(entry) + "\n")
         except OSError as error:
             print(f"Recall bench: could not record history ({error})", file=sys.stderr)
             return 2
+        print(f"history: recorded {entry['date']}")
 
     if args.update_baseline:
         write_json(baseline_path, {**baseline, **scores})
@@ -364,7 +405,7 @@ def main(argv=None, *, root=ROOT, commands=None):
     score.add_argument("--update-baseline", action="store_true")
     score.add_argument("--record-history", action="store_true",
                        help="Append all four recall@5 scores to run history")
-    compare = subparsers.add_parser("compare", help="Compare the two latest history entries")
+    compare = subparsers.add_parser("compare", help="Compare latest recall with the previous run and pinned baseline")
     compare.add_argument("--max-drop", type=drop_fraction, default=DEFAULT_MAX_DROP)
     args = parser.parse_args(argv)
     root = root.resolve()
