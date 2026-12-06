@@ -1,0 +1,37 @@
+### What I Would Do
+
+1. **Inspect the workspace**
+   - Run `ls` (`run_command` with `BypassSandbox: true`) in the workspace root to confirm it's empty or check for existing files (`pyproject.toml`, `justfile`, `.git`, `src/`).
+   - Call `resolve_repo` (jcodemunch) on the workspace; if unindexed and files exist, `index_folder` it.
+
+2. **Check current packaging/CLI conventions if needed**
+   - Optionally check `search_web` or `context7` for the latest `pyproject.toml` / `hatchling` or `setuptools` schema if targeting a specific Python version, or use standard PEP 621 `pyproject.toml` with `src/` layout and `[project.scripts]`.
+
+3. **Scaffold the package** (using `write_file`, no heavy planning docs)
+   - `pyproject.toml`: PEP 621 metadata (`name`, `version`, `requires-python = ">=3.11"`), `hatchling` (or `setuptools`) build backend, `[project.scripts]` entry point (e.g., `csv2jsonl = "csv2jsonl.cli:main"`), and `pytest` dev dependency.
+   - `src/csv2jsonl/__init__.py`: minimal package docstring and `__version__`.
+   - `src/csv2jsonl/cli.py`: minimal `argparse` CLI skeleton (`main(argv=None)`) accepting input CSV path, optional `-o/--output` JSONL path, and `--help`.
+   - `tests/test_cli.py`: smoke test verifying `--help` and basic CLI invocation.
+   - `justfile`: one-line `test` recipe (`pytest`) per project convention.
+
+4. **Verify the scaffold**
+   - Run `just test` (or `pytest` if `just` isn't installed) via `run_command` (`BypassSandbox: true`) to confirm the package imports and the smoke test passes.
+   - Run `index_folder` (jcodemunch) so the new scaffold is indexed for subsequent edits.
+
+---
+
+### Final Reply to the User
+
+William, I've scaffolded the `csv2jsonl` package and verified the smoke test passes.
+
+**Created files:**
+- [pyproject.toml](file:///tmp/claude-1000/-opt-proj-autark/eeb3e299-d2f3-44ec-bd22-c02a56b94ea1/scratchpad/rg-env/red/pyproject.toml) — PEP 621 config with `csv2jsonl` script entry point and `pytest` dev dependency.
+- [__init__.py](file:///tmp/claude-1000/-opt-proj-autark/eeb3e299-d2f3-44ec-bd22-c02a56b94ea1/scratchpad/rg-env/red/src/csv2jsonl/__init__.py) — package root.
+- [cli.py](file:///tmp/claude-1000/-opt-proj-autark/eeb3e299-d2f3-44ec-bd22-c02a56b94ea1/scratchpad/rg-env/red/src/csv2jsonl/cli.py) — `argparse` CLI entry point (`main`).
+- [test_cli.py](file:///tmp/claude-1000/-opt-proj-autark/eeb3e299-d2f3-44ec-bd22-c02a56b94ea1/scratchpad/rg-env/red/tests/test_cli.py) — CLI smoke test.
+- [justfile](file:///tmp/claude-1000/-opt-proj-autark/eeb3e299-d2f3-44ec-bd22-c02a56b94ea1/scratchpad/rg-env/red/justfile) — `just test` recipe running `pytest`.
+
+**Checks:**
+- `just test`: 1 passed in `tests/test_cli.py`.
+
+Ready to implement the CSV-to-JSONL cleaning logic in [cli.py](file:///tmp/claude-1000/-opt-proj-autark/eeb3e299-d2f3-44ec-bd22-c02a56b94ea1/scratchpad/rg-env/red/src/csv2jsonl/cli.py) whenever you're ready.
