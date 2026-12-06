@@ -2,6 +2,10 @@
 
 ---
 
+## 2026-12-06 — hook bench replays SessionStart
+
+- **Added:** `scripts/hook_bench.py --event SessionStart` (report-only, sandboxed): one startup event per recent session and one per compaction point, replayed through every SessionStart hook; reports fire rate, errors, runtime and bytes of injected context, and keeps masked samples via `--samples-out` (outside the repo only). First run, 14 days: 259 sessions; product-md-check fires on 88% (median 1,026 bytes), tool-recipes 10.8% (238 bytes), 0 errors.
+
 ## 2026-12-06 — jsonl feed readers see rotation archives
 
 - **Changed:** the weekly digest (delegate and workaround-scan feeds), the rate limits (delegate and self-check-outcomes) and `offload_report.py` now read a feed's rotation archives (`<name>.YYYYMMDD[-HHMMSS].gz`, as `rotate_state.py` writes them) plus its live file, so a multi-week window survives a rotation. `qf_weekly_digest.rotated_paths` / `read_rotated` are the shared helpers; parse warnings name the archive they came from, and an unreadable or truncated archive is skipped with a note instead of blanking the feed. Nothing rotates the jsonl feeds yet: that's a separate config change, after this.

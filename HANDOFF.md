@@ -1,5 +1,9 @@
 # Handoff — Uncle J's Refinery
 
+## 2026-12-06 — SessionStart hooks benched
+
+- `just hook-bench --event SessionStart --days 14 --samples-out <file outside the repo>`. product-md-check injects about 1 KB into 88% of sessions, which is worth weighing at the hook review: it's the biggest fixed cost at session start. Not yet labelled (is each injection useful?), and four setup hooks are skipped by hook_bench's observability/setup rule.
+
 ## 2026-12-06 — jsonl readers ready for rotation (rotation itself not on yet)
 
 - The digest, rate limits and offload report read rotated `.gz` archives of the jsonl feeds; a truncated archive is skipped and noted, not fatal. Next: the config PR that lets `rotate_state.py` rotate those feeds. It must lift the script's own `.jsonl` refusal and show that copytruncate's small window (a write landing between copy and truncate is lost) is acceptable for counts-only feeds, or rotate by rename instead.

@@ -109,6 +109,7 @@ ram-gate *args:
     python3 scripts/ram_gate.py {{args}}
 
 # hook bench: replay real transcripts through every behaviour-changing hook — fire rate, errors, false hits
+# SessionStart report: just hook-bench --event SessionStart --days 14 --samples-out /tmp/ss-samples.jsonl
 hook-bench *args:
     python3 scripts/hook_bench.py {{args}}
 
