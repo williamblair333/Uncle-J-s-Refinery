@@ -24,16 +24,23 @@ SESSION = "test-edit-surface-no-token"
 
 
 def denied(file_path: str, tmp_path: Path) -> bool:
-    payload = {"tool_input": {"file_path": file_path}, "session_id": SESSION}
+    payload = {"tool_name": "Write", "tool_input": {"file_path": file_path, "content": "x"},
+               "session_id": SESSION}
     env = {**os.environ, "UNCLE_J_PROJ_ROOT": str(tmp_path / "noproj")}
     r = subprocess.run(["bash", str(GUARD)], input=json.dumps(payload),
                        capture_output=True, text=True, env=env, timeout=30)
+    assert r.returncode == 0, r.stderr
     return '"deny"' in r.stdout.replace(" ", "")
 
 
 @pytest.fixture(autouse=True)
 def _no_token():
     assert not Path(f"/tmp/premortem-cleared-{SESSION}").exists()
+
+
+def test_guard_denies_surface_write_and_allows_tmp_write_with_jq(tmp_path):
+    assert denied(str(REPO_ROOT / "hooks/discipline/x.sh"), tmp_path)
+    assert not denied("/tmp/x.sh", tmp_path)
 
 
 DENY = [
