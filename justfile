@@ -13,6 +13,10 @@ setup *args:
 test *args:
     .venv/bin/python -m pytest -q tests {{args}}
 
+# credential scan of every tracked file: prints path:line and pattern name, never the value (read-only)
+leak-scan:
+    python3 scripts/tracked_leak_scan.py
+
 # invisible-Unicode sweep of tracked files + vendored-engine drift check (read-only)
 audit:
     ./scripts/jscrub/audit-repo.sh
