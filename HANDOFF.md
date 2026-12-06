@@ -5,6 +5,9 @@
 ## 2026-12-06 — grep-guard tracks cd for loop lists and OLDPWD (q67)
 
 - Found by the manager's bypass matrix on #585. The 22-case matrix itself wasn't copied into tests (Codex's sandbox couldn't read it); the two holes it found are covered.
+## 2026-12-06 — pre-mortem token can't be written with Write/Edit (q65)
+
+- edit-surface-guard checks the token path before anything else. Found by Codex while re-checking #583; it predates that PR. Takes effect after merge and `bash install-reliability.sh` (the installed hooks are copies).
 
 ## 2026-12-06 — grep-guard allows out-of-repo loops (q63 item 3)
 

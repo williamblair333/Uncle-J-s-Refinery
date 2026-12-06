@@ -119,6 +119,36 @@ def test_non_surface_name_resolving_onto_a_surface_is_denied(tmp_path):
     assert denied(str(tlink / "test_x.py"), tmp_path)
 
 
+# q65 (2026-12-06): the token path has no extension, so is_surface() said "not a surface"
+# and the guard exited 0 before reaching the token-path deny: a Write could forge the token.
+@pytest.mark.parametrize("name", [SESSION, "some-other-session", "x"])
+def test_write_to_extensionless_token_path_denied(tmp_path, name):
+    assert denied(f"/tmp/premortem-cleared-{name}", tmp_path)
+
+
+def test_write_to_token_path_via_dotdot_or_symlink_denied(tmp_path):
+    assert denied(f"/tmp/../tmp/premortem-cleared-{SESSION}", tmp_path)
+    assert denied(f"/tmp/./premortem-cleared-{SESSION}", tmp_path)
+    link = tmp_path / "notes.txt"
+    link.symlink_to(f"/tmp/premortem-cleared-{SESSION}")
+    assert denied(str(link), tmp_path)
+
+
+def test_write_to_token_path_denied_even_with_valid_token(tmp_path):
+    import time
+    s = f"test-esg-forge-{os.getpid()}"
+    tok = Path(f"/tmp/premortem-cleared-{s}")
+    tok.write_text(json.dumps({"ts": int(time.time()), "status": "PRE-MORTEM-COMPLETE"}))
+    try:
+        payload = {"tool_name": "Write", "tool_input": {"file_path": str(tok), "content": "x"}, "session_id": s}
+        env = {**os.environ, "UNCLE_J_PROJ_ROOT": str(tmp_path / "noproj")}
+        r = subprocess.run(["bash", str(GUARD)], input=json.dumps(payload),
+                           capture_output=True, text=True, env=env, timeout=30)
+        assert '"deny"' in r.stdout.replace(" ", ""), r.stdout + r.stderr
+    finally:
+        tok.unlink(missing_ok=True)
+
+
 def _with_token(tmp_path, content, session):
     tok = Path(f"/tmp/premortem-cleared-{session}")
     tok.write_text(content)
