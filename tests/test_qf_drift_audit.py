@@ -1,0 +1,244 @@
+"""Exercise the nightly drift audit against local Gitea, runner, and alert stubs."""
+
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+import os
+from pathlib import Path
+import shlex
+import shutil
+import subprocess
+import sys
+from threading import Thread
+from types import SimpleNamespace
+
+import pytest
+
+
+ROOT = Path(__file__).resolve().parents[1]
+REFINERY = "Uncle-J-s-Refinery"
+TOKEN = "private-gitea-token-9f3"
+PATTERNS = ".gitea/workflows/**;.github/workflows/**;.quality/**"
+
+
+@pytest.fixture
+def audit(tmp_path):
+    scripts = tmp_path / "scripts"
+    scripts.mkdir()
+    for name in ("qf_drift_audit.py", "qf-drift-audit.sh"):
+        shutil.copy(ROOT / "scripts" / name, scripts)
+
+    requests = []
+    rules = {
+        repo: [dict(
+            rule_name="main", enable_status_check=True, status_check_contexts=["ci", "lint"],
+            merge_whitelist_usernames=["alice", "bob"], block_admin_merge_override=True,
+            protected_file_patterns=PATTERNS + (";docs/quality-framework/**" if repo == REFINERY else ""),
+            created_at="old", updated_at="old",
+        )]
+        for repo in (REFINERY, "spore")
+    }
+    failures = {}
+
+    runners = tmp_path / "runner rows.txt"
+    runners.write_text("1|existing|42|0|private-label\n")
+    command = tmp_path / "runners.sh"
+    command.write_text('test -z "${GITEA_TOKEN+x}" || exit 98\ncat "$1"\n')
+    alerts = tmp_path / "alerts"
+    alert = tmp_path / "alert.sh"
+    alert.write_text(
+        '[ "$#" -eq 1 ] && [ -z "${GITEA_TOKEN+x}" ] || exit 99\n'
+        'printf "%s\\0" "$1" >> "$ALERT_LOG"\n'
+    )
+    state = tmp_path / "audit-state"
+    env = dict(
+        PATH=os.environ["PATH"], HOME=str(tmp_path), GITEA_TOKEN=TOKEN,
+        QF_DRIFT_STATE=str(state), QF_DRIFT_RUNNERS_CMD=shlex.join(["bash", str(command), str(runners)]),
+        QF_DRIFT_ALERT=f"bash {alert}", ALERT_LOG=str(alerts),
+    )
+    log = tmp_path / "state" / "qf-drift-audit.log"
+    baseline = state / "drift-baseline"
+
+    def run(*args, wrapper=False):
+        argv = ["bash", str(scripts / "qf-drift-audit.sh")] if wrapper else [
+            sys.executable, "-E", "-s", str(scripts / "qf_drift_audit.py"),
+        ]
+        result = subprocess.run(
+            [*argv, *args], cwd=tmp_path, env=env, capture_output=True, text=True, timeout=10,
+        )
+        assert TOKEN not in result.stdout + result.stderr
+        for path in [log, alerts, *baseline.rglob("*.json"), baseline / "runners.txt"]:
+            if path.exists():
+                assert TOKEN not in path.read_text()
+        return result
+
+    def seed():
+        result = run("--update-baseline")
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert "saved runners.txt" in result.stdout
+
+    return SimpleNamespace(
+        run=run, seed=seed, rules=rules, requests=requests, failures=failures,
+        runners=runners, command=command, baseline=baseline, alerts=alerts, log=log,
+        env=env, root=tmp_path,
+    )
+
+
+@pytest.fixture
+def gitea(audit):
+    class Gitea(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def handle_request(self):
+            audit.requests.append((self.command, self.path, self.headers.get("Authorization")))
+            repo = self.path.split("/")[-2]
+            self.send_response(audit.failures.get(repo, 200))
+            self.end_headers()
+            self.wfile.write(json.dumps(audit.rules[repo]).encode())
+
+        do_GET = do_POST = do_PUT = do_PATCH = do_DELETE = handle_request
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), Gitea) as server:
+        audit.env["QF_DRIFT_GITEA"] = f"http://127.0.0.1:{server.server_port}"
+        thread = Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
+        thread.start()
+        try:
+            yield
+        finally:
+            server.shutdown()
+            thread.join()
+    for method, path, authorization in audit.requests:
+        assert method == "GET"
+        assert path in {f"/api/v1/repos/bill/{repo}/branch_protections" for repo in audit.rules}
+        assert authorization == f"token {TOKEN}"
+
+
+def test_update_then_no_drift(audit, gitea):
+    audit.seed()
+    for directory in (audit.baseline, audit.baseline / "protections"):
+        assert directory.stat().st_mode & 0o777 == 0o700
+    saved = (audit.baseline / "protections/spore.json").read_text()
+    assert "created_at" not in saved and "updated_at" not in saved
+    audit.rules["spore"][0]["updated_at"] = "new"
+    result = audit.run()
+    assert result.returncode == 0 and "no drift" in result.stdout
+    assert len(audit.requests) == 4
+    assert len(audit.log.read_text().splitlines()) == 2
+    assert "OK findings=0" in audit.log.read_text()
+
+
+def test_changed_keys_only_and_baseline_unchanged(audit, gitea):
+    audit.seed()
+    timestamps = {path: path.stat().st_mtime_ns for path in audit.baseline.rglob("*")}
+    audit.rules[REFINERY][0].update(enable_status_check=False, status_check_contexts=["private-check"])
+    result = audit.run()
+    assert result.returncode == 1
+    assert f"{REFINERY} main: changed keys: enable_status_check, status_check_contexts" in result.stdout
+    assert "private-check" not in result.stdout + result.stderr
+    assert {path: path.stat().st_mtime_ns for path in timestamps} == timestamps
+    assert "DRIFT findings=1" in audit.log.read_text()
+
+
+@pytest.mark.parametrize("value", [False, None, "", [], 0, True])
+def test_upgrade_field(audit, gitea, value):
+    audit.seed()
+    audit.rules["spore"][0]["upgrade_field"] = value
+    result = audit.run()
+    assert result.returncode == int(value is True)
+    assert ("upgrade_field" in result.stdout) == (value is True)
+
+
+def test_rule_added_and_removed(audit, gitea):
+    audit.rules["spore"].append({"rule_name": "release"})
+    audit.seed()
+    audit.rules["spore"][1] = {"rule_name": "develop"}
+    result = audit.run()
+    assert result.returncode == 1
+    assert result.stdout.splitlines() == ["spore develop: rule added", "spore release: rule removed"]
+
+
+def test_set_reordering(audit, gitea):
+    audit.seed()
+    main = audit.rules["spore"][0]
+    main["status_check_contexts"] = ["lint", "ci", "lint"]
+    main["merge_whitelist_usernames"].reverse()
+    main["protected_file_patterns"] = " ; ".join(reversed(PATTERNS.split(";")))
+    result = audit.run("--check")
+    assert result.returncode == 0 and "no drift" in result.stdout
+
+
+def test_main_safety_checks_even_with_matching_baseline(audit, gitea):
+    audit.rules[REFINERY][0].update(
+        rule_name="fallback", branch_name="main", protected_file_patterns=PATTERNS,
+        enable_push=True, enable_force_push=True, block_admin_merge_override=False,
+    )
+    audit.seed()
+    result = audit.run()
+    assert result.returncode == 1
+    for key in ("protected_file_patterns", "enable_push", "enable_force_push", "block_admin_merge_override"):
+        assert key in result.stdout
+    assert "changed keys" not in result.stdout
+    assert "docs/quality-framework/**" not in result.stdout
+
+
+def test_runner_added(audit, gitea):
+    audit.seed()
+    with audit.runners.open("a") as rows:
+        rows.write("2|new-runner|42|0|private-label\n")
+    result = audit.run()
+    assert result.returncode == 1
+    assert result.stdout == "runners: +1 -0 (names: new-runner)\n"
+
+
+def test_http_error(audit, gitea):
+    audit.seed()
+    audit.failures["spore"] = 401
+    result = audit.run()
+    assert result.returncode == 1 and "spore protections unreadable: HTTP 401" in result.stdout
+    assert "FAIL findings=0" in audit.log.read_text()
+
+
+def test_runner_error(audit, gitea):
+    audit.seed()
+    audit.command.write_text(f"echo {TOKEN} >&2\nexit 1\n")
+    result = audit.run()
+    assert result.returncode == 1 and "runners unreadable: exit 1" in result.stdout
+
+
+def test_missing_baseline(audit):
+    result = audit.run()
+    assert result.returncode == 1 and "no baseline; run --update-baseline" in result.stdout
+    assert not audit.baseline.exists()
+
+
+def test_empty_token_and_usage(audit):
+    audit.env["GITEA_TOKEN"] = ""
+    result = audit.run(wrapper=True)
+    assert result.returncode == 1 and "GITEA_TOKEN is required" in result.stdout
+    assert audit.run("--check", "--update-baseline").returncode == 2
+    assert not audit.requests
+
+
+def test_wrapper_alerts_once_and_check_and_update_are_quiet(audit, gitea):
+    audit.seed()
+    audit.rules["spore"][0].update({f"changed_{i:04}": True for i in range(100)})
+    result = audit.run(wrapper=True)
+    assert result.returncode == 1
+    message, end = audit.alerts.read_text().split("\0")
+    assert not end and len(message) <= 1000
+    assert message.startswith("QF drift audit: spore main: changed keys:")
+    assert message.endswith("… Log: state/qf-drift-audit.log")
+    assert audit.run("--check", wrapper=True).returncode == 1
+    audit.failures["spore"] = 401
+    assert audit.run("--update-baseline", wrapper=True).returncode == 1
+    assert audit.alerts.read_text() == message + "\0"
+
+
+def test_wrapper_print_cron(audit):
+    result = audit.run("--print-cron", wrapper=True)
+    assert result.returncode == 0
+    assert result.stdout == (
+        f"30 5 * * * PATH=/usr/local/bin:/usr/bin:/bin bash {audit.root}/scripts/qf-drift-audit.sh "
+        f">> {audit.log} 2>&1 # qf-drift-audit\n"
+    )
+    assert not audit.requests and not audit.log.exists()
