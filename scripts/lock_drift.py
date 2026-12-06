@@ -49,8 +49,14 @@ def allowed_names(extras, metadata):
     return allowed
 
 
+TIMEOUT = float(os.environ.get("LOCK_DRIFT_TIMEOUT", "90"))  # health runs this: a stalled uv must not hang it
+
+
 def run(command, **kwargs):
-    result = subprocess.run(command, capture_output=True, text=True, **kwargs)
+    try:
+        result = subprocess.run(command, capture_output=True, text=True, timeout=TIMEOUT, **kwargs)
+    except subprocess.TimeoutExpired:
+        raise RuntimeError(f"{Path(command[0]).name} timed out after {TIMEOUT:g} s") from None
     if result.returncode:
         detail = result.stderr.strip() or result.stdout.strip()
         raise RuntimeError(f"{Path(command[0]).name} exited {result.returncode}: {detail}")
@@ -109,7 +115,7 @@ def main():
         if args.json:
             print(json.dumps({"error": str(error)}))
         else:
-            print(f"Lock drift check unavailable: {error}")
+            print(f"lock-drift: {error}")
         return 2
 
     if args.json:

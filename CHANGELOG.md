@@ -4,7 +4,7 @@
 
 ## 2026-12-06 — health warns when the stack venv drifts from uv.lock
 
-- **Added:** `scripts/lock_drift.py` (`just lock-drift`, and a health step that only warns). It runs `uv sync --locked --dry-run` (never a real sync) and reports packages outside both the lock and `config/venv-extras.txt`, and locked packages at another version. The extras list names what's installed outside the lock on purpose (langfuse, turbovec, pysqlite3 from vendored source); their dependencies are allowed through the venv's own metadata. The hint for drift points at `uv sync --inexact`, never bare `uv sync`, which strips the extras.
+- **Added:** `scripts/lock_drift.py` (`just lock-drift`, and a health step that only warns). It runs `uv sync --locked --dry-run` (never a real sync) and reports packages outside both the lock and `config/venv-extras.txt`, and locked packages at another version. The extras list names what's installed outside the lock on purpose (langfuse, turbovec, pysqlite3 from vendored source); their dependencies are allowed through the venv's own metadata. The hint for drift points at `uv sync --inexact`, never bare `uv sync`, which strips the extras. A stalled `uv` times out after 90 s (`LOCK_DRIFT_TIMEOUT`) and health only warns, so it can't hang.
 
 ## 2026-12-06 — sequence replay joins each block to the call its log line names
 

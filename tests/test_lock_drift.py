@@ -3,6 +3,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import time
 
 import pytest
 
@@ -87,6 +88,22 @@ def test_missing_lock_package(check):
     result = check(sync=" + locked-package==2")
     assert result.returncode == 1
     assert "not as locked: locked-package==2" in result.stdout
+
+
+def test_a_stalled_uv_times_out_as_unavailable_not_a_hang(tmp_path):
+    venv = tmp_path / "v"
+    (venv / "bin").mkdir(parents=True)
+    executable(venv / "bin/python", "printf '{}\\n'\n")
+    executable(tmp_path / "uv", "sleep 30\n")
+    extras = tmp_path / "extras.txt"
+    extras.write_text("langfuse\n")
+    started = time.monotonic()
+    result = subprocess.run([sys.executable, str(SCRIPT), "--venv", str(venv), "--extras", str(extras)],
+                            env={**os.environ, "PATH": f"{tmp_path}:/usr/bin:/bin", "LOCK_DRIFT_TIMEOUT": "1"},
+                            capture_output=True, text=True, timeout=20)
+    assert time.monotonic() - started < 15
+    assert result.returncode == 2  # health turns 2 into a warning, never a failure
+    assert "lock-drift: uv timed out after 1 s" in result.stdout
 
 
 def test_version_change_reported_once_and_allowlisted_rebuild_skipped(check):
