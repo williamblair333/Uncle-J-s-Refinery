@@ -2,6 +2,10 @@
 
 ---
 
+## 2026-12-05 — state log rotation
+
+- Added config-driven copytruncate rotation for state logs and age-based cleanup for Antigravity logs. JSONL feeds are deliberately excluded because `scripts/qf_weekly_digest.py` and `scripts/qf_rate_limits.py` read them over multi-week windows.
+
 ## 2026-12-05 — drift audit covers the 34 locked repos
 
 - The drift audit reads the 34 locked repos from `config/qf-drift-repos.txt` by default. `QF_DRIFT_REPOS` overrides the file.

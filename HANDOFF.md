@@ -1,5 +1,9 @@
 # Handoff — Uncle J's Refinery
 
+## 2026-12-05 — state log rotation
+
+- Use `just rotate-state --check` to preview rotation and expiration. The daily 04:50 cron entry is pending installation. JSONL feeds are deliberately excluded because `scripts/qf_weekly_digest.py` and `scripts/qf_rate_limits.py` read them over multi-week windows.
+
 ## 2026-12-05 — drift audit covers the 34 locked repos
 
 - `config/qf-drift-repos.txt` sets the default audit scope to the 34 repos with forge locks. `QF_DRIFT_REPOS` overrides the file.

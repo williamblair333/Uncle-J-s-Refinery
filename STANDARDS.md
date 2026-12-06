@@ -149,8 +149,8 @@ standards:
     area: operations
     bar: Every state/*.jsonl and log is rotated or capped
     why: unbounded logs fill the disk on the Pi first
-    status: open
-    evidence: self-work.jsonl rotates (10-27); no check covers the other state files
+    status: partial
+    evidence: scripts/rotate_state.py, config/state-rotation.txt, tests/test_rotate_state.py, just rotate-state (cron pending)
 ideas:
   - id: nightly-chance-sweep
     idea: Run the local-model chance check (scripts/chance_check.py) overnight on the day's turn ends and send the flags, instead of blocking each stop; at a Stop hook it failed (about 4 of 12 flags real, 32 of 120 calls timed out with the GPU busy)
