@@ -10,7 +10,6 @@ import json
 from math import ceil
 import os
 from pathlib import Path
-import re
 import shlex
 from statistics import median
 import subprocess
@@ -19,7 +18,7 @@ import time
 
 sys.dont_write_bytecode = True
 
-from qf_weekly_digest import (NA, atomic_write, call_alert, feed_unavailable,
+from qf_weekly_digest import (NA, atomic_write, call_alert, feed_unavailable, hook_log_paths,
                               install_cron, iso_week, locked, parse_delegate,
                               parse_hook, read_feed, read_lines)
 
@@ -144,15 +143,12 @@ def self_checks(rows, today, validated):
 
 def evaluate(root, now, today):
     delegates = load_feed(root, SOURCES["L1"], partial(parse_delegate, include_status_error=True))
-    # hook-blocks.log is archived to hook-blocks.log.YYYYMMDD at 1 MB (hook_log_append), so the 5-week window
-    # spans the current log plus recent archives; without them the prior weeks read as near zero.
-    hooks = load_feed(root, SOURCES["L3"], parse_hook)
-    for archive in sorted((root / SOURCES["L3"]).parent.glob("hook-blocks.log.[0-9]*")):
-        if re.fullmatch(r"hook-blocks\.log\.\d{8}(-\d{6}-\d+)?", archive.name):
-            hooks = (hooks or []) + (load_feed(root, str(archive.relative_to(root)), parse_hook) or [])
+    hooks = []
+    for path in hook_log_paths(root):
+        hooks.extend(load_feed(root, path.relative_to(root), parse_hook) or [])
     outcomes = load_feed(root, SOURCES["L5"], parse_outcomes)
     validated = (root / "state/self-check-classifier-validated").is_file()
-    rows = [*delegation(delegates or [], now), *guards(hooks or [], now)]
+    rows = [*delegation(delegates or [], now), *guards(hooks, now)]
     rows.append(self_checks(outcomes or [], today, validated))
     for limit in SOURCES:
         if not any(row["limit"] == limit for row in rows):

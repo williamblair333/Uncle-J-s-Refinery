@@ -162,6 +162,34 @@ def test_counts_privacy_and_atomic_output(populated):
         assert canary not in markdown and canary not in summary
 
 
+def test_counts_across_hook_log_rotation(sandbox):
+    root, _, out = sandbox
+    state = root / "state"
+    (state / "hook-blocks.log.20261119").write_text(
+        "2026-11-17 09:00:00 BLOCKED edit archived session=prior\n"
+        "2026-11-18 09:00:00 BLOCKED bash archived session=prior\n",
+        encoding="utf-8",
+    )
+    (state / "hook-blocks.log").write_text(
+        "2026-11-23 09:00:00 BLOCKED edit current session=current\n"
+        "2026-11-24 09:00:00 BLOCKED edit current session=current\n",
+        encoding="utf-8",
+    )
+    for suffix, guard in [("bak-2026-10-16", "canary-backup"), ("pre-nul-strip", "canary-strip")]:
+        (state / f"hook-blocks.log.{suffix}").write_text(
+            f"2026-11-24 09:00:00 BLOCKED {guard} decoy session=decoy\n",
+            encoding="utf-8",
+        )
+
+    result = run_digest(sandbox)
+    assert result.returncode == 0, result.stderr
+    markdown = (out / f"{WEEK}.md").read_text(encoding="utf-8")
+    assert "| Top guards by blocks | edit 2 |" in markdown
+    assert "| Guard blocks (edit) | 2 this week, 1 previous week, +1 change |" in markdown
+    assert "| Guard blocks (bash) | 0 this week, 1 previous week, -1 change |" in markdown
+    assert "canary-" not in markdown
+
+
 def test_missing_feeds(sandbox):
     _, _, out = sandbox
     result = run_digest(sandbox)

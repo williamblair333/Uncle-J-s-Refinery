@@ -6,6 +6,38 @@
 - Now those pass: `LIVE_CHANGE` (live house/system/device, "the real TV/house/device…", `just|terraform|tofu apply`) is checked over the question's last paragraph, because the live part is often the sentence before "OK to run it?". Reversible asks ("apply the fix to the branch?") still fire (tests).
 - **Open question for William:** his reply to one of the three ("OK to apply PR #48's Away TV fix?") was "just-do-it". If he doesn't want to be asked per apply, that's a change to hearth's own rule, not to this gate.
 
+## 2026-12-05 — drift audit covers the 34 locked repos
+
+- `config/qf-drift-repos.txt` sets the default audit scope to the 34 repos with forge locks. `QF_DRIFT_REPOS` overrides the file.
+- Rerun `bash scripts/qf-drift-audit.sh --update-baseline` once after the file changes. New repos report “no baseline” until their baselines are saved.
+- Expect the first check after the baseline update to flag jigsaw. It will keep flagging jigsaw until `qf-drop/council/jigsaw-protection-fix.sh` is applied.
+
+
+## 2026-12-05 — qf-alert speaks local alerts
+
+- The alert script starts speech before loading the Telegram credentials. The detached process has its streams redirected and both Telegram credential variables removed from its environment.
+- Speech uses `qf-voice` when available and executable. The `spd-say` fallback receives up to 300 characters. Set `QF_ALERT_VOICE=0` to disable speech or use `mode = "off"` in the qf-voice config to silence qf-voice centrally.
+- Callers no longer need a separate `spd-say` step after an ALERT: qf-alert.sh speaks it once. The on-screen line and the Telegram result are unchanged.
+- **Cron callers speak too.** `scripts/qf-break-glass-audit.sh` alerts through this script, so a flagged merge found overnight is spoken aloud if audio is reachable. **Quiet hours (William, 2026-12-05): no speech 22:00–07:00** (`QF_ALERT_QUIET`, default `22-07`, END exclusive, wraps midnight; `off` disables); Telegram is sent either way. Under cron, with no `XDG_RUNTIME_DIR` or session bus, speech usually fails silently; Telegram is unaffected.
+- The alert text is on the speech child's argv while it runs (about 0.1 s for qf-voice; up to 30 s for spd-say). It's the same text Telegram receives, and dma64 is single-user.
+
+## 2026-12-05 — install.sh wires the product-quality and prompt-triggers hooks (this PR)
+
+## 2026-12-05 — push gate fix for old worktrees
+
+- Found live minutes after the gate went live: a `cd` into the #500 worktree (branched before #506) made the gate run `scripts/preflight_push_tests.py` there, which didn't exist. The gate denied the command (it fails closed), so no push from such a branch could pass until it merged main.
+- Now `run` resolves the script via `git rev-parse --git-common-dir`/../scripts (the main checkout), still with the worktree as cwd, so it diffs and tests the branch being pushed. The interpreter falls back from the worktree's `.venv` to the main repo's (fresh worktrees have none; system python3 may lack pytest).
+- Regression test: `test_gate_works_in_a_worktree_cut_before_the_gate_existed` (fails on the old run line with "No such file").
+
+## 2026-12-05 — stop-hook benches
+
+- Benched four stop hooks over 14 days. Fire rates were 57.3% for self-check, 0.71% for ui-steps-scan, 0.18% for ask-gate, and 0.12% for tool-pick-gate.
+- Label review found 9/12 true for ui-steps, 1/2 for tool-pick, and 0/3 for ask-gate. All three ask-gate cases were genuine live-house approvals. The self-check sample yielded 9/20 = 45% with seed 20261205. Added 17 labels to `bench/hook-labels.jsonl`. Run `just self-check-yield` to sample self-check replies.
+- Proposed follow-ups are to treat live-physical-system approvals as outward-facing in ask-gate, skip alternatives-scan JSON verdicts in tool-pick, and add a ui-steps regression fixture for a no-steps false positive.
+
+## 2026-12-05 — weekly digest reads rotated hook-log archives
+
+- The weekly digest and rate limits read the current hook log and dated rotation archives through the same helper. The digest regression test covers prior-week counts from an archive and verifies that backup files are ignored.
 
 ## 2026-12-05 — installer idempotence gate
 
