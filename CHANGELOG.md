@@ -2,6 +2,10 @@
 
 ---
 
+## 2026-12-06 — clean-install gate checks plugin registration
+
+- **Changed:** `scripts/clean-install-gate.sh`'s `claude` stand-in registers `plugin install` in `~/.claude/plugins/installed_plugins.json`: version 2, and per plugin a list of {scope, installPath, version, installedAt, lastUpdated}, matching the real file's keys. The gate now asserts that superpowers and ralph-loop are registered at user scope. `GATE_SHIM_PLUGIN_FAIL=1` makes the stand-in fail like a broken install, and the gate must then fail. Tests: `tests/test_clean_install_gate_shim.py`.
+
 ## 2026-12-06 — brief_lint: paths in a content block are text, not read requests
 
 - **Fixed:** `scripts/delegate/brief_lint.py` flagged paths inside a fenced block of literal content (flashcards asking "What belongs in /etc/modprobe.d?") as read requests outside agy's roots, and refused the brief. A fence labelled `content`, `text`, `txt`, `plain`, `md` or `markdown` is now skipped; shell, unlabelled and other fences, and prose, are still checked. Tests in `tests/test_brief_lint.py` cover every label and a read in a bash fence, an unlabelled fence and prose that stays flagged.

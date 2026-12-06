@@ -1,5 +1,8 @@
 # Handoff — Uncle J's Refinery
 
+## 2026-12-06 — the clean-install gate sees plugin installs
+
+- The gate's `claude` stand-in now writes `installed_plugins.json` on `plugin install`, in the real CLI's shape. The gate fails unless superpowers and ralph-loop are registered at user scope. Before this, "FAIL: ... did not register" showed up in every gate log, and the gate couldn't tell a real failure from the stand-in. Red check: `GATE_SHIM_PLUGIN_FAIL=1 just install-gate` must end in `GATE: fail`.
 ## 2026-12-06 — brief_lint content-fence fix; two prose cases still open
 
 - To pass literal paths to agy as text, put them in a fence labelled `content` (or text/md). Still open, same bug family: two strict xfails in `tests/test_brief_lint.py` from rhcsa-lab (11-27) where the content is in prose ("add this line to /etc/fstab: ...", "its %post section must run `...`"). This fix doesn't cover them; telling a write target from a read target in prose needs a riskier heuristic. Until then, put such content in a `content` fence.
