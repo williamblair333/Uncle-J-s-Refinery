@@ -2,6 +2,10 @@
 
 ---
 
+## 2026-12-06 — CI step: tracked-files credential scan
+
+- **Changed:** `.gitea/workflows/ci.yml` jscrub-audit job runs `scripts/tracked_leak_scan.py`; STANDARDS `secrets-out-of-tree` → done.
+
 ## 2026-12-06 — tracked-files credential scan
 
 - **Added:** `scripts/tracked_leak_scan.py` + `just leak-scan` (the CI step is a separate PR): the PR gate's patterns over the whole tracked tree, places only, with a per-file fixture allowlist (`config/leak-scan-allow.txt`). Tests: `tests/test_tracked_leak_scan.py` (the real tree must scan clean).
