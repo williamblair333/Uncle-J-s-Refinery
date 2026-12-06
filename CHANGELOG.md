@@ -2,6 +2,10 @@
 
 ---
 
+## 2026-12-06 — memweave store in WAL mode; locked searches retried
+
+- **Fixed:** memory searches failed ("database is locked") or timed out whenever `sync_memory.sh` was indexing, because memweave's store ran in SQLite's rollback-journal mode, where one writer blocks every reader. `scripts/memweave/mw_wal.py` switches the store to WAL from our open paths (the indexer before each sync, the search path once per process), best-effort: a refused switch is logged and retried on the next open, never fatal. `memory_search` retries a locked search up to 5 times (about 6 s) and reports `retries`; the recall bench retries on top and prints a per-track retry count. WAL alone wasn't enough: memweave's open runs `ensure_schema()` (CREATE ... IF NOT EXISTS via executescript), which takes the write lock even when nothing changes, and every search opened a fresh store. So the MCP server now opens the store once and reuses it, a reader skips `ensure_schema` when the schema is already complete (checked read-only; the indexer still runs it), and a failed open closes its connection instead of leaking aiosqlite's thread. The healthcheck's index-freshness check now reads the newer of `index.sqlite` and `index.sqlite-wal`. Upstream note in `docs/upstream/memweave-wal.md`.
+
 ## 2026-12-06 — docs/SKILLS.md regenerated and kept current by a test
 
 - **Fixed:** `docs/SKILLS.md` had drifted since 2026-11-30 (3 skills uncounted, 4 descriptions out of date); regenerated. `tests/test_skills_md_fresh.py` now fails when it's stale, so a skill edit can't merge without regenerating. The generator no longer ends a description at "e.g." / "i.e." / "etc." / "vs" / "cf" (pin-upstream-gpu-tool was cut to "(e.g.").
