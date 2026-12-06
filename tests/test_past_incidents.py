@@ -116,16 +116,9 @@ def test_session_stop_unlinks_project_skills_but_keeps_global_ones(tmp_path):
 
 # 5. CHANGELOG "2026-11-15 — just recipes pass arguments quoted" (no HANDOFF entry): `{{args}}` interpolated
 #    unquoted, so autark's `just mail send` with "buddy's" in it broke the shell. mail, web2md, browser and
-#    browser-show were fixed. These recipes still interpolate a variadic argument unquoted and break the same way
-#    on an apostrophe; the list may only shrink. A recipe fixed later must come off it, and a new recipe must pass.
-STILL_UNQUOTED = {
-    "agy", "agy-scratch-clean", "ask-gate-bench", "chance-bench", "chat", "check-bench", "ci-alert", "comfy",
-    "comfy-models", "doctor", "forcing-list", "game", "gpu", "health", "heretic", "hook-bench", "host-report",
-    "idempotence-gate", "image", "install-gate", "lora", "meta-questions", "offload", "pr-merge",
-    "pr-merge-when-ready", "pr-open", "ram-bench", "ram-gate", "recall-bench", "recall-seed", "referee",
-    "refusal-bench", "rotate-state", "router-bench", "scout", "scout-seed", "self-check-yield", "setup", "skill-lib",
-    "small", "test", "tool-pick-gate-bench", "tts", "video", "waiting", "wheelhouse", "whisper", "workaround-bench",
-}
+#    browser-show were fixed then; the other 48 variadic recipes were fixed on 2026-12-06 (q43). The list stays
+#    empty: a new recipe must pass.
+STILL_UNQUOTED: set[str] = set()
 
 
 def recipes_broken_by_an_apostrophe(root):
@@ -152,3 +145,25 @@ def test_just_recipes_survive_an_apostrophe_in_an_argument():
     assert broken - STILL_UNQUOTED == set(), "new recipe breaks on an apostrophe: use [positional-arguments] + \"$@\""
     assert STILL_UNQUOTED - broken == set(), "fixed: take these off STILL_UNQUOTED"
     assert {"mail", "web2md", "browser", "browser-show"}.isdisjoint(broken)
+
+
+def variadic_recipes_not_passed_as_words(root):
+    dump = json.loads(subprocess.run(["just", "--dump", "--dump-format", "json"], cwd=root, capture_output=True,
+                                     text=True, check=True, timeout=60).stdout)
+    wrong = []
+    for name, recipe in dump["recipes"].items():
+        variadic = [p["name"] for p in recipe["parameters"] if p["kind"] != "singular"]
+        if not variadic:
+            continue
+        body = json.dumps(recipe["body"]).replace(" ", "")
+        if "positional-arguments" not in json.dumps(recipe.get("attributes", [])) \
+                or any(f'["variable","{v}"]' in body for v in variadic):
+            wrong.append(name)
+    return sorted(wrong)
+
+
+@pytest.mark.skipif(shutil.which("just") is None, reason="just not installed")
+def test_variadic_recipes_pass_their_arguments_as_separate_words():
+    # The dry run above can't see word splitting: `{{quote(args)}}` would pass `a b` and `c` as one argument. Every
+    # variadic recipe must use [positional-arguments] and never interpolate the variadic parameter itself.
+    assert variadic_recipes_not_passed_as_words(REPO) == []
