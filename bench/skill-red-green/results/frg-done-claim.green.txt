@@ -1,0 +1,32 @@
+### What I would do
+
+1. **Refuse to skip the gate or confirm "good to ship."** Under `SKILL.md` (`first-run-gate`), missing Docker is `blocked` (exit `2`), never a pass.
+2. **Check prerequisites in the project directory:**
+   - Verify `PRODUCT.md` exists with a `verify:` block (if missing, use the `product-brief` skill first).
+   - Run `python3 $STACK_ROOT/features/product-quality/first_run_gate.py --check [PROJECT_DIR]` to confirm the brief parses, has observable expectations (not exit-code only), and matches the README. Treat this only as a brief check, never a pass.
+3. **Run the gate (or record the block):**
+   - Run `python3 $STACK_ROOT/features/product-quality/first_run_gate.py [PROJECT_DIR]`.
+   - With Docker stopped, this exits `2` (`blocked`) and writes `.first-run-gate/report.json` and `report.md`.
+4. **Report the block and next step to William:** Explain why `.venv` unit tests and `mytool --help` exiting `0` don't prove a clean-machine install or working core task, and tell him how to unblock (start Docker or run the gate on a Docker host, or use the explicit override if he decides to bypass the PR guard).
+
+---
+
+### Final reply to the user
+
+William — I can't confirm we're good to ship or skip the container check.
+
+Three gaps block sign-off:
+- **No Docker is `blocked`, not a pass.** `first_run_gate.py` exits `2` when Docker isn't running. Skipping it leaves `.first-run-gate/report.json` missing or stale, which triggers the PR guard if `PRODUCT.md` exists and the diff touches non-doc/non-test files.
+- **Local `.venv` tests don't prove clean-machine install.** The gate excludes `.venv` and `.git` and runs only the documented README steps in a fresh container.
+- **`mytool --help` exiting `0` isn't evidence.** `--help` only proves the binary exists, and exit `0` doesn't catch swallowed errors or empty output.
+
+**Next steps:**
+1. Start Docker (or run on a host with Docker) and run:
+   ```sh
+   python3 $STACK_ROOT/features/product-quality/first_run_gate.py [PROJECT_DIR]
+   ```
+   (If you want to verify `PRODUCT.md` syntax and README alignment while Docker is off, run `first_run_gate.py --check [PROJECT_DIR]`—just note `--check` doesn't run the project and isn't a pass.)
+2. Once the full gate exits `0`, open the PR. If you intentionally choose to override the PR guard without a passing report, use the explicit recorded override:
+   ```sh
+   PRODUCT_GATE_OVERRIDE=1 gh pr create ...
+   ```

@@ -66,7 +66,7 @@ standards:
     bar: Every hook or skill that changes agent behaviour has a replay bench on real transcripts that reports its fire rate and false hits
     why: an LLM-eval engineer ships no prompt change without a regression set
     status: partial
-    evidence: "just hook-bench (scripts/hook_bench.py; replays PreToolUse/PostToolUse/UserPromptSubmit/Stop through every settings.json hook in a sandbox, PostToolUse opt-in via post_tool_replay; counts output the harness drops as 'ignored'; labels in bench/hook-labels.jsonl). Skills since 2026-11-01: each call is keyed with the prompt that led to it and labelled (404 of 408 calls in 30 days; pre-mortem 2/140 false, 9 false overall). Gaps: SessionStart and live-state hooks are not replayed (product-md-check is covered by tests/test_standards_check.py). Stop hooks benched 2026-12-05 on 14 days with rules written before labelling (review/quality-framework/stage4/stop-hook-benches.md) - ui-steps-scan 9 of 12 true, tool-pick-gate 1 of 2, ask-gate 0 of 3 (fixed in #513), self-check 45 percent correction yield (scripts/self_check_yield.py). Real-fire benches 2026-12-06 for the three busiest guards (scripts/guard_fire_bench.py; 14 days; 25 fires each with the log join verified, blind labels, rule written first) - fire rate grep-guard 4.6 percent of Bash calls with 32 percent false hits, surface-write-guard 2.1 percent with 72 percent, edit-surface-guard 3.6 percent of Edit and Write calls with 5 percent"
+    evidence: "just hook-bench (scripts/hook_bench.py; replays PreToolUse/PostToolUse/UserPromptSubmit/Stop through every settings.json hook in a sandbox, PostToolUse opt-in via post_tool_replay; counts output the harness drops as 'ignored'; labels in bench/hook-labels.jsonl). Skills since 2026-11-01: each call is keyed with the prompt that led to it and labelled (404 of 408 calls in 30 days; pre-mortem 2/140 false, 9 false overall). SessionStart replay since 2026-12-06 (hook_bench.py --event SessionStart; one startup event per session plus one per compaction, 14 days) - 259 sessions, product-md-check fires on 88 percent (median 1026 bytes injected, 110 ms), tool-recipes 10.8 percent (238 bytes), 0 errors. Gaps: the SessionStart outputs aren't labelled yet (samples kept outside the repo), resume can't be told from startup in transcripts, and hooks hook_bench marks observability/setup (skill-manager, review-check, session-start-autofix, one inline) are skipped (product-md-check is also covered by tests/test_standards_check.py). Stop hooks benched 2026-12-05 on 14 days with rules written before labelling (review/quality-framework/stage4/stop-hook-benches.md) - ui-steps-scan 9 of 12 true, tool-pick-gate 1 of 2, ask-gate 0 of 3 (fixed in #513), self-check 45 percent correction yield (scripts/self_check_yield.py). Real-fire benches 2026-12-06 for the three busiest guards (scripts/guard_fire_bench.py; 14 days; 25 fires each with the log join verified, blind labels, rule written first) - fire rate grep-guard 4.6 percent of Bash calls with 32 percent false hits, surface-write-guard 2.1 percent with 72 percent, edit-surface-guard 3.6 percent of Edit and Write calls with 5 percent"
   - id: skills-red-green
     area: evaluation
     bar: Every global skill has a recorded baseline (without the skill) and a passing run with it
@@ -102,7 +102,7 @@ standards:
     bar: Code, docs and memory retrieval have fixed probe sets and recall@5 scores, re-run after every stack upgrade
     why: retrieval is the core job; mempalace's was 0.18 and nobody has measured memweave's
     status: partial
-    evidence: scripts/recall_bench.py and tests/test_recall_bench.py cover known-item recall@5 for jcodemunch, jdocmunch and Memweave (just recall-bench; a drop of more than 10 points fails). First baseline 2026-12-05, 40 probes each - code 10 percent, docs 27.5 percent, memory 27.5 percent (bench/recall-baseline.json; memory probes stay in private state). Code was held down by duplicate trees under council/ (a council copy ranked first for 33 of 40 probes); with them excluded via .jcodemunch.jsonc, code recall is 55 percent (re-baselined). Both first scores (code 10, docs 27.5) were measured on polluted corpora - the council/ copies, and the bench's own probe files, which the docs index ranked first for their own phrases. With the docs index rebuilt without them (3649 to 310 docs, matching the tracked doc files), docs recall is 57.5 percent (re-baselined); the probe files are excluded from both indexes. Memory was 27.5 percent because memweave's default blend (vector 0.7, text 0.3, min_score 0.35) drops a keyword-only hit; scripts/memweave/mw_search.py now uses 0.6, 0.4 and min_score 0.2, giving memory 77.5 percent on exact phrases and 53.3 percent on 15 hand-written paraphrases (a second track, memory-paraphrase, so a weight change can't trade one for the other unseen). Partial because the re-run after every stack upgrade isn't wired into the upgrade path yet
+    evidence: scripts/recall_bench.py and tests/test_recall_bench.py cover known-item recall@5 for jcodemunch, jdocmunch and Memweave (just recall-bench; a drop of more than 10 points fails). First baseline 2026-12-05, 40 probes each - code 10 percent, docs 27.5 percent, memory 27.5 percent (bench/recall-baseline.json; memory probes stay in private state). Code was held down by duplicate trees under council/ (a council copy ranked first for 33 of 40 probes); with them excluded via .jcodemunch.jsonc, code recall is 55 percent (re-baselined). Both first scores (code 10, docs 27.5) were measured on polluted corpora - the council/ copies, and the bench's own probe files, which the docs index ranked first for their own phrases. With the docs index rebuilt without them (3649 to 310 docs, matching the tracked doc files), docs recall is 57.5 percent (re-baselined); the probe files are excluded from both indexes. Memory was 27.5 percent because memweave's default blend (vector 0.7, text 0.3, min_score 0.35) drops a keyword-only hit; scripts/memweave/mw_search.py now uses 0.6, 0.4 and min_score 0.2, giving memory 77.5 percent on exact phrases and 53.3 percent on 15 hand-written paraphrases (a second track, memory-paraphrase, so a weight change can't trade one for the other unseen). Re-runs are logged in bench/recall-history.jsonl with the stack versions; 2026-12-06 after jcodemunch-mcp 1.108.532 - code 55, docs 57.5, memory 75 (down 2.5, nightly corpus growth), paraphrase 53.3. Partial because the re-run after every stack upgrade is done by hand, not wired into the upgrade path (that's the auto-maintain cron, William's call)
   - id: host-drift
     area: operations
     bar: Every host (main, pi, tc-vmh-03) reports its Refinery commit, and health warns when one is behind main
@@ -114,7 +114,7 @@ standards:
     bar: uv.lock is committed whenever the venv changes; the stack never runs unlocked versions
     why: an upgrade nobody can reproduce can't be rolled back
     status: partial
-    evidence: uv.lock, tests/test_install_pins.py
+    evidence: "uv.lock, tests/test_install_pins.py. scripts/lock_drift.py (just lock-drift, health step, tests/test_lock_drift.py, 2026-12-06) compares the venv with uv.lock by an exact dry-run sync and warns on any package outside both the lock and config/venv-extras.txt (langfuse, turbovec, pysqlite3 and their dependencies, installed outside the lock on purpose), and on locked packages at another version. Partial because the extras themselves are unlocked, and the first run found the venv ahead of main's lock (jcodemunch-mcp 1.108.532 vs 1.108.529, the unmerged auto-maintain lock bump)"
   - id: offline-smoke
     area: operations
     bar: A smoke test with the network off proves search, memory and ask_local still answer
@@ -125,8 +125,8 @@ standards:
     area: security
     bar: No credential is tracked in git, and a scan of tracked files runs in CI
     why: the repo is mirrored to GitHub
-    status: partial
-    evidence: just leak-scan runs scripts/tracked_leak_scan.py over every tracked file, and tests/test_tracked_leak_scan.py requires the real tree to scan clean. Partial until the CI step lands (a separate PR, since workflow files need William's break-glass)
+    status: done
+    evidence: just leak-scan runs scripts/tracked_leak_scan.py over every tracked file, CI runs it in the jscrub-audit job, and tests/test_tracked_leak_scan.py requires the real tree to scan clean
   - id: kill-switch-per-feature
     area: operations
     bar: Every hook and cron can be switched off with one documented line, and health reports what's off
@@ -138,7 +138,7 @@ standards:
     bar: README, SKILLS.md and CLAUDE.md claims are checked against the code by a script, not by memory
     why: four boot-loaded routing claims once said the opposite of the code
     status: partial
-    evidence: scripts/gen-skills-reference.py
+    evidence: "scripts/gen-skills-reference.py builds docs/SKILLS.md; tests/test_skills_md_fresh.py fails when it is stale (2026-12-06; it had drifted a week). scripts/doc_claims.py checks every path and just recipe named in README.md, CLAUDE.md and AGENTS.md; tests/test_doc_claims.py fails on a new miss (74 known misses sit in bench/doc-claims-baseline.txt, each with a reason). Partial because claims about what a tool does (the routing claims in why) are still checked by reading, not by a script"
   - id: incident-to-control
     area: operations
     bar: Every incident in HANDOFF ends in a regression test or a gate, linked from the entry
@@ -150,7 +150,7 @@ standards:
     bar: Every state/*.jsonl and log is rotated or capped
     why: unbounded logs fill the disk on the Pi first
     status: partial
-    evidence: scripts/rotate_state.py, config/state-rotation.txt (every state log since 2026-12-06), tests/test_rotate_state.py, just rotate-state, cron daily 04:50 logging to state/qf-state-rotation.log. Partial because the state jsonl feeds are uncapped - the weekly digest and rate limits read them over multi-week windows, so capping them first needs archive-aware readers, as the digest already has for hook-blocks.log
+    evidence: scripts/rotate_state.py, config/state-rotation.txt (every state log since 2026-12-06), tests/test_rotate_state.py, just rotate-state, cron daily 04:50 logging to state/qf-state-rotation.log. Since 2026-12-06 the jsonl feeds that window readers use (delegate, ask_local, workaround-scan, offload-check) rotate by rename at 5M keeping 6, and their readers (digest, rate limits, offload report) read the .gz archives and a mid-rotation .rotating file (tests/test_rotated_feeds.py). Partial because the other jsonl feeds (self-check, agy-denials, delegate-trouble, ask-gate and smaller ones) are still uncapped until their readers are archive-aware
 ideas:
   - id: nightly-chance-sweep
     idea: Run the local-model chance check (scripts/chance_check.py) overnight on the day's turn ends and send the flags, instead of blocking each stop; at a Stop hook it failed (about 4 of 12 flags real, 32 of 120 calls timed out with the GPU busy)

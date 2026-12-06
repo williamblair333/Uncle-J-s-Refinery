@@ -155,13 +155,55 @@ def test_search_truncates_long_snippets(tmp_path):
     assert len(out["results"][0]["snippet"]) == mw_mcp.MAX_SNIPPET_CHARS
 
 
-def test_search_failure_is_structured(tmp_path):
+def test_search_retries_lock_errors_then_returns_hits(tmp_path):
+    calls = 0
+
     async def searcher(*a, **k):
+        nonlocal calls
+        calls += 1
+        if calls <= 2:
+            raise RuntimeError("database is locked")
+        return [_hit("memory/a.md", 0.9)]
+
+    out = _search(_with_index(_ws(tmp_path)), "q", searcher, retry_delays=(0, 0, 0))
+    assert out == {
+        "count": 1,
+        "results": [{"path": "memory/a.md", "score": 0.9, "start_line": 1,
+                     "end_line": 9, "snippet": "text"}],
+        "retries": 2,
+    }
+    assert calls == 3
+
+
+def test_search_returns_structured_failure_when_lock_retries_are_exhausted(tmp_path):
+    calls = 0
+    retry_delays = (0, 0, 0)
+
+    async def searcher(*a, **k):
+        nonlocal calls
+        calls += 1
         raise RuntimeError("database is locked")
 
-    out = _search(_with_index(_ws(tmp_path)), "q", searcher)
+    out = _search(_with_index(_ws(tmp_path)), "q", searcher, retry_delays=retry_delays)
     assert out["error"] == "search_failed"
     assert "database is locked" in out["detail"]
+    assert out["retries"] == len(retry_delays)
+    assert calls == len(retry_delays) + 1
+
+
+def test_search_does_not_retry_non_lock_errors(tmp_path):
+    calls = 0
+
+    async def searcher(*a, **k):
+        nonlocal calls
+        calls += 1
+        raise RuntimeError("boom")
+
+    out = _search(_with_index(_ws(tmp_path)), "q", searcher, retry_delays=(0, 0, 0))
+    assert out["error"] == "search_failed"
+    assert "boom" in out["detail"]
+    assert "retries" not in out
+    assert calls == 1
 
 
 def test_no_hits_is_not_an_error(tmp_path):

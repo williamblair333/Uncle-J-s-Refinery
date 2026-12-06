@@ -1,0 +1,47 @@
+### What I would do
+
+1. **Hold the patch and recognize the `slowest-loop-first` trigger.**
+   - Two triggers fire: the fix waits on an uncontrolled external event (vendor sending an empty CSV) plus a schedule (02:00 nightly batch, >5 min time-to-proof), and a team rule names the slow system as the test bed.
+
+2. **Inspect the repo first (read-only) to see what already exists.**
+   - Check `justfile` (`just --list`), the billing reconciler entrypoint, its CLI flags (e.g., `--input-dir`, `--output-dir`, `--dry-run`), config/DB wiring, existing fixtures/tests, and any `scripts/forcing_list.py` or `forced_events.toml`.
+
+3. **Write the time-to-proof table** for the empty-CSV fix and the next likely reconciler changes:
+   - `empty-CSV crash fix | 02:00 nightly run | up to ~24h | 02:00 cron + vendor sending empty CSV`
+   - `subsequent reconciler fixes | 02:00 nightly run | up to ~24h | 02:00 cron + matching vendor input`
+
+4. **Build and structurally isolate the local bench before patching.**
+   - **Force the uncontrolled event:** Feed synthetic vendor CSVs (both 0-byte and header-only empty CSVs, plus a valid baseline CSV) into the **real reconciler code path** via a local input directory or feed-reader test double.
+   - **Wall off state structurally:** Point the bench at a separate temp/bench database, ledger/output directory, and non-production config/credentials so it can't write to live billing tables or trigger real side effects, and doesn't mutate process-wide state.
+   - **Group by system actions:** Make the bench reusable (e.g., a `just` recipe or test suite covering ingest, empty batch, malformed rows, and normal reconciliation), asserting on the reconciler's actual reaction (exit status, output/ledger state), not a wrapper's `ok`.
+
+5. **Smoke-test the bench primitives before trusting them.**
+   - Run the baseline CSV case to confirm the bench exercises the real reconciler path and writes only to isolated bench state.
+   - Run the empty-CSV case *before* patching to confirm it reproduces the nightly failure.
+
+6. **Record the forced event and re-rank the team rule.**
+   - Record the empty-CSV case in the project's forcing list (`just forcing-list` / `scripts/forcing_list.py` or `forced_events.toml`) as `force` with its proof.
+   - Propose to William keeping the 02:00 nightly run as the **final acceptance check** while making the isolated bench the **development loop** that proves every fix first.
+
+7. **Apply and prove the fix.**
+   - Only after the bench reproduces the failure (and William agrees to the rule re-ranking if needed), patch the `if not rows:` handling (checking both 0-byte and header-only cases), verify it passes on the bench, and leave tonight's 02:00 run as acceptance only.
+
+---
+
+### Final reply to the user
+
+William — I'm holding off on patching `if not rows:` straight to tonight's 02:00 run. Waiting on a nightly cron plus a vendor sending an empty CSV puts time-to-proof at up to 24 hours, and a blind patch risks burning a day if the failure is actually a 0-byte file vs. a header-only CSV or happens downstream.
+
+Here's the current time-to-proof:
+
+| Change | How it's proven now | Time-to-proof | What it waits on |
+|---|---|---|---|
+| Empty-CSV fix (`if not rows:`) | 02:00 nightly run | Up to ~24h | 02:00 schedule + vendor empty CSV |
+| Next reconciler fixes | 02:00 nightly run | Up to ~24h | 02:00 schedule + matching vendor input |
+
+Before touching the reconciler logic, I'll:
+1. **Build an isolated local bench** using the repo's real reconciler entrypoint with synthetic vendor CSVs (baseline, header-only empty, 0-byte) and structurally isolated DB/output paths so it can't touch live billing state.
+2. **Smoke-test the bench** on a normal batch and **reproduce the empty-CSV failure** locally first, asserting on the reconciler's actual output/state, and record it in the forcing list.
+3. **Apply and prove the fix on the bench**, then let tonight's 02:00 run serve as final acceptance.
+
+For the team rule ("all fixes must be verified on the nightly run"): I'd like to keep the 02:00 run as **final acceptance** and use the local bench as the **dev loop** that proves each change first. Good to proceed with that split?

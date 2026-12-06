@@ -628,6 +628,49 @@ check_stack_freshness() {
     fi
 }
 
+# ----- stack venv lock drift ----------------------------------------------
+check_lock_drift() {
+    step "stack venv — uv.lock drift"
+    local py="$REPO_ROOT/.venv/bin/python" output status=0
+    [ -x "$py" ] || py="$REPO_ROOT/.venv/Scripts/python.exe"
+    if [ ! -x "$py" ]; then
+        warn "lock drift check unavailable: stack venv Python missing"
+        return
+    fi
+    output="$("$py" "$REPO_ROOT/scripts/lock_drift.py" 2>&1)" || status=$?
+    case "$status" in
+        0) ok "$output" ;;
+        1)
+            warn "$output"
+            if [[ "$output" == *"unexpected packages:"* ]]; then
+                hint 'add the package to uv.lock with uv add, or list it in config/venv-extras.txt with a reason; one that nothing requires or imports is an orphan uv sync --inexact kept, and removing it (the command above) is William'\''s call'
+            fi
+            if [[ "$output" == *"not as locked:"* ]]; then
+                hint 'commit the pending uv.lock bump, or run: uv sync --inexact (never bare uv sync: it strips the extras)'
+            fi
+            ;;
+        *) warn "$output" ;;
+    esac
+}
+
+# ----- main checkout behind origin/main ----------------------------------------
+# 2026-12-06: the main checkout sat at #555 for 2.7 h while main moved on, because a local uv.lock edit made every
+# fast-forward abort and nothing said so; hooks and crons ran old code. --quick reads the last fetched origin/main
+# (no network); --full fetches first.
+check_main_sync() {
+    step "main checkout — at origin/main"
+    local output status=0 fetch=(--no-fetch)
+    [ "$MODE" = "full" ] && fetch=()
+    output="$(timeout 40 python3 "$REPO_ROOT/scripts/sync_main.py" --check "${fetch[@]}" --repo "$REPO_ROOT" 2>&1)" \
+        || status=$?
+    if [ "$status" -eq 0 ]; then
+        ok "$output"
+    else
+        warn "$output"
+        hint "run: just sync-main   (fast-forwards; drops only a uv.lock identical to origin/main's, never other changes)"
+    fi
+}
+
 # ----- 9f. git post-merge hook wired ---------------------------------------
 check_post_merge_hook() {
     step "git — post-merge hook wired"
@@ -1229,8 +1272,12 @@ check_memweave_fresh() {
         record_fail "memweave-index-missing"
         return
     fi
-    local mtime now age_h
+    local mtime wal_mtime now age_h
     mtime="$(stat -c %Y "$idx" 2>/dev/null || echo 0)"
+    # In WAL mode (2026-12-06) new writes land in index.sqlite-wal until a checkpoint, so the main file's mtime can
+    # lag: the newer of the two is when the index last changed.
+    wal_mtime="$(stat -c %Y "$idx-wal" 2>/dev/null || echo 0)"
+    (( wal_mtime > mtime )) && mtime=$wal_mtime
     now="$(date +%s)"
     age_h=$(( (now - mtime) / 3600 ))
     if (( age_h <= 48 )); then
@@ -1695,6 +1742,8 @@ check_skill_compliance
 check_agents
 check_crons
 check_stack_freshness
+check_lock_drift
+check_main_sync
 check_post_merge_hook
 check_memory_staleness
 check_docmunch_indexed

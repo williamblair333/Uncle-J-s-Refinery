@@ -5,9 +5,76 @@
 ## 2026-12-06 — incident-to-control audit
 
 - **Added:** `docs/quality-framework/incident-controls.md`: every incident in HANDOFF and CHANGELOG before 2026-12-05 (188), each with its regression test or gate (81) or a proposed control (107). `tests/test_incident_regressions.py` adds 2: grep-guard allows a read of an installed dependency (passes), and brief_lint treating literal flashcard paths as read requests (a live bug, fixed by #563; this PR must merge after #563).
+## 2026-12-06 — qf-alert defers quiet hours to qf-voice
+
+- **Changed:** `scripts/qf-alert.sh` takes quiet hours from qf-voice's `quiet` config key through `qf-voice --quiet-now`. It trusts the answer only when the exit code and the printed word agree (0 + `quiet`, 1 + `speaking`), so a crashed qf-voice can't make qf-alert speak at night. `QF_ALERT_QUIET` still overrides it. Anything else falls back to the local 22-07 rule. A README "Spoken alerts" section was added. New tests in `tests/test_qf_alert.py` run at a quiet hour (23:00), so each verdict has a different outcome.
+## 2026-12-06 — CI step: tracked-files credential scan
+
+- **Changed:** `.gitea/workflows/ci.yml` jscrub-audit job runs `scripts/tracked_leak_scan.py`; STANDARDS `secrets-out-of-tree` → done.
+## 2026-12-06 — runbooks for the quality-framework tools
+
+- **Added:** `docs/RUNBOOKS.md`: 21 runbooks, a must-act alerts section and the off-switch tag table, linked from the README Contents. Every flag and env var it names was checked present in that tool's code, and every off-switch tag a tool's code checks is named in its Configure step (with its scope). Review fixes: `gitea_pr open` needs `--body`/`--body-file`; only `first_run_gate.py` writes the gate report; L4 is zero events, not zero blocks.
+
+## 2026-12-06 — main checkout sync: health warns, `just sync-main` fixes the safe case
+
+- **Added:** `scripts/sync_main.py`. `--check` reports how far main is behind origin/main and which local files block the fast-forward. A plain run fetches and fast-forwards; when only uv.lock blocks, it delegates to `uv-lock-pr.py heal` (byte-identical only). Health step `check_main_sync`; recipe `just sync-main`. Tests: `tests/test_sync_main.py` (8).
+## 2026-12-06 — regression tests for a third set of past incidents
+
+- **Added:** `tests/test_past_incidents_3.py`, five tests. `dream.sh`'s formatter runs on about 800 KB of traces with string observations. `pin-canary.sh` pins with no `claude` on PATH. With every MCP server down, health hints a restart and never `run:`. The three Langfuse checks skip when `LANGFUSE_PUBLIC_KEY` is absent. auto-maintain runs both reindexers non-fatally after its last committing step.
+## 2026-12-06 — regression tests for five more past incidents
+
+- **Added:** `tests/test_past_incidents_2.py`, seven tests covering five incidents. The doc-reindex `repo_locked` reads an idle lockfile as free and a held one as locked, with no `flock` binary. grep-guard and edit-surface-guard never exit silently without `jq`. The job check finds every job in a schedule larger than a pipe buffer under `set -o pipefail`. A failing `claude plugin install` can't abort `install-reliability.sh` under `set -e`. Every `schtasks /` call sets `MSYS2_ARG_CONV_EXCL`.
+## 2026-12-06 — just recipes pass every argument as its own word
+
+- **Fixed:** 48 recipes interpolated `{{args}}` into the shell line, so an argument holding an apostrophe broke the command (`just agy "it's here"`) and one holding a space was split in two. They now use `[positional-arguments]` + `"$@"`. `recall` and `hook-bench-export` use `quote()`. The ratchet in `tests/test_past_incidents.py` is now empty. A second test requires `[positional-arguments]` on every variadic recipe and fails on `{{args}}` or `{{quote(args)}}`, because `quote(args)` would join the arguments into one.
+
+## 2026-12-06 — regression tests for five past incidents
+
+- **Added:** `tests/test_past_incidents.py`, five tests that each reproduce a recorded failure. A fresh install-guardrails run hit an undefined helper. The doc reindex treated a `.summary.json` sidecar as a repo. Health misread `claude mcp list`'s ✔ as down. The Stop hook unlinked global skills. A just recipe broke on an apostrophe; this one is a ratchet that lists 48 recipes still exposed. Each test was red against the pre-fix code.
+## 2026-12-06 — gitea_pr: transient read errors while waiting are retried
+
+- **Fixed:** `scripts/gitea_pr.py merge-when-ready` gave up on PR #569 after one Gitea read `TimeoutError` although the PR was fine. Reads that get no answer (`GiteaTransientError`: timeouts, connection errors) are now retried until the deadline, and the count is printed. A merge POST with no reply re-reads the PR before deciding. Five new tests in `tests/test_gitea_pr.py`, all red against the old script.
+## 2026-12-06 — clean-install gate checks plugin registration
+
+- **Changed:** `scripts/clean-install-gate.sh`'s `claude` stand-in registers `plugin install` in `~/.claude/plugins/installed_plugins.json`: version 2, and per plugin a list of {scope, installPath, version, installedAt, lastUpdated}, matching the real file's keys. The gate now asserts that superpowers and ralph-loop are registered at user scope. `GATE_SHIM_PLUGIN_FAIL=1` makes the stand-in fail like a broken install, and the gate must then fail. Tests: `tests/test_clean_install_gate_shim.py`.
+
+## 2026-12-06 — memweave store in WAL mode; locked searches retried
+
+- **Fixed:** memory searches failed ("database is locked") or timed out whenever `sync_memory.sh` was indexing, because memweave's store ran in SQLite's rollback-journal mode, where one writer blocks every reader. `scripts/memweave/mw_wal.py` switches the store to WAL from our open paths (the indexer before each sync, the search path once per process), best-effort: a refused switch is logged and retried on the next open, never fatal. `memory_search` retries a locked search up to 5 times (about 6 s) and reports `retries`; the recall bench retries on top and prints a per-track retry count. WAL alone wasn't enough: memweave's open runs `ensure_schema()` (CREATE ... IF NOT EXISTS via executescript), which takes the write lock even when nothing changes, and every search opened a fresh store. So the MCP server now opens the store once and reuses it, a reader skips `ensure_schema` when the schema is already complete (checked read-only; the indexer still runs it), and a failed open closes its connection instead of leaking aiosqlite's thread. Searches also no longer index: memweave's default `sync.on_search=True` re-indexed inside `search()` whenever the store looked dirty, making each search a second writer; the reader config now sets it off. Tests show a store opened once still finds a document a separate indexer added after it opened, by full text and by vector alone. The healthcheck's index-freshness check now reads the newer of `index.sqlite` and `index.sqlite-wal`. Upstream note in `docs/upstream/memweave-wal.md`.
+## 2026-12-06 — lock-drift explains unexpected packages
+
+- **Changed:** `scripts/lock_drift.py` describes each unexpected package: required by, optional extra of, and imported by (`import`, `from`, `__import__` and `import_module` in .py and .pth files across site-packages and the repo). It prints the uninstall and undo commands as a hint and never runs them. `--json` adds `unexpected_detail`. The health hint names the orphan case. The scan runs only when something is unexpected (about 5 s).
+## 2026-12-06 — STANDARDS: docs-match-code evidence
+
+- **Changed:** the docs-match-code evidence names `scripts/doc_claims.py`, `tests/test_doc_claims.py` and `tests/test_skills_md_fresh.py`. Still partial: claims about tool behaviour have no checker.
+## 2026-12-06 — recall re-run after the jcodemunch 1.108.532 lock
+
+- **Added:** `bench/recall-history.jsonl`, one line per recall run with the stack versions. Re-run after #546: code 55%, docs 57.5%, memory 75% (down 2.5 from 77.5, within the 5-point bar; nightly corpus growth adds near-match transcripts), memory-paraphrase 53.3%. No tuning, and the baseline file is unchanged. The 2026-12-05 line carries no stack versions: they weren't recorded at the time.
+## 2026-12-06 — hook bench replays SessionStart
+
+- **Added:** `scripts/hook_bench.py --event SessionStart` (report-only, sandboxed): one startup event per recent session and one per compaction point, replayed through every SessionStart hook; reports fire rate, errors, runtime and bytes of injected context, and keeps masked samples via `--samples-out` (outside the repo only). First run, 14 days: 259 sessions; product-md-check fires on 88% (median 1,026 bytes), tool-recipes 10.8% (238 bytes), 0 errors.
 ## 2026-12-06 — brief_lint: paths in a content block are text, not read requests
 
 - **Fixed:** `scripts/delegate/brief_lint.py` flagged paths inside a fenced block of literal content (flashcards asking "What belongs in /etc/modprobe.d?") as read requests outside agy's roots, and refused the brief. A fence labelled `content`, `text`, `txt`, `plain`, `md` or `markdown` is now skipped; shell, unlabelled and other fences, and prose, are still checked. Tests in `tests/test_brief_lint.py` cover every label and a read in a bash fence, an unlabelled fence and prose that stays flagged.
+## 2026-12-06 — red/green bench: 5 more skills (round 4)
+
+- **Added:** cases for occams-razor, skill-adoption-audit, red-team, slowest-loop-first and reading-screenshot-documents (10, 10, 8, 6, 5 Skill calls). All 5 grade red FAIL / green pass; 0 green failures; no grader changes. 27 of 87 global skills now have a case.
+
+## 2026-12-06 — jsonl feeds rotate by rename
+
+- **Changed:** `scripts/rotate_state.py` gains a `jsonl` rule that rotates an append-only feed by rename (to `<feed>.rotating`, a 1 s grace for any writer mid-append, then gzip into the usual archive name), so no line is lost; copytruncate would drop a line written between its copy and truncate. A `file` rule on a `.jsonl` is still refused, and `self-work.jsonl` stays protected. `config/state-rotation.txt` lists delegate, ask_local, workaround-scan and offload-check at 5M keeping 6. The readers (digest, rate limits, offload report) also read a `<feed>.rotating` left mid-rotation. Today's feeds are 3K to 192K, so nothing rotates yet.
+## 2026-12-06 — docs claims checker: named paths and recipes must exist
+
+- **Added:** `scripts/doc_claims.py` (`just doc-claims`, `tests/test_doc_claims.py`): every backticked repo path and every `just <recipe>` in README.md, CLAUDE.md, AGENTS.md and the top-level docs/*.md must exist. A bare file name passes if some tracked file has that name, a partial path if a tracked path ends with it, and a path git would ignore (state/, *.env, settings.local.json) counts as a runtime file. Placeholders, review/, MIME types and dated plans under docs/superpowers/ and docs/proposals/ are out of scope. The test fails only on misses not in `bench/doc-claims-baseline.txt`; today's 74 (82 occurrences) are all references outside this repo (upstream sources, other repos, model and install dirs, Windows-only files, history), each with its reason. No doc line needed fixing.
+## 2026-12-06 — red/green bench: 5 more skills (round 3)
+
+- **Added:** cases for prior-art-check, product-focus-review, first-run-gate, referee and auditor, the next most-used global skills without one (14, 13, 13, 11, 11 Skill calls). All 5 grade red FAIL / green pass; 0 green failures; no grader changes. 22 of 87 global skills now have a case.
+## 2026-12-06 — health warns when the stack venv drifts from uv.lock
+
+- **Added:** `scripts/lock_drift.py` (`just lock-drift`, and a health step that only warns). It runs `uv sync --locked --dry-run` (never a real sync) and reports packages outside both the lock and `config/venv-extras.txt`, and locked packages at another version. The extras list names what's installed outside the lock on purpose (langfuse, turbovec, pysqlite3 from vendored source); their dependencies are allowed through the venv's own metadata. The hint for drift points at `uv sync --inexact`, never bare `uv sync`, which strips the extras. A stalled `uv` times out after 90 s (`LOCK_DRIFT_TIMEOUT`) and health only warns, so it can't hang.
+## 2026-12-06 — docs/SKILLS.md regenerated and kept current by a test
+
+- **Fixed:** `docs/SKILLS.md` had drifted since 2026-11-30 (3 skills uncounted, 4 descriptions out of date); regenerated. `tests/test_skills_md_fresh.py` now fails when it's stale, so a skill edit can't merge without regenerating. The generator no longer ends a description at "e.g." / "i.e." / "etc." / "vs" / "cf" (pin-upstream-gpu-tool was cut to "(e.g.").
 
 ## 2026-12-06 — jsonl feed readers see rotation archives
 

@@ -64,6 +64,20 @@ def test_read_rotated_missing_only_when_nothing_exists(tmp_path):
     assert notes == ["Delegate feed missing."]
 
 
+def test_readers_include_rotating_feed_between_archive_and_live(tmp_path):
+    feed = tmp_path / "delegate.jsonl"
+    _rows(feed, [_delegate(1.0)])
+    _rotate(feed, "20261201")
+    _rows(feed.with_name("delegate.jsonl.rotating"), [_delegate(2.0)])
+    _rows(feed, [_delegate(3.0)])
+
+    notes = []
+    rows = list(digest.read_rotated(feed, digest.parse_delegate, "Delegate", notes))
+    assert [ts for ts, _, _ in rows] == [1.0, 2.0, 3.0]
+    assert notes == []
+    assert offload_report.read_jsonl(feed) == [_delegate(ts) for ts in (1.0, 2.0, 3.0)]
+
+
 def test_read_rotated_names_the_archive_in_parse_warnings_and_sums_invalid(tmp_path):
     feed = tmp_path / "delegate.jsonl"
     feed.write_text("not json\n")
