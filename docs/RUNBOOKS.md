@@ -12,6 +12,7 @@ For operators setting up, checking, or removing the Refinery’s quality-framewo
 - [Break-glass audit](#break-glass-audit)
 - [Rate limits](#rate-limits)
 - [State rotation](#state-rotation)
+- [Worktree cleanup](#worktree-cleanup)
 - [QF off switches](#qf-off-switches)
 - [Cron catch-up](#cron-catch-up)
 - [gitea_pr](#gitea_pr)
@@ -712,3 +713,35 @@ Run `.venv-memweave/bin/python scripts/memweave/mw_wal.py --check`. A store usin
 #### Undo
 
 Stop indexers and search clients that automatically request WAL, then run `.venv-memweave/bin/python scripts/memweave/mw_wal.py --undo`. Success prints `delete`. A later index or search can re-enable WAL because there is no persistent off switch in this helper. Preserve the index and its SQLite sidecar files. Let SQLite manage them when changing modes, since committed pages may still be in the WAL.
+
+## Worktree cleanup
+
+### Runbook
+
+#### Get inputs
+
+Have Python 3.9 or later and Git, a checkout to inspect, and access to its `origin` remote for apply mode.
+
+#### Install
+
+Run `just worktree-cleanup` or `python3 scripts/worktree_cleanup.py` from the checkout. The script is ready to use from the repository.
+
+#### Configure
+
+`--base` selects the commit or ref that must contain each candidate's tip and defaults to `origin/main`. `--repo` selects the checkout and defaults to the current directory. The script protects the main worktree and the selected checkout.
+
+#### Verify
+
+Review the dry run's `KEEP` and `REMOVE` lines and save the printed tip SHAs. Pass `--apply` to fetch from origin and perform cleanup. A fetch failure stops cleanup before any removal. Review the results and confirm the remaining checkouts with `git worktree list`.
+
+`--apply` refuses while other login users' processes can't be inspected. Running with `sudo` is supported. The `/proc` scan runs as root, and Git runs as the owner of the repository's common Git directory.
+
+```bash
+sudo python3 scripts/worktree_cleanup.py --repo /opt/proj/Uncle-J-s-Refinery --apply 2>&1 | tee -a ~/.local/state/quality-framework/william-run.log
+```
+
+To do this by hand, run `git fetch -q origin` and `git worktree list --porcelain`. For each candidate outside the main and current checkouts, confirm it is unlocked and review `git -C <path> status --porcelain --untracked-files=all`. Clear any verified tool leftovers at the root (the untracked `.venv` symlink and untracked files in `.first-run-gate/`). Record the tip SHA and confirm `git merge-base --is-ancestor <sha> <base>` exits zero. Run `git worktree remove <path>` and, after it succeeds, `git branch -d <branch>` if the worktree had a branch.
+
+#### Undo
+
+While the branch exists, recreate its worktree with `git worktree add <path> <branch>`. If `git branch -d` deleted the merged branch, restore it with `git branch <name> <sha>` using the recorded tip SHA, then recreate the worktree. For a detached worktree, use `git worktree add --detach <path> <sha>`.
