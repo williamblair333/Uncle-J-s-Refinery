@@ -1,5 +1,6 @@
 """hook_bench: settings parsing, event extraction, fire classification, sandboxing."""
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -50,7 +51,7 @@ def test_load_hooks_statuses_and_names(tmp_path):
     assert hooks["uncle-j-force-rules"]["status"] == "run"
     assert hooks["pr-check.sh"]["status"] == "live_state"
     assert hooks["token-guard.sh"]["status"] == "leaks_state"
-    assert hooks["start.sh"]["status"] == "not_replayed"
+    assert hooks["start.sh"]["status"] == "run"
     assert [h for h in hooks.values() if "jcodemunch" in h["command"]][0]["status"] == "skip"
 
 
@@ -108,6 +109,83 @@ def test_events_from_transcript(tmp_path):
 
 def test_events_respect_since(tmp_path):
     assert hb.events_from(_transcript(tmp_path), since=4102444800 + 10) == []
+
+
+def test_session_start_extraction(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    project = tmp_path / ".claude" / "projects" / "test"
+    project.mkdir(parents=True)
+    startup = project / "startup.jsonl"
+    compact = project / "compact.jsonl"
+    entries = [
+        {"type": "file-history-snapshot"},
+        _entry("user", "first prompt"),
+        _entry("system", "", subtype="compact_boundary"),
+        _entry("user", "continuation", isCompactSummary=True, cwd="/later"),
+        _entry("user", "another continuation", isCompactSummary=True),
+    ]
+    startup.write_text("\n".join(map(json.dumps, entries[:2])))
+    compact.write_text("\n".join(map(json.dumps, entries)))
+    old = project / "old.jsonl"
+    old.write_text(startup.read_text())
+    os.utime(old, (1, 1))
+    events = hb.collect_events(14, root=project.parent, event="SessionStart")
+    assert [e["source"] for e in events if e["transcript_path"] == str(startup)] == ["startup"]
+    compact_events = [e for e in events if e["transcript_path"] == str(compact)]
+    assert [e["source"] for e in compact_events] == ["startup", "compact", "compact"]
+    assert len(events) == 4
+    assert len({hb.event_key("fake", e) for e in events}) == 4
+    assert hb.payload(compact_events[1]) == {
+        "session_id": "bench-s1", "cwd": str(REPO), "transcript_path": str(compact),
+        "hook_event_name": "SessionStart", "source": "compact",
+    }
+    compact_only = {"event": "SessionStart", "scope": "project", "matcher": "compact"}
+    assert [hb.applies(compact_only, e) for e in compact_events] == [False, True, True]
+
+
+def test_session_start_cli_metrics_and_samples(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    projects = tmp_path / ".claude" / "projects"
+    project = projects / "test"
+    project.mkdir(parents=True)
+    for name in ("a", "b"):
+        (project / f"{name}.jsonl").write_text(json.dumps(_entry("user", "go", cwd=str(tmp_path))))
+    settings = _settings(tmp_path, {"SessionStart": [{"matcher": "startup", "hooks": [
+        {"command": """printf '%s' '{"hookSpecificOutput":{"additionalContext":"café"},"systemMessage":"ok"}' # inject"""},
+        {"command": "true # quiet"},
+        {"command": "echo failed; exit 1 # broken"},
+        {"command": "exit 2 # also-broken"},
+    ]}]})
+    monkeypatch.setattr(hb, "PROJECTS", projects)
+    monkeypatch.setattr(hb, "SETTINGS", settings)
+    samples = tmp_path / "samples.jsonl"
+    assert hb.main(["--event", "SessionStart", "--samples", "1", "--samples-out", str(samples),
+                    "--json"]) == 0
+    data = json.loads(capsys.readouterr().out)
+    assert "resume" in data["source_note"]
+    rows = {row["name"]: row for row in data["hooks"]}
+    for name, fires, errors in (("inject", 2, 0), ("quiet", 0, 0), ("broken", 0, 2),
+                                ("also-broken", 0, 2)):
+        row = rows[name]
+        assert (row["events"], row["fires"], row["errors"], row["rate"]) == (2, fires, errors, fires / 2)
+        assert 0 < row["median_ms"] <= row["p95_ms"]
+    assert rows["inject"]["median_bytes"] == rows["inject"]["max_bytes"] == 7
+    assert rows["quiet"]["max_bytes"] is None
+    sample = json.loads(samples.read_text())
+    assert sample["hook"] == "inject" and sample["source"] == "startup"
+    assert json.loads(sample["output"])["systemMessage"] == "ok"
+    assert samples.stat().st_mode & 0o777 == 0o600
+
+
+def test_samples_out_refuses_repo_paths(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    link = tmp_path / "repo"
+    link.symlink_to(REPO, target_is_directory=True)
+    for path in (REPO, link):
+        with pytest.raises(SystemExit) as exc:
+            hb.main(["--event", "SessionStart", "--samples-out", str(path / "state" / "samples.jsonl")])
+        assert exc.value.code == 2
+        assert "must be outside the repo" in capsys.readouterr().err
 
 
 def test_bench_hook_counts_fires_and_live_agreement(tmp_path):

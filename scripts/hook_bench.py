@@ -24,6 +24,9 @@ Hooks listed under live_state in config/hook-bench.json are not run: their answe
 on git or files as they are now. Nor are leaks_state hooks, which write to a hardcoded real
 path the sandbox cannot redirect.
 
+--event SessionStart replays startup and compaction events and reports output size and
+runtime. --samples-out writes private JSONL with up to --samples fired outputs per hook.
+
   python3 scripts/hook_bench.py [--days N] [--max-events N] [--hook NAME] [--samples N] [--json]
   python3 scripts/hook_bench.py --export DIR [--days N] [--hook NAME]
   python3 scripts/hook_bench.py --from DIR [--max-events N] [--hook NAME] [--samples N] [--json]
@@ -37,6 +40,7 @@ import json
 import os
 import re
 import shutil
+import statistics
 import subprocess
 import sys
 import tempfile
@@ -52,6 +56,9 @@ PROJECTS = Path.home() / ".claude" / "projects"
 SETTINGS = [("project", REPO / ".claude" / "settings.json"),
             ("global", Path.home() / ".claude" / "settings.json")]
 REPLAYED = ("PreToolUse", "PostToolUse", "UserPromptSubmit", "Stop")
+SESSION_START = "SessionStart"
+SESSION_SOURCE_NOTE = ("Transcripts do not reliably distinguish resume from startup. "
+                       "The base event for each recent transcript uses startup.")
 TIMEOUT = 20
 RESPONSE_CAP = 20_000   # chars of serialised tool_response kept per PostToolUse event
 # Top-level stdout JSON fields Claude Code acts on. JSON output with none of them is dropped
@@ -110,7 +117,7 @@ def load_hooks(cfg: dict, settings=SETTINGS) -> list[dict]:
                                     break
                             if status != "run":
                                 break
-                    if status == "run" and event not in REPLAYED:
+                    if status == "run" and event not in (*REPLAYED, SESSION_START):
                         status, note = "not_replayed", f"{event} events are not replayed"
                     elif (status == "run" and event == "PostToolUse"
                           and not any(s in cmd for s in cfg.get("post_tool_replay", []))):
@@ -217,6 +224,10 @@ def applies(hook: dict, ev: dict) -> bool:
         return False
     if hook["event"] in ("PreToolUse", "PostToolUse") and not matches(hook["matcher"], ev["tool"]):
         return False
+    if hook["event"] == SESSION_START:
+        return matches(hook["matcher"], ev["source"]) and (
+            hook["scope"] == "global" or
+            bool(ev["cwd"] and Path(ev["cwd"]).is_relative_to(REPO)))
     return hook["scope"] == "global" or (ev["cwd"] or "").startswith(str(REPO))
 
 
@@ -335,31 +346,61 @@ def events_from(path: Path, since: float) -> list[dict]:
     return events
 
 
-def collect_events(days: float, root: Path = PROJECTS) -> list[dict]:
+def session_starts_from(path: Path, since: float) -> list[dict]:
+    """One base event plus one per recent compaction, coalescing boundary and summary."""
+    session = cwd = None
+    compact_points = []
+    boundary_pending = False
+    for line_no, entry in enumerate(iter_events(path), 1):
+        if not isinstance(entry, dict) or entry.get("isSidechain"):
+            continue
+        session = session or entry.get("sessionId")
+        cwd = cwd or entry.get("cwd")
+        boundary = entry.get("subtype") == "compact_boundary"
+        summary = entry.get("isCompactSummary")
+        if boundary or (summary and not boundary_pending):
+            timestamp = _epoch(entry.get("timestamp", ""))
+            if timestamp is None or timestamp >= since:
+                compact_points.append(entry.get("uuid") or line_no)
+        if boundary:
+            boundary_pending = not summary
+        elif summary or entry.get("type") in ("user", "assistant"):
+            boundary_pending = False
+    if not (session or cwd):
+        return []
+    base = {"event": SESSION_START, "session": session or path.stem, "cwd": cwd,
+            "transcript_path": str(path.resolve())}
+    return [{**base, "source": "startup", "point": "start"},
+            *({**base, "source": "compact", "point": point} for point in compact_points)]
+
+
+def collect_events(days: float, root: Path = PROJECTS, event: str | None = None) -> list[dict]:
     since = time.time() - days * 86400
     files = [p for p in root.glob("*/*.jsonl") if p.stat().st_mtime >= since]
     out = []
     for p in sorted(files, key=lambda p: p.stat().st_mtime):
-        out.extend(events_from(p, since))
+        out.extend(session_starts_from(p, since) if event == SESSION_START else events_from(p, since))
     return out
 
 
-def load_events(path: Path) -> list[dict]:
-    events = []
+def iter_events(path: Path):
     try:
         fh = Path(path).open(errors="replace")
     except OSError:
-        return []
+        return
     with fh:
         for line in fh:
             line = line.strip()
             if not line:
                 continue
             try:
-                events.append(json.loads(line))
+                yield json.loads(line)
             except ValueError:
                 continue
-    return events
+
+
+def load_events(path: Path) -> list[dict]:
+    return list(iter_events(path))
 
 
 def export_bundle(dest: Path, days: float = 7, hook_filter: str | None = None,
@@ -437,6 +478,8 @@ def event_key(hook: str, ev: dict) -> str:
         body = json.dumps(ev.get("input"), sort_keys=True)
     elif ev["event"] == "PostToolUse":
         body = ev.get("tool_use_id") or json.dumps([ev.get("input"), ev.get("response")], sort_keys=True)
+    elif ev["event"] == SESSION_START:
+        body = json.dumps([ev["transcript_path"], ev["source"], ev["point"]])
     else:
         body = ev.get("text", "")
     return hashlib.sha1(f"{hook}\0{ev['event']}\0{body[:4000]}".encode()).hexdigest()[:12]
@@ -444,7 +487,10 @@ def event_key(hook: str, ev: dict) -> str:
 
 def payload(ev: dict) -> dict:
     p = {"session_id": "bench-" + (ev["session"] or "x"), "cwd": ev["cwd"] or str(REPO),
-         "hook_event_name": ev["event"], "permission_mode": "default"}
+         "hook_event_name": ev["event"]}
+    if ev["event"] == SESSION_START:
+        return dict(p, transcript_path=ev["transcript_path"], source=ev["source"])
+    p["permission_mode"] = "default"
     if ev["event"] == "PreToolUse":
         p.update(tool_name=ev["tool"], tool_input=ev["input"])
     elif ev["event"] == "PostToolUse":
@@ -533,11 +579,16 @@ def classify(event: str, rc: int, out: str, err: str) -> tuple[str, str]:
     return "ignored", out
 
 
-def run_one(hook: dict, ev: dict, env: dict) -> tuple[str, str]:
+def invoke(hook: dict, ev: dict, env: dict) -> subprocess.CompletedProcess:
     cwd = ev["cwd"] if ev["cwd"] and os.path.isdir(ev["cwd"]) else str(REPO)
+    return subprocess.run(["bash", "-c", hook["command"]], input=json.dumps(payload(ev)),
+                          capture_output=True, text=True, errors="replace", env=env,
+                          cwd=cwd, timeout=TIMEOUT)
+
+
+def run_one(hook: dict, ev: dict, env: dict) -> tuple[str, str]:
     try:
-        r = subprocess.run(["bash", "-c", hook["command"]], input=json.dumps(payload(ev)),
-                           capture_output=True, text=True, env=env, cwd=cwd, timeout=TIMEOUT)
+        r = invoke(hook, ev, env)
     except subprocess.TimeoutExpired:
         return "error", "timeout"
     return classify(hook["event"], r.returncode, r.stdout, r.stderr)
@@ -545,6 +596,52 @@ def run_one(hook: dict, ev: dict, env: dict) -> tuple[str, str]:
 
 def _prefix(msg: str) -> str:
     return re.sub(r"\s+", " ", msg or "").strip()[:40]
+
+
+def injected_bytes(output: str) -> int:
+    try:
+        data = json.loads(output)
+    except ValueError:
+        return len(output.strip().encode("utf-8"))
+    if not isinstance(data, dict):
+        return 0
+    specific = data.get("hookSpecificOutput")
+    fields = [data.get("additionalContext"), data.get("systemMessage")]
+    if isinstance(specific, dict):
+        fields.append(specific.get("additionalContext"))
+    return sum(len(value.encode("utf-8", errors="replace")) for value in fields
+               if isinstance(value, str))
+
+
+def bench_session_start(hook: dict, events: list[dict], env: dict, sample_limit: int) -> tuple[dict, list[dict]]:
+    runtimes, sizes, samples = [], [], []
+    errors = Counter()
+    for ev in events:
+        start = time.perf_counter()
+        try:
+            result = invoke(hook, ev, env)
+        except subprocess.TimeoutExpired:
+            errors["timeout"] += 1
+            continue
+        finally:
+            runtimes.append((time.perf_counter() - start) * 1000)
+        if result.returncode:
+            errors[f"exit {result.returncode}"] += 1
+        elif result.stdout.strip():
+            sizes.append(injected_bytes(result.stdout))
+            if len(samples) < sample_limit:
+                samples.append({"hook": hook["name"], "scope": hook["scope"],
+                                "event": SESSION_START, "source": ev["source"],
+                                "key": event_key(hook["name"], ev), "output": result.stdout})
+    runtimes.sort()
+    count = len(events)
+    return ({"name": hook["name"], "event": SESSION_START, "scope": hook["scope"],
+             "events": count, "fires": len(sizes), "rate": len(sizes) / count if count else None,
+             "errors": sum(errors.values()), "error_kinds": dict(errors),
+             "median_ms": statistics.median(runtimes) if runtimes else None,
+             "p95_ms": runtimes[(95 * count + 99) // 100 - 1] if count else None,
+             "median_bytes": statistics.median(sizes) if sizes else None,
+             "max_bytes": max(sizes, default=None)}, samples)
 
 
 def bench_hook(hook: dict, events: list[dict], env: dict) -> dict:
@@ -662,8 +759,24 @@ def skill_rows(events: list[dict], labels: dict) -> list[dict]:
 
 
 def render(rows: list[dict], skipped: list[dict], skills: list[dict], prompts: int, days: float,
-           samples: int) -> str:
+           samples: int, session_start_count: int | None = None) -> str:
     out = [f"hook bench — last {days:g} days, transcripts in {PROJECTS}", ""]
+    if session_start_count is not None:
+        out.extend([f"SessionStart events collected: {session_start_count}", SESSION_SOURCE_NOTE, "",
+                    f"{'hook':38} {'scope':7} {'events':>7} {'fires':>6} {'rate':>7} {'err':>5} "
+                    f"{'med ms':>8} {'p95 ms':>8} {'med bytes':>10} {'max bytes':>10}"])
+        for r in rows:
+            rate = f"{r['rate']:.1%}" if r["rate"] is not None else "—"
+            metrics = ["—" if r[k] is None else f"{r[k]:.2f}"
+                       for k in ("median_ms", "p95_ms", "median_bytes", "max_bytes")]
+            out.append(f"{r['name']:38} {r['scope']:7} {r['events']:7} {r['fires']:6} {rate:>7} "
+                       f"{r['errors']:5} {metrics[0]:>8} {metrics[1]:>8} {metrics[2]:>10} {metrics[3]:>10}")
+            if r["errors"]:
+                out.append("  " + ", ".join(f"{kind} ×{n}" for kind, n in r["error_kinds"].items()))
+        if skipped:
+            out.append("\nnot replayed:")
+            out.extend(f"  {h['name']} ({h['scope']}) — {h['status']}: {h['note']}" for h in skipped)
+        return "\n".join(out)
     out.append(f"{'hook':28} {'event':16} {'events':>7} {'fires':>6} {'rate':>7} {'err':>5} "
                f"{'false/lab':>9} {'repl-only':>9} {'live-only':>9}")
     for r in sorted(rows, key=lambda r: (r["event"], -(r["rate"] or 0))):
@@ -715,8 +828,11 @@ def main(argv=None) -> int:
     ap.add_argument("--max-events", type=int, default=800,
                     help="most recent matching events per hook (0 = all)")
     ap.add_argument("--hook", help="only hooks whose name contains this")
+    ap.add_argument("--event", choices=(*REPLAYED, SESSION_START), help="only replay this hook event")
     ap.add_argument("--skill", help="only skills whose name contains this (and no hooks)")
-    ap.add_argument("--samples", type=int, default=3, help="unlabelled fires shown per hook")
+    ap.add_argument("--samples", type=int, default=3, help="maximum samples per hook")
+    ap.add_argument("--samples-out", type=Path, metavar="FILE",
+                    help="write SessionStart sample outputs to private JSONL outside the repo")
     ap.add_argument("--json", action="store_true")
     ap.add_argument("--label", nargs="+", metavar="ARG", help="KEY true|false [note...]")
     ap.add_argument("--export", metavar="DIR", help="export events and settings to DIR")
@@ -725,6 +841,18 @@ def main(argv=None) -> int:
                     help="--export: include PostToolUse events, which carry tool output")
     a = ap.parse_args(argv)
 
+    samples_out = None
+    if a.samples_out is not None:
+        samples_out = a.samples_out.resolve()
+        if (samples_out.is_relative_to(REPO.resolve()) or
+                Path(os.path.abspath(a.samples_out)).is_relative_to(REPO.resolve())):
+            ap.error("--samples-out must be outside the repo")
+        if a.event != SESSION_START or a.label or a.export or a.skill:
+            ap.error("--samples-out requires a SessionStart replay")
+    if a.samples < 0:
+        ap.error("--samples must be non-negative")
+    if a.export and a.event:
+        ap.error("--event selects replay events and cannot be used with --export")
     if a.export and a.from_dir:
         ap.error("--export and --from cannot be used together")
 
@@ -755,15 +883,22 @@ def main(argv=None) -> int:
         events = load_events(from_dir / "events.jsonl")
     else:
         from_dir = None
-        hooks = load_hooks(cfg)
-        events = collect_events(a.days)
+        hooks = load_hooks(cfg, settings=SETTINGS)
+        events = (collect_events(a.days, root=PROJECTS, event=a.event)
+                  if a.event == SESSION_START else collect_events(a.days))
 
+    if a.event:
+        hooks = [h for h in hooks if h["event"] == a.event]
+        events = [e for e in events if e["event"] == a.event]
+    else:
+        hooks = [h for h in hooks if h["event"] != SESSION_START]
     if a.hook:
         hooks = [h for h in hooks if a.hook in h["name"]]
     if a.skill:
         hooks = []
     runnable = [h for h in hooks if h["status"] == "run"]
-    skipped = [h for h in hooks if h["status"] in ("leaks_state", "live_state", "not_replayed")]
+    skipped = [h for h in hooks if h["status"] in ("leaks_state", "live_state", "not_replayed")
+               or (a.event == SESSION_START and h["status"] == "skip")]
     labels = load_labels()
     box, env = make_sandbox(bundle=from_dir)
     try:
@@ -771,20 +906,42 @@ def main(argv=None) -> int:
             mine = [e for e in events if applies(h, e)]
             if a.max_events:
                 mine = mine[-a.max_events:]
+            if a.event == SESSION_START:
+                return bench_session_start(h, mine, env, a.samples if samples_out else 0)
             return summarise(h, bench_hook(h, mine, env), labels)
         with ThreadPoolExecutor(max_workers=min(8, len(runnable) or 1)) as pool:
             rows = list(pool.map(go, runnable))
     finally:
         shutil.rmtree(box, ignore_errors=True)
+    if a.event == SESSION_START:
+        results = rows
+        rows = [row for row, _ in results]
+        if samples_out is not None:
+            samples_out.parent.mkdir(parents=True, exist_ok=True)
+            with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=samples_out.parent,
+                                             delete=False) as f:
+                temp_path = Path(f.name)
+                try:
+                    for _, samples in results:
+                        for sample in samples:
+                            f.write(json.dumps(sample) + "\n")
+                    f.close()
+                    temp_path.replace(samples_out)
+                finally:
+                    temp_path.unlink(missing_ok=True)
     prompts = sum(1 for e in events if e["event"] == "UserPromptSubmit")
     skills = skill_rows(events, labels)
     if a.skill:
         skills = [s for s in skills if a.skill in s["name"]]
     if a.json:
-        print(json.dumps({"days": a.days, "hooks": rows, "not_replayed": skipped,
-                          "skills": skills, "prompts": prompts}, indent=1, default=str))
+        report = {"days": a.days, "hooks": rows, "not_replayed": skipped,
+                  "skills": skills, "prompts": prompts}
+        if a.event == SESSION_START:
+            report.update(source_note=SESSION_SOURCE_NOTE, session_start_events=len(events))
+        print(json.dumps(report, indent=1, default=str))
     else:
-        print(render(rows, skipped, skills, prompts, a.days, a.samples))
+        print(render(rows, skipped, skills, prompts, a.days, a.samples,
+                     session_start_count=len(events) if a.event == SESSION_START else None))
     return 0
 
 
