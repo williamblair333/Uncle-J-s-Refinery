@@ -18,7 +18,7 @@
 # Exit: 0 ok (flags alerted or none), 1 failure (alerted if possible), 2 usage.
 set -uo pipefail
 
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+ROOT="${QF_BREAK_GLASS_AUDIT_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
 OWNER=bill
 REPOS=${QF_AUDIT_REPOS:-Uncle-J-s-Refinery,spore}
 DAYS=${QF_AUDIT_DAYS:-14}
@@ -44,6 +44,11 @@ case "${1:-}" in
   *) echo "usage: qf-break-glass-audit.sh [--seed | --install-cron]" >&2; exit 2 ;;
 esac
 [[ "$DAYS" =~ ^[0-9]{1,3}$ ]] || { echo "QF_AUDIT_DAYS must be a number of days" >&2; exit 2; }
+
+if [[ $SEED = 0 ]] && grep -qxF "$TAG" "$ROOT/state/disabled-features" 2>/dev/null; then
+  printf 'switched off by state/disabled-features (%s)\n' "$TAG"
+  exit 0
+fi
 
 ts() { date '+%F %T'; }
 fail() {

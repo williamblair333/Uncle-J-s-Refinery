@@ -1,5 +1,10 @@
 # Handoff — Uncle J's Refinery
 
+## 2026-12-05 — QF crons have an off switch
+
+- Switch a QF cron off on this host with one line, and back on by deleting it: `echo qf-drift-audit >> state/disabled-features`. Tags: `qf-weekly-digest`, `qf-rate-limits`, `qf-drift-audit`, `qf-state-rotation`, `qf-break-glass-audit`, `uncle-j-ci-red-alert`. A switched-off run logs "switched off by state/disabled-features (<tag>)" and exits 0. `--print-cron`, `--install-cron` and the check/dry-run modes still work. `just health` lists everything in that file as "switched off on this host".
+- Still without an off switch (inventory 12-05, `qf-drop/stage4/kill-switch-inventory.md`): most PreToolUse guards (edit-surface, grep, push, credential, delete, stall, publish, self-work budget, verify-before-delegate, preflight), the older uncle-j-* crons and several feature hooks. Hooks are frozen until the Stage 4 hook review, so that's on William's list. `DREAMING_ENABLED=0` is documented but `dream.sh` never reads it.
+
 ## 2026-12-05 — install.sh cron lines use $HOME
 
 - The three cron lines that put `~/.local/bin` on PATH (jcodemunch and jdocmunch reindex, auto-maintain) said `/home/bill`. They now expand `$HOME` at install time, so they're right on tc-vmh-02 (user william). install.sh adds a line only when its tag is missing, so an existing wrong line stays: on tc-vmh-02, delete the three `uncle-j-*` tagged lines (`crontab -e`) and re-run `./install.sh --non-interactive`. On dma64 nothing changes ($HOME is /home/bill).

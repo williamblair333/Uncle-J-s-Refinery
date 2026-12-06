@@ -11,6 +11,12 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
+try:
+    from qf_switch import is_off
+except ImportError:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from qf_switch import is_off
+
 UNREADABLE_MESSAGE = "can't read CI"
 UNREADABLE_THRESHOLD_SECONDS = 24 * 3600
 CRON_TAG = "uncle-j-ci-red-alert"
@@ -235,9 +241,12 @@ def main(
     args = parser.parse_args(argv)
 
     if repo_root is None:
-        repo_root = Path(__file__).resolve().parent.parent
+        repo_root = Path(os.environ.get("QF_CI_RED_ALERT_ROOT") or Path(__file__).resolve().parent.parent).resolve()
     if args.install_cron:
         return install_cron(repo_root)
+    if not args.dry_run and is_off(CRON_TAG, repo_root):
+        print(f"switched off by state/disabled-features ({CRON_TAG})")
+        return 0
     state_file = repo_root / "state" / "ci-red-alert.json"
 
     state = load_state(state_file)

@@ -2,6 +2,10 @@
 
 ---
 
+## 2026-12-05 — off switches for the QF crons
+
+- **Added:** `scripts/qf_switch.py`. The six QF cron scripts skip a run when their tag is a line in `state/disabled-features` (the file health's `feature_disabled` already reads), and `healthcheck.sh` lists what's switched off. A read error means "on". Tests: `tests/test_qf_switch.py`. Root overrides added for the tests: `QF_CI_RED_ALERT_ROOT`, `QF_DRIFT_AUDIT_ROOT`, `QF_BREAK_GLASS_AUDIT_ROOT`.
+
 ## 2026-12-05 — install.sh cron PATH follows the installing user
 
 - **Fixed:** the reindex and auto-maintain cron lines in `install.sh` use `$HOME/.local/bin`, not a hard-coded `/home/bill/.local/bin` (tc-vmh-02 hand-back). Test: `tests/test_install_cron_home.py`.
