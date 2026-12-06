@@ -8,6 +8,9 @@
 - Undo by hand: `sqlite3 ~/.uncle-j-memory/.memweave/index.sqlite 'PRAGMA journal_mode=DELETE;'` with no sync running (`ls /tmp/memweave-sync.lock.d` shows nothing).
 - Backups: nothing copies this store today (autark's off-site copy and the Gitea backups don't include it). Anything that starts copying it must use `sqlite3 index.sqlite ".backup dest"` or run `PRAGMA wal_checkpoint(TRUNCATE)` first; a plain file copy misses what's in `index.sqlite-wal`.
 
+## 2026-12-06 — recall held after the 1.108.532 lock
+
+- After each stack upgrade: run `just recall-bench` (all four tracks), then append a line to `bench/recall-history.jsonl`. A memory track that fails to score is the memweave lock contention fixed in the q40 PR (WAL + bounded retry), not something to work around. Memory drifting a point or two down as the corpus grows is expected; past 5 points, look before tuning.
 ## 2026-12-06 — SessionStart hooks benched
 
 - `just hook-bench --event SessionStart --days 14 --samples-out <file outside the repo>`. product-md-check injects about 1 KB into 88% of sessions, which is worth weighing at the hook review: it's the biggest fixed cost at session start. Not yet labelled (is each injection useful?), and four setup hooks are skipped by hook_bench's observability/setup rule.
