@@ -13,6 +13,10 @@
 
 - Alerts launch `qf-voice` in the background before reading Telegram credentials, with `spd-say` as the fallback. Set `QF_ALERT_VOICE=0` to disable speech. Test mode requires `QF_ALERT_VOICE=1` to enable it. Quiet hours `QF_ALERT_QUIET` (default `22-07`): no speech, Telegram unchanged.
 
+## 2026-12-05 — offline MCP smoke check
+
+- Added `just offline-smoke` to check jcodemunch, jdocmunch, and Memweave in an isolated network namespace and report network attempts logged to stderr.
+
 ## 2026-12-05 — push gate works in worktrees cut before it existed
 
 - **Fixed:** the `push-runs-tests` gate takes its script from the main repo (git common dir) and falls back to the main repo's `.venv`. A branch from before #506 has no script, so the gate failed closed on every push from its worktree.
