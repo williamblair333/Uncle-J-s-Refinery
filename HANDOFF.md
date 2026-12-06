@@ -3,7 +3,7 @@
 
 ## 2026-12-06 — gpu-mode tolerates a missing Ollama container (q61)
 
-- `scripts/gpu-mode.sh` warns instead of aborting when the ollama container isn't there, so mtw2 still starts Heretic and shared still re-enables the timers.
+- `scripts/gpu-mode.sh` warns instead of aborting when the ollama container isn't there, so mtw2 still starts Heretic and shared still re-enables the timers. If ollama exists but won't stop, mtw2 aborts before Heretic.
 
 ## 2026-12-06 — gitea_pr waits survive a one-off 401
 

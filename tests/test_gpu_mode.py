@@ -123,10 +123,44 @@ def test_failure_after_timers_stop_still_records_mtw2(tree):
     assert (tree / "state" / "gpu-mode").read_text().strip() == "mtw2"
 
 
-# q61 (2026-12-06, found by the q57 incident tests): on a host with no Ollama container,
-# `docker stop ollama` fails and `set -e` ended the switch after timers were off and before
-# Heretic started; `docker start ollama` likewise ended `shared` before the timers came back.
-NO_OLLAMA = 'echo "docker $*" >> "{calls}"\necho "Error response from daemon: No such container: ollama" >&2\nexit 1\n'
+@pytest.mark.parametrize(
+    ("stop_rc", "error"),
+    [
+        (1, "ollama is still running; not starting Heretic"),
+        (0, "ollama is still running after stop; not starting Heretic"),
+    ],
+    ids=["stop-fails", "still-running-after-stop"],
+)
+def test_mtw2_does_not_start_heretic_while_ollama_is_running(tree, stop_rc, error):
+    _script(
+        tree / "bin" / "docker",
+        f"""echo "docker $*" >> "{tree / 'calls.log'}"
+case "$1" in
+    inspect)
+        if [[ "$2" == -f ]]; then echo true; fi
+        exit 0
+        ;;
+    stop) exit {stop_rc} ;;
+esac
+""",
+    )
+    result = _run(tree, "mtw2", FLAG)
+    assert result.returncode != 0
+    assert error in result.stderr
+    calls = _calls(tree)
+    assert "docker stop ollama" in calls
+    assert "heretic up" not in calls
+    assert (tree / "state" / "gpu-mode").read_text().strip() == "mtw2"
+
+
+NO_OLLAMA = """echo "docker $*" >> "{calls}"
+case "$1" in
+    inspect|start)
+        echo "Error response from daemon: No such container: ollama" >&2
+        exit 1
+        ;;
+esac
+"""
 
 
 def test_mtw2_without_ollama_container_still_starts_heretic(tree):
@@ -134,7 +168,9 @@ def test_mtw2_without_ollama_container_still_starts_heretic(tree):
     result = _run(tree, "mtw2", FLAG)
     assert result.returncode == 0, result.stderr
     calls = _calls(tree)
-    assert "docker stop ollama" in calls
+    assert "no ollama container" in result.stderr
+    assert "docker inspect ollama" in calls
+    assert "docker stop ollama" not in calls
     assert "heretic up -d --force-recreate" in calls
     assert (tree / "state" / "gpu-mode").read_text().strip() == "mtw2"
 
