@@ -5,6 +5,19 @@
 - `.gitattributes`: `CHANGELOG.md merge=union`, `HANDOFF.md merge=union`. Every PR adds a dated top section, so open PRs conflicted with each other on every merge (8+ times on 2026-12-05). Verified with local git: both sides kept, no conflict; without the attribute, CONFLICT. Cosmetic cost: section order in a merged top isn't guaranteed, and one blank line can drop.
 - **Unverified on Gitea:** whether its mergeable/conflict check honours the driver. Watch the next two PRs that both touch these files. If Gitea still marks them conflicted, revert the block (manager's call, option c).
 
+## 2026-12-05 — publish-guard (QF Stage 3: invention figures are never published by an agent)
+
+- **What it blocks** (guarded root default `/opt/proj/anatomy-lab`; `PUBLISH_GUARD_ROOTS`, colon-separated):
+  - `publish.mjs` run from or on the root;
+  - every claude-artifacts tool except the read-only ones (so a new write tool is covered), Claude Docs create/batch/update, Drive create/update/copy/share, Gmail send/draft/reply/forward, when the session's cwd is in the root or the input names a path there;
+  - scp/sftp/rsync/rclone with a remote target and a local operand in the root; curl `-T`/`-F @`/`-F <`/`-d @`/`--data* @`/`--json @`, `@-` from the root, wget `--post-file`/`--body-file`; `gh gist create` / `gh release upload`; `python -c` / `node -e` lines mentioning the root and http.
+- **Allowed:** local copies (`cp`, local `rsync`), `just patent`/`cad`, local http (curl without upload flags), all reads.
+- **No override prefix**, by design: William publishes by hand after the filing decision. To disable: remove the settings.json entry.
+- **Never fails open:** if the judge exits other than 0/2, a bash regex blocks any call that touches the root and looks like publishing or an upload (tested with no python3 on PATH).
+- **What it does not catch:** an uploader inside a script it can't see, an encoded path, a copy to another dir followed by an upload from there. It's defence in depth: the repo is private and the agent holds no publishing credentials.
+- **Replay (14 days, 182 transcripts, 15,238 Bash calls): 0 blocks**; 338 calls the judge can't parse (heredocs, odd quoting) go to the fallback, and 0 of those would be blocked. No anatomy-lab session and no publish-tool call in the window, so the replay mainly shows no false positives; the block paths are covered by the tests.
+- **Goes live** when William merges and runs `bash install-reliability.sh` (new sessions). Pre-mortem: MEDIUM bundle (fail-open, false positives, bypassable): each mitigated in code and tests; William acknowledges at merge.
+
 ## 2026-12-05 — push-runs-tests preflight gate
 
 - After two failing pushes on 2026-12-05 (3c09143, e58ecc6), the push preflight now runs tests touching branch and tracked working-tree changes. A selected test failure or timeout blocks the push.
@@ -358,6 +371,7 @@ Each PR's own HANDOFF/CHANGELOG entry has the details. Merge only after its Gite
 - **agy's command sandbox loads again** (CHANGELOG). Already live: `apply_permissions.py` was run against `~/.gemini/antigravity-cli/settings.json` (backup `settings.json.bak`). **The jail's extras mask goes live only when the main checkout is back on main**, because jobs run the jail from there and it's on `feat/local-claude`.
 - **Now unnecessary:** the `BypassSandbox: true` line in `rules-block.md`, and the wrapper's sandbox-error check (keep that one as a guard). Removing the line frees characters under agy's 24,000-character cap; it needs `install_rules.py` after.
 - **The other agy failures on 11-30 are separate:** 4 print timeouts, 2 auto-denied actions, 2 brief_lint. This fix covers only the sandbox share of the 5 tool-call failures.
+
 ## 2026-11-30 — evolution tools parked; agy wrapper next
 
 - **OpenEvolve / ShinkaEvolve / GEPA / Nevergrad** are in `docs/research-later.md` (William: research later). First test there: GEPA on one hook bench.
@@ -367,6 +381,7 @@ Each PR's own HANDOFF/CHANGELOG entry has the details. Merge only after its Gite
 
 - **CLAUDE.md index_local line reworded** (CHANGELOG). After merge, run `scripts/refinery-doctor.sh --fix` and `features/antigravity/install_rules.py` to deploy.
 - **agy hit the "globs not supported" sandbox error again** (lanscout 11-30 05:13 local) despite the BypassSandbox rule; the run_command args it sent weren't checked. The wrapper failed the job loudly, as intended. Only 4 of 17 agy jobs were `ok` on 11-30 by 10:15Z (5 tool-call failures, 4 print timeouts, 2 auto-denied, 2 brief_lint). The rules-only fix isn't holding for Gemini Flash; the next step is mechanical (keep `**` globs out of agy's sandbox config, or set the bypass in the wrapper).
+
 ## 2026-11-30 — ask_local wake retry
 
 - **ask_local now waits out a Heretic wake crash** (CHANGELOG). Restart sessions (or `/mcp` reconnect ask_local) to load it. The stopgap now exists twice (`local_chat._ask_heretic`, `ask_local`); the real fix (no idle sleep, or a llama.cpp fix for #30528) is still William's call (memory: heretic-wake-refit-watch).
@@ -1474,6 +1489,7 @@ is at the merge. No restart needed.
   `review/2026-10-10-hook-blocks-log-nul-bytes.md` can be moved to reviewed (it's gitignored,
   so the note isn't in it), and `hook-blocks.log.bak-2026-10-16` still holds NULs (read it
   with `grep -a`).
+
 ## 2026-10-23 (main host, afternoon) — Bill's decisions recorded; small model ready for the Pi
 
 **Open / next:**

@@ -6,6 +6,10 @@
 
 - **Changed:** `.gitattributes` sets `merge=union` on both files, so two PRs that each add a top section no longer conflict.
 
+## 2026-12-05 — publish-guard hook (QF Stage 3)
+
+- **Added:** `hooks/discipline/publish-guard.sh` + `publish_guard.py`, a PreToolUse guard (Bash and publishing MCP tools) that stops an agent publishing or uploading anatomy-lab invention material: Anatomy's `publish.mjs`, claude.ai artifact/Docs publishing, Drive uploads, Gmail sends, scp/sftp/rsync/rclone to a remote, curl/wget/gh uploads of files under the guarded root. No override. It never fails open (regex fallback). Wired by `install-reliability.sh`; `tests/test_publish_guard.py` (52 tests with hook-log).
+
 ## 2026-12-05 — push-runs-tests preflight gate
 
 - Added a push preflight that runs tests touching changed files and blocks the push on failure or timeout.
@@ -320,6 +324,7 @@
 
 - **Fixed:** agy built its per-command sandbox from our deny list and refused every command when an entry was a glob ("globs not supported", the seven `**` secret-name rules) or relative ("deny .git/: non-absolute file path", `write_file(.git/)`). 11-29's answer was a rule telling agy to set `BypassSandbox`; Gemini Flash didn't always follow it (lanscout 11-30). `apply_permissions.py` now writes only sandbox-loadable denies into agy's `settings.json` (command, mcp, and file rules on absolute glob-free paths). `permissions.json` keeps the globs, because delegate's packet guard reads them. Live test with BypassSandbox off: before, 3 of 3 commands refused; after, 3 of 3 ran, and their output matched the real output.
 - **Changed:** the jail now masks secret-named files in the read-only extras too, since the jail is the only wall once the globs are gone. The two local-only env files (mtw2, gitea) get exact deny rules. Tests: stripped rules are absolute; every stripped glob is in the jail's mask list; local-only paths keep an exact deny; the packet guard's globs stay; extras' secrets read empty. Pre-mortem: 3 MEDIUM (acknowledged by William) + 3 LOW.
+
 ## 2026-11-30 — research-later: LLM-driven evolution
 
 - **Added:** `docs/research-later.md` entry on OpenEvolve, ShinkaEvolve, GEPA and Nevergrad: ShinkaEvolve for game strategy code once a fast game copy exists, GEPA for prompts/skills/hooks scored by the replay benches, Nevergrad for numeric knobs. First test named. William, 11-30: "research later, put it in there".
@@ -327,6 +332,7 @@
 ## 2026-11-30 — index_local wording
 
 - **Fixed:** CLAUDE.md said "`index_local` needs explicit `paths=`", and agy read it as `paths` instead of `path`. lanscout's agy job got "'path' is a required property". The line now says `path=` (root) is required and `paths=[…]` is added on top (jdocmunch 1.151.6 schema). Same note in ROUTING-REFERENCE.
+
 ## 2026-11-30 — ask_local survives a Heretic wake crash
 
 - **Fixed:** `ask_local` (on the llama-server backend at :8090) returned `backend_unreachable` when Heretic crashed reloading after idle sleep (llama.cpp #30528; CUDA OOM on wake, Docker restarted the container 2 s later). lanscout's `summarize_local` hit it at 10:11Z. `ask_heretic` already waited for `/health` and retried once; `ask_local` now does the same on a dropped connection or a 503 (up to 240 s). Timeouts aren't retried. Five tests added.
@@ -391,6 +397,7 @@
 - **Docs:** CLAUDE.md delegate section: report delegate trouble to the Refinery session (kept short: CLAUDE.md plus agy's rules block must stay under agy's 24,000-byte file cap).
 - Review: agy's review found seven bugs in the first version. A nested `error` in a good result counted as a failure. ask_local and video recoveries were never announced. A success just before the failure counted as recovery. The log recorded `status ERROR` before the rename. The installer could duplicate or skip the UserPromptSubmit hook. One bad log line blanked the healthcheck. All seven are fixed and tested.
 - Tests: 22 in `tests/test_delegate_trouble.py`, 2 new in `tests/test_delegate.py` (the old code returns True for the auth case); 205 pass across `test_delegate_trouble`, `test_delegate`, `test_ask_agy`, `test_agy_jail`.
+
 ## 2026-11-29 — credential-guard: heredoc text no longer blocks
 
 - **Fixed:** `hooks/discipline/credential-guard.sh` blocked any Bash call whose text named a guarded path, even prose in a heredoc. rhcsa-lab's study cards name the shadow password file, so appending a card line with `cat >> file <<'EOF'` was refused. Heredoc bodies fed only to `cat`, `tee` or `git commit`/`git tag` (no pipe after the operator) are now skipped. Still scanned: the heredoc's own line, bodies fed to anything else (bash, python, ssh, sudo, a pipe), and, with an unquoted delimiter, body lines holding `$(` or a backtick. If the strip step fails, the whole command is matched as before. A body is also kept when the parse could differ from bash: process substitution (`tee >(sh)`), a delimiter that runs past the match (`EOF'x'`, `END-OF`), or a `<<` inside an open quote (Codex's review; all six passed this PR's first version). Tests: 22 new cases in `tests/test_credential_guard.py` (the 7 new ALLOW cases are all blocked by the old guard); 78 pass.
@@ -1701,6 +1708,7 @@ No Refinery code changed. The session's work landed in other repos and on the de
 - **Fixed** `state/hook-blocks.log.20261022` still held the 209 NUL bytes from the
   2026-10-10 review, plus 2 lines cut mid-character, so plain `grep` returned nothing. Both
   were stripped; the original is kept as `.pre-nul-strip`. That closes the review.
+
 ## 2026-10-23 — small CPU model for the Pi / tc-vmh-03; sweep stale matches; Bill's decisions
 
 - **Added** `docker/llama-small/compose.yaml` + `just small` (CPU llama-server, 127.0.0.1:8096,
@@ -7012,6 +7020,7 @@ Four compounding bugs caused "malformed inverted index" to reappear every mornin
 - **`mempalace-repair-now.sh`** — writer check expanded from `mine|repair` to `mine|repair|fts5|autofix|mempalace` (catches fts5-guard and mempalace-health.py); WAL commit dim detection fixed (`SELECT embedding FROM embeddings` → `SELECT dimension FROM collections`, fixes `no such column: embedding` error from 2026-06-02)
 - **`lib/feature-helpers.sh`** — `install_cron()` awk pattern changed from exact match to prefix match (`^# $marker([^-]|$)`) so re-installing removes old entries with description suffixes
 - **Crontab** — deduplicated (was 2× for all 6 mempalace jobs); 4am repair now uses `--skip-if-healthy` consistently
+
 ## 2026-06-01 — ops: system freeze diagnosis + foc container CPU throttling
 
 ### Fixed
