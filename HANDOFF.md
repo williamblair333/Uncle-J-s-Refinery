@@ -8,6 +8,13 @@
 
 - **Found on real data and fixed before the PR:** (1) L2 pages only on the streak that is still running (it ends at the backend's latest call). The 16-error agy streak of 11-29 had recovered, and would otherwise have paged six days later. (2) Guard counts also read the rotated `state/hook-blocks.log.YYYYMMDD` archives. The current log starts 2026-11-19, so without them the prior weeks read near zero (grep-guard median 53 instead of 192), and L3 would fire falsely.
 - First real `--check` (2026-12-05): L2 none, L4 none, L3 credential-guard (67 vs median 19.5, digest only), L5 N/A until `self_check_outcomes.py` runs.
+
+## 2026-12-05 — push-runs-tests preflight gate
+
+- After two failing pushes on 2026-12-05 (3c09143, e58ecc6), the push preflight now runs tests touching branch and tracked working-tree changes. A selected test failure or timeout blocks the push.
+- Covers sessions with the preflight-gate hook installed via `install-reliability.sh`. The full suite still runs in CI.
+- **Over the 90 s budget is not a dead end:** commit everything, then `python3 scripts/preflight_push_tests.py --full` (no time limit). A pass is recorded for that exact clean HEAD in the worktree's git dir, and the next push of it is allowed; a new commit or an uncommitted edit makes it stale.
+
 ## 2026-12-05 — drift audit: master/trunk repos can join QF_DRIFT_REPOS
 
 - The required-settings check now uses the first rule among `main`, `master`, `trunk` (matching `qf-drop/council/forge-locks.sh`). aquarius and lc0 (master) and gitea-infra (trunk) can be added to `QF_DRIFT_REPOS` once forge-locks has protected them; run `--update-baseline` after adding repos.

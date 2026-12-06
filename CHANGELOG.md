@@ -8,6 +8,11 @@
 - `scripts/self_check_outcomes.py` refreshes the counts-only L5 input from local transcripts. L5 remains marked “unvalidated classifier” pending validation.
 - **Not scheduled.** William installs the daily 06:20 job with `python3 scripts/qf_rate_limits.py --install-cron`.
 
+## 2026-12-05 — push-runs-tests preflight gate
+
+- Added a push preflight that runs tests touching changed files and blocks the push on failure or timeout.
+- Covers sessions with the preflight-gate hook installed via `install-reliability.sh`. The full suite still runs in CI.
+
 ## 2026-12-05 — drift audit accepts master/trunk as the protected branch
 
 - **Changed:** `scripts/qf_drift_audit.py` checks the required settings on the first of `main`, `master`, `trunk` that has a rule (the same order `forge-locks.sh` uses), and names that branch in its findings. A repo with none reports "missing protection rule (looked for main, master, trunk)".
