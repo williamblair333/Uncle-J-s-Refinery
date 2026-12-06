@@ -1352,6 +1352,23 @@ check_llama_heretic_backend() {
     fi
 }
 
+# ----- 9n-4. freeplay game session age -------------------------------------
+# Warn, never fail: an open game session can keep GPU services down for days.
+check_freeplay_session_age() {
+    step "freeplay — game session age"
+    local out rc
+    out=$(bash "$REPO_ROOT/scripts/check-freeplay-session-age.sh" 2>/dev/null)
+    rc=$?
+    if [[ $rc -eq 1 ]]; then
+        warn "${out#OLD }"
+        hint "when the game is over: freeplay restore"
+    elif [[ "$out" == SKIP* ]]; then
+        na "freeplay not installed"
+    else
+        ok "${out#OK }"
+    fi
+}
+
 # A GPU container that lost the GPU, or Ollama running a model on CPU, puts the model in
 # host RAM: on 2026-11-24 that froze dma64. scripts/gpu_watch.py does the probing (and runs
 # from cron every 5 min); here it only reports. No GPU on the host is not applicable.
@@ -1562,6 +1579,7 @@ check_memweave_fresh
 check_ask_local_config
 check_ask_local_backend
 check_llama_heretic_backend
+check_freeplay_session_age
 check_gpu_containers
 check_dreaming_runtime
 check_wheelhouse

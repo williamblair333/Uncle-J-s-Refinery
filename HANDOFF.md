@@ -1,5 +1,10 @@
 # Handoff — Uncle J's Refinery
 
+## 2026-12-05 — freeplay session-age warning
+
+- A freeplay session open since 2026-12-01 kept Heretic, chatterbox, whisper, and searxng down for four days and broke 10 GPU tests locally.
+- SessionStart and healthcheck now warn when an open session reaches 24 hours or its age is unknown, and list the stopped items. Set `FREEPLAY_MAX_AGE_H` to a positive integer to override the threshold. The check is detection only. Run `freeplay restore` when the game is over.
+
 ## 2026-12-05 — QF nightly drift audit
 
 - The audit checks branch protection rules and runner inventory against the approved baseline for the Refinery and spore. It also checks required file protection and push and admin-merge settings on `main`. Reports and alerts contain names and counts only. The run log is `state/qf-drift-audit.log`.
