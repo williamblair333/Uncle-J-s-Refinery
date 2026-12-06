@@ -66,7 +66,7 @@ standards:
     bar: Every hook or skill that changes agent behaviour has a replay bench on real transcripts that reports its fire rate and false hits
     why: an LLM-eval engineer ships no prompt change without a regression set
     status: partial
-    evidence: "just hook-bench (scripts/hook_bench.py; replays PreToolUse/PostToolUse/UserPromptSubmit/Stop through every settings.json hook in a sandbox, PostToolUse opt-in via post_tool_replay; counts output the harness drops as 'ignored'; labels in bench/hook-labels.jsonl). Skills since 2026-11-01: each call is keyed with the prompt that led to it and labelled (404 of 408 calls in 30 days; pre-mortem 2/140 false, 9 false overall). Gaps: SessionStart and live-state hooks are not replayed (product-md-check is covered by tests/test_standards_check.py)"
+    evidence: "just hook-bench (scripts/hook_bench.py; replays PreToolUse/PostToolUse/UserPromptSubmit/Stop through every settings.json hook in a sandbox, PostToolUse opt-in via post_tool_replay; counts output the harness drops as 'ignored'; labels in bench/hook-labels.jsonl). Skills since 2026-11-01: each call is keyed with the prompt that led to it and labelled (404 of 408 calls in 30 days; pre-mortem 2/140 false, 9 false overall). Gaps: SessionStart and live-state hooks are not replayed (product-md-check is covered by tests/test_standards_check.py). Stop hooks benched 2026-12-05 on 14 days with rules written before labelling (review/quality-framework/stage4/stop-hook-benches.md) - ui-steps-scan 9 of 12 true, tool-pick-gate 1 of 2, ask-gate 0 of 3 (fixed in #513), self-check 45 percent correction yield (scripts/self_check_yield.py)"
   - id: skills-red-green
     area: evaluation
     bar: Every global skill has a recorded baseline (without the skill) and a passing run with it
@@ -84,13 +84,13 @@ standards:
     bar: Re-running any installer leaves tracked files byte-identical
     why: features/skill-manager/install.sh rewrote .claude/settings.json on 10-31, reordering hooks and dropping the cross-platform guard
     status: partial
-    evidence: "scripts/idempotence-gate.sh (just idempotence-gate; runs install.sh, install-reliability.sh and the feature installers install.sh calls twice in a clean container and compares snapshots; tests/test_idempotence_gate.py)"
+    evidence: "scripts/idempotence-gate.sh (just idempotence-gate; runs install.sh, install-reliability.sh and the feature installers install.sh calls twice in a clean container and compares snapshots; tests/test_idempotence_gate.py). Merged in #509. First container run 2026-12-05 passed (77 s) with 117 files under ~/.claude, 36 hook commands in 9 events and 14 crontab lines identical across both runs, clean tree. Partial because it covers 6 installers (install.sh, install-reliability.sh, dcup, tool-recipes, product-quality, prompt-triggers); the other 13 feature installers need secrets or services and are not run"
   - id: rate-control-limits
     area: operations
     bar: Delegate status ERROR streaks and silent guards page William via Telegram. Delegation success drops, guard block spikes and self-check correction increases go to the weekly digest and backlog.
     why: a rate nobody is alerted on is a rate nobody reads; only what William must act on pages (his alert rule, QF manager ruling 2026-12-05), the rest is read weekly
-    status: partial
-    evidence: scripts/qf_rate_limits.py, scripts/self_check_outcomes.py, scripts/qf_weekly_digest.py and tests/test_qf_rate_limits.py, tests/test_self_check_outcomes.py, tests/test_qf_weekly_digest.py. Partial because it is not scheduled until William runs --install-cron, and L5's correction classifier is unvalidated, so it reports but never pages
+    status: done
+    evidence: scripts/qf_rate_limits.py, scripts/self_check_outcomes.py, scripts/qf_weekly_digest.py and tests/test_qf_rate_limits.py, tests/test_self_check_outcomes.py, tests/test_qf_weekly_digest.py. Merged in #508; cron installed 2026-12-05 (daily 06:20, tag qf-rate-limits). L5's correction classifier is unvalidated, so it reports in the digest but never pages
   - id: health-daily
     area: operations
     bar: Servers, indexes and crons are checked daily and failures reach Telegram
@@ -119,8 +119,8 @@ standards:
     area: operations
     bar: A smoke test with the network off proves search, memory and ask_local still answer
     why: offline-capable is one of William's four goals; nothing proves it today
-    status: open
-    evidence: offline ONNX is the default, but nothing runs it with the network off
+    status: partial
+    evidence: scripts/offline_smoke.py and tests/test_offline_smoke.py (just offline-smoke; runs in a fresh network namespace via unshare -rn). First real run 2026-12-05 passed 3 of 3 with no network attempts - jcodemunch 0.8 s (90 tools), jdocmunch 0.5 s (64), memweave 2.7 s (2). Partial because ask_local is not covered - its local model listens on the host loopback, which a fresh network namespace cannot reach
   - id: secrets-out-of-tree
     area: security
     bar: No credential is tracked in git, and a scan of tracked files runs in CI
