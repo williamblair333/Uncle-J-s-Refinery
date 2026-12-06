@@ -3,6 +3,9 @@
 ## 2026-12-06 — five more past incidents get regression tests
 
 - `tests/test_past_incidents_2.py` covers five more incidents from the audit: the doc-reindex lock probe without `flock`, the guards without `jq`, the job check under pipefail with a large schedule (SIGPIPE), a failed plugin install aborting the installer, and the MSYS conversion of `schtasks /query`. Each was red at its pre-fix revision. The MSYS one was red only on a copy with the fix line removed, because the call came in with the fix. **Open finding:** without `jq`, grep-guard and edit-surface-guard now exit 1 with a message. Claude Code shows exit 1 but doesn't block (only exit 2 or a deny blocks), so edit-surface-guard's documented fail-closed still lets the edit through on a host without jq. Making that exit 2 is a hook change and needs approval.
+## 2026-12-06 — the clean-install gate sees plugin installs
+
+- The gate's `claude` stand-in now writes `installed_plugins.json` on `plugin install`, in the real CLI's shape. The gate fails unless superpowers and ralph-loop are registered at user scope. Before this, "FAIL: ... did not register" showed up in every gate log, and the gate couldn't tell a real failure from the stand-in. Red check: `GATE_SHIM_PLUGIN_FAIL=1 just install-gate` must end in `GATE: fail`.
 ## 2026-12-06 — memweave store switched to WAL (manager decision, for William's review)
 
 - The memory store `~/.uncle-j-memory/.memweave/index.sqlite` switches to WAL on the first sync or search after this merges (it persists in the file). Check: `.venv-memweave/bin/python scripts/memweave/mw_wal.py --check` prints `wal`.

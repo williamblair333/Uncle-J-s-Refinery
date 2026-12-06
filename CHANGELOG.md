@@ -5,6 +5,9 @@
 ## 2026-12-06 — regression tests for five more past incidents
 
 - **Added:** `tests/test_past_incidents_2.py`, seven tests covering five incidents. The doc-reindex `repo_locked` reads an idle lockfile as free and a held one as locked, with no `flock` binary. grep-guard and edit-surface-guard never exit silently without `jq`. The job check finds every job in a schedule larger than a pipe buffer under `set -o pipefail`. A failing `claude plugin install` can't abort `install-reliability.sh` under `set -e`. Every `schtasks /` call sets `MSYS2_ARG_CONV_EXCL`.
+## 2026-12-06 — clean-install gate checks plugin registration
+
+- **Changed:** `scripts/clean-install-gate.sh`'s `claude` stand-in registers `plugin install` in `~/.claude/plugins/installed_plugins.json`: version 2, and per plugin a list of {scope, installPath, version, installedAt, lastUpdated}, matching the real file's keys. The gate now asserts that superpowers and ralph-loop are registered at user scope. `GATE_SHIM_PLUGIN_FAIL=1` makes the stand-in fail like a broken install, and the gate must then fail. Tests: `tests/test_clean_install_gate_shim.py`.
 
 ## 2026-12-06 — memweave store in WAL mode; locked searches retried
 
