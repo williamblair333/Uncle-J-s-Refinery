@@ -167,6 +167,72 @@ def test_invalid_fragment_blocks(tmp_path, invalid):
     assert "Add a fragment (changelog.d/<date>-<topic>.md, handoff.d/<date>-<topic>.md) or stage the doc." in result.stdout
 
 
+@pytest.mark.parametrize("name", ["README.md", "ReadMe-notes.md", "link.md", "invalid.md"])
+def test_staged_fragment_must_be_compilable(tmp_path, name):
+    repo = make_repo(tmp_path, BASIC_CONFIG)
+    stage(repo, "script.sh")
+    stage(repo, "HANDOFF.md")
+    fragment = repo / "changelog.d" / name
+    fragment.parent.mkdir()
+    if name == "link.md":
+        fragment.symlink_to("../HANDOFF.md")
+    else:
+        fragment.write_bytes(b"\xff" if name == "invalid.md" else b"Instructions")
+    subprocess.run(["git", "add", str(fragment)], cwd=repo, check=True, capture_output=True)
+
+    result = run_hook(repo)
+    assert result.returncode == 1
+    assert "• CHANGELOG.md" in result.stdout
+
+
+def test_security_requires_the_doc(tmp_path):
+    repo = make_repo(tmp_path, BASIC_CONFIG + "  - SECURITY.md\n")
+    for name in ("script.sh", "CHANGELOG.md", "HANDOFF.md", "security.d/x.md"):
+        stage(repo, name)
+    result = run_hook(repo)
+    assert result.returncode == 1
+    assert "• SECURITY.md" in result.stdout
+
+
+def test_gate_and_compiler_agree_on_mixed_fragment_directory(tmp_path):
+    repo = make_repo(tmp_path, BASIC_CONFIG)
+    stage(repo, "script.sh")
+    stage(repo, "HANDOFF.md")
+    (repo / "CHANGELOG.md").write_text("# Changelog\n")
+    files = {
+        "README.md": b"Instructions",
+        "ReadMe-notes.md": b"More instructions",
+        "blank.md": b" \t\n",
+        "invalid.md": b"\xff",
+        "nested/entry.md": b"Nested entry",
+        "notes.txt": b"Plain text",
+    }
+    for name, content in files.items():
+        path = repo / "changelog.d" / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(content)
+    (repo / "changelog.d/link.md").symlink_to("../HANDOFF.md")
+    entry = "changelog.d/entry.md"
+    stage(repo, entry, "## Valid entry")
+    subprocess.run(["git", "add", "changelog.d"], cwd=repo, check=True, capture_output=True)
+
+    assert run_hook(repo).returncode == 0
+    result = subprocess.run(
+        [sys.executable, str(SCRIPT.with_name("compile_fragments.py"))],
+        cwd=repo, capture_output=True, text=True,
+    )
+    assert result.returncode == 0, result.stderr
+    assert (repo / "CHANGELOG.md").read_text() == "# Changelog\n\n## Valid entry\n"
+    assert not (repo / entry).exists()
+    assert all((repo / "changelog.d" / name).read_bytes() == content for name, content in files.items())
+    assert (repo / "changelog.d/link.md").is_symlink()
+
+    subprocess.run(["git", "add", "-u", "--", entry], cwd=repo, check=True, capture_output=True)
+    result = run_hook(repo)
+    assert result.returncode == 1
+    assert "• CHANGELOG.md" in result.stdout
+
+
 # ── stop-hook mode ────────────────────────────────────────────────────────────
 
 def test_stop_hook_never_blocks_even_when_missing(tmp_path):

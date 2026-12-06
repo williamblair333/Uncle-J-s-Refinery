@@ -117,6 +117,20 @@ def test_doc_fragments_do_not_select_referencing_tests(repo, folder):
     assert "1 files changed, 0 test files selected" in result.stdout
 
 
+@pytest.mark.parametrize("name", ["x.py", "nested/x.md"])
+def test_nonfragment_paths_select_referencing_tests(repo, name):
+    path = repo / "changelog.d" / name
+    path.parent.mkdir(parents=True)
+    path.write_text("changed\n")
+    (repo / "tests/test_docs.py").write_text(f"# Reads {path.relative_to(repo)}\ndef test_docs(): pass\n")
+    git(repo, "commit", "-qam", "add reference")
+    git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+    git(repo, "add", str(path))
+    result = run_check(repo)
+    assert result.returncode == 0, result.stdout
+    assert "1 files changed, 1 test files selected" in result.stdout
+
+
 def test_conftest_change_selects_all(repo):
     (repo / "tests/conftest.py").write_text("# changed fixtures\n")
     result = run_check(repo)

@@ -22,12 +22,14 @@ doc-claims:
     python3 scripts/doc_claims.py --baseline bench/doc-claims-baseline.txt
 
 # compile pending changelog and handoff fragments
-changelog:
-    python3 scripts/compile_fragments.py
+[positional-arguments]
+changelog *args:
+    python3 scripts/compile_fragments.py "$@"
 
 # check for pending changelog and handoff fragments
-changelog-check:
-    python3 scripts/compile_fragments.py --check
+[positional-arguments]
+changelog-check *args:
+    python3 scripts/compile_fragments.py --check "$@"
 
 # credential scan of every tracked file: prints path:line and pattern name, never the value (read-only)
 leak-scan:

@@ -1,5 +1,6 @@
 """Exercise fragment compilation from a temporary checkout."""
 
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -65,3 +66,65 @@ def test_compiles_into_doc_without_entry_heading(checkout):
     (checkout / "handoff.d/2026-12-06-entry.md").write_text("## First entry")
     assert run_compiler(checkout).returncode == 0
     assert doc.read_text() == "# Handoff\n\n## First entry\n"
+
+
+def test_retry_removes_fragment_already_in_document(checkout):
+    doc = checkout / "CHANGELOG.md"
+    doc.write_text("# Changelog\n\n## Entry\n\nDetails\n\n## Existing\n")
+    before = doc.read_bytes()
+    fragment = checkout / "changelog.d/retry.md"
+    fragment.write_text("## Entry\n\nDetails\n")
+    assert run_compiler(checkout).returncode == 0
+    assert doc.read_bytes() == before
+    assert not fragment.exists()
+
+
+def test_preserves_crlf_in_target_document(checkout):
+    doc = checkout / "CHANGELOG.md"
+    doc.write_bytes(b"# Changelog\r\n\r\n## Existing\r\n")
+    (checkout / "changelog.d/entry.md").write_bytes(b"## Entry\n\nDetails\n")
+    assert run_compiler(checkout).returncode == 0
+    assert doc.read_bytes() == b"# Changelog\r\n\r\n## Entry\r\n\r\nDetails\r\n\r\n## Existing\r\n"
+
+
+def test_failed_atomic_replace_leaves_document_and_fragment(checkout, monkeypatch):
+    monkeypatch.syspath_prepend(str(SCRIPT.parent))
+    import compile_fragments
+
+    monkeypatch.chdir(checkout)
+    monkeypatch.setattr(sys, "argv", [str(SCRIPT)])
+    doc = checkout / "CHANGELOG.md"
+    before = doc.read_bytes()
+    fragment = checkout / "changelog.d/entry.md"
+    fragment.write_text("## Entry\n")
+
+    def fail_replace(source, destination):
+        assert Path(source).resolve().parent == doc.parent
+        assert Path(destination).resolve() == doc
+        assert b"## Entry\n" in Path(source).read_bytes()
+        assert doc.read_bytes() == before
+        assert fragment.exists()
+        raise OSError("replace interrupted")
+
+    monkeypatch.setattr("os.replace", fail_replace)
+    with pytest.raises(OSError, match="replace interrupted"):
+        compile_fragments.main()
+    assert doc.read_bytes() == before
+    assert fragment.read_text() == "## Entry\n"
+
+
+@pytest.mark.parametrize("recipe,code", [("changelog", 0), ("changelog-check", 1)])
+def test_just_recipes_forward_arguments(checkout, recipe, code):
+    just = shutil.which("just")
+    if just is None:
+        pytest.skip("just is unavailable")
+    (checkout / "justfile").write_bytes((SCRIPT.parents[1] / "justfile").read_bytes())
+    (checkout / "scripts").symlink_to(SCRIPT.parent, target_is_directory=True)
+    fragment = checkout / "changelog.d/entry.md"
+    fragment.write_text("## Entry\n")
+    result = subprocess.run(
+        [just, recipe, "--dry-run"], cwd=checkout, capture_output=True, text=True,
+    )
+    assert result.returncode == code, result.stderr
+    assert fragment.name in result.stdout
+    assert fragment.exists()

@@ -362,6 +362,20 @@ def test_gate_blocks_invalid_fragment(gated, content):
     assert "Add a fragment (changelog.d/<date>-<topic>.md, handoff.d/<date>-<topic>.md) or stage the doc." in reason
 
 
+@pytest.mark.parametrize("name", ["README.md", "link.md", "invalid.md"])
+def test_commit_guard_rejects_uncompilable_staged_fragments(gated, name):
+    repo, _, _ = gated
+    (repo / "HANDOFF.md").write_text("updated\n")
+    path = repo / "changelog.d" / name
+    path.parent.mkdir()
+    if name == "link.md":
+        path.symlink_to("../HANDOFF.md")
+    else:
+        path.write_bytes(b"\xff" if name == "invalid.md" else b"Instructions")
+    _git(repo, "add", "HANDOFF.md", str(path.relative_to(repo)))
+    assert "missing docs: CHANGELOG.md." in _denied(_guard("git commit -m 'feat: x'", repo, repo))
+
+
 @pytest.mark.parametrize("cmd", [
     "git rev-parse HEAD",
     "git ls-remote origin refs/heads/main",

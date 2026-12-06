@@ -2,28 +2,63 @@
 """Compile pending changelog and handoff fragments from the checkout root."""
 
 import argparse
+import os
 import re
+import tempfile
 from pathlib import Path
+from stat import S_IMODE
 
-DOCUMENTS = ("CHANGELOG.md", "HANDOFF.md")
-
-
-def collect_fragments(doc):
-    folder = Path(f"{doc.stem.lower()}.d")
-    return sorted(
-        (path for path in folder.glob("*.md") if path.is_file() and path.name != "README.md"),
-        reverse=True,
-    )
+from doc_fragments import FRAGMENT_DIRECTORIES, fragment_text
 
 
-def insert_entries(document, entries):
+def collect_fragments(folder):
+    fragments = {}
+    for path in sorted(Path(folder).glob("*.md"), reverse=True):
+        text = fragment_text(Path("."), path)
+        if text is not None:
+            fragments[path] = text
+    return fragments
+
+
+def insert_entries(document, entries, newline):
     heading = re.search(r"^## ", document, re.MULTILINE)
     if heading:
-        return document[:heading.start()] + entries + "\n\n" + document[heading.start():]
+        return document[:heading.start()] + entries + newline * 2 + document[heading.start():]
 
-    if document.strip() and not document.endswith("\n\n"):
-        document += "\n" if document.endswith("\n") else "\n\n"
-    return document + entries + "\n"
+    if document.strip() and not document.endswith("\n\n") and not document.endswith("\r\n\r\n"):
+        document += newline if document.endswith("\n") else newline * 2
+    return document + entries + newline
+
+
+def replace_document(doc, text):
+    mode = S_IMODE(doc.stat().st_mode)
+    temp = tempfile.NamedTemporaryFile(dir=doc.parent, delete=False)
+    temp_path = Path(temp.name)
+    try:
+        with temp:
+            temp.write(text.encode("utf-8"))
+        temp_path.chmod(mode)
+        os.replace(temp_path, doc)
+    finally:
+        temp_path.unlink(missing_ok=True)
+
+
+def compile_document(doc, fragments):
+    document = doc.read_bytes().decode("utf-8")
+    first_line_end = document.find("\n")
+    newline = "\r\n" if first_line_end > 0 and document[first_line_end - 1] == "\r" else "\n"
+
+    # Match complete lines so a longer entry on the same line does not count as a retry.
+    existing = "\n" + document.replace("\r\n", "\n") + "\n"
+    entries = []
+    for text in fragments.values():
+        entry = text.replace("\r\n", "\n").strip("\n")
+        if f"\n{entry}\n" not in existing:
+            entries.append(entry.replace("\n", newline))
+    if entries:
+        replace_document(doc, insert_entries(document, (newline * 2).join(entries), newline))
+    for path in fragments:
+        path.unlink()
 
 
 def main():
@@ -32,7 +67,7 @@ def main():
     parser.add_argument("--dry-run", action="store_true", help="report planned changes without writing")
     args = parser.parse_args()
 
-    pending = {doc: collect_fragments(doc) for doc in map(Path, DOCUMENTS)}
+    pending = {Path(doc): collect_fragments(folder) for doc, folder in FRAGMENT_DIRECTORIES.items()}
     for doc, fragments in pending.items():
         if not fragments:
             continue
@@ -44,13 +79,7 @@ def main():
             print(f"Would compile into {doc} and remove: {names}")
             continue
 
-        entries = [path.read_text(encoding="utf-8").strip("\n") for path in fragments]
-        combined = "\n\n".join(entry for entry in entries if entry.strip())
-        if combined:
-            document = doc.read_text(encoding="utf-8")
-            doc.write_text(insert_entries(document, combined), encoding="utf-8")
-        for path in fragments:
-            path.unlink()
+        compile_document(doc, fragments)
 
     return int(args.check and any(pending.values()))
 

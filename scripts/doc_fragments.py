@@ -1,44 +1,76 @@
-"""Shared fragment checks for the session-end documentation guards."""
+"""Validate fragments for the documentation guards and compiler."""
 
 import os
 import subprocess
 from pathlib import Path
 
+FRAGMENT_DIRECTORIES = {"CHANGELOG.md": "changelog.d", "HANDOFF.md": "handoff.d"}
 FRAGMENT_HINT = "Add a fragment (changelog.d/<date>-<topic>.md, handoff.d/<date>-<topic>.md) or stage the doc."
 
 
+def fragment_text(root, path, *, staged_entry=None):
+    """Return valid fragment text, or None if this path cannot supply an entry."""
+    if (
+        len(path.parts) != 2
+        or path.parts[0] not in FRAGMENT_DIRECTORIES.values()
+        or not path.name.endswith(".md")
+        or path.name.lower().startswith("readme")
+    ):
+        return None
+
+    if staged_entry is not None:
+        mode, oid = staged_entry
+        if mode not in {b"100644", b"100755"}:
+            return None
+        blob = subprocess.run(
+            ["git", "-C", root, "cat-file", "blob", oid],
+            capture_output=True, timeout=10,
+        )
+        if blob.returncode:
+            return None
+        content = blob.stdout
+    else:
+        file = Path(root) / path
+        if file.is_symlink() or file.parent.is_symlink() or not file.is_file():
+            return None
+        try:
+            content = file.read_bytes()
+        except OSError:
+            return None
+
+    try:
+        text = content.decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+    return text if text.strip() else None
+
+
 def docs_with_fragments(root, docs, *, staged, exclude_prefixes=()):
-    """Return the mandatory docs with a nonblank added or modified fragment."""
-    by_directory = {f"{Path(doc).stem.lower()}.d": doc for doc in docs}
+    """Return the mandatory docs with a valid added or modified fragment."""
+    by_directory = {folder: doc for doc, folder in FRAGMENT_DIRECTORIES.items() if doc in docs}
+    if not by_directory:
+        return set()
+
     revision = "--cached" if staged else "HEAD"
     diff = subprocess.run(
-        ["git", "-C", root, "diff", revision, "--no-renames", "--diff-filter=AM", "--name-only", "-z", "--"],
+        ["git", "-C", root, "diff", revision, "--no-renames", "--diff-filter=AMT",
+         "--raw", "--no-abbrev", "-z", "--", *by_directory],
         capture_output=True, timeout=10,
     )
     satisfied = set()
     if diff.returncode:
         return satisfied
 
-    for name in diff.stdout.split(b"\0"):
-        path = os.fsdecode(name)
-        folder, _, filename = path.partition("/")
-        doc = by_directory.get(folder)
-        if (doc is None or doc in satisfied or "/" in filename
-                or not filename.endswith(".md") or path.startswith(exclude_prefixes)):
+    records = iter(diff.stdout.split(b"\0")[:-1])
+    for metadata, name in zip(records, records):
+        filename = os.fsdecode(name)
+        if filename.startswith(exclude_prefixes):
             continue
-        if staged:
-            blob = subprocess.run(
-                ["git", "-C", root, "cat-file", "blob", f":{path}"],
-                capture_output=True, timeout=10,
-            )
-            if blob.returncode:
-                continue
-            content = blob.stdout
-        else:
-            try:
-                content = Path(root, path).read_bytes()
-            except OSError:
-                continue
-        if content.decode("utf-8", errors="replace").strip():
+        path = Path(filename)
+        doc = by_directory.get(path.parts[0])
+        if doc is None or doc in satisfied:
+            continue
+        _, mode, _, oid, _ = metadata.split()
+        if fragment_text(root, path, staged_entry=(mode, oid) if staged else None) is not None:
             satisfied.add(doc)
     return satisfied

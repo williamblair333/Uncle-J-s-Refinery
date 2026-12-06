@@ -46,7 +46,12 @@ def select_tests(changed):
     references = set()
     module_stems = set()
     for path in changed:
-        if path.parts[0] in {"tests", "changelog.d", "handoff.d"}:
+        if path.parts[0] == "tests":
+            continue
+        if (
+            path.parent in {Path("changelog.d"), Path("handoff.d")}
+            and path.name.endswith(".md")
+        ):
             continue
         if path.parent != Path("."):
             references.add(path.as_posix())
