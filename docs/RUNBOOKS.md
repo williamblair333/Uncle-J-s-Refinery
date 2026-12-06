@@ -430,9 +430,9 @@ Use a Refinery checkout with Python 3, Git, and a user crontab. Fetch needs acce
 
 #### Install
 
-On dma64 first, run `python3 scripts/host_report.py --print-cron` from the checkout. Check the checkout path, the daily 03:17 entry, and the reboot entry with its three-minute delay. Then run `python3 scripts/host_report.py --install-cron`. Both jobs fetch and push, and append output to `state/host-report.log`.
+On dma64 first, run `python3 scripts/host_report.py --print-cron` from the checkout. Check the checkout path, the daily 03:17 entry, and the reboot entry with its three-minute delay. Then run `python3 scripts/host_report.py --install-cron`. Both jobs use the absolute path to the Python interpreter used for installation, fetch and push, and append output to `state/host-report.log`. The reboot job uses an absolute `sleep` path. Run the installer from the checkout's `scripts/host_report.py`.
 
-After `git pull`, have William run these two commands by hand from the checkout on lvo-330, tc-vmh-03, and any other host with a Refinery checkout. Check the printed entries before running the second command.
+After `git pull`, have William run these two commands by hand from the checkout on lvo-330, tc-vmh-03, and any other host with a Refinery checkout. Check the printed entries before running the second command. The installer creates or replaces the block between `# >>> uncle-j-host-report` and `# <<< uncle-j-host-report`.
 
 ```sh
 python3 scripts/host_report.py --print-cron
@@ -448,11 +448,11 @@ python3 scripts/host_report.py --install-cron
 
 #### Verify
 
-On each host, run `python3 scripts/host_report.py --push` to save `state/host-reports/<host>.json` and publish it. Then run `python3 scripts/host_report.py --read-all` and check that the host shows `OK`. Fleet warnings are advisory and exit 0. An unreadable repository exits 2. A failed push exits 1 and keeps the local report.
+On each host, run `python3 scripts/host_report.py --push` to save `state/host-reports/<host>.json` and publish it. Then run `python3 scripts/host_report.py --read-all` and check that the host shows `OK`. Fleet warnings, including individual unreadable host reports, are advisory and exit 0. An unreadable repository exits 2. A missing `config/hosts.txt` exits 1. A failed push exits 1 and keeps the local report.
 
 #### Undo
 
-Remove both jobs with `crontab -l | grep -v 'uncle-j-host-report' | crontab -`. If wanted, delete the host's JSON file in `bill/host-status` and its local copy in `state/host-reports/`.
+Use `crontab -e` to remove the host-report block, including its begin and end markers. If wanted, delete the host's JSON file in `bill/host-status` and its local copy in `state/host-reports/`.
 
 ## Offline smoke
 

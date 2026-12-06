@@ -6,10 +6,13 @@ from __future__ import annotations
 import argparse
 import base64
 from datetime import datetime, timedelta, timezone
+from http.client import HTTPException
 import json
 import os
 from pathlib import Path
+import re
 import shlex
+import shutil
 import socket
 import subprocess
 import sys
@@ -26,9 +29,16 @@ except ImportError:
     else:
         _qf_is_off = None
 
-from gitea_pr import GiteaAPIError, _parse_remote_url, api_request, resolve_token
+from gitea_pr import GiteaAPIError, GiteaTransientError, _parse_remote_url, api_request, resolve_token
 
 CRON_MARKER = "# uncle-j-host-report"
+CRON_BEGIN = b"# >>> uncle-j-host-report"
+CRON_END = b"# <<< uncle-j-host-report"
+CRON_BLOCK = re.compile(
+    rb"^" + CRON_BEGIN + rb"\r?\n(?:(?!^" + CRON_BEGIN + rb"\r?$).)*?^"
+    + CRON_END + rb"(?:\r?\n|\Z)",
+    re.MULTILINE | re.DOTALL,
+)
 
 
 def is_off(tag: str, root: Path) -> bool:
@@ -147,36 +157,40 @@ def write_report_atomic(root: Path, host: str, payload: str) -> Path:
 
 def cron_lines(root: Path) -> list[str]:
     checkout = shlex.quote(str(root)).replace("%", r"\%")
+    python = shlex.quote(os.path.abspath(sys.executable)).replace("%", r"\%")
+    sleep = shlex.quote(os.path.abspath(shutil.which("sleep") or "/bin/sleep")).replace("%", r"\%")
     command = (
-        f"cd {checkout} && python3 scripts/host_report.py --fetch --push "
+        f"cd {checkout} && {python} scripts/host_report.py --fetch --push "
         f">> state/host-report.log 2>&1 {CRON_MARKER}"
     )
-    return [f"17 3 * * * {command}", f"@reboot sleep 180 && {command}"]
+    return [f"17 3 * * * {command}", f"@reboot {sleep} 180 && {command}"]
 
 
 def install_cron(entries: list[str]) -> None:
     current = subprocess.run(
-        ["crontab", "-l"], capture_output=True, text=True, env={**os.environ, "LC_ALL": "C"}
+        ["crontab", "-l"], capture_output=True, env={**os.environ, "LC_ALL": "C"}
     )
-    if current.returncode and "no crontab for " not in current.stderr:
-        raise OSError(current.stderr.strip() or "crontab -l failed")
-    lines = current.stdout.splitlines(keepends=True)
-    tagged = [i for i, line in enumerate(lines) if line.rstrip().endswith(CRON_MARKER)]
-    if [lines[i].rstrip("\n") for i in tagged] == entries:
+    jobs = current.stdout
+    if current.returncode:
+        error = current.stderr.strip()
+        if current.returncode != 1 or (error and not re.fullmatch(rb"no crontab for [^\r\n]+", error)):
+            raise OSError(os.fsdecode(error) or "crontab -l failed")
+        jobs = b""
+
+    block = b"\n".join([CRON_BEGIN, *map(os.fsencode, entries), CRON_END, b""])
+    matches = list(CRON_BLOCK.finditer(jobs))
+    if matches:
+        updated = jobs[:matches[0].start()] + block
+        for match, next_match in zip(matches, matches[1:]):
+            updated += jobs[match.end():next_match.start()]
+        updated += jobs[matches[-1].end():]
+    else:
+        separator = b"\n" if jobs and not jobs.endswith(b"\n") else b""
+        updated = jobs + separator + block
+    if updated == jobs:
         print("cron lines already present")
         return
-    block = "\n".join(entries) + "\n"
-    if tagged:
-        lines[tagged[0]] = block
-        for i in reversed(tagged[1:]):
-            del lines[i]
-        updated = "".join(lines)
-    else:
-        jobs = current.stdout
-        if jobs and not jobs.endswith("\n"):
-            jobs += "\n"
-        updated = jobs + block
-    subprocess.run(["crontab", "-"], input=updated, text=True, check=True)
+    subprocess.run(["crontab", "-"], input=updated, check=True)
     print("cron lines installed")
 
 
@@ -194,24 +208,39 @@ def gitea_location(root: Path) -> tuple[str, str]:
 def push_report(base_url: str, token: str, repo_path: str, report: dict[str, object], payload: str) -> None:
     host = str(report["host"])
     path = f"{repo_path}/contents/{quote(host, safe='')}.json"
-    status, existing, _ = api_request(base_url, token, "GET", path, allow_error_status=True)
-    body = {
-        "content": base64.b64encode(payload.encode("utf-8")).decode("ascii"),
-        "message": f"host-report: {host} {report['time']}",
-    }
-    if status == 404:
-        method = "POST"
-    elif status == 200:
-        method = "PUT"
-        sha = existing.get("sha") if isinstance(existing, dict) else None
-        if not isinstance(sha, str) or not sha:
-            raise GiteaAPIError("existing report has no sha")
-        body["sha"] = sha
-    else:
-        raise GiteaAPIError(f"HTTP {status} while reading report")
-    status, _, _ = api_request(base_url, token, method, path, body)
-    if not 200 <= status < 300:
-        raise GiteaAPIError(f"HTTP {status} while writing report")
+    content = payload.encode("utf-8")
+    for attempt in range(2):
+        status, existing, _ = api_request(base_url, token, "GET", path, allow_error_status=True)
+        body = {
+            "content": base64.b64encode(content).decode("ascii"),
+            "message": f"host-report: {host} {report['time']}",
+        }
+        if status == 404:
+            method = "POST"
+        elif status == 200:
+            method = "PUT"
+            sha = existing.get("sha") if isinstance(existing, dict) else None
+            if not isinstance(sha, str) or not sha:
+                raise GiteaAPIError("existing report has no sha")
+            body["sha"] = sha
+        else:
+            raise GiteaAPIError(f"HTTP {status} while reading report")
+        try:
+            status, _, _ = api_request(base_url, token, method, path, body, allow_error_status=True)
+        except (GiteaTransientError, OSError, HTTPException):
+            status, stored, _ = api_request(base_url, token, "GET", path, allow_error_status=True)
+            encoded = stored.get("content") if isinstance(stored, dict) else None
+            if status == 200 and isinstance(encoded, str):
+                try:
+                    if base64.b64decode("".join(encoded.split()), validate=True) == content:
+                        return
+                except ValueError:
+                    pass
+            raise
+        if 200 <= status < 300:
+            return
+        if status not in (409, 422) or attempt == 1:
+            raise GiteaAPIError(f"HTTP {status} while writing report")
 
 
 def report_reasons(data: dict[str, str], now: datetime) -> list[str]:
@@ -233,8 +262,7 @@ def report_reasons(data: dict[str, str], now: datetime) -> list[str]:
         return ["invalid report"]
 
 
-def read_all(root: Path, base_url: str, token: str, repo_path: str) -> None:
-    hosts = (root / "config/hosts.txt").read_text(encoding="utf-8").splitlines()
+def read_all(hosts: list[str], base_url: str, token: str, repo_path: str) -> None:
     now = datetime.now(timezone.utc)
     repo_checked = False
     for line in hosts:
@@ -242,22 +270,27 @@ def read_all(root: Path, base_url: str, token: str, repo_path: str) -> None:
         if not host:
             continue
         path = f"{repo_path}/contents/{quote(host, safe='')}.json"
-        status, data, _ = api_request(base_url, token, "GET", path, allow_error_status=True)
-        if status == 404:
-            # Gitea can also return 404 for a private repo the token cannot see.
-            if not repo_checked:
-                repo_status, _, _ = api_request(
-                    base_url, token, "GET", repo_path, allow_error_status=True
-                )
-                if repo_status != 200:
-                    raise GiteaAPIError(f"HTTP {repo_status} while reading repository")
-                repo_checked = True
-            reasons = ["missing"]
-        elif status == 200:
+        try:
+            status, data, _ = api_request(base_url, token, "GET", path, allow_error_status=True)
+        except Exception as exc:
+            message = " ".join((str(exc) or type(exc).__name__).splitlines())
+            print(f"WARN {host} unreadable: {message}".replace(token, "[redacted]"))
+            continue
+        if status in (401, 403, 404) and not repo_checked:
+            # Gitea can return 404 for a private repo the token cannot see.
+            repo_status, _, _ = api_request(
+                base_url, token, "GET", repo_path, allow_error_status=True
+            )
+            if repo_status != 200:
+                raise GiteaAPIError(f"HTTP {repo_status} while reading repository")
+            repo_checked = True
+        if status == 200:
             reasons = report_reasons(data, now)
+            summary = f"{host} WARN {', '.join(reasons)}" if reasons else f"{host} OK"
+        elif status == 404:
+            summary = f"{host} WARN missing"
         else:
-            raise GiteaAPIError(f"HTTP {status} while reading {host}.json")
-        summary = f"{host} WARN {', '.join(reasons)}" if reasons else f"{host} OK"
+            summary = f"WARN {host} unreadable: HTTP {status}"
         print(summary.replace(token, "[redacted]"))
 
 
@@ -284,6 +317,10 @@ def main(argv: list[str] | None = None) -> int:
         if args.print_cron:
             print("\n".join(entries))
             return 0
+        expected = root / "scripts/host_report.py"
+        if Path(__file__).resolve() != expected:
+            print(f"host-report: --install-cron must run from {expected}", file=sys.stderr)
+            return 2
         try:
             (root / "state").mkdir(exist_ok=True)
             install_cron(entries)
@@ -291,6 +328,16 @@ def main(argv: list[str] | None = None) -> int:
             print(f"host-report: could not install cron: {exc}", file=sys.stderr)
             return 1
         return 0
+
+    if args.read_all:
+        try:
+            hosts = (root / "config/hosts.txt").read_text(encoding="utf-8").splitlines()
+        except FileNotFoundError:
+            print("host-report: config/hosts.txt not found", file=sys.stderr)
+            return 1
+        except (OSError, UnicodeError) as exc:
+            print(f"host-report: could not read config/hosts.txt: {exc}", file=sys.stderr)
+            return 1
 
     token = os.environ.get("GITEA_TOKEN", "").strip() if args.push or args.read_all else ""
     try:
@@ -308,7 +355,7 @@ def main(argv: list[str] | None = None) -> int:
             base_url, repo_path = gitea_location(root)
             token = resolve_token(base_url)
             if args.read_all:
-                read_all(root, base_url, token, repo_path)
+                read_all(hosts, base_url, token, repo_path)
                 return 0
             push_report(base_url, token, repo_path, report, payload)
     except Exception as exc:
