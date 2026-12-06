@@ -1,5 +1,10 @@
 # Handoff — Uncle J's Refinery
 
+## 2026-12-06 — skill merges: folded in, sources kept
+
+- Six skills are folded into five targets (see CHANGELOG); red/green shows each target needed and working.
+- **Decision for William:** delete the six now-redundant sources (agent-harness-backend-adoption-eval, polling-bot-age-filter-fix, polling-bot-offset-freeze-diagnosis, readme-sync, stale-pending-memory-guard, terse-reply), and grill-me if he wants. Until then, terse-reply and just-answer both answer "tighten this"; they give the same instruction.
+
 ## 2026-12-06 — red/green bench: 5 more skills
 
 - 10 new cases graded: 6 show the skill is needed and works, 4 show no pressure, 0 green failures. The no-pressure ones (just-do-it pick-approach and mixed-todo, feynman-style raft and jargon) need harder prompts before they prove anything; the model already does the right thing without the skill.

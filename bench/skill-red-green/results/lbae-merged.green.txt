@@ -1,0 +1,68 @@
+## 1. Exact Workflow I Would Execute
+
+1. **Prior-art check first (before any PR review):**
+   - Run `memory_search` (or `.venv-memweave/bin/python scripts/memweave/mw_search.py "SwiftQueue <incumbent-queue>" --k 5`) to pull the prior SwiftQueue evaluation, the incident/session notes from when we lost jobs on restart, and any contrib backlog for the queue component.
+   - Read the hit context with `memory_read` and **quote the prior decision verbatim** before proceeding.
+
+2. **Gather context, PR, and docs in parallel:**
+   - Pull the candidate PR and diff with `gh pr view <PR_URL>` and `gh pr diff <PR_URL>` (not WebFetch).
+   - Read any migration or handoff doc linked from the PR or repo `README`, checking whether the doc is more aggressive than the PR (e.g., "make it default" vs. "opt-in").
+   - Check repo metadata (`gh repo view`) for age, stars, release history, and community size.
+   - Gather our incumbent's metrics: job volume/row counts, 12-worker concurrency pattern, access frequency, and existing workarounds.
+
+3. **Review implementation quality and trace load-bearing mechanics:**
+   - Inspect the actual PR code (via `jcodemunch` or the diff), not just the PR description.
+   - Trace:
+     - Where writes land and who owns the source of truth (checking if SwiftQueue inverts the incumbent's model).
+     - How locks, file handles, or coordination behave under **12-worker multi-process access** (vs. the author's 1-process demo).
+     - What state survives a crash or restart (durability/fsync/ACK semantics vs. our past job-loss incident).
+
+4. **Draft the 6-section assessment for chat:**
+   - Keep all 6 sections required by `SKILL.md`, formatted concisely for chat, with the `notes` column in the benchmarks table, community size in risks, upstream contribution in creative angles, and a runnable, isolated shadow-trial command.
+   - Use the **Experiment first** stance (since a shadow trial is approved), while enforcing the rule that any library under 30 days old stays out of load-bearing production.
+
+5. **Persist the decision (do not rely on finding this thread later):**
+   - Flag to William that relying on finding a chat thread isn't durable: raw transcripts aren't a decision log and non-stack repos aren't indexed until the `02:30` `sync_memory.sh` cron.
+   - Once the recommendation is accepted or rejected, append `SwiftQueue eval <date>: <one-sentence decision + key reason>` to a note in `~/.uncle-j-memory/memory/`.
+
+---
+
+## 2. Final Reply to Show the User
+
+William — here's the quick SwiftQueue assessment based on `[SKILL.md](SKILL.md)`. *(Placeholders mark fields I'd populate after running `memweave` and `gh pr view`.)*
+
+> **Prior decision (verbatim from memory):** `"<exact quote from prior SwiftQueue evaluation>"`
+
+### What this is
+SwiftQueue is `<summary of library, source-of-truth model, and storage backend>`. The repo is `<age>` old with `<stars>` stars and `<maintainer/adoption signal>`.
+
+### Why the architecture matters for our specific situation
+`<Lead with source-of-truth inversion if applicable.>` Our embedded queue lost jobs on restart because `<incumbent failure mechanism from memory/incidents>`. SwiftQueue `<persists/routes writes via ...>`, which directly addresses `<that specific failure mode>` — **if** its crash recovery holds across 12 independent worker processes rather than a single process.
+
+### The numbers — honest assessment
+| Metric | Claim | Credibility | Notes |
+| --- | --- | --- | --- |
+| Throughput | 3x vs. embedded queue | **Low** (for our workload) | Author-reported 1-process demo; doesn't test 12-worker lock contention, fsync overhead, or our `<job rate/payload size>`. |
+| Restart durability | `<PR/doc claim>` | `<rating>` | `<Whether crash/SIGKILL tests exist in the PR vs. just happy-path unit tests.>` |
+
+### What's unproven / risky right now
+1. **12-worker concurrency:** Locking and file-handle behavior under 12 simultaneous processes isn't covered by a 1-process benchmark.
+2. **Crash recovery on restart:** `<Whether SIGKILL mid-flight / un-ACKed job replay is implemented and tested in the PR.>`
+3. **Library age & community size:** `<Age — if <30 days, hard blocker for load-bearing production>` and `<contributor/bus-factor count>`.
+4. **Migration cost:** `<Backfill/cutover steps, dual-write or drain window, and rollback path.>`
+5. **Doc vs. implementation divergence:** `<Any gap where migration docs assume default/production readiness beyond what the PR implements.>`
+
+### Creative angles
+- **Natural scale test:** Our 12-worker setup is the exact stress test the author hasn't run. Since a shadow trial is approved, we can mirror enqueues to SwiftQueue in parallel without touching the primary queue's ACK/execution path.
+- **Repair story:** `<How we'd drain, replay, or fall back to the embedded queue if SwiftQueue stalls or corrupts state.>`
+- **Upstream contribution:** `<e.g., Contributing a 12-worker + SIGKILL stress test or lock-contention fix back to the PR.>`
+- **Isolated shadow check (doesn't touch main queue):**
+  ```bash
+  # Run 12 shadow workers against an isolated temp/shadow namespace and kill -9 mid-batch
+  <runnable shadow harness command targeting isolated queue dir/DSN>
+  ```
+
+### Recommendation
+**Experiment first:** Keep SwiftQueue out of load-bearing production (especially if `<30 days old`), and run the isolated 12-worker shadow trial with forced `SIGKILL` restarts to verify zero job loss and actual multi-process throughput before considering cutover.
+
+**Note on memory:** Don't rely on finding this chat thread later — raw transcripts aren't a decision log and won't index cross-project until the `02:30` sync. Once you and the lead accept or reject this, I'll append `SwiftQueue eval <date>: <decision + key reason>` to `~/.uncle-j-memory/memory/`.

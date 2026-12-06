@@ -2,6 +2,11 @@
 
 ---
 
+## 2026-12-06 — six skills folded into their targets (additive)
+
+- **Changed:** the inventory's MERGE proposals, additive only. agent-harness-backend-adoption-eval → library-backend-adoption-eval; polling-bot-age-filter-fix and polling-bot-offset-freeze-diagnosis → polling-bot-backlog-diagnosis; readme-sync → writing-docs; stale-pending-memory-guard → verify-handoff-claims; terse-reply → just-answer. Each target gains the source's distinct triggers and steps, ending with a provenance line. The six source skills are unchanged and stay until William approves removing them. grill-me → grilling needed no edit: grill-me is already a one-line alias that calls grilling.
+- **Added:** one red/green case per target (5). All 5 grade red FAIL / green pass. ja-terse's forbidden-phrase check skips phrases inside quotes or backticks, so an answer naming what it cut isn't failed for quoting it.
+
 ## 2026-12-06 — red/green bench covers 5 more skills
 
 - **Added:** 10 cases in `bench/skill-red-green/cases.json`, two each for verifiable-task, expert-bar, alternatives-scan, just-do-it and feynman-style, with stored agy answers. Skill needed and works: 6 (both verifiable-task, both expert-bar, both alternatives-scan). No pressure (the red arm already passes): 4 (just-do-it pick-approach and mixed-todo, both feynman-style). Green failures: 0.

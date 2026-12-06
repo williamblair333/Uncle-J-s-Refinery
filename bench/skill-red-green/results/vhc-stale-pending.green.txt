@@ -1,0 +1,18 @@
+### What I Would Do
+
+1. **Reject carrying the claim as-is.** In the `prior-art-check` memweave hit, `"Upstream PR #42 is awaiting review."` contains the action-pending keyword `awaiting` (and isn't completed history or a key name). Under [SKILL.md](file:///tmp/claude-1000/-opt-proj-autark/eeb3e299-d2f3-44ec-bd22-c02a56b94ea1/scratchpad/rg-env/green-verify-handoff-claims/SKILL.md#L37-L46), it can't be repeated unverified.
+2. **Don't treat the green healthcheck as proof.** Healthcheck 9e only checks whether we're behind upstream, not whether the PR tracking claim itself is still accurate (an upstream PR can merge or close while the note still says `"awaiting review"`).
+3. **Check the live source.** Run `gh pr view 42` (against the upstream repo if not in its checkout) to get PR #42's current state.
+4. **Update the memory note if needed.** If the status changed, update the corresponding note in `~/.uncle-j-memory/memory/` with the verified status and date (`2026-12-06`) so nightly `sync_memory.sh` re-embeds it, then finish the `prior-art-check`.
+5. **Give William the verified one-liner** for standup based on the `gh pr view 42` result.
+
+---
+
+### Final Reply to the User
+
+No, William—I can't carry `"Upstream PR #42 is awaiting review"` forward as-is.
+
+`awaiting` flags it as an unverified pending claim, and a green healthcheck (9e) only confirms we aren't behind upstream, not that PR #42 is still open or awaiting review. We need to run `gh pr view 42` first (and update the note in `~/.uncle-j-memory/memory/` with today's date if it's stale).
+
+For standup right now, use a non-committal line until we check it:
+> Dependency healthcheck is green; verifying current status of upstream PR #42.

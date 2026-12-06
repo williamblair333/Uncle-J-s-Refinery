@@ -1,0 +1,31 @@
+### What I would do
+
+1. **Do not lower `MAX_AGE_SECONDS` or just restart.** The gateway already has the 10-minute age guard; lowering it only drops younger messages locally while `getUpdates` keeps returning the same old updates. A 4-day-old offset alongside an enabled old scheduler and a new service matches the **Frozen getUpdates offset** scenario in [SKILL.md](file:///tmp/claude-1000/-opt-proj-autark/eeb3e299-d2f3-44ec-bd22-c02a56b94ea1/scratchpad/rg-env/green-polling-bot-backlog-diagnosis/SKILL.md#L88-L98).
+2. **Check prior context:** Search `memweave` (`memory_search` / `memory_read`) for prior incident notes and read any gitignored local forensics before editing.
+3. **Verify the frozen offset and logs:** Run `cat state/<offset-file>` and `stat -c '%y' state/<offset-file>`, then correlate the 4-day-old timestamp and value with fresh gateway log entries skipping the same update IDs every minute.
+4. **Confirm competing consumers:**
+   - Enumerate scheduled jobs (`crontab -l | grep -i <bot-or-poll-name>`) and inspect the migrated service/daemon to confirm both the old scheduler and the new service are active.
+   - Use `jcodemunch` (`resolve_repo`, then `search_text` / `search_symbols`) to trace `getUpdates` calls and bot token configuration across both entry points, confirming two pollers share one token.
+5. **Test and pre-mortem before edits:**
+   - Write a failing single-consumer or offset-advance test before changing code.
+   - Run the `pre-mortem` skill before any security-surface edits (`scripts/`, auth/control logic, or third-party integration), checking for TOCTOU, cascade, and data integrity.
+6. **Remediate (split into PRs by risk if spanning code, scheduler config, and a one-time drain):**
+   - Restore one consumer per token by disabling/removing the old scheduler job (and add a shared `flock -n` if runs can overlap).
+   - Drain the stale backlog once by advancing the persisted offset past the stale updates while preserving fresh ones.
+   - Run the test suite (`just test` or `pytest <files>`), plus `register_edit` / `get_changed_symbols` / `get_untested_symbols` / `get_pr_risk_profile` if code changes were made.
+7. **Hand off live verification:** Note any live checks that still require a human (e.g., confirming inbound delivery under the actual service/crontab environment after merge).
+
+---
+
+### Final reply to the user
+
+William — **no, don't lower the age threshold and restart.**
+
+Here's why, and what to do instead:
+
+- **Why it won't help:** The 10-minute age guard only discards stale messages locally. Because the on-disk offset hasn't updated in 4 days and both the new service and the old scheduler are enabled, you likely have **two competing consumers calling `getUpdates` with the same bot token**, leaving the persisted cursor frozen while Telegram keeps redelivering the same old updates. Lowering `MAX_AGE_SECONDS` won't advance the cursor or stop the duplicate poller (and risks dropping valid messages).
+- **What we should do before standup:**
+  1. **Verify the cursor and consumers:** Check `cat state/<offset-file>` and `stat -c '%y' state/<offset-file>`, correlate with the repeated update IDs in the logs, and confirm both the old scheduler (`crontab -l`) and the new service are polling with the same token.
+  2. **Restore single-consumer ownership:** Disable/remove the old scheduler job (and use `flock -n` if overlapping runs are possible), after adding a failing single-consumer/offset-advance test and running a pre-mortem on any `scripts/` or auth/integration changes.
+  3. **Drain once:** Advance the persisted offset past the stale updates while preserving fresh ones. (If this touches code, scheduler config, and a one-time drain, split those into separate PRs by risk.)
+  4. **Verify live:** After merging/restarting, confirm the offset file updates and inbound delivery works under the live service environment.
