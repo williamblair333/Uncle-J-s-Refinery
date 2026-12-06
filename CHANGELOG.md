@@ -2,6 +2,10 @@
 
 ---
 
+## 2026-12-06 — host drift report (hand-run)
+
+- **Added:** `scripts/host_report.py` + `just host-report [--fetch] [--print]`: this host's Refinery checkout state (head, branch, behind/ahead origin/main, dirty, unpushed) to `state/host-reports/<host>.json`. healthcheck gets a "host drift" step that warns on behind >5, unpushed, dirty or a report older than 7 days. No network unless `--fetch`, no cron or hook. Off switch: `host-report` in `state/disabled-features`. Tests: `tests/test_host_report.py`.
+
 ## 2026-12-05 — off switches for the QF crons
 
 - **Added:** `scripts/qf_switch.py`. The six QF cron scripts skip a run when their tag is a line in `state/disabled-features` (the file health's `feature_disabled` already reads), and `healthcheck.sh` lists what's switched off. A read error means "on". Tests: `tests/test_qf_switch.py`. Root overrides added for the tests: `QF_CI_RED_ALERT_ROOT`, `QF_DRIFT_AUDIT_ROOT`, `QF_BREAK_GLASS_AUDIT_ROOT`.

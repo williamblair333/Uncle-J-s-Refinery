@@ -1,5 +1,10 @@
 # Handoff — Uncle J's Refinery
 
+## 2026-12-06 — host drift, step 1
+
+- Run `just host-report --fetch` on a host to record its checkout state; `just health` shows a host drift line per report. The first run on dma64 showed the main checkout 8 commits behind with 1 dirty file (auto-maintain's uv.lock).
+- Reports stay on the host that made them until William creates the shared `bill/host-status` repo. Design for the push step and the triggers: qf-drop/stage4/host-drift-design.md (the triggers touch hooks and crons, so they wait).
+
 ## 2026-12-05 — QF crons have an off switch
 
 - Switch a QF cron off on this host with one line, and back on by deleting it: `echo qf-drift-audit >> state/disabled-features`. Tags: `qf-weekly-digest`, `qf-rate-limits`, `qf-drift-audit`, `qf-state-rotation`, `qf-break-glass-audit`, `uncle-j-ci-red-alert`. A switched-off run logs "switched off by state/disabled-features (<tag>)" and exits 0. `--print-cron`, `--install-cron` and the check/dry-run modes still work. `just health` lists everything in that file as "switched off on this host".
