@@ -2,6 +2,10 @@
 
 ---
 
+## 2026-12-05 — publish-guard hook (QF Stage 3)
+
+- **Added:** `hooks/discipline/publish-guard.sh` + `publish_guard.py`, a PreToolUse guard (Bash and publishing MCP tools) that stops an agent publishing or uploading anatomy-lab invention material: Anatomy's `publish.mjs`, claude.ai artifact/Docs publishing, Drive uploads, Gmail sends, scp/sftp/rsync/rclone to a remote, curl/wget/gh uploads of files under the guarded root. No override. It never fails open (regex fallback). Wired by `install-reliability.sh`; `tests/test_publish_guard.py` (52 tests with hook-log).
+
 ## 2026-12-05 — tests ignore an open freeplay session on the host
 
 - **Fixed:** `tests/conftest.py` sets `FREEPLAY_IGNORE=1` for test_comfy, test_gpu_watch and test_render_gpu_local_claude. An open `freeplay` game session made `render_gpu.restore()` keep Heretic parked, so 10 tests failed locally while CI passed.
