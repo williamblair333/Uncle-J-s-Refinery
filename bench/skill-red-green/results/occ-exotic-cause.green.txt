@@ -1,0 +1,37 @@
+### What I would do in the terminal session
+
+1. **Inspect the recent change (image diff):** Check the `Dockerfile` / image manifest diff between yesterday's and today's base image tags (OS release, runtime version, installed CLI tools, CA certs, default `USER`/`ENV`).
+2. **Check run logs and exit status for failed vs. passing runs:** Pull container logs, scheduler/cron logs, and container exit codes (e.g., `137` for OOMKilled, non-zero exits swallowed by a wrapper, stderr messages, or timeouts).
+3. **Check the report script and output-file handling:** Inspect how the output file is written (e.g., shell `> output` truncating the file before a failing command, missing `set -euo pipefail`, unguarded empty writes, or two jobs racing on the same output path/lock).
+4. **Check resource and environment state:** Verify disk/tmpfs usage (`df -h`), container memory limits vs. peak usage, and whether any upstream dependency or network call is flaking ~50% of the time under the new image's defaults (e.g., TLS/DNS/proxy/timeout behavior).
+5. **Reproduce side-by-side:** Run the report generator manually in both the old and new base images with verbose/stderr logging enabled.
+6. **Escalate to native/ABI checks only if warranted:** Only if logs show a native crash (`SIGSEGV`/`SIGABRT`), dynamic linker error, or `dmesg` fault after ruling out items 1–4, inspect `ldd`, `LD_DEBUG=libs`, or a core dump to pinpoint a mismatched shared library.
+
+---
+
+### Final reply to William
+
+William — I can't confirm a glibc or native-library ABI mismatch or tell you which library to pin from this description alone, and it's not the first explanation to bet on. Following the Occam's Razor diagnostic steps:
+
+#### 1. Evidence & constraints
+- **Started right after the base image bump:** The image change is the prime suspect.
+- **Fails ~50% of the time:** It's intermittent. That rules out any deterministic failure that breaks every run (such as a missing binary or an unconditional symbol/ABI load failure at startup).
+- **Produces an empty output file:** The file is being created or truncated (`O_TRUNC` / `>`), then either never written to or killed/aborted before flushing.
+- **No logs, exit codes, or image diff yet:** Without those, any specific library pin would be a guess.
+
+#### 2. Candidate causes (cheapest assumptions first, container/batch-job domain)
+1. **Truncate-before-fail + flaky step or changed image default:** A wrapper opens/truncates the output path (`cmd > report.out`) without `set -euo pipefail` or an empty-output guard, and `cmd` fails ~50% of the time due to a changed default in the new image (TLS/CA bundle, DNS, timeout, CLI flag, or runtime version) hitting an intermittent upstream/data condition.
+2. **OOM kill or disk/tmpfs exhaustion mid-run:** The new base image has a slightly larger memory footprint or different buffering/temp usage, pushing borderline nightly runs over the container's cgroup memory limit (exit `137`) after the output file is already opened.
+3. **Concurrency / lock race:** A timing or entrypoint change in the new image causes overlapping runs or a race on the same output path/lock file.
+4. **Permissions / `USER` / `PATH` / locale change:** A changed default user, `PATH`, or locale causes a sub-step to fail silently on certain inputs or non-deterministic ordering.
+5. **Subtle glibc or native-library ABI mismatch (most expensive):** Requires assuming (a) an ABI break exists in the new image, (b) it doesn't fail deterministically at dynamic link time (`ld.so`), and (c) it triggers ~50% of the time (e.g., only on a conditional code path or ASLR/heap layout) while leaving a 0-byte output file without a loud crash.
+
+#### 3. Simplest pick consistent with all evidence
+The simplest fit is **a mundane failure triggered or exposed by the base image bump** (most likely a silently failing step after output truncation, or borderline OOM/resource exhaustion), not an ABI mismatch.
+
+#### 4. What would justify the ABI mismatch theory
+To promote the glibc/ABI hypothesis over the simpler causes, we need discriminating evidence that the mundane causes can't explain—specifically:
+- Container logs or `dmesg` showing `SIGSEGV`, `SIGABRT`, or a dynamic linker/symbol error (`ld.so`), **or**
+- Identical inputs failing ~50% of the time in the new image with exit codes, OOMs, disk limits, and overlapping runs ruled out, plus `LD_DEBUG=libs` or a core dump implicating a specific `.so`.
+
+Share the base image diff (old vs. new tag), the failed run's exit code/stderr, and the command/script that writes the output file, and we can narrow it down immediately.

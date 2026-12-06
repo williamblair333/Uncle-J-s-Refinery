@@ -5,6 +5,9 @@
 ## 2026-12-06 — STANDARDS: docs-match-code evidence
 
 - **Changed:** the docs-match-code evidence names `scripts/doc_claims.py`, `tests/test_doc_claims.py` and `tests/test_skills_md_fresh.py`. Still partial: claims about tool behaviour have no checker.
+## 2026-12-06 — red/green bench: 5 more skills (round 4)
+
+- **Added:** cases for occams-razor, skill-adoption-audit, red-team, slowest-loop-first and reading-screenshot-documents (10, 10, 8, 6, 5 Skill calls). All 5 grade red FAIL / green pass; 0 green failures; no grader changes. 27 of 87 global skills now have a case.
 
 ## 2026-12-06 — jsonl feeds rotate by rename
 
