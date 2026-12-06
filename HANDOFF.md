@@ -1,5 +1,87 @@
 # Handoff — Uncle J's Refinery
 
+## Overnight 12-05/06 — what merged, and what waits on William
+
+Quality-framework work run by the manager and worker sessions. 56 of PRs #491–#550 merged (times UTC, from the Gitea
+API). Still open: #532 (break-glass, William), #546 (auto-maintain uv.lock), #549 (skill merges, in review).
+Closed unmerged: #550 (sequence detector v2; no gain on fresh data).
+
+**Merged, one line each**
+- #491 stack-alerts and dreaming crons honour `UJ_STATE_DIR` / `UJ_SECRETS_FILE`.
+- #492 break-glass restore keeps `block_on_codeowner_reviews`.
+- #493 workaround-scan stops flagging waits and earlier text.
+- #494 workaround sequence replay report (report-only).
+- #495 sudo-handoff replay report.
+- #496 sudo-handoff-check Stop hook.
+- #497 jdocmunch 38f2d96 post-upgrade sync, with the `name=` line verified.
+- #498 installers wire the product-quality and prompt-triggers hooks.
+- #499 counts-only weekly digest (send and cron only on explicit flags).
+- #500 qf-alert speaks through qf-voice, with an spd-say fallback and a 22–07 quiet window.
+- #501 GPU tests isolated from an open freeplay session.
+- #502 nightly drift audit of protections and runners (not scheduled).
+- #503 health warns when a freeplay session has been open over 24 h.
+- #504 publish-guard: agents can't publish or upload anatomy-lab invention material.
+- #505 patentengine added to the delegate local-only list.
+- #506 `git push` runs the tests that touch the changed files.
+- #507 drift audit accepts main, master or trunk as the protected branch.
+- #508 rate-control limits: L2/L4 page, L1/L3/L5 go to the digest (not scheduled).
+- #509 idempotence gate: installers run twice in a clean container and snapshots are compared.
+- #510 union merge for CHANGELOG.md and HANDOFF.md.
+- #511 the push gate takes its script and `.venv` from the main repo.
+- #512 drift audit covers the 34 locked repos (`config/qf-drift-repos.txt`).
+- #513 ask-gate: approvals for live physical systems count as outward-facing.
+- #514 stop-hook bench labels and a reproducible self-check yield sampler.
+- #515 digest reads rotated hook-blocks archives.
+- #516 STANDARDS statuses synced with the day's merges.
+- #517 offline smoke test: core MCP servers answer with the network cut.
+- #518 state log rotation (copytruncate + gzip; JSONL feeds excluded; not scheduled).
+- #519 retrieval recall@5 bench (jcodemunch, jdocmunch, memweave) and a first baseline.
+- #520 skill red/green bench for pre-mortem, session-end-checklist and just-do-it.
+- #521 duplicate trees kept out of the jcodemunch index (code recall@5 10% → 55%).
+- #522 rotation cron logs its output and its installer replaces an old line; mtw2-public added to the drift audit.
+- #523 recall measured on clean corpora; probe files kept out of both indexes.
+- #524 post-merge hook acts only in the main checkout, not linked worktrees.
+- #525 cron PATH uses `$HOME/.local/bin`.
+- #526 the test suite can read the real crontab but never change it.
+- #527 off switches for the six QF crons via `state/disabled-features`; health lists them.
+- #528 `scripts/gitea_pr.py` opens and merges PRs with the checks built in.
+- #529 every tracked file scanned for credentials (`just leak-scan`).
+- #530 session-edit-guard test matches "pid 30", not a bare 30.
+- #531 gitea_pr read timeouts are clean errors.
+- #533 docs: push-guard's own lexer; grep-guard's symlink gap closed.
+- #534 memweave venv packages pinned to what dma64 runs.
+- #535 20 PreToolUse guard fires labelled from a 14-day replay.
+- #536 uv.lock bump (jcodemunch-mcp 1.108.529, jdocmunch-mcp 1.153.0).
+- #537 `host_report.py` and a health host-drift step (hand-run, local only).
+- #538 health warns when a login shell lacks `~/.local/bin`.
+- #539 off switches for the older uncle-j crons; cron-catchup skips switched-off jobs.
+- #540 dreaming: verify, health and dream.sh share one off/not-set-up/on rule.
+- #541 memweave hybrid blend 0.6/0.4, min_score 0.2 (exact-phrase recall 27.5% → 77.5%), plus a paraphrase bench track.
+- #542 every state log rotated; the remaining gap named for each partial standard.
+- #543 `gitea_pr.py open` requires the clean-machine gate for install, hook and settings changes.
+- #544 offline smoke checks ask_local against a stub backend.
+- #545 idempotence gate runs 10 feature installers; 4 more excluded for host paths in tracked config.
+- #547 digest parse-warning notes name the archive file.
+- #548 red/green bench: 10 cases for 5 more skills (6 show the skill works, 4 no pressure).
+
+Also merged elsewhere: bill/qf-voice #3 (user-level installer, not applied). Opened for William: bill/anatomy-lab #5.
+
+**Decisions for William (one list, from BACKLOG; most urgent first)**
+1. **Crons:** schedule the weekly digest and the nightly drift audit? (Rotation, rate limits and drift are built but not scheduled.)
+2. **Hook review (hooks frozen until then):** off switches for the PreToolUse guards (`stage4/kill-switch-inventory.md`); the guard false-positive fixes (`stage4/guard-benches.md`); `$CLAUDE_PROJECT_DIR` instead of the host path in tracked `.claude/settings.json` (18) and `GEMINI.md` (2), which also lets 4 installers back into the idempotence gate.
+3. **#532 [break-glass]:** run the leak scan in CI (protected `.gitea/workflows`).
+4. **Spoken alerts:** `bash /opt/proj/qf-voice/scripts/install-user.sh apply --model-dir ~/.local/share/qf-voice-models` when you want them. Then curl the branch protection for bill/qf-voice (`qf-drop/qf-voice-bp.json`).
+5. **anatomy-lab #5:** review and merge the figure evidence checker. Its defaults are in the PR; all 4 figures are currently not done.
+6. **Skill deletions:** delete the 6 folded source skills and the grill-me alias, after #549 merges.
+7. **Tier table:** approve or adjust `stage4/tier-retrofit.md`; each tier file then lands as its own PR.
+8. **MCP pins:** pin npx context7, uvx motherduck, uvx serena and uvx skill-scanner. This changes MCP registration on every host.
+9. **host-status:** create the bill/host-status repo; decide whether lvo-330 keeps a Refinery checkout; wire the host-report cron.
+10. **freeplay restore:** the game session open since 12-01 keeps Heretic, chatterbox, whisper, searxng and the chesslab timer stopped. Run `freeplay restore` when you're done.
+11. **Sequence detector v3:** scope it or not. v1/v2 F1 is 0.36 on fresh data, so it stays report-only.
+12. Low priority: the held-out label calls H61/H70/S13/H07; the a2 canary (deferred by you 12-05).
+
+Settled since BACKLOG was written: the quiet window for spoken alerts (22–07, in `scripts/qf-alert.sh`; #500 merged).
+
 ## 2026-12-06 — red/green bench: 5 more skills
 
 - 10 new cases graded: 6 show the skill is needed and works, 4 show no pressure, 0 green failures. The no-pressure ones (just-do-it pick-approach and mixed-todo, feynman-style raft and jargon) need harder prompts before they prove anything; the model already does the right thing without the skill.

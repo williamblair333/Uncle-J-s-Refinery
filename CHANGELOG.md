@@ -2,6 +2,10 @@
 
 ---
 
+## 2026-12-06 — overnight summary in HANDOFF
+
+- **Docs:** HANDOFF gets an "Overnight 12-05/06" section: each merged PR #491–#548 in one line, what's still open, and one consolidated decision list for William.
+
 ## 2026-12-06 — red/green bench covers 5 more skills
 
 - **Added:** 10 cases in `bench/skill-red-green/cases.json`, two each for verifiable-task, expert-bar, alternatives-scan, just-do-it and feynman-style, with stored agy answers. Skill needed and works: 6 (both verifiable-task, both expert-bar, both alternatives-scan). No pressure (the red arm already passes): 4 (just-do-it pick-approach and mixed-todo, both feynman-style). Green failures: 0.
