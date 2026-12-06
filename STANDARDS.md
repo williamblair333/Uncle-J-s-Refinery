@@ -114,7 +114,7 @@ standards:
     bar: uv.lock is committed whenever the venv changes; the stack never runs unlocked versions
     why: an upgrade nobody can reproduce can't be rolled back
     status: partial
-    evidence: uv.lock, tests/test_install_pins.py
+    evidence: "uv.lock, tests/test_install_pins.py. scripts/lock_drift.py (just lock-drift, health step, tests/test_lock_drift.py, 2026-12-06) compares the venv with uv.lock by an exact dry-run sync and warns on any package outside both the lock and config/venv-extras.txt (langfuse, turbovec, pysqlite3 and their dependencies, installed outside the lock on purpose), and on locked packages at another version. Partial because the extras themselves are unlocked, and the first run found the venv ahead of main's lock (jcodemunch-mcp 1.108.532 vs 1.108.529, the unmerged auto-maintain lock bump)"
   - id: offline-smoke
     area: operations
     bar: A smoke test with the network off proves search, memory and ask_local still answer
