@@ -1,8 +1,14 @@
-"""Validate waivers for the current PR head and expose the waived check names."""
+"""Validate commit-bound waivers and expose the waived check names.
+
+Only the waiver's own file may differ between the covered commit and the PR head.
+Bill's approval must be on the current PR head.
+"""
 
 from datetime import date
+from os import fsdecode
 from pathlib import Path
 import re
+import subprocess
 
 if __package__:
     from .common import FAIL, PASS, gate_parser, gitea_get, load_config, paginated, repo_endpoint, run_gate
@@ -26,15 +32,13 @@ def iso_date(value):
     return date.fromisoformat(value)
 
 
-def validate(waiver, pr, head_sha, today):
+def validate(waiver, pr, head_sha, today, repo_dir, waiver_path):
     for key in ("check", "head_sha", "reason", "approver"):
         value = waiver.get(key)
         if not isinstance(value, str) or not value.strip():
             return f"missing or invalid {key}"
     if type(waiver.get("pr")) is not int or waiver["pr"] != pr:
         return "pr does not match"
-    if waiver["head_sha"] != head_sha:
-        return "head_sha does not match"
     try:
         expires = iso_date(waiver.get("expires"))
     except ValueError:
@@ -43,6 +47,39 @@ def validate(waiver, pr, head_sha, today):
         return "waiver expired"
     if waiver["approver"] != "bill":
         return "approver must be bill"
+    covered = waiver["head_sha"]
+    if re.fullmatch(r"[0-9a-fA-F]{40}", covered) is None:
+        return "head_sha must be a full 40-hex commit id"
+    git = ["git", "--no-replace-objects", "-C", str(repo_dir)]
+    kind = subprocess.run([*git, "cat-file", "-t", covered], capture_output=True, timeout=30)
+    if kind.returncode or kind.stdout != b"commit\n":
+        return "head_sha must be a strict ancestor of the current head"
+    head = subprocess.run(
+        [*git, "rev-parse", "--verify", "--end-of-options", f"{head_sha}^{{commit}}"],
+        capture_output=True, timeout=30,
+    )
+    if head.returncode or head.stdout.decode("ascii").strip() == covered.lower():
+        return "head_sha must be a strict ancestor of the current head"
+    head_sha = head.stdout.decode("ascii").strip()
+    ancestor = subprocess.run(
+        [*git, "merge-base", "--is-ancestor", "--", covered, head_sha],
+        capture_output=True, timeout=30,
+    )
+    if ancestor.returncode:
+        return "head_sha must be a strict ancestor of the current head"
+    diff = subprocess.run(
+        [*git, "diff", "--name-only", "-z", "--no-renames", "--ignore-submodules=none",
+         "--end-of-options", covered, head_sha, "--"],
+        capture_output=True, timeout=30,
+    )
+    if diff.returncode:
+        return "could not compare the waiver commit with the current head"
+    paths = fsdecode(diff.stdout).rstrip("\0").split("\0") if diff.stdout else []
+    other_paths = [path for path in paths if path != waiver_path]
+    if other_paths:
+        return f"changes after the waiver's commit: {', '.join(other_paths)}"
+    if paths != [waiver_path]:
+        return "the waiver's commit must change only its own file"
     return None
 
 
@@ -76,7 +113,8 @@ def evaluate(argv, get):
             waiver = load_config(file)
         except (OSError, ValueError) as exc:
             return FAIL, f"{file.name}: {type(exc).__name__}"
-        if error := validate(waiver, args.pr, args.head_sha, args.today):
+        if error := validate(waiver, args.pr, args.head_sha, args.today,
+                             repo_dir, file.relative_to(repo_dir).as_posix()):
             return FAIL, f"{file.name}: {error}"
         checks.add(waiver["check"])
 
