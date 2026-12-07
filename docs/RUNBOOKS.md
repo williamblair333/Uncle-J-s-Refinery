@@ -297,6 +297,7 @@ Put one tag on each line. Use bare tags with no indentation or inline comments s
 | `qf-break-glass-audit` | Normal break-glass audit and alerts |
 | `uncle-j-ci-red-alert` | Live CI red alert |
 | `host-report` | Host report |
+| `recall-bench` | Post-upgrade recall bench in auto-maintain |
 | `dreaming` | Nightly dreaming and its health/verify expectations |
 | `session-stats` | Healthcheck’s session-stats check and cron expectation |
 | `healthcheck-notify` | Healthcheck’s notification cron expectation |
@@ -354,6 +355,16 @@ Run `python3 scripts/cron_catchup.py --dry-run`. It prints `[{stamp()}] down {st
 Run `bash features/cron-catchup/install.sh --uninstall`. It removes both the marker and command and prints `    OK  Cron entry removed. state/cron-catchup.* are kept.` There is no dedicated off-switch tag for the boot entry. Delete the log and lock only when idle. Keep `state/cron-catchup.json` to preserve the boot marker, since deleting it allows another live invocation to replay jobs this boot. Undo any replayed job’s changes using that job’s own procedure.
 
 ## gitea_pr
+
+**Merge rule.** Use `scripts/gitea_pr.py` (`merge` or `merge-when-ready`) for PR merges. Use `break_glass.py` for the documented break-glass procedure. `gitea_pr` checks CI, refuses stale or unmergeable PRs, and never re-sends a merge POST blindly. A direct `POST` to `/api/v1/repos/<owner>/<repo>/pulls/<n>/merge` or a merge through the web UI skips those checks.
+
+The audit checks only PRs merged into `main` at or after `2026-12-07T00:00:00Z` for `raw_merge`. It flags merges without either marker line, `Merged-by: gitea_pr.py` or `Merged-by: break_glass.py`. Break-glass merges still receive their usual audit flags. The `raw_merge` flag serves as an honest-mistake detector and is not a control. Anyone can type a marker into a merge message, and a rebase or squash can carry the marker over.
+
+To merge a PR by hand, run the following command.
+
+```sh
+python3 scripts/gitea_pr.py merge <n>
+```
 
 ### Runbook
 
@@ -501,7 +512,9 @@ Nothing to install; run: `python3 scripts/recall_bench.py run --target code`. To
 #### Configure
 
 - `seed` requires `--target` with code, docs or memory. `--n` defaults to 50, `--seed` to 20261205, and `--corpus` to `~/.uncle-j-memory/memory`. `--output` is an optional override for memory only and must be outside repositories.
-- `run` accepts `--target` with code, docs, memory or memory-paraphrase, and defaults to all four. `--k` defaults to 5. `--index-root` defaults to the main checkout resolved for the index. `--update-baseline` defaults to false and requires k=5.
+- `run` accepts `--target` with code, docs, memory or memory-paraphrase, and defaults to all four. `--k` defaults to 5. `--index-root` defaults to the main checkout resolved for the index. `--update-baseline` defaults to false and requires k=5. `--record-history` (all targets, k=5 only) appends the four scores to gitignored `state/recall-history.jsonl` and prints `history: recorded <date>`. The tracked `bench/recall-history.jsonl` is a historical record.
+- `compare` reads the latest entries in `state/recall-history.jsonl`. It prints a one-line summary and exits 3 if any target drops more than `--max-drop` from the previous run (default 5 percentage points) or scores more than 10 percentage points below its pinned value in `bench/recall-baseline.json`. The pinned check works from the first recorded run and reports “below baseline.” Exit 0 means no regression was found, including when no history exists. Exit 2 means available history or baseline data could not be read or interpreted.
+- After a stack upgrade, `scripts/auto-maintain.sh` runs `recall_bench.py run --record-history` right after re-indexing. It runs `compare` only after that invocation confirms an append. Set `RECALL_BENCH_TIMEOUT` to change the per-command limit in seconds (default 1800). Exit 124 logs “Recall bench timed out” and maintenance continues. A comparison regression logs a WARN and sends an HTML-escaped alert when Telegram is configured. Bench failures are non-fatal. In DRY_RUN it only logs “would run recall bench.” To disable it, add the line `recall-bench` to `state/disabled-features`.
 - No environment settings are read by the benchmark. Probe files are bench/recall-probes-{target}.json for code and docs and ~/.local/state/quality-framework/recall-probes-{target}.json for memory targets. Probe objects contain an ID, a phrase and expected paths. `bench/recall-baseline.json` maps targets to recall, probe count and date.
 
 #### Verify
@@ -510,7 +523,7 @@ Run `python3 scripts/recall_bench.py run --target code`. The scorer prints `{tar
 
 #### Undo
 
-Nothing installed; delete generated memory probes if you want. Restore earlier copies of any probe or baseline JSON overwritten by seeding or a baseline update. There is no cron, feature tag or index mutation by the benchmark.
+Nothing installed; delete generated memory probes if you want. Restore earlier copies of any probe or baseline JSON overwritten by seeding or a baseline update. The benchmark mutates no index. To stop the post-upgrade run, add `recall-bench` to `state/disabled-features`; to drop a recorded run, delete its line from `state/recall-history.jsonl`. By hand after an upgrade: `python3 scripts/recall_bench.py run --record-history`, then `python3 scripts/recall_bench.py compare`.
 
 ## Hook bench
 
