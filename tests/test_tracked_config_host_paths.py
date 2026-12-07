@@ -154,3 +154,19 @@ def test_checkpoint_guard_requires_main_checkout(tmp_path):
             env["CLAUDE_PROJECT_DIR"] = str(project_dir)
         result = subprocess.run(["bash", "-c", guard], cwd=cwd, env=env, timeout=10)
         assert result.returncode == expected
+
+
+def test_gemini_installer_reproduces_tracked_block_at_any_path(tmp_path):
+    """The installer rewrites GEMINI.md's marked block; from a checkout at another path it
+    must reproduce the tracked file byte for byte, twice (no host path in the block)."""
+    repo = tmp_path / "some other path" / "refinery"
+    feature = repo / "features" / "gemini-integration"
+    feature.parent.mkdir(parents=True)
+    shutil.copytree(ROOT / "features" / "gemini-integration", feature)
+    tracked = (ROOT / "GEMINI.md").read_bytes()
+    (repo / "GEMINI.md").write_bytes(tracked)
+    env = {**os.environ, "HOME": str(tmp_path / "home")}
+    for _ in range(2):
+        subprocess.run(["bash", str(feature / "install.sh")], cwd=repo, env=env,
+                       stdin=subprocess.DEVNULL, capture_output=True, check=True, timeout=60)
+        assert (repo / "GEMINI.md").read_bytes() == tracked

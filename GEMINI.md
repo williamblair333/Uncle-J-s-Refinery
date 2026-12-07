@@ -1,8 +1,3 @@
-
-
-
-
-
 <!-- UNCLE-J-GEMINI-START -->
 ## Uncle J's Refinery Integration (Passive Observer)
 

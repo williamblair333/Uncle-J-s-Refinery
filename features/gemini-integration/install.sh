@@ -76,8 +76,14 @@ EOF
 if [[ -f "$GEMINI_MD" ]]; then
     # Remove existing block if present
     sed -i "/$MARKER_START/,/$MARKER_END/d" "$GEMINI_MD"
-    # Append to end
-    printf "\n%s\n" "$MANDATES" >> "$GEMINI_MD"
+    # Append to end, one blank line after the other content. $(...) drops trailing
+    # newlines, so repeat runs don't add a blank line each time.
+    rest=$(cat "$GEMINI_MD")
+    if [[ -z "${rest//[[:space:]]/}" ]]; then
+        printf "%s\n" "$MANDATES" > "$GEMINI_MD"
+    else
+        printf "%s\n\n%s\n" "$rest" "$MANDATES" > "$GEMINI_MD"
+    fi
 else
     # Create new file
     printf "%s\n" "$MANDATES" > "$GEMINI_MD"
