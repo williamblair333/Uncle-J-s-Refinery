@@ -34,8 +34,11 @@ DENY = "deny"
 
 
 def run_guard(command: str, tmp_path: Path, session_id: str = "sess-0001",
-              env_extra: dict | None = None) -> subprocess.CompletedProcess:
+              env_extra: dict | None = None, *,
+              cwd: Path | None = None) -> subprocess.CompletedProcess:
     payload = {"tool_input": {"command": command}, "session_id": session_id}
+    if cwd is not None:
+        payload["cwd"] = str(cwd)
     env = {**os.environ, "SURFACE_GUARD_LOG": str(tmp_path / "hook-blocks.log")}
     if env_extra:
         env.update(env_extra)
@@ -571,3 +574,154 @@ def test_regexes_byte_identical_to_live_guard():
             f"{var} differs from the live guard — detection may have narrowed.\n"
             f"repo: {repo_defs.get(var)!r}\nlive: {live_defs.get(var)!r}"
         )
+
+
+@pytest.mark.parametrize("command", [
+    "cat >> tests/test_x.py <<'EOF'\nprint(1)\nEOF",
+    "cp a tests/test_y.py",
+    "echo x > test/nested/x_test.py",
+    "echo x > tests/fixtures/nested/input.yaml",
+    "echo x > /tmp/claude-1000/s/scratchpad/n.py",
+    "tee /tmp/x.sh",
+    "printf x > ~/qf-drop/stage4/a.jsonl",
+    "printf x > ~/qf-drop/stage4/a.py",
+    "echo x >tests/test_a.py; tee /tmp/b.sh",
+    "sed -i s/a/b/ tests/test_x.py",
+    "dd if=a of=tests/test_x.py",
+    "install a tests/test_x.py",
+    "mv tests/test_a.py tests/test_b.py",
+])
+def test_resolved_write_allowlist(command, tmp_path):
+    result = run_guard(command, tmp_path, env_extra={"HOME": str(REPO_ROOT)}, cwd=REPO_ROOT)
+    assert result.returncode == 0
+    assert not blocked(result), command
+
+
+@pytest.mark.parametrize("command", [
+    "echo x > hooks/a.sh",
+    "cat >> scripts/b.py",
+    "cp x tests/conftest.py",
+    "echo x > tests/../scripts/c.py",
+    "echo x > /tmp/premortem-cleared-abc",
+    "tee /tmp/premortem-cleared-abc",
+    "echo x > tests/test_a.py; echo y > scripts/b.py",
+    "echo x > tests/test_a.py; echo y > ordinary.txt",
+    "echo x > tests/test_a.py; tee scripts/b.txt",
+    'echo x > tests/test_a.py; tee "$T"',
+    'echo x > "$T/z.py"',
+    "sed -i s/a/b/ hooks/x.sh",
+    "cp x features/f/test_z.py",
+    "cp x features/f/tests/test_z.py",
+    "cp x tests/fixtures/settings.local.json",
+    "dd if=x of=hooks/no-extension",
+    "install x scripts/no-extension",
+    "mv scripts/a.py tests/test_a.py",
+    "echo x > tests/test_a.py; > ~/.claude/settings.team.json",
+])
+def test_write_allowlist_keeps_protected_targets_blocked(command, tmp_path):
+    assert blocked(run_guard(command, tmp_path, cwd=REPO_ROOT)), command
+
+
+def test_write_allowlist_resolves_symlink_components(tmp_path):
+    link = tmp_path / "stage"
+    link.symlink_to(REPO_ROOT / "scripts")
+    assert blocked(run_guard(f"tee {link}/result.txt", tmp_path, cwd=REPO_ROOT))
+    assert blocked(run_guard(f"echo x > {link}/result.txt", tmp_path, cwd=REPO_ROOT))
+
+    home = tmp_path / "home"
+    home.mkdir()
+    (home / "qf-drop").symlink_to(REPO_ROOT / "scripts")
+    assert blocked(run_guard("printf x > ~/qf-drop/result.txt", tmp_path,
+                             env_extra={"HOME": str(home)}, cwd=REPO_ROOT))
+
+
+@pytest.mark.parametrize("command", [
+    "cd {repo} && cat >> tests/test_a.py <<'EOF'\nprint(1)\nEOF",
+    "cd {repo}; cp x tests/test_b.py",
+    "cd {repo} && sed -i 's/a/b/' tests/test_c.py",
+    "cd {repo} && cd tests && echo x > test_d.py",
+    'S="{spaced}"; cp a "$S/b.py"',
+    "S={scratch} && echo y >$S/z.sh",
+    'S="{spaced}" && echo y > "$S/z.sh"',
+    'T=$(mktemp -d -p {scratch}); echo y > "$T/a.py"',
+    'T=$(mktemp -d -p "{spaced}"); echo y > "$T/a.py"',
+    'cd {repo}; S=tests; echo y > "$S/test_e.py"',
+])
+def test_write_allowlist_resolves_command_context(command, tmp_path):
+    scratch = tmp_path / "scratchpad"
+    spaced = tmp_path / "scratch space"
+    scratch.mkdir()
+    spaced.mkdir()
+    command = command.format(repo=REPO_ROOT, scratch=scratch, spaced=spaced)
+    assert not blocked(run_guard(command, tmp_path, cwd=tmp_path)), command
+
+
+@pytest.mark.parametrize("command", [
+    'cd "$X" && echo x > tests/test_a.py',
+    "(cd {repo}) && echo x > tests/test_a.py",
+    "false || cd {repo}; echo x > tests/test_a.py",
+    "cd {repo} && echo x > scripts/a.py",
+    "cd {repo}/tests && echo x > ../hooks/h.sh",
+    "S={repo}/scripts; echo y > $S/a.sh",
+    "S={scratch}; ln -s {repo}/scripts $S/l; echo y > $S/l/a.py",
+    "false && cd {scratch}; echo y > test_a.py",
+    "echo x | cd {scratch}; echo y > test_a.py",
+    "(S={scratch}); echo y > $S/a.py",
+    'T=$(mktemp -d -p "$X"); echo y > "$T/a.py"',
+    'T=$(mktemp -d -p {repo}/scripts); echo y > "$T/a.py"',
+    'T=$(mktemp -d -p {scratch}); echo y > "$T/missing/a.py"',
+    "cd /tmp && echo x > /tmp/premortem-cleared-abc",
+])
+def test_write_allowlist_rejects_unsafe_command_context(command, tmp_path):
+    command = command.format(repo=REPO_ROOT, scratch=tmp_path)
+    assert blocked(run_guard(command, tmp_path, cwd=REPO_ROOT)), command
+
+
+# q63-4 r3: the target scan may only ALLOW a write or deny a definite surface target.
+# Anything it can't follow is decided by the legacy scan, exactly as before the scan
+# existed. Round 2 denied these outright; main allows them (no surface target), and
+# that strictness cost 66 allow->deny regressions on 3000 real Bash calls.
+@pytest.mark.parametrize("command", [
+    'echo x > "$(pwd)/z.txt"',
+    "cd {scratch} && echo y > missing/a.py",
+    "true || S={scratch}; echo y > $S/a.py",
+    "S={scratch}; mkdir $S/new; echo y > $S/new/a.py",
+    # the regression shape: mkdir of the scratchpad, then a heredoc into it
+    "S={scratch}; mkdir -p $S; cat > $S/x.py <<'EOF'\nprint(1)\nEOF",
+    "S={scratch}; mkdir -p $S/m/scripts; cp {repo}/scripts/a.py $S/m/scripts/",
+])
+def test_unfollowed_context_gets_mains_verdict(command, tmp_path):
+    command = command.format(repo=REPO_ROOT, scratch=tmp_path)
+    assert not blocked(run_guard(command, tmp_path, cwd=REPO_ROOT)), command
+
+
+# Commands the scan can't enumerate add no targets when their own words match none of
+# the legacy write patterns. Each of these is blocked on main (cp into a .py name).
+@pytest.mark.parametrize("command", [
+    "cd {repo} && cp x tests/test_a.py && git status --short && timeout 5 ls | tail -1",
+    "cd {repo} && cp x tests/test_a.py && grep -c y tests/test_a.py 2>&1 | head -1",
+    "S={scratch}; sed -e s/a/b/ -e s/c/d/ x > $S/o.py",
+    "S={scratch}; ls | head -1 > $S/o.py",
+    "cp {scratch}/x.sh {scratch}/scripts/y.sh",
+])
+def test_unknown_commands_without_write_patterns_allowed(command, tmp_path):
+    (tmp_path / "scripts").mkdir()
+    command = command.format(repo=REPO_ROOT, scratch=tmp_path)
+    assert not blocked(run_guard(command, tmp_path, cwd=REPO_ROOT)), command
+
+
+@pytest.mark.parametrize("command", [
+    # a write pattern inside an unknown command falls back to the legacy scan
+    "cp x tests/test_a.py; timeout 5 sed -i s/a/b/ hooks/x.sh",
+    "cp x tests/test_a.py; ssh h 'cat > /srv/hooks/a.sh'",
+    "cp x tests/test_a.py; env X=1 cp y scripts/b.py",
+    # substitutions run commands the scan never sees (round 2 allowed these)
+    "echo `sed -i s/a/b/ hooks/x.sh` > {scratch}/out.txt",
+    'echo "$(sed -i s/a/b/ hooks/x.sh)" > {scratch}/out.txt',
+    "printf %s $(cp y scripts/b.py) > {scratch}/out.txt",
+    # a definite surface target is denied even where the legacy patterns miss it
+    "cp {scratch}/x.sh {repo}/tests/",
+])
+def test_hidden_or_definite_surface_writes_blocked(command, tmp_path):
+    command = command.format(repo=REPO_ROOT, scratch=tmp_path)
+    assert blocked(run_guard(command, tmp_path, cwd=REPO_ROOT)), command

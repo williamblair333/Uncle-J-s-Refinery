@@ -126,13 +126,12 @@ fi
 #     settings.json rule matched only that exact basename), justfile (every repo's
 #     command entry point), *.service / *.timer (systemd: scheduled tasks).
 #   * extensions compare case-insensitively (`deploy.SH` is still a script).
-is_test_module() {
-  local f="$1" b
-  b="$(basename "$f")"
-  case "$f" in */hooks/*|*/scripts/*|*/features/*) return 1 ;; esac
-  case "$f" in */tests/*|*/test/*) ;; *) return 1 ;; esac
-  [[ "$b" == test_*.py || "$b" == *_test.py ]]
-}
+# Resolve the installed hook symlink to locate the shared rule in the checkout.
+guard_path=$(realpath -- "${BASH_SOURCE[0]}" 2>/dev/null) || guard_path=""
+is_test_module() { return 1; }
+if [[ -n "$guard_path" && -r "${guard_path%/*}/test-module.bash" ]]; then
+  source "${guard_path%/*}/test-module.bash"
+fi
 
 is_surface() {
   local f="$1" b
