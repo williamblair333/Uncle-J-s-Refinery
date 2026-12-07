@@ -360,7 +360,9 @@ Remove the switch file to turn the guard back on.
 rm ~/.config/uj-guards/disabled/<guard>
 ```
 
-The switch takes effect on the next hook invocation. Session start warns about each switch file in the default directory. If you pass `--switch-dir PATH` to `--apply`, use that directory for the files and pass the same option to `--check`.
+The switch takes effect on the next hook invocation. The wrapper starts with `[ -f "$HOME/.config/uj-guards/disabled/<guard>" ] && exit 0;` and bypasses the guard only for a regular file. Session start warns about each active switch and flags switch files modified since the previous check.
+
+**Known limits.** Hook-level checks can't stop an interpreter (Python, Node, or Perl) or a glob or variable path from creating a switch file. Session start detects the file on the next check.
 
 #### Verify
 
@@ -368,11 +370,11 @@ The switch takes effect on the next hook invocation. Session start warns about e
 python3 scripts/hooks_fail_closed.py --check
 ```
 
-The check reports missing fail-closed settings for registered guards and lists the guards absent from this file.
+The check prints the number of matching entries and fail-closed entries for each guard. It fails if a guard is missing, has fewer entries than the last apply recorded, or has an entry that needs an update.
 
 #### Undo
 
-Keep the dated settings backups to undo the whole change.
+Keep the `<settings>.fail-closed-history.jsonl` file next to the settings. Undo restores entries that still match what the helper wrote and reports entries it skips. A full undo archives the history with an `.undone` suffix.
 
 ```sh
 python3 scripts/hooks_fail_closed.py --undo

@@ -10,6 +10,55 @@ resolve_write_path() {
   realpath -m -- "$path" 2>/dev/null
 }
 
+# Inspect operands even for commands whose writes the target scanner cannot
+# classify. Lex literal words only, without evaluating shell expansions.
+references_guard_switch() {
+  local remaining=$1 raw word path switch_dir quote char i
+  local token_re="^([^[:space:];|&()<>'\"\\\\]+|'[^']*'|\"([^\"\\\\]|\\\\.)*\"|\\\\.)+"
+  switch_dir=$(realpath -m -- "$HOME/.config/uj-guards/disabled") || return 1
+  while [[ -n "$remaining" ]]; do
+    if [[ ! "$remaining" =~ $token_re ]]; then
+      remaining=${remaining:1}
+      continue
+    fi
+    raw=${BASH_REMATCH[0]}
+    remaining=${remaining:${#raw}}
+    word=""
+    quote=""
+    for ((i = 0; i < ${#raw}; i++)); do
+      char=${raw:i:1}
+      if [[ -n "$quote" && "$char" == "$quote" ]]; then
+        quote=""
+        continue
+      fi
+      if [[ -z "$quote" && ( "$char" == "'" || "$char" == '"' ) ]]; then
+        quote=$char
+        continue
+      fi
+      if [[ "$quote" != "'" && "$char" == '\' ]]; then
+        char=${raw:i+1:1}
+        if [[ -z "$quote" || "$char" == '$' || "$char" == '`' ||
+              "$char" == '"' || "$char" == '\' || "$char" == $'\n' ]]; then
+          ((i += 1))
+          [[ "$char" != $'\n' ]] && word+=$char
+          continue
+        fi
+        char='\'
+      fi
+      if [[ "$quote" != "'" && "$char" == *['$`']* ]] ||
+         [[ -z "$quote" && "$char" == *['*?[]{}']* ]]; then
+        continue 2
+      fi
+      word+=$char
+    done
+    [[ -n "$word" ]] || continue
+    [[ "$word" != '~/'* ]] || word="$HOME/${word:2}"
+    path=$(resolve_write_path "$word") || continue
+    [[ "$path" != "$switch_dir" && "$path" != "$switch_dir/"* ]] || return 0
+  done
+  return 1
+}
+
 is_test_write() {
   case "$1" in
     */tests/fixtures/*.json|*/tests/fixtures/*.txt|*/tests/fixtures/*.md|*/tests/fixtures/*.jsonl|*/tests/fixtures/*.yaml) return 0 ;;
@@ -294,7 +343,7 @@ command_write_targets() {
 segment_writes_nothing() {
   local text="$*" re
   for re in "${EXEC_RE-}" "${SED_RE-}" "${PY_RE-}" "${PERL_RE-}" "${RUBY_RE-}" "${NODE_RE-}" \
-            "${AWK_RE-}" "${CP_RE-}" "${REDIR_RE-}" "${SWITCH_WRITE_RE-}"; do
+            "${AWK_RE-}" "${CP_RE-}" "${REDIR_RE-}"; do
     [[ -n "$re" ]] || return 1
     grep -qE -- "$re" <<< "$text" && return 1
   done

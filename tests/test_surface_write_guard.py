@@ -725,3 +725,25 @@ def test_unknown_commands_without_write_patterns_allowed(command, tmp_path):
 def test_hidden_or_definite_surface_writes_blocked(command, tmp_path):
     command = command.format(repo=REPO_ROOT, scratch=tmp_path)
     assert blocked(run_guard(command, tmp_path, cwd=REPO_ROOT)), command
+
+
+@pytest.mark.parametrize("command", [
+    "touch ~/.config/./uj-guards/disabled/x",
+    "mkdir -p ~/.config/uj-guards/disabled",
+    "touch --time=atime ~/.config/uj-guards/disabled/x",
+    "cd ~/.config && touch uj-guards/disabled/x",
+    'touch "$HOME"/.config/uj-gua""rds/disabled/x',
+    "ls ~/.config/uj-guards",
+    "touch .config/./x/../alternate/disabled/x",
+    "touch --time=atime 'alternate directory'/disabled/x",
+    r"ls alternate\ directory/disabled",
+    """touch "alternate's dir"/disabled/x""",
+])
+def test_off_switch_references_are_denied(command, tmp_path):
+    switch_parent = tmp_path / ".config/uj-guards"
+    switch_parent.mkdir(parents=True)
+    (switch_parent.parent / "alternate").symlink_to(switch_parent, target_is_directory=True)
+    (tmp_path / "alternate directory").symlink_to(switch_parent, target_is_directory=True)
+    (tmp_path / "alternate's dir").symlink_to(switch_parent, target_is_directory=True)
+    result = run_guard(command, tmp_path, env_extra={"HOME": str(tmp_path)}, cwd=tmp_path)
+    assert result.returncode == 2, result

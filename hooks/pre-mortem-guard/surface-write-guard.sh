@@ -35,13 +35,31 @@ INPUT=$(cat)
 CMD=$(echo "$INPUT" | jq -r '.tool_input.command // empty' 2>/dev/null || echo "")
 [[ -z "$CMD" ]] && exit 0
 
+# Off switches are outside the clearance-token workflow.
+stripped=$(printf '%s' "$CMD" | tr -d "\042\047\134")
+if [[ "$stripped" == *uj-guards* ]]; then
+  echo "BLOCKED: Bash command references the guard off switches." >&2
+  exit 2
+fi
+
+guard_path=$(realpath -- "${BASH_SOURCE[0]}" 2>/dev/null) || exit 2
+source "${guard_path%/*}/write-targets.bash" || exit 2
+write_cwd=$(jq -r '.cwd // empty' <<< "$INPUT")
+if [[ -n "$write_cwd" && "$write_cwd" != /* ]] && command -v cygpath >/dev/null 2>&1; then
+  write_cwd=$(cygpath -u "$write_cwd" 2>/dev/null) || write_cwd=""
+fi
+[[ -n "$write_cwd" ]] || write_cwd="$PWD"
+if references_guard_switch "$CMD"; then
+  echo "BLOCKED: Bash command references the guard off switches." >&2
+  exit 2
+fi
+
 # Surface file extension/path patterns (mirrors is_surface() in edit-surface-guard.sh)
 # (2026-10-23) +service/timer, +.mcp.json, settings.local.json, justfile — the same
 # additions as edit-surface-guard.sh (see its surface-list note). Resolved write
 # targets are checked before using these legacy text patterns.
 SURF_EXT='\.(sh|py|toml|yml|yaml|cfg|ini|service|timer)'
 SURF_PATH='(/hooks/|/scripts/|/features/|uj-guards/)'
-SWITCH_WRITE_RE="(^|[[:space:];|&(])([^[:space:]]*/)?(touch|rm|mkdir|rmdir|ln)[[:space:]].*\\.config/uj-guards([/[:space:]\"']|$)"
 SURF_FILE='(settings\.json|settings\.local\.json|\.mcp\.json|CLAUDE\.md|Dockerfile|justfile)'
 # What may follow a surface filename: anything that can't continue it, or end of line.
 # (2026-10-22) This used to be a REQUIRED character from [[:space:];|&$"'], so a write
@@ -351,16 +369,8 @@ fi
 # legacy patterns miss it), or 1/2/3 (unsupported, unresolvable, or context the scan
 # can't follow: the legacy scan below decides, exactly as before this scan existed).
 target_status=1
-guard_path=$(realpath -- "${BASH_SOURCE[0]}" 2>/dev/null) || guard_path=""
-if [[ -n "$guard_path" && -r "${guard_path%/*}/write-targets.bash" &&
-      -r "${guard_path%/*}/../discipline/test-module.bash" ]]; then
+if [[ -r "${guard_path%/*}/../discipline/test-module.bash" ]]; then
   source "${guard_path%/*}/../discipline/test-module.bash"
-  source "${guard_path%/*}/write-targets.bash"
-  write_cwd=$(jq -r '.cwd // empty' <<< "$INPUT")
-  if [[ -n "$write_cwd" && "$write_cwd" != /* ]] && command -v cygpath >/dev/null 2>&1; then
-    write_cwd=$(cygpath -u "$write_cwd" 2>/dev/null) || write_cwd=""
-  fi
-  [[ -n "$write_cwd" ]] || write_cwd="$PWD"
   write_tmp=$(realpath -m -- /tmp 2>/dev/null) || write_tmp=/tmp
   write_home=""
   if [[ "${HOME:-}" == /* ]]; then
@@ -415,7 +425,6 @@ SEGS=$(printf '%s\n' "$SCAN" | awk '
 HIT=0
 [[ "$target_status" -eq 4 ]] && HIT=1
 echo "$SCAN" | grep -qE "$REDIR_RE" && HIT=1
-[[ $HIT -eq 0 ]] && printf '%s\n' "$SEGS" | grep -qE "$SWITCH_WRITE_RE" && HIT=1
 [[ $HIT -eq 0 ]] && printf '%s\n' "$SEGS" | grep -E "$SED_RE" | grep -qE "$SURF_TOKEN_RE" && HIT=1
 [[ $HIT -eq 0 ]] && echo "$SCAN" | grep -qE "$PY_RE" && HIT=1
 [[ $HIT -eq 0 ]] && echo "$SCAN" | grep -qE "$PERL_RE" && HIT=1
