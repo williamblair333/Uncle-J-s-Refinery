@@ -94,38 +94,33 @@ ok "skill-suggest.sh found"
 # ---------------------------------------------------------------------------
 step "Updating Stop hook in $SETTINGS"
 
-# Remove any existing entry first (idempotency)
-_remove_hook
+HOOK_COMMAND="[ -n \"\$CLAUDE_PROJECT_DIR\" ] && [ -f \"\$CLAUDE_PROJECT_DIR/scripts/skill-suggest.sh\" ] || exit 0; bash \"\$CLAUDE_PROJECT_DIR/scripts/skill-suggest.sh\"  # ${MARKER}"
 
-# Append fresh entry
-HOOK_COMMAND="bash ${NOTIFY_SCRIPT}  # ${MARKER}"
-
-python3 - "$SETTINGS" "$HOOK_COMMAND" << 'PYEOF'
+python3 - "$SETTINGS" "$MARKER" "$HOOK_COMMAND" << 'PYEOF'
 import sys, json
 
-settings_path = sys.argv[1]
-hook_command  = sys.argv[2]
+path, marker, command = sys.argv[1:]
+with open(path) as f:
+    cfg = json.load(f)
 
-with open(settings_path, "r") as fh:
-    cfg = json.load(fh)
+changed = False
+groups = cfg.setdefault("hooks", {}).setdefault("Stop", [])
+existing = next(
+    (hook for group in groups for hook in group.get("hooks", [])
+     if marker in hook.get("command", "")),
+    None,
+)
+if existing is None:
+    groups.append({"hooks": [{"type": "command", "command": command, "async": True}]})
+    changed = True
+elif existing["command"] != command:
+    existing["command"] = command
+    changed = True
 
-hooks = cfg.setdefault("hooks", {})
-stop_groups = hooks.setdefault("Stop", [])
-
-new_group = {
-    "hooks": [
-        {
-            "type": "command",
-            "command": hook_command,
-            "async": True
-        }
-    ]
-}
-stop_groups.append(new_group)
-
-with open(settings_path, "w") as fh:
-    json.dump(cfg, fh, indent=2)
-    fh.write("\n")
+if changed:
+    with open(path, "w") as f:
+        json.dump(cfg, f, indent=2)
+        f.write("\n")
 PYEOF
 
 ok "Stop hook registered"

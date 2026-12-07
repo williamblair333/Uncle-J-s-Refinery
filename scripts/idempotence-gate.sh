@@ -63,10 +63,6 @@ SHIM_CURL
     #  - github-webhook, ralph-cron, stack-alerts: they ask questions with no non-interactive bypass
     #    (lib/feature-helpers.sh prompt_value).
     #  - focus-check: has no installer.
-    #  - auto-skill, skill-manager, telegram-notify, gemini-integration: they rewrite tracked files
-    #    (.claude/settings.json, GEMINI.md) with the installing checkout's absolute path, and the tracked copies
-    #    hard-code /opt/proj/Uncle-J-s-Refinery, so any other path dirties the tree on the first run (gate run
-    #    2026-12-06). Add them back once the tracked hook commands stop hard-coding the path.
     feature_installers=(
         features/dcup/install.sh
         features/tool-recipes/install.sh
@@ -78,6 +74,10 @@ SHIM_CURL
         features/cron-catchup/install.sh
         features/repo-scout/install.sh
         features/telegram-gateway/install.sh
+        features/auto-skill/install.sh
+        features/skill-manager/install.sh
+        features/telegram-notify/install.sh
+        features/gemini-integration/install.sh
     )
 
     run_installer() {

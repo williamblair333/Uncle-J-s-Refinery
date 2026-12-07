@@ -215,6 +215,6 @@ def test_project_session_hooks_use_linux_commands():
         commands = [hook["command"] for group in hooks[event] for hook in group["hooks"]]
         assert all("bash.exe" not in command.lower() for command in commands), commands
         assert any(
-            "bash " in command and f"/scripts/skill-link.sh {action}" in command
+            f'bash "$CLAUDE_PROJECT_DIR/scripts/skill-link.sh" {action}' in command
             for command in commands
         ), commands
