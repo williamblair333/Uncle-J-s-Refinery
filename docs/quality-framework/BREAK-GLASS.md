@@ -15,12 +15,14 @@ change protection or merge.
 2. **A gate change William has approved:** the PR changes a protected file (this folder, a CI workflow under
    `.gitea/workflows/` or `.github/workflows/`, or `.quality/`), so the merge is refused with
    "Changed protected files". This is how approved changes to the plan, the gates and the tier get merged.
+3. **Gate bootstrap:** a PR fixes the gate itself, but the current gate on the gate repo's `main` fails
+   the PR, so it can never pass. Follow [Gate bootstrap procedure](#gate-bootstrap-procedure).
 
 Gitea's API reports `mergeable: true` on PRs blocked by protected files; the refusal only appears at merge time.
 Workflow files changed about 10 times on the Refinery since 2026-10-01 and 5 times on spore on 2026-11-30, so
 case 2 comes up often.
 
-Don't use it to get past a failed check. A failed check is fixed in the PR, or waived (Enforcement 7).
+Outside a gate bootstrap, fix a failed check in the PR or use a waiver (Enforcement 7).
 
 ## The command
 
@@ -49,6 +51,46 @@ Exit codes: 0 merged and the rule is back; 1 not merged, rule back; 2 stopped be
 Branches, or `PATCH /api/v1/repos/<owner>/<repo>/branch_protections/main` with the saved fields) before doing
 anything else.
 
+## Gate bootstrap procedure
+
+Break-glass, so William only. The tool refuses to run at all (dry run included) as the `agent` Unix user.
+
+1. William approves the PR's exact head commit. If the head changes, William reviews and approves it again.
+2. William runs `python3 docs/quality-framework/gate_bootstrap.py <owner>/<repo> <pr> "<reason>"` from a
+   Refinery checkout when no other session is merging. The dry run shows the head's latest statuses
+   and discards its copy of the protection rule.
+3. William repeats the command with `--apply`. The tool saves and briefly deletes the `main`
+   protection rule, merges the approved head, then re-creates the rule even if the merge fails.
+   It reads the restored rule back and compares every field except timestamps. If verification fails
+   (exit 3), restore the rule from the saved JSON in Settings → Branches before doing anything else.
+
+The merge commit carries `Merged-by: gate_bootstrap.py` and the reason. The tool retains the rule
+snapshot and appends a `gate-bootstrap` entry to the shared break-glass log with the head, reason,
+merge and restore outcomes, and snapshot path. The audit flags the commit marker as `gate_bootstrap`
+and includes the matching log entry when available. It also flags missing scoped checks when
+configured with `--scoped-required`.
+
+## Scoped required checks
+
+These checks come from the org-level Scoped Workflows registration. Gitea omits them from branch
+protection's `status_check_contexts` and exposes no API for the registration. Pass the required glob
+for each governed org to the audit, repeating `--scoped-required "<owner>=<glob>"` as needed.
+For the canary, use `--scoped-required "qf-canary=qf-canary/qf-a2-canary-gates: QF gate / *"`.
+The audit checks for a matching success on each merged PR's head at merge time. See the
+[canary wiring lessons](#wiring-lessons-a2-canary-2026-12-07) before registering a workflow.
+
+## Wiring lessons (A2 canary, 2026-12-07)
+
+- Register Scoped Workflows at org level. User-level registration gates every repo the user owns.
+  On the org page, enter the bare repo name.
+- Pre-flight the covered repo set before ticking Required and check for stray queued runs.
+  The gate repo needs its own runner.
+- Have `agent-bot` author gate PRs because Gitea forbids self-approval. Approve a first-time
+  contributor's fork-PR run once per repo.
+- Write gate changes that pass the current gate. Use a bootstrap only when the current gate cannot
+  pass the fix.
+- Prove pinning with a content marker. Gitea leaves `workflow_ref` and `workflow_sha` empty.
+
 ## How a use is recorded and found
 
 - On the forge: the `break-glass` status on the merged commit, visible on the PR.
@@ -60,10 +102,10 @@ the status names his login and reason.
 
 The nightly audit runs at 05:40 on dma64 (`scripts/qf-break-glass-audit.sh`, cron tag `qf-break-glass-audit`,
 log `state/qf-break-glass-audit.log`; running since 2026-12-04). Stage 1's acceptance test ("the next audit flags
-it") still needs one planned run with the runner stopped. The audit finds break-glass merges from Gitea's own data, not from the log: a merged PR that changed a
-protected file, or whose head had no success status for every required context at merge time (a later status
-doesn't clear it). That catches a rule relaxed by hand in the web UI too, which leaves no other trace (Gitea keeps no
-audit log of protection changes). Each use goes in the weekly digest.
+it") still needs one planned run with the runner stopped. The audit uses Gitea data to flag merged PRs that
+changed a protected file or lacked a successful status for a required context at merge time. A later status
+doesn't clear the finding. These checks also catch rules relaxed by hand in the web UI. Each use goes in
+the weekly digest.
 
 ## Tested
 
@@ -79,6 +121,8 @@ audit log of protection changes). Each use goes in the weekly digest.
 | `break_glass.py` on a PR whose required check failed | refused before any change (exit 2) |
 
 Rerun this table after every Gitea upgrade: the file match depends on Gitea's glob code.
+
+2026-12-07, `qf-canary/qf-a2-canary-gates` #2, gate bootstrap merged, rule restored field for field.
 
 ## The rules in force (2026-12-03)
 

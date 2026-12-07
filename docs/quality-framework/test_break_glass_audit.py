@@ -199,10 +199,70 @@ class BreakGlassAuditTests(unittest.TestCase):
         before_cutoff = "2026-12-06T23:59:59Z"
         pr = self.pr(12, merged_at=before_cutoff, merge_commit_sha="merge12")
         flags = break_glass_audit.flags_for(
-            Mock(side_effect=AssertionError("should not fetch commit before cutoff")),
+            Mock(return_value={"commit": {"message": "Unmarked historical merge"}}),
             endpoint, pr, {}, break_glass_audit.timestamp(before_cutoff), set(),
         )
         self.assertEqual(flags, [])
+
+    def canary_audit(self, *, owner="qf-canary", success_at=None, bootstrap=False):
+        self.merged_at = "2026-12-07T14:00:00Z"
+        repo = "qf-a2-canary-gates"
+        context = f"qf-canary/{repo}: QF gate / floor (pull_request)"
+        glob = f"qf-canary/{repo}: QF gate / *"
+        endpoint = f"/api/v1/repos/{owner}/{repo}"
+        statuses = [{"context": context, "state": state, "created_at": self.merged_at}
+                    for state in ("failure", "pending")]
+        if success_at:
+            statuses.append({"context": context, "state": "success", "created_at": success_at})
+        pr = self.pr(2, merge_commit_sha="merge2")
+        responses = {
+            f"{endpoint}/branch_protections": [{"rule_name": "main", "status_check_contexts": []}],
+            f"{endpoint}/pulls?state=closed&limit=50&page=1": [pr],
+            f"{endpoint}/git/commits/merge2": {
+                "commit": {"message": "Merged-by: gate_bootstrap.py\nReason: Fix the gate"
+                           if bootstrap else "Merged-by: gitea_pr.py"}
+            },
+        }
+        if owner == "qf-canary":
+            responses[f"{endpoint}/commits/sha2/statuses?limit=50&page=1"] = statuses
+        args = ["--owner", owner, "--repos", repo, "--since", "2026-12-07",
+                "--records", str(self.records), "--json", str(self.output),
+                "--scoped-required", f"qf-canary={glob}", "--scoped-required", "other-org=ignored/*"]
+        with redirect_stdout(StringIO()):
+            self.assertEqual(break_glass_audit.main(args, api=responses.__getitem__), 0)
+        return json.loads(self.output.read_text())
+
+    def test_scoped_glob_requires_success_by_merge_time(self):
+        for success_at in (None, "2026-12-07T13:59:59Z", "2026-12-07T14:00:01Z"):
+            with self.subTest(success_at=success_at):
+                flagged = self.canary_audit(success_at=success_at)
+                if success_at == "2026-12-07T13:59:59Z":
+                    self.assertEqual(flagged, [])
+                else:
+                    entry, = flagged
+                    self.assertEqual(entry["pr"], 2)
+                    self.assertEqual(entry["flags"], [
+                        "missing_status: qf-canary/qf-a2-canary-gates: QF gate / *",
+                    ])
+
+    def test_scoped_glob_does_not_apply_to_other_owner(self):
+        self.assertEqual(self.canary_audit(owner="other-owner"), [])
+
+    def test_bootstrap_merge_marker_and_matching_record(self):
+        entry, = self.canary_audit(bootstrap=True)
+        self.assertIn("gate_bootstrap", entry["flags"])
+        self.assertNotIn("raw_merge", entry["flags"])
+        self.assertNotIn("break_glass_record", entry)
+        record = {
+            "kind": "gate-bootstrap", "owner": "qf-canary", "repo": "qf-a2-canary-gates",
+            "pr": 2, "head": "sha2", "merged": True, "rule_restored": True, "reason": "Fix the gate",
+        }
+        (self.directory / "break-glass.log").write_text(
+            json.dumps(record) + "\n" + json.dumps({**record, "head": "other-head"}) + "\n"
+        )
+        entry, = self.canary_audit(bootstrap=True)
+        self.assertIn("break_glass_record", entry["flags"])
+        self.assertEqual(entry["break_glass_record"], record)
 
 
 if __name__ == "__main__":
