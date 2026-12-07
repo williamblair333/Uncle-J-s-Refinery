@@ -59,6 +59,8 @@ class BreakGlassAuditTests(unittest.TestCase):
                 created_at = "2026-12-01T12:00:01Z" if number == 2 else self.merged_at
                 state_field = "status" if number == 4 else "state"
                 return [{"context": "ci/test", state_field: "success", "created_at": created_at}]
+            if path == root + f"/commits/sha{number}/statuses?limit=50&page=2":
+                return []
         self.fail(f"Unexpected API request {path}")
 
     def test_flags_separately_and_skips_clean_old_and_unmerged(self):
@@ -78,13 +80,17 @@ class BreakGlassAuditTests(unittest.TestCase):
             for record in records
         ] + ["4 flagged PR(s)"])
 
-    def status_flags(self, statuses, required=("ci/test",)):
+    def status_flags(self, statuses, required=("ci/test",), scoped=(), page_size=10):
         endpoint = "/api/v1/repos/bill/spore"
-        responses = {f"{endpoint}/commits/sha1/statuses?limit=50&page=1": statuses}
+        pages = [statuses[i:i + page_size] for i in range(0, len(statuses), page_size)]
+        responses = {
+            f"{endpoint}/commits/sha1/statuses?limit=50&page={page}": items
+            for page, items in enumerate([*pages, []], 1)
+        }
         return break_glass_audit.flags_for(
             responses.__getitem__, endpoint, self.pr(1),
             {"enable_status_check": True, "status_check_contexts": list(required)},
-            break_glass_audit.timestamp(self.merged_at), set(),
+            break_glass_audit.timestamp(self.merged_at), set(), scoped,
         )
 
     def test_missing_status_when_required_check_succeeds_after_merge(self):
@@ -210,8 +216,7 @@ class BreakGlassAuditTests(unittest.TestCase):
         context = f"qf-canary/{repo}: QF gate / floor (pull_request)"
         glob = f"qf-canary/{repo}: QF gate / *"
         endpoint = f"/api/v1/repos/{owner}/{repo}"
-        statuses = [{"context": context, "state": state, "created_at": self.merged_at}
-                    for state in ("failure", "pending")]
+        statuses = [{"context": context, "state": "failure", "created_at": "2026-12-07T13:59:58Z"}]
         if success_at:
             statuses.append({"context": context, "state": "success", "created_at": success_at})
         pr = self.pr(2, merge_commit_sha="merge2")
@@ -225,6 +230,7 @@ class BreakGlassAuditTests(unittest.TestCase):
         }
         if owner == "qf-canary":
             responses[f"{endpoint}/commits/sha2/statuses?limit=50&page=1"] = statuses
+            responses[f"{endpoint}/commits/sha2/statuses?limit=50&page=2"] = []
         args = ["--owner", owner, "--repos", repo, "--since", "2026-12-07",
                 "--records", str(self.records), "--json", str(self.output),
                 "--scoped-required", f"qf-canary={glob}", "--scoped-required", "other-org=ignored/*"]
@@ -244,6 +250,34 @@ class BreakGlassAuditTests(unittest.TestCase):
                     self.assertEqual(entry["flags"], [
                         "missing_status: qf-canary/qf-a2-canary-gates: QF gate / *",
                     ])
+
+    def test_scoped_glob_uses_latest_status(self):
+        for earlier, later in (("success", "failure"), ("failure", "success")):
+            with self.subTest(later=later):
+                self.assertEqual(self.status_flags([
+                    {"context": "gate/floor", "state": earlier, "created_at": "2026-12-01T11:59:59Z"},
+                    {"context": "gate/floor", "state": later, "created_at": self.merged_at},
+                ], required=(), scoped=("gate/*",)), ["missing_status: gate/*"] if later == "failure" else [])
+
+    def test_scoped_glob_requires_each_matching_context(self):
+        self.assertEqual(self.status_flags([
+            {"context": "gate/floor", "state": "success", "created_at": self.merged_at},
+            {"context": "gate/lint", "state": "failure", "created_at": self.merged_at},
+        ], required=(), scoped=("gate/*",)), ["missing_status: gate/*"])
+
+    def test_scoped_glob_flags_conflicting_states_at_newest_timestamp(self):
+        self.assertEqual(self.status_flags([
+            {"context": "gate/floor", "state": "success", "created_at": self.merged_at},
+            {"context": "gate/floor", "state": "failure", "created_at": "2026-12-01T07:00:00-05:00"},
+        ], required=(), scoped=("gate/*",)), ["ambiguous_status: gate/floor"])
+
+    def test_status_pagination_continues_past_capped_pages(self):
+        statuses = [
+            {"context": f"other/{i}", "state": "success", "created_at": self.merged_at}
+            for i in range(20)
+        ]
+        statuses.append({"context": "gate/floor", "state": "success", "created_at": self.merged_at})
+        self.assertEqual(self.status_flags(statuses, required=(), scoped=("gate/*",)), [])
 
     def test_scoped_glob_does_not_apply_to_other_owner(self):
         self.assertEqual(self.canary_audit(owner="other-owner"), [])

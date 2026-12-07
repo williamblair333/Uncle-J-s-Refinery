@@ -57,17 +57,34 @@ def flags_for(get, endpoint, pr, rule, merged_at, records, scoped_required=()):
     required = rule.get("status_check_contexts") if rule.get("enable_status_check") else ()
     if required or scoped_required:
         sha = quote(pr["head"]["sha"], safe="")
-        statuses = paginated(get, f"{endpoint}/commits/{sha}/statuses")
-        successful = {
-            status["context"] for status in statuses
-            if status.get("state", status.get("status")) == "success"
-            and timestamp(status["created_at"]) <= merged_at
-        }
+        successful = set()
+        latest = {}
+        for status in paginated(get, f"{endpoint}/commits/{sha}/statuses", until_empty=True):
+            created = timestamp(status["created_at"])
+            if created > merged_at:
+                continue
+            context = status["context"]
+            state = status.get("state", status.get("status"))
+            if state == "success":
+                successful.add(context)
+            if context not in latest or created > latest[context][0]:
+                latest[context] = (created, {state})
+            elif created == latest[context][0]:
+                latest[context][1].add(state)
+
         if set(required or ()) - successful:
             flags.append("missing_status")
         for pattern in scoped_required:
-            if not any(fnmatchcase(context, pattern) for context in successful):
+            matching = {context: states for context, (_, states) in latest.items()
+                        if fnmatchcase(context, pattern)}
+            if not matching or any(len(states) == 1 and states != {"success"}
+                                   for states in matching.values()):
                 flags.append(f"missing_status: {pattern}")
+            for context, states in sorted(matching.items()):
+                if len(states) > 1:
+                    flag = f"ambiguous_status: {context}"
+                    if flag not in flags:
+                        flags.append(flag)
     if number in records:
         flags.append("break_glass_record")
     message = ""

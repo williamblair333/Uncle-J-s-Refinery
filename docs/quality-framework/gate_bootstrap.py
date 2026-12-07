@@ -2,9 +2,14 @@
 """Merge an exact-head-approved gate fix by briefly removing main's protection."""
 
 import argparse
+from contextlib import contextmanager
 from datetime import datetime, timezone
+import os
+from pathlib import Path
 import re
+import signal
 import sys
+from time import sleep
 from urllib.parse import quote
 
 import break_glass
@@ -36,56 +41,104 @@ def without_timestamps(rule):
     return {key: value for key, value in rule.items() if key not in RULE_TIMESTAMPS}
 
 
-def restore(protections, rule, saved_path):
-    try:
-        status, _ = break_glass.api("POST", protections, rule)
-        create_result = f"POST HTTP {status}"
-    except Exception as exc:
-        create_result = f"POST {type(exc).__name__}"
-
-    try:
-        current = without_timestamps(get(f"{protections}/main"))
-    except Exception as exc:
-        print(f"RESTORE FAILED: {create_result}; verify GET {type(exc).__name__}; "
-              f"saved rule at {saved_path}", file=sys.stderr)
-        return False
-
-    differences = sorted(
-        key for key in rule.keys() | current.keys()
-        if key not in rule or key not in current or rule[key] != current[key]
+def rule_differences(saved, current):
+    return sorted(
+        key for key in saved.keys() | current.keys()
+        if key not in saved or key not in current or saved[key] != current[key]
     )
-    if differences:
-        print(f"RESTORE FAILED: {create_result}; fields differ: {', '.join(differences)}; "
-              f"saved rule at {saved_path}", file=sys.stderr)
+
+
+def restore(protections, rule, *, pause):
+    rule_path = f"{protections}/main"
+    for delay in (0, 0.5, 1, 2):
+        if delay:
+            pause(delay)
+        try:
+            status, _ = break_glass.api("POST", protections, rule)
+            create_result = f"POST HTTP {status}"
+        except Exception as exc:
+            create_result = f"POST {type(exc).__name__}"
+        try:
+            current = without_timestamps(get(rule_path))
+            break
+        except Exception as exc:
+            verify_error = type(exc).__name__
+    else:
+        print(f"RESTORE FAILED: {create_result}; verify GET {verify_error}", file=sys.stderr)
         return False
 
-    print("RESTORED OK")
+    differences = rule_differences(rule, current)
+    patch = {key: rule[key] for key in differences if key in rule and key in break_glass.RESTORE_KEYS}
+    if patch:
+        try:
+            break_glass.api("PATCH", rule_path, patch)
+        except Exception as exc:
+            print(f"PATCH reply lost ({type(exc).__name__}).", file=sys.stderr)
+        try:
+            differences = rule_differences(rule, without_timestamps(get(rule_path)))
+        except Exception as exc:
+            print(f"RESTORE FAILED: verify GET {type(exc).__name__}", file=sys.stderr)
+            return False
+
+    if differences:
+        print(f"RESTORE FAILED: fields differ: {', '.join(differences)}", file=sys.stderr)
+        return False
+    print("RESTORED OK", flush=True)
     return True
 
 
-AGENT_USERS = {"agent"}
+@contextmanager
+def defer_signals():
+    signals = (signal.SIGINT, signal.SIGTERM)
+    received = []
+    # Keep handlers installed while unblocking so pending signals produce a controlled exit.
+    handlers = {sig: signal.signal(sig, lambda signum, frame: received.append(signum))
+                for sig in signals}
+    mask = getattr(signal, "pthread_sigmask", None)
+    try:
+        previous = mask(signal.SIG_BLOCK, signals) if mask else None
+        try:
+            yield received
+        finally:
+            if mask:
+                mask(signal.SIG_SETMASK, previous)
+    finally:
+        for sig, handler in handlers.items():
+            signal.signal(sig, handler)
+
+
+def william_uid():
+    configured = os.environ.get("QF_WILLIAM_UID")
+    if configured is None:
+        return os.stat(Path(__file__).resolve().parents[2] / ".git").st_uid
+    if not re.fullmatch(r"[0-9]+", configured):
+        raise ValueError("QF_WILLIAM_UID must contain only digits")
+    return int(configured)
 
 
 def running_user():
     """Login name of the effective uid (not $USER, which a caller can set)."""
-    import pwd, os
+    import pwd
     try:
         return pwd.getpwuid(os.geteuid()).pw_name
     except KeyError:
         return f"uid {os.geteuid()}"
 
 
-def main(argv=None):
+def main(argv=None, *, pause=sleep):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("repo", metavar="<owner>/<repo>")
     parser.add_argument("pr", type=int)
     parser.add_argument("reason")
     parser.add_argument("--apply", action="store_true")
     args = parser.parse_args(argv)
-    # Break-glass is William's. The agent Unix user (where sessions run after the cutover) is refused
-    # outright, even for a dry run, so a session can't rehearse or script it.
-    if running_user() in AGENT_USERS:
-        print(f"refusing: gate_bootstrap.py runs only as William, not as {running_user()!r}", file=sys.stderr)
+    try:
+        allowed = running_user() != "agent" and os.geteuid() == william_uid()
+    except (OSError, ValueError) as exc:
+        print(f"Cannot determine William's uid ({type(exc).__name__}).", file=sys.stderr)
+        return 2
+    if not allowed:
+        print("Refusing: gate_bootstrap.py runs only as William.", file=sys.stderr)
         return 2
     if not re.fullmatch(r"[\w.-]+/[\w.-]+", args.repo) or args.pr <= 0 or not args.reason.strip():
         parser.error("provide <owner>/<repo>, a positive PR number and a reason")
@@ -128,15 +181,29 @@ def main(argv=None):
         print(f"Precondition failed ({type(exc).__name__}).", file=sys.stderr)
         return 2
 
-    print(f"Saved rule at {saved_path}")
-    if not args.apply:
-        try:
-            print(f"DRY RUN: --apply would delete main's protection, merge PR #{args.pr} at {head}, "
-                  "re-create and verify the rule, and append the break-glass log.")
-        finally:
-            saved_path.unlink()
-        return 0
+    try:
+        print(f"Saved rule at {saved_path}")
+        if not args.apply:
+            try:
+                print(f"DRY RUN: --apply would delete main's protection, merge PR #{args.pr} at {head}, "
+                      "re-create and verify the rule, and append the break-glass log.")
+            finally:
+                saved_path.unlink()
+            return 0
 
+        with defer_signals() as received:
+            result = apply_bootstrap(owner, repo, args, head, pull, protections, rule, saved_path, pause)
+        if received and result != 3:
+            return 128 + received[0]
+        return result
+    finally:
+        print(f"restore by hand: PATCH {protections}/main or POST {protections} with {saved_path}",
+              file=sys.stderr, flush=True)
+        print(f"Web UI: {break_glass._BASE_URL}/{args.repo}/settings/branches (Settings → Branches)",
+              file=sys.stderr, flush=True)
+
+
+def apply_bootstrap(owner, repo, args, head, pull, protections, rule, saved_path, pause):
     restore_body = without_timestamps(rule)
     merge_body = {
         "Do": "merge",
@@ -145,27 +212,32 @@ def main(argv=None):
     }
     merged = False
     merge_reply_lost = False
-    # A lost DELETE reply may mean the rule was removed. Restore in that case, without merging.
     needs_restore = True
     try:
         code, _ = break_glass.api("DELETE", f"{protections}/main")
         if code != 204:
-            needs_restore = False
-            print(f"DELETE refused (HTTP {code}).", file=sys.stderr)
-            return 2
-        try:
-            code, _ = break_glass.api("POST", f"{pull}/merge", merge_body)
-            merged = 200 <= code < 300
-            if not merged:
-                print(f"Merge failed (HTTP {code}).", file=sys.stderr)
-        except Exception as exc:
-            merge_reply_lost = True
-            print(f"Merge reply lost ({type(exc).__name__}).", file=sys.stderr)
+            print(f"DELETE returned HTTP {code}.", file=sys.stderr)
+            try:
+                needs_restore = get(f"{protections}/main") != rule
+            except Exception:
+                # An absent or unreadable rule needs recovery without attempting the merge.
+                pass
+            if not needs_restore:
+                return 2
+        else:
+            try:
+                code, _ = break_glass.api("POST", f"{pull}/merge", merge_body)
+                merged = 200 <= code < 300
+                if not merged:
+                    print(f"Merge failed (HTTP {code}).", file=sys.stderr)
+            except Exception as exc:
+                merge_reply_lost = True
+                print(f"Merge reply lost ({type(exc).__name__}).", file=sys.stderr)
     except Exception as exc:
         print(f"DELETE reply lost ({type(exc).__name__}).", file=sys.stderr)
     finally:
         if needs_restore:
-            restored = restore(protections, restore_body, saved_path)
+            restored = restore(protections, restore_body, pause=pause)
             if merge_reply_lost:
                 merged = break_glass._pr_merged_within(owner, repo, args.pr)
             break_glass._append_log({

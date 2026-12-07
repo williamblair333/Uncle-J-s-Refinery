@@ -73,27 +73,45 @@ export GITEA_TOKEN GITEA_URL=$GITEA
 since=$(date -d "-$DAYS days" +%F)
 work=$(mktemp -d) || fail "mktemp failed"
 trap 'rm -rf "$work"' EXIT
-(cd / && $AUDIT --owner "$OWNER" --repos "$REPOS" --since "$since" --json "$work/flagged.json") > "$work/out.txt" 2>&1
-rc=$?
-if [ $rc -ne 0 ]; then
-  fail "exit $rc ($(tail -n1 "$work/out.txt" | cut -c1-200))"
-fi
+audit_owner() {
+  local owner=$1 repos=$2
+  shift 2
+  (cd / && $AUDIT --owner "$owner" --repos "$repos" --since "$since" \
+    --json "$work/$owner.json" "$@") > "$work/out.txt" 2>&1
+  local rc=$?
+  if [ "$rc" -ne 0 ]; then
+    fail "$owner exit $rc ($(tail -n1 "$work/out.txt" | cut -c1-200))"
+  fi
+}
+
+audit_owner "$OWNER" "$REPOS"
+audit_owner qf-canary qf-restore-canary,qf-a2-canary-gates \
+  --scoped-required "qf-canary=qf-canary/qf-a2-canary-gates: QF gate / *"
 
 # New keys and the alert text; the JSON and the seen-list go in as argv paths (no secrets in them).
-python3 -I - "$work/flagged.json" "$SEEN" "$work/new.txt" "$work/text.txt" <<'PY' || fail "couldn't read the audit's JSON"
+python3 -I - "$work" "$OWNER" "$SEEN" <<'PYCODE' || fail "couldn't read the audit's JSON"
 import json, sys
-flagged, seen_path, new_path, text_path = sys.argv[1:]
+from pathlib import Path
+
+work, owner, seen_path = sys.argv[1:]
+work = Path(work)
+flagged = []
+for audit_owner in (owner, "qf-canary"):
+    flagged.extend(json.loads((work / f"{audit_owner}.json").read_text(encoding="utf-8")))
+(work / "summary.txt").write_text(f"{len(flagged)} flagged PR(s)", encoding="utf-8")
+new_path = work / "new.txt"
+text_path = work / "text.txt"
 seen = set(open(seen_path, encoding="utf-8").read().split())
-new = [e for e in json.load(open(flagged, encoding="utf-8")) if f"{e['repo']}#{e['pr']}" not in seen]
+new = [e for e in flagged if f"{e['repo']}#{e['pr']}" not in seen]
 open(new_path, "w", encoding="utf-8").write("".join(f"{e['repo']}#{e['pr']}\n" for e in new))
 lines = [f"{e['repo']}#{e['pr']} merged {e['merged_at']} by {e['merged_by']}: {', '.join(e['flags'])}" for e in new]
 open(text_path, "w", encoding="utf-8").write(
     f"QF break-glass audit: {len(new)} newly flagged merge(s), yours to review:\n" + "\n".join(lines))
-PY
+PYCODE
 
 count=$(wc -l < "$work/new.txt")
 if [ "$count" -eq 0 ]; then
-  echo "$(ts) OK no new flags ($(tail -n1 "$work/out.txt"))"
+  echo "$(ts) OK no new flags ($(cat "$work/summary.txt"))"
   exit 0
 fi
 if [ $SEED = 1 ]; then

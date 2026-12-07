@@ -53,7 +53,7 @@ anything else.
 
 ## Gate bootstrap procedure
 
-Break-glass, so William only. The tool refuses to run at all (dry run included) as the `agent` Unix user.
+Gate bootstrap, including dry runs, requires William’s effective UID (set as digits in `QF_WILLIAM_UID` or taken from the owner of the script’s Refinery checkout `.git`) and explicitly refuses the `agent` Unix login.
 
 1. William approves the PR's exact head commit. If the head changes, William reviews and approves it again.
 2. William runs `python3 docs/quality-framework/gate_bootstrap.py <owner>/<repo> <pr> "<reason>"` from a
