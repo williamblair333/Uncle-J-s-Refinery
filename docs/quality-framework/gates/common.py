@@ -46,7 +46,7 @@ class NoRedirects(HTTPRedirectHandler):
         return None
 
 
-def gitea_get(path):
+def gitea_get(path, *, response_headers=None):
     token = os.environ["GITEA_TOKEN"]
     if not token.strip():
         raise ValueError("Empty GITEA_TOKEN")
@@ -56,6 +56,9 @@ def gitea_get(path):
         headers={"Authorization": f"token {token}", "Accept": "application/json"},
     )
     with build_opener(NoRedirects()).open(request, timeout=30) as response:
+        if response_headers is not None:
+            response_headers.clear()
+            response_headers.update((name.lower(), value) for name, value in response.headers.items())
         return json.load(response)
 
 
