@@ -14,6 +14,7 @@ import subprocess
 import sys
 from threading import Thread
 from types import SimpleNamespace
+from urllib.error import HTTPError
 from urllib.parse import urlsplit
 
 import pytest
@@ -32,6 +33,9 @@ def audit(tmp_path):
     for name in ("qf_drift_audit.py", "qf-drift-audit.sh"):
         shutil.copy(ROOT / "scripts" / name, scripts)
 
+    config = tmp_path / "config"
+    config.mkdir()
+    (config / "qf-drift-vendored.txt").touch()
     requests = []
     rules = {
         repo: [dict(
@@ -281,7 +285,6 @@ def test_main_wins_over_master_and_missing_names_all_targets(audit, gitea):
 
 def test_config_file_selects_baseline_repos(audit, gitea):
     config = audit.root / "config"
-    config.mkdir()
     (config / "qf-drift-repos.txt").write_text("# locked repos\nspore\njigsaw # note\n")
     audit.env.pop("QF_DRIFT_REPOS", None)
     audit.rules["jigsaw"] = [dict(audit.rules["spore"][0])]
@@ -299,7 +302,6 @@ def test_config_file_selects_baseline_repos(audit, gitea):
 
 def test_env_repo_list_overrides_config_file(audit, gitea):
     config = audit.root / "config"
-    config.mkdir()
     (config / "qf-drift-repos.txt").write_text("jigsaw\n")
     audit.rules["jigsaw"] = [dict(audit.rules["spore"][0])]
     audit.env["QF_DRIFT_REPOS"] = f"{REFINERY},spore"
@@ -313,7 +315,6 @@ def test_env_repo_list_overrides_config_file(audit, gitea):
 
 def test_comments_only_config_falls_back_to_default_repos(audit, gitea):
     config = audit.root / "config"
-    config.mkdir()
     (config / "qf-drift-repos.txt").write_text("# locked repos\n  # no entries\n")
     audit.env.pop("QF_DRIFT_REPOS", None)
 
@@ -340,6 +341,10 @@ def test_real_config_lists_35_unique_valid_repos(monkeypatch):
     ({"check.sh": b"other", "lib/a.py": b"helper"}, "changed: check.sh", 1),
     ({"check.sh": b"reference", "lib/a.py": b"helper", "extra": b""}, "added: extra", 1),
     ({"check.sh": b"reference"}, "removed: lib/a.py", 1),
+    ({"check.sh": ("100644", b"reference"), "lib/a.py": b"helper"},
+     "changed: check.sh (mode 100755 -> 100644)", 1),
+    ({"check.sh": ("120000", b"reference"), "lib/a.py": b"helper"},
+     "changed: check.sh (mode 100755 -> 120000)", 1),
     ({}, "not vendored yet", 0),
     ({}, "removed: check.sh, lib/a.py", 1),
 ])
@@ -374,7 +379,10 @@ def test_vendored_gates(audit, monkeypatch, capsys, vendor, expected, code):
         entries = []
         for index, (path, content) in enumerate(files.items()):
             sha = str(index)
-            entries.append({"path": f"{subpath}/{path}", "type": "blob", "sha": sha})
+            mode = "100755" if path.endswith(".sh") else "100644"
+            if isinstance(content, tuple):
+                mode, content = content
+            entries.append({"path": f"{subpath}/{path}", "type": "blob", "sha": sha, "mode": mode})
             api[f"{endpoint}/blobs/{sha}"] = {
                 "encoding": "base64", "content": b64encode(content).decode(),
             }
@@ -389,7 +397,6 @@ def test_vendored_gates(audit, monkeypatch, capsys, vendor, expected, code):
     target = "qf-canary/qf-restore-canary=custom/gates"
     if not vendor and code:
         config = audit.root / "config"
-        config.mkdir()
         (config / "qf-drift-vendored.txt").write_text(f"{target}\n")
         monkeypatch.setattr(sys, "argv", [str(script)])
     else:
@@ -400,3 +407,51 @@ def test_vendored_gates(audit, monkeypatch, capsys, vendor, expected, code):
     assert "reference" not in output and "other" not in output
     if code:
         assert "vendored gate mismatch" in output
+
+
+@pytest.mark.parametrize("unreadable", [False, True])
+def test_missing_or_unreadable_vendored_manifest_alerts(audit, unreadable):
+    manifest = audit.root / "config/qf-drift-vendored.txt"
+    manifest.unlink()
+    if unreadable:
+        manifest.mkdir()
+    result = audit.run(wrapper=True)
+    assert result.returncode == 1
+    assert "config/qf-drift-vendored.txt unreadable" in audit.alerts.read_text()
+    assert "FAIL findings=0" in audit.log.read_text()
+
+
+def test_unreadable_governed_repo_is_an_audit_error(audit, monkeypatch, capsys):
+    target = "qf-canary/qf-restore-canary"
+    (audit.root / "config/qf-drift-vendored.txt").write_text(target + "\n")
+    source = f"/api/v1/repos/bill/{REFINERY}/git"
+    api = {
+        **{f"/api/v1/repos/bill/{repo}/branch_protections": rules
+           for repo, rules in audit.rules.items()},
+        f"{source}/trees/main": {
+            "tree": [{"path": "docs/quality-framework/gates/check.sh", "type": "blob",
+                      "sha": "ref", "mode": "100755"}], "truncated": False,
+        },
+        f"{source}/blobs/ref": {"encoding": "base64", "content": "YQ=="},
+    }
+
+    def open_request(request, timeout):
+        path = urlsplit(request.full_url).path
+        if path == f"/api/v1/repos/{target}/git/trees/main":
+            raise HTTPError(request.full_url, 403, "Forbidden", {}, BytesIO())
+        return BytesIO(json.dumps(api[path]).encode())
+
+    for key, value in audit.env.items():
+        monkeypatch.setenv(key, value)
+    monkeypatch.delenv("QF_DRIFT_REPOS", raising=False)
+    script = audit.root / "scripts/qf_drift_audit.py"
+    main = runpy.run_path(str(script))["main"]
+    monkeypatch.setitem(main.__globals__, "build_opener", lambda _: SimpleNamespace(open=open_request))
+    monkeypatch.setattr(sys, "argv", [str(script), "--update-baseline"])
+    assert main() == 0
+    capsys.readouterr()
+
+    monkeypatch.setattr(sys, "argv", [str(script)])
+    assert main() == 1
+    assert capsys.readouterr().out.strip() == f"{target} main gate files unreadable: HTTP 403"
+    assert "FAIL findings=0" in audit.log.read_text()

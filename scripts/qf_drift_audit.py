@@ -134,7 +134,10 @@ def gate_files(repo, subpath, token):
                 blob = gitea_json(repo, f"git/blobs/{blob_sha}", token, section)
                 if blob["encoding"] != "base64":
                     raise ValueError
-                files[relative] = b64decode("".join(blob["content"].split()), validate=True)
+                mode = entry["mode"]
+                if mode not in {"100644", "100755", "120000"}:
+                    raise ValueError
+                files[relative] = (mode, b64decode("".join(blob["content"].split()), validate=True))
             if not truncated:
                 return files
             page += 1
@@ -144,15 +147,14 @@ def gate_files(repo, subpath, token):
 
 def gate_digest(files):
     digest = sha256()
-    for path, content in sorted(files.items()):
-        for value in (path.encode("utf-8"), content):
+    for path, (mode, content) in sorted(files.items()):
+        for value in (path.encode("utf-8"), mode.encode("ascii"), content):
             digest.update(len(value).to_bytes(8, "big"))
             digest.update(value)
     return digest.digest()
 
 
-def compare_vendored(vendored, token):
-    governed = configured_vendored()
+def compare_vendored(governed, vendored, token):
     targets = governed | dict(vendored)
     findings, info = [], []
     if not targets:
@@ -169,10 +171,18 @@ def compare_vendored(vendored, token):
             continue
         if gate_digest(files) == source_digest:
             continue
+        changed = []
+        for path in sorted(files.keys() & source.keys()):
+            if files[path] == source[path]:
+                continue
+            source_mode, _ = source[path]
+            vendored_mode, _ = files[path]
+            detail = f"{path} (mode {source_mode} -> {vendored_mode})" if source_mode != vendored_mode else path
+            changed.append(detail)
         differences = {
             "added": files.keys() - source.keys(),
             "removed": source.keys() - files.keys(),
-            "changed": {path for path in files.keys() & source.keys() if files[path] != source[path]},
+            "changed": changed,
         }
         details = "; ".join(f"{kind}: {', '.join(sorted(paths))}"
                             for kind, paths in differences.items() if paths)
@@ -303,10 +313,8 @@ def configured_vendored():
         lines = VENDORED_FILE.read_text(encoding="utf-8").splitlines()
         return dict(vendored_target(entry) for line in lines
                     if (entry := line.split("#", 1)[0].strip()))
-    except FileNotFoundError:
-        return {}
     except (OSError, ValueError, argparse.ArgumentTypeError):
-        raise AuditError("vendored gate configuration unreadable") from None
+        raise AuditError("config/qf-drift-vendored.txt unreadable") from None
 
 
 def configured_repos():
@@ -325,6 +333,7 @@ def configured_repos():
 def audit(update, token, vendored=()):
     if not token:
         raise AuditError("GITEA_TOKEN is required")
+    governed = configured_vendored()
     repos = list(dict.fromkeys(name.strip() for name in configured_repos() if name.strip()))
     if not all(re.fullmatch(r"[A-Za-z0-9_.-]+", repo) for repo in repos):
         raise AuditError("invalid QF_DRIFT_REPOS")
@@ -362,7 +371,7 @@ def audit(update, token, vendored=()):
         names = sorted({line.split("|", 2)[1].strip() for line in added | removed
                         if line.count("|") >= 2})
         findings.append(f"runners: +{len(added)} -{len(removed)} (names: {', '.join(names)})")
-    gate_findings, info = compare_vendored(vendored, token)
+    gate_findings, info = compare_vendored(governed, vendored, token)
     findings.extend(gate_findings)
     return findings + info, len(findings), len(added), len(removed)
 
