@@ -21,9 +21,10 @@ FLAGGED = [{
 }]
 
 
-def make(tmp_path, flagged=FLAGGED, audit_exit=0, alert_result="SENT"):
+def make(tmp_path, flagged=FLAGGED, audit_exit=0, alert_result="SENT", canary_flagged=()):
     audit = tmp_path / "audit.sh"
-    audit.write_text("""printf '%s\\0' "$@" > "$AUDIT_ARGV"
+    audit.write_text("""printf '%s\\0' "$@" > "$AUDIT_ARGV-$2"
+if [ "$2" = qf-canary ]; then AUDIT_JSON=$CANARY_JSON; fi
 while [ "$#" -gt 0 ]; do
     if [ "$1" = --json ]; then
         printf '%s\\n' "$AUDIT_JSON" > "${2:?missing JSON path}" || exit 98
@@ -47,6 +48,7 @@ printf '%s\\n' "$ALERT_RESULT"
         GITEA_TOKEN="dummy",
         AUDIT_ARGV=str(tmp_path / "audit-argv"),
         AUDIT_JSON=json.dumps(flagged),
+        CANARY_JSON=json.dumps(canary_flagged),
         AUDIT_EXIT=str(audit_exit),
         ALERT_LOG=str(tmp_path / "alerts"),
         ALERT_RESULT=alert_result,
@@ -134,7 +136,7 @@ def test_missing_gitea_token_alerts_failure(tmp_path):
     assert r.returncode == 1, r.stdout + r.stderr
     message, = alerts(tmp_path)
     assert "no Gitea token" in message
-    assert not (tmp_path / "audit-argv").exists()
+    assert not list(tmp_path.glob("audit-argv-*"))
 
 
 def test_bad_argument_exits_with_usage_error(tmp_path):
@@ -150,11 +152,28 @@ def test_audit_receives_lookback_date_and_default_repos(tmp_path):
     r = run(tmp_path, env)
     after = date.today()
     assert r.returncode == 0, r.stdout + r.stderr
-    argv = (tmp_path / "audit-argv").read_text().split("\0")[:-1]
+    argv = (tmp_path / "audit-argv-bill").read_text().split("\0")[:-1]
     assert argv[argv.index("--since") + 1] in {
         (today - timedelta(days=days)).isoformat() for today in (before, after)
     }
     assert argv[argv.index("--repos") + 1] == "Uncle-J-s-Refinery,spore"
+
+    canary = (tmp_path / "audit-argv-qf-canary").read_text().split("\0")[:-1]
+    assert canary[:6] == [
+        "--owner", "qf-canary", "--repos", "qf-restore-canary,qf-a2-canary-gates",
+        "--since", argv[argv.index("--since") + 1],
+    ]
+    assert canary[8:] == ["--scoped-required", "qf-canary=qf-canary/qf-a2-canary-gates: QF gate / *"]
+
+
+def test_both_orgs_share_alert_and_seen_list(tmp_path):
+    canary_repo = "qf-canary/qf-a2-canary-gates"
+    env = make(tmp_path, canary_flagged=[{**FLAGGED[0], "repo": canary_repo}])
+    r = run(tmp_path, env)
+    assert r.returncode == 0, r.stdout + r.stderr
+    message, = alerts(tmp_path)
+    assert KEY in message and f"{canary_repo}#5" in message
+    assert seen(tmp_path) == [KEY, f"{canary_repo}#5"]
 
 
 def test_install_cron_adds_tagged_line_once_and_keeps_other_jobs(tmp_path):

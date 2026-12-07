@@ -70,12 +70,12 @@ def get_list(get, path):
     return items
 
 
-def paginated(get, path):
+def paginated(get, path, *, until_empty=False):
     separator = "&" if "?" in path else "?"
     page = 1
     while True:
         items = get_list(get, f"{path}{separator}limit=50&page={page}")
         yield from items
-        if len(items) < 50:
+        if not items or (not until_empty and len(items) < 50):
             return
         page += 1

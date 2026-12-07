@@ -137,9 +137,9 @@ def _save_rule(owner: str, repo: str, pr_number: int, rule: dict) -> Path:
     bg_dir = root / "break-glass"
     _ensure_private_dir(bg_dir)
 
-    ts = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    ts = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S.%fZ")
     saved_path = bg_dir / f"{ts}-{owner}-{repo}-{pr_number}.json"
-    fd = os.open(saved_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    fd = os.open(saved_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
             json.dump(rule, fh, indent=2)

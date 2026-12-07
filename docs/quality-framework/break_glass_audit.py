@@ -14,6 +14,7 @@ else:
     from gates.common import gitea_get, get_list, paginated, repo_endpoint
 
 
+BOOTSTRAP_MARKER = "Merged-by: gate_bootstrap.py"
 MERGE_MARKERS = {"Merged-by: gitea_pr.py", "Merged-by: break_glass.py"}
 RAW_MERGE_CUTOFF = datetime(2026, 12, 7, tzinfo=timezone.utc)
 
@@ -21,7 +22,9 @@ RAW_MERGE_CUTOFF = datetime(2026, 12, 7, tzinfo=timezone.utc)
 def record_numbers(directory, owner, repo):
     qualified = f"{owner}/{repo}"
     # Saved rule snapshots contain only the rule. The filename identifies the PR.
-    snapshot = re.compile(rf"\d{{8}}T\d{{6}}Z-{re.escape(owner)}-{re.escape(repo)}-(\d+)\.json")
+    snapshot = re.compile(
+        rf"\d{{8}}T\d{{6}}(?:\.\d{{6}})?Z-{re.escape(owner)}-{re.escape(repo)}-(\d+)\.json"
+    )
     numbers = set()
     for path in directory.glob("*.json"):
         record = json.loads(path.read_text(encoding="utf-8"))
@@ -42,7 +45,7 @@ def timestamp(value):
     return result
 
 
-def flags_for(get, endpoint, pr, rule, merged_at, records):
+def flags_for(get, endpoint, pr, rule, merged_at, records, scoped_required=()):
     flags = []
     number = pr["number"]
     patterns = (rule.get("protected_file_patterns") or "").split(";")
@@ -52,32 +55,70 @@ def flags_for(get, endpoint, pr, rule, merged_at, records):
         if any(fnmatchcase(file["filename"], pattern) for file in files for pattern in patterns):
             flags.append("protected_file")
     required = rule.get("status_check_contexts") if rule.get("enable_status_check") else ()
-    if required:
+    if required or scoped_required:
         sha = quote(pr["head"]["sha"], safe="")
-        statuses = paginated(get, f"{endpoint}/commits/{sha}/statuses")
-        successful = {
-            status["context"] for status in statuses
-            if status.get("state", status.get("status")) == "success"
-            and timestamp(status["created_at"]) <= merged_at
-        }
-        if set(required) - successful:
+        successful = set()
+        latest = {}
+        for status in paginated(get, f"{endpoint}/commits/{sha}/statuses", until_empty=True):
+            created = timestamp(status["created_at"])
+            if created > merged_at:
+                continue
+            context = status["context"]
+            state = status.get("state", status.get("status"))
+            if state == "success":
+                successful.add(context)
+            if context not in latest or created > latest[context][0]:
+                latest[context] = (created, {state})
+            elif created == latest[context][0]:
+                latest[context][1].add(state)
+
+        if set(required or ()) - successful:
             flags.append("missing_status")
+        for pattern in scoped_required:
+            matching = {context: states for context, (_, states) in latest.items()
+                        if fnmatchcase(context, pattern)}
+            if not matching or any(len(states) == 1 and states != {"success"}
+                                   for states in matching.values()):
+                flags.append(f"missing_status: {pattern}")
+            for context, states in sorted(matching.items()):
+                if len(states) > 1:
+                    flag = f"ambiguous_status: {context}"
+                    if flag not in flags:
+                        flags.append(flag)
     if number in records:
         flags.append("break_glass_record")
-    if (pr.get("base") or {}).get("ref") == "main" and merged_at >= RAW_MERGE_CUTOFF:
-        merge_sha = pr.get("merge_commit_sha")
-        if not merge_sha:
+    message = ""
+    if merge_sha := pr.get("merge_commit_sha"):
+        commit = get(f"{endpoint}/git/commits/{quote(merge_sha, safe='')}") or {}
+        message = (commit.get("commit") or {}).get("message") or commit.get("message") or ""
+    if BOOTSTRAP_MARKER in message:
+        flags.append("gate_bootstrap")
+    elif (pr.get("base") or {}).get("ref") == "main" and merged_at >= RAW_MERGE_CUTOFF:
+        if MERGE_MARKERS.isdisjoint(line.strip() for line in message.splitlines()):
             flags.append("raw_merge")
-        else:
-            commit = get(f"{endpoint}/git/commits/{quote(merge_sha, safe='')}") or {}
-            message = (commit.get("commit") or {}).get("message") or commit.get("message") or ""
-            if MERGE_MARKERS.isdisjoint(line.strip() for line in message.splitlines()):
-                flags.append("raw_merge")
     return flags
+
+
+def bootstrap_records(path, owner):
+    try:
+        log = path.open(encoding="utf-8")
+    except FileNotFoundError:
+        return {}
+    with log:
+        records = {}
+        for line in log:
+            entry = json.loads(line)
+            if entry.get("kind") == "gate-bootstrap" and entry.get("owner") == owner:
+                key = (entry["repo"], entry["pr"], entry["head"])
+                if entry.get("merged") or not records.get(key, {}).get("merged"):
+                    records[key] = entry
+        return records
 
 
 def audit(args, get):
     since = datetime.combine(args.since, time.min, tzinfo=timezone.utc)
+    scoped_required = [pattern for owner, pattern in args.scoped_required if owner == args.owner]
+    bootstrap_log = bootstrap_records(args.records.parent / "break-glass.log", args.owner)
     flagged = []
     for repo in args.repos.split(","):
         repo = repo.strip()
@@ -93,21 +134,35 @@ def audit(args, get):
             branch = pr["base"]["ref"]
             rule = next((rule for rule in rules
                          if branch in (rule.get("rule_name"), rule.get("branch_name"))), {})
-            flags = flags_for(get, endpoint, pr, rule, merged_at, records)
+            flags = flags_for(get, endpoint, pr, rule, merged_at, records, scoped_required)
             if flags:
                 # The PR list leaves merged_by empty on Gitea 1.27; the single-PR GET fills it (checked on #486).
                 merged_by = (pr.get("merged_by") or {}).get("login")
                 if not merged_by:
                     single = get(f"{endpoint}/pulls/{pr['number']}")
                     merged_by = ((single or {}).get("merged_by") or {}).get("login")
-                flagged.append({
+                entry = {
                     "repo": f"{args.owner}/{repo}",
                     "pr": pr["number"],
                     "merged_at": pr["merged_at"],
                     "merged_by": merged_by or "unknown",
                     "flags": flags,
-                })
+                }
+                if "gate_bootstrap" in flags:
+                    record = bootstrap_log.get((repo, pr["number"], pr["head"]["sha"]))
+                    if record is not None:
+                        if "break_glass_record" not in flags:
+                            flags.append("break_glass_record")
+                        entry["break_glass_record"] = record
+                flagged.append(entry)
     return flagged
+
+
+def scoped_requirement(value):
+    owner, separator, pattern = value.partition("=")
+    if not separator or not owner.strip() or not pattern.strip():
+        raise argparse.ArgumentTypeError("expected <owner>=<glob>")
+    return owner, pattern
 
 
 def main(argv=None, *, api=None):
@@ -117,6 +172,8 @@ def main(argv=None, *, api=None):
     parser.add_argument("--since", type=date.fromisoformat, required=True)
     parser.add_argument("--records", type=Path,
                         default=Path.home() / ".local/state/quality-framework/break-glass")
+    parser.add_argument("--scoped-required", action="append", type=scoped_requirement, default=[],
+                        metavar="<owner>=<glob>", help="Required scoped status glob (repeatable)")
     parser.add_argument("--json", type=Path)
     args = parser.parse_args(argv)
     try:
