@@ -1,10 +1,17 @@
-"""Fetch hashed wheels when needed and run the fast tests without network access."""
+"""Run fast tests without network access.
 
+Use --stream when the Docker daemon cannot bind-mount the job's checkout.
+Use prefetch with the base lock to populate the offline wheel cache.
+"""
+
+from concurrent.futures import ThreadPoolExecutor
 from hashlib import sha256
 import os
 from pathlib import Path
 import re
 import subprocess
+import sys
+import tarfile
 from tempfile import TemporaryDirectory
 import tomllib
 from uuid import uuid4
@@ -72,12 +79,126 @@ def lock_requirements(lock_bytes):
     return "".join(pins)
 
 
+def sandbox_env():
+    env = {key: value for key, value in os.environ.items()
+           if key != "GITEA_TOKEN" and not key.startswith("PIP_")}
+    env["PIP_CONFIG_FILE"] = os.devnull
+    return env
+
+
+def download_wheels(run, requirements, wheels, version, env):
+    return run(
+        ["python3", "-m", "pip", "download", "--isolated", "--only-binary=:all:", "--require-hashes",
+         "--no-deps", *target_args(version), "-r", str(requirements), "-d", str(wheels)],
+        cwd=requirements.parent, text=True, capture_output=True, env=env, timeout=1800,
+    )
+
+
+def _fetch_lock(run, lock_bytes, cache, prefix, version):
+    """Download one lockfile's hashed, binary-only wheels into cache/<prefix>-<sha256 of the lock>, atomically.
+    The pip log goes to stdout (the job output), so what was fetched is on record."""
+    contents = registry_requirements(lock_requirements(lock_bytes))
+    wheels = cache / f"{prefix}-{sha256(lock_bytes).hexdigest()}"
+    if wheels.is_dir():
+        print(f"prefetch {prefix}: cache {wheels.name} already present")
+        return wheels, None
+    cache.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(dir=cache) as temp:
+        work = Path(temp)
+        requirements = work / "requirements.txt"
+        requirements.write_text(contents, encoding="utf-8")
+        pending = work / "wheels"
+        pending.mkdir()
+        downloaded = download_wheels(run, requirements, pending, version, sandbox_env())
+        print(f"prefetch {prefix}: pip download exit {downloaded.returncode}")
+        for line in ((downloaded.stdout or "") + (downloaded.stderr or "")).splitlines():
+            print(f"prefetch {prefix}: {line}")
+        if downloaded.returncode:
+            return wheels, f"{prefix} wheel download failed (exit {downloaded.returncode})"
+        try:
+            pending.rename(wheels)
+        except OSError:
+            if not wheels.is_dir():
+                raise
+    return wheels, None
+
+
+def prefetch(argv, run):
+    """The trusted fetch stage, run by the gate workflow BEFORE the offline sandbox: the base lock's wheels, and,
+    when the PR's lockfile differs (--pr-lock), the PR lock's wheels too (hash-pinned, binary-only, no sdists)."""
+    parser = gate_parser()
+    parser.add_argument("--base-lock", type=Path, required=True)
+    parser.add_argument("--pr-lock", type=Path)
+    parser.add_argument("--cache-dir", type=Path, required=True)
+    parser.add_argument("--target-python")
+    args = parser.parse_args(argv)
+    try:
+        section = load_config(args.config).get("fast_tests", {})
+        version = args.target_python if args.target_python is not None else section.get(
+            "target_python", DEFAULT_TARGET_PYTHON,
+        )
+        target_args(version)
+        cache = args.cache_dir.resolve()
+        base_bytes = args.base_lock.read_bytes()
+        wheels, error = _fetch_lock(run, base_bytes, cache, "base", version)
+        if error:
+            return FAIL, error
+        ready = [wheels.name]
+        if args.pr_lock is not None:
+            pr_bytes = args.pr_lock.read_bytes()
+            if pr_bytes != base_bytes:
+                pr_wheels, error = _fetch_lock(run, pr_bytes, cache, "pr", version)
+                if error:
+                    return FAIL, error
+                ready.append(pr_wheels.name)
+    except subprocess.TimeoutExpired:
+        return FAIL, "wheel download timed out"
+    except (OSError, ValueError) as exc:
+        return FAIL, str(exc)
+    return PASS, "wheel cache ready: " + ", ".join(ready)
+
+
+def write_archive(output, repo, wheels, requirements):
+    def repo_filter(member):
+        relative = Path(member.name).relative_to("src")
+        if ".git" in relative.parts:
+            return None
+        if member.issym() and not (repo / relative).resolve().is_relative_to(repo):
+            raise ValueError(f"symlink points outside the checkout: {relative}")
+        return member
+
+    with output, tarfile.open(fileobj=output, mode="w|") as archive:
+        archive.add(repo, arcname="src", filter=repo_filter)
+        if wheels is not None:
+            archive.add(wheels, arcname="wheels", recursive=False)
+            for wheel in sorted(wheels.glob("*.whl")):
+                if wheel.is_file() and not wheel.is_symlink():
+                    archive.add(wheel, arcname=f"wheels/{wheel.name}")
+        # The container checks for this last member before using the extracted tree.
+        archive.add(requirements, arcname="gate-requirements.txt")
+
+
+def run_streamed(run, docker, repo, wheels, requirements, **kwargs):
+    read_fd, write_fd = os.pipe()
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        writer = executor.submit(write_archive, os.fdopen(write_fd, "wb"), repo, wheels, requirements)
+        with os.fdopen(read_fd, "rb") as stream:
+            result = run(docker, stdin=stream, **kwargs)
+        try:
+            writer.result()
+        except BrokenPipeError:
+            if result.returncode == 0:
+                raise ValueError("sandbox closed stdin before receiving the archive") from None
+        return result
+
+
 def evaluate(argv, run):
     parser = gate_parser()
     parser.add_argument("--repo-dir", type=Path, required=True)
     parser.add_argument("--base-lock", type=Path, required=True)
     parser.add_argument("--cache-dir", type=Path, required=True)
     parser.add_argument("--network-off", action="store_true")
+    parser.add_argument("--stream", action="store_true")
     parser.add_argument("--image", default=DEFAULT_IMAGE)
     args = parser.parse_args(argv)
     section = load_config(args.config).get("fast_tests")
@@ -90,13 +211,19 @@ def evaluate(argv, run):
     repo = args.repo_dir.resolve()
     cache = args.cache_dir.resolve()
     lockfile = section.get("lockfile")
-    env = {key: value for key, value in os.environ.items()
-           if key != "GITEA_TOKEN" and not key.startswith("PIP_")}
-    env["PIP_CONFIG_FILE"] = os.devnull
+    env = sandbox_env()
     with TemporaryDirectory() as temp:
         work = Path(temp)
         mounts = []
-        script = "cp -R /src/. /work/ && "
+        requirements = work / "requirements.txt"
+        source_dir = "/in/src" if args.stream else "/src"
+        wheel_dir = "/in/wheels" if args.stream else "/wheels"
+        requirements_file = "/in/gate-requirements.txt" if args.stream else "/tmp/gate-requirements.txt"
+        script = ""
+        if args.stream:
+            requirements.touch()
+            script = f"tar -x -C /in && test -f {requirements_file} && "
+        script += f"cp -R {source_dir}/. /work/ && "
         wheels = work
         if lockfile is not None:
             relative_lock = Path(lockfile)
@@ -106,27 +233,24 @@ def evaluate(argv, run):
             base_bytes = args.base_lock.read_bytes()
             pr_bytes = pr_lock.read_bytes()
             changed = pr_bytes != base_bytes
-            if changed and args.network_off:
-                return FAIL, "deps changed; needs network for the fetch stage"
-
             prefix = "pr" if changed else "base"
             wheels = cache / f"{prefix}-{sha256(pr_bytes).hexdigest()}"
+            # A changed lockfile is fetched by the trusted prefetch stage (`prefetch --pr-lock`) before the gate;
+            # with --network-off the gate only uses that cache and never downloads itself.
+            if changed and args.network_off and not wheels.is_dir():
+                return FAIL, "deps changed; run the prefetch stage with --pr-lock first"
             if not changed and not wheels.is_dir():
                 return FAIL, "base wheel cache missing"
 
-            requirements = work / "requirements.txt"
             try:
                 contents = registry_requirements(lock_requirements(pr_bytes))
             except ValueError as exc:
                 return FAIL, str(exc)
             requirements.write_text(contents, encoding="utf-8")
-            if changed:
+            if changed and not wheels.is_dir():
                 wheels.mkdir(parents=True, exist_ok=True)
-                downloaded = run(
-                    ["python3", "-m", "pip", "download", "--isolated", "--only-binary=:all:", "--require-hashes",
-                     "--no-deps", *target_args(section.get("target_python", DEFAULT_TARGET_PYTHON)),
-                     "-r", str(requirements), "-d", str(wheels)],
-                    cwd=work, text=True, capture_output=True, env=env, timeout=1800,   # agy 12-04: no unbounded fetch
+                downloaded = download_wheels(
+                    run, requirements, wheels, section.get("target_python", DEFAULT_TARGET_PYTHON), env,
                 )
                 if downloaded.returncode:
                     return FAIL, f"wheel download failed (exit {downloaded.returncode})"
@@ -137,30 +261,37 @@ def evaluate(argv, run):
             # sys.path, no PYTHON* env) and cwd / for the setup steps.
             script += (
                 "(cd / && python3 -I -m venv /tmp/gate-venv && "
-                "/tmp/gate-venv/bin/python -I -m pip install --no-index --find-links /wheels --require-hashes "
-                "--only-binary=:all: -r /tmp/gate-requirements.txt) && "
+                f"/tmp/gate-venv/bin/python -I -m pip install --no-index --find-links {wheel_dir} --require-hashes "
+                f"--only-binary=:all: -r {requirements_file}) && "
                 "export PATH=/tmp/gate-venv/bin:$PATH && "
             )
 
+        if args.stream:
+            inputs = ["-i", "--tmpfs", "/in:exec,mode=1777"]
+        else:
+            inputs = ["-v", f"{repo}:/src:ro"]
+            # Hide .git directories, which may hold secrets. Docker cannot mount tmpfs over a worktree's .git file.
+            if (repo / ".git").is_dir():
+                inputs += ["--mount", "type=tmpfs,destination=/src/.git"]
+            inputs += ["-v", f"{wheels}:/wheels:ro", *mounts]
         container = f"qf-fast-tests-{uuid4().hex}"
         docker = [
             "docker", "run", "--rm", "--name", container, "--network", "none", "--read-only", "--pull", "never",
-            # Hardening (manager review of #487): unprivileged user, no capabilities, no privilege gain, bounded
-            # processes and memory; the tmpfs mounts are world-writable so uid 65534 can build its venv there.
             "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--user", "65534:65534",
             "--pids-limit", "512", "--memory", "4g", "-e", "HOME=/tmp",
-            "--tmpfs", "/work:exec,mode=1777", "--tmpfs", "/tmp:exec,mode=1777", "-v", f"{repo}:/src:ro",
-            # agy review 12-04: hide the checkout's .git (remote URLs or credentials in .git/config could leak
-            # through the failure tail); an empty tmpfs over it inside the read-only bind. A worktree's .git is a
-            # one-line gitdir file (no secrets), and a tmpfs can't be mounted over a file, so only a directory.
-            *(["--mount", "type=tmpfs,destination=/src/.git"] if (repo / ".git").is_dir() else []),
-            "-v", f"{wheels}:/wheels:ro", *mounts, "-w", "/work", args.image,
+            "--tmpfs", "/work:exec,mode=1777", "--tmpfs", "/tmp:exec,mode=1777",
+            *inputs, "-w", "/work", args.image,
             # The configured command is one unit: a ';' inside it can't run a clause after a failed setup step.
             "sh", "-c", script + "{ " + command + "\n}",
         ]
         try:
-            result = run(docker, timeout=timeout * 60, text=True,
-                         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env)
+            options = dict(timeout=timeout * 60, text=True,
+                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env)
+            if args.stream:
+                result = run_streamed(run, docker, repo, wheels if lockfile is not None else None,
+                                      requirements, **options)
+            else:
+                result = run(docker, **options)
         except subprocess.TimeoutExpired:
             # The Docker client can time out while its container is still running.
             try:
@@ -168,6 +299,8 @@ def evaluate(argv, run):
             except (OSError, subprocess.SubprocessError):
                 pass
             return FAIL, f"timed out after {timeout} min"
+        except ValueError as exc:
+            return FAIL, str(exc)
         if result.returncode == 0:
             return PASS, "tests passed"
         tail = " | ".join((result.stdout or "").splitlines()[-5:])
@@ -175,7 +308,10 @@ def evaluate(argv, run):
 
 
 def main(argv=None, runner=subprocess.run):
-    return run_gate("fast_tests", lambda: evaluate(argv, runner))
+    args = sys.argv[1:] if argv is None else argv
+    if args and args[0] == "prefetch":
+        return run_gate("fast_tests", lambda: prefetch(args[1:], runner))
+    return run_gate("fast_tests", lambda: evaluate(args, runner))
 
 
 if __name__ == "__main__":

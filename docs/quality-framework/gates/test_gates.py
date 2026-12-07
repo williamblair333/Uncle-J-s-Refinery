@@ -2,9 +2,10 @@
 
 from contextlib import redirect_stdout
 from hashlib import sha256
-from io import StringIO
+from io import BytesIO, StringIO
 from pathlib import Path
 import subprocess
+import tarfile
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import Mock
@@ -113,11 +114,146 @@ class FastTests(GateTestCase):
         self.assertEqual(self.invoke(fast_tests.main, self.args + ["--network-off"], runner=self.run)[0], 0)
         self.assertIn("type=tmpfs,destination=/src/.git", self.run.call_args.args[0])
 
+    def test_stream_sends_one_archive_without_host_mounts(self):
+        (self.repo / "test.py").write_bytes(b"print(1)\n")
+        (self.repo / "link.py").symlink_to("test.py")
+        git = self.repo / ".git"
+        git.mkdir()
+        (git / "config").write_text("hidden")
+        (self.base_wheels / "demo.whl").write_bytes(b"wheel")
+        captured = []
+
+        def run(args, *, stdin, **kwargs):
+            captured.append((args, stdin.read()))
+            self.assertEqual(kwargs["timeout"], 120)
+            return subprocess.CompletedProcess(args, 0, "")
+
+        self.assertEqual(self.invoke(fast_tests.main, self.args + ["--stream", "--network-off"], runner=run),
+                         (0, "PASS fast_tests: tests passed"))
+        (args, payload), = captured
+        for flag in ("-v", "--volume", "--mount"):
+            self.assertNotIn(flag, args)
+        self.assertIn("-i", args)
+        self.assertIn("--read-only", args)
+        for flag, value in (
+            ("--network", "none"), ("--pull", "never"), ("--cap-drop", "ALL"),
+            ("--security-opt", "no-new-privileges"), ("--user", "65534:65534"),
+            ("--pids-limit", "512"), ("--memory", "4g"), ("-e", "HOME=/tmp"),
+        ):
+            self.assertEqual(args[args.index(flag) + 1], value)
+        self.assertEqual([args[index + 1] for index, arg in enumerate(args) if arg == "--tmpfs"],
+                         ["/work:exec,mode=1777", "/tmp:exec,mode=1777", "/in:exec,mode=1777"])
+        self.assertTrue(args[-1].startswith("tar -x -C /in && "))
+        self.assertIn("cp -R /in/src/. /work/", args[-1])
+        self.assertIn("(cd / && python3 -I -m venv /tmp/gate-venv && ", args[-1])
+        self.assertIn("/tmp/gate-venv/bin/python -I -m pip install --no-index --find-links /in/wheels", args[-1])
+        self.assertIn("-r /in/gate-requirements.txt", args[-1])
+        with tarfile.open(fileobj=BytesIO(payload)) as archive:
+            self.assertEqual(set(archive.getnames()),
+                             {"src", "src/test.py", "src/link.py", "src/uv.lock",
+                              "wheels", "wheels/demo.whl", "gate-requirements.txt"})
+            self.assertTrue(archive.getmember("src/link.py").issym())
+            self.assertEqual(archive.extractfile("src/test.py").read(), b"print(1)\n")
+            self.assertEqual(archive.extractfile("wheels/demo.whl").read(), b"wheel")
+            self.assertEqual(archive.extractfile("gate-requirements.txt").read(),
+                             f"demo==1.0 --hash=sha256:{'a' * 64}\n".encode())
+
+    def test_stream_refuses_external_symlink(self):
+        (self.root / "private").write_bytes(b"private content")
+        (self.repo / "escape").symlink_to("../private")
+
+        def run(args, *, stdin, **kwargs):
+            self.assertNotIn(b"private content", stdin.read())
+            return subprocess.CompletedProcess(args, 1, "")
+
+        self.assertEqual(self.invoke(fast_tests.main, self.args + ["--stream"], runner=run),
+                         (1, "FAIL fast_tests: symlink points outside the checkout: escape"))
+
+    def test_stream_without_lock_omits_wheels_and_worktree_git_file(self):
+        self.config.write_text("[fast_tests]\ncommand = \"python -c 'print(1)'\"\ntimeout_min = 1\n")
+        (self.repo / ".git").write_text("gitdir: /host/worktree")
+        (self.repo / "uv.lock").unlink()
+
+        def run(args, *, stdin, **kwargs):
+            with tarfile.open(fileobj=BytesIO(stdin.read())) as archive:
+                self.assertEqual(archive.getnames(), ["src", "gate-requirements.txt"])
+                self.assertEqual(archive.extractfile("gate-requirements.txt").read(), b"")
+            self.assertNotIn("venv", args[-1])
+            return subprocess.CompletedProcess(args, 0, "")
+
+        self.assertEqual(self.invoke(fast_tests.main, self.args + ["--stream"], runner=run)[0], 0)
+
+    def test_prefetch_populates_cache_from_base_only(self):
+        self.base_wheels.rmdir()
+        self.lock.write_text("invalid PR lock")
+        self.target = "3.12"
+
+        def run(args, **kwargs):
+            result = self.command(args, **kwargs)
+            (Path(args[-1]) / "demo.whl").write_bytes(b"wheel")
+            return result
+
+        args = ["prefetch", *self.config_args, "--base-lock", str(self.base_lock),
+                "--cache-dir", str(self.cache), "--target-python", self.target]
+        with redirect_stdout(StringIO()):
+            self.assertEqual(fast_tests.main(args, runner=run), 0)
+        self.assertEqual(self.requirements, f"demo==1.0 --hash=sha256:{'a' * 64}\n")
+        self.assertEqual((self.base_wheels / "demo.whl").read_bytes(), b"wheel")
+        self.lock.write_text(self.base_contents)
+        self.assertEqual(self.invoke(fast_tests.main, self.args + ["--network-off"], runner=self.run)[0], 0)
+
     def test_changed_lock_requires_network(self):
         self.lock.write_bytes(b"new lock")
         self.assertEqual(self.invoke(fast_tests.main, self.args + ["--network-off"], runner=self.run),
-                         (1, "FAIL fast_tests: deps changed; needs network for the fetch stage"))
+                         (1, "FAIL fast_tests: deps changed; run the prefetch stage with --pr-lock first"))
         self.run.assert_not_called()
+
+    def test_prefetch_pr_lock_then_offline_gate_uses_it(self):
+        # The trusted prefetch stage fetches the CHANGED PR lock's wheels (logged); the offline gate then uses that
+        # cache and never downloads anything itself.
+        pr_contents = self.package("demo", "2.0", hashes=("b",))
+        self.lock.write_text(pr_contents)
+        fetched = []
+
+        def run(args, **kwargs):
+            result = self.command(args, **kwargs)
+            if "download" in args:
+                fetched.append(args[-1])
+                (Path(args[-1]) / "demo.whl").write_bytes(b"wheel")
+            return result
+
+        out = StringIO()
+        args = ["prefetch", *self.config_args, "--base-lock", str(self.base_lock), "--pr-lock", str(self.lock),
+                "--cache-dir", str(self.cache)]
+        with redirect_stdout(out):
+            self.assertEqual(fast_tests.main(args, runner=run), 0)
+        self.assertIn("prefetch pr: pip download exit 0", out.getvalue())
+        pr_dir = self.cache / f"pr-{sha256(pr_contents.encode()).hexdigest()}"
+        self.assertTrue((pr_dir / "demo.whl").is_file())
+        calls = []
+
+        def gate_run(args, **kwargs):
+            calls.append(args)
+            return subprocess.CompletedProcess(args, 0, "")
+
+        self.assertEqual(self.invoke(fast_tests.main, self.args + ["--network-off"], runner=gate_run)[0], 0)
+        self.assertFalse([c for c in calls if "download" in c], "the offline gate must not download")
+
+    def test_prefetch_pr_lock_identical_to_base_fetches_once(self):
+        self.lock.write_text(self.base_contents)
+        downloads = []
+
+        def run(args, **kwargs):
+            result = self.command(args, **kwargs)
+            downloads.append(args[-1])
+            (Path(args[-1]) / "demo.whl").write_bytes(b"wheel")
+            return result
+
+        args = ["prefetch", *self.config_args, "--base-lock", str(self.base_lock), "--pr-lock", str(self.lock),
+                "--cache-dir", str(self.cache)]
+        with redirect_stdout(StringIO()):
+            self.assertEqual(fast_tests.main(args, runner=run), 0)
+        self.assertLessEqual(len(downloads), 1)
 
     def test_changed_lock_fetches_hashed_wheels(self):
         self.lock.write_text(
@@ -303,8 +439,27 @@ class WaiverTests(GateTestCase):
                      "--today", "2026-12-04"]
         self.approval = {"user": {"login": "bill"}, "state": "APPROVED", "commit_id": "current"}
         self.api = Mock(return_value=[self.approval])
+        self.git("init", "--quiet")
+        self.git("config", "user.name", "Gate tests")
+        self.git("config", "user.email", "tests@example.invalid")
+        (self.repo / "code.py").write_text("print(1)\n")
+        self.covered = self.commit("Initial code")
+        self.set_head(self.covered)
 
-    def write_waiver(self, name="lint", head="current", expiry="2026-12-05"):
+    def git(self, *args):
+        return subprocess.run(["git", *args], cwd=self.repo, check=True, capture_output=True, text=True).stdout.strip()
+
+    def commit(self, message):
+        self.git("add", "--all")
+        self.git("commit", "--quiet", "-m", message)
+        return self.git("rev-parse", "HEAD")
+
+    def set_head(self, head):
+        self.args[self.args.index("--head-sha") + 1] = head
+        self.approval["commit_id"] = head
+
+    def write_waiver(self, name="lint", head=None, expiry="2026-12-05"):
+        head = self.covered if head is None else head
         (self.directory / f"{name}.toml").write_text(
             f'check = "{name}"\npr = 4\nhead_sha = "{head}"\nreason = "accepted"\n'
             f'approver = "bill"\nexpires = {expiry}\n', encoding="utf-8",
@@ -312,6 +467,7 @@ class WaiverTests(GateTestCase):
 
     def test_valid_waiver_matches_exactly(self):
         self.write_waiver()
+        self.set_head(self.commit("Add waiver"))
         code, text = self.invoke(waivers.main, self.args, api=self.api)
         self.assertEqual(code, 0)
         self.assertIn("waived checks: lint", text)
@@ -326,14 +482,28 @@ class WaiverTests(GateTestCase):
         self.assertFalse(waivers.waived("lint"))
         self.api.assert_not_called()
 
-    def test_wrong_head(self):
-        self.write_waiver(head="old")
+    def test_code_change_after_covered_commit(self):
+        self.write_waiver()
+        self.commit("Add waiver")
+        (self.repo / "code.py").write_text("print(2)\n")
+        self.set_head(self.commit("Change code"))
         self.assertEqual(self.invoke(waivers.main, self.args, api=self.api),
-                         (1, "FAIL waivers: lint.toml: head_sha does not match"))
+                         (1, "FAIL waivers: lint.toml: changes after the waiver's commit: code.py"))
+
+    def test_covered_commit_is_not_an_ancestor(self):
+        (self.repo / "code.py").write_text("print(2)\n")
+        unrelated = self.commit("Change on another branch")
+        self.git("checkout", "--quiet", "--detach", self.covered)
+        self.write_waiver(head=unrelated)
+        self.set_head(self.commit("Add waiver"))
+        self.assertEqual(self.invoke(waivers.main, self.args, api=self.api),
+                         (1, "FAIL waivers: lint.toml: head_sha is not an ancestor of the current head"))
 
     def test_other_user_or_older_approval(self):
         self.write_waiver()
-        for review in (dict(self.approval, user={"login": "someone"}), dict(self.approval, commit_id="old")):
+        self.set_head(self.commit("Add waiver"))
+        for review in (dict(self.approval, user={"login": "someone"}),
+                       dict(self.approval, commit_id=self.covered)):
             with self.subTest(review=review):
                 self.api.return_value = [review]
                 self.assertEqual(self.invoke(waivers.main, self.args, api=self.api),
