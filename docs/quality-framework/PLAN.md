@@ -83,6 +83,10 @@ Changing the tier takes its own PR, approved by William.
 
 Each stage must pass before the next starts.
 
+**Exception (William, 2026-12-07):** Stage 2's trial may run alongside Stage 1's. Stage 2 is qf-voice's
+next feature (v2), with its gates in order from the start. Stage 2 still can't pass before Stage 1 does. If
+Stage 1 misses a threshold and the shared gate code changes, the Stage 2 trial restarts from that change.
+
 **Freeze:** no new hooks, skills or guards anywhere until Stage 4. If Stage 1 misses its
 thresholds, fix what was built or roll it back. Never add gates to make up the difference.
 
