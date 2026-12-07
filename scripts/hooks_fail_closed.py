@@ -389,9 +389,6 @@ def _time_limit_hit(signum, frame):
 
 
 def main():
-    if hasattr(signal, "SIGALRM"):
-        signal.signal(signal.SIGALRM, _time_limit_hit)
-        signal.alarm(TIME_LIMIT)
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--settings", type=Path, default=Path.home() / ".claude/settings.json")
     parser.add_argument("--accept-lower", action="store_true")
@@ -471,4 +468,8 @@ def main():
 
 
 if __name__ == "__main__":
+    # Only for the command line: an in-process caller must not inherit a pending SIGALRM.
+    if hasattr(signal, "SIGALRM"):
+        signal.signal(signal.SIGALRM, _time_limit_hit)
+        signal.alarm(TIME_LIMIT)
     sys.exit(main())
