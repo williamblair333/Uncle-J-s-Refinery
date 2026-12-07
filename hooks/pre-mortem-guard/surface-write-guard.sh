@@ -35,12 +35,31 @@ INPUT=$(cat)
 CMD=$(echo "$INPUT" | jq -r '.tool_input.command // empty' 2>/dev/null || echo "")
 [[ -z "$CMD" ]] && exit 0
 
+# Off switches are outside the clearance-token workflow.
+stripped=$(printf '%s' "$CMD" | tr -d "\042\047\134")
+if [[ "$stripped" == *uj-guards* ]]; then
+  echo "BLOCKED: Bash command references the guard off switches." >&2
+  exit 2
+fi
+
+guard_path=$(realpath -- "${BASH_SOURCE[0]}" 2>/dev/null) || exit 2
+source "${guard_path%/*}/write-targets.bash" || exit 2
+write_cwd=$(jq -r '.cwd // empty' <<< "$INPUT")
+if [[ -n "$write_cwd" && "$write_cwd" != /* ]] && command -v cygpath >/dev/null 2>&1; then
+  write_cwd=$(cygpath -u "$write_cwd" 2>/dev/null) || write_cwd=""
+fi
+[[ -n "$write_cwd" ]] || write_cwd="$PWD"
+if references_guard_switch "$CMD"; then
+  echo "BLOCKED: Bash command references the guard off switches." >&2
+  exit 2
+fi
+
 # Surface file extension/path patterns (mirrors is_surface() in edit-surface-guard.sh)
 # (2026-10-23) +service/timer, +.mcp.json, settings.local.json, justfile — the same
 # additions as edit-surface-guard.sh (see its surface-list note). Resolved write
 # targets are checked before using these legacy text patterns.
 SURF_EXT='\.(sh|py|toml|yml|yaml|cfg|ini|service|timer)'
-SURF_PATH='(/hooks/|/scripts/|/features/)'
+SURF_PATH='(/hooks/|/scripts/|/features/|uj-guards/)'
 SURF_FILE='(settings\.json|settings\.local\.json|\.mcp\.json|CLAUDE\.md|Dockerfile|justfile)'
 # What may follow a surface filename: anything that can't continue it, or end of line.
 # (2026-10-22) This used to be a REQUIRED character from [[:space:];|&$"'], so a write
@@ -69,7 +88,7 @@ REDIR_RE=">[>|&]?[[:space:]]*(\"[^\"]*${SURF_EXT}\"|'[^']*${SURF_EXT}'|[^[:space
 SED_RE="(^|[^[:alnum:]_.-])g?sed[\"']?[[:space:]]([^|]*[[:space:]])?[\"']?(-[a-zA-Z]*i|--in-place)"
 
 # Detect: python3 opening surface file in write mode
-PY_RE="python3?[[:space:]].*open[[:space:]]*\([[:space:]]*['\"][^'\"]*${SURF_EXT}['\"][^)]*['\"][wa]['\"]"
+PY_RE="python3?[[:space:]].*open[[:space:]]*\([[:space:]]*['\"][^'\"]*(${SURF_EXT}|uj-guards/[^'\"]*)['\"][^)]*['\"][wa]['\"]"
 
 # Detect: perl/ruby/node/awk touching a surface file path.
 # Broad matching: any mention of surface path in these interpreter invocations.
@@ -330,7 +349,8 @@ if ! printf '%s' "$CMD" | grep -qE '(^|[^[:alnum:]_.-])(ln|mv)[[:space:]]'; then
         t=${t%\"}; t=${t%\'}
         if [[ "$t" =~ ^/tmp/[A-Za-z0-9._/+@%:,=-]+$ ]]; then
           r=$(realpath -m -- "$t" 2>/dev/null) || r=""
-          if [[ "$r" == /tmp/?* && "$r" != /tmp/premortem-cleared* ]]; then
+          if [[ "$r" == /tmp/?* && "$r" != /tmp/premortem-cleared* &&
+                "$r/" != *"/.config/uj-guards/"* && "$t/" != *"/.config/uj-guards/"* ]]; then
             # A placeholder, not nothing: a bare `>` would bind the next word.
             keep="${pre}__tmp__${q}${post}"
           fi
@@ -349,16 +369,8 @@ fi
 # legacy patterns miss it), or 1/2/3 (unsupported, unresolvable, or context the scan
 # can't follow: the legacy scan below decides, exactly as before this scan existed).
 target_status=1
-guard_path=$(realpath -- "${BASH_SOURCE[0]}" 2>/dev/null) || guard_path=""
-if [[ -n "$guard_path" && -r "${guard_path%/*}/write-targets.bash" &&
-      -r "${guard_path%/*}/../discipline/test-module.bash" ]]; then
+if [[ -r "${guard_path%/*}/../discipline/test-module.bash" ]]; then
   source "${guard_path%/*}/../discipline/test-module.bash"
-  source "${guard_path%/*}/write-targets.bash"
-  write_cwd=$(jq -r '.cwd // empty' <<< "$INPUT")
-  if [[ -n "$write_cwd" && "$write_cwd" != /* ]] && command -v cygpath >/dev/null 2>&1; then
-    write_cwd=$(cygpath -u "$write_cwd" 2>/dev/null) || write_cwd=""
-  fi
-  [[ -n "$write_cwd" ]] || write_cwd="$PWD"
   write_tmp=$(realpath -m -- /tmp 2>/dev/null) || write_tmp=/tmp
   write_home=""
   if [[ "${HOME:-}" == /* ]]; then

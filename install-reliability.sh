@@ -541,6 +541,12 @@ else
     fi
 fi
 
+if python3 "$STACK_ROOT/scripts/hooks_fail_closed.py" --apply --settings "$CLAUDE_DIR/settings.json"; then
+    ok "PreToolUse guards configured to fail closed"
+else
+    warn "could not configure PreToolUse guards to fail closed"
+fi
+
 # ── jdocmunch-watch summaries-off drop-in ────────────────────────────────
 # Lives outside the repo in ~/.config/systemd/user/jdocmunch-watch.service.d/, so a
 # machine rebuild lost it with nothing to restore it (healthcheck only reported it).

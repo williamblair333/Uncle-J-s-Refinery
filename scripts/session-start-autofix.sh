@@ -111,6 +111,29 @@ if echo "$HEALTH_OUT" | grep -q "stack-not-at-head"; then
     printf '    AUTO-FIX    MCP stack upgrading async (tail state/session-start-autofix.log)\n'
 fi
 
+guard_check_stamp="$HOME/.local/state/uj-guards/last-check"
+if [[ ${UJ_GUARDS_SWITCH_DIR_TEST+x} ]]; then
+    printf '%s\n' 'WARN UJ_GUARDS_SWITCH_DIR_TEST is set in a real session: guard off switches may be read from the wrong place'
+fi
+guard_check_pending=""
+if mkdir -p -- "${guard_check_stamp%/*}"; then
+    guard_check_pending=$(mktemp "${guard_check_stamp}.XXXXXX") || guard_check_pending=""
+fi
+
+for switch in "$HOME/.config/uj-guards/disabled/"* "$HOME/.config/uj-guards/disabled/".*; do
+    [[ -f "$switch" ]] || continue
+    name=${switch##*/}
+    printf 'WARN guard %s is switched OFF (~/.config/uj-guards/disabled/%s); remove the file to turn it back on\n' "$name" "$name"
+    if [[ -f "$guard_check_stamp" && "$switch" -nt "$guard_check_stamp" ]]; then
+        printf 'WARN guard %s was switched OFF since the last session start (%s)\n' \
+            "$name" "$(date -r "$switch" '+%Y-%m-%d %H:%M:%S %z')"
+    fi
+done
+
+if [[ -n "$guard_check_pending" ]]; then
+    mv -f -- "$guard_check_pending" "$guard_check_stamp" || rm -f -- "$guard_check_pending"
+fi
+
 # ── Display final healthcheck output ─────────────────────────────────────────
 echo "$HEALTH_OUT" | tail -5
 exit 0

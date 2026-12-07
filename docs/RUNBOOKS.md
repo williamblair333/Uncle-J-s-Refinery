@@ -14,6 +14,7 @@ For operators setting up, checking, or removing the Refinery’s quality-framewo
 - [State rotation](#state-rotation)
 - [Worktree cleanup](#worktree-cleanup)
 - [QF off switches](#qf-off-switches)
+- [Guard off switches](#guard-off-switches)
 - [Cron catch-up](#cron-catch-up)
 - [gitea_pr](#gitea_pr)
 - [Leak scan](#leak-scan)
@@ -324,6 +325,67 @@ For a tag already set, run the corresponding normal command from its runbook. Fo
 #### Undo
 
 Delete the relevant line to re-enable that job. Deleting the whole file re-enables every tag. The helper creates no files and the switches leave scheduled entries in place.
+
+## Guard off switches
+
+### Runbook
+
+#### Get inputs
+
+Use Claude Code 2.1.295 or newer. Run `scripts/hooks_fail_closed.py` from the checkout root with Python 3. It defaults to `~/.claude/settings.json`. Use `--settings PATH` for a different settings file.
+
+#### Install
+
+The reliability installer configures guards after wiring its hooks. The dcup guard is a port-registry check, not a safety guard, and stays fail-open. Run the helper to configure the guards already registered on a host.
+
+```sh
+python3 scripts/hooks_fail_closed.py --apply
+```
+
+Restart Claude Code to load the settings. If a guard can't start because of a syntax error or a missing interpreter, Claude Code blocks its tool calls. The off switch is the way to let those calls proceed while you repair the guard.
+
+#### Configure
+
+Replace `<guard>` with a guard name. The supported names are `surface-write-guard`, `pretool-guard`, `token-guard`, `credential-guard`, `edit-surface-guard`, `session-edit-guard`, `push-guard`, `delete-guard`, `publish-guard`, or `preflight-gate`.
+
+Turn a guard off from your shell.
+
+```sh
+mkdir -p ~/.config/uj-guards/disabled && touch ~/.config/uj-guards/disabled/<guard>
+```
+
+Remove the switch file to turn the guard back on.
+
+```sh
+rm ~/.config/uj-guards/disabled/<guard>
+```
+
+The switch takes effect on the next hook invocation. The wrapper starts with `[ -f "$HOME/.config/uj-guards/disabled/<guard>" ] && exit 0;` and bypasses the guard only for a regular file. Session start warns about each active switch and flags switch files modified since the previous check.
+
+**Known limits.** Hook-level checks can't stop an interpreter (Python, Node, or Perl) or a glob or variable path from creating a switch file. Session start detects the file on the next check.
+
+- The `uj-guards` text veto can block harmless reads that mention it as a fail-safe false positive.
+- The compare-and-swap leaves a small window between the hash check and the rename. It assumes one cooperating writer and uses no lock.
+- `UJ_GUARDS_SWITCH_DIR_TEST` is for tests only. Session start warns when it is set.
+- Coverage counts entries per guard name across all matchers.
+
+#### Verify
+
+```sh
+python3 scripts/hooks_fail_closed.py --check
+```
+
+The check prints the number of matching entries and fail-closed entries for each guard. It fails if a guard is missing, has fewer entries than the last apply recorded, or has an entry that needs an update.
+
+#### Undo
+
+Keep the `<settings>.fail-closed-history.jsonl` file next to the settings. Undo restores entries that still match what the helper wrote and reports entries it skips. A full undo archives the history with an `.undone` suffix.
+
+```sh
+python3 scripts/hooks_fail_closed.py --undo
+```
+
+Restart Claude Code to load the restored hook settings.
 
 ## Cron catch-up
 

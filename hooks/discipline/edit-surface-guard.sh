@@ -47,7 +47,7 @@ if ! INPUT=$(cat) || ! input_type=$(jq -e 'type=="object"' <<< "$INPUT" 2>/dev/n
   echo "edit-surface-guard: cannot validate input as a single JSON object with jq" >&2
   exit 2
 fi
-if ! FILE_PATH=$(jq -r '.tool_input.file_path // empty' <<< "$INPUT" 2>/dev/null) || \
+if ! FILE_PATH=$(jq -r '.tool_input.file_path // .tool_input.notebook_path // empty' <<< "$INPUT" 2>/dev/null) || \
     ! SESSION_ID=$(jq -r '.session_id // empty' <<< "$INPUT" 2>/dev/null); then
   echo "edit-surface-guard: jq failed to read input fields" >&2
   exit 2
@@ -142,6 +142,7 @@ is_surface() {
   [[ "$b" == justfile || "$b" == .justfile ]] && return 0
   [[ "$f" == *.service ]]       && return 0
   [[ "$f" == *.timer ]]         && return 0
+  [[ "$f/" == *"/.config/uj-guards/"* ]] && return 0
   is_test_module "$1"           && return 1
   [[ "$f" == *.sh ]]            && return 0
   [[ "$f" == *.py ]]            && return 0
@@ -164,7 +165,22 @@ is_surface() {
 # Judge the path as written AND where it lands: Edit/Write follow symlinks, so an
 # innocuous-looking /tmp/notes.txt -> <repo>/hooks/x.sh edits the hook (red-team
 # 2026-10-23: the literal-only check let that through with no pre-mortem).
-_resolved=$(realpath -m -- "$FILE_PATH" 2>/dev/null) || _resolved=""
+_target=$FILE_PATH
+case "$_target" in
+  '~/'*) _target="$HOME/${_target:2}" ;;
+  /*) ;;
+  *)
+    _cwd=$(jq -r '.cwd // empty' <<< "$INPUT")
+    _target="${_cwd:-$PWD}/$_target"
+    ;;
+esac
+_resolved=$(realpath -m -- "$_target" 2>/dev/null) || _resolved=""
+
+_switch_dir=$(realpath -m -- "$HOME/.config/uj-guards/disabled" 2>/dev/null) || _switch_dir=""
+if [[ -n "$_switch_dir" && ( "$_resolved" == "$_switch_dir" || "$_resolved" == "$_switch_dir/"* ) ]]; then
+  log_entry "BLOCKED guard-switch-write file=$FILE_PATH session=$SESSION_ID"
+  emit_deny "BLOCKED: Direct write to the guard off-switch directory."
+fi
 
 # Block Write/Edit to any token path (token forgery) BEFORE the surface check: the token
 # path has no extension, so is_surface() calls it "not a surface" and the guard used to
@@ -186,7 +202,9 @@ fi
 # forgery check below still sees it. realpath missing → no exemption (fail closed).
 # Same rule as the /tmp exemption in surface-write-guard.sh.
 if [[ "$_resolved" == /tmp/?* && "$_resolved" != "${BYPASS_PREFIX}"* \
-      && "$FILE_PATH" != "${BYPASS_PREFIX}"* ]]; then
+      && "$FILE_PATH" != "${BYPASS_PREFIX}"* \
+      && "$_resolved/" != *"/.config/uj-guards/"* \
+      && "$FILE_PATH/" != *"/.config/uj-guards/"* ]]; then
   exit 0
 fi
 
