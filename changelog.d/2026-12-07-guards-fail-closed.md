@@ -1,0 +1,3 @@
+## 2026-12-07 — Claude Code guards fail closed
+
+The reliability and dcup installers configure registered blocking guards to deny tool calls when a hook fails to run. Each guard has a shell-level off switch that works even when its interpreter is missing. Session start warns about active switches, and the write guards treat the switch directory as a surface.

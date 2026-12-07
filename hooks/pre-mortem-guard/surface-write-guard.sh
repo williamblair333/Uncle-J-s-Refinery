@@ -40,7 +40,8 @@ CMD=$(echo "$INPUT" | jq -r '.tool_input.command // empty' 2>/dev/null || echo "
 # additions as edit-surface-guard.sh (see its surface-list note). Resolved write
 # targets are checked before using these legacy text patterns.
 SURF_EXT='\.(sh|py|toml|yml|yaml|cfg|ini|service|timer)'
-SURF_PATH='(/hooks/|/scripts/|/features/)'
+SURF_PATH='(/hooks/|/scripts/|/features/|uj-guards/)'
+SWITCH_WRITE_RE="(^|[[:space:];|&(])([^[:space:]]*/)?(touch|rm|mkdir|rmdir|ln)[[:space:]].*\\.config/uj-guards([/[:space:]\"']|$)"
 SURF_FILE='(settings\.json|settings\.local\.json|\.mcp\.json|CLAUDE\.md|Dockerfile|justfile)'
 # What may follow a surface filename: anything that can't continue it, or end of line.
 # (2026-10-22) This used to be a REQUIRED character from [[:space:];|&$"'], so a write
@@ -69,7 +70,7 @@ REDIR_RE=">[>|&]?[[:space:]]*(\"[^\"]*${SURF_EXT}\"|'[^']*${SURF_EXT}'|[^[:space
 SED_RE="(^|[^[:alnum:]_.-])g?sed[\"']?[[:space:]]([^|]*[[:space:]])?[\"']?(-[a-zA-Z]*i|--in-place)"
 
 # Detect: python3 opening surface file in write mode
-PY_RE="python3?[[:space:]].*open[[:space:]]*\([[:space:]]*['\"][^'\"]*${SURF_EXT}['\"][^)]*['\"][wa]['\"]"
+PY_RE="python3?[[:space:]].*open[[:space:]]*\([[:space:]]*['\"][^'\"]*(${SURF_EXT}|uj-guards/[^'\"]*)['\"][^)]*['\"][wa]['\"]"
 
 # Detect: perl/ruby/node/awk touching a surface file path.
 # Broad matching: any mention of surface path in these interpreter invocations.
@@ -330,7 +331,8 @@ if ! printf '%s' "$CMD" | grep -qE '(^|[^[:alnum:]_.-])(ln|mv)[[:space:]]'; then
         t=${t%\"}; t=${t%\'}
         if [[ "$t" =~ ^/tmp/[A-Za-z0-9._/+@%:,=-]+$ ]]; then
           r=$(realpath -m -- "$t" 2>/dev/null) || r=""
-          if [[ "$r" == /tmp/?* && "$r" != /tmp/premortem-cleared* ]]; then
+          if [[ "$r" == /tmp/?* && "$r" != /tmp/premortem-cleared* &&
+                "$r/" != *"/.config/uj-guards/"* && "$t/" != *"/.config/uj-guards/"* ]]; then
             # A placeholder, not nothing: a bare `>` would bind the next word.
             keep="${pre}__tmp__${q}${post}"
           fi
@@ -413,6 +415,7 @@ SEGS=$(printf '%s\n' "$SCAN" | awk '
 HIT=0
 [[ "$target_status" -eq 4 ]] && HIT=1
 echo "$SCAN" | grep -qE "$REDIR_RE" && HIT=1
+[[ $HIT -eq 0 ]] && printf '%s\n' "$SEGS" | grep -qE "$SWITCH_WRITE_RE" && HIT=1
 [[ $HIT -eq 0 ]] && printf '%s\n' "$SEGS" | grep -E "$SED_RE" | grep -qE "$SURF_TOKEN_RE" && HIT=1
 [[ $HIT -eq 0 ]] && echo "$SCAN" | grep -qE "$PY_RE" && HIT=1
 [[ $HIT -eq 0 ]] && echo "$SCAN" | grep -qE "$PERL_RE" && HIT=1

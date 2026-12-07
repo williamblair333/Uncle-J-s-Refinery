@@ -32,6 +32,11 @@ classify_write_target() {
     word="$write_home/${word:2}"
   fi
   path=$(resolve_write_path "$word") || return 2
+  if [[ -n "$write_home" ]]; then
+    case "$path" in
+      "$write_home/.config/uj-guards"|"$write_home/.config/uj-guards/"*) return 4 ;;
+    esac
+  fi
   entry=$word
   [[ "$entry" == /* ]] || entry="$write_cwd/$entry"
   if [[ -L "$entry" ]]; then
@@ -171,6 +176,17 @@ command_write_targets() {
   case "$command" in
     :|true|false|echo|cat) return 0 ;;
     printf) [[ "${1-}" != -v && "${1-}" != -v?* ]] ;;
+    touch)
+      for word; do
+        if (( options )); then
+          case "$word" in
+            --) options=0; continue ;;
+            -a|-m|-c|--no-create) continue ;;
+            -*) return 1 ;;
+          esac
+        fi
+        targets+=("$word")
+      done ;;
     tee)
       for word; do
         if (( options )); then
@@ -278,7 +294,7 @@ command_write_targets() {
 segment_writes_nothing() {
   local text="$*" re
   for re in "${EXEC_RE-}" "${SED_RE-}" "${PY_RE-}" "${PERL_RE-}" "${RUBY_RE-}" "${NODE_RE-}" \
-            "${AWK_RE-}" "${CP_RE-}" "${REDIR_RE-}"; do
+            "${AWK_RE-}" "${CP_RE-}" "${REDIR_RE-}" "${SWITCH_WRITE_RE-}"; do
     [[ -n "$re" ]] || return 1
     grep -qE -- "$re" <<< "$text" && return 1
   done

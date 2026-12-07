@@ -14,6 +14,7 @@ For operators setting up, checking, or removing the Refinery’s quality-framewo
 - [State rotation](#state-rotation)
 - [Worktree cleanup](#worktree-cleanup)
 - [QF off switches](#qf-off-switches)
+- [Guard off switches](#guard-off-switches)
 - [Cron catch-up](#cron-catch-up)
 - [gitea_pr](#gitea_pr)
 - [Leak scan](#leak-scan)
@@ -324,6 +325,60 @@ For a tag already set, run the corresponding normal command from its runbook. Fo
 #### Undo
 
 Delete the relevant line to re-enable that job. Deleting the whole file re-enables every tag. The helper creates no files and the switches leave scheduled entries in place.
+
+## Guard off switches
+
+### Runbook
+
+#### Get inputs
+
+Use Claude Code 2.1.295 or newer. Run `scripts/hooks_fail_closed.py` from the checkout root with Python 3. It defaults to `~/.claude/settings.json`. Use `--settings PATH` for a different settings file.
+
+#### Install
+
+The reliability and dcup installers configure guards after wiring their hooks. Run the helper to configure the guards already registered on a host.
+
+```sh
+python3 scripts/hooks_fail_closed.py --apply
+```
+
+Restart Claude Code to load the settings. If a guard can't start because of a syntax error or a missing interpreter, Claude Code blocks its tool calls. The off switch is the way to let those calls proceed while you repair the guard.
+
+#### Configure
+
+Replace `<guard>` with a guard name. The supported names are `surface-write-guard`, `pretool-guard`, `token-guard`, `credential-guard`, `edit-surface-guard`, `session-edit-guard`, `push-guard`, `delete-guard`, `publish-guard`, `preflight-gate`, or `dcup_guard`.
+
+Turn a guard off from your shell.
+
+```sh
+mkdir -p ~/.config/uj-guards/disabled && touch ~/.config/uj-guards/disabled/<guard>
+```
+
+Remove the switch file to turn the guard back on.
+
+```sh
+rm ~/.config/uj-guards/disabled/<guard>
+```
+
+The switch takes effect on the next hook invocation. Session start warns about each switch file in the default directory. If you pass `--switch-dir PATH` to `--apply`, use that directory for the files and pass the same option to `--check`.
+
+#### Verify
+
+```sh
+python3 scripts/hooks_fail_closed.py --check
+```
+
+The check reports missing fail-closed settings for registered guards and lists the guards absent from this file.
+
+#### Undo
+
+Keep the dated settings backups to undo the whole change.
+
+```sh
+python3 scripts/hooks_fail_closed.py --undo
+```
+
+Restart Claude Code to load the restored hook settings.
 
 ## Cron catch-up
 

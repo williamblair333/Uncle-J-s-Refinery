@@ -111,6 +111,12 @@ if echo "$HEALTH_OUT" | grep -q "stack-not-at-head"; then
     printf '    AUTO-FIX    MCP stack upgrading async (tail state/session-start-autofix.log)\n'
 fi
 
+for switch in "$HOME/.config/uj-guards/disabled/"* "$HOME/.config/uj-guards/disabled/".*; do
+    [[ -f "$switch" ]] || continue
+    name=${switch##*/}
+    printf 'WARN guard %s is switched OFF (~/.config/uj-guards/disabled/%s); remove the file to turn it back on\n' "$name" "$name"
+done
+
 # ── Display final healthcheck output ─────────────────────────────────────────
 echo "$HEALTH_OUT" | tail -5
 exit 0

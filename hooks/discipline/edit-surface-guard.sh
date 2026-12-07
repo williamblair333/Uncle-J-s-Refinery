@@ -142,6 +142,7 @@ is_surface() {
   [[ "$b" == justfile || "$b" == .justfile ]] && return 0
   [[ "$f" == *.service ]]       && return 0
   [[ "$f" == *.timer ]]         && return 0
+  [[ "$f/" == *"/.config/uj-guards/"* ]] && return 0
   is_test_module "$1"           && return 1
   [[ "$f" == *.sh ]]            && return 0
   [[ "$f" == *.py ]]            && return 0
@@ -186,7 +187,9 @@ fi
 # forgery check below still sees it. realpath missing → no exemption (fail closed).
 # Same rule as the /tmp exemption in surface-write-guard.sh.
 if [[ "$_resolved" == /tmp/?* && "$_resolved" != "${BYPASS_PREFIX}"* \
-      && "$FILE_PATH" != "${BYPASS_PREFIX}"* ]]; then
+      && "$FILE_PATH" != "${BYPASS_PREFIX}"* \
+      && "$_resolved/" != *"/.config/uj-guards/"* \
+      && "$FILE_PATH/" != *"/.config/uj-guards/"* ]]; then
   exit 0
 fi
 
