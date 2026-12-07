@@ -58,8 +58,9 @@ The `break-glass` status is written before the merge is tried, so on its own it 
 the audit pairs it with the PR's merged state. William's approval of a gate change is recorded the same way:
 the status names his login and reason.
 
-The nightly audit isn't built yet; Stage 1's acceptance test ("the next audit flags it") needs it before Stage 1
-closes. It must find break-glass merges from Gitea's own data, not from the log: a merged PR that changed a
+The nightly audit runs at 05:40 on dma64 (`scripts/qf-break-glass-audit.sh`, cron tag `qf-break-glass-audit`,
+log `state/qf-break-glass-audit.log`; running since 2026-12-04). Stage 1's acceptance test ("the next audit flags
+it") still needs one planned run with the runner stopped. The audit finds break-glass merges from Gitea's own data, not from the log: a merged PR that changed a
 protected file, or whose head had no success status for every required context at merge time (a later status
 doesn't clear it). That catches a rule relaxed by hand in the web UI too, which leaves no other trace (Gitea keeps no
 audit log of protection changes). Each use goes in the weekly digest.
