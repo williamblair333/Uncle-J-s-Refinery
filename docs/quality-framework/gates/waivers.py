@@ -9,10 +9,13 @@ from os import fsdecode
 from pathlib import Path
 import re
 import subprocess
+import sys
 
 if __package__:
     from .common import FAIL, PASS, gate_parser, gitea_get, load_config, paginated, repo_endpoint, run_gate
 else:
+    if sys.flags.isolated:
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
     from common import FAIL, PASS, gate_parser, gitea_get, load_config, paginated, repo_endpoint, run_gate
 
 
@@ -134,7 +137,7 @@ def evaluate(argv, get):
             return FAIL, f"{files[0].name}: no bill approval for this head"
     _waived_checks = frozenset(checks)
     reason = f"waived checks: {', '.join(sorted(checks))}" if checks else "no waivers"
-    if args.failing_check in checks:
+    if args.failing_check != "-" and waived(args.failing_check):
         reason += " (failing check waived)"
     return PASS, reason
 

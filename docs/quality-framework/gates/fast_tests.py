@@ -21,10 +21,19 @@ from uuid import uuid4
 if __package__:
     from .common import FAIL, NOT_CONFIGURED, PASS, gate_parser, load_config, run_gate
 else:
+    if sys.flags.isolated:
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
     from common import FAIL, NOT_CONFIGURED, PASS, gate_parser, load_config, run_gate
 
 
 DEFAULT_IMAGE = "python:3.11-slim"
+IMAGE_REFERENCE = re.compile(
+    r"(?:[A-Za-z0-9][A-Za-z0-9.-]*(?::[0-9]+)?/)?"
+    r"(?:[a-z0-9]+(?:[._-]+[a-z0-9]+)*/)*"
+    r"[a-z0-9]+(?:[._-]+[a-z0-9]+)*(?::[A-Za-z0-9_][A-Za-z0-9_.-]*)?"
+    r"(?:@sha256:[0-9a-fA-F]{64})?"
+)
+IMAGE_ID = re.compile(r"sha256:[0-9a-fA-F]{64}")
 # The wheels are fetched on the host but installed in the sandbox image: fetch for the IMAGE's interpreter and
 # platform, not the host's (manager review of #487: a cp313 host would fetch wheels a cp311 image can't install).
 # [fast_tests] target_python ("3.11") overrides the version; the platform list fits python:*-slim on x86_64.
@@ -326,11 +335,16 @@ def evaluate(argv, run, sandbox):
     parser.add_argument("--network-off", action="store_true")
     parser.add_argument("--stream", action="store_true")
     parser.add_argument("--head-sha")
-    parser.add_argument("--image", default=DEFAULT_IMAGE)
+    parser.add_argument("--image")
     args = parser.parse_args(argv)
     section = load_config(args.config).get("fast_tests")
     if section is None:
         return NOT_CONFIGURED, "fast_tests not configured"
+    image = args.image if args.image is not None else section.get("image", DEFAULT_IMAGE)
+    if (not isinstance(image, str)
+            or (image.startswith("sha256:") and not IMAGE_ID.fullmatch(image))
+            or not IMAGE_REFERENCE.fullmatch(image)):
+        raise ValueError("Invalid fast_tests image")
     command, timeout = section["command"], section["timeout_min"]
     if not isinstance(command, str) or not command.strip() or type(timeout) is not int or timeout <= 0:
         raise ValueError("Invalid fast_tests command or timeout")
@@ -420,7 +434,7 @@ def evaluate(argv, run, sandbox):
             "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--user", "65534:65534",
             "--pids-limit", "512", "--memory", "4g", "-e", "HOME=/tmp",
             "--tmpfs", "/work:exec,mode=1777", "--tmpfs", "/tmp:exec,mode=1777",
-            *inputs, "-w", "/work", args.image,
+            *inputs, "-w", "/work", image,
             # The configured command is one unit: a ';' inside it can't run a clause after a failed setup step.
             "sh", "-c", script + "{ " + command + "\n}",
         ]

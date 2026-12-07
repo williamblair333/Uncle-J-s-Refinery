@@ -7,12 +7,16 @@ import ast
 from collections import Counter
 from fnmatch import fnmatchcase
 from math import log2
+from pathlib import Path
 import re
 import subprocess
+import sys
 
 if __package__:
     from .common import FAIL, PASS, gate_parser, load_config, run_gate
 else:
+    if sys.flags.isolated:
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
     from common import FAIL, PASS, gate_parser, load_config, run_gate
 
 

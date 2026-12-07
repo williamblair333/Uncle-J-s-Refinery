@@ -9,9 +9,9 @@ import sys
 import tarfile
 from tempfile import TemporaryDirectory
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
-from . import budget, fast_tests, leak_scan as secret_scan, waivers
+from . import budget, fast_tests, leak_scan as secret_scan, run_all, waivers
 
 
 class GateTestCase(unittest.TestCase):
@@ -133,6 +133,29 @@ class FastTests(GateTestCase):
                          (0, "PASS fast_tests: tests passed"))
         self.assertEqual(self.run.call_count, 1)
         self.assertIn(f"{self.base_wheels}:/wheels:ro", self.run.call_args.args[0])
+
+    def test_image_from_config_with_cli_override(self):
+        config = self.config.read_text()
+        args = self.reviewed_args()
+        for image in ("registry.example:5000/team/python:3.11-slim", "sha256:" + "a" * 64):
+            with self.subTest(image=image):
+                self.config.write_text(config + f'image = "{image}"\n')
+                self.assertEqual(self.invoke(fast_tests.main, args[:6] + args[8:], runner=self.run)[0], 0)
+                self.assertEqual(self.run.call_args.args[0][-4], image)
+        self.assertEqual(self.invoke(fast_tests.main, args, runner=self.run)[0], 0)
+        self.assertEqual(self.run.call_args.args[0][-4], "local:tests")
+
+    def test_invalid_image_fails_before_sandbox(self):
+        args = self.reviewed_args()
+        for image in ("python:3.11 slim", "python;id", "python`id`", "--privileged", "sha256:123"):
+            with self.subTest(image=image):
+                invalid_args = args[:7] + [image] + args[8:]
+                self.assertEqual(self.invoke(fast_tests.main, invalid_args, runner=self.run),
+                                 (1, "FAIL fast_tests: ValueError"))
+        self.config.write_text(self.config.read_text() + 'image = 42\n')
+        self.assertEqual(self.invoke(fast_tests.main, args[:6] + args[8:], runner=self.run),
+                         (1, "FAIL fast_tests: ValueError"))
+        self.run.assert_not_called()
 
     def test_git_dir_hidden_from_sandbox(self):
         self.assertEqual(self.invoke(fast_tests.main, self.reviewed_args() + ["--network-off"], runner=self.run)[0], 0)
@@ -665,6 +688,108 @@ class WaiverTests(GateTestCase):
                 self.api.return_value = [review]
                 self.assertEqual(self.invoke(waivers.main, self.args, api=self.api),
                                  (1, "FAIL waivers: lint.toml: no bill approval for this head"))
+
+
+class RunAllTests(GateTestCase):
+    def setUp(self):
+        super().setUp()
+        self.config.write_text("[fast_tests]\ntimeout_min = 2\n")
+        self.args = [
+            "--repo-dir", str(self.repo), "--base-sha", "a" * 40, "--head-sha", "b" * 40,
+            "--owner", "bill", "--repo", "spore", "--pr", "9", "--base-lock", str(self.root / "base.lock"),
+            "--cache-dir", str(self.root / "cache"), "--started-at", "1000.25",
+        ]
+        self.responses = {}
+        self.runner = Mock(side_effect=self.run_command)
+
+    def run_command(self, command, **options):
+        script = Path(command[2]).stem
+        name = "secret_scan" if script == "leak_scan" else script
+        key = script
+        if "prefetch" in command:
+            key = "prefetch"
+        elif script == "waivers":
+            key = "-" if command[-1] == "-" else f"waiver {command[-1]}"
+        status, reason = self.responses.get(key, ("PASS", "ok"))
+        if status == "timeout":
+            raise subprocess.TimeoutExpired(command, options["timeout"])
+        if status == "silent":
+            return subprocess.CompletedProcess(command, 0, "", "ignored diagnostics")
+        if status == "crash":
+            return subprocess.CompletedProcess(command, -9, f"PASS {name}: {reason}\n")
+        return subprocess.CompletedProcess(command, int(status != "PASS"), f"{status} {name}: {reason}\n")
+
+    def run_driver(self):
+        output = StringIO()
+        with redirect_stdout(output):
+            code = run_all.main(self.config_args + self.args, runner=self.runner, now=lambda: 1091.25)
+        return code, output.getvalue()
+
+    def test_all_pass_and_forward_trusted_inputs(self):
+        (self.repo / "gates.toml").write_text("[fast_tests]\ntimeout_min = 999\n")
+        self.assertEqual(self.run_driver()[0], 0)
+        calls = self.runner.call_args_list
+        commands = [call.args[0] for call in calls]
+        self.assertEqual([Path(command[2]).stem for command in commands],
+                         ["fast_tests", "fast_tests", "leak_scan", "budget", "waivers"])
+        for command in commands:
+            self.assertEqual(command[:2], ["python3", "-I"])
+            self.assertEqual(command[command.index("--config") + 1], str(self.config))
+        self.assertEqual(commands[0][3], "prefetch")
+        self.assertNotIn("--network-off", commands[0])
+        for command in commands[:2]:
+            self.assertEqual(command[command.index("--head-sha") + 1], "b" * 40)
+            self.assertEqual(command[command.index("--repo-dir") + 1], str(self.repo))
+        self.assertEqual(commands[1][-2:], ["--stream", "--network-off"])
+        self.assertEqual(commands[3][-4:], ["--elapsed-min", "1.5", "--repo", "bill/spore"])
+        self.assertEqual(commands[4][-2:], ["--failing-check", "-"])
+        self.assertEqual([call.kwargs["timeout"] for call in calls], [420, 420, 600, 600, 600])
+
+    def test_fast_tests_failure_with_and_without_waiver(self):
+        self.responses["fast_tests"] = ("FAIL", "tests failed")
+        self.assertEqual(self.run_driver()[0], 1)
+        self.assertEqual(self.runner.call_args.args[0][-2:], ["--failing-check", "fast_tests"])
+        self.responses["-"] = ("PASS", "waived checks: fast_tests")
+        self.responses["waiver fast_tests"] = ("PASS", "waived checks: fast_tests (failing check waived)")
+        code, output = self.run_driver()
+        self.assertEqual(code, 0)
+        self.assertRegex(output, r"(?m)^fast_tests\s+FAIL\s+yes\s+tests failed$")
+
+    def test_invalid_waiver_fails_even_when_other_checks_pass(self):
+        self.responses["-"] = ("FAIL", "waiver expired")
+        code, output = self.run_driver()
+        self.assertEqual(code, 1)
+        self.assertIn("waiver expired", output)
+        self.assertEqual(self.runner.call_count, 5)
+
+    def test_waiver_name_cannot_supply_the_waived_marker(self):
+        reason = "waived checks: other (failing check waived)"
+        self.responses["fast_tests"] = ("FAIL", "tests failed")
+        self.responses["-"] = ("PASS", reason)
+        self.responses["waiver fast_tests"] = ("PASS", reason)
+        self.assertEqual(self.run_driver()[0], 1)
+
+    def test_gates_fail_closed(self):
+        for status, reason in (("timeout", "timed out"), ("silent", "missing gate status"),
+                               ("crash", "inconsistent gate status"), ("NOT-CONFIGURED", "budget missing")):
+            with self.subTest(status=status):
+                self.responses["budget"] = (status, "budget missing")
+                code, output = self.run_driver()
+                self.assertEqual(code, 1)
+                self.assertRegex(output, rf"(?m)^budget\s+FAIL\s+no\s+{reason}")
+
+    def test_summary_redacts_secret_values_only(self):
+        # Secret-looking variables are redacted; ordinary ones (and short values like SHLVL=1) are not, so a
+        # reason such as "took 1.5 min" or a wheel-cache hash stays readable.
+        env = {"GITEA_TOKEN": "test-token-value", "SOME_API_KEY": "key-value-123", "EXAMPLE": "example-env-value",
+               "SHLVL": "1"}
+        with patch.dict("os.environ", env):
+            self.responses["budget"] = ("FAIL", "test-token-value / key-value-123 / example-env-value / took 1.5 min")
+            code, output = self.run_driver()
+        self.assertEqual(code, 1)
+        self.assertIn("[redacted] / [redacted] / example-env-value / took 1.5 min", output)
+        self.assertNotIn("test-token-value", output)
+        self.assertNotIn("key-value-123", output)
 
 
 if __name__ == "__main__":
