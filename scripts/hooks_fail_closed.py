@@ -17,7 +17,7 @@ import tempfile
 GUARDS = (
     "surface-write-guard", "pretool-guard", "token-guard", "credential-guard",
     "edit-surface-guard", "session-edit-guard", "push-guard", "delete-guard",
-    "publish-guard", "preflight-gate", "dcup_guard",
+    "publish-guard", "preflight-gate",
 )
 GUARD_SCRIPT = re.compile(
     r"(?<![\w.-])(" + "|".join(GUARDS) + r")(?:\.(?:sh|py))?(?![\w./-])"

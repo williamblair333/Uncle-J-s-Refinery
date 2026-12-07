@@ -336,7 +336,7 @@ Use Claude Code 2.1.295 or newer. Run `scripts/hooks_fail_closed.py` from the ch
 
 #### Install
 
-The reliability and dcup installers configure guards after wiring their hooks. Run the helper to configure the guards already registered on a host.
+The reliability installer configures guards after wiring its hooks. The dcup guard is a port-registry check, not a safety guard, and stays fail-open. Run the helper to configure the guards already registered on a host.
 
 ```sh
 python3 scripts/hooks_fail_closed.py --apply
@@ -346,7 +346,7 @@ Restart Claude Code to load the settings. If a guard can't start because of a sy
 
 #### Configure
 
-Replace `<guard>` with a guard name. The supported names are `surface-write-guard`, `pretool-guard`, `token-guard`, `credential-guard`, `edit-surface-guard`, `session-edit-guard`, `push-guard`, `delete-guard`, `publish-guard`, `preflight-gate`, or `dcup_guard`.
+Replace `<guard>` with a guard name. The supported names are `surface-write-guard`, `pretool-guard`, `token-guard`, `credential-guard`, `edit-surface-guard`, `session-edit-guard`, `push-guard`, `delete-guard`, `publish-guard`, or `preflight-gate`.
 
 Turn a guard off from your shell.
 

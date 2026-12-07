@@ -6,8 +6,8 @@
 #   ${XDG_DATA_HOME:-~/.local/share}/dcup. An existing ports.db is never touched.
 # - Symlinks ~/.local/bin/dcup -> this directory's dcup (a regular file there is left alone).
 # - Registers dcup_guard.py as a PreToolUse Bash hook in ~/.claude/settings.json, keyed on
-#   a marker so a re-run changes nothing. The absolute script path is written at install
-#   time. A missing script fails the hook until it is reinstalled or switched off.
+#   a marker so a re-run changes nothing. The path is written at install time, never
+#   committed; a `[ -f ] || exit 0` guard makes a moved checkout a no-op, not a blocked Bash.
 # - settings.json is written atomically after a .bak copy.
 #
 # Usage: install.sh [--uninstall | --check]
@@ -16,7 +16,6 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-STACK_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 SETTINGS="${DCUP_SETTINGS:-${HOME}/.claude/settings.json}"
 BIN_DIR="${DCUP_BIN_DIR:-${HOME}/.local/bin}"
 MARKER="dcup:guard"
@@ -39,8 +38,7 @@ import json, os, shlex, shutil, sys, tempfile
 settings_path, action, script_dir, marker = sys.argv[1:5]
 guard = os.path.join(script_dir, "dcup_guard.py")
 q = shlex.quote(guard)
-command = f"python3 {q}  # {marker}"
-wrapped = '[ -e "$HOME/.config/uj-guards/disabled/dcup_guard" ] && exit 0; ' + command
+command = f"[ -f {q} ] || exit 0; python3 {q}  # {marker}"
 
 try:
     with open(settings_path) as fh:
@@ -57,21 +55,15 @@ mine = [h.get("command", "") for e in entries for h in e.get("hooks", [])
         if marker in h.get("command", "")]
 
 if action == "check":
-    print("installed" if mine in ([command], [wrapped]) else "missing")
+    print("installed" if mine == [command] else "missing")
     raise SystemExit(0)
 
-if action == "install" and mine in ([command], [wrapped]):
+if action == "install" and mine == [command]:
     print(f"    OK  hook already registered in {settings_path}")
     raise SystemExit(0)
 
-kept = []
-for entry in entries:
-    original_hooks = entry.get("hooks", [])
-    other_hooks = [h for h in original_hooks if marker not in h.get("command", "")]
-    if other_hooks == original_hooks:
-        kept.append(entry)
-    elif other_hooks:
-        kept.append({**entry, "hooks": other_hooks})
+kept = [e for e in entries
+        if not any(marker in h.get("command", "") for h in e.get("hooks", []))]
 if action == "install":
     kept.append({"matcher": "Bash", "hooks": [{"type": "command", "command": command}]})
 if kept:
@@ -166,11 +158,6 @@ fi
 
 step "Registering guard hook"
 hooks install
-if python3 "$STACK_ROOT/scripts/hooks_fail_closed.py" --apply --settings "$SETTINGS"; then
-    ok "PreToolUse guards configured to fail closed"
-else
-    warn "could not configure PreToolUse guards to fail closed"
-fi
 
 step "Installed. Restart Claude Code to load the hook."
 printf '  Registry:  dcup list\n'

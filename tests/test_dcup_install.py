@@ -108,36 +108,21 @@ def test_refuses_to_install_from_a_worktree(env, tmp_path):
     assert not (Path(env["HOME"]) / ".claude" / "settings.json").exists()
 
 
-def test_registered_command_blocks_when_the_guard_is_missing(env, tmp_path):
-    checkout = tmp_path / "checkout"
-    feature = checkout / "features/dcup"
-    shutil.copytree(FEATURE, feature)
-    (checkout / "scripts").mkdir()
-    shutil.copyfile(
-        REPO_ROOT / "scripts/hooks_fail_closed.py", checkout / "scripts/hooks_fail_closed.py",
-    )
-    settings_path = tmp_path / "settings-override.json"
-    install_env = {**env, "DCUP_SETTINGS": str(settings_path)}
-    assert run(install_env, script=feature / "install.sh").returncode == 0
-    hook = json.loads(settings_path.read_text())["hooks"]["PreToolUse"][0]["hooks"][0]
-    assert hook["onFailure"] == "block"
-    cmd = hook["command"]
+def test_registered_command_blocks_and_survives_a_moved_checkout(env, tmp_path):
+    moved = tmp_path / "moved"
+    shutil.copytree(FEATURE, moved)
+    e = {**env, "DCUP_SETTINGS": str(tmp_path / "s.json")}
+    assert run(e, script=moved / "install.sh").returncode == 0
+    cmd = guard_commands(json.loads((tmp_path / "s.json").read_text()))[0]
     payload = json.dumps({"tool_name": "Bash", "tool_input": {"command": "docker compose up -d"}})
-    hook_env = {k: v for k, v in env.items() if k != "DCUP_GUARD"}
-
-    def run_hook():
-        return subprocess.run(["sh", "-c", cmd], input=payload, capture_output=True,
-                              text=True, env=hook_env, timeout=30)
-
-    result = run_hook()
-    assert result.returncode == 2 and "dcup" in result.stderr
-    shutil.rmtree(feature)
-    assert run_hook().returncode != 0
-
-    switch = Path(env["HOME"]) / ".config/uj-guards/disabled/dcup_guard"
-    switch.parent.mkdir(parents=True)
-    switch.touch()
-    assert run_hook().returncode == 0
+    hook_env = {k: v for k, v in os.environ.items() if k != "DCUP_GUARD"}
+    r = subprocess.run(["sh", "-c", cmd], input=payload, capture_output=True, text=True,
+                       env=hook_env, timeout=30)
+    assert r.returncode == 2 and "dcup" in r.stderr
+    shutil.rmtree(moved)
+    r = subprocess.run(["sh", "-c", cmd], input=payload, capture_output=True, text=True,
+                       env=hook_env, timeout=30)
+    assert r.returncode == 0, "a missing guard must be a no-op, never a blocked Bash call"
 
 
 def test_vendored_dcup_honours_registry_dir(env):

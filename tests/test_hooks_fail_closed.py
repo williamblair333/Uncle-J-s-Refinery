@@ -53,7 +53,7 @@ def configure(*args):
 def test_apply_check_and_undo(settings):
     before = configure("--check")
     assert before.returncode == 1
-    assert before.stdout.count("missing") == 4
+    assert before.stdout.count("missing") == 3   # dcup is not a blocking guard
     assert "Absent guards: pretool-guard, token-guard" in before.stdout
 
     assert configure("--apply").returncode == 0
@@ -63,13 +63,15 @@ def test_apply_check_and_undo(settings):
     hooks = json.loads(applied)["hooks"]["PreToolUse"][0]["hooks"]
     for index, name in (
         (0, "surface-write-guard"), (2, "credential-guard"),
-        (3, "dcup_guard"), (4, "push-guard"),
+        (4, "push-guard"),
     ):
         assert hooks[index]["onFailure"] == "block"
         assert hooks[index]["command"].startswith(
             f'[ -e "$HOME/{SWITCH_DIR}/{name}" ] && exit 0; '
         )
     assert hooks[2]["command"].endswith(" || exit 1")
+    # dcup is a port-registry guard, not a safety guard: left exactly as it was.
+    assert hooks[3] == {"type": "command", "command": "python3 dcup_guard.py", "onFailure": "block"}
     assert configure("--check").returncode == 0
     assert configure("--apply").returncode == 0
     assert settings.read_bytes() == applied
@@ -97,7 +99,7 @@ def test_invalid_json_is_untouched(settings, action):
 
 @pytest.mark.parametrize("interpreter, guard, body", [
     ("bash", "surface-write-guard.sh", "if then\n"),
-    ("/nonexistent/python3", "dcup_guard.py", "pass\n"),
+    ("/nonexistent/python3", "token-guard.py", "pass\n"),
 ])
 def test_switch_bypasses_broken_guard(settings, tmp_path, interpreter, guard, body):
     script = tmp_path / guard
