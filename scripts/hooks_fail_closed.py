@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import re
+import signal
 import shlex
 import stat
 import sys
@@ -35,10 +36,14 @@ COMMAND_BOUNDARY = re.compile(
     r"""|(?P<separator>[;|&()\n]+)"""
 )
 # The supported shell words are the default double-quoted $HOME path and the
-# absolute paths emitted by shlex.quote (including concatenated quoted pieces).
+# absolute paths emitted by shlex.quote: one bare safe word, or one single-quoted
+# word whose embedded quotes are spelled '"'"'. Each alternative consumes a
+# different first character, so matching is linear. The 2026-12-07 version nested
+# quantifiers ((a+|b)+) and backtracked exponentially on any command starting
+# "[ -f <path> ]" that isn't a wrapper (dcup's hook): --apply spun for 17 minutes.
 WRAPPER = re.compile(
     r"""^\[ -[ef] ("\$HOME/\.config/uj-guards/disabled/[^"]+"|"""
-    r"""(?:[\w@%+=:,./-]+|'[^']*'|"'")+) \] && exit 0; """
+    r"""[\w@%+=:,./-]+|'(?:[^']|'"'"')*') \] && exit 0; """
 )
 DECODER = json.JSONDecoder()
 
@@ -198,6 +203,11 @@ def apply_or_check(source, switch_dir, check, expected_counts):
         fields = members(source, start)
         command = value(source, fields.get("command"))
         if not isinstance(command, str) or value(source, fields.get("type"), "command") != "command":
+            continue
+        if len(command) > MAX_COMMAND:
+            if check:
+                unparseable = True
+                print(f"{display_path(path)}: command longer than {MAX_COMMAND} bytes, not scanned")
             continue
         wrapper = WRAPPER.match(command)
         bare = command[wrapper.end():] if wrapper else command
@@ -369,7 +379,19 @@ def switch_dir_override():
     return path
 
 
+MAX_COMMAND = 64 * 1024   # longer hook commands are reported as unparseable, never scanned
+TIME_LIMIT = 30           # seconds; no settings file should take more than a fraction of this
+
+
+def _time_limit_hit(signum, frame):
+    print(f"hooks_fail_closed: stopped after {TIME_LIMIT} s; nothing was replaced", file=sys.stderr)
+    raise SystemExit(5)
+
+
 def main():
+    if hasattr(signal, "SIGALRM"):
+        signal.signal(signal.SIGALRM, _time_limit_hit)
+        signal.alarm(TIME_LIMIT)
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--settings", type=Path, default=Path.home() / ".claude/settings.json")
     parser.add_argument("--accept-lower", action="store_true")
