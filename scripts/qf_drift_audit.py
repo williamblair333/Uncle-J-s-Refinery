@@ -1,11 +1,13 @@
-"""Audit Gitea branch protections and runner inventory against an approved baseline."""
+"""Audit Gitea branch protections and runner inventory against a baseline, and check vendored gates."""
 
 import argparse
+from base64 import b64decode
 from datetime import datetime
+from hashlib import sha256
 from http.client import HTTPException
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import re
 import shlex
 import subprocess
@@ -71,20 +73,121 @@ def parse_rules(rules):
     return dict(sorted(by_name.items()))
 
 
-def live_rules(repo, token):
+def gitea_json(repo, path, token, section):
     base = (os.environ.get("QF_DRIFT_GITEA") or "http://10.0.0.100:3000").rstrip("/")
-    owner = quote(os.environ.get("QF_DRIFT_OWNER") or "bill", safe="")
-    endpoint = f"{base}/api/v1/repos/{owner}/{quote(repo, safe='')}/branch_protections"
-    section = f"{repo} protections unreadable"
+    owner, name = repo.split("/", 1)
+    qualified = f"{quote(owner, safe='')}/{quote(name, safe='')}"
+    endpoint = f"{base}/api/v1/repos/{qualified}/{path}"
     try:
         req = Request(endpoint, headers={"Authorization": f"token {token}"}, method="GET")
         with build_opener(NoRedirect()).open(req, timeout=20) as response:
-            return parse_rules(json.load(response))
+            return json.load(response)
     except HTTPError as error:
         error.close()
         raise AuditError(f"{section}: HTTP {error.code}") from None
     except (OSError, HTTPException, ValueError, TypeError, AttributeError, KeyError, RecursionError):
         raise AuditError(section) from None
+
+
+def default_owner():
+    return os.environ.get("QF_DRIFT_OWNER") or "bill"
+
+
+def live_rules(repo, token):
+    section = f"{repo} protections unreadable"
+    try:
+        return parse_rules(gitea_json(f"{default_owner()}/{repo}", "branch_protections",
+                                      token, section))
+    except (ValueError, TypeError, AttributeError, KeyError):
+        raise AuditError(section) from None
+
+
+def gate_files(repo, subpath, token):
+    section = f"{repo} main gate files unreadable"
+    files = {}
+    tree_path = "git/trees/main?recursive=1"
+    prefix = subpath + "/"
+    page = 1
+    tree_sha = None
+    try:
+        while True:
+            path = tree_path if page == 1 else f"{tree_path}&page={page}"
+            tree = gitea_json(repo, path, token, section)
+            if page == 1:
+                tree_sha = tree.get("sha")
+            elif tree["sha"] != tree_sha or tree["page"] != page:
+                raise ValueError
+            entries = tree["tree"]
+            truncated = tree["truncated"]
+            if not isinstance(entries, list) or type(truncated) is not bool:
+                raise ValueError
+            if truncated and (not entries or not tree_sha):
+                raise ValueError
+            for entry in entries:
+                path = entry["path"]
+                if not path.startswith(prefix) or entry["type"] == "tree":
+                    continue
+                relative = path[len(prefix):]
+                if entry["type"] != "blob" or relative in files:
+                    raise ValueError
+                blob_sha = quote(entry["sha"], safe="")
+                blob = gitea_json(repo, f"git/blobs/{blob_sha}", token, section)
+                if blob["encoding"] != "base64":
+                    raise ValueError
+                mode = entry["mode"]
+                if mode not in {"100644", "100755", "120000"}:
+                    raise ValueError
+                files[relative] = (mode, b64decode("".join(blob["content"].split()), validate=True))
+            if not truncated:
+                return files
+            page += 1
+    except (TypeError, ValueError, AttributeError, KeyError):
+        raise AuditError(section) from None
+
+
+def gate_digest(files):
+    digest = sha256()
+    for path, (mode, content) in sorted(files.items()):
+        for value in (path.encode("utf-8"), mode.encode("ascii"), content):
+            digest.update(len(value).to_bytes(8, "big"))
+            digest.update(value)
+    return digest.digest()
+
+
+def compare_vendored(governed, vendored, token):
+    targets = governed | dict(vendored)
+    findings, info = [], []
+    if not targets:
+        return findings, info
+    source_repo = f"{default_owner()}/{REFINERY}"
+    source = gate_files(source_repo, "docs/quality-framework/gates", token)
+    if not source:
+        raise AuditError(f"{source_repo} main: source gate files missing")
+    source_digest = gate_digest(source)
+    for repo, subpath in targets.items():
+        files = gate_files(repo, subpath, token)
+        if not files and repo not in governed:
+            info.append(f"{repo} main: not vendored yet")
+            continue
+        if gate_digest(files) == source_digest:
+            continue
+        changed = []
+        for path in sorted(files.keys() & source.keys()):
+            if files[path] == source[path]:
+                continue
+            source_mode, _ = source[path]
+            vendored_mode, _ = files[path]
+            detail = f"{path} (mode {source_mode} -> {vendored_mode})" if source_mode != vendored_mode else path
+            changed.append(detail)
+        differences = {
+            "added": files.keys() - source.keys(),
+            "removed": source.keys() - files.keys(),
+            "changed": changed,
+        }
+        details = "; ".join(f"{kind}: {', '.join(sorted(paths))}"
+                            for kind, paths in differences.items() if paths)
+        findings.append(f"{repo} main: vendored gate mismatch ({details})")
+    return findings, info
 
 
 def live_runners():
@@ -190,6 +293,28 @@ def save_baseline(baseline, files, token):
 
 
 REPOS_FILE = ROOT / "config" / "qf-drift-repos.txt"
+VENDORED_FILE = ROOT / "config" / "qf-drift-vendored.txt"
+
+
+def vendored_target(value):
+    repo, separator, subpath = value.partition("=")
+    if "/" not in repo:
+        repo = f"{default_owner()}/{repo}"
+    if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repo):
+        raise argparse.ArgumentTypeError("expected [OWNER/]REPO[=SUBPATH]")
+    parts = PurePosixPath(subpath).parts
+    if separator and (not parts or ".." in parts or subpath.startswith("/")):
+        raise argparse.ArgumentTypeError("expected a relative gate subpath")
+    return repo, "/".join(parts) if separator else ".quality/gates"
+
+
+def configured_vendored():
+    try:
+        lines = VENDORED_FILE.read_text(encoding="utf-8").splitlines()
+        return dict(vendored_target(entry) for line in lines
+                    if (entry := line.split("#", 1)[0].strip()))
+    except (OSError, ValueError, argparse.ArgumentTypeError):
+        raise AuditError("config/qf-drift-vendored.txt unreadable") from None
 
 
 def configured_repos():
@@ -205,9 +330,10 @@ def configured_repos():
     return [n for n in names if n] or [REFINERY, "spore"]
 
 
-def audit(update, token):
+def audit(update, token, vendored=()):
     if not token:
         raise AuditError("GITEA_TOKEN is required")
+    governed = configured_vendored()
     repos = list(dict.fromkeys(name.strip() for name in configured_repos() if name.strip()))
     if not all(re.fullmatch(r"[A-Za-z0-9_.-]+", repo) for repo in repos):
         raise AuditError("invalid QF_DRIFT_REPOS")
@@ -245,7 +371,9 @@ def audit(update, token):
         names = sorted({line.split("|", 2)[1].strip() for line in added | removed
                         if line.count("|") >= 2})
         findings.append(f"runners: +{len(added)} -{len(removed)} (names: {', '.join(names)})")
-    return findings, len(findings), len(added), len(removed)
+    gate_findings, info = compare_vendored(governed, vendored, token)
+    findings.extend(gate_findings)
+    return findings + info, len(findings), len(added), len(removed)
 
 
 def main():
@@ -253,12 +381,14 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--update-baseline", action="store_true")
     mode.add_argument("--check", action="store_true")
+    parser.add_argument("--vendored", action="append", type=vendored_target, default=[],
+                        metavar="[OWNER/]REPO[=SUBPATH]", help="Check an additional gate copy (missing is informational unless governed)")
     args = parser.parse_args()
 
     token = os.environ.get("GITEA_TOKEN", "")
     findings = added = removed = errors = 0
     try:
-        report, findings, added, removed = audit(args.update_baseline, token)
+        report, findings, added, removed = audit(args.update_baseline, token, args.vendored)
         result = "DRIFT" if findings else "OK"
     except AuditError as error:
         report = [str(error)]
