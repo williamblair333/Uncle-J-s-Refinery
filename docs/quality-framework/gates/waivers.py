@@ -48,13 +48,25 @@ def validate(waiver, pr, head_sha, today, repo_dir, waiver_path):
     if waiver["approver"] != "bill":
         return "approver must be bill"
     covered = waiver["head_sha"]
-    git = ["git", "-C", str(repo_dir)]
+    if re.fullmatch(r"[0-9a-fA-F]{40}", covered) is None:
+        return "head_sha must be a full 40-hex commit id"
+    git = ["git", "--no-replace-objects", "-C", str(repo_dir)]
+    kind = subprocess.run([*git, "cat-file", "-t", covered], capture_output=True, timeout=30)
+    if kind.returncode or kind.stdout != b"commit\n":
+        return "head_sha must be a strict ancestor of the current head"
+    head = subprocess.run(
+        [*git, "rev-parse", "--verify", "--end-of-options", f"{head_sha}^{{commit}}"],
+        capture_output=True, timeout=30,
+    )
+    if head.returncode or head.stdout.decode("ascii").strip() == covered.lower():
+        return "head_sha must be a strict ancestor of the current head"
+    head_sha = head.stdout.decode("ascii").strip()
     ancestor = subprocess.run(
         [*git, "merge-base", "--is-ancestor", "--", covered, head_sha],
         capture_output=True, timeout=30,
     )
     if ancestor.returncode:
-        return "head_sha is not an ancestor of the current head"
+        return "head_sha must be a strict ancestor of the current head"
     diff = subprocess.run(
         [*git, "diff", "--name-only", "-z", "--no-renames", "--ignore-submodules=none",
          "--end-of-options", covered, head_sha, "--"],
@@ -62,9 +74,12 @@ def validate(waiver, pr, head_sha, today, repo_dir, waiver_path):
     )
     if diff.returncode:
         return "could not compare the waiver commit with the current head"
-    paths = [path for path in fsdecode(diff.stdout).split("\0") if path and path != waiver_path]
-    if paths:
-        return f"changes after the waiver's commit: {', '.join(paths)}"
+    paths = fsdecode(diff.stdout).rstrip("\0").split("\0") if diff.stdout else []
+    other_paths = [path for path in paths if path != waiver_path]
+    if other_paths:
+        return f"changes after the waiver's commit: {', '.join(other_paths)}"
+    if paths != [waiver_path]:
+        return "the waiver's commit must change only its own file"
     return None
 
 
