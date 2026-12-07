@@ -112,6 +112,9 @@ if echo "$HEALTH_OUT" | grep -q "stack-not-at-head"; then
 fi
 
 guard_check_stamp="$HOME/.local/state/uj-guards/last-check"
+if [[ ${UJ_GUARDS_SWITCH_DIR_TEST+x} ]]; then
+    printf '%s\n' 'WARN UJ_GUARDS_SWITCH_DIR_TEST is set in a real session: guard off switches may be read from the wrong place'
+fi
 guard_check_pending=""
 if mkdir -p -- "${guard_check_stamp%/*}"; then
     guard_check_pending=$(mktemp "${guard_check_stamp}.XXXXXX") || guard_check_pending=""

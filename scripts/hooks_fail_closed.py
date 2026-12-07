@@ -12,6 +12,7 @@ import shlex
 import stat
 import sys
 import tempfile
+from uuid import uuid4
 
 
 GUARDS = {
@@ -101,6 +102,54 @@ def display_path(path):
     return f"{event}[{group}].hooks[{hook}]"
 
 
+def program_words(words):
+    if words and Path(words[0]).name == "env":
+        index = 1
+        while index < len(words):
+            word = words[index]
+            if word == "--":
+                index += 1
+                break
+            if word in ("-u", "--unset", "-C", "--chdir"):
+                index += 2
+            elif word in ("-i", "--ignore-environment", "-") or word.startswith(
+                ("--unset=", "--chdir=")
+            ) or re.match(r"[A-Za-z_][A-Za-z0-9_]*=", word):
+                index += 1
+            else:
+                break
+        words = words[index:]
+    if not words:
+        return []
+    program = Path(words[0]).name
+    if not INTERPRETER.fullmatch(program):
+        return [program]
+    shell = program.endswith("sh")
+    python = program.startswith("python")
+    value_options = (
+        {"-o", "+o", "-O", "+O", "--rcfile", "--init-file"} if shell else
+        {"-X", "-W", "--check-hash-based-pycs"} if python else set()
+    )
+    arguments = iter(words[1:])
+    for word in arguments:
+        if word == "--":
+            word = next(arguments, "")
+            return [Path(word).name]
+        if word == "-":
+            break
+        if not word.startswith("-") and not (shell and word.startswith("+")):
+            return [Path(word).name]
+        # These modes consume inline code or a module name instead of a script.
+        if ((shell and re.fullmatch(r"-[a-zA-Z]*c[a-zA-Z]*", word))
+                or (python and word.startswith(("-c", "-m")))
+                or (program in ("node", "perl", "ruby") and word.startswith("-e"))
+                or (program == "node" and word in ("--eval", "-p", "--print"))):
+            break
+        if word in value_options:
+            next(arguments, None)
+    return []
+
+
 def matching_guards(command):
     names = set()
     start = 0
@@ -108,11 +157,7 @@ def matching_guards(command):
     for end, next_start in [*ends, (len(command), len(command))]:
         words = shlex.split(command[start:end], comments=True)
         start = next_start
-        if not words:
-            continue
-        candidates = [words[0].rsplit("/", 1)[-1]]
-        if len(words) > 1 and INTERPRETER.fullmatch(candidates[0]):
-            candidates.append(words[1].rsplit("/", 1)[-1])
+        candidates = program_words(words)
         names.update(name for name, aliases in GUARDS.items() if aliases.intersection(candidates))
     return names
 
@@ -203,7 +248,7 @@ def apply_or_check(source, switch_dir, check, expected_counts):
     if check:
         for name in GUARDS:
             print(f"{name}: {counts[name]} entries, {closed[name]} fail-closed")
-            if 0 < counts[name] < expected_counts.get(name, 1):
+            if counts[name] < expected_counts.get(name, 0):
                 print(f"{name}: expected at least {expected_counts[name]} entries from the last apply")
     gaps = unparseable or any(
         counts[name] < max(1, expected_counts.get(name, 1)) or closed[name] < counts[name]
@@ -229,6 +274,32 @@ def undo(source, history):
             edits.append((*span, change["before_source"]))
         source = patched(source, edits)
     return source, skipped
+
+
+def applied_records(source):
+    """Resolve apply transactions and accept records written before status markers."""
+    records = []
+    pending = {}
+    for line in source.splitlines():
+        record = json.loads(line)
+        status = record.get("status")
+        if status is None:
+            records.append(record)
+        elif status == "pending":
+            pending[record["id"]] = record
+        elif status in ("applied", "void"):
+            original = pending.pop(record["id"])
+            if status == "applied":
+                records.append(original)
+    return records
+
+
+def append_history(path, record):
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, "a", encoding="utf-8") as stream:
+        stream.write(json.dumps(record) + "\n")
+        stream.flush()
+        os.fsync(stream.fileno())
 
 
 def patched(source, edits):
@@ -301,10 +372,13 @@ def switch_dir_override():
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--settings", type=Path, default=Path.home() / ".claude/settings.json")
+    parser.add_argument("--accept-lower", action="store_true")
     actions = parser.add_mutually_exclusive_group(required=True)
     for action in ("apply", "check", "undo"):
         actions.add_argument(f"--{action}", action="store_true")
     args = parser.parse_args()
+    if args.accept_lower and not args.apply:
+        parser.error("--accept-lower requires --apply")
     try:
         switch_dir = switch_dir_override()
         settings = args.settings.expanduser()
@@ -319,7 +393,7 @@ def main():
         before_hash = digest(original)
         history = settings.with_name(settings.name + ".fail-closed-history.jsonl")
         history_source = history.read_text(encoding="utf-8") if history.exists() else ""
-        records = [json.loads(line) for line in history_source.splitlines()]
+        records = applied_records(history_source)
         if args.undo:
             if not records:
                 return 0
@@ -330,17 +404,30 @@ def main():
             if args.check:
                 return status
         if args.apply:
+            lowered = [name for name in GUARDS if counts[name] < expected.get(name, 0)]
+            if lowered and not args.accept_lower:
+                print(f"hooks_fail_closed: lower coverage for {', '.join(lowered)}; "
+                      "use --accept-lower to accept it", file=sys.stderr)
+                return 4
+            record_id = uuid4().hex
             record = {
+                "id": record_id, "status": "pending",
                 "before_hash": before_hash, "after_hash": digest(result.encode("utf-8")),
                 "changes": changes, "counts": counts,
             }
-            with staged_write(history, history_source + json.dumps(record) + "\n", 0o600) as pending:
+            if args.accept_lower:
+                record["accept_lower"] = True
+            append_history(history, record)
+            try:
                 if result != source:
                     with staged_write(path, result, mode) as updated:
                         replace_settings(updated, path, before_hash)
                 else:
                     verify_settings_hash(path, before_hash)
-                os.replace(pending, history)
+            except (OSError, SettingsChanged):
+                append_history(history, {"id": record_id, "status": "void"})
+                raise
+            append_history(history, {"id": record_id, "status": "applied"})
             return 0
         if result != source:
             with staged_write(path, result, mode) as updated:

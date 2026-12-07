@@ -364,6 +364,11 @@ The switch takes effect on the next hook invocation. The wrapper starts with `[ 
 
 **Known limits.** Hook-level checks can't stop an interpreter (Python, Node, or Perl) or a glob or variable path from creating a switch file. Session start detects the file on the next check.
 
+- The `uj-guards` text veto can block harmless reads that mention it as a fail-safe false positive.
+- The compare-and-swap leaves a small window between the hash check and the rename. It assumes one cooperating writer and uses no lock.
+- `UJ_GUARDS_SWITCH_DIR_TEST` is for tests only. Session start warns when it is set.
+- Coverage counts entries per guard name across all matchers.
+
 #### Verify
 
 ```sh

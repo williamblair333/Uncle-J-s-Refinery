@@ -52,6 +52,14 @@ def configure(*args):
     )
 
 
+def history_path(settings):
+    return settings.with_name(settings.name + ".fail-closed-history.jsonl")
+
+
+def history_lines(settings):
+    return [json.loads(line) for line in history_path(settings).read_text().splitlines()]
+
+
 def test_apply_check_and_undo(settings):
     before = configure("--check")
     assert before.returncode == 1
@@ -80,9 +88,11 @@ def test_apply_check_and_undo(settings):
     assert configure("--apply").returncode == 0
     assert settings.read_bytes() == applied
     assert settings.stat().st_mode & 0o777 == 0o640
-    history = settings.with_name(settings.name + ".fail-closed-history.jsonl")
+    history = history_path(settings)
     assert history.stat().st_mode & 0o777 == 0o600
-    record, noop = map(json.loads, history.read_text().splitlines())
+    record, applied_record, noop, applied_noop = history_lines(settings)
+    assert applied_record == {"id": record["id"], "status": "applied"}
+    assert applied_noop == {"id": noop["id"], "status": "applied"}
     assert record["after_hash"] == noop["before_hash"]
     assert len(record["changes"]) == 3
     assert noop["changes"] == []
@@ -191,8 +201,34 @@ def test_matching_checks_executable_and_script_positions(settings):
     assert "PreToolUse[0].hooks[2]: unparseable command" in checked.stdout
 
 
-def test_two_matching_guards_are_rejected(settings):
-    write_commands(settings, "bash push-guard.sh; bash surface-write-guard.sh")
+@pytest.mark.parametrize("prefix, guard", [
+    ("bash -e", "push-guard.sh"),
+    ("bash -eu --", "push-guard.sh"),
+    ("sh -x", "push-guard.sh"),
+    ("python3 -u", "token-guard.py"),
+    ("python3 -X dev", "token-guard.py"),
+    ("env A=b bash", "push-guard.sh"),
+    ("env -i A=b python3", "token-guard.py"),
+    ("/usr/bin/env bash", "push-guard.sh"),
+])
+def test_matching_skips_interpreter_flags_and_env(settings, prefix, guard):
+    real = f"{prefix} {guard}"
+    advisory = f"{prefix} unrelated --note {guard}"
+    write_commands(settings, real, advisory)
+    assert configure("--apply").returncode == 0
+    first, second = current_hooks(settings)
+    assert first["onFailure"] == "block"
+    assert first["command"].endswith(real)
+    assert second == {"command": advisory}
+
+
+@pytest.mark.parametrize("command", [
+    "bash push-guard.sh; bash surface-write-guard.sh",
+    "bash -e push-guard.sh; bash -u surface-write-guard.sh",
+    "env -i A=b bash -eu -- push-guard.sh; /usr/bin/env sh -x surface-write-guard.sh",
+])
+def test_two_matching_guards_are_rejected(settings, command):
+    write_commands(settings, command)
     before = settings.read_bytes()
     result = configure("--apply")
     assert result.returncode == 2
@@ -210,10 +246,15 @@ def test_duplicate_json_keys_are_rejected(settings, action):
     assert settings.read_bytes() == before
 
 
-def test_compare_and_swap_keeps_concurrent_edit(settings, monkeypatch):
+@pytest.fixture
+def hooks_module():
     spec = importlib.util.spec_from_file_location("hooks_fail_closed", SCRIPT)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
+    return module
+
+
+def test_compare_and_swap_keeps_concurrent_edit(settings, monkeypatch, hooks_module):
     concurrent = ORIGINAL.replace(b"untouched", b"concurrent")
     fsync = os.fsync
 
@@ -221,11 +262,65 @@ def test_compare_and_swap_keeps_concurrent_edit(settings, monkeypatch):
         fsync(fd)
         settings.write_bytes(concurrent)
 
-    monkeypatch.setattr(module.os, "fsync", change_after_temp_write)
+    monkeypatch.setattr(hooks_module.os, "fsync", change_after_temp_write)
     monkeypatch.setattr(sys, "argv", [str(SCRIPT), "--apply"])
-    assert module.main() == 3
+    assert hooks_module.main() == 3
     assert settings.read_bytes() == concurrent
-    assert list(settings.parent.iterdir()) == [settings]
+    pending, void = history_lines(settings)
+    assert pending["status"] == "pending"
+    assert void == {"id": pending["id"], "status": "void"}
+
+
+def test_failed_replace_voids_pending_apply(settings, monkeypatch, hooks_module):
+    def fail_replace(_temporary, path):
+        assert path == settings
+        pending, = history_lines(settings)
+        assert pending["status"] == "pending"
+        raise PermissionError("forced settings replace failure")
+
+    monkeypatch.setattr(hooks_module.os, "replace", fail_replace)
+    monkeypatch.setattr(sys, "argv", [str(SCRIPT), "--apply"])
+    assert hooks_module.main() == 2
+    assert settings.read_bytes() == ORIGINAL
+    pending, void = history_lines(settings)
+    assert void == {"id": pending["id"], "status": "void"}
+    assert configure("--undo").returncode == 0
+    assert settings.read_bytes() == ORIGINAL
+
+    # An entry matching the recorded after state must still be left alone.
+    hooks = current_hooks(settings)
+    hooks[0] = pending["changes"][0]["after"]
+    settings.write_text(json.dumps({"hooks": {"PreToolUse": [{"hooks": hooks}]}}))
+    before = settings.read_bytes()
+    assert configure("--undo").returncode == 0
+    assert settings.read_bytes() == before
+    history_path(settings).write_text(json.dumps(pending) + "\n")
+    assert configure("--undo").returncode == 0
+    assert settings.read_bytes() == before
+
+
+@pytest.mark.parametrize("partial", [False, True])
+def test_apply_requires_opt_in_to_lower_coverage(settings, partial):
+    write_commands(settings, "bash push-guard.sh", "bash surface-write-guard.sh")
+    assert configure("--apply").returncode == 0
+    hooks = current_hooks(settings)[:1]
+    if partial:
+        hooks.append({"command": "bash credential-guard.sh"})
+    settings.write_text(json.dumps({"hooks": {"PreToolUse": [{"hooks": hooks}]}}))
+    before = settings.read_bytes()
+    history_before = history_path(settings).read_bytes()
+    refused = configure("--apply")
+    assert refused.returncode == 4
+    assert "surface-write-guard" in refused.stderr
+    assert settings.read_bytes() == before
+    assert history_path(settings).read_bytes() == history_before
+    assert configure("--apply", "--accept-lower").returncode == 0
+    pending, applied = history_lines(settings)[-2:]
+    assert pending["accept_lower"] is True
+    assert pending["counts"]["surface-write-guard"] == 0
+    assert applied == {"id": pending["id"], "status": "applied"}
+    assert (settings.read_bytes() != before) == partial
+    assert "surface-write-guard: expected at least" not in configure("--check").stdout
 
 
 def test_undo_skips_an_entry_edited_by_hand(settings):
@@ -289,7 +384,7 @@ def test_wrapper_runs_under_dash(settings, tmp_path):
     assert subprocess.run(["dash", "-c", command], timeout=10).returncode == 42
 
 
-def test_session_start_warns_about_switch_files(settings, tmp_path):
+def test_session_start_warns_about_switch_files(settings, tmp_path, monkeypatch):
     # Run the real entry point in a minimal checkout with unrelated checks stubbed.
     checkout = tmp_path / "checkout"
     scripts = checkout / "scripts"
@@ -312,7 +407,13 @@ def test_session_start_warns_about_switch_files(settings, tmp_path):
     switch = switch_dir / "push-guard"
     switch.touch()
     (switch_dir / "directory").mkdir()
+    warning = (
+        "WARN UJ_GUARDS_SWITCH_DIR_TEST is set in a real session: "
+        "guard off switches may be read from the wrong place"
+    )
+    monkeypatch.delenv("UJ_GUARDS_SWITCH_DIR_TEST", raising=False)
     first = startup_output()
+    assert warning not in first
     assert first.splitlines().count(
         "WARN guard push-guard is switched OFF (~/.config/uj-guards/disabled/push-guard); "
         "remove the file to turn it back on"
@@ -321,6 +422,8 @@ def test_session_start_warns_about_switch_files(settings, tmp_path):
     assert "since the last session start" not in first
     stamp = tmp_path / ".local/state/uj-guards/last-check"
     os.utime(stamp, (1, 1))
+    monkeypatch.setenv("UJ_GUARDS_SWITCH_DIR_TEST", "")
     second = startup_output()
+    assert warning in second.splitlines()
     assert "WARN guard push-guard was switched OFF since the last session start (" in second
     assert "since the last session start" not in startup_output()
