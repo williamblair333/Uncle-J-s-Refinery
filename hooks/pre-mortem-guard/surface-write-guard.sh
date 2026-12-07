@@ -37,9 +37,8 @@ CMD=$(echo "$INPUT" | jq -r '.tool_input.command // empty' 2>/dev/null || echo "
 
 # Surface file extension/path patterns (mirrors is_surface() in edit-surface-guard.sh)
 # (2026-10-23) +service/timer, +.mcp.json, settings.local.json, justfile — the same
-# additions as edit-surface-guard.sh (see its surface-list note). Its tests/test_*.py
-# narrowing is NOT mirrored: this guard matches raw text, and a Bash write to a test
-# file is rare enough (and the Edit tool the documented route) not to justify it.
+# additions as edit-surface-guard.sh (see its surface-list note). Resolved write
+# targets are checked before using these legacy text patterns.
 SURF_EXT='\.(sh|py|toml|yml|yaml|cfg|ini|service|timer)'
 SURF_PATH='(/hooks/|/scripts/|/features/)'
 SURF_FILE='(settings\.json|settings\.local\.json|\.mcp\.json|CLAUDE\.md|Dockerfile|justfile)'
@@ -217,6 +216,10 @@ fi
 # `sed -i \⏎ 's/a/b/' f.sh` and `echo x > \⏎ f.sh` split the write across two lines.
 # Join them. Joining can only merge lines, so it never hides a match.
 SCAN=${SCAN//$'\\\n'/ }
+TARGET_SCAN="$SCAN"
+stripped_heredoc=0
+[[ "$SCAN" != "${CMD//$'\\\n'/ }" ]] && stripped_heredoc=1
+CD_TMP=""
 if ! printf '%s' "$CMD" | grep -qE '(^|[^[:alnum:]_.-])(ln|mv)[[:space:]]'; then
   # Rebinding is judged on what the CURRENT shell runs (2026-11-01). A quoted-delimiter
   # heredoc body is data to it — `cat > $S/x.py <<'EOF'` with a Python `for` loop, or a
@@ -341,6 +344,33 @@ if ! printf '%s' "$CMD" | grep -qE '(^|[^[:alnum:]_.-])(ln|mv)[[:space:]]'; then
   SCAN="$OUT"
 fi
 
+# The target scan returns 0 (every target is an allowed test/scratch write: allow),
+# 4 (a target resolves to a surface file or the clearance token: deny even when the
+# legacy patterns miss it), or 1/2/3 (unsupported, unresolvable, or context the scan
+# can't follow: the legacy scan below decides, exactly as before this scan existed).
+target_status=1
+guard_path=$(realpath -- "${BASH_SOURCE[0]}" 2>/dev/null) || guard_path=""
+if [[ -n "$guard_path" && -r "${guard_path%/*}/write-targets.bash" &&
+      -r "${guard_path%/*}/../discipline/test-module.bash" ]]; then
+  source "${guard_path%/*}/../discipline/test-module.bash"
+  source "${guard_path%/*}/write-targets.bash"
+  write_cwd=$(jq -r '.cwd // empty' <<< "$INPUT")
+  if [[ -n "$write_cwd" && "$write_cwd" != /* ]] && command -v cygpath >/dev/null 2>&1; then
+    write_cwd=$(cygpath -u "$write_cwd" 2>/dev/null) || write_cwd=""
+  fi
+  [[ -n "$write_cwd" ]] || write_cwd="$PWD"
+  write_tmp=$(realpath -m -- /tmp 2>/dev/null) || write_tmp=/tmp
+  write_home=""
+  if [[ "${HOME:-}" == /* ]]; then
+    write_home=$(realpath -m -- "$HOME" 2>/dev/null) || write_home=""
+  fi
+  if [[ "$write_cwd" == /* && -d "$write_cwd" ]]; then
+    scan_write_targets "$TARGET_SCAN"
+    target_status=$?
+  fi
+fi
+[[ "$target_status" -eq 0 ]] && exit 0
+
 # One command segment per line, for the sed check. A segment ends at a newline or an
 # unquoted `;` or `&` (so `&&` too); a pipe does NOT end it, nor does `||`, so
 # `find -name '*.sh' | xargs sed -i …` is one segment. Separators inside quotes are
@@ -381,6 +411,7 @@ SEGS=$(printf '%s\n' "$SCAN" | awk '
   }')
 
 HIT=0
+[[ "$target_status" -eq 4 ]] && HIT=1
 echo "$SCAN" | grep -qE "$REDIR_RE" && HIT=1
 [[ $HIT -eq 0 ]] && printf '%s\n' "$SEGS" | grep -E "$SED_RE" | grep -qE "$SURF_TOKEN_RE" && HIT=1
 [[ $HIT -eq 0 ]] && echo "$SCAN" | grep -qE "$PY_RE" && HIT=1
