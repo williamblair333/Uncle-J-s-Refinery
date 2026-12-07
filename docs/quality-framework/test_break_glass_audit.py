@@ -55,6 +55,8 @@ class BreakGlassAuditTests(unittest.TestCase):
         for number in (1, 2, 3, 4, 6):
             if path == root + f"/pulls/{number}/files?limit=50&page=1":
                 return [{"filename": "uv.lock" if number == 1 else "ordinary.py"}]
+            if path == root + f"/pulls/{number}/files?limit=50&page=2":
+                return []
             if path == root + f"/commits/sha{number}/statuses?limit=50&page=1":
                 created_at = "2026-12-01T12:00:01Z" if number == 2 else self.merged_at
                 state_field = "status" if number == 4 else "state"
@@ -79,6 +81,49 @@ class BreakGlassAuditTests(unittest.TestCase):
             f"bill/spore#{record['pr']} merged {self.merged_at} by merger: {record['flags'][0]}"
             for record in records
         ] + ["4 flagged PR(s)"])
+
+    def test_green_gate_on_changed_gate(self):
+        endpoint = "/api/v1/repos/bill/spore"
+        finding = ("green gate on a PR that changed the gate "
+                   "(route B: the PR's own workflow judged it)")
+        workflow = ".gitea/workflows/qf-gate-b.yml"
+        context = "QF gate B / floor (pull_request)"
+        cases = (
+            (workflow, [("success", 0)], True),
+            (workflow, [("success", -1), ("failure", 0)], False),
+            ("src/x.py", [("success", 0)], False),
+            (".quality/gates/check.sh", [("success", 0)], True),
+            (workflow, [("success", 1)], False),
+            (workflow, [("success", 0), ("failure", 0)], False),
+        )
+        for path, statuses, expected in cases:
+            with self.subTest(path=path, statuses=statuses):
+                responses = {
+                    f"{endpoint}/branch_protections": [],
+                    f"{endpoint}/pulls?state=closed&limit=50&page=1": [self.pr(1)],
+                    f"{endpoint}/pulls/1/files?limit=50&page=1": [{"filename": "README.md"}],
+                    f"{endpoint}/pulls/1/files?limit=50&page=2": [{"filename": path}],
+                    f"{endpoint}/pulls/1/files?limit=50&page=3": [],
+                    f"{endpoint}/commits/sha1/statuses?limit=50&page=1": [
+                        {"context": context, "state": state,
+                         "created_at": {-1: "2026-12-01T11:59:59Z", 0: self.merged_at,
+                                        1: "2026-12-01T12:00:01Z"}[offset]}
+                        for state, offset in statuses
+                    ],
+                    f"{endpoint}/commits/sha1/statuses?limit=50&page=2": [],
+                }
+                args = self.args.copy()
+                args[3] = "spore"
+                for contexts, matches in (
+                    ([], True), (["unrelated/*"], False), (["unrelated/*", "QF gate B / floor*"], True),
+                ):
+                    overrides = [part for glob in contexts for part in ("--gate-context", glob)]
+                    with redirect_stdout(StringIO()):
+                        self.assertEqual(break_glass_audit.main(args + overrides,
+                                                               api=responses.__getitem__), 0)
+                    entries = json.loads(self.output.read_text())
+                    self.assertEqual([flag for entry in entries for flag in entry["flags"]],
+                                     [finding] if expected and matches else [])
 
     def status_flags(self, statuses, required=("ci/test",), scoped=(), page_size=10):
         endpoint = "/api/v1/repos/bill/spore"
@@ -223,6 +268,7 @@ class BreakGlassAuditTests(unittest.TestCase):
         responses = {
             f"{endpoint}/branch_protections": [{"rule_name": "main", "status_check_contexts": []}],
             f"{endpoint}/pulls?state=closed&limit=50&page=1": [pr],
+            f"{endpoint}/pulls/2/files?limit=50&page=1": [],
             f"{endpoint}/git/commits/merge2": {
                 "commit": {"message": "Merged-by: gate_bootstrap.py\nReason: Fix the gate"
                            if bootstrap else "Merged-by: gitea_pr.py"}

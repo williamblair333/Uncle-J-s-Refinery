@@ -16,6 +16,9 @@ else:
 
 BOOTSTRAP_MARKER = "Merged-by: gate_bootstrap.py"
 MERGE_MARKERS = {"Merged-by: gitea_pr.py", "Merged-by: break_glass.py"}
+DEFAULT_GATE_CONTEXT = "QF gate B / *"
+GREEN_CHANGED_GATE = ("green gate on a PR that changed the gate "
+                      "(route B: the PR's own workflow judged it)")
 RAW_MERGE_CUTOFF = datetime(2026, 12, 7, tzinfo=timezone.utc)
 
 
@@ -45,17 +48,23 @@ def timestamp(value):
     return result
 
 
-def flags_for(get, endpoint, pr, rule, merged_at, records, scoped_required=()):
+def flags_for(get, endpoint, pr, rule, merged_at, records, scoped_required=(), gate_contexts=()):
     flags = []
     number = pr["number"]
     patterns = (rule.get("protected_file_patterns") or "").split(";")
     patterns = [pattern.strip() for pattern in patterns if pattern.strip()]
-    if patterns:
-        files = paginated(get, f"{endpoint}/pulls/{number}/files")
-        if any(fnmatchcase(file["filename"], pattern) for file in files for pattern in patterns):
+    changed_gate = False
+    if patterns or gate_contexts:
+        paths = {file["filename"] for file in paginated(
+            get, f"{endpoint}/pulls/{number}/files", until_empty=bool(gate_contexts),
+        )}
+        if any(fnmatchcase(path, pattern) for path in paths for pattern in patterns):
             flags.append("protected_file")
+        changed_gate = bool(gate_contexts) and any(
+            path.startswith((".gitea/", ".quality/gates/")) for path in paths
+        )
     required = rule.get("status_check_contexts") if rule.get("enable_status_check") else ()
-    if required or scoped_required:
+    if required or scoped_required or changed_gate:
         sha = quote(pr["head"]["sha"], safe="")
         successful = set()
         latest = {}
@@ -85,6 +94,10 @@ def flags_for(get, endpoint, pr, rule, merged_at, records, scoped_required=()):
                     flag = f"ambiguous_status: {context}"
                     if flag not in flags:
                         flags.append(flag)
+        if changed_gate and any(states == {"success"} and fnmatchcase(context, pattern)
+                                for context, (_, states) in latest.items()
+                                for pattern in gate_contexts):
+            flags.append(GREEN_CHANGED_GATE)
     if number in records:
         flags.append("break_glass_record")
     message = ""
@@ -118,6 +131,7 @@ def bootstrap_records(path, owner):
 def audit(args, get):
     since = datetime.combine(args.since, time.min, tzinfo=timezone.utc)
     scoped_required = [pattern for owner, pattern in args.scoped_required if owner == args.owner]
+    gate_contexts = args.gate_context or [DEFAULT_GATE_CONTEXT]
     bootstrap_log = bootstrap_records(args.records.parent / "break-glass.log", args.owner)
     flagged = []
     for repo in args.repos.split(","):
@@ -134,7 +148,7 @@ def audit(args, get):
             branch = pr["base"]["ref"]
             rule = next((rule for rule in rules
                          if branch in (rule.get("rule_name"), rule.get("branch_name"))), {})
-            flags = flags_for(get, endpoint, pr, rule, merged_at, records, scoped_required)
+            flags = flags_for(get, endpoint, pr, rule, merged_at, records, scoped_required, gate_contexts)
             if flags:
                 # The PR list leaves merged_by empty on Gitea 1.27; the single-PR GET fills it (checked on #486).
                 merged_by = (pr.get("merged_by") or {}).get("login")
@@ -174,6 +188,8 @@ def main(argv=None, *, api=None):
                         default=Path.home() / ".local/state/quality-framework/break-glass")
     parser.add_argument("--scoped-required", action="append", type=scoped_requirement, default=[],
                         metavar="<owner>=<glob>", help="Required scoped status glob (repeatable)")
+    parser.add_argument("--gate-context", action="append", metavar="GLOB",
+                        help=f"Gate status glob (repeatable, default: {DEFAULT_GATE_CONTEXT})")
     parser.add_argument("--json", type=Path)
     args = parser.parse_args(argv)
     try:

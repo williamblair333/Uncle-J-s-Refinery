@@ -1,5 +1,7 @@
 """Exercise the nightly drift audit against local Gitea, runner, and alert stubs."""
 
+from base64 import b64encode
+from io import BytesIO
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
@@ -12,6 +14,7 @@ import subprocess
 import sys
 from threading import Thread
 from types import SimpleNamespace
+from urllib.parse import urlsplit
 
 import pytest
 
@@ -330,3 +333,70 @@ def test_real_config_lists_35_unique_valid_repos(monkeypatch):
     assert len(repos) == len(set(repos)) == 35  # the 34 forge-locked repos + mtw2-public
     assert all(re.fullmatch(r"[A-Za-z0-9_.-]+", repo) for repo in repos)
     assert {REFINERY, "spore", "jigsaw"} <= set(repos)
+
+
+@pytest.mark.parametrize(("vendor", "expected", "code"), [
+    ({"check.sh": b"reference", "lib/a.py": b"helper"}, "no drift", 0),
+    ({"check.sh": b"other", "lib/a.py": b"helper"}, "changed: check.sh", 1),
+    ({"check.sh": b"reference", "lib/a.py": b"helper", "extra": b""}, "added: extra", 1),
+    ({"check.sh": b"reference"}, "removed: lib/a.py", 1),
+    ({}, "not vendored yet", 0),
+    ({}, "removed: check.sh, lib/a.py", 1),
+])
+def test_vendored_gates(audit, monkeypatch, capsys, vendor, expected, code):
+    api = {
+        f"/api/v1/repos/bill/{repo}/branch_protections": rules
+        for repo, rules in audit.rules.items()
+    }
+
+    def open_request(request, timeout):
+        assert request.get_method() == "GET"
+        assert request.get_header("Authorization") == f"token {TOKEN}"
+        url = urlsplit(request.full_url)
+        path = url.path + ("?" + url.query if url.query else "")
+        return BytesIO(json.dumps(api[path]).encode())
+
+    for key, value in audit.env.items():
+        monkeypatch.setenv(key, value)
+    monkeypatch.delenv("QF_DRIFT_REPOS", raising=False)
+    script = audit.root / "scripts/qf_drift_audit.py"
+    main = runpy.run_path(str(script))["main"]
+    monkeypatch.setitem(main.__globals__, "build_opener", lambda _: SimpleNamespace(open=open_request))
+    monkeypatch.setattr(sys, "argv", [str(script), "--update-baseline"])
+    assert main() == 0
+    capsys.readouterr()
+    for repo, subpath, files in (
+        (f"bill/{REFINERY}", "docs/quality-framework/gates",
+         {"lib/a.py": b"helper", "check.sh": b"reference"}),
+        ("qf-canary/qf-restore-canary", "custom/gates", vendor),
+    ):
+        endpoint = f"/api/v1/repos/{repo}/git"
+        entries = []
+        for index, (path, content) in enumerate(files.items()):
+            sha = str(index)
+            entries.append({"path": f"{subpath}/{path}", "type": "blob", "sha": sha})
+            api[f"{endpoint}/blobs/{sha}"] = {
+                "encoding": "base64", "content": b64encode(content).decode(),
+            }
+        tree_path = f"{endpoint}/trees/main?recursive=1"
+        if repo == f"bill/{REFINERY}":
+            api[tree_path] = {"tree": entries[:1], "truncated": True, "sha": "tree", "page": 1}
+            api[f"{tree_path}&page=2"] = {
+                "tree": entries[1:], "truncated": False, "sha": "tree", "page": 2,
+            }
+        else:
+            api[tree_path] = {"tree": entries, "truncated": False}
+    target = "qf-canary/qf-restore-canary=custom/gates"
+    if not vendor and code:
+        config = audit.root / "config"
+        config.mkdir()
+        (config / "qf-drift-vendored.txt").write_text(f"{target}\n")
+        monkeypatch.setattr(sys, "argv", [str(script)])
+    else:
+        monkeypatch.setattr(sys, "argv", [str(script), "--vendored", target])
+    assert main() == code
+    output = capsys.readouterr().out
+    assert expected in output
+    assert "reference" not in output and "other" not in output
+    if code:
+        assert "vendored gate mismatch" in output

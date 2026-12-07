@@ -86,7 +86,9 @@ audit_owner() {
 
 audit_owner "$OWNER" "$REPOS"
 audit_owner qf-canary qf-restore-canary,qf-a2-canary-gates \
-  --scoped-required "qf-canary=qf-canary/qf-a2-canary-gates: QF gate / *"
+  --scoped-required "qf-canary=qf-canary/qf-a2-canary-gates: QF gate / *" \
+  --gate-context "QF gate B / *" \
+  --gate-context "qf-canary/qf-restore-canary: QF gate B / *"
 
 # New keys and the alert text; the JSON and the seen-list go in as argv paths (no secrets in them).
 python3 -I - "$work" "$OWNER" "$SEEN" <<'PYCODE' || fail "couldn't read the audit's JSON"

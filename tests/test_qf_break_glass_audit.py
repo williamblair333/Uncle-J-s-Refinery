@@ -163,7 +163,11 @@ def test_audit_receives_lookback_date_and_default_repos(tmp_path):
         "--owner", "qf-canary", "--repos", "qf-restore-canary,qf-a2-canary-gates",
         "--since", argv[argv.index("--since") + 1],
     ]
-    assert canary[8:] == ["--scoped-required", "qf-canary=qf-canary/qf-a2-canary-gates: QF gate / *"]
+    assert canary[8:] == [
+        "--scoped-required", "qf-canary=qf-canary/qf-a2-canary-gates: QF gate / *",
+        "--gate-context", "QF gate B / *",
+        "--gate-context", "qf-canary/qf-restore-canary: QF gate B / *",
+    ]
 
 
 def test_both_orgs_share_alert_and_seen_list(tmp_path):
