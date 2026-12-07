@@ -427,3 +427,32 @@ def test_session_start_warns_about_switch_files(settings, tmp_path, monkeypatch)
     assert warning in second.splitlines()
     assert "WARN guard push-guard was switched OFF since the last session start (" in second
     assert "since the last session start" not in startup_output()
+
+
+# 2026-12-07 incident: WRAPPER nested quantifiers backtracked exponentially on dcup's real
+# hook shape ("[ -f '<path>' ] || exit 0; python3 '<path>'"), and --apply on the live
+# settings spun for 17 minutes. Red on that version (it times out), green on the linear one.
+@pytest.mark.parametrize("pad", [12, 200, 5000])
+def test_non_wrapper_test_commands_parse_fast(settings, pad):
+    guard = "/opt/proj/Uncle-J-s-Refinery/features/dcup/" + "x" * pad + "/dcup_guard.py"
+    dcup = f"[ -f {shlex.quote(guard)} ] || exit 0; python3 {shlex.quote(guard)}  # dcup:guard"
+    plain = f"[ -f {guard} ] || exit 0; python3 {guard}"
+    notify = "[ -d /opt/proj/Uncle-J-s-Refinery ] || exit 0; bash /opt/proj/Uncle-J-s-Refinery/scripts/session-notify.sh"
+    entries = [{"type": "command", "command": c} for c in (dcup, plain, notify)]
+    entries.append({"type": "command", "command": "bash ~/.claude/hooks/discipline/push-guard.sh"})
+    settings.write_text(json.dumps({"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": entries}]}}, indent=2))
+    started = time.monotonic()
+    result = configure("--settings", settings, "--apply")
+    assert result.returncode == 0, result.stderr
+    assert time.monotonic() - started < 10
+    hooks = json.loads(settings.read_text())["hooks"]["PreToolUse"][0]["hooks"]
+    assert [h["command"] for h in hooks[:3]] == [dcup, plain, notify]      # non-guards untouched
+    assert hooks[3]["command"].startswith(f'[ -f "$HOME/{SWITCH_DIR}/push-guard" ] && exit 0; ')
+
+
+@pytest.mark.parametrize("path", ["/plain/path", "/tmp/a b/it's", "/q/'x'/y"])
+def test_wrapper_regex_still_reads_shlex_quoted_paths(path):
+    spec = importlib.util.spec_from_file_location("hooks_fail_closed", SCRIPT)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    assert module.WRAPPER.match(f"[ -f {shlex.quote(path)} ] && exit 0; bash x.sh")
