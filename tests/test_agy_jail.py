@@ -580,3 +580,19 @@ def test_a_safety_filter_refusal_is_a_failure(box):
     out = ask_agy.ask("hi", agy_bin=str(fake_agy(box["tmp"], body)), cwd=str(box["job"]))
     assert not out["ok"]
     assert "filter" in out["error"]
+
+
+def test_surface_clearance_json_is_ro_bound_when_set(box):
+    r_unset = run(box, "test -e /run/agy-surface-clear.json && echo EXISTS || echo ABSENT")
+    assert "ABSENT" in r_unset.stdout
+
+    clear_file = box["tmp"] / "clear.json"
+    payload = json.dumps({"ts": 1234567890, "root": str(box["job"])})
+    clear_file.write_text(payload)
+    r_set = run(
+        box,
+        "cat /run/agy-surface-clear.json; echo ''; echo bad > /run/agy-surface-clear.json 2>&1 || true",
+        AGY_SURFACE_CLEAR=str(clear_file),
+    )
+    assert payload in r_set.stdout
+    assert clear_file.read_text() == payload

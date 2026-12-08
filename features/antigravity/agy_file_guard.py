@@ -28,7 +28,9 @@ import json
 import os
 import re
 import shlex
+import stat
 import sys
+import time
 from pathlib import Path, PurePosixPath
 
 DEFAULT_PERMISSIONS = Path(__file__).resolve().parent / "permissions.json"
@@ -36,8 +38,13 @@ GLOB_CHARS = "*?["
 FILE_TOOLS = {"read_file", "write_file", "edit_file"}
 WRITE_TOOLS = {"write_file", "edit_file"}
 SHELL_WRITE_HINTS = re.compile(
-    r"(?:^|\s)(?:>|>>|1>|2>|&>|\btee\b|\bcp\b|\bmv\b|\brm\b|\btruncate\b|\bsed\s+-i\b|\bchmod\b|\bchown\b|\bln\b)"
+    r"(?:^|\s)(?:>|>>|1>|2>|&>|\btee\b|\bcp\b|\bmv\b|\brm\b|\btouch\b|\btruncate\b|\bsed\s+-i\b|\bchmod\b|\bchown\b|\bln\b)"
 )
+INTERACTIVE_TOKEN_PREFIX = "/tmp/premortem-cleared-"
+HEADLESS_TOKEN_PATH = Path("/run/agy-surface-clear.json")
+TMP_SCRATCH_ROOT = "/tmp"
+TOKEN_MAX_AGE = 7200
+TOKEN_FUTURE_SKEW = 60
 
 
 def _sandbox_loadable(rule: str) -> bool:
@@ -71,6 +78,15 @@ def load_dropped_rules(permissions_path: Path) -> list[tuple[str, str]]:
     if not out:
         raise ValueError("no dropped file deny rules found in permissions.json")
     return out
+
+
+def load_surfaces(permissions_path: Path) -> dict:
+    """Return the surface-matching configuration from permissions.json."""
+    data = json.loads(Path(permissions_path).read_text(encoding="utf-8"))
+    surfaces = data.get("surfaces")
+    if not isinstance(surfaces, dict) or not surfaces:
+        raise ValueError("permissions.json missing 'surfaces' config")
+    return surfaces
 
 
 def _protected_self_paths(permissions_path: Path) -> set[str]:
@@ -145,14 +161,160 @@ def _matches_pattern(path_str: str, pattern: str) -> bool:
     )
 
 
+def _is_token_path(path_str: str) -> bool:
+    posix = path_str.replace("\\", "/")
+    if posix.startswith("/tmp/premortem-cleared-") or posix == "/tmp/premortem-cleared":
+        return True
+    if posix == "/run/agy-surface-clear.json":
+        return True
+    return posix.startswith(INTERACTIVE_TOKEN_PREFIX) or posix == str(HEADLESS_TOKEN_PATH)
+
+
+def _has_dir_segment(posix_lower: str, dirs: list[str]) -> bool:
+    padded = posix_lower.rstrip("/") + "/"
+    return any(f"/{d.strip('/').lower()}/" in padded for d in dirs if d)
+
+
+def _is_test_module(posix_lower: str, base_lower: str, cfg: dict) -> bool:
+    if not isinstance(cfg, dict):
+        return False
+    if _has_dir_segment(posix_lower, cfg.get("exclude_dirs") or []):
+        return False
+    if not _has_dir_segment(posix_lower, cfg.get("include_dirs") or []):
+        return False
+    return any(fnmatch.fnmatchcase(base_lower, g.lower()) for g in (cfg.get("basename_globs") or []))
+
+
+def is_surface(path_str: str, surfaces: dict) -> bool:
+    """Return True when path_str matches the surface-write list from permissions.json."""
+    posix = path_str.replace("\\", "/")
+    lower = posix.lower()
+    base = PurePosixPath(lower).name
+    if not base:
+        return False
+    if base in {b.lower() for b in (surfaces.get("always_basenames") or [])}:
+        return True
+    if any(lower.endswith(ext.lower()) for ext in (surfaces.get("always_extensions") or [])):
+        return True
+    if _has_dir_segment(lower, surfaces.get("always_dirs") or []):
+        return True
+    if _is_test_module(lower, base, surfaces.get("test_module_exempt") or {}):
+        return False
+    if any(lower.endswith(ext.lower()) for ext in (surfaces.get("extensions") or [])):
+        return True
+    if base in {b.lower() for b in (surfaces.get("basenames") or [])}:
+        return True
+    if any(base.startswith(p.lower()) for p in (surfaces.get("basename_prefixes") or [])):
+        return True
+    if _has_dir_segment(lower, surfaces.get("dirs") or []):
+        return True
+    return False
+
+
+def _is_tmp_scratch_exempt(candidates: list[str]) -> bool:
+    if not TMP_SCRATCH_ROOT:
+        return False
+    real = candidates[-1].replace("\\", "/")
+    prefix = TMP_SCRATCH_ROOT.rstrip("/") + "/"
+    if not real.startswith(prefix) or len(real) <= len(prefix):
+        return False
+    for cand in candidates:
+        if _is_token_path(cand):
+            return False
+        if _has_dir_segment(cand.replace("\\", "/").lower(), [".config/uj-guards"]):
+            return False
+    return True
+
+
+def _read_regular_json(path: Path, *, check_uid: bool = False) -> dict | None:
+    try:
+        st = os.lstat(path)
+    except OSError:
+        return None
+    if stat.S_ISLNK(st.st_mode) or not stat.S_ISREG(st.st_mode) or st.st_size == 0:
+        return None
+    if check_uid and hasattr(os, "getuid") and st.st_uid != os.getuid():
+        return None
+    try:
+        fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+    except OSError:
+        return None
+    try:
+        with os.fdopen(fd, "r", encoding="utf-8") as f:
+            data = json.load(f)
+    except Exception:
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _valid_ts(ts: object, now: float) -> bool:
+    if isinstance(ts, bool) or not isinstance(ts, int):
+        return False
+    if ts < 0 or ts > now + TOKEN_FUTURE_SKEW:
+        return False
+    return (now - ts) <= TOKEN_MAX_AGE
+
+
+def _has_interactive_clearance(conversation_id: str, now: float) -> bool:
+    if not conversation_id or "/" in conversation_id or "\\" in conversation_id or conversation_id in (".", ".."):
+        return False
+    token_path = Path(f"{INTERACTIVE_TOKEN_PREFIX}{conversation_id}")
+    data = _read_regular_json(token_path, check_uid=True)
+    if not data or data.get("status") != "PRE-MORTEM-COMPLETE":
+        return False
+    return _valid_ts(data.get("ts"), now)
+
+
+def _is_under(path_str: str, root_str: str) -> bool:
+    try:
+        return Path(path_str).is_relative_to(Path(root_str))
+    except ValueError:
+        return False
+
+
+def _has_headless_clearance(target_real: str, cwd: str, now: float) -> bool:
+    if not cwd:
+        return False
+    data = _read_regular_json(Path(HEADLESS_TOKEN_PATH), check_uid=False)
+    if not data or not _valid_ts(data.get("ts"), now):
+        return False
+    root = data.get("root")
+    if not isinstance(root, str) or not root.strip():
+        return False
+    root_real = os.path.realpath(root)
+    if root_real == "/":
+        return False
+    cwd_real = os.path.realpath(cwd)
+    return _is_under(target_real, root_real) and _is_under(cwd_real, root_real)
+
+
+def _has_surface_clearance(target_real: str, cwd: str, conversation_id: str) -> bool:
+    now = time.time()
+    return (
+        _has_interactive_clearance(conversation_id, now)
+        or _has_headless_clearance(target_real, cwd, now)
+    )
+
+
+def _surface_deny_reason(raw_path: str, conversation_id: str) -> str:
+    cid = conversation_id or "<conversationId>"
+    return (
+        f"Blocked write to surface {raw_path!r} without clearance. "
+        f"Interactive: run /pre-mortem to write {INTERACTIVE_TOKEN_PREFIX}{cid} (valid 2h). "
+        f"Headless: run via ask_agy(..., edits=True) with {HEADLESS_TOKEN_PATH} bound."
+    )
+
+
 def _check_path(
     tool_name: str,
     raw_path: str,
     cwd: str,
     rules: list[tuple[str, str]],
     protected: set[str],
+    surfaces: dict,
+    conversation_id: str = "",
 ) -> str | None:
-    """Return a denial reason if raw_path violates a dropped deny rule or self-protection."""
+    """Return a denial reason if raw_path violates a dropped deny rule, self-protection, or surface guard."""
     try:
         candidates = _candidate_paths(raw_path, cwd, require_cwd_for_relative=True)
     except ValueError as exc:
@@ -162,6 +324,8 @@ def _check_path(
         for cand in candidates:
             if cand in protected:
                 return f"Blocked write to protected guard/policy file: {raw_path}"
+            if _is_token_path(cand):
+                return f"Blocked write to clearance token path: {raw_path}"
 
     for kind, pat in rules:
         if kind == "write_file" and tool_name not in WRITE_TOOLS:
@@ -170,6 +334,11 @@ def _check_path(
         for cand in candidates:
             if _matches_pattern(cand, pat):
                 return f"Blocked by permissions.json deny rule {kind}({pat}): {raw_path}"
+
+    if tool_name in WRITE_TOOLS and any(is_surface(cand, surfaces) for cand in candidates):
+        if not _is_tmp_scratch_exempt(candidates):
+            if not _has_surface_clearance(candidates[-1], cwd, conversation_id):
+                return _surface_deny_reason(raw_path, conversation_id)
     return None
 
 
@@ -196,6 +365,8 @@ def _check_command(
     cwd: str,
     rules: list[tuple[str, str]],
     protected: set[str],
+    surfaces: dict,
+    conversation_id: str = "",
 ) -> str | None:
     """Best-effort shell token check against dropped rules and protected guard/policy paths."""
     tokens = _shell_tokens(cmd)
@@ -237,10 +408,16 @@ def _check_command(
             for cand in candidates:
                 if cand in protected:
                     return f"Blocked shell write to protected guard/policy file: {tok}"
+                if _is_token_path(cand):
+                    return f"Blocked shell write to clearance token path: {tok}"
             for kind, pat in write_rules:
                 for cand in candidates:
                     if _matches_pattern(cand, pat):
                         return f"Blocked shell write matching {kind}({pat}): {tok}"
+            if any(is_surface(cand, surfaces) for cand in candidates):
+                if not _is_tmp_scratch_exempt(candidates):
+                    if not _has_surface_clearance(candidates[-1], cwd, conversation_id):
+                        return _surface_deny_reason(tok, conversation_id)
     return None
 
 
@@ -248,6 +425,7 @@ def evaluate(payload: dict, permissions_path: Path) -> dict:
     """Evaluate a PreToolUse hook payload and return the Antigravity decision object."""
     try:
         rules = load_dropped_rules(permissions_path)
+        surfaces = load_surfaces(permissions_path)
         protected = _protected_self_paths(permissions_path)
     except Exception as exc:
         return {"decision": "deny", "reason": f"Fail-closed: cannot load deny rules ({exc})"}
@@ -262,6 +440,7 @@ def evaluate(payload: dict, permissions_path: Path) -> dict:
     tool_name = tool_call.get("name")
     args = tool_call.get("args")
     cwd = payload.get("cwd") if isinstance(payload.get("cwd"), str) else ""
+    conversation_id = payload.get("conversationId") if isinstance(payload.get("conversationId"), str) else ""
 
     if not isinstance(tool_name, str) or not isinstance(args, dict):
         return {"decision": "deny", "reason": "Fail-closed: malformed toolCall name or args"}
@@ -270,7 +449,7 @@ def evaluate(payload: dict, permissions_path: Path) -> dict:
         raw_path = args.get("Path") if "Path" in args else args.get("path")
         if not isinstance(raw_path, str) or not raw_path.strip():
             return {"decision": "deny", "reason": f"Fail-closed: {tool_name} missing Path argument"}
-        reason = _check_path(tool_name, raw_path, cwd, rules, protected)
+        reason = _check_path(tool_name, raw_path, cwd, rules, protected, surfaces, conversation_id)
         if reason:
             return {"decision": "deny", "reason": reason}
         return {"decision": "allow"}
@@ -279,7 +458,7 @@ def evaluate(payload: dict, permissions_path: Path) -> dict:
         cmd = args.get("CommandLine") if "CommandLine" in args else args.get("commandLine")
         if not isinstance(cmd, str):
             return {"decision": "deny", "reason": "Fail-closed: run_command missing CommandLine"}
-        reason = _check_command(cmd, cwd, rules, protected)
+        reason = _check_command(cmd, cwd, rules, protected, surfaces, conversation_id)
         if reason:
             return {"decision": "deny", "reason": reason}
         return {"decision": "allow"}
