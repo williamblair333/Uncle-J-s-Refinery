@@ -61,7 +61,7 @@ If any step goes wrong, run the undo command above.
 
 ### Runbook
 
-For the file guard (`features/antigravity/agy_file_guard.py`, `features/antigravity/install_hooks.py`).
+For the file guard (`features/antigravity/agy_file_guard.py`, `features/antigravity/install_hooks.py`, and the doctor probe `features/antigravity/check_file_guard.py`).
 
 
 - **Get inputs:** agy installed and signed in (see "Install" at the top), `python3` on PATH, and this repo checked out. The policy it enforces is `features/antigravity/permissions.json`.
