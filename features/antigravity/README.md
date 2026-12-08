@@ -59,7 +59,10 @@ transcripts from local-only projects. Put what agy needs from past sessions in t
 
 If any step goes wrong, run the undo command above.
 
-### Runbook: file guard
+### Runbook
+
+For the file guard (`agy_file_guard.py`, `install_hooks.py`).
+
 
 - **Get inputs:** agy installed and signed in (see "Install" at the top), `python3` on PATH, and this repo checked out. The policy it enforces is `features/antigravity/permissions.json`.
 - **Install:** `bash features/antigravity/install.sh` (step 6), or just this step: `python3 features/antigravity/install_hooks.py`. It prints what it changed, or `no change`.
