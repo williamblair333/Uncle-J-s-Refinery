@@ -627,7 +627,7 @@ if [ -f "$_DOCTOR" ]; then
         1) ok "routing policy updated → $_CLAUDE_DEST (Dreaming Notes preserved)" ;;
         *) warn "refinery-doctor exited $_doctor_rc — routing policy NOT updated" ;;
     esac
-    for _doctor_check in jcodemunch-sessionstart keybindings; do
+    for _doctor_check in jcodemunch-sessionstart keybindings context-pct; do
         _doctor_rc=0
         bash "$_DOCTOR" --fix --check "$_doctor_check" || _doctor_rc=$?
         case "$_doctor_rc" in

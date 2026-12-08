@@ -353,6 +353,26 @@ check_dcup_guard() {
     esac
 }
 
+check_context_pct() {
+    step "context-pct — context status line and prompt hook"
+    local helper="$SCRIPT_DIR/context_pct/install_settings.py" state
+    state=$(python3 "$helper" check) || { info "context-pct settings check failed"; return; }
+    if [[ "$state" == installed ]]; then
+        ok "context status line and prompt hook registered"
+        return
+    fi
+    migration "context status line or prompt hook missing or out of date"
+    suggest "run: $0 --fix --check context-pct"
+    record_migration "context-pct"
+    if [[ "$FIX_MODE" == true ]]; then
+        if python3 "$helper" install; then
+            fixed "context-pct installed (restart Claude Code to load settings)"
+        else
+            info "context-pct settings install failed"
+        fi
+    fi
+}
+
 check_env_placeholders() {
     step "env-placeholders — template values in .env"
     if [[ ! -f "$ENV_FILE" ]]; then
@@ -417,6 +437,7 @@ run_check jcodemunch-sessionstart
 run_check jdocmunch-watch-dropin
 run_check claude-md-sync
 run_check dcup-guard
+run_check context-pct
 run_check env-placeholders
 run_check keybindings
 
