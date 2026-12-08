@@ -1,0 +1,6 @@
+{
+  "threshold_pct": 70,
+  "max_age_seconds": 600,
+  "state_dir": "state/context-pct",
+  "handoff_path": "state/agent-chat/BACKLOG.md"
+}
