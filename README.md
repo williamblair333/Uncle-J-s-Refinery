@@ -725,7 +725,9 @@ For upkeep, run `just` in this repo to list the commands. The common ones: `just
 
 ### Context usage and session handoff
 
-#### Runbook
+Every reply opens with `context N%`; at 70% the session is told to wrap up and hand off.
+
+### Runbook
 
 - **Get inputs:** The Claude Code status line supplies context usage to `scripts/context_pct/statusline.py`, which saves it per session; the UserPromptSubmit hook `scripts/context_pct/prompt_hook.py` reads it; `scripts/context_pct/install_settings.py` (check / install / uninstall) writes both into `~/.claude/settings.json`. The prompt hook uses the latest reading for the same session. [Claude Code status line](https://code.claude.com/docs/en/statusline)
 - **Install:** From the main checkout (settings get this checkout's absolute paths; never a worktree), run `./install.sh` or `just doctor --fix --check context-pct`, then restart Claude Code. The installer adds the global prompt hook and appends `ctx N%` to any existing status line output.
