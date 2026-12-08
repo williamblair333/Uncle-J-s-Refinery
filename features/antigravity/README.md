@@ -59,6 +59,14 @@ transcripts from local-only projects. Put what agy needs from past sessions in t
 
 If any step goes wrong, run the undo command above.
 
+### Runbook: file guard
+
+- **Get inputs:** agy installed and signed in (see "Install" at the top), `python3` on PATH, and this repo checked out. The policy it enforces is `features/antigravity/permissions.json`.
+- **Install:** `bash features/antigravity/install.sh` (step 6), or just this step: `python3 features/antigravity/install_hooks.py`. It prints what it changed, or `no change`.
+- **Configure:** the rules come from the `deny` list in `features/antigravity/permissions.json`; edit it there, then install again. `--config-dir` points the installer at a different agy config folder (default `~/.gemini/config`). The hook's 5 s timeout and tool matcher are fixed in `install_hooks.py`.
+- **Verify:** `python3 -m pytest -q tests/test_agy_file_guard.py tests/test_agy_install_hooks.py`, then the live check above (`/hooks` lists `refinery-file-guard`; a `.env` read is denied; an `ask_agy` job from another repo still works).
+- **Undo:** `python3 features/antigravity/install_hooks.py --uninstall` removes the `refinery-file-guard` entry from `~/.gemini/config/hooks.json` and the copied files; the previous `hooks.json` is in `hooks.json.bak`.
+
 ## The jail
 
 `ask_agy` starts every job through `agy-jail`, which uses bubblewrap to start the job with an empty view of the filesystem.
