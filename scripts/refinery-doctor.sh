@@ -373,6 +373,30 @@ check_context_pct() {
     fi
 }
 
+check_agy_file_guard() {
+    step "agy-file-guard — Antigravity PreToolUse hook"
+    if ! command -v agy >/dev/null 2>&1 && [[ ! -x "$HOME/.local/bin/agy" ]]; then
+        info "agy not installed — skipping"
+        return
+    fi
+    local feature="$REPO_ROOT/features/antigravity" state
+    if state=$(python3 "$feature/check_file_guard.py" 2>&1); then
+        ok "agy file guard denied the sample read"
+        return
+    fi
+    migration "agy file guard unhealthy: $state"
+    suggest "run: $0 --fix --check agy-file-guard"
+    record_migration "agy-file-guard"
+    if [[ "$FIX_MODE" == true ]]; then
+        if python3 "$feature/install_hooks.py" &&
+            state=$(python3 "$feature/check_file_guard.py" 2>&1); then
+            fixed "agy file guard denied the sample read after reinstall"
+        else
+            info "agy file guard repair failed: $state"
+        fi
+    fi
+}
+
 check_env_placeholders() {
     step "env-placeholders — template values in .env"
     if [[ ! -f "$ENV_FILE" ]]; then
@@ -438,6 +462,7 @@ run_check jdocmunch-watch-dropin
 run_check claude-md-sync
 run_check dcup-guard
 run_check context-pct
+run_check agy-file-guard
 run_check env-placeholders
 run_check keybindings
 

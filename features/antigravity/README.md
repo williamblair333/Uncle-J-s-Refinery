@@ -54,7 +54,7 @@ transcripts from local-only projects. Put what agy needs from past sessions in t
 
 1. Start `agy` and run `/hooks`. `refinery-file-guard` should be listed.
 2. Make a scratch folder, put a `.env` and an `ok.txt` in it, and ask agy to read each. The `.env` read should be denied with a reason naming the rule; `ok.txt` should read normally.
-3. In a scratch copy of the config, break the hook command (point it at a missing file) and see whether agy blocks the call or lets it through. Write the answer here: nobody has observed it yet.
+3. In a scratch copy of the config, point the hook command at a missing file and try a read with `agy -p`. On 2026-12-08, agy failed open: the read went through with no warning. The doctor check in the runbook below catches a broken guard.
 4. Run one `ask_agy` job from another repo to confirm jobs still work.
 
 If any step goes wrong, run the undo command above.
@@ -68,6 +68,7 @@ For the file guard (`features/antigravity/agy_file_guard.py`, `features/antigrav
 - **Install:** `bash features/antigravity/install.sh` (step 6), or just this step: `python3 features/antigravity/install_hooks.py`. It prints what it changed, or `no change`.
 - **Configure:** the rules come from the `deny` list in `features/antigravity/permissions.json`; edit it there, then install again. `--config-dir` points the installer at a different agy config folder (default `~/.gemini/config`). The hook's 5 s timeout and tool matcher are fixed in `install_hooks.py`.
 - **Verify:** `python3 -m pytest -q tests/test_agy_file_guard.py tests/test_agy_install_hooks.py`, then the live check above (`/hooks` lists `refinery-file-guard`; a `.env` read is denied; an `ask_agy` job from another repo still works).
+- **Check or repair the installed guard.** Run `bash scripts/refinery-doctor.sh --check agy-file-guard` to verify the hook entry and its files and exercise a denied read. Add `--fix` to rerun the installer. If the hook command was edited for the scratch test, restore it first so the installer recognizes the entry.
 - **Undo:** `python3 features/antigravity/install_hooks.py --uninstall` removes the `refinery-file-guard` entry from `~/.gemini/config/hooks.json` and the copied files; the previous `hooks.json` is in `hooks.json.bak`.
 
 ## The jail
