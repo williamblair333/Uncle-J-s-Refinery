@@ -80,6 +80,22 @@ def test_broken_source_policy_leaves_existing_install_untouched(tmp_path, policy
     assert _snapshot(config) == before
 
 
+def test_broken_source_guard_cli_leaves_existing_install_untouched(tmp_path):
+    config = tmp_path / "config"
+    ih.install(config)
+    before = _snapshot(config)
+    source = tmp_path / "source"
+    source.mkdir()
+    guard = (ANTI / "agy_file_guard.py").read_bytes()
+    broken_guard = guard.replace(b"raise SystemExit(main())", b"raise SystemExit(3)")
+    assert broken_guard != guard
+    (source / "agy_file_guard.py").write_bytes(broken_guard)
+    shutil.copyfile(ANTI / "permissions.json", source / "permissions.json")
+    with pytest.raises(ValueError, match="Source guard validation failed"):
+        ih.install(config, source)
+    assert _snapshot(config) == before
+
+
 def test_keeps_other_hooks_and_backs_up(tmp_path):
     other = {"someone-else": {"PreToolUse": [{"matcher": "x", "hooks": []}]}}
     (tmp_path / "hooks.json").write_text(json.dumps(other))
@@ -109,6 +125,8 @@ def test_hooks_and_backup_modes(tmp_path, mode):
 @pytest.mark.parametrize("args", [[], ["--uninstall"]])
 @pytest.mark.parametrize("foreign_group", [None, {"PreToolUse": [
     {"hooks": [{"command": "python3 agy_file_guard.py"}, {"command": "foreign-hook"}]},
+]}, {"PreToolUse": [
+    {"matcher": "x", "hooks": [{"type": "command", "command": "echo agy_file_guard.py"}]},
 ]}])
 def test_foreign_group_is_refused_without_changes(tmp_path, capsys, args, foreign_group):
     ih.install(tmp_path)

@@ -15,11 +15,11 @@ change leaves every file byte-identical.
 Usage: install_hooks.py [--config-dir DIR] [--uninstall]
 """
 import argparse
-import importlib.util
 import json
 import os
 import shlex
 import stat
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -70,46 +70,27 @@ def _save_hooks(path: Path, data: dict) -> bool:
     return _write_atomic(path, text, mode)
 
 
-def _owns_group(group: object) -> bool:
-    if not isinstance(group, dict):
-        return False
-    handlers = []
-    for blocks in group.values():
-        if not isinstance(blocks, list):
-            return False
-        for block in blocks:
-            if not isinstance(block, dict) or not isinstance(block.get("hooks"), list):
-                return False
-            handlers.extend(block["hooks"])
-    return bool(handlers) and all(
-        isinstance(handler, dict)
-        and isinstance(handler.get("command"), str)
-        and FILES[0] in handler["command"]
-        for handler in handlers
-    )
-
-
-def _require_owned_group(data: dict) -> None:
-    if HOOK_NAME in data and not _owns_group(data[HOOK_NAME]):
+def _require_owned_group(data: dict, guard_dir: Path) -> None:
+    if HOOK_NAME in data and data[HOOK_NAME] != hook_entry(guard_dir):
         raise ValueError(f"hooks.json contains a foreign {HOOK_NAME!r} group")
 
 
-def _validate_source(source_dir: Path, guard_source: bytes) -> None:
-    guard_path = source_dir / FILES[0]
-    permissions = source_dir / FILES[1]
+def _validate_source(sources: dict[str, bytes]) -> None:
     try:
-        spec = importlib.util.spec_from_file_location("_refinery_guard_preflight", guard_path)
-        guard = importlib.util.module_from_spec(spec)
-        # Run the exact source bytes being installed without reading or writing a bytecode cache.
-        exec(spec.loader.source_to_code(guard_source, str(guard_path)), guard.__dict__)
-        guard.load_dropped_rules(permissions)
-        for path, expected in (("/tmp/x/ok.txt", "allow"), ("/tmp/x/.env", "deny")):
-            payload = {"hookEventName": "PreToolUse", "cwd": "/tmp",
-                       "toolCall": {"name": "read_file", "args": {"Path": path}}}
-            decision = guard.evaluate(payload, permissions)
-            if decision.get("decision") != expected:
-                raise ValueError(f"read_file {path} expected {expected}, got {decision!r}")
-    except Exception as exc:
+        with tempfile.TemporaryDirectory() as directory:
+            guard_path, permissions = (Path(directory) / name for name in FILES)
+            for path in (guard_path, permissions):
+                path.write_bytes(sources[path.name])
+            command = [sys.executable, str(guard_path), "--permissions", str(permissions)]
+            for path, expected in (("/tmp/x/ok.txt", "allow"), ("/tmp/x/.env", "deny")):
+                payload = {"hookEventName": "PreToolUse", "cwd": "/tmp",
+                           "toolCall": {"name": "read_file", "args": {"Path": path}}}
+                result = subprocess.run(command, input=json.dumps(payload), text=True,
+                                        capture_output=True, check=True, timeout=10)
+                decision = json.loads(result.stdout)
+                if not isinstance(decision, dict) or decision.get("decision") != expected:
+                    raise ValueError(f"read_file {path} expected {expected}, got {decision!r}")
+    except (OSError, ValueError, subprocess.SubprocessError) as exc:
         raise ValueError(f"Source guard validation failed: {exc}") from exc
 
 
@@ -126,11 +107,11 @@ def install(config_dir: Path, source_dir: Path = HERE) -> list[str]:
     changed = []
     config_dir = config_dir.expanduser().resolve()
     hooks_path = config_dir / "hooks.json"
-    data = _load_hooks(hooks_path)
-    _require_owned_group(data)
-    sources = {name: (source_dir / name).read_bytes() for name in FILES}
-    _validate_source(source_dir, sources[FILES[0]])
     guard_dir = config_dir / HOOK_NAME
+    data = _load_hooks(hooks_path)
+    _require_owned_group(data, guard_dir)
+    sources = {name: (source_dir / name).read_bytes() for name in FILES}
+    _validate_source(sources)
     guard_dir.mkdir(parents=True, exist_ok=True)
     for name in FILES:
         if _write_atomic(guard_dir / name, sources[name], 0o644):
@@ -146,12 +127,12 @@ def uninstall(config_dir: Path) -> list[str]:
     changed = []
     config_dir = config_dir.expanduser().resolve()
     hooks_path = config_dir / "hooks.json"
+    guard_dir = config_dir / HOOK_NAME
     if hooks_path.is_file():
         data = _load_hooks(hooks_path)
-        _require_owned_group(data)
+        _require_owned_group(data, guard_dir)
         if data.pop(HOOK_NAME, None) is not None and _save_hooks(hooks_path, data):
             changed.append(str(hooks_path))
-    guard_dir = config_dir / HOOK_NAME
     for name in FILES:
         p = guard_dir / name
         if p.is_file():
