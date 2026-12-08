@@ -15,12 +15,13 @@ just agy-login                           # one more sign-in, for jobs: see "The 
 
 | File | What it does |
 |---|---|
-| `install.sh` | Runs the five steps below. Each step merges changes and saves a `.bak` backup. |
+| `install.sh` | Runs the six steps below. Each step merges changes and saves a `.bak` backup. |
 | `agy-jail` | The empty root every `ask_agy` job starts in. See "The jail" below. |
 | `sandbox-run` | The only way agy runs code. It uses bubblewrap, a tool that limits what a process can see and use. It cuts off network access and gives the process an empty home with only uv mounted inside. Only the current directory is writable. agy's own `--sandbox` keeps network access and the user account (probed 2026-10-26). Find the wrapper in `~/.local/bin`. |
 | `permissions.json` | Lists which shell commands and MCP tools agy may use. MCP servers give an assistant access to tools. The list allows read-only shell commands and servers built for reading, including only Serena's read tools. It excludes DuckDB and blocks destructive commands and tools that delete indexes. |
 | `apply_permissions.py` | Merges those rules into `~/.gemini/antigravity-cli/settings.json` (keeps agy's own keys). |
 | `sync_mcp.py` | Copies Claude's user-scope MCP servers (`~/.claude.json`) into `~/.gemini/config/mcp_config.json` (mode 0600; agy-only servers kept). Always adds the agy-only `fetch` server (pinned `mcp-server-fetch`): agy's own `read_url` is not registered in headless mode. Re-run when registrations change. |
+| `agy_file_guard.py` + `install_hooks.py` | A `PreToolUse` hook that enforces the secret-file and `.git/` denies `apply_permissions.py` has to drop (agy's settings can't hold globs or relative paths). See "File guard" below. |
 | `install_rules.py` + `rules-block.md` | Marker-delimited block in `~/.gemini/GEMINI.md` that includes `CLAUDE.md` via `@[...](path)` plus the Claude→agy translations. The rest of the file is left alone. |
 | `../../scripts/ask_agy.py` | Runs one prompt headless; exit 0 only when the turn really succeeded. |
 | `../../scripts/referee.py` | Gemini judges a diff, files or text against a task; JSON verdict, exit 0 pass / 2 fail / 3 unsure / 1 error. See the `referee` skill. |
@@ -34,6 +35,29 @@ Verified live 2026-10-15: jcodemunch `resolve_repo` called from agy; the routing
 heading and table quoted back from the rules context, both in this repo and in an untrusted
 project (`/opt/proj/voice-line`). agy lost memweave on 2026-11-07, because its store holds
 transcripts from local-only projects. Put what agy needs from past sessions in the brief.
+
+## File guard
+
+`permissions.json` denies reading `.env` files, keys and anything named `*secret*` or `*creds*`, and denies writing into `.git/`. agy's `settings.json` can only hold absolute paths without wildcards, so `apply_permissions.py` drops those rules. Headless `ask_agy` jobs are covered anyway because the jail masks the files. Interactive `agy` sessions were not covered until this hook.
+
+`install_hooks.py` (step 6 of `install.sh`) copies `agy_file_guard.py` and `permissions.json` into `~/.gemini/config/refinery-file-guard/` and adds a `refinery-file-guard` entry to `~/.gemini/config/hooks.json`. It uses a copy because the jail mounts `~/.gemini` but not this repo, so jobs in other projects couldn't reach a path in this checkout. Other hooks in that file are kept. Re-running changes nothing.
+
+**What it covers:** agy's `read_file`, `write_file` and `edit_file` tools, plus writes to the guard itself, its policy, `hooks.json` and agy's `settings.json`. It also checks `run_command` lines for those paths, but that check is best effort: `python3 -c "open('.env')"` gets past it. Only an OS sandbox stops that.
+
+**It fails closed:** an unreadable policy, a missing `Path` argument or bad input all get a deny.
+
+**After changing `permissions.json` or the guard,** re-run `bash features/antigravity/install.sh`. The copy doesn't follow `git pull`.
+
+**Undo:** `python3 features/antigravity/install_hooks.py --uninstall` removes the entry and the copy.
+
+**Live check, right after the first install.** The unit tests prove the script; only agy proves agy calls it.
+
+1. Start `agy` and run `/hooks`. `refinery-file-guard` should be listed.
+2. Make a scratch folder, put a `.env` and an `ok.txt` in it, and ask agy to read each. The `.env` read should be denied with a reason naming the rule; `ok.txt` should read normally.
+3. In a scratch copy of the config, break the hook command (point it at a missing file) and see whether agy blocks the call or lets it through. Write the answer here: nobody has observed it yet.
+4. Run one `ask_agy` job from another repo to confirm jobs still work.
+
+If any step goes wrong, run the undo command above.
 
 ## The jail
 
