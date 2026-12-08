@@ -3,6 +3,10 @@
 ---
 
 
+## 2026-12-08 — Antigravity file guard doctor check
+
+- **Added:** `refinery-doctor --check agy-file-guard` checks the installed hook files and probes a denied read. `--fix` reruns the hook installer. A live check on 2026-12-08 confirmed agy silently allowed a read when the hook command pointed at a missing script.
+
 ## 2026-12-08 — Claude Code context percentage and session handoff
 
 - **Added:** the global status line shows context usage and records the latest per-session reading. The prompt hook asks Claude to include fresh usage in replies and start the session-end checklist at the configured threshold (70% by default).
