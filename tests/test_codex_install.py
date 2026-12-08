@@ -1,0 +1,131 @@
+import json
+import os
+import shlex
+import subprocess
+import sys
+import time
+import tomllib
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+FEATURE = ROOT / "features" / "codex"
+
+
+def install(home, *args):
+    subprocess.run(
+        ["bash", str(FEATURE / "install.sh"), *map(str, args)],
+        env={**os.environ, "CODEX_HOME": str(home)}, check=True,
+    )
+
+
+@pytest.fixture
+def configured(tmp_path):
+    home = tmp_path / "codex home"
+    home.mkdir()
+    source = tmp_path / "claude-code-mcp.json"
+    source.write_text(json.dumps({"mcpServers": {
+        "jcodemunch": {"command": "/stack/.venv/bin/jcodemunch-mcp", "args": ["a", "b"],
+                      "env": {"EXAMPLE": "quoted \"value\""}},
+    }}))
+    return home, source
+
+
+def test_config_merge_and_idempotence(configured):
+    home, source = configured
+    config = home / "config.toml"
+    unrelated = (b'# keep spacing\r\nmodel  = "example"\r\n'
+                 b'[sandbox_workspace_write]\r\nnetwork_access = false\r\n'
+                 b'[mcp_servers.foreign]\r\ncommand = "other"')
+    config.write_bytes(unrelated)
+    agents = home / "AGENTS.md"
+    agents.write_bytes(b"Earlier user policy\n")
+    install(home, "--source", source)
+    merged = config.read_bytes()
+    assert merged.startswith(unrelated)
+    assert (home / "config.toml.bak").read_bytes() == unrelated
+    data = tomllib.loads(merged.decode())
+    assert data["sandbox_workspace_write"]["network_access"] is False
+    assert data["mcp_servers"]["foreign"] == {"command": "other"}
+    assert data["mcp_servers"]["jcodemunch"] == {
+        "command": "/stack/.venv/bin/jcodemunch-mcp", "args": ["a", "b"],
+        "env": {"EXAMPLE": 'quoted "value"'},
+    }
+    assert data["mcp_servers"]["delegate"]["command"] == "/stack/.venv/bin/python"
+    assert data["mcp_servers"]["delegate"]["args"][0].endswith("/scripts/delegate/server.py")
+    assert agents.read_bytes() == (FEATURE / "AGENTS.md").read_bytes()
+    assert len(agents.read_text()) < 3000
+    install(home, "--source", source)
+    assert config.read_bytes() == merged
+    assert (home / "config.toml.bak").read_bytes() == unrelated
+    install(home, "--uninstall")
+    assert config.read_bytes() == unrelated
+    assert agents.read_bytes() == b"Earlier user policy\n"
+
+
+def test_hooks_merge_keeps_foreign_hooks(configured):
+    home, source = configured
+    hooks = home / "hooks.json"
+    foreign = {"matcher": "^(Bash|apply_patch)$",
+               "hooks": [{"type": "command", "command": "/bin/true"}]}
+    original = {"custom": True, "hooks": {"PreToolUse": [foreign], "Stop": [foreign]}}
+    hooks.write_text(json.dumps(original))
+    install(home, "--source", source)
+    merged = hooks.read_bytes()
+    data = json.loads(merged)
+    assert data["custom"] is True
+    assert data["hooks"]["Stop"] == [foreign]
+    first, own = data["hooks"]["PreToolUse"]
+    assert first == foreign
+    assert own["matcher"] == "^(Bash|apply_patch)$"
+    assert own["hooks"] == [{"type": "command", "timeout": 5,
+                             "command": shlex.quote(str(home / "refinery-guard/codex_file_guard.py"))}]
+    install(home, "--source", source)
+    assert hooks.read_bytes() == merged
+    install(home, "--uninstall")
+    assert json.loads(hooks.read_bytes()) == original
+    assert not (home / "refinery-guard").exists()
+
+
+@pytest.mark.parametrize(
+    "tool,command,cleared,reason",
+    [
+        ("Bash", "cat /fake/workspace/.env", False, "read_file"),
+        ("apply_patch", "*** Add File: hooks/x.cfg\n+demo", False, "without clearance"),
+        ("apply_patch", "*** Add File: hooks/x.cfg\n+demo", True, None),
+        ("apply_patch", "*** Add File: plain.txt\n+demo", False, None),
+        ("apply_patch", "*** Update File: plain.txt\n*** Move to: hooks/x.cfg",
+         False, "without clearance"),
+        ("Bash", "touch hooks/x.cfg", False, "without clearance"),
+    ],
+)
+def test_installed_guard(configured, tmp_path, tool, command, cleared, reason):
+    home, source = configured
+    install(home, "--source", source)
+    entry = json.loads((home / "hooks.json").read_bytes())["hooks"]["PreToolUse"][0]
+    executable = shlex.split(entry["hooks"][0]["command"])
+    invocation = executable
+    if cleared:
+        # Exercise the actual token validator without writing a token outside the worktree.
+        prefix = str(tmp_path / "premortem-cleared-")
+        Path(prefix + "test-session").write_text(json.dumps({
+            "status": "PRE-MORTEM-COMPLETE", "ts": int(time.time()),
+        }))
+        invocation = [sys.executable, "-B", "-c",
+                      "import sys; sys.path.insert(0, sys.argv[1]); "
+                      "import codex_file_guard as guard; "
+                      "guard.policy.INTERACTIVE_TOKEN_PREFIX = sys.argv[2]; "
+                      "sys.exit(guard.main())", str(Path(executable[0]).parent), prefix]
+    if tool == "apply_patch":
+        command = f"*** Begin Patch\n{command}\n*** End Patch\n"
+    result = subprocess.run(invocation, input=json.dumps({
+        "tool_name": tool, "tool_input": {"command": command},
+        "cwd": str(tmp_path), "session_id": "test-session",
+    }), text=True, capture_output=True)
+    assert result.stdout == ""
+    assert result.returncode == (2 if reason else 0)
+    if reason:
+        assert reason in result.stderr
+    else:
+        assert result.stderr == ""
