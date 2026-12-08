@@ -633,6 +633,22 @@ def test_policy_copy_follows_content_not_mtime(tmp_path):
     assert rules_mod.sync_policy(tmp_path / "missing.md", tmp_path / "x.md") is False   # no crash
 
 
+def test_render_policy_drops_claude_only_regions():
+    sample = (
+        "# Header\n\n"
+        "keep before\n\n"
+        "<!-- claude-only -->\n"
+        "secret claude section\n"
+        "line two\n"
+        "<!-- /claude-only -->\n\n"
+        "keep after\n"
+    )
+    rendered = rules_mod.render_policy(sample)
+    assert "secret claude section" not in rendered
+    assert "claude-only" not in rendered
+    assert rendered == "# Header\n\nkeep before\n\nkeep after\n"
+
+
 def test_install_rules_keeps_the_policy_next_to_its_target(tmp_path):
     target = tmp_path / "GEMINI.md"
     rules_mod.main(["--target", str(target)])
