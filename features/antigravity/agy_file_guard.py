@@ -37,12 +37,24 @@ DEFAULT_PERMISSIONS = Path(__file__).resolve().parent / "permissions.json"
 GLOB_CHARS = "*?["
 FILE_TOOLS = {"read_file", "write_file", "edit_file"}
 WRITE_TOOLS = {"write_file", "edit_file"}
+SHELL_CODE_WRITE_HINTS = re.compile(
+    r"(?:^|\s)(?:"
+    r"python(?:\d+(?:\.\d+)*)?\b[^\n]*?\s-c\b"
+    r"|(?:python(?:\d+(?:\.\d+)*)?|bash|sh|zsh|dash|ksh|node|perl|ruby)\b[^\n]*<<"
+    r")"
+    r"|<<[^\n]*\b(?:python(?:\d+(?:\.\d+)*)?|bash|sh|zsh|dash|ksh|node|perl|ruby)\b"
+)
 SHELL_WRITE_HINTS = re.compile(
-    r"(?:^|\s)(?:>|>>|1>|2>|&>|\btee\b|\bcp\b|\bmv\b|\brm\b|\btouch\b|\btruncate\b|\bsed\s+-i\b|\bchmod\b|\bchown\b|\bln\b)"
+    r"(?:"
+    r"\S*(?:\d*>>?|\d*&>|<>)"
+    r"|(?:^|\s)(?:\btee\b|\bcp\b|\bmv\b|\brm\b|\btouch\b|\btruncate\b|\bsed\s+-i\b|\bchmod\b|\bchown\b|\bln\b|\binstall\b)"
+    r"|(?:^|\s)dd\b(?=.*\bof=)"
+    r")"
 )
 INTERACTIVE_TOKEN_PREFIX = "/tmp/premortem-cleared-"
 HEADLESS_TOKEN_PATH = Path("/run/agy-surface-clear.json")
 TMP_SCRATCH_ROOT = "/tmp"
+MAX_TOKEN_BYTES = 4096
 TOKEN_MAX_AGE = 7200
 TOKEN_FUTURE_SKEW = 60
 
@@ -170,24 +182,29 @@ def _is_token_path(path_str: str) -> bool:
     return posix.startswith(INTERACTIVE_TOKEN_PREFIX) or posix == str(HEADLESS_TOKEN_PATH)
 
 
-def _has_dir_segment(posix_lower: str, dirs: list[str]) -> bool:
-    padded = posix_lower.rstrip("/") + "/"
-    return any(f"/{d.strip('/').lower()}/" in padded for d in dirs if d)
+def _has_dir_segment(posix_path: str, dirs: list[str], *, case_sensitive: bool = False) -> bool:
+    check = posix_path if case_sensitive else posix_path.lower()
+    padded = check.rstrip("/") + "/"
+    return any(
+        f"/{(d if case_sensitive else d.lower()).strip('/')}/" in padded
+        for d in dirs if d
+    )
 
 
-def _is_test_module(posix_lower: str, base_lower: str, cfg: dict) -> bool:
+def _is_test_module(posix: str, base: str, cfg: dict) -> bool:
     if not isinstance(cfg, dict):
         return False
-    if _has_dir_segment(posix_lower, cfg.get("exclude_dirs") or []):
+    if _has_dir_segment(posix, cfg.get("exclude_dirs") or [], case_sensitive=True):
         return False
-    if not _has_dir_segment(posix_lower, cfg.get("include_dirs") or []):
+    if not _has_dir_segment(posix, cfg.get("include_dirs") or [], case_sensitive=True):
         return False
-    return any(fnmatch.fnmatchcase(base_lower, g.lower()) for g in (cfg.get("basename_globs") or []))
+    return any(fnmatch.fnmatchcase(base, g) for g in (cfg.get("basename_globs") or []))
 
 
 def is_surface(path_str: str, surfaces: dict) -> bool:
     """Return True when path_str matches the surface-write list from permissions.json."""
     posix = path_str.replace("\\", "/")
+    base_cs = PurePosixPath(posix).name
     lower = posix.lower()
     base = PurePosixPath(lower).name
     if not base:
@@ -198,7 +215,7 @@ def is_surface(path_str: str, surfaces: dict) -> bool:
         return True
     if _has_dir_segment(lower, surfaces.get("always_dirs") or []):
         return True
-    if _is_test_module(lower, base, surfaces.get("test_module_exempt") or {}):
+    if _is_test_module(posix, base_cs, surfaces.get("test_module_exempt") or {}):
         return False
     if any(lower.endswith(ext.lower()) for ext in (surfaces.get("extensions") or [])):
         return True
@@ -214,9 +231,9 @@ def is_surface(path_str: str, surfaces: dict) -> bool:
 def _is_tmp_scratch_exempt(candidates: list[str]) -> bool:
     if not TMP_SCRATCH_ROOT:
         return False
-    real = candidates[-1].replace("\\", "/")
-    prefix = TMP_SCRATCH_ROOT.rstrip("/") + "/"
-    if not real.startswith(prefix) or len(real) <= len(prefix):
+    tmp_parts = Path(TMP_SCRATCH_ROOT).parts
+    real_parts = Path(candidates[-1]).parts
+    if len(real_parts) <= len(tmp_parts) or real_parts[:len(tmp_parts)] != tmp_parts:
         return False
     for cand in candidates:
         if _is_token_path(cand):
@@ -227,21 +244,26 @@ def _is_tmp_scratch_exempt(candidates: list[str]) -> bool:
 
 
 def _read_regular_json(path: Path, *, check_uid: bool = False) -> dict | None:
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
     try:
-        st = os.lstat(path)
-    except OSError:
-        return None
-    if stat.S_ISLNK(st.st_mode) or not stat.S_ISREG(st.st_mode) or st.st_size == 0:
-        return None
-    if check_uid and hasattr(os, "getuid") and st.st_uid != os.getuid():
-        return None
-    try:
-        fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+        fd = os.open(path, flags)
     except OSError:
         return None
     try:
-        with os.fdopen(fd, "r", encoding="utf-8") as f:
-            data = json.load(f)
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode) or st.st_size <= 0 or st.st_size > MAX_TOKEN_BYTES:
+            return None
+        if check_uid and hasattr(os, "getuid") and st.st_uid != os.getuid():
+            return None
+        raw = os.read(fd, MAX_TOKEN_BYTES)
+    except OSError:
+        return None
+    finally:
+        os.close(fd)
+    if not raw:
+        return None
+    try:
+        data = json.loads(raw.decode("utf-8"))
     except Exception:
         return None
     return data if isinstance(data, dict) else None
@@ -276,7 +298,7 @@ def _has_headless_clearance(target_real: str, cwd: str, now: float) -> bool:
     if not cwd:
         return False
     data = _read_regular_json(Path(HEADLESS_TOKEN_PATH), check_uid=False)
-    if not data or not _valid_ts(data.get("ts"), now):
+    if not data or data.get("status") != "CALLER-CLEARED" or not _valid_ts(data.get("ts"), now):
         return False
     root = data.get("root")
     if not isinstance(root, str) or not root.strip():
@@ -343,13 +365,16 @@ def _check_path(
 
 
 def _strip_redirection(token: str) -> tuple[str, bool]:
-    """Strip leading shell redirection operators and report whether it was an output redirect."""
+    """Strip leading or attached shell redirection operators and report output redirects."""
     m = re.match(r"^(?:\d*>>?|\d*&>|<>)(.+)$", token)
     if m:
         return m.group(1), True
     m = re.match(r"^<(.+)$", token)
     if m:
         return m.group(1), False
+    m = re.match(r"^.+?(?:\d*>>?|\d*&>|<>)(.+)$", token)
+    if m:
+        return m.group(1), True
     return token, False
 
 
@@ -358,6 +383,31 @@ def _shell_tokens(cmd: str) -> list[str]:
         return shlex.split(cmd)
     except ValueError:
         return cmd.split()
+
+
+def _check_write_token(
+    tok: str,
+    cwd: str,
+    write_rules: list[tuple[str, str]],
+    protected: set[str],
+    surfaces: dict,
+    conversation_id: str,
+) -> str | None:
+    candidates = _candidate_paths(tok, cwd, require_cwd_for_relative=False)
+    for cand in candidates:
+        if cand in protected:
+            return f"Blocked shell write to protected guard/policy file: {tok}"
+        if _is_token_path(cand):
+            return f"Blocked shell write to clearance token path: {tok}"
+    for kind, pat in write_rules:
+        for cand in candidates:
+            if _matches_pattern(cand, pat):
+                return f"Blocked shell write matching {kind}({pat}): {tok}"
+    if any(is_surface(cand, surfaces) for cand in candidates):
+        if not _is_tmp_scratch_exempt(candidates):
+            if not _has_surface_clearance(candidates[-1], cwd, conversation_id):
+                return _surface_deny_reason(tok, conversation_id)
+    return None
 
 
 def _check_command(
@@ -370,22 +420,26 @@ def _check_command(
 ) -> str | None:
     """Best-effort shell token check against dropped rules and protected guard/policy paths."""
     tokens = _shell_tokens(cmd)
-    write_intent = bool(SHELL_WRITE_HINTS.search(cmd))
+    code_write = bool(SHELL_CODE_WRITE_HINTS.search(cmd))
+    write_intent = code_write or bool(SHELL_WRITE_HINTS.search(cmd))
     read_rules = [(k, p) for k, p in rules if k == "read_file"]
     write_rules = [(k, p) for k, p in rules if k == "write_file"]
 
     expect_redir_target = False
     for idx, raw_tok in enumerate(tokens):
-        if raw_tok in (">", ">>", "1>", "1>>", "2>", "2>>", "&>", "<"):
+        if raw_tok in (">", ">>", "1>", "1>>", "2>", "2>>", "&>", "<") or re.match(r"^.+?(?:\d*>>?|\d*&>|<>)$", raw_tok):
             expect_redir_target = raw_tok != "<"
             continue
         tok, is_out_redir = _strip_redirection(raw_tok)
-        tok_write = write_intent or is_out_redir or expect_redir_target
+        of_write = tok.startswith("of=") and len(tok) > 3
+        if of_write:
+            tok = tok[3:]
+        tok_write = write_intent or is_out_redir or expect_redir_target or of_write
         expect_redir_target = False
 
         if not tok or tok.startswith("-"):
             continue
-        if idx == 0 and "/" not in tok:
+        if idx == 0 and "/" not in tok and not is_out_redir and not of_write:
             continue
 
         candidates = _candidate_paths(tok, cwd, require_cwd_for_relative=False)
@@ -405,19 +459,17 @@ def _check_command(
                         return f"Blocked shell reference matching {kind}({pat}): {tok}"
 
         if tok_write:
-            for cand in candidates:
-                if cand in protected:
-                    return f"Blocked shell write to protected guard/policy file: {tok}"
-                if _is_token_path(cand):
-                    return f"Blocked shell write to clearance token path: {tok}"
-            for kind, pat in write_rules:
-                for cand in candidates:
-                    if _matches_pattern(cand, pat):
-                        return f"Blocked shell write matching {kind}({pat}): {tok}"
-            if any(is_surface(cand, surfaces) for cand in candidates):
-                if not _is_tmp_scratch_exempt(candidates):
-                    if not _has_surface_clearance(candidates[-1], cwd, conversation_id):
-                        return _surface_deny_reason(tok, conversation_id)
+            reason = _check_write_token(tok, cwd, write_rules, protected, surfaces, conversation_id)
+            if reason:
+                return reason
+
+    if code_write:
+        for piece in re.split(r"[\s'\"(),;=`]+", cmd):
+            if not piece or piece.startswith("-"):
+                continue
+            reason = _check_write_token(piece, cwd, write_rules, protected, surfaces, conversation_id)
+            if reason:
+                return reason
     return None
 
 

@@ -74,6 +74,7 @@ def fatal_tool_error(err: dict) -> bool:
 def agy_env() -> dict:
     """agy's environment: the shims first on PATH, so habitual commands run sandboxed."""
     env = dict(os.environ)
+    env.pop("AGY_SURFACE_CLEAR", None)
     env["PATH"] = f"{SHIMS}{os.pathsep}{env.get('PATH', '')}"
     return env
 
@@ -465,9 +466,9 @@ def _ask(prompt: str, agy_bin: str = None, cwd: str = None, edits: bool = False,
                 mode="w", encoding="utf-8", prefix="agy-surface-clear-", suffix=".json", delete=False
             )
             try:
-                json.dump({"ts": int(time.time()), "root": _worktree_root(cwd)}, tf)
+                json.dump({"ts": int(time.time()), "root": _worktree_root(cwd), "status": "CALLER-CLEARED"}, tf)
                 tf.close()
-                os.chmod(tf.name, 0o444)
+                os.chmod(tf.name, 0o400)
                 clear_file = Path(tf.name)
                 env["AGY_SURFACE_CLEAR"] = str(clear_file)
             except Exception:

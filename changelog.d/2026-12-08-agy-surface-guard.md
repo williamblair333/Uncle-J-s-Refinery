@@ -5,3 +5,4 @@
 - Token forgery protection: writes/edits/best-effort shell writes to `/tmp/premortem-cleared-*` and `/run/agy-surface-clear.json` are always denied.
 - `scripts/ask_agy.py` + `features/antigravity/agy-jail`: `edits=True` jobs write the clearance JSON in the parent and ro-bind it at `/run/agy-surface-clear.json` with `root` set to the job's worktree realpath, cleaning up the temp file on exit.
 - Added surface-guard, `ask_agy`, and `agy-jail` tests in `tests/test_agy_file_guard.py`, `tests/test_ask_agy.py`, and `tests/test_agy_jail.py`, and updated `features/antigravity/README.md`.
+- Codex adversarial review (8 findings, 3 high) fixed: caller env injection, forgeable headless token, fd-based token reads, case-sensitive test exemption, more shell write forms.
