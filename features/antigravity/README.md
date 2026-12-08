@@ -42,7 +42,11 @@ transcripts from local-only projects. Put what agy needs from past sessions in t
 
 `install_hooks.py` (step 6 of `install.sh`) copies `agy_file_guard.py` and `permissions.json` into `~/.gemini/config/refinery-file-guard/` and adds a `refinery-file-guard` entry to `~/.gemini/config/hooks.json`. It uses a copy because the jail mounts `~/.gemini` but not this repo, so jobs in other projects couldn't reach a path in this checkout. Other hooks in that file are kept. Re-running changes nothing.
 
-**What it covers:** agy's `read_file`, `write_file` and `edit_file` tools, plus writes to the guard itself, its policy, `hooks.json` and agy's `settings.json`. It also checks `run_command` lines for those paths, but that check is best effort: `python3 -c "open('.env')"` gets past it. Only an OS sandbox stops that.
+**What it covers:** agy's `read_file`, `write_file` and `edit_file` tools, plus writes to the guard itself, its policy, `hooks.json`, agy's `settings.json`, and clearance token paths (`/tmp/premortem-cleared-*`, `/run/agy-surface-clear.json`). It also gates surface-file writes (`write_file`, `edit_file`, and best-effort `run_command` writes) using the `surfaces` list in `permissions.json` (mirroring `hooks/discipline/edit-surface-guard.sh`, with the same `/tmp` scratch and `tests/test_*.py` exemptions). It also checks `run_command` lines for those paths, but that check is best effort: `python3 -c "open('.env')"` gets past it. Only an OS sandbox stops that.
+
+**How to clear surface writes:**
+- **Interactive `agy`:** run `/pre-mortem` to write `/tmp/premortem-cleared-<conversationId>` (regular file, not a symlink, owned by current user, `{"ts": <epoch>, "status": "PRE-MORTEM-COMPLETE"}`, valid 2 h).
+- **Headless `ask_agy(..., edits=True)`:** `ask_agy.py` writes a clearance JSON in the parent and `agy-jail` ro-binds it at `/run/agy-surface-clear.json` (`{"ts": <epoch>, "root": "<worktree realpath>"}`, valid 2 h); writes are allowed only when both the target's realpath and `cwd`'s realpath are under `root`.
 
 **It fails closed:** an unreadable policy, a missing `Path` argument or bad input all get a deny.
 

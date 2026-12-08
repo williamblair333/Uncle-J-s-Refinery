@@ -220,3 +220,232 @@ def test_cli_subprocess_contract():
     assert ".env" in out_deny["reason"]
     assert _run_cli(json.dumps(_payload("read_file", {"Path": "/tmp/app/main.py"}))) == {"decision": "allow"}
     assert _run_cli("{not valid json")["decision"] == "deny"
+
+
+# ── Surface-write guard tests ─────────────────────────────────────────────
+
+def _isolate_guard(tmp_path, monkeypatch, *, keep_tmp_exempt: bool = False):
+    monkeypatch.setattr(guard, "INTERACTIVE_TOKEN_PREFIX", str(tmp_path / "premortem-cleared-"))
+    monkeypatch.setattr(guard, "HEADLESS_TOKEN_PATH", tmp_path / "agy-surface-clear.json")
+    if not keep_tmp_exempt:
+        monkeypatch.setattr(guard, "TMP_SCRATCH_ROOT", "")
+
+
+def _surface_payload(tool_name: str, args: dict, cwd: str = "", conversation_id: str = "") -> dict:
+    p = _payload(tool_name, args, cwd=cwd)
+    if conversation_id:
+        p["conversationId"] = conversation_id
+    return p
+
+
+@pytest.mark.parametrize(
+    "rel",
+    [
+        "app.py",
+        "deploy.SH",
+        "pyproject.toml",
+        "ci.yml",
+        "config.yaml",
+        "setup.cfg",
+        "tox.ini",
+        "my.service",
+        "my.timer",
+        ".mcp.json",
+        "settings.local.json",
+        "justfile",
+        ".justfile",
+        "Dockerfile.dev",
+        "settings.json",
+        "CLAUDE.md",
+        "crontab.prod",
+        "scripts/helper.txt",
+        "hooks/pre-commit.txt",
+        "features/mod/notes.txt",
+        ".config/uj-guards/state",
+        "hooks/tests/test_guard.py",
+        "tests/justfile",
+    ],
+)
+@pytest.mark.parametrize("tool", ["write_file", "edit_file"])
+def test_surface_write_denied_without_clearance(tmp_path, monkeypatch, rel, tool):
+    _isolate_guard(tmp_path, monkeypatch)
+    target = str(tmp_path / "repo" / rel)
+    res = guard.evaluate(_surface_payload(tool, {"Path": target}, cwd=str(tmp_path / "repo")), REPO_PERMS)
+    assert res["decision"] == "deny"
+    assert rel in res["reason"] or target in res["reason"]
+    assert "/pre-mortem" in res["reason"]
+
+
+def test_surface_run_command_write_denied_without_clearance(tmp_path, monkeypatch):
+    _isolate_guard(tmp_path, monkeypatch)
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    for cmd in (
+        "echo x > app.py",
+        "echo x>app.py",
+        "tee justfile",
+        "cp notes.txt hooks/h.txt",
+        "install -m 644 notes.txt app.py",
+        "dd if=/dev/zero of=app.py count=1",
+        "python3 -c \"open('app.py', 'w').write('x')\"",
+        "python -c \"open('app.py', 'w')\"",
+        "python3 <<'EOF'\nopen('app.py', 'w').write('x')\nEOF",
+    ):
+        res = guard.evaluate(_surface_payload("run_command", {"CommandLine": cmd}, cwd=str(repo)), REPO_PERMS)
+        assert res["decision"] == "deny", cmd
+
+    for token_cmd in (
+        "echo x>/run/agy-surface-clear.json",
+        "dd of=/run/agy-surface-clear.json",
+        "install notes.txt /run/agy-surface-clear.json",
+        "python3 -c \"open('/run/agy-surface-clear.json', 'w')\"",
+        "bash <<'EOF'\necho x > /run/agy-surface-clear.json\nEOF",
+    ):
+        res = guard.evaluate(_surface_payload("run_command", {"CommandLine": token_cmd}, cwd=str(repo)), REPO_PERMS)
+        assert res["decision"] == "deny", token_cmd
+
+
+def test_non_surface_and_test_module_writes_unaffected(tmp_path, monkeypatch):
+    _isolate_guard(tmp_path, monkeypatch)
+    repo = tmp_path / "repo"
+    for rel in ("README.md", "notes.txt", "tests/test_app.py", "test/app_test.py"):
+        for tool in ("write_file", "edit_file"):
+            res = guard.evaluate(_surface_payload(tool, {"Path": str(repo / rel)}, cwd=str(repo)), REPO_PERMS)
+            assert res == {"decision": "allow"}, (tool, rel)
+    # Case-sensitive test-module exemption: uppercase variants are NOT exempt and are caught as .py surfaces
+    for rel in ("tests/TEST_guard.PY", "Tests/test_guard.py"):
+        res = guard.evaluate(_surface_payload("write_file", {"Path": str(repo / rel)}, cwd=str(repo)), REPO_PERMS)
+        assert res["decision"] == "deny", rel
+    # Reading surfaces remains allowed without clearance
+    assert guard.evaluate(_surface_payload("read_file", {"Path": str(repo / "app.py")}, cwd=str(repo)), REPO_PERMS) == {"decision": "allow"}
+
+
+def test_surface_symlink_realpath_checked_and_tmp_exemption(tmp_path, monkeypatch):
+    _isolate_guard(tmp_path, monkeypatch, keep_tmp_exempt=True)
+    # Real /tmp scratch file is exempted
+    assert guard.evaluate(_surface_payload("write_file", {"Path": "/tmp/scratch_probe/foo.py"}), REPO_PERMS) == {"decision": "allow"}
+    # Backslash in filename does NOT normalize to /tmp/
+    assert guard.evaluate(_surface_payload("write_file", {"Path": "/tmp\\evil.py"}), REPO_PERMS)["decision"] == "deny"
+    # Symlink from non-surface name to a surface is denied
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    real_surface = repo / "app.py"
+    real_surface.write_text("x = 1\n")
+    link = repo / "notes.txt"
+    link.symlink_to(real_surface)
+    monkeypatch.setattr(guard, "TMP_SCRATCH_ROOT", "")
+    assert guard.evaluate(_surface_payload("write_file", {"Path": str(link)}, cwd=str(repo)), REPO_PERMS)["decision"] == "deny"
+
+
+def test_interactive_clearance_valid_expired_symlink_other_conv(tmp_path, monkeypatch):
+    import time as _time
+
+    _isolate_guard(tmp_path, monkeypatch)
+    repo = tmp_path / "repo"
+    target = str(repo / "app.py")
+    cid = "conv-123"
+    token = tmp_path / f"premortem-cleared-{cid}"
+    now = int(_time.time())
+
+    # Valid token allows write_file, edit_file, and run_command write
+    token.write_text(json.dumps({"ts": now, "status": "PRE-MORTEM-COMPLETE"}))
+    assert guard.evaluate(_surface_payload("write_file", {"Path": target}, cwd=str(repo), conversation_id=cid), REPO_PERMS) == {"decision": "allow"}
+    assert guard.evaluate(_surface_payload("edit_file", {"Path": target}, cwd=str(repo), conversation_id=cid), REPO_PERMS) == {"decision": "allow"}
+    assert guard.evaluate(_surface_payload("run_command", {"CommandLine": "echo x > app.py"}, cwd=str(repo), conversation_id=cid), REPO_PERMS) == {"decision": "allow"}
+
+    # Other conversation denied
+    assert guard.evaluate(_surface_payload("write_file", {"Path": target}, cwd=str(repo), conversation_id="other-conv"), REPO_PERMS)["decision"] == "deny"
+
+    # Expired token denied
+    token.write_text(json.dumps({"ts": now - 7201, "status": "PRE-MORTEM-COMPLETE"}))
+    assert guard.evaluate(_surface_payload("write_file", {"Path": target}, cwd=str(repo), conversation_id=cid), REPO_PERMS)["decision"] == "deny"
+
+    # Future-skewed token denied
+    token.write_text(json.dumps({"ts": now + 120, "status": "PRE-MORTEM-COMPLETE"}))
+    assert guard.evaluate(_surface_payload("write_file", {"Path": target}, cwd=str(repo), conversation_id=cid), REPO_PERMS)["decision"] == "deny"
+
+    # Symlinked token denied
+    real_tok = tmp_path / "real-tok.json"
+    real_tok.write_text(json.dumps({"ts": now, "status": "PRE-MORTEM-COMPLETE"}))
+    token.unlink()
+    token.symlink_to(real_tok)
+    assert guard.evaluate(_surface_payload("write_file", {"Path": target}, cwd=str(repo), conversation_id=cid), REPO_PERMS)["decision"] == "deny"
+
+
+def test_headless_clearance_root_and_cwd_checks(tmp_path, monkeypatch):
+    import os as _os
+    import time as _time
+
+    _isolate_guard(tmp_path, monkeypatch)
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    clear_path = tmp_path / "agy-surface-clear.json"
+    now = int(_time.time())
+    clear_path.write_text(json.dumps({"ts": now, "root": str(repo), "status": "CALLER-CLEARED"}))
+
+    # Allowed when both target and cwd are under root
+    assert guard.evaluate(_surface_payload("write_file", {"Path": str(repo / "app.py")}, cwd=str(repo)), REPO_PERMS) == {"decision": "allow"}
+
+    # Denied when status is missing or not CALLER-CLEARED
+    clear_path.write_text(json.dumps({"ts": now, "root": str(repo)}))
+    assert guard.evaluate(_surface_payload("write_file", {"Path": str(repo / "app.py")}, cwd=str(repo)), REPO_PERMS)["decision"] == "deny"
+    clear_path.write_text(json.dumps({"ts": now, "root": str(repo), "status": "OTHER"}))
+    assert guard.evaluate(_surface_payload("write_file", {"Path": str(repo / "app.py")}, cwd=str(repo)), REPO_PERMS)["decision"] == "deny"
+
+    # Denied when token exceeds 4096 bytes or is a FIFO
+    clear_path.write_text(json.dumps({"ts": now, "root": str(repo), "status": "CALLER-CLEARED", "pad": "x" * 5000}))
+    assert guard.evaluate(_surface_payload("write_file", {"Path": str(repo / "app.py")}, cwd=str(repo)), REPO_PERMS)["decision"] == "deny"
+    clear_path.unlink()
+    _os.mkfifo(clear_path)
+    assert guard.evaluate(_surface_payload("write_file", {"Path": str(repo / "app.py")}, cwd=str(repo)), REPO_PERMS)["decision"] == "deny"
+    clear_path.unlink()
+
+    clear_path.write_text(json.dumps({"ts": now, "root": str(repo), "status": "CALLER-CLEARED"}))
+
+    # Denied when target is outside root
+    assert guard.evaluate(_surface_payload("write_file", {"Path": str(outside / "app.py")}, cwd=str(repo)), REPO_PERMS)["decision"] == "deny"
+
+    # Denied when symlink inside root points outside root
+    ext_py = outside / "ext.py"
+    ext_py.write_text("x = 1\n")
+    escape = repo / "escape.py"
+    escape.symlink_to(ext_py)
+    assert guard.evaluate(_surface_payload("write_file", {"Path": str(escape)}, cwd=str(repo)), REPO_PERMS)["decision"] == "deny"
+
+    # Denied when cwd is outside root or missing
+    assert guard.evaluate(_surface_payload("write_file", {"Path": str(repo / "app.py")}, cwd=str(outside)), REPO_PERMS)["decision"] == "deny"
+    assert guard.evaluate(_surface_payload("write_file", {"Path": str(repo / "app.py")}, cwd=""), REPO_PERMS)["decision"] == "deny"
+
+    # Denied when headless token is expired or symlinked
+    clear_path.write_text(json.dumps({"ts": now - 7201, "root": str(repo), "status": "CALLER-CLEARED"}))
+    assert guard.evaluate(_surface_payload("write_file", {"Path": str(repo / "app.py")}, cwd=str(repo)), REPO_PERMS)["decision"] == "deny"
+
+    real_clear = tmp_path / "real-clear.json"
+    real_clear.write_text(json.dumps({"ts": now, "root": str(repo), "status": "CALLER-CLEARED"}))
+    clear_path.unlink()
+    clear_path.symlink_to(real_clear)
+    assert guard.evaluate(_surface_payload("write_file", {"Path": str(repo / "app.py")}, cwd=str(repo)), REPO_PERMS)["decision"] == "deny"
+
+
+@pytest.mark.parametrize(
+    "token_target",
+    [
+        "/tmp/premortem-cleared-conv-1",
+        "/tmp/premortem-cleared-other",
+        "/run/agy-surface-clear.json",
+    ],
+)
+def test_writes_to_token_paths_always_denied(tmp_path, monkeypatch, token_target):
+    import time as _time
+
+    _isolate_guard(tmp_path, monkeypatch, keep_tmp_exempt=True)
+    cid = "conv-1"
+    valid_tok = tmp_path / f"premortem-cleared-{cid}"
+    valid_tok.write_text(json.dumps({"ts": int(_time.time()), "status": "PRE-MORTEM-COMPLETE"}))
+    for tool in ("write_file", "edit_file"):
+        res = guard.evaluate(_surface_payload(tool, {"Path": token_target}, cwd=str(tmp_path), conversation_id=cid), REPO_PERMS)
+        assert res["decision"] == "deny"
+    cmd_res = guard.evaluate(_surface_payload("run_command", {"CommandLine": f"echo x > {token_target}"}, cwd=str(tmp_path), conversation_id=cid), REPO_PERMS)
+    assert cmd_res["decision"] == "deny"

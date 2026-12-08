@@ -74,20 +74,26 @@ def fatal_tool_error(err: dict) -> bool:
 def agy_env() -> dict:
     """agy's environment: the shims first on PATH, so habitual commands run sandboxed."""
     env = dict(os.environ)
+    env.pop("AGY_SURFACE_CLEAR", None)
     env["PATH"] = f"{SHIMS}{os.pathsep}{env.get('PATH', '')}"
     return env
 
 
-def scratch_dir(cwd: str = None) -> Path:
-    """The host folder a jailed job keeps throwaway files in: ~/.cache/agy-scratch/<repo name>-<hash>.
-    The hash of the repo's full path keeps two repos with the same name apart."""
+def _worktree_root(cwd: str = None) -> str:
+    """Realpath of the job's git worktree root (or cwd if not in a git repo)."""
     where = cwd or os.getcwd()
     try:
         top = subprocess.run(["git", "-C", where, "rev-parse", "--show-toplevel"],
                              capture_output=True, text=True, timeout=10).stdout.rstrip("\n")
     except (OSError, subprocess.TimeoutExpired):
         top = ""
-    top = top or os.path.realpath(where)
+    return os.path.realpath(top or where)
+
+
+def scratch_dir(cwd: str = None) -> Path:
+    """The host folder a jailed job keeps throwaway files in: ~/.cache/agy-scratch/<repo name>-<hash>.
+    The hash of the repo's full path keeps two repos with the same name apart."""
+    top = _worktree_root(cwd)
     tag = hashlib.sha256(top.encode()).hexdigest()[:8]
     return Path.home() / ".cache" / "agy-scratch" / f"{Path(top).name}-{tag}"
 
@@ -453,16 +459,35 @@ def _ask(prompt: str, agy_bin: str = None, cwd: str = None, edits: bool = False,
             return {"ok": False, "error": "agy_jail_unavailable",
                     "detail": f"needs bubblewrap and {JAIL}; refusing to run agy outside the jail"}
     cmd = capped(cmd)
-    if before_launch is not None and (refusal := before_launch()) is not None:
-        return refusal
+    clear_file: Path | None = None
     try:
-        # stdin closed: under the delegate MCP server, inherited stdin is the JSON-RPC stream
-        proc = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, timeout=timeout + 60,
-                              env=env, stdin=subprocess.DEVNULL)
-    except FileNotFoundError:
-        return {"ok": False, "error": f"agy not found: {agy}"}
-    except subprocess.TimeoutExpired:
-        return {"ok": False, "error": f"agy did not finish within {timeout + 60}s"}
+        if edits and not agy_bin:
+            tf = tempfile.NamedTemporaryFile(
+                mode="w", encoding="utf-8", prefix="agy-surface-clear-", suffix=".json", delete=False
+            )
+            try:
+                json.dump({"ts": int(time.time()), "root": _worktree_root(cwd), "status": "CALLER-CLEARED"}, tf)
+                tf.close()
+                os.chmod(tf.name, 0o400)
+                clear_file = Path(tf.name)
+                env["AGY_SURFACE_CLEAR"] = str(clear_file)
+            except Exception:
+                tf.close()
+                Path(tf.name).unlink(missing_ok=True)
+                raise
+        if before_launch is not None and (refusal := before_launch()) is not None:
+            return refusal
+        try:
+            # stdin closed: under the delegate MCP server, inherited stdin is the JSON-RPC stream
+            proc = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, timeout=timeout + 60,
+                                  env=env, stdin=subprocess.DEVNULL)
+        except FileNotFoundError:
+            return {"ok": False, "error": f"agy not found: {agy}"}
+        except subprocess.TimeoutExpired:
+            return {"ok": False, "error": f"agy did not finish within {timeout + 60}s"}
+    finally:
+        if clear_file is not None:
+            clear_file.unlink(missing_ok=True)
 
     tool_errors, tool_steps, final, error_steps = [], {}, None, []
     response_deltas = []

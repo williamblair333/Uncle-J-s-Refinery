@@ -1113,3 +1113,44 @@ def test_read_paths_skip_metadata_unfinished_and_keep_quoted(tmp_path):
              {"tool_name": "view_file", "state": "RUNNING", "tool_info": {"parameters": {"AbsolutePath": "/tmp/c.md"}}},
              cmd("cat '/tmp/review files/task.diff'")]
     assert ask._read_paths(steps, str(tmp_path)) == ["/tmp/review files/task.diff"]
+
+
+def test_edits_job_writes_and_cleans_surface_clearance_json(tmp_path, monkeypatch):
+    import stat as _stat
+    seen = {}
+
+    def fake_run(cmd, cwd=None, capture_output=True, text=False, timeout=None, env=None, stdin=None, **kw):
+        if env is None:  # git helper calls (snapshot) pass no env; only the agy launch does
+            empty = "" if text else b""
+            return subprocess.CompletedProcess(cmd, 0, stdout=empty, stderr=empty)
+        clear_path = env.get("AGY_SURFACE_CLEAR")
+        seen["env_path"] = clear_path
+        if clear_path:
+            p = Path(clear_path)
+            seen["mode"] = _stat.S_IMODE(p.stat().st_mode)
+            seen["payload"] = json.loads(p.read_text(encoding="utf-8"))
+        return subprocess.CompletedProcess(cmd, 0, stdout=json.dumps(result("ok")) + "\n", stderr="")
+
+    monkeypatch.setattr(ask.subprocess, "run", fake_run)
+    monkeypatch.setattr(ask.shutil, "which", lambda name, path=None: "/usr/bin/agy")
+    monkeypatch.setenv("AGY_SURFACE_CLEAR", "/tmp/caller-injected-clear.json")
+
+    out = ask.ask("edit", cwd=str(tmp_path), edits=True)
+    assert out["ok"]
+    assert seen["env_path"] is not None
+    assert seen["env_path"] != "/tmp/caller-injected-clear.json"
+    assert not Path(seen["env_path"]).exists()
+    assert seen["mode"] == 0o400
+    assert seen["payload"]["root"] == os.path.realpath(tmp_path)
+    assert seen["payload"]["status"] == "CALLER-CLEARED"
+    assert isinstance(seen["payload"]["ts"], int)
+
+    seen.clear()
+    out_ro = ask.ask("read", cwd=str(tmp_path), edits=False)
+    assert out_ro["ok"]
+    assert seen["env_path"] is None
+
+    seen.clear()
+    out_unjailed = ask.ask("edit", agy_bin="/usr/bin/agy", cwd=str(tmp_path), edits=True)
+    assert out_unjailed["ok"]
+    assert seen["env_path"] is None
