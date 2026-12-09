@@ -8,7 +8,6 @@ docs/2026-10-03-repo-analysis.md|path|docs/handoff-archive/YYYY-MM.md|dated anal
 docs/2026-10-03-repo-analysis.md|path|williamblair333/Uncle-J-s-Refinery|GitHub owner/repo or ref name, not a path
 docs/2026-10-23-competitive-analysis.md|path|anthropics/claude-plugins-official|GitHub owner/repo or ref name, not a path
 docs/2026-10-23-competitive-analysis.md|path|wshobson/agents|GitHub owner/repo or ref name, not a path
-docs/LOCAL-AI.md|path|Qwen3.6-35B-A3B-Abliterated-Heretic-Q4_K_M/|model directory under the local models root, outside this repo
 docs/RELIABILITY.md|path|.claude/outcomes/rubric.md|file in the memory store, ~/.claude or a package cache, not this repo
 docs/RELIABILITY.md|path|MEMORY.md|file in the memory store, ~/.claude or a package cache, not this repo
 docs/RELIABILITY.md|path|_savings.json|file in the memory store, ~/.claude or a package cache, not this repo
