@@ -103,7 +103,7 @@ nvidia-smi --query-compute-apps=process_name,used_memory --format=csv,noheader
 
 The first request after a start loads the model and takes about 7 s. Later short requests take well under a second.
 
-If `used_memory` shows about 3000 MiB instead of about 9000, Heretic is in shared mode. Go back to step 4.
+If `used_memory` shows about 4200 MiB instead of about 10,800, Heretic is in shared mode. Go back to step 4.
 
 Next, check it from inside Claude Code. In a new session, ask Claude to run `local_status`. It reports whether the backend is up and which models it has. If the session started before Heretic did, run `/mcp` and reconnect `ask_local` and `delegate`.
 
@@ -142,8 +142,8 @@ Always run local-claude through the main checkout's justfile, as shown in the ta
 
 | What you see | Cause and fix |
 |---|---|
-| Replies take minutes; `nvidia-smi` shows about 3 GB for llama-server | Heretic is in shared mode. Run `just gpu mtw2 --accept-klarheit-loss`. |
-| Slow even with about 9 GB on the GPU | Another job is using the CPU or swap. Check `uptime` and `free -g`. The parts of the model that live in RAM slow down when swap is full. |
+| Replies take minutes; `nvidia-smi` shows about 4 GB for llama-server | Heretic is in shared mode. Run `just gpu mtw2 --accept-klarheit-loss`. |
+| Slow even with about 11 GB on the GPU | Another job is using the CPU or swap. Check `uptime` and `free -g`. The parts of the model that live in RAM slow down when swap is full. |
 | `curl 127.0.0.1:8090/health` gets no answer | Run `just heretic logs`. After a driver upgrade, redo step 1. To start it: `just heretic up -d`. |
 | ask_local returns `{"error": "backend_unreachable"}` | Heretic is down or still loading. Wait for `/health`, then retry. |
 | Heretic stopped during an image or video job | That's expected. ComfyUI jobs park Heretic while they need the GPU and restart it when they're done. Parking throws away what Heretic had already read, so the next long chat starts over. |
