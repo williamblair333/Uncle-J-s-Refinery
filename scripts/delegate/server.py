@@ -458,9 +458,17 @@ def _heretic_raw(prompt: str, system: str | None = None, think: bool = False) ->
     """One Heretic call, unlogged: {"ok", "text", "usage"} or {"ok": False, "error"}."""
     messages = ([{"role": "system", "content": system}] if system else []) + \
         [{"role": "user", "content": prompt}]
-    out = local_chat().ask_heretic(messages, think=think)
+    lc = local_chat()
+    out = lc.ask_heretic(messages, think=think)
     if not out["ok"] and "unreachable" in out.get("error", ""):
-        out["hint"] = "start it from the chat page (:8091) or scripts/heretic.sh"
+        try:
+            game_open = lc.render_gpu.game_session_open()
+        except Exception:  # noqa: BLE001 — a broken check must not hide the plain hint
+            game_open = False
+        out["hint"] = (
+            "stopped on purpose: a freeplay game session is open (freeplay status). "
+            "Don't start it; use ask_agy until William runs freeplay restore"
+            if game_open else "start it from the chat page (:8091) or scripts/heretic.sh")
     return out
 
 

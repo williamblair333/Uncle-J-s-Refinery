@@ -89,6 +89,21 @@ def test_up_goes_through_dcup_when_freeplay_ignored(tmp_path):
     ]
 
 
-@pytest.mark.parametrize("command", ["logs", "down"])
-def test_logs_and_down_proceed_during_freeplay(tmp_path, command):
-    assert _run(tmp_path, [command], freeplay_status=0) == [f"docker compose -f {COMPOSE} {command}"]
+def test_logs_proceed_during_freeplay(tmp_path):
+    assert _run(tmp_path, ["logs"], freeplay_status=0) == [f"docker compose -f {COMPOSE} logs"]
+
+
+def test_down_stops_and_keeps_the_container_during_freeplay(tmp_path, capfd):
+    # freeplay restore can only `docker start` the container it journaled; `down` would remove it
+    # (2026-12-09: restore failed "No such container: llama-heretic").
+    assert _run(tmp_path, ["down", "-t", "5"], freeplay_status=0) == [
+        f"docker compose -f {COMPOSE} stop -t 5"
+    ]
+    assert "freeplay restore" in capfd.readouterr().err
+
+
+def test_down_removes_when_freeplay_inactive_or_ignored(tmp_path):
+    assert _run(tmp_path, ["down"], freeplay_status=1)[-1] == f"docker compose -f {COMPOSE} down"
+    assert _run(tmp_path, ["down"], freeplay_status=0, freeplay_ignore=True)[-1] == (
+        f"docker compose -f {COMPOSE} down"
+    )
