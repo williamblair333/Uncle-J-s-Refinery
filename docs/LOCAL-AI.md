@@ -2,13 +2,13 @@
 
 This guide gets the local model running on this machine, or on a new one. When it's done, Claude sessions can hand work to the local model. You can chat with it in a browser. If every cloud model is out of quota, you can run all of Uncle J on it.
 
-The local model is **Heretic**: Qwen3.6-35B-A3B, an "abliterated" (uncensored) build, quantized to Q4_K_M. It runs in llama.cpp's `llama-server` in Docker, on `127.0.0.1:8090`. Commands below run from the repo root, `/opt/proj/Uncle-J-s-Refinery`, unless a step says otherwise.
+The local model is **Heretic**: Qwen4-35B-A3B Uncensored from OpenUncensored, an "abliterated" (uncensored) build, quantized to Q4_K_M. "Heretic" is the service's name; it kept the name when the model changed. It runs in llama.cpp's `llama-server` in Docker, on `127.0.0.1:8090`. Commands below run from the repo root, `/opt/proj/Uncle-J-s-Refinery`, unless a step says otherwise.
 
 ## What you need
 
 - An NVIDIA GPU with at least 12 GB of memory. This host has an RTX 3060 (12 GB) on driver 580.142.
 - About 46 GB of RAM. The part of the model that doesn't fit on the GPU runs from RAM.
-- 23 GB of free disk under `/opt/models`.
+- 39 GB of free disk under `/opt/models`.
 - Docker, the NVIDIA Container Toolkit (`nvidia-ctk`), `git`, `just`, `jq`, `uv`, and Claude Code.
 - The Hugging Face CLI (`hf`). Install it with `uv tool install huggingface_hub`.
 - Uncle J (this repo) cloned to `/opt/proj/Uncle-J-s-Refinery` and installed with `./install.sh`. The installer registers the `ask_local` and `delegate` tools with Claude Code, which is how Claude sessions reach the local model.
@@ -37,21 +37,24 @@ If it exists, add `"features": { "cdi": true }` inside the outer braces, with a 
 
 ## 2. Download the model
 
-The model is about 21.2 GB, and the image reader ("projector") is another 0.9 GB. First make the folder and give it to your user, since `/opt` belongs to root:
+The model is about 36.0 GB. The image reader ("projector") is another 0.9 GB, and the draft head that speeds up generation ("MTP") is 1.3 GB. First make the folder and give it to your user, since `/opt` belongs to root:
 
 ```bash
-sudo mkdir -p /opt/models/gguf/qwen3.6-35b-a3b-heretic
+sudo mkdir -p /opt/models/gguf/qwen4-35b-a3b-uncensored
 sudo chown -R "$USER": /opt/models
-hf download Youssofal/Qwen3.6-35B-A3B-Abliterated-Heretic-GGUF \
-  Qwen3.6-35B-A3B-Abliterated-Heretic-Q4_K_M/Qwen3.6-35B-A3B-Abliterated-Heretic-Q4_K_M.gguf \
-  mmproj-Qwen3.6-35B-A3B-Abliterated-Heretic.gguf README.md \
-  --revision 4c22107061e656fb2a87a3ec2491bb61975eb581 \
-  --local-dir /opt/models/gguf/qwen3.6-35b-a3b-heretic
+hf download OpenUncensored/Qwen4-35B-A3B-Uncensored-GGUF \
+  Qwen4-35B-A3B-Uncensored-Q4_K_M.gguf \
+  mmproj-Qwen4-35B-A3B-Uncensored-BF16.gguf \
+  mtp-Qwen4-35B-A3B-Uncensored-Q4_K_M.gguf README.md \
+  --revision 81a0b3d826fcfb27cdc3a04ee91df94218a451d7 \
+  --local-dir /opt/models/gguf/qwen4-35b-a3b-uncensored
 ```
 
 The `--revision` pins the exact version this host runs. Leave it out to get the newest one.
 
-When it's done, `/opt/models/gguf/qwen3.6-35b-a3b-heretic/` holds `mmproj-Qwen3.6-35B-A3B-Abliterated-Heretic.gguf` and the folder `Qwen3.6-35B-A3B-Abliterated-Heretic-Q4_K_M/`, which holds the model file. `docker/llama-heretic/compose.yaml` expects these exact paths.
+When it's done, `/opt/models/gguf/qwen4-35b-a3b-uncensored/` holds the three `.gguf` files side by side. `docker/llama-heretic/compose.yaml` expects these exact names. The file is bigger than the GPU and most of RAM, but that's fine: llama.cpp reads its 20B-parameter lookup table from disk as needed.
+
+Before 2026-12-09 Heretic ran Qwen3.6-35B-A3B Abliterated Heretic (21.2 GB). Why it changed, with the numbers: the header of `docker/llama-heretic/compose.yaml`.
 
 ## 3. Point ask_local at Heretic
 
@@ -59,7 +62,7 @@ Create `config/ask_local.env`. Git ignores it because each host can have a diffe
 
 ```bash
 cat > config/ask_local.env <<'EOF'
-# ask_local on this host: Qwen3.6 Heretic on llama-server (docker/llama-heretic).
+# ask_local on this host: Heretic (Qwen4) on llama-server (docker/llama-heretic).
 ASK_LOCAL_BACKEND=openai
 ASK_LOCAL_URL=http://127.0.0.1:8090
 ASK_LOCAL_MODEL=heretic

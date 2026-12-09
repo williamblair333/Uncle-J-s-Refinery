@@ -3,6 +3,17 @@
 Topics William flagged to look into when there's room. Newest first. When one is researched,
 move it to the bottom under **Done** with a one-line verdict and a link to the write-up.
 
+- **Better image generation and editing models** (added 2026-12-09). Heretic just moved to a
+  newer, clearly better text model (Qwen4, `review/2026-12-09-qwen4-eval/`); the image side
+  hasn't had the same check. Today ComfyUI runs z-image-turbo, FLUX.2 klein and FLUX.3 for images,
+  Qwen-Image-Edit-2511 for edits and Wan 2.2 for video. Known gaps: Qwen-Image-Edit duplicated
+  or added characters in 3 of 5 Idritzia scenes and mostly missed the actions (HANDOFF
+  2026-11-19). Run an alternatives scan, then bench the best candidates the same way: a fixed
+  prompt set (with reference images for edits), identity kept, character count right, action
+  done, seconds per image, peak VRAM and RAM. Limits: 12 GB VRAM, 46 GB RAM, and a license
+  that allows selling books (Qwen Image 2.1 and Zen Image Edit were ruled out as
+  non-commercial on 2026-11-16).
+
 - **LLM-driven evolution: OpenEvolve, ShinkaEvolve, GEPA, Nevergrad** (added 2026-11-30).
   These came out of the game-playing research: the LLM writes strategy code, and a fast copy
   of the game scores each version in thousands of games. Every one of these tools makes
