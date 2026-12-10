@@ -59,7 +59,8 @@ Changing the tier takes its own PR, approved by William.
    Route A2's drawback (AT7, 2026-12-10): a Scoped Workflow marked Required is enforced outside branch
    protection, so break-glass can't merge past it while its runner is down. The way out is the owner
    unticking Required, or, as William's own decision, the delete-rule route via `gate_bootstrap.py`
-   (BREAK-GLASS.md, "Break-glass can't merge past a Required Scoped Workflow"). Route B has no such gap.
+   (BREAK-GLASS.md, "Break-glass can't merge past a Required Scoped Workflow"). Route B: break-glass with the
+   runner down is tested by AT7-B.
 4. **Forge locks on every governed repo:**
    - protected main, direct push off;
    - required statuses with one exact name per gate (Gitea needs every pattern matched by at least one status, and all

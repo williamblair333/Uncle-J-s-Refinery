@@ -105,8 +105,9 @@ a warning, and the script goes on. If the merge then gets that 405, the script s
    status check, scoped ones included, when no rule matches the branch. That defeats the
    Required setting William chose, so neither the tool nor an agent takes this route on its own.
 
-Route B (a per-repo workflow whose contexts sit in branch protection) isn't affected. Refinery
-#619 merged through break-glass the same day.
+Route B (a per-repo workflow whose contexts sit in branch protection) keeps its contexts in the rule, so
+break-glass can relax them; Refinery #619 merged through break-glass the same day with its runners up.
+Break-glass with a route-B runner down is tested by AT7-B.
 
 ## Wiring lessons (A2 canary, 2026-12-07)
 
