@@ -3,6 +3,72 @@
 Topics William flagged to look into when there's room. Newest first. When one is researched,
 move it to the bottom under **Done** with a one-line verdict and a link to the write-up.
 
+- **Local LLMs using the Uncle J tools the way Claude does** (added 2026-12-10). Today
+  Claude gets the retrieval stack (jcodemunch, jdocmunch, jdatamunch, memweave, serena,
+  duckdb, context7), the delegate tools, the routing policy in CLAUDE.md, skills and hooks.
+  Local models (Heretic, the Ollama models, ask_local's model) get none of it, so every brief
+  has to carry everything. Goal: any local model can use the same tools and follows the same
+  rules, so work can move down the delegation ladder without losing accuracy.
+  - **Harness:** `just local-claude` (#439) runs Claude Code on Heretic, so MCP servers,
+    skills and hooks load there already. Check which tools actually work and which break:
+    tool-call format, malformed arguments, schema size eating the 32k window. Compare other
+    MCP-capable harnesses that run local models, and whether ask_heretic itself should call
+    tools.
+  - **Fit the tools to a small model:** tool-tier narrowing (jcodemunch `set_tool_tier` /
+    `plan_turn` `model=`) for local model ids; a short routing policy instead of the full
+    CLAUDE.md; compact result formats (MUNCH) so answers fit the window.
+  - **Rules still enforced:** hooks are model-blind, so check they fire the same under a
+    local model (pre-mortem, preflight gates, delete guard, self-check). A rule only written
+    in prose is followed less often by a small model.
+  - **Measure it:** a bench of real tasks scored per model on picking the right tool, valid
+    arguments, reading results correctly (absence contract, `degraded` vs `absent`) and the
+    final answer. That score feeds the capability cards in the XP/design entry below.
+  - **Ties:** the Codex sandbox can't reach loopback, so the same bench should show what Codex
+    can and can't reach too.
+
+- **Heretic on the whole Uncle J stack, with a 1M-token context** (added 2026-12-09).
+  Heretic serves 32,768 tokens per slot, 2 slots (`:8090/props`, 2026-12-09). It also can't use
+  the retrieval stack, so every brief has to carry everything it needs. Two questions:
+  - **Full stack:** Heretic is the first test case for the next entry (local LLMs using the
+    Uncle J tools the way Claude does).
+  - **1M context:** what is Qwen4-35B-A3B's native context, and how far can rope/YaRN scaling
+    stretch it before quality drops? What does the KV cache cost at 128k, 256k and 1M with
+    llama.cpp KV quantization? Limits: 12 GB VRAM, 46 GB RAM. Bench long-context recall
+    (needle tests plus a real repo-sized task), not just "it loads". If 1M can't fit, find
+    the largest size that keeps quality and speed usable, and say whether more RAM changes it
+    (a RAM upgrade to 128 GB is already the trigger for revisiting bigger models).
+
+- **An XP skill, a design skill and delegation sized to each model** (added 2026-12-09).
+  Came from reviewing a pasted "autonomous-xp" skill draft (2026-12-09 session).
+  - **XP skill:** keep the draft's precedence list, baseline-before-editing step and outcome
+    labels (VERIFIED / PARTIALLY VERIFIED / INCOMPLETE / BLOCKED). Add what makes it extreme
+    programming: continuous integration as small PRs merged on green, pairing through a second
+    model (Codex or agy as navigator writing the failing test or reviewing each green step),
+    customer acceptance criteria written as runnable tests first, a fast-feedback budget
+    (ties to the slowest-loop-first skill), and sustainable pace as context/quota budget
+    (ties to remind-session-end). Swap its long approval list for a short list of hard stops
+    (deletes, force pushes, secrets, migrations, sudo); the rest conflicts with PR auto-open,
+    merge-approval-carries and just-do-it. State the exception to XP's collective ownership
+    (project sessions own their repos). Make it the umbrella that decides when superpowers
+    TDD, systematic-debugging and verification-before-completion run, not a competitor that
+    fires on every task. Needs a baseline and passing run (`skills-red-green` standard).
+  - **Design skill:** Beck's four rules of simple design (passes the tests, shows intent, no
+    duplication, fewest parts) in place of the draft's loose §9; refactoring as ongoing
+    design; test-first as a design check; a shared system metaphor; spikes for design
+    questions. Add what XP lacks: interface and data-contract guardrails, short decision
+    records. Main aim: code with clean edges, because that is what lets work be cut small
+    enough for small models.
+  - **Delegation sized to the model:** one capability card per model (context size read live
+    the way `scripts/ask_local/server.py` `_discover_context_tokens` and `local-claude.sh`
+    `slot_ctx` already do; measured strengths by task type from a bench; speed; privacy).
+    A planner cuts work to fit the card on four limits: tokens (aim for about half the
+    window), steps (one decision per task for small models), reach (Heretic can't browse, so
+    the brief inlines everything) and measured reliability. The unit is an XP story with its
+    acceptance test. A chunk that fails its check is split smaller or moved up the ladder
+    (Heretic, then agy/Codex, then Claude). Build on `ask_agy_packet`, ask_local's chunking
+    and the verifiable-task skill.
+  - Build all three together, product brief first.
+
 - **Better image generation and editing models** (added 2026-12-09). Heretic just moved to a
   newer, clearly better text model (Qwen4, `review/2026-12-09-qwen4-eval/`); the image side
   hasn't had the same check. Today ComfyUI makes images with z-image-turbo and FLUX 3 Klein,
