@@ -75,6 +75,10 @@ jobs:
 
       - name: Install uv
         uses: astral-sh/setup-uv@v6
+        # Pinned: unpinned, setup-uv asks GitHub's API for "latest" anonymously and a shared
+        # rate limit failed the whole job on 2026-12-08 (PR #613). Keep in step with the host's uv.
+        with:
+          version: "0.10.9"
 
       # tests/test_tools.py runs real `just` (modules, groups, --dump json); Ubuntu's
       # apt package is too old for groups. Pinned to the version tested on the host;
