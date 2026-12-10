@@ -6,8 +6,11 @@ and drop the mechanical traffic (tool_use / tool_result / thinking) and injected
 system-reminders — that noise is what tanked the old mempalace mining to ~0 recall.
 """
 import json
+import subprocess
 import sys
 from pathlib import Path
+
+import pytest
 
 _REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(_REPO / "scripts" / "memweave"))
@@ -214,6 +217,104 @@ def _session(sid_dir, sid, cwds, text="the investigator saw decompiled output ")
                          "message": {"role": "user", "content": text * 20}})
              for c in cwds]
     (sid_dir / f"{sid}.jsonl").write_text("\n".join(lines) + "\n")
+
+
+@pytest.fixture
+def project_exports(tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    monkeypatch.setenv("HOME", str(home))
+    projects = home / ".claude" / "projects"
+    for project in ("private", "shared"):
+        directory = projects / project
+        directory.mkdir(parents=True)
+        _session(directory, project, [tmp_path], text=f"{project} project conversation ")
+    exclude_file = tmp_path / "exclude.txt"
+    monkeypatch.setenv("MEMWEAVE_EXCLUDE_FILE", str(exclude_file))
+    return projects, tmp_path / "store", exclude_file
+
+
+def _run_export(out, *args):
+    return subprocess.run(
+        [sys.executable, str(_REPO / "scripts/memweave/export_transcripts.py"),
+         "--out", str(out), *args],
+        capture_output=True, text=True,
+    )
+
+
+def test_export_all_projects_skips_listed_project(project_exports):
+    from export_transcripts import export_all_projects
+
+    projects, out, exclude_file = project_exports
+    exclude_file.write_text("# Project exclusions\n\n  private  # keep out of memory\n")
+
+    assert export_all_projects(projects_root=projects, out_workspace=out) == (1, 0, 0, 0, 1)
+    assert {doc.name for doc in (out / "memory").iterdir()} == {"shared.md"}
+
+
+def test_export_all_projects_removes_stale_docs_by_metadata(project_exports):
+    projects, out, exclude_file = project_exports
+    exclude_file.write_text("# Initially allow both projects\n")
+    first = _run_export(out, "--all-projects")
+    assert first.returncode == 0, first.stderr
+    mem = out / "memory"
+    stale = mem / "private.md"
+    assert "_project: private · date: " in stale.read_text(encoding="utf-8")
+    shared = (mem / "shared.md").read_bytes()
+    # A transcript can disappear before its exported document does.
+    (projects / "private" / "private.jsonl").unlink()
+    (projects / "private").rmdir()
+    exclude_file.write_text("private\n")
+
+    result = _run_export(out, "--all-projects")
+    assert result.returncode == 0, result.stderr
+    assert "removed 1 stale markdown file(s)" in result.stdout
+    assert not stale.exists()
+    assert (mem / "shared.md").read_bytes() == shared
+
+
+def test_export_project_refuses_listed_project(project_exports):
+    projects, out, exclude_file = project_exports
+    exclude_file.write_text("private\n")
+
+    result = _run_export(out, "--project", "private")
+    assert result.returncode == 3
+    assert "project 'private' is excluded" in result.stderr
+    assert not out.exists()
+
+    from export_transcripts import ProjectExclusionError, export_project
+
+    with pytest.raises(ProjectExclusionError, match="project 'private' is excluded"):
+        export_project("private", projects_root=projects, out_workspace=out)
+    assert not out.exists()
+
+
+@pytest.mark.parametrize("unreadable", [False, True], ids=["missing", "unreadable"])
+def test_export_all_projects_refuses_without_readable_list(project_exports, unreadable):
+    projects, out, exclude_file = project_exports
+    if unreadable:
+        exclude_file.mkdir()
+
+    result = _run_export(out, "--all-projects")
+    assert result.returncode == 3
+    assert "cannot read project exclusion file" in result.stderr
+    assert str(exclude_file) in result.stderr
+    assert not out.exists()
+
+    from export_transcripts import ProjectExclusionError, export_all_projects
+
+    with pytest.raises(ProjectExclusionError, match="cannot read project exclusion file"):
+        export_all_projects(projects_root=projects, out_workspace=out)
+    assert not out.exists()
+
+
+def test_export_all_projects_allows_comments_only_list(project_exports):
+    from export_transcripts import export_all_projects
+
+    projects, out, exclude_file = project_exports
+    exclude_file.write_text("# No project exclusions\n\n")
+
+    assert export_all_projects(projects_root=projects, out_workspace=out) == (2, 0, 0, 0, 2)
+    assert {doc.name for doc in (out / "memory").iterdir()} == {"private.md", "shared.md"}
 
 
 def test_export_skips_clean_room_investigator_sessions(tmp_path):

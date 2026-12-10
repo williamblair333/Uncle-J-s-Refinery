@@ -30,6 +30,7 @@ PROJECTS_ROOT = Path(os.path.expanduser("~/.claude/projects"))
 # list_memory_files() skips any path with ".memweave" in its parts (its internal
 # index dir), which would exclude every memory file. Hence ~/.uncle-j-memory.
 DEFAULT_WORKSPACE = Path(os.path.expanduser("~/.uncle-j-memory"))
+EXCLUDE_FILE = Path(__file__).resolve().parents[2] / "config" / "memweave-exclude-projects.txt"
 
 _SYS_REMINDER_RE = re.compile(r"<system-reminder>.*?</system-reminder>", re.DOTALL)
 
@@ -155,14 +156,35 @@ def render_markdown(session_id, turns, *, project=None, date_iso=None) -> str:
     return "\n\n".join(head) + "\n\n" + "\n\n".join(body) + "\n"
 
 
+class ProjectExclusionError(Exception):
+    """The project exclusion policy prevents export."""
+
+
+def load_excluded_projects(path=EXCLUDE_FILE) -> set[str]:
+    """Read excluded Claude Code project directory names."""
+    if path is EXCLUDE_FILE:
+        path = os.environ.get("MEMWEAVE_EXCLUDE_FILE", path)
+    path = Path(path).expanduser()
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except (OSError, UnicodeError) as exc:
+        raise ProjectExclusionError(f"cannot read project exclusion file {path}: {exc}") from exc
+    names = (line.partition("#")[0].strip() for line in lines)
+    return {name for name in names if name}
+
+
 def export_project(project, *, projects_root=PROJECTS_ROOT, out_workspace=DEFAULT_WORKSPACE,
                    limit=None, min_chars=200):
-    """Export one project's transcripts (newest first) to <out_workspace>/memory/*.md.
-
-    Returns (written, skipped_small, skipped_empty). Idempotent: overwrites the
-    per-session file each run; memweave's index() then re-embeds only changed files.
-    """
+    """Export one project's transcripts unless the project is excluded."""
+    excluded = load_excluded_projects()
     proj_dir = Path(projects_root).expanduser() / project
+    if proj_dir.name in excluded or proj_dir.resolve().name in excluded:
+        raise ProjectExclusionError(f"project {project!r} is excluded from shared memory")
+    return _export_project(project, proj_dir, out_workspace, limit, min_chars)
+
+
+def _export_project(project, proj_dir, out_workspace, limit, min_chars):
+    """Export newest first and return counts for written, small, empty, and failed."""
     if not proj_dir.is_dir():
         raise FileNotFoundError(f"project transcript dir not found: {proj_dir}")
     transcripts = sorted(proj_dir.glob("*.jsonl"), key=lambda p: p.stat().st_mtime, reverse=True)
@@ -228,20 +250,57 @@ def export_project(project, *, projects_root=PROJECTS_ROOT, out_workspace=DEFAUL
     return written, skipped_small, skipped_empty, failed
 
 
-def export_all_projects(*, projects_root=PROJECTS_ROOT, out_workspace=DEFAULT_WORKSPACE,
-                        limit=None, min_chars=200):
-    """Export *every* project under projects_root into one shared store.
+def _purge_excluded_docs(mem_dir, excluded):
+    """Remove stale exports based on the metadata immediately below the title."""
+    try:
+        docs = list(mem_dir.iterdir())
+    except FileNotFoundError:
+        return 0
+    except OSError as exc:
+        raise ProjectExclusionError(f"cannot scan memory directory {mem_dir}: {exc}") from exc
 
-    Session ids are globally-unique UUIDs, so the flat <out_workspace>/memory dir
-    never collides across projects; each rendered doc carries its `project:` metadata.
-    Non-directory entries under the root are skipped. Returns aggregate
-    (written, skipped_small, skipped_empty, projects).
-    """
+    removed = 0
+    for doc in docs:
+        if doc.suffix != ".md" or not doc.is_file():
+            continue
+        try:
+            with doc.open(encoding="utf-8", errors="replace") as stream:
+                title = stream.readline()
+                separator = stream.readline()
+                metadata = stream.readline().rstrip("\n")
+            if not title.startswith("# Session ") or separator != "\n":
+                continue
+            if not metadata.startswith("_project: ") or not metadata.endswith("_"):
+                continue
+            project = metadata[len("_project: "):-1].partition(" · date: ")[0]
+            if project in excluded:
+                doc.unlink(missing_ok=True)
+                removed += 1
+        except OSError as exc:
+            raise ProjectExclusionError(f"cannot check or remove memory doc {doc}: {exc}") from exc
+    return removed
+
+
+def export_all_projects(*, projects_root=PROJECTS_ROOT, out_workspace=DEFAULT_WORKSPACE,
+                        limit=None, min_chars=200, excluded=None):
+    """Purge excluded exports and export the remaining projects to one shared store."""
+    if excluded is None:
+        excluded = load_excluded_projects()
     root = Path(projects_root).expanduser()
+    project_dirs = sorted(p for p in root.iterdir() if p.is_dir())
+    skipped = {p.name for p in project_dirs
+               if p.name in excluded or (excluded and p.resolve().name in excluded)}
+    if excluded:
+        mem_dir = Path(out_workspace).expanduser() / "memory"
+        removed = _purge_excluded_docs(mem_dir, excluded | skipped)
+        print(f"export_transcripts: excluded {len(skipped)} project(s); "
+              f"removed {removed} stale markdown file(s)")
+
     written = skipped_small = skipped_empty = failed = projects = 0
-    for proj_dir in sorted(p for p in root.iterdir() if p.is_dir()):
-        w, s, e, f = export_project(proj_dir.name, projects_root=root,
-                                    out_workspace=out_workspace, limit=limit, min_chars=min_chars)
+    for proj_dir in project_dirs:
+        if proj_dir.name in skipped:
+            continue
+        w, s, e, f = _export_project(proj_dir.name, proj_dir, out_workspace, limit, min_chars)
         written += w
         skipped_small += s
         skipped_empty += e
@@ -255,7 +314,7 @@ def main() -> int:
     ap.add_argument("--project", default="-opt-proj-Uncle-J-s-Refinery",
                     help="project dir name under ~/.claude/projects")
     ap.add_argument("--all-projects", action="store_true",
-                    help="export every project under ~/.claude/projects into one shared store "
+                    help="export projects outside the exclusion list into one shared store "
                          "(cross-project corpus); overrides --project")
     ap.add_argument("--out", default=str(DEFAULT_WORKSPACE),
                     help="memweave workspace dir (markdown lands in <out>/memory)")
@@ -265,15 +324,19 @@ def main() -> int:
                     help="skip rendered docs shorter than this (trivial sessions)")
     args = ap.parse_args()
 
-    if args.all_projects:
-        written, small, empty, failed, projects = export_all_projects(
-            out_workspace=args.out, limit=args.limit, min_chars=args.min_chars)
-        print(f"export_transcripts: all-projects ({projects} projects) -> "
-              f"{Path(args.out).expanduser()}/memory")
-    else:
-        written, small, empty, failed = export_project(
-            args.project, out_workspace=args.out, limit=args.limit, min_chars=args.min_chars)
-        print(f"export_transcripts: project={args.project} -> {Path(args.out).expanduser()}/memory")
+    try:
+        if args.all_projects:
+            written, small, empty, failed, projects = export_all_projects(
+                out_workspace=args.out, limit=args.limit, min_chars=args.min_chars)
+            print(f"export_transcripts: all-projects ({projects} projects) -> "
+                  f"{Path(args.out).expanduser()}/memory")
+        else:
+            written, small, empty, failed = export_project(
+                args.project, out_workspace=args.out, limit=args.limit, min_chars=args.min_chars)
+            print(f"export_transcripts: project={args.project} -> {Path(args.out).expanduser()}/memory")
+    except ProjectExclusionError as exc:
+        print(f"export_transcripts: refusing export: {exc}", file=sys.stderr)
+        return 3
     print(f"  wrote {written} markdown files; skipped {small} too-small, {empty} empty "
           f"(no conversational text); {failed} failed")
     # Non-zero on any per-file failure. The loop above deliberately keeps going so

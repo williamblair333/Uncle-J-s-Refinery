@@ -1,0 +1,1 @@
+- **Added:** memweave excludes configured Claude Code projects from shared memory, removes their stale markdown on bulk export, and refuses export when the exclusion list is unavailable.
