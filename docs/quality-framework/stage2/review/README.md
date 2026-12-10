@@ -42,7 +42,7 @@ Read the first word of the status line, or `status` and `error_kind` in the resu
 | --- | --- | --- |
 | `reviewer_busy` | Heretic answered 429/503, timed out, or had no free slot within `max_wait`. It has 2 slots shared by every session. | Wait, then re-run the job. |
 | `reviewer_unavailable` | Nothing answered: Heretic is stopped (game or freeplay mode), or its socket is missing. | Start Heretic, then re-run the job. There is no fallback to cloud. |
-| `quota` | The per-PR or per-week call cap in the ledger is used up. | Raise the cap in the BASE config, or wait for the 7-day window. |
+| `quota` | A cloud cap or the local per-head guard is used up. | Raise the applicable limit in the BASE config. For the cloud weekly cap, calls also expire after 7 days. |
 | `malformed` | The model's JSON was invalid twice. | Re-run. If it repeats, check the model and the prompt. |
 | `input` | The diff or doc is empty, blank, too large, not UTF-8, or has a backtick run over 64. | Split the pull request, or fix the file. |
 | `config` | The config is invalid, or cloud was chosen without a credential file. | Fix the BASE config. |
@@ -52,17 +52,32 @@ Read the first word of the status line, or `status` and `error_kind` in the resu
 
 ```bash
 python3 review.py --gate adversarial --config review.toml --diff pr.diff \
-  --ledger /var/lib/qf-review/review-quota.jsonl --repo bill/qf-voice --pr 12 --head <sha> --out result.json
+  --ledger ./scratch-ledger.jsonl --repo bill/qf-voice --pr 12 --head <sha> --out result.json
 echo "exit $?"
 ```
+
+The ledger here is a scratch file on purpose. The live ledger,
+`/var/lib/ci-qfgate/qf-review/review-quota.jsonl`, belongs to `ci-qfgate`, so a hand run can't open it,
+and it shouldn't count hand runs anyway.
 
 For gate b add `--gate design --doc docs/design.md`.
 
 ## The quota ledger
 
-Every call to the reviewer, retries included, is written to the ledger before it is made. The caps are
-`[quota] per_pr` and `per_week` (rolling 7 days). The ledger is owned by the runner. Jobs that run pull
-request code must never be able to write it. A line the script can't parse counts against both caps.
+The runner checks quota and writes every reviewer call to the ledger before it is made, including retries,
+under the same lock. The runner owns the ledger. Jobs that run pull request code must never be able to write it.
+
+- `[quota] cloud_per_pr` defaults to 3 cloud calls per repository and PR.
+- `[quota] cloud_per_week` defaults to 40 cloud calls across repositories and PRs over a rolling 7 days.
+- `[quota] local_per_head` defaults to 3 local calls per repository, PR, and head SHA.
+
+Rename `per_pr` and `per_week` to `cloud_per_pr` and `cloud_per_week` in existing configs. The old
+keys now produce a config error. A ledger line the script can't parse counts against both cloud caps
+and the local head guard.
+
+The result JSON reports `calls_this_head` across both reviewers and `cloud_calls_this_pr` for cloud
+calls on the PR. These counters include the latest call written by the run and start at zero before
+the run records a call.
 
 ## Bench
 
@@ -80,8 +95,9 @@ expect = "fail"                  # or "pass"
 must_mention = ["sanitize"]      # optional: a FAIL counts only if a critical/high finding names one of these
 ```
 
-The report gives each run's verdict, findings, wait time and model run time. Use a separate ledger and
-raise `per_pr` in the bench config, because each case makes runs × (1 + retries) calls.
+The report gives each run's verdict, findings, wait time and model run time. Use a separate ledger for
+bench and raise `local_per_head` in the bench config to accommodate extra retries. Each run uses a
+unique head, so 1–3 calls per head are normally enough.
 
 ## Tests
 
@@ -90,6 +106,79 @@ python3 -m pytest -q docs/quality-framework/stage2/review
 ```
 
 The tests use fake reviewer servers on a unix socket and on localhost. They need no network and no model.
+`deploy/test_deploy.py` lints the workflow template and the bridge unit: sandbox flags, mounts, base-commit
+judge, no `${{ }}` in shell, and that the socket path agrees between the two.
+
+## Deploy on the host
+
+`deploy/` holds the two host pieces:
+
+- `qf-review.yml`: the template for qf-voice's `.gitea/workflows/qf-review.yml`. It runs on the runner
+  labelled `qf-review`. Each job fetches the PR, takes `.quality/review/` and `.quality/review.toml` from the
+  BASE commit, and pipes them with the diff into a `--network none --read-only --cap-drop ALL` container.
+  The design job passes at once when `docs/design.md` is unchanged, so both contexts can be required.
+- `qf-review-bridge.service`: a system unit that runs socat as `ci-qfgate`. It listens on
+  `/var/lib/ci-qfgate/qf-review/heretic.sock` and forwards to Heretic on 127.0.0.1:8090, at most 2
+  connections at once. The job's container root maps to `ci-qfgate`, so only those jobs can open the socket.
+  The quota ledger sits in the same `ci-qfgate`-only folder. It isn't a `ci-qfgate` user unit, because
+  lingering `ci-qfgate` would also start the user-level `docker.service` in its home, a second rootless
+  daemon next to `ci-docker-qfgate.service`.
+
+Install the bridge by hand (root):
+
+```bash
+sudo install -d -o ci-qfgate -g ci-qfgate -m 0700 /var/lib/ci-qfgate/qf-review
+sudo install -o ci-qfgate -g ci-qfgate -m 0600 /dev/null /var/lib/ci-qfgate/qf-review/review-quota.jsonl
+sudo install -m 0644 docs/quality-framework/stage2/review/deploy/qf-review-bridge.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now qf-review-bridge.service
+```
+
+Check it: `systemctl is-active qf-review-bridge` prints `active`, and
+`sudo runuser -u agent -- test -w /var/lib/ci-qfgate/qf-review/heretic.sock` exits non-zero.
+
+Take it out:
+
+```bash
+sudo systemctl disable --now qf-review-bridge.service
+sudo rm /etc/systemd/system/qf-review-bridge.service
+sudo systemctl daemon-reload
+sudo cp /var/lib/ci-qfgate/qf-review/review-quota.jsonl ~/review-quota.backup.jsonl   # keep the counts
+sudo rm -r /var/lib/ci-qfgate/qf-review
+```
+
+When Heretic is stopped (game or freeplay mode) the bridge stays up: socat accepts, the TCP connect fails,
+and the job ends in `ERROR qf-review/<gate>: ... reviewer_unavailable`, never in FAIL. The bridge restarts
+itself (`Restart=always`) and comes back after a reboot (`WantedBy=multi-user.target`).
+
+### What this doesn't protect
+
+Gitea runs the workflow file from the PR's HEAD, not from main. So a PR that edits
+`.gitea/workflows/qf-review.yml` runs its own steps on the `qf-review` runner, as `ci-qfgate`. Those steps can:
+
+- post a green `QF review / …` status for that head commit;
+- add lines to the quota ledger, or empty it;
+- use the Heretic socket directly (still at most 2 connections, through socat).
+
+Such a PR can never merge, because qf-voice's main protects `.gitea/workflows/**`. Merge safety rests on that
+one pattern staying in qf-voice's `protected_file_patterns`. Take it out and a PR can make its own review
+green and merge.
+
+The ledger can be changed by a PR that will never merge, so the caps are best effort, not a control. Today
+that costs Heretic load and resets local per-head counts. Before `reviewer = "cloud"` is turned on, move the
+counting into a host-side proxy that jobs can't reach.
+
+Prove the pattern is in place after setup, and again whenever qf-voice's branch protection changes. This
+prints `ok` or exits non-zero:
+
+```bash
+curl -s -H "Authorization: token $TOKEN" \
+  http://<gitea>/api/v1/repos/bill/qf-voice/branch_protections/main \
+  | python3 -c 'import json,sys; p=json.load(sys.stdin)["protected_file_patterns"].split(";"); assert ".gitea/workflows/**" in p, p; print("ok")'
+```
+
+By hand in the browser: qf-voice → Settings → Branches → `main` → "Protected file patterns" must list
+`.gitea/workflows/**`.
 
 ## Undo
 
