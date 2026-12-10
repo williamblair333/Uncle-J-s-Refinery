@@ -2,8 +2,8 @@
 # .gitea/** is protected there, so the copy lands by break-glass.
 # The JUDGE (review.py, prompts, .quality/review.toml) comes from the PR's BASE commit, never the head.
 # The PR's diff and design doc go in as data only; nothing from the PR is executed. The reviewer runs in a
-# --network none container whose only way out is the Heretic socket (qf-review-bridge.service, a ci-qfgate
-# user unit). Exit codes: 0 PASS, 1 FAIL, 2 ERROR. ERROR (reviewer down, busy, quota, malformed) is not a
+# --network none container whose only way out is the Heretic socket (qf-review-bridge.service, a system unit
+# running as ci-qfgate). Exit codes: 0 PASS, 1 FAIL, 2 ERROR. ERROR (reviewer down, busy, quota, malformed) is not a
 # judgement on the code, but it blocks the same way; see stage2/review/README.md.
 # Contexts: `QF review / adversarial (pull_request)` and `QF review / design (pull_request)`. The design job
 # always reports; it passes at once when docs/design.md is unchanged, so both contexts can be required.

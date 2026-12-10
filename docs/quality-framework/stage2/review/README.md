@@ -52,9 +52,13 @@ Read the first word of the status line, or `status` and `error_kind` in the resu
 
 ```bash
 python3 review.py --gate adversarial --config review.toml --diff pr.diff \
-  --ledger /var/lib/qf-review/review-quota.jsonl --repo bill/qf-voice --pr 12 --head <sha> --out result.json
+  --ledger ./scratch-ledger.jsonl --repo bill/qf-voice --pr 12 --head <sha> --out result.json
 echo "exit $?"
 ```
+
+The ledger here is a scratch file on purpose. The live ledger,
+`/var/lib/ci-qfgate/qf-review/review-quota.jsonl`, belongs to `ci-qfgate`, so a hand run can't open it,
+and it shouldn't count hand runs anyway.
 
 For gate b add `--gate design --doc docs/design.md`.
 
@@ -147,10 +151,34 @@ When Heretic is stopped (game or freeplay mode) the bridge stays up: socat accep
 and the job ends in `ERROR qf-review/<gate>: ... reviewer_unavailable`, never in FAIL. The bridge restarts
 itself (`Restart=always`) and comes back after a reboot (`WantedBy=multi-user.target`).
 
-Residual risk: a PR that edits its own `qf-review.yml` runs that yaml on this runner, so it can call the
-socket directly or edit the ledger. It still can't merge (`.gitea/**` is protected). Today that costs Heretic
-load and resets local per-head counts. Before `reviewer = "cloud"` is turned on, move the counting into a
-host-side proxy that jobs can't reach.
+### What this doesn't protect
+
+Gitea runs the workflow file from the PR's HEAD, not from main. So a PR that edits
+`.gitea/workflows/qf-review.yml` runs its own steps on the `qf-review` runner, as `ci-qfgate`. Those steps can:
+
+- post a green `QF review / …` status for that head commit;
+- add lines to the quota ledger, or empty it;
+- use the Heretic socket directly (still at most 2 connections, through socat).
+
+Such a PR can never merge, because qf-voice's main protects `.gitea/workflows/**`. Merge safety rests on that
+one pattern staying in qf-voice's `protected_file_patterns`. Take it out and a PR can make its own review
+green and merge.
+
+The ledger can be changed by a PR that will never merge, so the caps are best effort, not a control. Today
+that costs Heretic load and resets local per-head counts. Before `reviewer = "cloud"` is turned on, move the
+counting into a host-side proxy that jobs can't reach.
+
+Prove the pattern is in place after setup, and again whenever qf-voice's branch protection changes. This
+prints `ok` or exits non-zero:
+
+```bash
+curl -s -H "Authorization: token $TOKEN" \
+  http://<gitea>/api/v1/repos/bill/qf-voice/branch_protections/main \
+  | python3 -c 'import json,sys; p=json.load(sys.stdin)["protected_file_patterns"].split(";"); assert ".gitea/workflows/**" in p, p; print("ok")'
+```
+
+By hand in the browser: qf-voice → Settings → Branches → `main` → "Protected file patterns" must list
+`.gitea/workflows/**`.
 
 ## Undo
 
