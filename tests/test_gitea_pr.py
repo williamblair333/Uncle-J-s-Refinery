@@ -307,6 +307,45 @@ def test_open_succeeds_and_prints_number() -> None:
     assert "99" in proc.stdout
 
 
+@pytest.mark.parametrize("duplicate", [False, True])
+def test_open_fork_head_is_resolved_on_origin_and_sent_to_upstream(tmp_path, duplicate, open_runbook):
+    clone, _ = _make_repo_with_branch(tmp_path, {"README.md": "guidance\n"})
+    upstream = tmp_path / "upstream.git"
+    _git(clone, "clone", "--bare", str(tmp_path / "origin.git"), str(upstream))
+    _git(clone, "remote", "add", "upstream", str(upstream))
+    _git(clone, "push", "origin", "feat/x")
+    _git(clone, "switch", "main")
+    _git(clone, "branch", "-D", "feat/x")
+
+    owner = "agent-bot" if duplicate else "other-owner"
+    pulls = [{"number": 7, "head": {"ref": "feat/x", "repo": {"full_name": f"{owner}/r"}}}]
+    proc, posts = open_runbook(clone, head="agent-bot:feat/x", open_pulls=pulls)
+
+    if duplicate:
+        assert proc.returncode == 1
+        assert "open PR already exists" in proc.stdout
+        assert not posts
+    else:
+        assert proc.returncode == 0, proc.stdout + proc.stderr
+        [post] = posts
+        assert post.path == "/api/v1/repos/o/r/pulls"
+        assert post.body["head"] == "agent-bot:feat/x"
+        assert post.body["base"] == "main"
+
+
+def test_open_fork_checks_install_files_in_pushed_head(tmp_path, open_runbook):
+    clone, _ = _make_repo_with_branch(tmp_path, {".claude/settings.json": "{}\n"})
+    _git(clone, "remote", "add", "upstream", str(tmp_path / "origin.git"))
+    _git(clone, "push", "origin", "feat/x")
+    _git(clone, "switch", "main")
+
+    proc, posts = open_runbook(clone, head="agent-bot:feat/x")
+
+    assert proc.returncode == 1
+    assert "no passing clean-machine gate" in proc.stdout
+    assert not posts
+
+
 def test_merge_success_pins_head_commit_id() -> None:
     state = FakeGiteaState(
         pr_responses=[{"number": 10, "state": "open", "mergeable": True, "head": {"sha": "deadbeef"}}],
@@ -878,6 +917,7 @@ def open_runbook(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[
     def open_pr(
         clone: Path, *, body_args: tuple[str, str] = ("--body", "Original body"),
         extra_env: dict[str, str] | None = None,
+        head: str = "feat/x", open_pulls: list[dict] | None = None,
     ) -> tuple[subprocess.CompletedProcess[str], list[RecordedRequest]]:
         posts = []
 
@@ -885,13 +925,13 @@ def open_runbook(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[
             if method == "POST" and path.endswith("/pulls"):
                 posts.append(RecordedRequest(method, path, f"token {token}", payload))
                 return 201, {"number": 42}, {}
-            if method == "GET" and "/compare/" in path:
+            if method == "GET" and "/compare/" in path and ":" not in head:
                 return 200, {"total_commits": 1}, {}
             if method == "GET" and path.endswith("/pulls?state=open"):
-                return 200, [], {}
+                return 200, open_pulls or [], {}
             pytest.fail(f"Unexpected request: {method} {path}")
 
-        argv = ["open", "--head", "feat/x", "--title", "T", *body_args]
+        argv = ["open", "--repo", "o/r", "--head", head, "--title", "T", *body_args]
         with monkeypatch.context() as patch:
             patch.chdir(clone)
             patch.setitem(main.__globals__, "api_request", api_request)
