@@ -110,6 +110,10 @@ The tests use fake reviewer servers on a unix socket and on localhost. They need
 workflow, no extra mounts, base-commit judge, no `${{ }}` in shell, and that the socket path agrees between
 all three.
 
+Both jobs check that `review.py` exists immediately after extracting the base archive. The review writes
+`in/result.json`, and an always-run step logs every finding and expert note, plus the design section results.
+If the file is absent, the step prints `no review result` and exits successfully.
+
 ## Deploy on the host
 
 `deploy/` holds the three host pieces:

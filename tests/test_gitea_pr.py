@@ -420,7 +420,9 @@ def test_merge_no_ci_requires_listed_repo(no_ci_script: Path, allowlist: str | N
 def test_merge_no_ci_repo_allowlist_entries() -> None:
     config = SCRIPT_PATH.parent.parent / "config" / "gitea-no-ci-repos.txt"
     entries = {line.partition("#")[0].strip() for line in config.read_text(encoding="utf-8").splitlines()}
-    assert {"bill/autark", "bill/qf-voice"} <= entries
+    assert "bill/autark" in entries
+    # qf-voice has required QF review checks since 2026-12-10, so merges must wait for CI.
+    assert "bill/qf-voice" not in entries
 
 
 @pytest.mark.parametrize(
