@@ -842,6 +842,91 @@ To do this by hand, run `git fetch -q origin` and `git worktree list --porcelain
 
 While the branch exists, recreate its worktree with `git worktree add <path> <branch>`. If `git branch -d` deleted the merged branch, restore it with `git branch <name> <sha>` using the recorded tip SHA, then recreate the worktree. For a detached worktree, use `git worktree add --detach <path> <sha>`.
 
+## Nightly maintenance in the agent clone
+
+### Runbook
+
+Use this procedure to move the 03:00 invocation of `scripts/auto-maintain.sh`
+to the agent account. The run opens PRs for documentation commits and for lock
+updates. Review and merge them through the normal PR workflow.
+
+#### Get inputs
+
+Have the absolute path to William's checkout, HTTP(S) Gitea URLs for the base
+repository and the agent-bot fork, and the agent's login and repository
+credentials. Give the agent read access to William's scripts and libraries.
+Use operating-system permissions to protect William's checkout from writes
+by the agent.
+
+pushes to Refinery main are refused for everyone by branch protection (enable_push off, no whitelist); merges are limited to bill; agent-bot has read-only access and works through its fork; these script checks are defense in depth.
+
+#### Install
+
+1. In a login shell as the agent, run `claude auth login` and complete the login.
+   Confirm the same account can run `claude -p` from a non-interactive shell.
+2. As the agent, fork the base repository in Gitea, then run
+   `git clone <agent-fork-url> <absolute-agent-clone>`. From the clone, run
+   `git remote add upstream <base-repo-url>`. Use a standalone clone outside
+   William's checkout. Configure Git commit identity and verify that the agent
+   can fetch from upstream and push automation branches to origin.
+3. In the clone, run `uv venv --copies` and `uv sync --inexact` to prepare its
+   environment. Keep virtual environment symlink targets within their respective
+   environments. Set scheduled job options
+   in the agent's environment. The clone's regular .env file accepts literal
+   assignments for `GITEA_TOKEN`, `GITEA_URL`, `GITEA_API`, `GITHUB_TOKEN`,
+   `TELEGRAM_BOT_TOKEN`, and `TELEGRAM_CHAT_ID`. The maintenance process can
+   also use the agent's Git credential helper. Use the agent's own Claude and
+   MCP configuration.
+
+#### Configure
+
+`AUTO_MAINTAIN_PR_ONLY` defaults to 0. Set it to 1 and set
+`AUTO_MAINTAIN_CLONE_DIR` to the absolute path of the agent clone to enable
+PR-only maintenance. Configure HTTP(S) fetch and push URLs for both remotes.
+The job refuses a dirty clone before fetching. It starts from `main` on the `upstream` remote
+on `<auto/maintain-YYYYMMDD>`, pushes work and lock branches to the fork, and
+opens PRs against the base repository with `<fork-owner>:<branch>` heads. It
+writes run state in the clone and uses the agent's home for Claude and MCP state.
+The usual index jobs refresh William's checkout after changes land. If the job
+cannot acquire the uv lock guard within 120 seconds, it alerts and exits before
+performing uv maintenance in either mode.
+
+After the by-hand check, remove William's 03:00 entry and install the following
+entry in the agent's crontab. Replace the angle-bracket placeholders with actual
+paths. Keep stderr in an agent-owned location so early refusals are visible.
+
+```cron
+AUTO_MAINTAIN_PR_ONLY=1
+AUTO_MAINTAIN_CLONE_DIR=<absolute-agent-clone>
+0 3 * * * bash <william-checkout>/scripts/auto-maintain.sh >> <agent-log> 2>&1
+```
+
+#### Verify
+
+From the agent's login shell, run the command by hand with the same settings.
+
+```bash
+export AUTO_MAINTAIN_PR_ONLY=1
+export AUTO_MAINTAIN_CLONE_DIR=<absolute-agent-clone>
+bash <william-checkout>/scripts/auto-maintain.sh
+```
+
+Check the clone's `state/auto-maintain.log`. When the run commits edits, confirm
+that the dated branch was pushed to the fork and has a PR targeting upstream
+main. Verify any lock update has its own upstream PR and William's checkout is
+unchanged. Branch violations stop the run and report recovery or a dirty
+clone. For a dirty clone, review and
+save the pending changes before retrying. If a same-day push is rejected,
+inspect the already-pushed branch and PR before retrying. The job preserves an
+existing dated branch if it has commits outside the fetched main history.
+
+#### Undo
+
+Remove the agent's 03:00 entry and unset both knobs. Restore William's previous
+03:00 entry to resume the original workflow. Close any unwanted open PRs and
+revert any merged changes through the repository's normal revert workflow.
+Revert the implementation commit if the PR-only option itself must be removed.
+
 ## dream-pull
 
 Run as bill to copy the nightly dream Markdown from uj-notify into bill's dreaming output and Memweave memory. Held playbooks go to the local review queue as `held-<YYYY-MM-DD>T<HHMM>.md`. Bill needs read access to the artifacts and directory listing and traversal access to their source directories.
