@@ -106,6 +106,63 @@ def test_missing_sample_is_silent(checkout):
     assert prompt(checkout) == ""
 
 
+RESET = 1_900_000_000  # a fixed epoch second; times below are rendered in the test's local zone
+
+
+def test_statusline_records_usage_windows(checkout):
+    event = {**EVENT, "rate_limits": {
+        "five_hour": {"used_percentage": 91.5, "resets_at": RESET},
+        "seven_day": {"used_percentage": "bad", "resets_at": RESET},  # a malformed window is dropped alone
+    }}
+    assert run(checkout, "statusline.py", json.dumps(event)) == "ctx 42%\n"
+    sample = json.loads(sample_path(checkout).read_text())
+    assert sample["pct"] == 42.5
+    assert sample["usage"] == {"five_hour": {"pct": 91.5, "resets_at": RESET}}
+
+
+@pytest.mark.parametrize("rate_limits", [None, "x", {}, {"five_hour": {"used_percentage": 50}}])
+def test_statusline_without_usable_rate_limits_writes_old_sample(checkout, rate_limits):
+    event = dict(EVENT) if rate_limits is None else {**EVENT, "rate_limits": rate_limits}
+    run(checkout, "statusline.py", json.dumps(event))
+    assert "usage" not in json.loads(sample_path(checkout).read_text())
+
+
+def write_usage_sample(checkout, usage):
+    write_sample(checkout, 30, time.time())
+    path = sample_path(checkout)
+    path.write_text(json.dumps({**json.loads(path.read_text()), "usage": usage}))
+
+
+def test_prompt_reports_usage_below_threshold(checkout):
+    write_usage_sample(checkout, {"five_hour": {"pct": 40, "resets_at": RESET},
+                                  "seven_day": {"pct": 60, "resets_at": RESET}})
+    context = json.loads(prompt(checkout))["hookSpecificOutput"]["additionalContext"]
+    stamp = time.strftime("%Y-%m-%d %H:%M", time.localtime(RESET))
+    assert f"Claude usage: 5h 40% (resets {stamp}), 7d 60% (resets {stamp})." in context
+    assert "near its limit" not in context
+    assert context.startswith("context 30%\n")
+
+
+@pytest.mark.parametrize(("usage", "label"), [
+    ({"five_hour": {"pct": 90, "resets_at": RESET}}, "5h"),
+    ({"five_hour": {"pct": 10, "resets_at": RESET}, "seven_day": {"pct": 97, "resets_at": RESET + 3600}}, "7d"),
+])
+def test_prompt_tells_session_to_pause_and_self_wake(checkout, usage, label):
+    write_usage_sample(checkout, usage)
+    context = json.loads(prompt(checkout))["hookSpecificOutput"]["additionalContext"]
+    reset = max(window["resets_at"] for window in usage.values() if window["pct"] >= 90)
+    wake = time.localtime(reset + 120)
+    assert f"Claude {label} usage is near its limit" in context
+    assert f'cron "{wake.tm_min} {wake.tm_hour} {wake.tm_mday} {wake.tm_mon} *"' in context
+    assert "Usage is back: read your handoff FRESH START" in context
+
+
+def test_bad_usage_keeps_the_context_line(checkout):
+    write_usage_sample(checkout, {"five_hour": {"pct": "nope", "resets_at": RESET}})
+    context = json.loads(prompt(checkout))["hookSpecificOutput"]["additionalContext"]
+    assert context.startswith("context 30%\n") and "Claude usage" not in context
+
+
 @pytest.mark.parametrize("has_previous", [False, True])
 def test_doctor_deploys_and_preserves_settings(checkout, tmp_path, has_previous):
     claude_home = tmp_path / "fake claude home"
