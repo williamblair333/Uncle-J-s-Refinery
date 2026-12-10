@@ -825,7 +825,7 @@ While the branch exists, recreate its worktree with `git worktree add <path> <br
 
 ## dream-pull
 
-Run as bill to copy the nightly dream Markdown from uj-notify into bill's dreaming output and Memweave memory. Held playbooks go to the local review queue as `held-YYYY-MM-DDTHHMM.md`. Bill needs read access to the artifacts and directory listing and traversal access to their source directories.
+Run as bill to copy the nightly dream Markdown from uj-notify into bill's dreaming output and Memweave memory. Held playbooks go to the local review queue as `held-<YYYY-MM-DD>T<HHMM>.md`. Bill needs read access to the artifacts and directory listing and traversal access to their source directories.
 
 Install with `bash scripts/dream-pull.sh --install-cron` as bill. This adds a separate 09:30 line to bill's crontab using the checkout's absolute path and a 300-second timeout. If the tagged line is already installed without the timeout, add `timeout 300` before `bash` in `crontab -e`.
 
