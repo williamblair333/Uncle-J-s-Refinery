@@ -1,6 +1,7 @@
 """Offline lint checks for the stage 2 review deployment templates."""
 
 import configparser
+import json
 from pathlib import Path
 import re
 import shlex
@@ -16,6 +17,7 @@ SOCKET_HOST = "/var/lib/ci-qfgate/qf-review/heretic.sock"
 HOST_DIR = str(Path(SOCKET_HOST).parent)
 JOB_DIR = "/run/qf-review"
 JOB_LEDGER = f"{JOB_DIR}/review-quota.jsonl"
+REVIEW_JOBS = ("adversarial", "design")
 
 
 @pytest.fixture
@@ -99,6 +101,15 @@ def test_gitea_token_is_confined_to_fetch_env(workflow):
     )
 
 
+@pytest.mark.parametrize("job", REVIEW_JOBS)
+def test_fetch_checks_for_base_judge(workflow, job):
+    archive = 'git archive "$BASE_SHA" .quality/review .quality/review.toml | tar -x -C ../in'
+    check = 'test -f ../in/.quality/review/review.py || { echo "ERROR qf-review: judge missing at base"; exit 2; }'
+    lines = workflow["jobs"][job]["steps"][0]["run"].splitlines()
+    assert lines.count(check) == 1
+    assert lines.index(check) == lines.index(archive) + 1
+
+
 def test_workflow_never_reaches_a_docker_daemon(workflow):
     # INVARIANT: the daemon socket never enters a job. A PR runs its own HEAD workflow on this runner, and the
     # daemon is shared with other repos' gate jobs, so the workflow must not use docker in any form.
@@ -153,11 +164,11 @@ def test_runner_config_mounts_only_the_review_dir(runner):
 
 def test_review_invocations(workflow):
     for name, job in workflow["jobs"].items():
-        scripts = "\n".join(step.get("run", "") for step in job["steps"]).replace("\\\n", "")
-        calls = list(re.finditer(r"\breview\.py\b", scripts))
+        script = job["steps"][1]["run"].replace("\\\n", "")
+        calls = list(re.finditer(r"\breview\.py\b", script))
         assert len(calls) == 1, f"{name} must invoke review.py exactly once, found {len(calls)}"
-        call_arguments = re.split(r"[\n;|&]", scripts[calls[0].end():], maxsplit=1)[0]
-        assert re.search(r"\bexec python3\s+-I\s+-B\s+in/\.quality/review/review\.py\b", scripts), (
+        call_arguments = re.split(r"[\n;|&]", script[calls[0].end():], maxsplit=1)[0]
+        assert re.search(r"\bexec python3\s+-I\s+-B\s+in/\.quality/review/review\.py\b", script), (
             f"{name} must exec python3 -I -B in/.quality/review/review.py (the BASE judge)"
         )
         arguments = {
@@ -165,12 +176,82 @@ def test_review_invocations(workflow):
             "--ledger": JOB_LEDGER,
             "--config": "in/.quality/review.toml",
             "--diff": "in/pr.diff",
+            "--out": "in/result.json",
         }
         if name == "design":
             arguments["--doc"] = "in/design.md"
         for flag, value in arguments.items():
             pattern = rf"(?<!\S){re.escape(flag)}\s+{re.escape(value)}(?=\s|['\"]|$)"
             assert re.search(pattern, call_arguments), f"{name} review.py must pass {flag} {value}"
+
+
+@pytest.mark.parametrize("job", REVIEW_JOBS)
+def test_print_all_findings_step(workflow, job):
+    step = workflow["jobs"][job]["steps"][-1]
+    assert step["name"] == "print all findings"
+    assert step.get("if") == "always()"
+    assert "env" not in step
+    for forbidden in ("docker", "token", "${{"):
+        assert forbidden not in step["run"].lower()
+
+
+@pytest.mark.parametrize("job", REVIEW_JOBS)
+def test_print_all_findings_output(workflow, job, tmp_path):
+    if not Path("/bin/sh").is_file():
+        pytest.skip("/bin/sh is unavailable")
+    step = workflow["jobs"][job]["steps"][-1]
+    assert step["name"] == "print all findings"
+    command = ["/bin/sh", "-c", step["run"]]
+
+    missing = subprocess.run(command, cwd=tmp_path, text=True, capture_output=True, check=False)
+    assert missing.returncode == 0, missing.stderr
+    assert "no review result" in missing.stdout
+
+    sample = {
+        "findings": [{"severity": "high", "file": "example.py", "line": 4, "issue": "Missing input check"}],
+        "experts": [{"role": "security", "checked": True, "note": "Reviewed input handling"}],
+    }
+    if job == "design":
+        sample["sections"] = [{"name": "Alternatives", "answered": False, "note": "Needs a comparison"}]
+    result_path = tmp_path / "in" / "result.json"
+    result_path.parent.mkdir()
+    result_path.write_text(json.dumps(sample), encoding="utf-8")
+
+    present = subprocess.run(command, cwd=tmp_path, text=True, capture_output=True, check=False)
+    assert present.returncode == 0, present.stderr
+    assert "finding 'high' 'example.py':4: 'Missing input check'" in present.stdout
+    assert "expert 'security' checked=True: 'Reviewed input handling'" in present.stdout
+    if job == "design":
+        assert "section 'Alternatives' answered=False: 'Needs a comparison'" in present.stdout
+
+
+@pytest.mark.parametrize("job", REVIEW_JOBS)
+def test_print_all_findings_resists_log_command_injection(workflow, job, tmp_path):
+    # The findings are model output steered by the PR diff. A log line that STARTS with "::" is a runner
+    # workflow command (::add-mask::, ::error::, ::stop-commands::), so no printed line may start with it.
+    if not Path("/bin/sh").is_file():
+        pytest.skip("/bin/sh is unavailable")
+    step = workflow["jobs"][job]["steps"][-1]
+    hostile = "x\n::error::pwned\n::add-mask::secret\r::stop-commands::t ::warning::w\x85::notice::n"
+    sample = {
+        "findings": [{"severity": "::error::sev\n::x::", "file": "::f.py\n::error::file", "line": 1,
+                      "issue": hostile}],
+        "experts": [{"role": "::error::role", "checked": True, "note": hostile}],
+    }
+    if job == "design":
+        sample["sections"] = [{"name": "::error::name", "answered": False, "note": hostile}]
+    result_path = tmp_path / "in" / "result.json"
+    result_path.parent.mkdir()
+    result_path.write_text(json.dumps(sample), encoding="utf-8")
+    out = subprocess.run(["/bin/sh", "-c", step["run"]], cwd=tmp_path, text=True, capture_output=True,
+                         check=False)
+    assert out.returncode == 0, out.stderr
+    lines = out.stdout.replace("\r\n", "\n").replace("\r", "\n").splitlines()
+    assert lines, "the print step printed nothing"
+    for line in lines:
+        assert not line.lstrip().startswith("::"), f"line starts a workflow command: {line!r}"
+        assert line.startswith(("finding ", "expert ", "section ")), f"line lacks a fixed prefix: {line!r}"
+    assert len(lines) == len(sample["findings"]) + len(sample["experts"]) + len(sample.get("sections", []))
 
 
 def test_design_passes_when_document_is_unchanged(workflow):

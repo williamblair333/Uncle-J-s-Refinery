@@ -33,6 +33,7 @@ jobs:
           git cat-file -e "$HEAD_SHA^{commit}" && git cat-file -e "$BASE_SHA^{commit}"
           mkdir -p ../in
           git archive "$BASE_SHA" .quality/review .quality/review.toml | tar -x -C ../in
+          test -f ../in/.quality/review/review.py || { echo "ERROR qf-review: judge missing at base"; exit 2; }
           git diff "$BASE_SHA...$HEAD_SHA" > ../in/pr.diff
           echo "judge from base $BASE_SHA"
       - name: adversarial review (gate c)
@@ -44,7 +45,27 @@ jobs:
           set -eu
           exec python3 -I -B in/.quality/review/review.py --gate adversarial --config in/.quality/review.toml \
             --diff in/pr.diff --ledger /run/qf-review/review-quota.jsonl \
-            --repo "$REPO" --pr "$PR" --head "$HEAD_SHA"
+            --repo "$REPO" --pr "$PR" --head "$HEAD_SHA" --out in/result.json
+      - name: print all findings
+        if: always()
+        run: |
+          python3 -I -c '
+          import json
+          from pathlib import Path
+
+          try:
+              with Path("in/result.json").open(encoding="utf-8") as source:
+                  result = json.load(source)
+          except FileNotFoundError:
+              print("no review result")
+              raise SystemExit(0)
+
+          for finding in result["findings"]:
+              file = " ".join(finding["file"].splitlines())
+              print("finding {!r} {!r}:{!r}: {!r}".format(finding["severity"], file, finding["line"], finding["issue"]))
+          for expert in result["experts"]:
+              print("expert {!r} checked={!r}: {!r}".format(expert["role"], expert["checked"], expert.get("note", "")))
+          '
 
   design:
     runs-on: qf-review
@@ -66,6 +87,7 @@ jobs:
           git cat-file -e "$HEAD_SHA^{commit}" && git cat-file -e "$BASE_SHA^{commit}"
           mkdir -p ../in
           git archive "$BASE_SHA" .quality/review .quality/review.toml | tar -x -C ../in
+          test -f ../in/.quality/review/review.py || { echo "ERROR qf-review: judge missing at base"; exit 2; }
           if git diff --quiet "$BASE_SHA...$HEAD_SHA" -- docs/design.md; then
             touch ../in/unchanged
           else
@@ -84,4 +106,26 @@ jobs:
           if [ -e in/deleted ]; then echo "ERROR qf-review/design: docs/design.md deleted"; exit 2; fi
           exec python3 -I -B in/.quality/review/review.py --gate design --config in/.quality/review.toml \
             --diff in/pr.diff --doc in/design.md --ledger /run/qf-review/review-quota.jsonl \
-            --repo "$REPO" --pr "$PR" --head "$HEAD_SHA"
+            --repo "$REPO" --pr "$PR" --head "$HEAD_SHA" --out in/result.json
+      - name: print all findings
+        if: always()
+        run: |
+          python3 -I -c '
+          import json
+          from pathlib import Path
+
+          try:
+              with Path("in/result.json").open(encoding="utf-8") as source:
+                  result = json.load(source)
+          except FileNotFoundError:
+              print("no review result")
+              raise SystemExit(0)
+
+          for finding in result["findings"]:
+              file = " ".join(finding["file"].splitlines())
+              print("finding {!r} {!r}:{!r}: {!r}".format(finding["severity"], file, finding["line"], finding["issue"]))
+          for expert in result["experts"]:
+              print("expert {!r} checked={!r}: {!r}".format(expert["role"], expert["checked"], expert.get("note", "")))
+          for section in result.get("sections", []):
+              print("section {!r} answered={!r}: {!r}".format(section["name"], section["answered"], section.get("note", "")))
+          '
