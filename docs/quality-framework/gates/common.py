@@ -4,10 +4,9 @@ import argparse
 import json
 import os
 import tomllib
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
-DEFAULT_GITEA_URL = "http://10.0.0.100:3000"
 PASS = "PASS"
 FAIL = "FAIL"
 NOT_CONFIGURED = "NOT-CONFIGURED"
@@ -46,11 +45,31 @@ class NoRedirects(HTTPRedirectHandler):
         return None
 
 
+def gitea_base_url():
+    for name in ("GITEA_URL", "GITEA_SERVER_URL", "GITHUB_SERVER_URL"):
+        value = os.environ.get(name, "").strip()
+        if not value:
+            continue
+        error = f"invalid Gitea URL in {name}"
+        try:
+            parsed = urlsplit(value)
+        except ValueError:
+            raise ValueError(f"{error}: malformed URL") from None
+        if parsed.scheme not in ("http", "https"):
+            raise ValueError(f"{error}: expected http or https")
+        if parsed.username is not None or parsed.password is not None:
+            raise ValueError(f"{error}: credentials in the URL are not allowed")
+        if not parsed.hostname:
+            raise ValueError(f"{error}: no host")
+        return value.rstrip("/")
+    raise ValueError("no Gitea URL: set GITEA_URL")
+
+
 def gitea_get(path, *, response_headers=None):
+    base_url = gitea_base_url()
     token = os.environ["GITEA_TOKEN"]
     if not token.strip():
         raise ValueError("Empty GITEA_TOKEN")
-    base_url = os.environ.get("GITEA_URL", DEFAULT_GITEA_URL).rstrip("/")
     request = Request(
         base_url + path,
         headers={"Authorization": f"token {token}", "Accept": "application/json"},
