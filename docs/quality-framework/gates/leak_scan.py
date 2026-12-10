@@ -39,6 +39,8 @@ PATTERNS = tuple((name, re.compile(pattern)) for name, pattern in (
 HUNK = re.compile(r"^@@ -\d+(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 CANDIDATE = re.compile(r"""(["'])([^"'\r\n]{24,})\1|\b[\w.-]+\s*[:=]\s*([^\s'"]{24,})""")
 HEX = re.compile(r"[0-9a-fA-F]+")
+# Punctuation that wraps a token inside prose: (token), 'token', "token", token, token; token.
+WRAPPERS = "()[]{}<>\"'`,;:.!?"
 PATH_OR_URL = re.compile(
     r"(?:[a-zA-Z][a-zA-Z0-9+.-]*://|(?:[a-zA-Z]:)?[/\\]|(?:\.{1,2}|~)[/\\])\S+"
     r"|[\w.-]+(?:[/\\][\w.-]+){2,}|[\w.-]+[/\\][\w.-]+\.[a-zA-Z0-9]{1,10}"
@@ -77,12 +79,17 @@ def high_entropy(line):
         value = match[2] if match[2] is not None else match[3].rstrip(",;)]}")
         # Source strings can encode several separate lines of fixture or config data.
         for segment in re.split(r"\\[nr]", value):
-            if len(segment) < 24 or HEX.fullmatch(segment) or PATH_OR_URL.fullmatch(segment):
-                continue
-            counts = Counter(segment)
-            probabilities = (count / len(segment) for count in counts.values())
-            if -sum(p * log2(p) for p in probabilities) >= 4.5:
-                return True
+            # Score each word on its own: a token has no spaces, while a sentence or f-string mixes enough
+            # distinct characters to pass 4.5 bits as a whole though none of its words does (Stage 1 false
+            # blocks, 2026-12-10). Same 24-character minimum, now per word; below ~23 none can reach 4.5.
+            for word in segment.split():
+                word = word.strip(WRAPPERS)
+                if len(word) < 24 or HEX.fullmatch(word) or PATH_OR_URL.fullmatch(word):
+                    continue
+                counts = Counter(word)
+                probabilities = (count / len(word) for count in counts.values())
+                if -sum(p * log2(p) for p in probabilities) >= 4.5:
+                    return True
     return False
 
 

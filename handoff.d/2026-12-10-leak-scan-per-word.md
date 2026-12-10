@@ -1,0 +1,1 @@
+- 2026-12-10 QF: secret_scan per-word entropy (Stage 1 false blocks 1-2). After merge, spore #54 re-vendors gates (#619 + this) from the new main; every added line was checked against spore's base scanner.
