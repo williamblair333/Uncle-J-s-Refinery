@@ -3,13 +3,34 @@
 Topics William flagged to look into when there's room. Newest first. When one is researched,
 move it to the bottom under **Done** with a one-line verdict and a link to the write-up.
 
+- **Local LLMs using the Uncle J tools the way Claude does** (added 2026-12-10). Today
+  Claude gets the retrieval stack (jcodemunch, jdocmunch, jdatamunch, memweave, serena,
+  duckdb, context7), the delegate tools, the routing policy in CLAUDE.md, skills and hooks.
+  Local models (Heretic, the Ollama models, ask_local's model) get none of it, so every brief
+  has to carry everything. Goal: any local model can use the same tools and follows the same
+  rules, so work can move down the delegation ladder without losing accuracy.
+  - **Harness:** `just local-claude` (#439) runs Claude Code on Heretic, so MCP servers,
+    skills and hooks load there already. Check which tools actually work and which break:
+    tool-call format, malformed arguments, schema size eating the 32k window. Compare other
+    MCP-capable harnesses that run local models, and whether ask_heretic itself should call
+    tools.
+  - **Fit the tools to a small model:** tool-tier narrowing (jcodemunch `set_tool_tier` /
+    `plan_turn` `model=`) for local model ids; a short routing policy instead of the full
+    CLAUDE.md; compact result formats (MUNCH) so answers fit the window.
+  - **Rules still enforced:** hooks are model-blind, so check they fire the same under a
+    local model (pre-mortem, preflight gates, delete guard, self-check). A rule only written
+    in prose is followed less often by a small model.
+  - **Measure it:** a bench of real tasks scored per model on picking the right tool, valid
+    arguments, reading results correctly (absence contract, `degraded` vs `absent`) and the
+    final answer. That score feeds the capability cards in the XP/design entry below.
+  - **Ties:** the Codex sandbox can't reach loopback, so the same bench should show what Codex
+    can and can't reach too.
+
 - **Heretic on the whole Uncle J stack, with a 1M-token context** (added 2026-12-09).
   Heretic serves 32,768 tokens per slot, 2 slots (`:8090/props`, 2026-12-09). It also can't use
   the retrieval stack, so every brief has to carry everything it needs. Two questions:
-  - **Full stack:** can Heretic call jcodemunch, jdocmunch, jdatamunch, memweave, serena and
-    the delegate tools itself? `just local-claude` (#439) already runs Claude Code on Heretic.
-    Start by checking which MCP tools work there and which break (tool-call format, schema
-    size eating the 32k window, tool-tier narrowing for a small model).
+  - **Full stack:** Heretic is the first test case for the next entry (local LLMs using the
+    Uncle J tools the way Claude does).
   - **1M context:** what is Qwen4-35B-A3B's native context, and how far can rope/YaRN scaling
     stretch it before quality drops? What does the KV cache cost at 128k, 256k and 1M with
     llama.cpp KV quantization? Limits: 12 GB VRAM, 46 GB RAM. Bench long-context recall
