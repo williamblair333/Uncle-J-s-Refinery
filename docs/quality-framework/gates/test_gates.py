@@ -10,6 +10,7 @@ import tarfile
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import Mock, patch
+from urllib.error import HTTPError
 
 from . import budget, fast_tests, leak_scan as secret_scan, run_all, waivers
 
@@ -688,6 +689,30 @@ class WaiverTests(GateTestCase):
                 self.api.return_value = [review]
                 self.assertEqual(self.invoke(waivers.main, self.args, api=self.api),
                                  (1, "FAIL waivers: lint.toml: no bill approval for this head"))
+
+    def test_unreadable_reviews_fail_with_clear_reason(self):
+        # A fork PR into a private repo: the job token gets 404 on every PR endpoint.
+        self.write_waiver()
+        self.set_head(self.commit("Add waiver"))
+        for code in (401, 403, 404):
+            with self.subTest(code=code):
+                self.api.side_effect = HTTPError("http://gitea/x", code, "denied", {}, None)
+                self.assertEqual(
+                    self.invoke(waivers.main, self.args, api=self.api),
+                    (1, "FAIL waivers: lint.toml: cannot verify bill approval: job token can't read "
+                        f"this PR's reviews (HTTP {code}; a fork PR into a private repo gets this); "
+                        "push the branch to the base repo"))
+
+    def test_other_lookup_errors_keep_generic_reason(self):
+        self.write_waiver()
+        self.set_head(self.commit("Add waiver"))
+        for error in (HTTPError("http://gitea/x", 500, "boom", {}, None),
+                      HTTPError("http://gitea/x", 302, "redirect refused", {}, None),
+                      TimeoutError("slow")):
+            with self.subTest(error=error):
+                self.api.side_effect = error
+                self.assertEqual(self.invoke(waivers.main, self.args, api=self.api),
+                                 (1, f"FAIL waivers: lint.toml: review lookup failed ({type(error).__name__})"))
 
 
 class RunAllTests(GateTestCase):
