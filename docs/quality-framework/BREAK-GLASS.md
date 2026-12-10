@@ -30,12 +30,14 @@ Run from a Refinery checkout, when no other session is merging:
 
 `python3 docs/quality-framework/break_glass.py bill/<repo> <pr-number> "<reason>"`
 
-Add `--dry-run` first to see what it will send; it changes nothing.
+Add `--dry-run` first to see what it will send. It changes nothing on the forge, but it does the reads, can refuse,
+and saves the local rule snapshot when the checks pass.
 
 What it does, in order:
 
 1. Checks the PR is open and finds the protection rule for its base branch. No rule: it stops ("merge normally").
-   If any required check on the PR's head **failed** (`failure` or `error`), it refuses before changing anything:
+   If any required check on the PR's head **failed** (`failure`, `error` or `warning`, matched with Gitea's globs),
+   it refuses before changing anything:
    break-glass covers a missing check, never a failed one.
 2. Saves the whole rule to `~/.local/state/quality-framework/break-glass/<time>-<owner>-<repo>-<pr>.json` (mode 600).
 3. Records the use on the PR's head commit: a status named `break-glass` whose description is
@@ -78,6 +80,33 @@ for each governed org to the audit, repeating `--scoped-required "<owner>=<glob>
 For the canary, use `--scoped-required "qf-canary=qf-canary/qf-a2-canary-gates: QF gate / *"`.
 The audit checks for a matching success on each merged PR's head at merge time. See the
 [canary wiring lessons](#wiring-lessons-a2-canary-2026-12-07) before registering a workflow.
+
+### Break-glass can't merge past a Required Scoped Workflow (AT7, 2026-12-10)
+
+Route A2 (a Scoped Workflow marked Required) has no automated emergency path. Gitea enforces a
+Required scoped context even when the branch rule's own status check is off
+(`services/pull/commit_status.go`, `IsPullCommitStatusPass` calls `EffectiveRequiredContexts`).
+With the gate runner down, that context stays pending, so `break_glass.py` gets
+405 "Not all required status checks successful" after relaxing the rule. AT7 on the canary showed
+this on PR #20, as the #602 incident had on 12-07.
+
+Gitea has no API that lists Scoped Workflow settings, so tell `break_glass.py` which ones are Required:
+`--scoped-required "<owner>=<glob>"` (repeatable), or `QF_SCOPED_REQUIRED` with entries separated by `;`,
+the same form the nightly audit uses. For the canary that is
+`qf-canary=qf-canary/qf-a2-canary-gates: QF gate / *`. The script refuses before changing anything
+when a known pattern has no status yet, or any status that isn't green (Gitea counts `skipped` as green
+and `warning` as a failure). A context that only looks scoped (`owner/repo: ...`) and isn't green gets
+a warning, and the script goes on. If the merge then gets that 405, the script says the same thing. The options:
+
+1. The owner unticks Required on the org's (or user's) Scoped Workflows page. Drop that pattern from
+   `--scoped-required` / `QF_SCOPED_REQUIRED` (or the local check still refuses), then run break-glass again.
+   Tick Required again afterwards.
+2. William's decision only: the delete-rule route via `gate_bootstrap.py`. Gitea skips every
+   status check, scoped ones included, when no rule matches the branch. That defeats the
+   Required setting William chose, so neither the tool nor an agent takes this route on its own.
+
+Route B (a per-repo workflow whose contexts sit in branch protection) isn't affected. Refinery
+#619 merged through break-glass the same day.
 
 ## Wiring lessons (A2 canary, 2026-12-07)
 
