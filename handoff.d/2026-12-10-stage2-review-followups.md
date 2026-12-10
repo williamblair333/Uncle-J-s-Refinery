@@ -5,3 +5,4 @@
   and design sections where applicable. If no result exists, it prints `no review result` and exits 0.
 - Deployment lint checks the judge guard, output flag, and final step configuration, and runs both log scripts
   with and without a result file.
+- `bill/qf-voice` is off the `--no-ci` list (required QF review checks since 2026-12-10); `test_merge_no_ci_repo_allowlist_entries` asserts it stays off.
