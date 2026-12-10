@@ -13,11 +13,13 @@ import sys
 from urllib.error import HTTPError
 
 if __package__:
-    from .common import FAIL, PASS, gate_parser, gitea_get, load_config, paginated, repo_endpoint, run_gate
+    from .common import FAIL, PASS, gate_parser, gitea_base_url, gitea_get
+    from .common import load_config, paginated, repo_endpoint, run_gate
 else:
     if sys.flags.isolated:
         sys.path.insert(0, str(Path(__file__).resolve().parent))
-    from common import FAIL, PASS, gate_parser, gitea_get, load_config, paginated, repo_endpoint, run_gate
+    from common import FAIL, PASS, gate_parser, gitea_base_url, gitea_get
+    from common import load_config, paginated, repo_endpoint, run_gate
 
 
 _waived_checks = frozenset()
@@ -123,6 +125,11 @@ def evaluate(argv, get):
         checks.add(waiver["check"])
 
     if files:
+        if get is gitea_get:
+            try:
+                gitea_base_url()
+            except ValueError as exc:
+                return FAIL, f"{files[0].name}: cannot verify bill approval: {exc}"
         path = f"{repo_endpoint(args.owner, args.repo)}/pulls/{args.pr}/reviews"
         try:
             approved = any(

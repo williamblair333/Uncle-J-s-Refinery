@@ -3,7 +3,9 @@
 from contextlib import redirect_stdout
 from hashlib import sha256
 from io import BytesIO, StringIO
+import os
 from pathlib import Path
+import re
 import string
 import subprocess
 import sys
@@ -13,7 +15,80 @@ import unittest
 from unittest.mock import Mock, patch
 from urllib.error import HTTPError
 
-from . import budget, fast_tests, leak_scan as secret_scan, run_all, waivers
+from . import budget, common, fast_tests, leak_scan as secret_scan, run_all, waivers
+
+
+class GiteaURLTests(unittest.TestCase):
+    def test_url_precedence_and_normalization(self):
+        env = {
+            "GITEA_URL": "  https://explicit.example/  ",
+            "GITEA_SERVER_URL": "https://gitea.example/",
+            "GITHUB_SERVER_URL": "http://actions.example/",
+        }
+        with patch.dict(os.environ, env, clear=True):
+            self.assertEqual(common.gitea_base_url(), "https://explicit.example")
+            os.environ["GITEA_URL"] = "  "
+            self.assertEqual(common.gitea_base_url(), "https://gitea.example")
+            del os.environ["GITEA_SERVER_URL"]
+            self.assertEqual(common.gitea_base_url(), "http://actions.example")
+
+    def test_missing_url(self):
+        with patch.dict(os.environ, {}, clear=True):
+            with self.assertRaisesRegex(ValueError, "^no Gitea URL: set GITEA_URL$"):
+                common.gitea_base_url()
+
+    def test_invalid_url(self):
+        env = {
+            "GITEA_URL": "ftp://gitea.example",
+            "GITEA_SERVER_URL": "https://gitea.example",
+        }
+        with patch.dict(os.environ, env, clear=True):
+            reason = "invalid Gitea URL in GITEA_URL: expected http or https"
+            with self.assertRaisesRegex(ValueError, reason):
+                common.gitea_base_url()
+
+    def test_url_rejects_credentials(self):
+        host = "gitea.example"
+        password = "pw"
+        for userinfo in ("user" + ":" + password, "user"):
+            url = "https://" + userinfo + "@" + host
+            with self.subTest(has_password=":" in userinfo):
+                with patch.dict(os.environ, {"GITEA_URL": url}, clear=True):
+                    with self.assertRaises(ValueError) as caught:
+                        common.gitea_base_url()
+                self.assertEqual(
+                    str(caught.exception),
+                    "invalid Gitea URL in GITEA_URL: "
+                    "credentials in the URL are not allowed",
+                )
+                self.assertNotIn(password, str(caught.exception))
+
+    def test_url_requires_host(self):
+        for url in ("http://", "https://" + "/path"):
+            with self.subTest(url=url):
+                with patch.dict(os.environ, {"GITEA_SERVER_URL": url}, clear=True):
+                    reason = "invalid Gitea URL in GITEA_SERVER_URL: no host"
+                    with self.assertRaisesRegex(ValueError, reason):
+                        common.gitea_base_url()
+
+    def test_url_preserves_port_and_path(self):
+        host = "gitea.example"
+        port_url = "http://" + host + ":3000"
+        path_url = "https://" + host + "/sub"
+        for url, expected in ((port_url, port_url), (path_url + "/", path_url)):
+            with self.subTest(url=url):
+                with patch.dict(os.environ, {"GITEA_URL": url}, clear=True):
+                    self.assertEqual(common.gitea_base_url(), expected)
+
+    def test_gate_files_have_no_private_ipv4_literals(self):
+        octet = rb"\.[0-9]{1,3}"
+        prefixes = (rb"10" + octet, rb"172\.(?:1[6-9]|2[0-9]|3[01])", rb"192\.168")
+        pattern = re.compile(
+            rb"(?<![0-9.])(?:" + b"|".join(prefixes) + rb")" + octet * 2 + rb"(?![0-9])"
+        )
+        for path in Path(__file__).resolve().parent.rglob("*"):
+            if path.is_file():
+                self.assertIsNone(pattern.search(path.read_bytes()), str(path))
 
 
 class GateTestCase(unittest.TestCase):
@@ -708,6 +783,36 @@ class WaiverTests(GateTestCase):
         self.assertIn("waived checks: lint", text)
         self.assertTrue(waivers.waived("lint"))
         self.assertFalse(waivers.waived("lint-extra"))
+
+    def test_missing_url_fails_without_network(self):
+        self.write_waiver()
+        self.set_head(self.commit("Add waiver"))
+        with patch.dict(os.environ, {}, clear=True):
+            with patch.object(common, "build_opener") as opener:
+                code, reason = self.invoke(waivers.main, self.args)
+        opener.assert_not_called()
+        self.assertEqual(code, 1)
+        self.assertEqual(
+            reason,
+            "FAIL waivers: lint.toml: cannot verify bill approval: "
+            "no Gitea URL: set GITEA_URL",
+        )
+
+    def test_invalid_url_reports_reason_without_network(self):
+        self.write_waiver()
+        self.set_head(self.commit("Add waiver"))
+        url = "https://" + "user" + ":" + "pw" + "@" + "gitea.example"
+        with patch.dict(os.environ, {"GITHUB_SERVER_URL": url}, clear=True):
+            with patch.object(common, "build_opener") as opener:
+                code, reason = self.invoke(waivers.main, self.args)
+        opener.assert_not_called()
+        self.assertEqual(code, 1)
+        self.assertEqual(
+            reason,
+            "FAIL waivers: lint.toml: cannot verify bill approval: "
+            "invalid Gitea URL in GITHUB_SERVER_URL: "
+            "credentials in the URL are not allowed",
+        )
 
     def test_expired_unused_waiver_invalidates_all_waivers(self):
         self.write_waiver()

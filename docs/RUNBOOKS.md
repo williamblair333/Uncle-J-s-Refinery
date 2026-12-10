@@ -22,6 +22,7 @@ For operators setting up, checking, or removing the Refinery’s quality-framewo
 - [Offline smoke](#offline-smoke)
 - [Recall bench](#recall-bench)
 - [Hook bench](#hook-bench)
+- [Stack-alert upgrades](#stack-alert-upgrades)
 - [Lock drift](#lock-drift)
 - [Doc claims](#doc-claims)
 - [Changelog and handoff fragments](#changelog-and-handoff-fragments)
@@ -619,6 +620,24 @@ Run `python3 scripts/hook_bench.py`. The text report begins `hook bench — last
 
 Nothing installed; delete exported bundles, sample files or captured reports if you want. To undo an appended verdict, remove its entry from `bench/hook-labels.jsonl` or restore the earlier file. The temporary replay directory is cleaned up on completion. There is no cron or feature tag.
 
+## Stack-alert upgrades
+
+After Telegram approval, the poller validates each package name and requires a `git` source table for each package in `[tool.uv.sources]`. It refuses the entire upgrade if any package fails validation. It holds `<checkout>/state/uv-lock.lock` through the upgrade. If the lock stays busy for ten minutes, the poller reports it and keeps the approval for the next poll. If the approval cannot be saved, the poller sends a failure notice and stops the upgrade.
+
+- **STACK_ALERTS_WORK_DIR** selects the checkout to upgrade. It defaults to the Refinery checkout and must be an absolute path to an existing directory containing `pyproject.toml`. Both uv commands target that checkout explicitly.
+- **STACK_ALERTS_PR_MODE** defaults to 0, which locks and syncs locally with `uv sync --inexact`. Keep `--inexact` to retain langfuse and turbovecdb. Set it to 1 to lock and open or update the lockfile PR while leaving the venv alone.
+
+1. William moves the stack-alert poller cron to the agent account and sets STACK_ALERTS_PR_MODE to 1 in its environment. Set STACK_ALERTS_WORK_DIR if the agent uses a separate checkout.
+2. Approve an alert and verify that Telegram reports the lockfile PR result.
+
+For a local retry, use the by-hand command from the failure reply. Substitute the approved checkout and package names in this example, repeating `--upgrade-package` for each package.
+
+```bash
+cd "<checkout>" && uv lock --project . --upgrade-package "<package>" && uv sync --inexact --project .
+```
+
+Unset both environment variables to restore local upgrades in the default checkout. Use `git revert <commit>` to undo the implementation.
+
 ## Lock drift
 
 ### Runbook
@@ -907,3 +926,34 @@ Remove the agent's 03:00 entry and unset both knobs. Restore William's previous
 03:00 entry to resume the original workflow. Close any unwanted open PRs and
 revert any merged changes through the repository's normal revert workflow.
 Revert the implementation commit if the PR-only option itself must be removed.
+
+## dream-pull
+
+Run as bill to copy the nightly dream Markdown from uj-notify into bill's dreaming output and Memweave memory. Held playbooks go to the local review queue as `held-<YYYY-MM-DD>T<HHMM>.md`. Bill needs read access to the artifacts and directory listing and traversal access to their source directories.
+
+Install with `bash scripts/dream-pull.sh --install-cron` as bill. This adds a separate 09:30 line to bill's crontab using the checkout's absolute path and a 300-second timeout. If the tagged line is already installed without the timeout, add `timeout 300` before `bash` in `crontab -e`.
+
+```cron
+30 9 * * * PATH=/usr/local/bin:/usr/bin:/bin timeout 300 bash /path/to/repo/scripts/dream-pull.sh # dream-pull
+```
+
+| Environment setting | Default |
+| --- | --- |
+| `DREAM_PULL_SRC_HOME` | `/var/lib/uj-notify` |
+| `DREAM_PULL_SRC_STATE` | `/var/lib/uj-notify/state` |
+| `DREAM_PULL_SRC_UID` | UID of the `uj-notify` account |
+| `DREAM_PULL_OUT_DIR` | `$HOME/.claude/dreaming-output` |
+| `DREAM_PULL_MEMWEAVE` | `$HOME/.uncle-j-memory/memory` |
+| `DREAM_PULL_PENDING` | `<repo>/state/dream-pending-review` |
+| `DREAM_PULL_MAX_BYTES` | `1048576` per file |
+| `DREAM_PULL_MAX_FILES` | `20` destination writes per run |
+| `DREAM_PULL_STALE_HOURS` | `26`, measured from local midnight on the newest accepted dream filename date |
+| `DREAM_PULL_ALERT` | `bash <repo>/scripts/qf-alert.sh` |
+
+Both source directories and their files must belong to the configured source UID. The pull fails if the default account cannot be resolved. Each source directory must be on the same device as its parent and contain at most 200 entries. Dream filenames may date back up to three local calendar days. Held filenames must carry a timestamp within the preceding 72 hours. Source files must be regular files with one hard link, valid UTF-8, no NUL bytes, and a modification time no more than five minutes in the future.
+
+Each run can write up to 8 MiB across all destinations. A dream written to both destinations counts twice toward the file and byte limits. Identical files use no copy budget. If an existing destination is more than two days old by modification time, the pull refuses a differing source and preserves the destination.
+
+Run `bash scripts/dream-pull.sh` by hand and check `state/dream-pull.log` for copy counts and refusal details. Refusals generate one summary alert per run. A refused source directory counts as one refusal. Alert commands have a 30-second timeout. A run that finds the log locked records a skip and exits 0. A missing or stale dream exits 1 and triggers a separate alert once per local calendar day. To pause copying, add a line containing `dream-pull` to `state/disabled-features`.
+
+To undo the installation, run `crontab -e` as bill and remove the line ending in `# dream-pull`.
