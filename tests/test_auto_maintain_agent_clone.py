@@ -58,6 +58,8 @@ def night(tmp_path, monkeypatch):
     )
     (project / "scripts").mkdir()
     (project / "tests").mkdir()
+    (project / "global-skills").mkdir()
+    (project / "global-skills/.gitkeep").touch()
     (project / "tests/_bwrap.py").write_text("# test helper\n")
     for name in ("recall_bench.py", "offline_smoke.py", "recall_bench_lib.py"):
         (project / "scripts" / name).write_text(
@@ -123,6 +125,9 @@ esac
         bin_dir / "uv",
         """#!/bin/bash
 printf 'uv %s %s\n' "$PWD" "$*" >> "$TRACE"
+if [[ -v PR_ONLY || -v RUN_ROOT || -v STATE_DIR ]]; then
+    echo "exported internal settings" >> "$TRACE"
+fi
 if [[ "${AUTO_MAINTAIN_PR_ONLY:-0}" == 1 ]]; then
     [[ ! -v UV_PROJECT && ! -v UV_WORKING_DIR && ! -v UV_CONFIG_FILE ]] || exit 99
 fi
@@ -359,6 +364,29 @@ def test_rejects_invalid_mode(night, value):
     assert night[3].read_text().startswith("alert ")
 
 
+@pytest.mark.parametrize("source", ["caller", "env-file"])
+def test_legacy_ignores_internal_settings(night, tmp_path, source):
+    project, clone, _, trace, _ = night
+    outside = tmp_path / "outside"
+    settings = dict(PR_ONLY="1", RUN_ROOT=str(outside), STATE_DIR=str(outside))
+    if source == "env-file":
+        (project / ".env").write_text(
+            "unset LOG LOCKFILE UV_LOCK_ACQUIRED\n"
+            + "".join(f"{key}={value}\n" for key, value in settings.items())
+        )
+        settings = {}
+
+    result = run(night, **settings)
+
+    assert result.returncode == 0, result.stderr
+    calls = trace.read_text()
+    assert f"uv {project} lock" in calls
+    assert "reindex" in calls
+    assert "exported internal settings" not in calls
+    assert not outside.exists()
+    assert git(clone, "branch", "--show-current") == "main"
+
+
 def test_env_is_data_and_git_and_uv_overrides_are_cleared(night, tmp_path):
     project, clone, _, trace, _ = night
     marker = tmp_path / "dotenv-ran"
@@ -367,6 +395,7 @@ def test_env_is_data_and_git_and_uv_overrides_are_cleared(night, tmp_path):
         f'touch {marker}\n'
         'PR_ONLY=0\n'
         f'RUN_ROOT={project}\n'
+        f'STATE_DIR={project / "state"}\n'
         f'GIT_DIR={project / ".git"}\n'
         f'UV_PROJECT={project}\n'
         'TELEGRAM_CHAT_ID="allowed-id"\n'
@@ -544,16 +573,29 @@ def test_held_lock_skips_all_uv_mutations(night, mode):
         Path(env["CLAUDE_BIN"]).with_name("flock"),
         f'#!/bin/bash\nexec "{shutil.which("flock")}" -n "${{@:3}}"\n',
     )
-    pin = (root / "uv.lock").read_bytes()
+    (root / "state/disabled-features").unlink()
+    skill = root / "global-skills/example/SKILL.md"
+    skill.parent.mkdir(parents=True)
+    skill.write_text("# Example skill\n")
     with (root / "state/uv-lock.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        with (root / "uv.lock").open("ab") as lockfile:
+            lockfile.write(b"\n# another process is upgrading\n")
+        pin = (root / "uv.lock").read_bytes()
         result = run(night, AUTO_MAINTAIN_PR_ONLY=mode, AUTO_MAINTAIN_CLONE_DIR=str(clone))
 
     assert result.returncode == 0, result.stderr
     calls = trace.read_text().splitlines()
-    assert any(line.startswith("alert ") and "skipping uv maintenance" in line for line in calls)
-    assert not any(line.startswith(("uv ", "lock ", "claude ")) for line in calls)
+    assert sum("skipping uv maintenance" in line for line in calls) == 1
+    # No upgrade ran, so the post-upgrade recall bench doesn't either (same as main); the other parts still run.
+    assert "recall ran" not in calls
+    assert "alert auto-maintain: drafted 1 skill(s) for approval. " in calls
+    draft, = (root / "state/skill-drafts").glob("*-skill-draft.md")
+    assert draft.read_text() == skill.read_text()
+    assert "auto-maintain complete" in (root / "state/auto-maintain.log").read_text()
+    assert ("reindex" in calls) == (mode == "0")
     assert git(root, "branch", "--show-current") == "main"
+    assert not any(line.startswith(("uv ", "lock ", "claude ")) for line in calls)
     assert (root / "uv.lock").read_bytes() == pin
 
 
