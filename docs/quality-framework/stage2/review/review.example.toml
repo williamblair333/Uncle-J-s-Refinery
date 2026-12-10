@@ -1,0 +1,35 @@
+# Select one provider. A failed call never switches providers.
+reviewer = "local"
+
+[local]
+# Clear socket to use url instead. The local URL is the server base.
+socket = "/run/qf-review/heretic.sock"
+url = "http://127.0.0.1:8090"
+model = "heretic"
+timeout = 600    # Seconds per call.
+json_schema = true
+busy_retries = 2
+busy_backoff = [30, 90]  # Seconds before each busy retry.
+busy_poll = 15           # Seconds between /slots polls.
+max_wait = 900           # Seconds allowed for each slot preflight.
+
+[cloud]
+# Use the API base including /v1, for example https://host/v1.
+url = ""
+model = ""
+credential_file = "/etc/qf-review/cloud.key"
+timeout = 300    # Seconds per call.
+json_schema = false
+busy_retries = 2
+busy_backoff = [30, 90]  # Seconds before each busy retry.
+
+[quota]
+# Each busy or malformed retry is a counted call. Set per_pr to cover
+# both design and adversarial calls plus retries.
+# Give bench.py its own ledger and size both quotas for its runs and retries.
+per_pr = 3
+per_week = 40
+
+[limits]
+max_diff_bytes = 60000
+max_doc_bytes = 60000

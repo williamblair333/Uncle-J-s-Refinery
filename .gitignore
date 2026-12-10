@@ -125,6 +125,8 @@ _review/
 _reviewed/
 review/
 reviewed/
+# The Stage 2 review-gate script lives in a folder named review/; keep it tracked.
+!docs/quality-framework/stage2/review/
 
 # Machine-local MCP registration (Windows copies scripts/win/mcp.json here)
 /.mcp.json
