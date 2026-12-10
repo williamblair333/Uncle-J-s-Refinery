@@ -1,1 +1,2 @@
 - 2026-12-10 QF: qf-at7b-canary is in the audit list for AT7-B; remove it at teardown (second PR).
+- Test now reads the config for bill's repos.

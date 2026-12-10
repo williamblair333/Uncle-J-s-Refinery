@@ -159,7 +159,11 @@ def test_audit_receives_lookback_date_and_default_repos(tmp_path):
     assert argv[argv.index("--since") + 1] in {
         (today - timedelta(days=days)).isoformat() for today in (before, after)
     }
-    assert argv[argv.index("--repos") + 1] == "Uncle-J-s-Refinery,spore"
+    # bill's repos come from the shipped config (a test window may add one, e.g. AT7-B's qf-at7b-canary).
+    bill_line = next(line.split() for line in (REPO / "config/qf-audit-repos.txt").read_text().splitlines()
+                     if line.startswith("bill "))
+    assert argv[argv.index("--repos") + 1] == bill_line[1]
+    assert {"Uncle-J-s-Refinery", "spore"} <= set(bill_line[1].split(","))
 
     canary = (tmp_path / "audit-argv-qf-canary").read_text().split("\0")[:-1]
     assert canary[:6] == [
