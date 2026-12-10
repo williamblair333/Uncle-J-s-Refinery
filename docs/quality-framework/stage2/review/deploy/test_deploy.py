@@ -13,8 +13,9 @@ import yaml
 
 DEPLOY = Path(__file__).resolve().parent
 SOCKET_HOST = "/var/lib/ci-qfgate/qf-review/heretic.sock"
-SOCKET_MOUNT = f"{SOCKET_HOST}:/run/qf-review/heretic.sock"
-LEDGER_MOUNT = "/var/lib/ci-qfgate/qf-review/review-quota.jsonl:/ledger.jsonl"
+HOST_DIR = str(Path(SOCKET_HOST).parent)
+JOB_DIR = "/run/qf-review"
+JOB_LEDGER = f"{JOB_DIR}/review-quota.jsonl"
 
 
 @pytest.fixture
@@ -39,19 +40,8 @@ def run_steps(workflow):
 
 
 @pytest.fixture
-def docker_runs(workflow):
-    commands = []
-    for step, script in run_steps(workflow):
-        for line in script.replace("\\\n", "").splitlines():
-            match = re.search(r"\bdocker\s+run\b.*", line)
-            if match:
-                commands.append((step, match[0]))
-    assert commands, "Workflow must contain docker run commands"
-    return commands
-
-
-def mounts(command):
-    return re.findall(r"(?:^|\s)-v\s+(\S+)", command)
+def runner():
+    return yaml.safe_load((DEPLOY / "runner-config.yaml").read_text(encoding="utf-8"))
 
 
 def test_workflow_trigger(workflow):
@@ -109,36 +99,56 @@ def test_gitea_token_is_confined_to_fetch_env(workflow):
     )
 
 
-def test_docker_run_is_hardened(docker_runs):
-    required = (
-        "--network none", "--read-only", "--cap-drop ALL",
-        "--security-opt no-new-privileges", "--pull never", "--rm",
-    )
-    forbidden = ("--privileged", "docker.sock", "--network host", "--cap-add", "--user")
-    for step, command in docker_runs:
-        options = shlex.split(command.partition(" sh -c ")[0])
-        for flag in required:
-            words = flag.split()
-            assert any(options[i:i + len(words)] == words for i in range(len(options))), (
-                f"{step} docker run is missing {flag}"
-            )
-        for flag in forbidden:
-            assert flag not in command, f"{step} docker run contains forbidden {flag}"
-        volumes = mounts(command)
-        assert len(volumes) == 2 and set(volumes) == {SOCKET_MOUNT, LEDGER_MOUNT}, (
-            f"{step} docker run must mount exactly the review socket and ledger, got {volumes}"
-        )
+def test_workflow_never_reaches_a_docker_daemon(workflow):
+    # INVARIANT: the daemon socket never enters a job. A PR runs its own HEAD workflow on this runner, and the
+    # daemon is shared with other repos' gate jobs, so the workflow must not use docker in any form.
+    text = (DEPLOY / "qf-review.yml").read_text(encoding="utf-8")
+    for forbidden in ("docker run", "docker.sock", "DOCKER_HOST"):
+        assert forbidden not in text, f"qf-review.yml must not mention {forbidden!r}"
+    for step, script in run_steps(workflow):
+        assert not re.search(r"docker", script, re.IGNORECASE), f"{step} must not call docker"
+    for name, job in workflow["jobs"].items():
+        for index, step in enumerate(job["steps"], start=1):
+            assert "docker" not in str(step.get("env", {})).lower(), f"{name} step {index} env mentions docker"
 
 
-def test_socket_mount_target_matches_example_config(docker_runs):
+def test_workflow_adds_no_containers_or_volumes(workflow):
+    for name, job in workflow["jobs"].items():
+        for key in ("container", "services", "volumes"):
+            assert key not in job, f"{name} must not declare {key}; mounts come only from the runner config"
+        for index, step in enumerate(job["steps"], start=1):
+            for key in ("container", "services", "volumes", "uses"):
+                assert key not in step, f"{name} step {index} must not declare {key}"
+
+
+def test_socket_path_matches_example_config(bridge):
     with (DEPLOY.parent / "review.example.toml").open("rb") as source:
         expected_socket = tomllib.load(source)["local"]["socket"]
-    for step, command in docker_runs:
-        targets = [volume.split(":", 1)[1] for volume in mounts(command)
-                   if volume.startswith(f"{SOCKET_HOST}:")]
-        assert targets == [expected_socket], (
-            f"{step} socket mount target must match [local].socket ({expected_socket})"
-        )
+    listener = re.search(r"\bUNIX-LISTEN:([^,\s]+),", bridge["Service"].get("ExecStart", ""))
+    assert listener, "Bridge ExecStart must specify a UNIX-LISTEN socket path"
+    host_socket = Path(listener[1])
+    assert str(host_socket.parent) == bridge["Service"].get("ReadWritePaths") == HOST_DIR, (
+        "Bridge socket must live in the mounted qf-review dir"
+    )
+    assert expected_socket == f"{JOB_DIR}/{host_socket.name}", (
+        f"[local].socket must be the bridge socket as seen in the job ({JOB_DIR}/{host_socket.name})"
+    )
+
+
+def test_runner_config_mounts_only_the_review_dir(runner):
+    container = runner["container"]
+    assert container.get("valid_volumes") == [HOST_DIR], "valid_volumes must be exactly the qf-review dir"
+    options = shlex.split(container.get("options", ""))
+    assert options.count("-v") == 1 and not any(o.startswith(("--volume", "--mount")) for o in options), (
+        "runner options must add exactly one -v mount and no --volume/--mount"
+    )
+    assert options[options.index("-v") + 1] == f"{HOST_DIR}:{JOB_DIR}", f"the mount must be {HOST_DIR}:{JOB_DIR}"
+    for forbidden in ("docker.sock", "DOCKER_HOST", "/run/ci-qfgate", "--privileged", "--cap-add", "--network"):
+        assert forbidden not in container.get("options", ""), f"runner options must not contain {forbidden}"
+    assert container.get("privileged") is False, "jobs must not be privileged"
+    assert runner["runner"].get("labels") == ["qf-review:docker://local/mx-runner:25"], "one qf-review label"
+    assert runner["runner"].get("capacity") == 1, "one job at a time"
+    assert runner["cache"].get("enabled") is False, "no shared cache between jobs"
 
 
 def test_review_invocations(workflow):
@@ -147,16 +157,17 @@ def test_review_invocations(workflow):
         calls = list(re.finditer(r"\breview\.py\b", scripts))
         assert len(calls) == 1, f"{name} must invoke review.py exactly once, found {len(calls)}"
         call_arguments = re.split(r"[\n;|&]", scripts[calls[0].end():], maxsplit=1)[0]
-        assert re.search(r"\bpython3\s+-I\s+-B\s+\S*\breview\.py\b", scripts), (
-            f"{name} must run review.py with python3 -I -B"
+        assert re.search(r"\bexec python3\s+-I\s+-B\s+in/\.quality/review/review\.py\b", scripts), (
+            f"{name} must exec python3 -I -B in/.quality/review/review.py (the BASE judge)"
         )
         arguments = {
             "--gate": name,
-            "--ledger": "/ledger.jsonl",
-            "--config": "/in/.quality/review.toml",
+            "--ledger": JOB_LEDGER,
+            "--config": "in/.quality/review.toml",
+            "--diff": "in/pr.diff",
         }
         if name == "design":
-            arguments["--doc"] = "/in/design.md"
+            arguments["--doc"] = "in/design.md"
         for flag, value in arguments.items():
             pattern = rf"(?<!\S){re.escape(flag)}\s+{re.escape(value)}(?=\s|['\"]|$)"
             assert re.search(pattern, call_arguments), f"{name} review.py must pass {flag} {value}"
@@ -206,19 +217,3 @@ def test_bridge_system_unit(bridge):
     for key, value in hardening.items():
         assert service.get(key) == value, f"Bridge must set {key}={value}"
 
-
-def test_bridge_and_mount_host_paths_agree(bridge, docker_runs):
-    listener = re.search(r"\bUNIX-LISTEN:([^,\s]+),", bridge["Service"].get("ExecStart", ""))
-    assert listener, "Bridge ExecStart must specify a UNIX-LISTEN socket path"
-    socket_host = listener[1]
-    for step, command in docker_runs:
-        host_by_target = {
-            target: host for host, _, target in (volume.partition(":") for volume in mounts(command))
-        }
-        assert host_by_target.get("/run/qf-review/heretic.sock") == socket_host, (
-            f"{step} socket mount host path must match the bridge listener {socket_host}"
-        )
-        ledger_host = host_by_target.get("/ledger.jsonl")
-        assert ledger_host and Path(ledger_host).parent == Path(socket_host).parent, (
-            f"{step} ledger and bridge socket must share a host directory"
-        )
