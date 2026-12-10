@@ -1,0 +1,274 @@
+#!/usr/bin/env bash
+# Pull the nightly dreaming artifacts as data from the uj-notify account.
+set -uo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)" || exit 1
+case "$#:${1:-}" in
+  0:) ;;
+  1:--install-cron)
+    current=$(crontab -l 2>/dev/null || true)
+    if grep -q '# dream-pull$' <<<"$current"; then
+      echo "cron line already present"
+      exit 0
+    fi
+    script=$(python3 -I -c 'import shlex, sys; print(shlex.quote(sys.argv[1]).replace("%", r"\%"))' "$ROOT/scripts/dream-pull.sh") || exit 1
+    line="30 9 * * * PATH=/usr/local/bin:/usr/bin:/bin timeout 300 bash $script # dream-pull"
+    { [ -z "$current" ] || printf '%s\n' "$current"; printf '%s\n' "$line"; } | crontab - || exit 1
+    echo "cron line added: $line"
+    exit 0 ;;
+  *) echo "usage: dream-pull.sh [--install-cron]" >&2; exit 2 ;;
+esac
+
+exec python3 -I - "$ROOT" <<'PY'
+import fcntl
+import os
+import pwd
+import re
+import shlex
+import stat
+import subprocess
+import sys
+import tempfile
+from datetime import datetime
+from pathlib import Path
+
+root = Path(sys.argv[1])
+state = root / "state"
+env = os.environ
+home = Path(env["HOME"])
+src_home = Path(env.get("DREAM_PULL_SRC_HOME", "/var/lib/uj-notify"))
+src_state = Path(env.get("DREAM_PULL_SRC_STATE", "/var/lib/uj-notify/state"))
+out_dir = Path(env.get("DREAM_PULL_OUT_DIR", home / ".claude/dreaming-output"))
+memweave = Path(env.get("DREAM_PULL_MEMWEAVE", home / ".uncle-j-memory/memory"))
+pending = Path(env.get("DREAM_PULL_PENDING", state / "dream-pending-review"))
+dream_name = re.compile(r"dream-[0-9]{4}-[0-9]{2}-[0-9]{2}\.md")
+held_name = re.compile(r"held-[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{4}\.md")
+dir_flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+file_flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+max_entries = 200
+max_run_bytes = 8 * 1024 * 1024
+
+
+def open_directory(path):
+    # Pin each directory before looking up the next component.
+    path = path.absolute()
+    fd = os.open(path.anchor, dir_flags)
+    try:
+        for part in path.parts[1:]:
+            child = os.open(part, dir_flags, dir_fd=fd)
+            os.close(fd)
+            fd = child
+    except OSError:
+        os.close(fd)
+        raise
+    return fd
+
+
+def check_source(info, uid, now):
+    if not stat.S_ISREG(info.st_mode):
+        raise ValueError("expected a regular file")
+    if info.st_uid != uid:
+        raise ValueError("unexpected file owner")
+    if info.st_nlink != 1:
+        raise ValueError("expected exactly one hard link")
+    if info.st_mtime > now + 300:
+        raise ValueError("mtime is more than 5 minutes in the future")
+
+
+def read_source(directory, name, limit, uid, now):
+    check_source(os.stat(name, dir_fd=directory, follow_symlinks=False), uid, now)
+    with os.fdopen(os.open(name, file_flags, dir_fd=directory), "rb") as source:
+        info = os.fstat(source.fileno())
+        check_source(info, uid, now)
+        if info.st_size > limit:
+            raise ValueError(f"exceeds {limit} bytes")
+        data = source.read(limit + 1)
+        if len(data) > limit:
+            raise ValueError(f"exceeds {limit} bytes")
+        check_source(os.fstat(source.fileno()), uid, now)
+        if b"\0" in data:
+            raise ValueError("contains NUL bytes")
+        data.decode("utf-8")
+        return data
+
+
+def copy_if_changed(destination, data, budget, now):
+    try:
+        existing = destination.lstat()
+        if stat.S_ISREG(existing.st_mode) and existing.st_size == len(data):
+            with os.fdopen(os.open(destination, file_flags), "rb") as current:
+                if current.read(len(data) + 1) == data:
+                    return False
+        if now - existing.st_mtime > 2 * 86400:
+            raise ValueError("destination is older than 2 days and differs")
+    except FileNotFoundError:
+        pass
+
+    if budget["files"] == 0:
+        raise ValueError("per-run file limit reached")
+    if len(data) > budget["bytes"]:
+        raise ValueError("per-run byte limit reached")
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=destination.parent, delete=False) as temp:
+        temp_path = Path(temp.name)
+        try:
+            temp.write(data)
+            temp.close()
+            os.replace(temp_path, destination)
+        finally:
+            temp_path.unlink(missing_ok=True)
+    budget["files"] -= 1
+    budget["bytes"] -= len(data)
+    return True
+
+
+def alert(message, notes):
+    command = env.get("DREAM_PULL_ALERT")
+    try:
+        argv = shlex.split(command) if command else ["bash", str(root / "scripts/qf-alert.sh")]
+        if not argv:
+            raise ValueError("empty alert command")
+        subprocess.run([*argv, message], check=True, stdin=subprocess.DEVNULL, timeout=30)
+    except (OSError, ValueError, subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
+        notes.append(f"alert failed: {exc}")
+
+
+def source_names(directory, parent, uid):
+    info = os.fstat(directory)
+    if info.st_uid != uid:
+        raise ValueError("unexpected source directory owner")
+    if info.st_dev != os.fstat(parent).st_dev:
+        raise ValueError("source directory is on a different device")
+    names = []
+    with os.scandir(directory) as entries:
+        for entry in entries:
+            if len(names) == max_entries:
+                raise ValueError(f"source directory exceeds {max_entries} entries")
+            names.append(entry.name)
+    return sorted(names)
+
+
+def name_timestamp(name, pattern, now):
+    if not pattern.fullmatch(name):
+        raise ValueError("unexpected filename")
+    if pattern is dream_name:
+        stamp = datetime.strptime(name[6:-3], "%Y-%m-%d")
+        recent = 0 <= (now.date() - stamp.date()).days <= 3
+    else:
+        stamp = datetime.strptime(name[5:-3], "%Y-%m-%dT%H%M")
+        recent = 0 <= now.timestamp() - stamp.timestamp() <= 3 * 86400
+    if not recent:
+        raise ValueError("filename date is outside the last 3 days")
+    return stamp.timestamp()
+
+
+def pull(path, pattern, destinations, limit, uid, now, budget, notes):
+    copied = 0
+    refused = 0
+    newest = None
+    copy_failed = False
+    parent = directory = None
+    now_seconds = now.timestamp()
+    try:
+        parent = open_directory(path.parent)
+        directory = os.open(path.name, dir_flags, dir_fd=parent)
+        names = source_names(directory, parent, uid)
+        for name in names:
+            try:
+                stamp = name_timestamp(name, pattern, now)
+                data = read_source(directory, name, limit, uid, now_seconds)
+            except (OSError, ValueError, OverflowError) as exc:
+                notes.append(f"refused {name!r}: {exc}")
+                refused += 1
+                continue
+
+            newest = stamp if newest is None else max(newest, stamp)
+            entry_refused = False
+            for destination in destinations:
+                target = destination / name
+                try:
+                    copied += copy_if_changed(target, data, budget, now_seconds)
+                except ValueError as exc:
+                    notes.append(f"refused {str(target)!r}: {exc}")
+                    entry_refused = True
+                except OSError as exc:
+                    notes.append(f"copy failed for {str(target)!r}: {exc}")
+                    entry_refused = copy_failed = True
+            refused += entry_refused
+    except (OSError, ValueError) as exc:
+        if directory is not None or not isinstance(exc, FileNotFoundError):
+            notes.append(f"refused source directory {str(path)!r}: {exc}")
+            refused += 1
+    finally:
+        if directory is not None:
+            os.close(directory)
+        if parent is not None:
+            os.close(parent)
+    return copied, refused, newest, copy_failed
+
+
+def run(notes):
+    disabled = state / "disabled-features"
+    if disabled.is_file() and "dream-pull" in disabled.read_text().splitlines():
+        notes.append("disabled")
+        return 0
+
+    uid_override = env.get("DREAM_PULL_SRC_UID")
+    try:
+        uid = pwd.getpwnam("uj-notify").pw_uid if uid_override is None else int(uid_override)
+        if uid < 0 or (uid_override is None and uid == os.getuid()):
+            raise ValueError("invalid source UID")
+    except (KeyError, ValueError) as exc:
+        notes.append(f"cannot determine source UID: {exc}")
+        alert("dream-pull: cannot determine source UID; see state/dream-pull.log", notes)
+        return 1
+
+    limit = min(int(env.get("DREAM_PULL_MAX_BYTES", "1048576")), max_run_bytes)
+    max_files = int(env.get("DREAM_PULL_MAX_FILES", "20"))
+    stale_hours = int(env.get("DREAM_PULL_STALE_HOURS", "26"))
+    if min(limit, max_files, stale_hours) < 0:
+        raise ValueError("byte limit, file limit, and stale hours must be nonnegative integers")
+
+    now = datetime.now()
+    budget = {"files": max_files, "bytes": max_run_bytes}
+    dreams, dream_refused, newest, dream_failed = pull(
+        src_home / ".claude/dreaming-output", dream_name, (out_dir, memweave),
+        limit, uid, now, budget, notes,
+    )
+    held, held_refused, _, held_failed = pull(
+        src_state / "dream-pending-review", held_name, (pending,),
+        limit, uid, now, budget, notes,
+    )
+    notes.insert(0, f"copied={dreams + held}")
+    refused = dream_refused + held_refused
+    if refused:
+        alert(f"dream-pull: refused {refused} entries; see state/dream-pull.log", notes)
+    if newest is None or now.timestamp() - newest > stale_hours * 3600:
+        message = "dream output missing or stale"
+        notes.append(message)
+        stamp = state / "dream-pull-stale-date"
+        today = now.date().isoformat()
+        if not stamp.exists() or stamp.read_text().strip() != today:
+            stamp.write_text(today + "\n")
+            alert(message, notes)
+        return 1
+    return int(dream_failed or held_failed)
+
+
+state.mkdir(parents=True, exist_ok=True)
+with (state / "dream-pull.log").open("a", encoding="utf-8", errors="backslashreplace") as log:
+    try:
+        fcntl.flock(log, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        print(f"{datetime.now():%F %T} lock held; skipping run", file=log)
+        sys.exit(0)
+    notes = []
+    try:
+        status = run(notes)
+    except (OSError, ValueError, OverflowError) as exc:
+        notes.append(f"failed: {exc}")
+        status = 1
+    summary = " | ".join(notes).replace("\n", r"\n").replace("\r", r"\r")
+    print(f"{datetime.now():%F %T} {summary}", file=log)
+sys.exit(status)
+PY

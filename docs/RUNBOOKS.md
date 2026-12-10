@@ -822,3 +822,34 @@ To do this by hand, run `git fetch -q origin` and `git worktree list --porcelain
 #### Undo
 
 While the branch exists, recreate its worktree with `git worktree add <path> <branch>`. If `git branch -d` deleted the merged branch, restore it with `git branch <name> <sha>` using the recorded tip SHA, then recreate the worktree. For a detached worktree, use `git worktree add --detach <path> <sha>`.
+
+## dream-pull
+
+Run as bill to copy the nightly dream Markdown from uj-notify into bill's dreaming output and Memweave memory. Held playbooks go to the local review queue as `held-YYYY-MM-DDTHHMM.md`. Bill needs read access to the artifacts and directory listing and traversal access to their source directories.
+
+Install with `bash scripts/dream-pull.sh --install-cron` as bill. This adds a separate 09:30 line to bill's crontab using the checkout's absolute path and a 300-second timeout. If the tagged line is already installed without the timeout, add `timeout 300` before `bash` in `crontab -e`.
+
+```cron
+30 9 * * * PATH=/usr/local/bin:/usr/bin:/bin timeout 300 bash /path/to/repo/scripts/dream-pull.sh # dream-pull
+```
+
+| Environment setting | Default |
+| --- | --- |
+| `DREAM_PULL_SRC_HOME` | `/var/lib/uj-notify` |
+| `DREAM_PULL_SRC_STATE` | `/var/lib/uj-notify/state` |
+| `DREAM_PULL_SRC_UID` | UID of the `uj-notify` account |
+| `DREAM_PULL_OUT_DIR` | `$HOME/.claude/dreaming-output` |
+| `DREAM_PULL_MEMWEAVE` | `$HOME/.uncle-j-memory/memory` |
+| `DREAM_PULL_PENDING` | `<repo>/state/dream-pending-review` |
+| `DREAM_PULL_MAX_BYTES` | `1048576` per file |
+| `DREAM_PULL_MAX_FILES` | `20` destination writes per run |
+| `DREAM_PULL_STALE_HOURS` | `26`, measured from local midnight on the newest accepted dream filename date |
+| `DREAM_PULL_ALERT` | `bash <repo>/scripts/qf-alert.sh` |
+
+Both source directories and their files must belong to the configured source UID. The pull fails if the default account cannot be resolved. Each source directory must be on the same device as its parent and contain at most 200 entries. Dream filenames may date back up to three local calendar days. Held filenames must carry a timestamp within the preceding 72 hours. Source files must be regular files with one hard link, valid UTF-8, no NUL bytes, and a modification time no more than five minutes in the future.
+
+Each run can write up to 8 MiB across all destinations. A dream written to both destinations counts twice toward the file and byte limits. Identical files use no copy budget. If an existing destination is more than two days old by modification time, the pull refuses a differing source and preserves the destination.
+
+Run `bash scripts/dream-pull.sh` by hand and check `state/dream-pull.log` for copy counts and refusal details. Refusals generate one summary alert per run. A refused source directory counts as one refusal. Alert commands have a 30-second timeout. A run that finds the log locked records a skip and exits 0. A missing or stale dream exits 1 and triggers a separate alert once per local calendar day. To pause copying, add a line containing `dream-pull` to `state/disabled-features`.
+
+To undo the installation, run `crontab -e` as bill and remove the line ending in `# dream-pull`.
