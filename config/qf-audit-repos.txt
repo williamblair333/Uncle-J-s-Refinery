@@ -1,0 +1,7 @@
+# Repos the nightly break-glass audit (scripts/qf-break-glass-audit.sh) checks.
+# One owner per line: <owner> <repo>[,<repo>...] [<scoped-required glob>]
+# The optional glob takes up the rest of the line and may contain spaces.
+# Blank lines and full-line # comments are allowed. Do not use inline comments or # in globs.
+# QF_AUDIT_REPOS_FILE overrides this file. QF_AUDIT_REPOS overrides the bill repo list.
+bill Uncle-J-s-Refinery,spore
+qf-canary qf-restore-canary,qf-a2-canary-gates qf-canary/qf-a2-canary-gates: QF gate / *

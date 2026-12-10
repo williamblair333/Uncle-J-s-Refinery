@@ -181,6 +181,8 @@ Have Bash, Python 3, Git, flock, crontab and date with relative-day support. Pro
 
 Run `bash scripts/qf-break-glass-audit.sh --install-cron`. To mark existing flags as seen, run `bash scripts/qf-break-glass-audit.sh --seed` once. There is no print-cron option.
 
+The nightly audit repo list lives in `config/qf-audit-repos.txt`.
+
 ```cron
 40 5 * * * PATH=/usr/local/bin:/usr/bin:/bin bash <checkout>/scripts/qf-break-glass-audit.sh >> <checkout>/state/qf-break-glass-audit.log 2>&1 # qf-break-glass-audit
 ```
