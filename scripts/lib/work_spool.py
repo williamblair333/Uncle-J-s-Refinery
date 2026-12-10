@@ -1,23 +1,36 @@
 """File handoff for authorized Telegram /work requests."""
 
 import datetime
+import fcntl
 import json
 import os
 import re
+import runpy
 import secrets
+import signal
 import stat
 import subprocess
 import sys
+import tempfile
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
+from types import SimpleNamespace
 
-from tg_security import build_claude_argv, escape_html_response, sanitize_input, scan_output
+if __name__ != "__main__":
+    import tg_security as security
 
 JOB_ID = r"work-[0-9]{8}T[0-9]{6}-" r"[0-9a-f]{16}"
 JOB_NAME = re.compile(JOB_ID + r"\.json")
 JOB_KEYS = {"id", "ts", "chat_id", "message_id", "prompt"}
 MAX_BYTES = 8 * 1024
 KEEP = 50
+OUTPUT_LIMIT = 64 * 1024
+CLAUDE_ENV = {
+    "HOME", "USER", "LOGNAME", "PATH", "SHELL", "TERM", "LANG", "TZ",
+    "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "CLAUDE_CONFIG_DIR",
+}
+INSTALL_ROOT = Path(__file__).resolve().parents[2]
+SECURITY_PATH = Path("scripts/lib/tg_security.py")
 
 
 @contextmanager
@@ -50,7 +63,7 @@ def spool_dir(path, *, parent=None):
 
 
 def enqueue(path, chat_id, message_id, prompt):
-    prompt, error = sanitize_input(prompt)
+    prompt, error = security.sanitize_input(prompt)
     if error:
         raise ValueError(error)
     if "\0" in prompt or type(message_id) is not int:
@@ -66,6 +79,8 @@ def enqueue(path, chat_id, message_id, prompt):
         raise ValueError("encoded job exceeds the spool size limit")
 
     with spool_dir(path) as directory:
+        if os.fstat(directory).st_uid != os.geteuid():
+            raise ValueError("spool directory must be owned by the writer")
         temp = f".{job_id}.tmp"
         flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
         fd = os.open(temp, flags, 0o600, dir_fd=directory)
@@ -99,6 +114,30 @@ def writer_uid():
         raise ValueError("cannot resolve the uj-notify writer UID") from None
 
 
+def validate_install(root, clone):
+    if root.is_relative_to(clone) or Path(__file__).resolve().is_relative_to(clone):
+        raise ValueError("drainer install must be outside AGENT_WORK_CLONE")
+    libraries = root / "lib"
+    files = [
+        root / "scripts" / "work-spool-drain.sh",
+        root / "scripts" / "lib" / "work_spool.py",
+        root / SECURITY_PATH,
+        libraries / "notify.sh",
+        libraries / "notify-telegram.sh",
+        *libraries.glob("notify*.sh"),
+    ]
+    checked = set()
+    for file in files:
+        resolved = file.resolve(strict=True)
+        if resolved != file or resolved.is_relative_to(clone):
+            raise ValueError(f"unsafe drainer install path: {file}")
+        for path in (resolved, *resolved.parents):
+            if path not in checked:
+                if path.stat().st_uid == os.geteuid() or os.access(path, os.W_OK):
+                    raise ValueError(f"drainer install is writable by the current user: {path}")
+                checked.add(path)
+
+
 def execution_settings():
     path = Path(os.environ.get("AGENT_WORK_CLONE", ""))
     if not path.is_absolute():
@@ -108,15 +147,19 @@ def execution_settings():
     if not project.is_absolute():
         raise ValueError("PROJ_ROOT must be absolute")
     project = project.resolve(strict=True)
-    if project == clone or project in clone.parents:
+    if clone.is_relative_to(project) or project.is_relative_to(clone):
         raise ValueError("AGENT_WORK_CLONE must be outside PROJ_ROOT")
+    override = os.environ.get("WORK_SPOOL_INSTALL_ROOT")
+    if override is not None:
+        validate_install(Path(override).resolve(strict=True), clone)
+    validate_install(INSTALL_ROOT, clone)
     git_dir = clone / ".git"
     if git_dir.is_symlink() or not git_dir.is_dir():
         raise ValueError("AGENT_WORK_CLONE must have its own .git directory")
-    env = {key: value for key, value in os.environ.items()
-           if not key.startswith("GIT_") and key not in (
-               "TELEGRAM_BOT_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN",
-           )}
+    env = {
+        key: value for key, value in os.environ.items()
+        if key in CLAUDE_ENV or key.startswith("LC_")
+    }
     result = subprocess.run(
         ["git", "rev-parse", "--show-toplevel"], cwd=clone, env=env,
         capture_output=True, text=True, timeout=10,
@@ -126,7 +169,10 @@ def execution_settings():
     timeout = int(os.environ.get("WORK_SPOOL_TIMEOUT", "1800"))
     if timeout <= 0:
         raise ValueError("WORK_SPOOL_TIMEOUT must be positive")
-    return clone, env, timeout
+    max_age = int(os.environ.get("WORK_SPOOL_MAX_AGE", "3600"))
+    if max_age <= 0:
+        raise ValueError("WORK_SPOOL_MAX_AGE must be positive")
+    return clone, env, timeout, max_age
 
 
 def check_file(details, uid):
@@ -147,7 +193,7 @@ def unique_object(pairs):
     return result
 
 
-def read_job(directory, name, uid, original):
+def read_job(directory, name, uid, original, max_age):
     claimed = os.stat(name, dir_fd=directory, follow_symlinks=False)
     check_file(claimed, uid)
     if not os.path.samestat(original, claimed):
@@ -170,11 +216,17 @@ def read_job(directory, name, uid, original):
         raise ValueError("invalid job identifiers")
     if not isinstance(job["ts"], str) or not isinstance(job["prompt"], str):
         raise ValueError("invalid job field type")
-    timestamp = datetime.datetime.fromisoformat(job["ts"])
+    try:
+        timestamp = datetime.datetime.fromisoformat(job["ts"])
+    except ValueError:
+        raise ValueError("invalid job timestamp") from None
     if (timestamp.utcoffset() != datetime.timedelta(0)
             or timestamp.strftime("%Y%m%dT%H%M%S") != name.split("-")[1]):
         raise ValueError("invalid job timestamp")
-    prompt, error = sanitize_input(job["prompt"])
+    age = datetime.datetime.now(datetime.timezone.utc) - timestamp
+    if not 0 <= age.total_seconds() <= max_age:
+        raise ValueError("job timestamp is outside the allowed age")
+    prompt, error = security.sanitize_input(job["prompt"])
     if error or prompt != job["prompt"] or "\0" in prompt:
         raise ValueError("invalid job prompt")
     prompt.encode("utf-8")  # Reject unpaired surrogates before building argv.
@@ -182,31 +234,46 @@ def read_job(directory, name, uid, original):
 
 
 def run_job(job, clone, env, timeout):
-    argv = build_claude_argv(os.environ.get("CLAUDE_BIN", "claude"), "", "",
-                             job["prompt"])
+    claude = os.environ.get("CLAUDE_BIN", "claude")
+    argv = security.build_claude_argv(claude, "", "", job["prompt"])
     try:
-        result = subprocess.run(
-            ["timeout", "--kill-after=5s", str(timeout), *argv],
-            cwd=clone, env=env, stdin=subprocess.DEVNULL,
-            capture_output=True, text=True, errors="replace",
-        )
+        with tempfile.TemporaryFile() as stdout, tempfile.TemporaryFile() as stderr:
+            with subprocess.Popen(
+                ["timeout", "--foreground", "--kill-after=5s", str(timeout), *argv],
+                cwd=clone, env=env, stdin=subprocess.DEVNULL,
+                stdout=stdout, stderr=stderr, start_new_session=True,
+            ) as process:
+                try:
+                    status = process.wait(timeout=timeout + 15)
+                except subprocess.TimeoutExpired:
+                    status = 124
+                if status in (124, 137):
+                    try:
+                        os.killpg(process.pid, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+                    return False, f"⚠️ Claude timed out after {timeout} seconds."
+                if status:
+                    return False, "⚠️ Claude exited with an error."
+                stdout.seek(0)
+                response = stdout.read(OUTPUT_LIMIT).decode("utf-8", errors="replace")
     except OSError:
         return False, "⚠️ Claude could not start."
-    if result.returncode in (124, 137):
-        return False, f"⚠️ Claude timed out after {timeout} seconds."
-    if result.returncode:
-        return False, "⚠️ Claude exited with an error."
-    return True, result.stdout.strip() or "⚠️ No response received. Please try again."
+    return True, response.strip() or "⚠️ No response received. Please try again."
 
 
 def notify(job, response):
-    library = Path(__file__).resolve().parents[2] / "lib" / "notify.sh"
-    message = escape_html_response(scan_output(response.replace("\0", "")[:4096]))
+    library = INSTALL_ROOT / "lib" / "notify.sh"
+    scanned = security.scan_output(response.replace("\0", ""))
+    message = security.escape_html_response(scanned)[:4096]
+    if message.rfind("&") > message.rfind(";"):
+        message = message[:message.rfind("&")]
     env = dict(os.environ, TELEGRAM_CHAT_ID=str(job["chat_id"]))
+    env.pop("BASH_ENV", None)
     result = subprocess.run(
         ["bash", "-c", 'source "$1" && notify_send_text "$2"',
          "work-spool", str(library), message],
-        env=env, timeout=30,
+        env=env, cwd=INSTALL_ROOT, timeout=30,
     )
     return result.returncode == 0
 
@@ -227,24 +294,37 @@ def prune(directory):
 
 
 def drain(path):
-    import fcntl
-
     uid = writer_uid()
     settings = execution_settings()
+    if __name__ == "__main__":
+        global security
+        exports = runpy.run_path(str(INSTALL_ROOT / SECURITY_PATH))
+        security = SimpleNamespace(**exports)
+
     with ExitStack() as stack:
         root = stack.enter_context(spool_dir(path))
-        try:
-            fcntl.flock(root, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            return
+        if os.fstat(root).st_uid != uid:
+            raise ValueError("spool directory must be owned by the writer")
 
         folders = {}
-        for name in ("processing", "done", "failed"):
+        for name in ("processing", "done", "failed", "seen"):
             try:
                 os.mkdir(name, 0o700, dir_fd=root)
             except FileExistsError:
                 pass
             folders[name] = stack.enter_context(spool_dir(name, parent=root))
+
+        flags = os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK
+        lock = os.open("drain.lock", flags, 0o600, dir_fd=folders["processing"])
+        stack.callback(os.close, lock)
+        lock_info = os.fstat(lock)
+        check_file(lock_info, os.geteuid())
+        if stat.S_IMODE(lock_info.st_mode) != 0o600:
+            raise ValueError("spool lock must have mode 0600")
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return
 
         for name in sorted(os.listdir(root)):
             if not JOB_NAME.fullmatch(name):
@@ -280,12 +360,25 @@ def process_one(name, details, uid, root, folders, settings):
         move(name, root, processing)
     except FileNotFoundError:
         return False
+    clone, env, timeout, max_age = settings
+    receipt = {"id": name.removesuffix(".json"), "status": "refused"}
     try:
-        job = read_job(processing, name, uid, details)
+        job = read_job(processing, name, uid, details, max_age)
+        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
+        try:
+            marker = os.open(job["id"], flags, 0o600, dir_fd=folders["seen"])
+        except FileExistsError:
+            raise ValueError("job ID already seen") from None
+        os.close(marker)
+        os.fsync(folders["seen"])
     except (OSError, ValueError, RecursionError) as error:
-        print(f"work spool: refused {name} ({type(error).__name__})", file=sys.stderr)
-    else:
-        success, response = run_job(job, *settings)
+        print(f"work spool: refused {name} ({error})", file=sys.stderr)
+        job = None
+
+    os.unlink(name, dir_fd=processing)
+    if job is not None:
+        receipt = job
+        success, response = run_job(job, clone, env, timeout)
         try:
             sent = notify(job, response)
         except (OSError, subprocess.TimeoutExpired):
@@ -294,7 +387,15 @@ def process_one(name, details, uid, root, folders, settings):
             print(f"work spool: notification failed for {name}", file=sys.stderr)
         if success and sent:
             destination = "done"
-    move(name, processing, folders[destination])
+
+    try:
+        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
+        fd = os.open(name, flags, 0o600, dir_fd=processing)
+        with os.fdopen(fd, "w", encoding="utf-8") as stream:
+            json.dump(receipt, stream, ensure_ascii=False)
+        move(name, processing, folders[destination])
+    except OSError as error:
+        print(f"work spool: could not archive {name} ({error})", file=sys.stderr)
     return True
 
 
@@ -303,5 +404,5 @@ if __name__ == "__main__":
         path = os.environ.get("TG_WORK_SPOOL_DIR")
         if path is not None:
             drain(path)
-    except (OSError, ValueError, RuntimeError, subprocess.TimeoutExpired) as error:
+    except (OSError, KeyError, ValueError, RuntimeError, subprocess.TimeoutExpired) as error:
         sys.exit(f"work spool: {error}")

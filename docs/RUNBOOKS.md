@@ -868,40 +868,68 @@ uses its existing inline route and the drainer exits immediately.
 | --- | --- | --- |
 | `TG_WORK_SPOOL_DIR` | Poller and drainer | The same absolute, real spool directory. An empty value is invalid. |
 | `AGENT_WORK_CLONE` | Drainer | Absolute path to the agent's own Git clone, outside William's checkout. |
-| `PROJ_ROOT` | Drainer | Absolute path to William's checkout. Defaults to the checkout containing the wrapper. Set it explicitly when running the wrapper from the agent's clone. |
+| `PROJ_ROOT` | Drainer | Absolute path to William's checkout. Defaults to the wrapper's checkout. The agent clone must be separate from both. |
 | `WORK_SPOOL_WRITER_UID` | Drainer | Numeric UID of the poller. Defaults to the UID of `uj-notify` and fails closed if that user is unknown. |
-| `WORK_SPOOL_TIMEOUT` | Drainer | Positive whole seconds. Defaults to 1800. |
+| `WORK_SPOOL_TIMEOUT` | Drainer | Positive whole seconds. Defaults to 1800. The Python wait adds a 15-second backstop. |
+| `WORK_SPOOL_MAX_AGE` | Drainer | Maximum queue age in positive whole seconds. Defaults to 3600. |
 | `CLAUDE_BIN` | Drainer | Optional executable override. Defaults to `claude` on the service's PATH. |
-| `TELEGRAM_BOT_TOKEN` | Drainer | Supply through the agent service's private environment for the existing notification backend. The destination comes from the job. |
+| `TELEGRAM_BOT_TOKEN` | Drainer | Supply through the system unit's root-owned environment file. The destination comes from the job. |
 
 ### Enable the handoff
 
 1. William creates the spool with mode `2770`, owner `uj-notify`, and group
    `agent` using `sudo install -d -m 2770 -o uj-notify -g agent "<spool-dir>"`.
-   The setgid bit gives new files the directory's group. **The agent account
-   can create files in this directory through its group access.** The
-   drainer's file UID check is the control that prevents those files from
-   reaching Claude. Use distinct poller and drainer accounts.
-2. As the agent user, create `~/.config/systemd/user/work-spool-drain.service`
-   with `Type=oneshot`, `ExecStart=<agent-clone>/scripts/work-spool-drain.sh`,
-   and `EnvironmentFile=<private-env-file>` under `[Service]`. Set the
-   drainer variables above in that file, restrict it to mode `0600`, and make
-   Claude's subscription login available to the agent.
-   Create `~/.config/systemd/user/work-spool-drain.timer` with
+   The setgid bit gives new files the directory's group. The drainer verifies
+   the spool and job owners. Use distinct poller and drainer accounts.
+2. Install `work-spool-drain.service` as a system unit. Use a root- or
+   bill-owned read-only checkout for the drainer. Keep its path, notification
+   libraries, and executable search path outside the agent's control. Point
+   `ExecStart` at the read-only checkout every time.
+
+   ```ini
+   [Service]
+   Type=oneshot
+   User=agent
+   ExecStart=<readonly-refinery>/scripts/work-spool-drain.sh
+   EnvironmentFile=<private-env-file>
+   TimeoutStartSec=35min
+   KillMode=control-group
+   ```
+
+   Set the drainer variables in the root-owned environment file with mode
+   `0600` and make Claude's subscription login available to the agent.
+   The system manager reads the file before starting the service as the
+   agent. Adjust `TimeoutStartSec` if you raise the job timeout, allowing
+   time for setup, the 15-second backstop, and the 30-second notification
+   limit. Systemd can clean up descendants that create their own session
+   because they remain in the service cgroup.
+
+   Install `work-spool-drain.timer` as a system timer with
    `OnCalendar=minutely` under `[Timer]` and `WantedBy=timers.target` under
-   `[Install]`, then run
-   `systemctl --user daemon-reload` and
-   `systemctl --user enable --now work-spool-drain.timer` as the agent user.
+   `[Install]`. Run `sudo systemctl daemon-reload` and
+   `sudo systemctl enable --now work-spool-drain.timer`.
 3. Once the gateway poller runs as `uj-notify`, set `TG_WORK_SPOOL_DIR` in its
    cron environment. Send an authorized `/work` message and check for the queue
    ID, reply, and an entry in `<spool-dir>/done/`. Use
-   `journalctl --user -u work-spool-drain.service` for drainer diagnostics.
+   `journalctl -u work-spool-drain.service` for drainer diagnostics.
 
-Each completed run retains the latest 50 entries in each of `<spool-dir>/done/` and
-`<spool-dir>/failed/`. Entries with an unexpected owner or an invalid filename are left
-in place and logged. Recognized, writer-owned invalid files go to `<spool-dir>/failed/`.
-If a run is interrupted after claiming a job, check `<spool-dir>/processing/` before
-deciding whether to requeue it. Claude may already have acted on the prompt.
+The drainer supplies Claude with an allowlisted environment. It uses the
+Telegram token for notification after Claude returns. Any token file readable
+by the agent is also readable by Claude. A root-owned file prevents direct
+file access, but the running drainer and its notification helpers still hold
+the token under the agent UID. Claude or a background descendant can attempt
+same-UID process inspection where host permissions allow it. Full token
+isolation requires sending notifications from a separate service identity.
+
+Each run retains the latest 50 agent-owned receipts in each of
+`<spool-dir>/done/` and `<spool-dir>/failed/`. Unexpected owners and
+invalid filenames are left in place and logged. The drainer unlinks each
+claimed writer-owned file before running Claude. It rejects stale jobs and
+records accepted IDs in mode-`0600` files under `<spool-dir>/seen/`.
+The ledger grows with accepted jobs and shares the agent UID with Claude.
+An interrupted run may leave a file in `<spool-dir>/processing/` or a seen
+ID without a receipt. Check the journal before requesting the work again.
+Claude may already have acted on the prompt.
 
 To undo, unset `TG_WORK_SPOOL_DIR` in the poller's cron environment. This
 restores inline execution under the poller's current account. Disable the

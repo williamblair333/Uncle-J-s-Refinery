@@ -415,11 +415,11 @@ for update in updates:
     if work_spool is not None:
         routed_agent, prompt = route_message(text, AGENTS)
         if routed_agent.get("prefix") == "/work":
-            from work_spool import enqueue
-
             try:
+                from work_spool import enqueue
+
                 job_id = enqueue(work_spool, from_chat, msg.get("message_id"), prompt)
-            except (OSError, ValueError, RuntimeError) as error:
+            except (ImportError, OSError, ValueError, RuntimeError) as error:
                 log(f"/work queue refused ({type(error).__name__})")
                 tg_send("⚠️ Could not queue /work. Check the gateway log.")
             else:

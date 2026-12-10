@@ -1,5 +1,7 @@
+import datetime
 import json
 import os
+import shlex
 import shutil
 import stat
 import subprocess
@@ -10,7 +12,8 @@ import pytest
 
 
 REPO = Path(__file__).resolve().parents[1]
-JOB_ID = "work-20261210T120000-" + "0" * 16
+NOW = datetime.datetime.now(datetime.timezone.utc)
+JOB_ID = "work-" + NOW.strftime("%Y%m%dT%H%M%S") + "-" + "0" * 16
 JOB_NAME = JOB_ID + ".json"
 KEYS = {"id", "ts", "chat_id", "message_id", "prompt"}
 
@@ -42,8 +45,13 @@ def setup(tmp_path):
     claude = executable(
         bin_dir / "claude",
         '#!/bin/bash\n'
-        'printf "%s\\0" "$PWD" "$@" >> "$CLAUDE_LOG"\n'
-        'if [[ -n "${CLAUDE_DELAY:-}" ]]; then sleep "$CLAUDE_DELAY"; fi\n'
+        'if [[ "$1" == --dangerously-skip-permissions && "$PWD" == */agent ]]; then\n'
+        '[[ ! -v TELEGRAM_BOT_TOKEN ]] || exit 1\n'
+        '[[ ! -v TG_WORK_SPOOL_DIR ]] || exit 1\n'
+        '[[ ! -v OTHER_CREDENTIAL ]] || exit 1\n'
+        'fi\n'
+        'printf "%s\\0" "$PWD" "$@" >> '
+        + shlex.quote(str(tmp_path / "claude.log")) + "\n"
         'printf "<b>hello & goodbye</b>\\n"\n',
     )
     executable(
@@ -82,9 +90,9 @@ def setup(tmp_path):
         AGENT_WORK_CLONE=str(clone),
         WORK_SPOOL_WRITER_UID=str(os.getuid()),
         WORK_SPOOL_TIMEOUT="5",
+        OTHER_CREDENTIAL="fixture",
     )
     env.pop("TG_WORK_SPOOL_DIR", None)
-    env.pop("CLAUDE_DELAY", None)
     return root, spool, clone, env
 
 
@@ -109,14 +117,37 @@ def poll(setup, chat=555, prompt="/work hello", enabled=True):
             Path(env["GATEWAY_LOG"]).read_text().splitlines()]
 
 
-def drain(setup):
-    _, spool, _, env = setup
+def drain(setup, *, check_install=False):
+    root, spool, _, env = setup
     env["TG_WORK_SPOOL_DIR"] = str(spool)
-    return run(setup, "work-spool-drain.sh")
+    if check_install:
+        return run(setup, "work-spool-drain.sh")
+
+    # The fixture checkout belongs to the test user. Stub only the install
+    # check here. The wrapper refusal tests run without this stub.
+    module = root / "scripts" / "lib" / "work_spool.py"
+    bootstrap = """
+import runpy
+import sys
+from unittest.mock import patch
+
+from pathlib import Path
+sys.path.insert(0, str(Path(sys.argv[1]).parent))
+spool = runpy.run_path(sys.argv[1])
+with patch.dict(spool["drain"].__globals__, validate_install=lambda *args: None):
+    try:
+        spool["drain"](sys.argv[2])
+    except ValueError as error:
+        sys.exit(str(error))
+"""
+    return subprocess.run(
+        ["/usr/bin/python3", "-I", "-B", "-c", bootstrap, str(module), str(spool)],
+        env=env, capture_output=True, text=True, timeout=23,
+    )
 
 
 def write_job(spool, name=JOB_NAME, **overrides):
-    job = dict(id=name[:-5], ts="2026-12-10T12:00:00+00:00", chat_id=-777,
+    job = dict(id=name[:-5], ts=NOW.isoformat(timespec="seconds"), chat_id=-777,
                message_id=42, prompt="Write a summary & keep quotes literal")
     job.update(overrides)
     path = spool / name
@@ -170,13 +201,13 @@ def test_gateway_refuses_invalid_spool(setup, kind):
     assert not Path(env["CLAUDE_LOG"]).exists()
 
 
-def test_wrong_writer_uid_is_left_in_queue(setup):
+def test_wrong_spool_owner_is_refused(setup):
     _, spool, _, env = setup
     job = write_job(spool)
     env["WORK_SPOOL_WRITER_UID"] = str(os.getuid() + 1)
     result = drain(setup)
-    assert result.returncode == 0, result.stderr
-    assert "leaving refused entry" in result.stderr
+    assert result.returncode != 0
+    assert "owned by the writer" in result.stderr
     assert job.exists()
     assert not Path(env["CLAUDE_LOG"]).exists()
     assert not Path(env["NOTIFY_LOG"]).exists()
@@ -204,11 +235,11 @@ def test_owned_invalid_jobs_go_to_failed(setup, kind):
     result = drain(setup)
     assert result.returncode == 0, result.stderr
     failed = spool / "failed" / JOB_NAME
+    assert failed.is_file() and not failed.is_symlink()
+    assert json.loads(failed.read_text())["status"] == "refused"
+    assert stat.S_IMODE(failed.stat().st_mode) == 0o600
     if kind == "symlink":
-        assert failed.is_symlink()
         assert target.read_text() == "unchanged"
-    else:
-        assert failed.is_file()
     assert not os.path.lexists(path)
     assert not Path(env["CLAUDE_LOG"]).exists()
     assert not Path(env["NOTIFY_LOG"]).exists()
@@ -241,17 +272,109 @@ def test_drain_runs_one_job_in_agent_clone_and_replies(setup):
     }
     assert (spool / "done" / job.name).is_file()
     assert next_job.is_file()
-    assert list((spool / "processing").iterdir()) == []
+    lock, = (spool / "processing").iterdir()
+    assert stat.S_IMODE(lock.stat().st_mode) == 0o600
 
 
 def test_timeout_notifies_and_archives_as_failed(setup):
     _, spool, _, env = setup
     job = write_job(spool)
-    env.update(WORK_SPOOL_TIMEOUT="1", CLAUDE_DELAY="10")
+    child_pid = spool.parent / "child.pid"
+    claude = Path(env["CLAUDE_BIN"])
+    # Bypass the inner timeout to exercise the independent Python backstop.
+    executable(claude.with_name("timeout"), '#!/bin/bash\nshift 3\nexec "$@"\n')
+    executable(
+        claude,
+        '#!/bin/bash\n'
+        "setsid bash -c 'echo \"$$\" > \"$1\"; exec sleep 60' child "
+        + shlex.quote(str(child_pid)) + ' &\nexec sleep 60\n',
+    )
+    env["WORK_SPOOL_TIMEOUT"] = "1"
+    started = time.monotonic()
+    try:
+        result = drain(setup)
+        assert time.monotonic() - started < 22
+        assert result.returncode == 0, result.stderr
+        assert (spool / "failed" / job.name).is_file()
+        assert "timed out" in Path(env["NOTIFY_LOG"]).read_text()
+        assert child_pid.exists()
+        next_job = write_job(spool, JOB_NAME.replace("0.json", "1.json"))
+        executable(claude, '#!/bin/bash\necho finished\n')
+        assert drain(setup).returncode == 0
+        assert (spool / "done" / next_job.name).is_file()
+    finally:
+        if child_pid.exists():
+            try:
+                os.kill(int(child_pid.read_text()), 9)
+            except ProcessLookupError:
+                pass
+
+
+def test_reply_is_capped_after_html_escape(setup):
+    _, spool, _, env = setup
+    write_job(spool)
+    source = '#!/usr/bin/python3\nprint("&" * 70000)\n'
+    executable(Path(env["CLAUDE_BIN"]), source)
     result = drain(setup)
     assert result.returncode == 0, result.stderr
+    reply = json.loads(Path(env["NOTIFY_LOG"]).read_text())["text"]
+    assert reply == "&amp;" * (4096 // len("&amp;"))
+
+
+def test_install_inside_clone_is_refused(setup):
+    root, spool, clone, env = setup
+    shutil.copytree(root, clone, dirs_exist_ok=True)
+    env["TG_WORK_SPOOL_DIR"] = str(spool)
+    result = run((clone, spool, clone, env), "work-spool-drain.sh")
+    assert result.returncode != 0
+    assert "install must be outside AGENT_WORK_CLONE" in result.stderr
+
+
+def test_writable_install_is_refused(setup):
+    root, spool, _, env = setup
+    alternate = spool.parent / "alternate"
+    shutil.copytree(root, alternate)
+    env["WORK_SPOOL_INSTALL_ROOT"] = str(alternate)
+    result = drain(setup, check_install=True)
+    assert result.returncode != 0
+    assert "install is writable" in result.stderr
+    assert str(alternate) in result.stderr
+
+
+def test_archive_and_repeated_id_are_refused(setup):
+    _, spool, _, env = setup
+    job = write_job(spool)
+    original = job.read_bytes()
+    assert drain(setup).returncode == 0
+    receipt = spool / "done" / job.name
+    assert stat.S_IMODE(receipt.stat().st_mode) == 0o600
+    assert stat.S_IMODE((spool / "seen" / JOB_ID).stat().st_mode) == 0o600
+    first_run = Path(env["CLAUDE_LOG"]).read_bytes()
+
+    # The test writer and drainer share a UID, so the ledger rejects the
+    # moved receipt even when the file owner check accepts it.
+    receipt.rename(job)
+    for replay in range(2):
+        if replay:
+            job.write_bytes(original)
+            job.chmod(0o640)
+        result = drain(setup)
+        assert result.returncode == 0, result.stderr
+        assert "job ID already seen" in result.stderr
+        assert not job.exists()
+        assert Path(env["CLAUDE_LOG"]).read_bytes() == first_run
+
+
+def test_old_job_is_refused(setup):
+    _, spool, _, env = setup
+    old = NOW - datetime.timedelta(hours=2)
+    name = JOB_NAME.replace(NOW.strftime("%Y%m%dT%H%M%S"), old.strftime("%Y%m%dT%H%M%S"))
+    job = write_job(spool, name, ts=old.isoformat(timespec="seconds"))
+    result = drain(setup)
+    assert result.returncode == 0, result.stderr
+    assert "outside the allowed age" in result.stderr
     assert (spool / "failed" / job.name).is_file()
-    assert "timed out" in Path(env["NOTIFY_LOG"]).read_text()
+    assert not Path(env["CLAUDE_LOG"]).exists()
 
 
 def test_project_checkout_is_refused(setup):
