@@ -42,7 +42,7 @@ Read the first word of the status line, or `status` and `error_kind` in the resu
 | --- | --- | --- |
 | `reviewer_busy` | Heretic answered 429/503, timed out, or had no free slot within `max_wait`. It has 2 slots shared by every session. | Wait, then re-run the job. |
 | `reviewer_unavailable` | Nothing answered: Heretic is stopped (game or freeplay mode), or its socket is missing. | Start Heretic, then re-run the job. There is no fallback to cloud. |
-| `quota` | The per-PR or per-week call cap in the ledger is used up. | Raise the cap in the BASE config, or wait for the 7-day window. |
+| `quota` | A cloud cap or the local per-head guard is used up. | Raise the applicable limit in the BASE config. For the cloud weekly cap, calls also expire after 7 days. |
 | `malformed` | The model's JSON was invalid twice. | Re-run. If it repeats, check the model and the prompt. |
 | `input` | The diff or doc is empty, blank, too large, not UTF-8, or has a backtick run over 64. | Split the pull request, or fix the file. |
 | `config` | The config is invalid, or cloud was chosen without a credential file. | Fix the BASE config. |
@@ -60,9 +60,20 @@ For gate b add `--gate design --doc docs/design.md`.
 
 ## The quota ledger
 
-Every call to the reviewer, retries included, is written to the ledger before it is made. The caps are
-`[quota] per_pr` and `per_week` (rolling 7 days). The ledger is owned by the runner. Jobs that run pull
-request code must never be able to write it. A line the script can't parse counts against both caps.
+The runner checks quota and writes every reviewer call to the ledger before it is made, including retries,
+under the same lock. The runner owns the ledger. Jobs that run pull request code must never be able to write it.
+
+- `[quota] cloud_per_pr` defaults to 3 cloud calls per repository and PR.
+- `[quota] cloud_per_week` defaults to 40 cloud calls across repositories and PRs over a rolling 7 days.
+- `[quota] local_per_head` defaults to 3 local calls per repository, PR, and head SHA.
+
+Rename `per_pr` and `per_week` to `cloud_per_pr` and `cloud_per_week` in existing configs. The old
+keys now produce a config error. A ledger line the script can't parse counts against both cloud caps
+and the local head guard.
+
+The result JSON reports `calls_this_head` across both reviewers and `cloud_calls_this_pr` for cloud
+calls on the PR. These counters include the latest call written by the run and start at zero before
+the run records a call.
 
 ## Bench
 
@@ -80,8 +91,9 @@ expect = "fail"                  # or "pass"
 must_mention = ["sanitize"]      # optional: a FAIL counts only if a critical/high finding names one of these
 ```
 
-The report gives each run's verdict, findings, wait time and model run time. Use a separate ledger and
-raise `per_pr` in the bench config, because each case makes runs × (1 + retries) calls.
+The report gives each run's verdict, findings, wait time and model run time. Use a separate ledger for
+bench and raise `local_per_head` in the bench config to accommodate extra retries. Each run uses a
+unique head, so 1–3 calls per head are normally enough.
 
 ## Tests
 

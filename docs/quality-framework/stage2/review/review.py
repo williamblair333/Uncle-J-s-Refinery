@@ -76,6 +76,11 @@ def settings(path, result, secrets):
             raise ReviewError("config", f"invalid {key} setting")
         return value
 
+    quota = table("quota")
+    legacy_keys = [f"{key} to cloud_{key}" for key in ("per_pr", "per_week") if key in quota]
+    if legacy_keys:
+        raise ReviewError("config", f"rename [quota] {', '.join(legacy_keys)}")
+
     provider = table(reviewer)
     local = reviewer == "local"
     credential = ""
@@ -120,13 +125,13 @@ def settings(path, result, secrets):
         raise ReviewError("config", "invalid busy_backoff setting")
     busy_poll = option(provider, "busy_poll", 15, (float, int), 0) if local else None
     max_wait = option(provider, "max_wait", 900, (float, int), 0) if local else None
-    quota = table("quota")
     limits = table("limits")
     return (
         unix_path, address, credential, timeout, busy_retries, busy_backoff, busy_poll, max_wait,
         option(provider, "json_schema", local, (bool,)),
-        option(quota, "per_pr", 3, (int,), 0),
-        option(quota, "per_week", 40, (int,), 0),
+        option(quota, "cloud_per_pr", 3, (int,), 0),
+        option(quota, "cloud_per_week", 40, (int,), 0),
+        option(quota, "local_per_head", 3, (int,), 0),
         option(limits, "max_diff_bytes", 60000, (int,), 0),
         option(limits, "max_doc_bytes", 60000, (int,), 0),
         option(limits, "max_response_bytes", 1000000, (int,), 0),
@@ -410,13 +415,13 @@ def validate(content, gate):
     return result
 
 
-def reserve_attempt(path, result, attempt, per_pr, per_week):
+def reserve_attempt(path, result, attempt, cloud_per_pr, cloud_per_week, local_per_head):
     with path.open("a+b") as ledger:
         fcntl.flock(ledger, fcntl.LOCK_EX)
         timestamp = now()
         cutoff = timestamp - 604800
         ledger.seek(0)
-        pr_count = week_count = 0
+        cloud_pr = cloud_week = local_head = all_head = unreadable = 0
         last = b""
         for last in ledger:
             try:
@@ -424,24 +429,55 @@ def reserve_attempt(path, result, attempt, per_pr, per_week):
                 if not isinstance(entry, dict):
                     raise ValueError
                 ts, repo, pr = entry.get("ts"), entry.get("repo"), entry.get("pr")
+                reviewer, head = entry.get("reviewer"), entry.get("head")
                 if (type(ts) not in (int, float) or not math.isfinite(ts)
-                        or not isinstance(repo, str) or type(pr) is not int):
+                        or not isinstance(repo, str) or type(pr) is not int
+                        or reviewer not in ("local", "cloud") or not isinstance(head, str)):
                     raise ValueError
             except (ValueError, OverflowError, RecursionError):
-                pr_count += 1
-                week_count += 1
+                unreadable += 1
+                continue
+
+            same_pr = repo == result["repo"] and pr == result["pr"]
+            same_head = same_pr and head == result["head"]
+            all_head += same_head
+            if reviewer == "cloud":
+                cloud_pr += same_pr
+                cloud_week += cutoff <= ts <= timestamp
             else:
-                pr_count += repo == result["repo"] and pr == result["pr"]
-                week_count += ts >= cutoff
-        for name, count, cap in (("per_pr", pr_count, per_pr), ("per_week", week_count, per_week)):
-            if count + 1 > cap:
-                raise ReviewError("quota", f"{name} quota exceeded ({count} used, cap {cap})")
+                local_head += same_head
+
+        if unreadable:
+            lines = "line" if unreadable == 1 else "lines"
+            unreadable_usage = f" plus {unreadable} unreadable ledger {lines}"
+            ledger_hint = f"; fix or remove the bad lines in {path}"
+
+        is_cloud = result["reviewer"] == "cloud"
+        if is_cloud:
+            for name, count, cap in (("cloud_per_pr", cloud_pr, cloud_per_pr),
+                                     ("cloud_per_week", cloud_week, cloud_per_week)):
+                used = count + unreadable
+                if used + 1 > cap:
+                    if unreadable:
+                        raise ReviewError("quota", f"{name} quota exceeded "
+                                          f"({count} used{unreadable_usage}, cap {cap}){ledger_hint}")
+                    raise ReviewError("quota", f"{name} quota exceeded ({used} used, cap {cap})")
+        else:
+            used = local_head + unreadable
+            if used + 1 > local_per_head:
+                head_prefix = result["head"][:12]
+                if unreadable:
+                    calls = "call" if local_head == 1 else "calls"
+                    raise ReviewError("quota", f"local runaway guard: {local_head} {calls} for head "
+                                      f"{head_prefix}{unreadable_usage} (cap {local_per_head}){ledger_hint}")
+                raise ReviewError("quota", f"local runaway guard: {used} calls already for head {head_prefix}")
         entry = {key: result[key] for key in ("repo", "pr", "gate", "head", "reviewer", "model")}
         entry.update(ts=timestamp, attempt=attempt)
         separator = b"\n" if last and not last.endswith(b"\n") else b""
         ledger.write(separator + json.dumps(entry).encode("ascii") + b"\n")
         ledger.flush()
         os.fsync(ledger.fileno())
+        return all_head + 1, cloud_pr + int(is_cloud)
 
 
 def verdict(result, secrets):
@@ -494,7 +530,8 @@ def run_review(args):
     """Run a review and return its result without printing."""
     result = dict(status="error", gate=args.gate, repo=args.repo, pr=args.pr, head=args.head,
                   reviewer="local", model="", error_kind=None, reason="", findings=[],
-                  experts=[], attempts=0, seconds=0.0, wait_seconds=0.0, run_seconds=0.0, defused=0)
+                  experts=[], attempts=0, calls_this_head=0, cloud_calls_this_pr=0,
+                  seconds=0.0, wait_seconds=0.0, run_seconds=0.0, defused=0)
     secrets = []
     if args.gate == "design":
         result["sections"] = []
@@ -502,7 +539,8 @@ def run_review(args):
     try:
         started = time.monotonic()
         (unix_path, address, credential, timeout, busy_retries, busy_backoff, busy_poll, max_wait,
-         schema, per_pr, per_week, max_diff, max_doc, max_response) = settings(args.config, result, secrets)
+         schema, cloud_per_pr, cloud_per_week, local_per_head, max_diff, max_doc,
+         max_response) = settings(args.config, result, secrets)
         if args.gate == "design" and args.doc is None:
             raise ReviewError("input", "design gate requires --doc")
         nonce = token_hex(8)
@@ -541,7 +579,9 @@ def run_review(args):
             if busy_poll is not None:
                 wait_for_slot(unix_path, address, busy_poll, max_wait, result)
             attempt = result["attempts"] + 1
-            reserve_attempt(args.ledger, redact(result, secrets), attempt, per_pr, per_week)
+            result["calls_this_head"], result["cloud_calls_this_pr"] = reserve_attempt(
+                args.ledger, redact(result, secrets), attempt, cloud_per_pr, cloud_per_week, local_per_head
+            )
             result["attempts"] = attempt
             try:
                 content = request_review(unix_path, address, credential, timeout, result["reviewer"],

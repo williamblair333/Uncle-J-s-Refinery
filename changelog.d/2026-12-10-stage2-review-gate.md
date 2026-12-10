@@ -16,4 +16,8 @@
   caps `per_pr` and `per_week` (rolling 7 days); unparseable lines count against both caps.
 - 69 offline tests (`python3 -m pytest -q docs/quality-framework/stage2/review`), fake reviewer servers,
   no network.
+- **Changed (runner PR):** caps now apply to cloud calls only, as PLAN.md says (`cloud_per_pr` 3,
+  `cloud_per_week` 40; the old `per_pr`/`per_week` keys are refused). Local calls are still logged and
+  get a runaway guard instead: `local_per_head` = 3 calls per head SHA, retries included. The result logs
+  `calls_this_head` and `cloud_calls_this_pr`; a quota error names any unreadable ledger lines. 84 tests.
 - `.gitignore`: an exception so the `review/` ignore rule doesn't hide this folder.

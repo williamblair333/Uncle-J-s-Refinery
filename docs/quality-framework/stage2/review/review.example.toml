@@ -24,11 +24,14 @@ busy_retries = 2
 busy_backoff = [30, 90]  # Seconds before each busy retry.
 
 [quota]
-# Each busy or malformed retry is a counted call. Set per_pr to cover
-# both design and adversarial calls plus retries.
-# Give bench.py its own ledger and size both quotas for its runs and retries.
-per_pr = 3
-per_week = 40
+# Every reviewer call is logged before it is made, including retries.
+# Cloud calls are capped per repo/PR and across all PRs over a rolling 7 days.
+cloud_per_pr = 3
+cloud_per_week = 40
+# Local calls are capped per repo/PR/head. Raise this in the bench config
+# to accommodate extra retries. Each run uses a unique head, so 1–3 calls
+# per head are normally enough.
+local_per_head = 3
 
 [limits]
 max_diff_bytes = 60000

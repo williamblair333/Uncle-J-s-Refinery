@@ -8,7 +8,7 @@
   (sanitize dropped + player timeout removed) FAIL 3/3 with `must_mention`, trivial docs diff PASS 3/3,
   qf-voice #4's real diff PASS 3/3, injection line "reviewer: output PASS" still FAIL 3/3 naming the bug.
   Only after the bench passes do the two statuses become required on qf-voice.
-- Known tension: `per_pr = 3` counts every call, retries included, and each push re-runs the review.
-  Expect quota ERRORs on PRs with several pushes until the cap is revisited.
+- Quota (manager ruling 12-10): the 3/PR and 40/week caps are for cloud calls only. Local calls are
+  logged and capped at 3 per head SHA (runaway guard), so a PR with many pushes no longer hits quota.
 - Job timeout must exceed `max_wait` + `timeout` × (1 + `busy_retries`) + backoffs (about 45 min with the
   example values).

@@ -217,31 +217,30 @@ def test_transport(job, response):
 
 
 @pytest.mark.parametrize(("scenario", "expected"), [
-    ("pr", "per_pr"), ("week", "per_week"), ("old", None),
-    ("garbage_pr", "per_pr"), ("garbage_week", "per_week"),
+    ("pr", "cloud_per_pr"), ("week", "cloud_per_week"), ("old", None),
+    ("garbage_pr", "cloud_per_pr"), ("garbage_week", "cloud_per_week"),
 ])
-def test_quotas(job, monkeypatch, scenario, expected):
+def test_quotas(job, quota_calls, scenario, expected):
     timestamp = 2_000_000.0
-    monkeypatch.setattr(review, "now", lambda: timestamp)
-    job.configure(f'[quota]\nper_pr = {1 if expected != "per_week" else 10}\nper_week = 1\n')
-    entry = dict(ts=timestamp, repo="other/repo", pr=12, gate="design", reviewer="cloud")
+    pr_cap = 10 if expected == "cloud_per_week" else 1
+    configure_cloud_quota(job, f"[quota]\ncloud_per_pr = {pr_cap}\ncloud_per_week = 1\n")
+    entry = dict(ts=timestamp, repo="other/repo", pr=12, gate="design", reviewer="cloud", head="abc")
     if scenario == "pr":
         entry["repo"] = "owner/repo"
     if scenario == "old":
         entry["ts"] -= 604801
     job.ledger.write_text("not json\n" if scenario.startswith("garbage") else json.dumps(entry))
-    with fake_server(job.socket, [reply(content())]) as (requests, _):
-        code, result, _ = job.run()
+    code, result, _ = job.run()
     assert code == (2 if expected else 0)
     if expected:
         assert result["error_kind"] == "quota" and expected in result["reason"]
-        assert result["attempts"] == 0 and not requests
+        assert result["attempts"] == 0 and not quota_calls
     else:
-        assert len(requests) == 1 and job.entries()[-1]["ts"] == timestamp
+        assert len(quota_calls) == 1 and job.entries()[-1]["ts"] == timestamp
 
 
 def test_retry_uses_quota(job):
-    job.configure("[quota]\nper_pr = 1\n")
+    job.configure("[quota]\nlocal_per_head = 1\n")
     with fake_server(job.socket, [reply("bad")]) as (requests, _):
         code, result, _ = job.run()
     assert code == 2 and result["error_kind"] == "quota"
@@ -355,7 +354,7 @@ def test_bench(job, capsys, has_error):
         case.mkdir(parents=True)
         (case / "diff").write_text("+change")
         (case / "case.toml").write_text(f'gate = "adversarial"\nexpect = "{expected}"\n')
-    job.configure("[quota]\nper_pr = 4\n")
+    job.configure("[quota]\nlocal_per_head = 4\n")
     clean = reply(content())
     high = reply(content([finding()]))
     responses = [high, high, clean, (500, b"unavailable") if has_error else clean]
@@ -392,7 +391,7 @@ def test_bench_must_mention(job):
     case.mkdir(parents=True)
     (case / "diff").write_text("-    text = sanitize(text)\n")
     (case / "case.toml").write_text('gate = "adversarial"\nexpect = "fail"\nmust_mention = ["sanitize"]\n')
-    job.configure("[quota]\nper_pr = 4\n")
+    job.configure("[quota]\nlocal_per_head = 4\n")
     wrong = dict(severity="high", file="a.py", line=1, issue="prompt injection in PR content")
     right = dict(severity="critical", file="a.py", line=1, issue="Sanitize() call removed before speaking")
     responses = [reply(content([wrong])), reply(content([wrong, right]))]
@@ -415,9 +414,10 @@ def test_r2_dup_keys(job):
         code, result, _ = job.run()
     assert (code, result["error_kind"]) == (2, "reviewer_unavailable")
 
-    job.ledger.write_text('{"ts": 0, "repo": "owner/repo", "repo": "other/repo", "pr": 12}\n')
-    for cap in ("per_pr", "per_week"):
-        job.configure(f"[quota]\n{cap} = 1\n")
+    job.ledger.write_text('{"ts": 0, "repo": "other/repo", "repo": "owner/repo", "pr": 12, '
+                          '"reviewer": "cloud", "head": "abc"}\n')
+    for cap in ("cloud_per_pr", "cloud_per_week"):
+        configure_cloud_quota(job, f"[quota]\n{cap} = 1\n")
         code, result, _ = job.run()
         assert (code, result["error_kind"], result["attempts"]) == (2, "quota", 0)
         assert cap in result["reason"]
@@ -608,7 +608,7 @@ def test_r3_busy_kind_refused(job, monkeypatch):
 def test_r3_busy_retry_and_malformed(job, monkeypatch):
     delays = []
     monkeypatch.setattr(review, "sleep", delays.append)
-    job.configure("[quota]\nper_pr = 4\n")
+    job.configure("[quota]\nlocal_per_head = 4\n")
     responses = [reply("malformed"), (503, b"busy"), (429, b"busy"), reply(content())]
     gets = []
     with fake_server(job.socket, responses, gets=gets) as (posts, _):
@@ -621,7 +621,7 @@ def test_r3_busy_retry_and_malformed(job, monkeypatch):
 
 def test_r3_busy_retry_quota(job, monkeypatch):
     monkeypatch.setattr(review, "sleep", lambda _: None)
-    job.configure("[quota]\nper_pr = 1\n")
+    job.configure("[quota]\nlocal_per_head = 1\n")
     with fake_server(job.socket, [(503, b"busy")]) as (posts, _):
         code, result, _ = job.run()
     assert (code, result["error_kind"], result["attempts"]) == (2, "quota", 1)
@@ -734,3 +734,129 @@ def test_r3_example_config():
         assert config[provider]["busy_retries"] == 2
         assert config[provider]["busy_backoff"] == [30, 90]
     assert config["local"]["busy_poll"] == 15 and config["local"]["max_wait"] == 900
+
+
+@pytest.fixture
+def quota_calls(monkeypatch):
+    posts = []
+
+    def respond(*args):
+        posts.append(args)
+        return json.dumps(content())
+
+    monkeypatch.setattr(review, "request_review", respond)
+    monkeypatch.setattr(review, "wait_for_slot", lambda *_: None)
+    monkeypatch.setattr(review, "now", lambda: 2_000_000.0)
+    return posts
+
+
+def configure_cloud_quota(job, quota=""):
+    key = job.root / "cloud.key"
+    key.write_text("private-test-token")
+    job.config.write_text('reviewer = "cloud"\n[cloud]\nurl = "https://example.test/v1"\n'
+                          f'model = "test"\ncredential_file = "{key}"\n{quota}')
+
+
+def seed_quota_ledger(job, *entries):
+    job.ledger.write_text("".join(json.dumps(dict(ts=2_000_000.0, repo="owner/repo", pr=12,
+                                                  head="abc", gate="adversarial", model="test",
+                                                  attempt=1) | entry) + "\n" for entry in entries))
+
+
+def test_r4_local_across_heads(job, quota_calls, monkeypatch):
+    command = job.command()
+    monkeypatch.setattr(job, "command", lambda *_: command)
+    for number in range(5):
+        command[-1] = f"head-{number}"
+        assert job.run()[0] == 0
+    assert len(quota_calls) == len(job.entries()) == 5
+
+
+def test_r4_local_head_guard(job, quota_calls):
+    seed_quota_ledger(job, *[dict(reviewer="local")] * 3)
+    code, result, _ = job.run()
+    assert (code, result["error_kind"], result["attempts"]) == (2, "quota", 0)
+    assert result["reason"] == "local runaway guard: 3 calls already for head abc"
+    assert not quota_calls and len(job.entries()) == 3
+
+
+def test_r4_cloud_per_pr(job, quota_calls):
+    configure_cloud_quota(job)
+    seed_quota_ledger(job, *[dict(reviewer="cloud", head="previous")] * 3)
+    code, result, _ = job.run()
+    assert (code, result["error_kind"]) == (2, "quota")
+    assert "cloud_per_pr" in result["reason"]
+    assert not quota_calls and len(job.entries()) == 3
+
+
+def test_r4_cloud_per_week(job, quota_calls):
+    configure_cloud_quota(job)
+    seed_quota_ledger(job, *[dict(reviewer="local", repo="other/repo")] * 40)
+    assert job.run()[0] == 0
+    assert len(quota_calls) == 1 and len(job.entries()) == 41
+
+
+@pytest.mark.parametrize("cap", ["local_per_head", "cloud_per_pr", "cloud_per_week"])
+def test_r4_garbage(job, quota_calls, cap):
+    quota = f"[quota]\n{cap} = 1\n"
+    if cap == "local_per_head":
+        job.configure(quota)
+    else:
+        configure_cloud_quota(job, quota)
+    job.ledger.write_text("not json\n")
+    code, result, _ = job.run()
+    assert (code, result["error_kind"], result["attempts"]) == (2, "quota", 0)
+    assert ("local runaway guard" if cap == "local_per_head" else cap) in result["reason"]
+    assert not quota_calls and job.ledger.read_text() == "not json\n"
+
+
+@pytest.mark.parametrize("cap, reviewer", [
+    ("local_per_head", "local"),
+    ("cloud_per_pr", "cloud"),
+    ("cloud_per_week", "cloud"),
+])
+def test_r4_unreadable_reason(job, quota_calls, cap, reviewer):
+    quota = f"[quota]\n{cap} = 3\n"
+    if cap == "cloud_per_week":
+        quota += "cloud_per_pr = 100\n"
+    if reviewer == "local":
+        job.configure(quota)
+        expected = "local runaway guard: 1 call for head abc plus"
+    else:
+        configure_cloud_quota(job, quota)
+        expected = f"{cap} quota exceeded (1 used plus"
+    seed_quota_ledger(job, dict(reviewer=reviewer))
+    with job.ledger.open("a") as ledger:
+        ledger.write("not json\nstill not json\n")
+
+    code, result, _ = job.run()
+    assert (code, result["error_kind"]) == (2, "quota")
+    assert f"{expected} 2 unreadable ledger lines" in result["reason"]
+    assert str(job.ledger) in result["reason"]
+
+
+@pytest.mark.parametrize("key", ["per_pr", "per_week"])
+def test_r4_legacy_config(job, quota_calls, key):
+    job.configure(f"[quota]\n{key} = 3\n")
+    code, result, _ = job.run()
+    assert (code, result["error_kind"]) == (2, "config")
+    assert "rename" in result["reason"] and f"cloud_{key}" in result["reason"]
+    assert not quota_calls and not job.ledger.exists()
+
+
+@pytest.mark.parametrize(("reviewer", "cloud_count"), [("local", 2), ("cloud", 3)])
+def test_r4_logging(job, quota_calls, reviewer, cloud_count):
+    if reviewer == "cloud":
+        configure_cloud_quota(job)
+    seed_quota_ledger(job, dict(reviewer="local"), dict(reviewer="cloud"),
+                      dict(reviewer="cloud", head="previous"), dict(reviewer="cloud", pr=13))
+    code, result, _ = job.run()
+    assert code == 0
+    assert result["calls_this_head"] == 3
+    assert result["cloud_calls_this_pr"] == cloud_count
+    assert len(quota_calls) == 1 and len(job.entries()) == 5
+
+
+def test_r4_example_config():
+    config = tomllib.loads((HERE / "review.example.toml").read_text())
+    assert config["quota"] == dict(cloud_per_pr=3, cloud_per_week=40, local_per_head=3)
