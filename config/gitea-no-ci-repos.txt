@@ -3,3 +3,4 @@
 # CI like Jenkins. Opt in per repository here. Entries apply to every call.
 bill/autark
 bill/qf-voice
+bill/mafski
