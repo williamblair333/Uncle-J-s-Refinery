@@ -22,6 +22,7 @@ For operators setting up, checking, or removing the Refinery’s quality-framewo
 - [Offline smoke](#offline-smoke)
 - [Recall bench](#recall-bench)
 - [Hook bench](#hook-bench)
+- [Stack-alert upgrades](#stack-alert-upgrades)
 - [Lock drift](#lock-drift)
 - [Doc claims](#doc-claims)
 - [Changelog and handoff fragments](#changelog-and-handoff-fragments)
@@ -618,6 +619,24 @@ Run `python3 scripts/hook_bench.py`. The text report begins `hook bench — last
 #### Undo
 
 Nothing installed; delete exported bundles, sample files or captured reports if you want. To undo an appended verdict, remove its entry from `bench/hook-labels.jsonl` or restore the earlier file. The temporary replay directory is cleaned up on completion. There is no cron or feature tag.
+
+## Stack-alert upgrades
+
+After Telegram approval, the poller validates each package name and requires a `git` source table for each package in `[tool.uv.sources]`. It refuses the entire upgrade if any package fails validation. It holds `<checkout>/state/uv-lock.lock` through the upgrade. If the lock stays busy for ten minutes, the poller reports it and keeps the approval for the next poll. If the approval cannot be saved, the poller sends a failure notice and stops the upgrade.
+
+- **STACK_ALERTS_WORK_DIR** selects the checkout to upgrade. It defaults to the Refinery checkout and must be an absolute path to an existing directory containing `pyproject.toml`. Both uv commands target that checkout explicitly.
+- **STACK_ALERTS_PR_MODE** defaults to 0, which locks and syncs locally with `uv sync --inexact`. Keep `--inexact` to retain langfuse and turbovecdb. Set it to 1 to lock and open or update the lockfile PR while leaving the venv alone.
+
+1. William moves the stack-alert poller cron to the agent account and sets STACK_ALERTS_PR_MODE to 1 in its environment. Set STACK_ALERTS_WORK_DIR if the agent uses a separate checkout.
+2. Approve an alert and verify that Telegram reports the lockfile PR result.
+
+For a local retry, use the by-hand command from the failure reply. Substitute the approved checkout and package names in this example, repeating `--upgrade-package` for each package.
+
+```bash
+cd "<checkout>" && uv lock --project . --upgrade-package "<package>" && uv sync --inexact --project .
+```
+
+Unset both environment variables to restore local upgrades in the default checkout. Use `git revert <commit>` to undo the implementation.
 
 ## Lock drift
 

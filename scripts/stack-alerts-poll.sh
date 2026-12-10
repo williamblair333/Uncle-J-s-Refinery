@@ -15,11 +15,15 @@ fi
 STATE_FILE="$UJ_STATE/stack-alerts-pending.json"
 LOG_FILE="$UJ_STATE/stack-alerts.log"
 ENV_FILE="$UJ_SECRETS"
-CLAUDE_BIN="${CLAUDE_BIN:-$(command -v claude 2>/dev/null || echo "claude")}"
 
 log() { printf '[%s] %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*" >> "$LOG_FILE"; }
 
 # No pending state — nothing to do
+[[ -f "$STATE_FILE" ]] || exit 0
+
+# Only one poll can consume or act on the pending reply at a time.
+exec 8>>"${STATE_FILE}.lock"
+flock -n 8 || exit 0
 [[ -f "$STATE_FILE" ]] || exit 0
 
 # Load config
@@ -27,13 +31,46 @@ log() { printf '[%s] %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*" >> "$LOG_FILE"; }
 
 source "$PROJ_ROOT/lib/notify.sh"
 
+report_upgrade() {
+  local html
+  log "Upgrade result: $1" || true
+  html=$(sed 's/\&/\&amp;/g; s/</\&lt;/g; s/>/\&gt;/g' <<< "$1")
+  notify_send_text "$html" || true
+}
+
+save_approval() {
+  local state_tmp
+  state_tmp=$(mktemp "${STATE_FILE}.XXXXXX") || return 1
+  if python3 - "$STATE_FILE" > "$state_tmp" <<'PYEOF'
+import json, sys
+with open(sys.argv[1]) as state:
+    pending = json.load(state)
+pending["approved"] = True
+print(json.dumps(pending, indent=2))
+PYEOF
+  then
+    mv -f -- "$state_tmp" "$STATE_FILE" && return 0
+  fi
+  rm -f -- "$state_tmp"
+  return 1
+}
+
 # Read state
 message_id=$(python3 -c "import sys,json; print(json.load(open(sys.argv[1]))['message_id'])" "$STATE_FILE")
 sent_at=$(python3 -c "import sys,json; print(json.load(open(sys.argv[1]))['sent_at'])" "$STATE_FILE")
-packages=$(python3 -c "import sys,json; print(json.dumps(json.load(open(sys.argv[1]))['packages']))" "$STATE_FILE")
+saved_approval=$(python3 - "$STATE_FILE" <<'PYEOF'
+import json, sys
+with open(sys.argv[1]) as state:
+    print(json.load(state).get("approved") is True)
+PYEOF
+)
 
 # Check for reply FIRST — so a click right at the expiry boundary isn't lost
-reply=$(notify_poll_reply "$message_id")
+if [[ "$saved_approval" == True ]]; then
+  reply=approved
+else
+  reply=$(notify_poll_reply "$message_id")
+fi
 
 # Only check expiry when there's no actionable reply
 if [[ "$reply" == "pending" ]]; then
@@ -66,23 +103,108 @@ case "$reply" in
     exit 0
     ;;
   approved)
-    log "User approved upgrade. Invoking Claude to upgrade packages..."
-    rm -f "$STATE_FILE"
+    work_dir=${STACK_ALERTS_WORK_DIR-"$PROJ_ROOT"}
+    pr_mode=${STACK_ALERTS_PR_MODE-0}
 
-    pkg_list=$(python3 -c "import sys,json; print(' '.join(json.loads(sys.argv[1])))" "$packages")
-    upgrade_flags=$(python3 -c "import sys,json; print(' '.join('--upgrade-package ' + p for p in json.loads(sys.argv[1])))" "$packages")
+    if [[ "$work_dir" != /* || ! -d "$work_dir" ]]; then
+      result="Upgrade refused: STACK_ALERTS_WORK_DIR must be an absolute existing directory."
+    elif [[ ! -f "$work_dir/pyproject.toml" ]]; then
+      result="Upgrade refused: missing pyproject.toml in $work_dir."
+    elif [[ "$pr_mode" != 0 && "$pr_mode" != 1 ]]; then
+      result="Upgrade refused: STACK_ALERTS_PR_MODE must be 0 or 1."
+    elif ! pkg_list=$(python3 - "$STATE_FILE" "$work_dir/pyproject.toml" <<'PYEOF'
+import json, re, sys, tomllib
+with open(sys.argv[1]) as state:
+    packages = json.load(state).get("packages")
+if not isinstance(packages, list) or not packages or any(
+    not isinstance(pkg, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", pkg)
+    for pkg in packages
+):
+    print("invalid pending package list.")
+    sys.exit(1)
+try:
+    with open(sys.argv[2], "rb") as project:
+        sources = tomllib.load(project).get("tool", {}).get("uv", {}).get("sources", {})
+except (AttributeError, OSError, ValueError):
+    print("could not read uv sources from pyproject.toml.")
+    sys.exit(1)
+allowed = {
+    name for name, source in sources.items()
+    if isinstance(source, dict) and "git" in source
+} if isinstance(sources, dict) else set()
+denied = [pkg for pkg in packages if pkg not in allowed]
+if denied:
+    print("packages without a git source in pyproject.toml: " + ", ".join(denied))
+    sys.exit(1)
+print(" ".join(packages))
+PYEOF
+    ); then
+      result="Upgrade refused: ${pkg_list:-could not validate the pending packages.}"
+    else
+      # The callback was consumed. Save its decision for retries after lock contention.
+      if [[ "$saved_approval" != True ]] && ! save_approval; then
+        report_upgrade "Upgrade failed: could not save the approval."
+        exit 0
+      fi
 
-    upgrade_prompt="Upgrade these git-tracked packages in the Uncle J's Refinery venv to their latest HEAD commits.
-Run exactly: cd $PROJ_ROOT && uv lock $upgrade_flags && uv sync --inexact
-Git is the golden reference — do not use uv pip install --upgrade.
-Then check if any commit messages for these packages require changes to CLAUDE.md.
-Respond with one sentence: what was upgraded (include short SHAs) and whether CLAUDE.md needed changes."
+      IFS=' ' read -r -a package_names <<< "$pkg_list"
+      lock_cmd=(uv lock)
+      for pkg in "${package_names[@]}"; do
+        lock_cmd+=(--upgrade-package "$pkg")
+      done
+      printf -v manual_dir '%q' "$work_dir"
+      printf -v manual 'cd %s && %s --project . && uv sync --inexact --project .' \
+        "$manual_dir" "${lock_cmd[*]}"
 
-    if ! result=$("$CLAUDE_BIN" --allowed-tools 'Bash' -p "$upgrade_prompt" 2>/dev/null); then
-      result="Upgrade command failed — check logs and run manually: cd $PROJ_ROOT && uv lock $upgrade_flags && uv sync --inexact"
+      guard_dir="$work_dir/state"
+      rc=0
+      step="uv lock guard"
+      if mkdir -p -- "$guard_dir" && exec 9>>"$guard_dir/uv-lock.lock"; then
+        if flock -E 75 -w 600 9; then
+          if (cd -- "$work_dir" && "${lock_cmd[@]}" --project "$work_dir") \
+              >> "$LOG_FILE" 2>&1 8>&- 9>&-; then
+            if [[ "$pr_mode" == 1 ]]; then
+              step="uv-lock-pr open"
+              if pr_output=$(UV_LOCK_HELD=1 python3 "$PROJ_ROOT/scripts/uv-lock-pr.py" \
+                  --repo "$work_dir" open 2>>"$LOG_FILE" 8>&- 9>&-); then
+                result="🔧 Upgraded $pkg_list; ${pr_output%%$'\n'*}"
+              else
+                rc=$?
+              fi
+              log "uv-lock-pr output: $pr_output" || true
+            else
+              step="uv sync --inexact"
+              if (cd -- "$work_dir" && uv sync --inexact --project "$work_dir") \
+                  >> "$LOG_FILE" 2>&1 8>&- 9>&-; then
+                result="🔧 Upgraded $pkg_list (uv lock + uv sync --inexact in $work_dir)"
+              else
+                rc=$?
+              fi
+            fi
+          else
+            rc=$?
+            step="uv lock"
+          fi
+        else
+          rc=$?
+          if [[ "$rc" == 75 ]]; then
+            result="Upgrade busy: waiting for the uv lock timed out. Will retry next poll."
+            report_upgrade "$result"
+            exit 0
+          fi
+        fi
+        exec 9>&-
+      else
+        rc=$?
+      fi
+      if (( rc != 0 )); then
+        result="Upgrade failed ($step, exit $rc) — run by hand: $manual"
+      fi
     fi
 
-    log "Upgrade result: $result"
-    notify_send_text "🔧 $result" || true
+    if ! rm -f -- "$STATE_FILE"; then
+      result="$result"$'\n'"Could not clear the pending upgrade state."
+    fi
+    report_upgrade "$result"
     ;;
 esac
