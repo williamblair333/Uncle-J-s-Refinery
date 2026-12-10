@@ -1,0 +1,1 @@
+- 2026-12-10 QF: gates take the Gitea URL from the environment (no private IP default). Spore re-vendor adds `GITEA_URL: ${{ gitea.server_url }}` to the floor step.

@@ -7,7 +7,6 @@ import tomllib
 from urllib.parse import quote
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
-DEFAULT_GITEA_URL = "http://10.0.0.100:3000"
 PASS = "PASS"
 FAIL = "FAIL"
 NOT_CONFIGURED = "NOT-CONFIGURED"
@@ -46,11 +45,22 @@ class NoRedirects(HTTPRedirectHandler):
         return None
 
 
+def gitea_base_url():
+    for name in ("GITEA_URL", "GITEA_SERVER_URL", "GITHUB_SERVER_URL"):
+        value = os.environ.get(name, "").strip()
+        if value:
+            base_url = value.rstrip("/")
+            if base_url.startswith(("http://", "https://")):
+                return base_url
+            break
+    raise ValueError("no Gitea URL: set GITEA_URL")
+
+
 def gitea_get(path, *, response_headers=None):
+    base_url = gitea_base_url()
     token = os.environ["GITEA_TOKEN"]
     if not token.strip():
         raise ValueError("Empty GITEA_TOKEN")
-    base_url = os.environ.get("GITEA_URL", DEFAULT_GITEA_URL).rstrip("/")
     request = Request(
         base_url + path,
         headers={"Authorization": f"token {token}", "Accept": "application/json"},

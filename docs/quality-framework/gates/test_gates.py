@@ -3,7 +3,9 @@
 from contextlib import redirect_stdout
 from hashlib import sha256
 from io import BytesIO, StringIO
+import os
 from pathlib import Path
+import re
 import string
 import subprocess
 import sys
@@ -13,7 +15,46 @@ import unittest
 from unittest.mock import Mock, patch
 from urllib.error import HTTPError
 
-from . import budget, fast_tests, leak_scan as secret_scan, run_all, waivers
+from . import budget, common, fast_tests, leak_scan as secret_scan, run_all, waivers
+
+
+class GiteaURLTests(unittest.TestCase):
+    def test_url_precedence_and_normalization(self):
+        env = {
+            "GITEA_URL": "  https://explicit.example/  ",
+            "GITEA_SERVER_URL": "https://gitea.example/",
+            "GITHUB_SERVER_URL": "http://actions.example/",
+        }
+        with patch.dict(os.environ, env, clear=True):
+            self.assertEqual(common.gitea_base_url(), "https://explicit.example")
+            os.environ["GITEA_URL"] = "  "
+            self.assertEqual(common.gitea_base_url(), "https://gitea.example")
+            del os.environ["GITEA_SERVER_URL"]
+            self.assertEqual(common.gitea_base_url(), "http://actions.example")
+
+    def test_missing_url(self):
+        with patch.dict(os.environ, {}, clear=True):
+            with self.assertRaisesRegex(ValueError, "^no Gitea URL: set GITEA_URL$"):
+                common.gitea_base_url()
+
+    def test_invalid_url(self):
+        env = {
+            "GITEA_URL": "ftp://gitea.example",
+            "GITEA_SERVER_URL": "https://gitea.example",
+        }
+        with patch.dict(os.environ, env, clear=True):
+            with self.assertRaisesRegex(ValueError, "^no Gitea URL: set GITEA_URL$"):
+                common.gitea_base_url()
+
+    def test_gate_files_have_no_private_ipv4_literals(self):
+        octet = rb"\.[0-9]{1,3}"
+        prefixes = (rb"10" + octet, rb"172\.(?:1[6-9]|2[0-9]|3[01])", rb"192\.168")
+        pattern = re.compile(
+            rb"(?<![0-9.])(?:" + b"|".join(prefixes) + rb")" + octet * 2 + rb"(?![0-9])"
+        )
+        for path in Path(__file__).resolve().parent.rglob("*"):
+            if path.is_file():
+                self.assertIsNone(pattern.search(path.read_bytes()), str(path))
 
 
 class GateTestCase(unittest.TestCase):
@@ -708,6 +749,20 @@ class WaiverTests(GateTestCase):
         self.assertIn("waived checks: lint", text)
         self.assertTrue(waivers.waived("lint"))
         self.assertFalse(waivers.waived("lint-extra"))
+
+    def test_missing_url_fails_without_network(self):
+        self.write_waiver()
+        self.set_head(self.commit("Add waiver"))
+        with patch.dict(os.environ, {}, clear=True):
+            with patch.object(common, "build_opener") as opener:
+                code, reason = self.invoke(waivers.main, self.args)
+        opener.assert_not_called()
+        self.assertEqual(code, 1)
+        self.assertEqual(
+            reason,
+            "FAIL waivers: lint.toml: cannot verify bill approval: "
+            "no Gitea URL (set GITEA_URL)",
+        )
 
     def test_expired_unused_waiver_invalidates_all_waivers(self):
         self.write_waiver()
