@@ -21,3 +21,8 @@
   get a runaway guard instead: `local_per_head` = 3 calls per head SHA, retries included. The result logs
   `calls_this_head` and `cloud_calls_this_pr`; a quota error names any unreadable ledger lines. 84 tests.
 - `.gitignore`: an exception so the `review/` ignore rule doesn't hide this folder.
+- **Added (runner PR):** `stage2/review/deploy/` — `qf-review.yml` (qf-voice workflow template: BASE-commit
+  judge, diff as data, `--network none --read-only --cap-drop ALL` container, design job passes when
+  `docs/design.md` is unchanged), `qf-review-bridge.service` (socat as `ci-qfgate`, system unit, hardened,
+  max 2 connections to Heretic), `test_deploy.py` (12 lint tests). README "Deploy on the host" with by-hand
+  install and undo. 96 tests.

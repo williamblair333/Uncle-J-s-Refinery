@@ -102,6 +102,55 @@ python3 -m pytest -q docs/quality-framework/stage2/review
 ```
 
 The tests use fake reviewer servers on a unix socket and on localhost. They need no network and no model.
+`deploy/test_deploy.py` lints the workflow template and the bridge unit: sandbox flags, mounts, base-commit
+judge, no `${{ }}` in shell, and that the socket path agrees between the two.
+
+## Deploy on the host
+
+`deploy/` holds the two host pieces:
+
+- `qf-review.yml`: the template for qf-voice's `.gitea/workflows/qf-review.yml`. It runs on the runner
+  labelled `qf-review`. Each job fetches the PR, takes `.quality/review/` and `.quality/review.toml` from the
+  BASE commit, and pipes them with the diff into a `--network none --read-only --cap-drop ALL` container.
+  The design job passes at once when `docs/design.md` is unchanged, so both contexts can be required.
+- `qf-review-bridge.service`: a system unit that runs socat as `ci-qfgate`. It listens on
+  `/var/lib/ci-qfgate/qf-review/heretic.sock` and forwards to Heretic on 127.0.0.1:8090, at most 2
+  connections at once. The job's container root maps to `ci-qfgate`, so only those jobs can open the socket.
+  The quota ledger sits in the same `ci-qfgate`-only folder. It isn't a `ci-qfgate` user unit, because
+  lingering `ci-qfgate` would also start the user-level `docker.service` in its home, a second rootless
+  daemon next to `ci-docker-qfgate.service`.
+
+Install the bridge by hand (root):
+
+```bash
+sudo install -d -o ci-qfgate -g ci-qfgate -m 0700 /var/lib/ci-qfgate/qf-review
+sudo install -o ci-qfgate -g ci-qfgate -m 0600 /dev/null /var/lib/ci-qfgate/qf-review/review-quota.jsonl
+sudo install -m 0644 docs/quality-framework/stage2/review/deploy/qf-review-bridge.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now qf-review-bridge.service
+```
+
+Check it: `systemctl is-active qf-review-bridge` prints `active`, and
+`sudo runuser -u agent -- test -w /var/lib/ci-qfgate/qf-review/heretic.sock` exits non-zero.
+
+Take it out:
+
+```bash
+sudo systemctl disable --now qf-review-bridge.service
+sudo rm /etc/systemd/system/qf-review-bridge.service
+sudo systemctl daemon-reload
+sudo cp /var/lib/ci-qfgate/qf-review/review-quota.jsonl ~/review-quota.backup.jsonl   # keep the counts
+sudo rm -r /var/lib/ci-qfgate/qf-review
+```
+
+When Heretic is stopped (game or freeplay mode) the bridge stays up: socat accepts, the TCP connect fails,
+and the job ends in `ERROR qf-review/<gate>: ... reviewer_unavailable`, never in FAIL. The bridge restarts
+itself (`Restart=always`) and comes back after a reboot (`WantedBy=multi-user.target`).
+
+Residual risk: a PR that edits its own `qf-review.yml` runs that yaml on this runner, so it can call the
+socket directly or edit the ledger. It still can't merge (`.gitea/**` is protected). Today that costs Heretic
+load and resets local per-head counts. Before `reviewer = "cloud"` is turned on, move the counting into a
+host-side proxy that jobs can't reach.
 
 ## Undo
 

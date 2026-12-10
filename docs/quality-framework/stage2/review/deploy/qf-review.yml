@@ -1,0 +1,93 @@
+# TEMPLATE for qf-voice's .gitea/workflows/qf-review.yml (QF Stage 2, gates b and c). Copy it verbatim;
+# .gitea/** is protected there, so the copy lands by break-glass.
+# The JUDGE (review.py, prompts, .quality/review.toml) comes from the PR's BASE commit, never the head.
+# The PR's diff and design doc go in as data only; nothing from the PR is executed. The reviewer runs in a
+# --network none container whose only way out is the Heretic socket (qf-review-bridge.service, a ci-qfgate
+# user unit). Exit codes: 0 PASS, 1 FAIL, 2 ERROR. ERROR (reviewer down, busy, quota, malformed) is not a
+# judgement on the code, but it blocks the same way; see stage2/review/README.md.
+# Contexts: `QF review / adversarial (pull_request)` and `QF review / design (pull_request)`. The design job
+# always reports; it passes at once when docs/design.md is unchanged, so both contexts can be required.
+# timeout-minutes 50 = max_wait 900 + 3 calls x timeout 600 + 120 s busy backoff, plus margin.
+name: QF review
+on: [pull_request]
+jobs:
+  adversarial:
+    runs-on: qf-review
+    timeout-minutes: 50
+    steps:
+      - name: fetch the PR head and the base, take the judge from the BASE commit
+        env:
+          TOKEN: ${{ gitea.token }}
+          SERVER: ${{ gitea.server_url }}
+          REPO: ${{ gitea.repository }}
+          PR: ${{ gitea.event.pull_request.number }}
+          BASE_SHA: ${{ gitea.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ gitea.event.pull_request.head.sha }}
+        run: |
+          set -eu
+          h="Authorization: token $TOKEN"
+          git init -q src && cd src
+          git -c http.extraHeader="$h" fetch -q "$SERVER/$REPO.git" "refs/pull/$PR/head" main
+          git cat-file -e "$HEAD_SHA^{commit}" && git cat-file -e "$BASE_SHA^{commit}"
+          mkdir -p ../in
+          git archive "$BASE_SHA" .quality/review .quality/review.toml | tar -x -C ../in
+          git diff "$BASE_SHA...$HEAD_SHA" > ../in/pr.diff
+          echo "judge from base $BASE_SHA"
+      - name: adversarial review (gate c)
+        env:
+          REPO: ${{ gitea.repository }}
+          PR: ${{ gitea.event.pull_request.number }}
+          HEAD_SHA: ${{ gitea.event.pull_request.head.sha }}
+        run: |
+          set -eu
+          tar -c -C in . | docker run --rm -i --network none --read-only --cap-drop ALL \
+            --security-opt no-new-privileges --pull never --tmpfs /in:rw,size=16m \
+            -v /var/lib/ci-qfgate/qf-review/heretic.sock:/run/qf-review/heretic.sock \
+            -v /var/lib/ci-qfgate/qf-review/review-quota.jsonl:/ledger.jsonl \
+            local/mx-runner:25 sh -c 'tar -x -C /in && exec python3 -I -B /in/.quality/review/review.py \
+              --gate adversarial --config /in/.quality/review.toml --diff /in/pr.diff --ledger /ledger.jsonl \
+              --repo "$1" --pr "$2" --head "$3"' sh "$REPO" "$PR" "$HEAD_SHA"
+
+  design:
+    runs-on: qf-review
+    timeout-minutes: 50
+    steps:
+      - name: fetch the PR head and the base, take the judge from the BASE commit
+        env:
+          TOKEN: ${{ gitea.token }}
+          SERVER: ${{ gitea.server_url }}
+          REPO: ${{ gitea.repository }}
+          PR: ${{ gitea.event.pull_request.number }}
+          BASE_SHA: ${{ gitea.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ gitea.event.pull_request.head.sha }}
+        run: |
+          set -eu
+          h="Authorization: token $TOKEN"
+          git init -q src && cd src
+          git -c http.extraHeader="$h" fetch -q "$SERVER/$REPO.git" "refs/pull/$PR/head" main
+          git cat-file -e "$HEAD_SHA^{commit}" && git cat-file -e "$BASE_SHA^{commit}"
+          mkdir -p ../in
+          git archive "$BASE_SHA" .quality/review .quality/review.toml | tar -x -C ../in
+          if git diff --quiet "$BASE_SHA...$HEAD_SHA" -- docs/design.md; then
+            touch ../in/unchanged
+          else
+            git diff "$BASE_SHA...$HEAD_SHA" > ../in/pr.diff
+            git show "$HEAD_SHA:docs/design.md" > ../in/design.md || touch ../in/deleted
+          fi
+          echo "judge from base $BASE_SHA"
+      - name: design review (gate b)
+        env:
+          REPO: ${{ gitea.repository }}
+          PR: ${{ gitea.event.pull_request.number }}
+          HEAD_SHA: ${{ gitea.event.pull_request.head.sha }}
+        run: |
+          set -eu
+          if [ -e in/unchanged ]; then echo "PASS qf-review/design: docs/design.md unchanged"; exit 0; fi
+          if [ -e in/deleted ]; then echo "ERROR qf-review/design: docs/design.md deleted"; exit 2; fi
+          tar -c -C in . | docker run --rm -i --network none --read-only --cap-drop ALL \
+            --security-opt no-new-privileges --pull never --tmpfs /in:rw,size=16m \
+            -v /var/lib/ci-qfgate/qf-review/heretic.sock:/run/qf-review/heretic.sock \
+            -v /var/lib/ci-qfgate/qf-review/review-quota.jsonl:/ledger.jsonl \
+            local/mx-runner:25 sh -c 'tar -x -C /in && exec python3 -I -B /in/.quality/review/review.py \
+              --gate design --config /in/.quality/review.toml --diff /in/pr.diff --doc /in/design.md \
+              --ledger /ledger.jsonl --repo "$1" --pr "$2" --head "$3"' sh "$REPO" "$PR" "$HEAD_SHA"
