@@ -19,8 +19,7 @@
 set -uo pipefail
 
 ROOT="${QF_BREAK_GLASS_AUDIT_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
-OWNER=bill
-REPOS=${QF_AUDIT_REPOS:-Uncle-J-s-Refinery,spore}
+REPOS_FILE=${QF_AUDIT_REPOS_FILE:-$ROOT/config/qf-audit-repos.txt}
 DAYS=${QF_AUDIT_DAYS:-14}
 GITEA=${QF_AUDIT_GITEA:-http://10.0.0.100:3000}
 STATE=${QF_AUDIT_STATE:-$HOME/.local/state/quality-framework}
@@ -89,19 +88,35 @@ audit_owner() {
   fi
 }
 
-audit_owner "$OWNER" "$REPOS"
-audit_owner qf-canary qf-restore-canary,qf-a2-canary-gates \
-  --scoped-required "qf-canary=qf-canary/qf-a2-canary-gates: QF gate / *"
+[[ -f "$REPOS_FILE" ]] && repo_config=$(cat -- "$REPOS_FILE") || fail "can't read repo config $REPOS_FILE"
+audit_owners=()
+line_number=0
+while read -r owner repos glob; do
+  ((line_number += 1))
+  [[ -z "$owner" || "$owner" = \#* ]] && continue
+  [[ -n "$repos" && "$owner" != */* && "$owner$repos$glob" != *\#* ]] ||
+    fail "malformed repo config $REPOS_FILE at line $line_number"
+  if [[ "$owner" = bill ]]; then
+    repos=${QF_AUDIT_REPOS:-$repos}
+  fi
+  scoped=()
+  if [[ -n "$glob" ]]; then
+    scoped=(--scoped-required "$owner=$glob")
+  fi
+  audit_owner "$owner" "$repos" "${scoped[@]}"
+  audit_owners+=("$owner")
+done <<< "$repo_config"
+[[ ${#audit_owners[@]} -gt 0 ]] || fail "no owners in repo config $REPOS_FILE"
 
 # New keys and the alert text; the JSON and the seen-list go in as argv paths (no secrets in them).
-python3 -I - "$work" "$OWNER" "$SEEN" <<'PYCODE' || fail "couldn't read the audit's JSON"
+python3 -I - "$work" "$SEEN" "${audit_owners[@]}" <<'PYCODE' || fail "couldn't read the audit's JSON"
 import json, sys
 from pathlib import Path
 
-work, owner, seen_path = sys.argv[1:]
+work, seen_path, *owners = sys.argv[1:]
 work = Path(work)
 flagged = []
-for audit_owner in (owner, "qf-canary"):
+for audit_owner in owners:
     flagged.extend(json.loads((work / f"{audit_owner}.json").read_text(encoding="utf-8")))
 seen = set(Path(seen_path).read_text(encoding="utf-8").splitlines())
 new_keys = set()

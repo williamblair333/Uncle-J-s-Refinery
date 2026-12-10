@@ -1,0 +1,1 @@
+- 2026-12-10 QF: audit repo list is config/qf-audit-repos.txt. AT7-B adds `agent-bot qf-at7b-canary` for the test window and removes it at teardown (second PR).
