@@ -128,9 +128,8 @@ def evaluate(argv, get):
         if get is gitea_get:
             try:
                 gitea_base_url()
-            except ValueError:
-                return FAIL, (f"{files[0].name}: cannot verify bill approval: "
-                              "no Gitea URL (set GITEA_URL)")
+            except ValueError as exc:
+                return FAIL, f"{files[0].name}: cannot verify bill approval: {exc}"
         path = f"{repo_endpoint(args.owner, args.repo)}/pulls/{args.pr}/reviews"
         try:
             approved = any(

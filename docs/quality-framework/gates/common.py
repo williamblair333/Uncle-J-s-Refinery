@@ -4,7 +4,7 @@ import argparse
 import json
 import os
 import tomllib
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 PASS = "PASS"
@@ -48,11 +48,20 @@ class NoRedirects(HTTPRedirectHandler):
 def gitea_base_url():
     for name in ("GITEA_URL", "GITEA_SERVER_URL", "GITHUB_SERVER_URL"):
         value = os.environ.get(name, "").strip()
-        if value:
-            base_url = value.rstrip("/")
-            if base_url.startswith(("http://", "https://")):
-                return base_url
-            break
+        if not value:
+            continue
+        error = f"invalid Gitea URL in {name}"
+        try:
+            parsed = urlsplit(value)
+        except ValueError:
+            raise ValueError(f"{error}: malformed URL") from None
+        if parsed.scheme not in ("http", "https"):
+            raise ValueError(f"{error}: expected http or https")
+        if parsed.username is not None or parsed.password is not None:
+            raise ValueError(f"{error}: credentials in the URL are not allowed")
+        if not parsed.hostname:
+            raise ValueError(f"{error}: no host")
+        return value.rstrip("/")
     raise ValueError("no Gitea URL: set GITEA_URL")
 
 
