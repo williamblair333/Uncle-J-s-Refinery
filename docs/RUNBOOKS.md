@@ -29,6 +29,7 @@ For operators setting up, checking, or removing the Refinery’s quality-framewo
 - [Idempotence gate](#idempotence-gate)
 - [sudo-handoff-check Stop hook](#sudo-handoff-check-stop-hook)
 - [Memweave WAL](#memweave-wal)
+- [Telegram work spool](#telegram-work-spool)
 
 ## Must-act alerts
 
@@ -853,3 +854,55 @@ Each run can write up to 8 MiB across all destinations. A dream written to both 
 Run `bash scripts/dream-pull.sh` by hand and check `state/dream-pull.log` for copy counts and refusal details. Refusals generate one summary alert per run. A refused source directory counts as one refusal. Alert commands have a 30-second timeout. A run that finds the log locked records a skip and exits 0. A missing or stale dream exits 1 and triggers a separate alert once per local calendar day. To pause copying, add a line containing `dream-pull` to `state/disabled-features`.
 
 To undo the installation, run `crontab -e` as bill and remove the line ending in `# dream-pull`.
+
+## Telegram work spool
+
+When `TG_WORK_SPOOL_DIR` is set, the Telegram poller queues sanitized `/work`
+prompts after the existing chat allow-list, age, and rate-limit checks. Telegram
+gets a queue ID. The agent user's timer claims at most one job per run, runs
+Claude in the agent's clone, scans and escapes the reply, and sends it through
+the notification backend to the job's chat. With the variable unset, the poller
+uses its existing inline route and the drainer exits immediately.
+
+| Setting | Where | Value |
+| --- | --- | --- |
+| `TG_WORK_SPOOL_DIR` | Poller and drainer | The same absolute, real spool directory. An empty value is invalid. |
+| `AGENT_WORK_CLONE` | Drainer | Absolute path to the agent's own Git clone, outside William's checkout. |
+| `PROJ_ROOT` | Drainer | Absolute path to William's checkout. Defaults to the checkout containing the wrapper. Set it explicitly when running the wrapper from the agent's clone. |
+| `WORK_SPOOL_WRITER_UID` | Drainer | Numeric UID of the poller. Defaults to the UID of `uj-notify` and fails closed if that user is unknown. |
+| `WORK_SPOOL_TIMEOUT` | Drainer | Positive whole seconds. Defaults to 1800. |
+| `CLAUDE_BIN` | Drainer | Optional executable override. Defaults to `claude` on the service's PATH. |
+| `TELEGRAM_BOT_TOKEN` | Drainer | Supply through the agent service's private environment for the existing notification backend. The destination comes from the job. |
+
+### Enable the handoff
+
+1. William creates the spool with mode `2770`, owner `uj-notify`, and group
+   `agent` using `sudo install -d -m 2770 -o uj-notify -g agent "<spool-dir>"`.
+   The setgid bit gives new files the directory's group. **The agent account
+   can create files in this directory through its group access.** The
+   drainer's file UID check is the control that prevents those files from
+   reaching Claude. Use distinct poller and drainer accounts.
+2. As the agent user, create `~/.config/systemd/user/work-spool-drain.service`
+   with `Type=oneshot`, `ExecStart=<agent-clone>/scripts/work-spool-drain.sh`,
+   and `EnvironmentFile=<private-env-file>` under `[Service]`. Set the
+   drainer variables above in that file, restrict it to mode `0600`, and make
+   Claude's subscription login available to the agent.
+   Create `~/.config/systemd/user/work-spool-drain.timer` with
+   `OnCalendar=minutely` under `[Timer]` and `WantedBy=timers.target` under
+   `[Install]`, then run
+   `systemctl --user daemon-reload` and
+   `systemctl --user enable --now work-spool-drain.timer` as the agent user.
+3. Once the gateway poller runs as `uj-notify`, set `TG_WORK_SPOOL_DIR` in its
+   cron environment. Send an authorized `/work` message and check for the queue
+   ID, reply, and an entry in `<spool-dir>/done/`. Use
+   `journalctl --user -u work-spool-drain.service` for drainer diagnostics.
+
+Each completed run retains the latest 50 entries in each of `<spool-dir>/done/` and
+`<spool-dir>/failed/`. Entries with an unexpected owner or an invalid filename are left
+in place and logged. Recognized, writer-owned invalid files go to `<spool-dir>/failed/`.
+If a run is interrupted after claiming a job, check `<spool-dir>/processing/` before
+deciding whether to requeue it. Claude may already have acted on the prompt.
+
+To undo, unset `TG_WORK_SPOOL_DIR` in the poller's cron environment. This
+restores inline execution under the poller's current account. Disable the
+agent timer separately if it should stop consuming jobs already queued.
