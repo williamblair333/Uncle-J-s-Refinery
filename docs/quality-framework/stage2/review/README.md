@@ -106,17 +106,32 @@ python3 -m pytest -q docs/quality-framework/stage2/review
 ```
 
 The tests use fake reviewer servers on a unix socket and on localhost. They need no network and no model.
-`deploy/test_deploy.py` lints the workflow template and the bridge unit: sandbox flags, mounts, base-commit
-judge, no `${{ }}` in shell, and that the socket path agrees between the two.
+`deploy/test_deploy.py` lints the workflow template, the runner config and the bridge unit: no docker in the
+workflow, no extra mounts, base-commit judge, no `${{ }}` in shell, and that the socket path agrees between
+all three.
 
 ## Deploy on the host
 
-`deploy/` holds the two host pieces:
+`deploy/` holds the three host pieces:
 
 - `qf-review.yml`: the template for qf-voice's `.gitea/workflows/qf-review.yml`. It runs on the runner
   labelled `qf-review`. Each job fetches the PR, takes `.quality/review/` and `.quality/review.toml` from the
-  BASE commit, and pipes them with the diff into a `--network none --read-only --cap-drop ALL` container.
+  BASE commit, and runs `review.py` directly in the job container with `python3 -I -B`.
   The design job passes at once when `docs/design.md` is unchanged, so both contexts can be required.
+- `runner-config.yaml`: the config of the `qf-review-voice` runner. Jobs run on the rootless `ci-qfgate`
+  daemon, the same as the gate B runners. Jobs get one host path, `/var/lib/ci-qfgate/qf-review`, mounted at
+  `/run/qf-review`. It holds the Heretic socket and the quota ledger. Container root in a job maps to
+  `ci-qfgate`, so the job can open the 0600 socket.
+
+**The docker daemon socket never enters a job.** The daemon is shared with other repos' gate jobs, and a PR
+runs its own HEAD workflow (see below). A job that could reach the daemon could tamper with those jobs.
+`runner-config.yaml` mounts only the qf-review dir, and `test_deploy.py` fails if the workflow mentions docker
+or adds containers, services or volumes.
+
+What this gives up: an earlier draft ran `review.py` in a second `--network none` container inside the job.
+That needed the daemon socket in the job, so it's gone. The job has the same network as any gate job. That's
+acceptable here because `review.py` comes from BASE and nothing from the PR is executed. Rootless docker also
+blocks the host loopback by default, so Heretic on 127.0.0.1:8090 is reachable only through the socket.
 - `qf-review-bridge.service`: a system unit that runs socat as `ci-qfgate`. It listens on
   `/var/lib/ci-qfgate/qf-review/heretic.sock` and forwards to Heretic on 127.0.0.1:8090, at most 2
   connections at once. The job's container root maps to `ci-qfgate`, so only those jobs can open the socket.
@@ -154,11 +169,15 @@ itself (`Restart=always`) and comes back after a reboot (`WantedBy=multi-user.ta
 ### What this doesn't protect
 
 Gitea runs the workflow file from the PR's HEAD, not from main. So a PR that edits
-`.gitea/workflows/qf-review.yml` runs its own steps on the `qf-review` runner, as `ci-qfgate`. Those steps can:
+`.gitea/workflows/qf-review.yml` runs its own steps on the `qf-review` runner: a shell in a job container, as
+`ci-qfgate`'s container root, with the qf-review dir mounted. Those steps can:
 
 - post a green `QF review / …` status for that head commit;
 - add lines to the quota ledger, or empty it;
-- use the Heretic socket directly (still at most 2 connections, through socat).
+- use the Heretic socket directly (still at most 2 connections, through socat);
+- use the job's network, like any gate job.
+
+They can't reach the docker daemon, other jobs or any other host path (`runner-config.yaml`).
 
 Such a PR can never merge, because qf-voice's main protects `.gitea/workflows/**`. Merge safety rests on that
 one pattern staying in qf-voice's `protected_file_patterns`. Take it out and a PR can make its own review
