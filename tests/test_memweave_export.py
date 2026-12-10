@@ -288,6 +288,88 @@ def test_export_project_refuses_listed_project(project_exports):
     assert not out.exists()
 
 
+ANATOMY_LAB = "-opt-proj-anatomy-lab"
+
+
+@pytest.fixture
+def anatomy_lab_exports(project_exports):
+    projects, out, exclude_file = project_exports
+    names = (f"{ANATOMY_LAB}-inventions", f"{ANATOMY_LAB}--claude-worktrees-x",
+             f"{ANATOMY_LAB}x")
+    for name in names:
+        directory = projects / name
+        directory.mkdir()
+        _session(directory, name, [projects], text=f"{name} project conversation ")
+    return projects, out, exclude_file, names
+
+
+def test_export_all_projects_skips_excluded_project_children(anatomy_lab_exports):
+    from export_transcripts import export_all_projects
+
+    projects, out, exclude_file, (subfolder, worktree, sibling) = anatomy_lab_exports
+    exclude_file.write_text(f"{ANATOMY_LAB}\n")
+
+    assert export_all_projects(projects_root=projects, out_workspace=out) == (3, 0, 0, 0, 3)
+    mem = out / "memory"
+    assert not (mem / f"{subfolder}.md").exists()
+    assert not (mem / f"{worktree}.md").exists()
+    assert (mem / f"{sibling}.md").is_file()
+
+
+def test_export_all_projects_purges_excluded_project_children(anatomy_lab_exports):
+    projects, out, exclude_file, (subfolder, worktree, sibling) = anatomy_lab_exports
+    exclude_file.write_text("# Initially allow all projects\n")
+    first = _run_export(out, "--all-projects")
+    assert first.returncode == 0, first.stderr
+    mem = out / "memory"
+    # Remove the sources so the purge can only identify these docs by metadata.
+    for name in (subfolder, worktree, sibling):
+        assert f"_project: {name} · date: " in (mem / f"{name}.md").read_text(encoding="utf-8")
+        (projects / name / f"{name}.jsonl").unlink()
+        (projects / name).rmdir()
+    exclude_file.write_text(f"{ANATOMY_LAB}\n")
+
+    result = _run_export(out, "--all-projects")
+    assert result.returncode == 0, result.stderr
+    assert "removed 2 stale markdown file(s)" in result.stdout
+    assert not (mem / f"{subfolder}.md").exists()
+    assert not (mem / f"{worktree}.md").exists()
+    assert (mem / f"{sibling}.md").is_file()
+
+
+def test_export_project_refuses_excluded_project_child(anatomy_lab_exports):
+    _, out, exclude_file, (subfolder, _, _) = anatomy_lab_exports
+    exclude_file.write_text(f"{ANATOMY_LAB}\n")
+
+    result = _run_export(out, f"--project={subfolder}")
+    assert result.returncode == 3, result.stderr
+    assert f"project {subfolder!r} is excluded" in result.stderr
+    assert not out.exists()
+
+
+def test_default_exclusions_cover_anatomy_lab_roots(monkeypatch):
+    from export_transcripts import load_excluded_projects
+
+    monkeypatch.delenv("MEMWEAVE_EXCLUDE_FILE", raising=False)
+    assert {ANATOMY_LAB, "-opt-proj-worktrees-anatomy-lab"} <= load_excluded_projects()
+
+
+@pytest.mark.parametrize(
+    ("name", "excluded", "expected"),
+    [
+        (ANATOMY_LAB, {ANATOMY_LAB}, True),
+        (f"{ANATOMY_LAB}-inventions", {ANATOMY_LAB}, True),
+        (f"{ANATOMY_LAB}x", {ANATOMY_LAB}, False),
+        (ANATOMY_LAB, set(), False),
+    ],
+    ids=["exact", "child", "bare-prefix", "empty"],
+)
+def test_is_excluded(name, excluded, expected):
+    from export_transcripts import is_excluded
+
+    assert is_excluded(name, excluded) is expected
+
+
 @pytest.mark.parametrize("unreadable", [False, True], ids=["missing", "unreadable"])
 def test_export_all_projects_refuses_without_readable_list(project_exports, unreadable):
     projects, out, exclude_file = project_exports

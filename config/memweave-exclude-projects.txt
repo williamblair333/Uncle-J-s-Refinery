@@ -1,4 +1,7 @@
 # Keep these Claude Code projects out of shared memory and its off-site copy.
 # List one project directory name per line. A # starts a comment.
+# Each entry also covers every subfolder and in-repo worktree (entry + "-...").
+# Worktrees must live under one of the listed roots to be covered.
 # If this file is missing, --all-projects refuses to export.
 -opt-proj-anatomy-lab
+-opt-proj-worktrees-anatomy-lab

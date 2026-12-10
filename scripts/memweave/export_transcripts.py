@@ -173,12 +173,18 @@ def load_excluded_projects(path=EXCLUDE_FILE) -> set[str]:
     return {name for name in names if name}
 
 
+def is_excluded(name: str, excluded: set[str]) -> bool:
+    # Claude Code flattens paths, so this can also exclude a sibling named
+    # entry + "-something". Over-excluding is the safe direction.
+    return any(name == entry or name.startswith(entry + "-") for entry in excluded)
+
+
 def export_project(project, *, projects_root=PROJECTS_ROOT, out_workspace=DEFAULT_WORKSPACE,
                    limit=None, min_chars=200):
     """Export one project's transcripts unless the project is excluded."""
     excluded = load_excluded_projects()
     proj_dir = Path(projects_root).expanduser() / project
-    if proj_dir.name in excluded or proj_dir.resolve().name in excluded:
+    if is_excluded(proj_dir.name, excluded) or is_excluded(proj_dir.resolve().name, excluded):
         raise ProjectExclusionError(f"project {project!r} is excluded from shared memory")
     return _export_project(project, proj_dir, out_workspace, limit, min_chars)
 
@@ -273,7 +279,7 @@ def _purge_excluded_docs(mem_dir, excluded):
             if not metadata.startswith("_project: ") or not metadata.endswith("_"):
                 continue
             project = metadata[len("_project: "):-1].partition(" · date: ")[0]
-            if project in excluded:
+            if is_excluded(project, excluded):
                 doc.unlink(missing_ok=True)
                 removed += 1
         except OSError as exc:
@@ -289,7 +295,8 @@ def export_all_projects(*, projects_root=PROJECTS_ROOT, out_workspace=DEFAULT_WO
     root = Path(projects_root).expanduser()
     project_dirs = sorted(p for p in root.iterdir() if p.is_dir())
     skipped = {p.name for p in project_dirs
-               if p.name in excluded or (excluded and p.resolve().name in excluded)}
+               if is_excluded(p.name, excluded)
+               or (excluded and is_excluded(p.resolve().name, excluded))}
     if excluded:
         mem_dir = Path(out_workspace).expanduser() / "memory"
         removed = _purge_excluded_docs(mem_dir, excluded | skipped)
