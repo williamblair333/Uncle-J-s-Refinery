@@ -108,7 +108,7 @@ def test_pull_and_idempotence(pull):
 def test_refusal_alerts_and_keeps_copying(pull, kind, name, reason):
     good = pull.dreams / DREAM
     good.write_bytes(b"good")
-    other_held = f"held-{TODAY - timedelta(days=1)}T0820.md"
+    other_held = "held-" + str(TODAY - timedelta(days=1)) + "T0820.md"
     (pull.held / other_held).write_bytes(b"held")
     refused = pull.held / name
     if kind == "symlink":
@@ -244,7 +244,7 @@ def test_run_budget_counts_destination_writes(pull, kind):
         "held-2025-02-29T0000.md",
         f"held-{TODAY}T2460.md",
         f"dream-{TODAY - timedelta(days=4)}.md",
-        f"held-{TODAY - timedelta(days=4)}T2359.md",
+        "held-" + str(TODAY - timedelta(days=4)) + "T2359.md",
     ],
 )
 def test_invalid_or_old_name(pull, name):
