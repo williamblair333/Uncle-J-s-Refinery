@@ -2,5 +2,7 @@
   "threshold_pct": 70,
   "max_age_seconds": 600,
   "state_dir": "state/context-pct",
-  "handoff_path": "state/agent-chat/BACKLOG.md"
+  "handoff_path": "state/agent-chat/BACKLOG.md",
+  "usage_pause_pct": {"five_hour": 90, "seven_day": 97},
+  "wake_delay_seconds": 120
 }

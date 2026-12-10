@@ -17,8 +17,32 @@ def record(event):
     }
     if not sample["window"]:
         raise ValueError("invalid context window size")
+    usage = usage_windows(event.get("rate_limits"))
+    if usage:
+        sample["usage"] = usage
     atomic_write(sample_path(load_config(), event), sample)
     return f"ctx {int(sample['pct'])}%"
+
+
+def usage_windows(rate_limits):
+    """Subscription usage per window, from the status line's `rate_limits` (code.claude.com/docs/en/statusline).
+
+    Claude Code sends it only to subscribers and only after the first API response; each window may be absent.
+    A malformed window is dropped on its own, so the context reading still lands.
+    """
+    usage = {}
+    if not isinstance(rate_limits, dict):
+        return usage
+    for name in ("five_hour", "seven_day"):
+        window = rate_limits.get(name)
+        try:
+            usage[name] = {
+                "pct": percentage(window["used_percentage"]),
+                "resets_at": number(window["resets_at"]),
+            }
+        except (KeyError, TypeError, ValueError, OverflowError):
+            continue
+    return usage
 
 
 def chained_output(command, raw):
