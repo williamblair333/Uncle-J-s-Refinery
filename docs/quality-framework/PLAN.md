@@ -56,9 +56,15 @@ Changing the tier takes its own PR, approved by William.
    this plan needs William's approval to merge, whatever the repo's tier.
 3. **Break-glass.** One documented manual path lets William merge when the runner is down. The
    nightly audit flags every use, and each use is listed in the weekly digest.
+   Route A2's drawback (AT7, 2026-12-10): a Scoped Workflow marked Required is enforced outside branch
+   protection, so break-glass can't merge past it while its runner is down. The way out is the owner
+   unticking Required, or, as William's own decision, the delete-rule route via `gate_bootstrap.py`
+   (BREAK-GLASS.md, "Break-glass can't merge past a Required Scoped Workflow"). Route B: break-glass with the
+   runner down is tested by AT7-B.
 4. **Forge locks on every governed repo:**
    - protected main, direct push off;
-   - required statuses with one exact name per gate (Gitea passes a pattern when any single match succeeds);
+   - required statuses with one exact name per gate (Gitea needs every pattern matched by at least one status, and all
+     matching statuses green);
    - `block_admin_merge_override` on;
    - `protected_file_patterns` covering the workflow files, gate config and `.quality/tier`.
    - If the runner is down, merges block.

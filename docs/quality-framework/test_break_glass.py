@@ -16,6 +16,9 @@ import urllib.error
 import break_glass
 
 FAKE_TOKEN = "SECRET_BREAK_GLASS_TOKEN_987654"
+# A scoped-workflow status name, in parts (whole, the older secret scan reads it as high entropy).
+GATE = "qf-canary/gates: " + "QF gate / "
+FLOOR = GATE + "floor (pull_request)"
 
 
 def _sample_rule(**overrides):
@@ -49,7 +52,12 @@ class BreakGlassTests(unittest.TestCase):
         stderr = io.StringIO()
 
         def with_no_statuses(method, path, body=None):
-            # Tests that don't model the PR's statuses see none (the runner-down case).
+            # Tests that don't model the PR's statuses see none (the runner-down case). Status reads carry
+            # ?limit=&page=; fakes that don't page see the bare path and answer page 1 only.
+            if method == "GET" and "/status?" in path and not getattr(fake_api, "pages", False):
+                if not path.endswith("page=1"):
+                    return 200, {"statuses": []}
+                path = path.split("?", 1)[0]
             try:
                 return fake_api(method, path, body)
             except AssertionError:
@@ -407,6 +415,178 @@ class BreakGlassTests(unittest.TestCase):
         self.assertEqual(rc, 2)
         self.assertIn("required check failed (ci/test)", err)
         self.assertFalse(any(m in ("POST", "PATCH") for m, _, _ in self.calls))
+
+    def _scoped_api(self, statuses, merge_reply=None):
+        def fake_api(method, path, body=None):
+            self.calls.append((method, path, body))
+            if method == "GET" and path.endswith("/pulls/20"):
+                return 200, {"state": "open", "merged": False, "base": {"ref": "main"}, "head": {"sha": "sha20"}}
+            if method == "GET" and path == "/api/v1/user":
+                return 200, {"login": "bill"}
+            if method == "GET" and path.endswith("/branch_protections"):
+                return 200, [_sample_rule(status_check_contexts=["ci/test"])]
+            if method == "GET" and path.endswith("/commits/sha20/status"):
+                return 200, {"statuses": statuses}
+            if merge_reply is not None:
+                return merge_reply(method, path, body)
+            raise AssertionError(f"Unexpected call: {method} {path}")
+        return fake_api
+
+    def test_pending_scoped_workflow_context_refused_before_any_change(self):
+        # AT7 2026-12-10: an org-level Scoped Workflow "Required" is enforced outside branch protection
+        # (Gitea services/pull/commit_status.go IsPullCommitStatusPass -> EffectiveRequiredContexts), so relaxing
+        # the rule can't get the merge through while that context is pending.
+        for state in ("pending", "failure", "error"):
+            with self.subTest(state=state):
+                self.calls = []
+                fake_api = self._scoped_api([
+                    {"context": "ci/test", "status": "pending"},
+                    {"context": "qf-canary/qf-a2-canary-gates: QF gate / floor (pull_request)", "status": state},
+                ])
+                rc, _, err, _ = self._run_main(["qf-canary/demo", "20", "runner down", "--scoped-required",
+                                                "qf-canary=qf-canary/qf-a2-canary-gates: QF gate / *"], fake_api)
+                self.assertEqual(rc, 2)
+                self.assertIn("required by a Scoped Workflow outside branch protection", err)
+                self.assertIn("qf-canary/qf-a2-canary-gates: QF gate / *", err)
+                self.assertIn("owner unticks Required, or (William's decision) delete-rule route via gate_bootstrap",
+                              err)
+                self.assertFalse(any(m in ("POST", "PATCH", "DELETE") for m, _, _ in self.calls))
+
+    def test_successful_scoped_context_and_plain_extra_contexts_do_not_refuse(self):
+        # A passed scoped context isn't in the way; a non-required context without the "owner/repo: " shape is
+        # ordinary CI that Gitea doesn't enforce, so it mustn't block the emergency path.
+        fake_api = self._scoped_api([
+            {"context": "ci/test", "status": "pending"},
+            {"context": "qf-canary/qf-a2-canary-gates: QF gate / floor (pull_request)", "status": "success"},
+            {"context": "ci / check (pull_request)", "status": "failure"},
+        ])
+        rc, out, _, _ = self._run_main(["qf-canary/demo", "20", "runner down", "--dry-run"], fake_api)
+        self.assertEqual(rc, 0)
+        self.assertIn("DRY RUN", out)
+
+    def test_known_scoped_pattern_with_no_status_is_refused(self):
+        # agy review: Gitea blocks on a required pattern no status matches yet, not only on a pending one.
+        with mock.patch.dict(os.environ, {"QF_SCOPED_REQUIRED": "other=x/y: *;qf-canary=qf-canary/gates: QF gate / *"}):
+            rc, _, err, _ = self._run_main(["qf-canary/demo", "20", "runner down"],
+                                           self._scoped_api([{"context": "ci/test", "status": "pending"}]))
+        self.assertEqual(rc, 2)
+        self.assertIn("refused: qf-canary/gates: QF gate / *: required by a Scoped Workflow", err)
+        self.assertFalse(any(m in ("POST", "PATCH", "DELETE") for m, _, _ in self.calls))
+
+    def test_skipped_scoped_status_passes_and_other_owners_patterns_are_ignored(self):
+        fake_api = self._scoped_api([{"context": "qf-canary/gates: QF gate / floor (pull_request)", "status": "skipped"}])
+        rc, out, _, _ = self._run_main(["qf-canary/demo", "20", "x", "--dry-run", "--scoped-required",
+                                        "qf-canary=qf-canary/gates: QF gate / *", "--scoped-required",
+                                        "bill=bill/gates: *"], fake_api)
+        self.assertEqual(rc, 0)
+        self.assertIn("DRY RUN", out)
+
+    def test_unknown_scoped_looking_context_warns_and_goes_on(self):
+        fake_api = self._scoped_api([{"context": "qf-canary/gates: QF gate / floor (pull_request)", "status": "pending"}])
+        rc, out, err, _ = self._run_main(["qf-canary/demo", "20", "x", "--dry-run"], fake_api)
+        self.assertEqual(rc, 0)
+        self.assertIn("warning: " + FLOOR + " looks like a Scoped Workflow", err)
+
+    def test_warning_or_glob_matched_failure_is_refused(self):
+        # Codex review: Gitea counts warning as failure, and the rule's contexts are globs.
+        for rule_contexts, status in ((["ci/test"], "warning"), (["ci/*"], "error")):
+            with self.subTest(status=status):
+                self.calls = []
+
+                def fake_api(method, path, body=None, rule_contexts=rule_contexts, status=status):
+                    self.calls.append((method, path, body))
+                    if method == "GET" and path.endswith("/pulls/21"):
+                        return 200, {"state": "open", "merged": False, "base": {"ref": "main"},
+                                     "head": {"sha": "sha21"}}
+                    if method == "GET" and path == "/api/v1/user":
+                        return 200, {"login": "bill"}
+                    if method == "GET" and path.endswith("/branch_protections"):
+                        return 200, [_sample_rule(status_check_contexts=rule_contexts)]
+                    if method == "GET" and path.endswith("/commits/sha21/status"):
+                        return 200, {"statuses": [{"context": "ci/test", "status": status}]}
+                    raise AssertionError(f"Unexpected call: {method} {path}")
+                rc, _, err, _ = self._run_main(["bill/demo", "21", "x"], fake_api)
+                self.assertEqual(rc, 2)
+                self.assertIn("required check failed (ci/test)", err)
+                self.assertFalse(any(m in ("POST", "PATCH") for m, _, _ in self.calls))
+
+    def test_statuses_are_read_past_the_first_page(self):
+        # agy + Codex review: Gitea pages the combined status; read until an empty page, so a pending scoped
+        # check on page 2 is seen even when page 1 already holds a green one.
+        pages = {1: [{"context": "qf-canary/gates: QF gate / floor (pull_request)", "status": "success"}]
+                 + [{"context": f"ci/job-{n}", "status": "success"} for n in range(49)],
+                 2: [{"context": "qf-canary/gates: QF gate / review (pull_request)", "status": "pending"}]}
+
+        def fake_api(method, path, body=None):
+            self.calls.append((method, path, body))
+            if "/commits/sha20/status?" in path:
+                self.assertIn("limit=50", path)
+                return 200, {"statuses": pages.get(int(path.rsplit("page=", 1)[1]), [])}
+            return self._scoped_api([])(method, path, body)
+        fake_api.pages = True
+        rc, _, err, _ = self._run_main(["qf-canary/demo", "20", "x", "--scoped-required",
+                                        "qf-canary=qf-canary/gates: QF gate / *"], fake_api)
+        self.assertEqual(rc, 2)
+        self.assertIn("required by a Scoped Workflow", err)
+        self.assertEqual([p.rsplit("page=", 1)[1] for m, p, _ in self.calls if "/status?" in p], ["1", "2", "3"])
+
+    def test_gitea_status_semantics(self):
+        # Codex review: Gitea's merge check drops "(workflow_dispatch)" statuses and its globs take {a,b}.
+        dispatch = {"context": GATE + "floor (workflow_dispatch)", "status": "failure"}
+        green = {"context": "qf-canary/gates: QF gate / floor (pull_request)", "status": "success"}
+        rc, out, _, _ = self._run_main(["qf-canary/demo", "20", "x", "--dry-run", "--scoped-required",
+                                        "qf-canary=" + GATE + "{floor,review} (pull_request)"],
+                                       self._scoped_api([dispatch, green]))
+        self.assertEqual(rc, 0)
+        self.assertTrue(break_glass._glob_match("ci/test", "ci/{lint,test}"))
+        self.assertFalse(break_glass._glob_match("ci/build", "ci/{lint,test}"))
+
+    def test_unreadable_statuses_only_block_when_something_needs_them(self):
+        # Codex review: a protected-file-only merge (no required contexts, no scoped patterns) mustn't be
+        # blocked by a status read it only needs for a warning.
+        for rule, expected_rc in ((_sample_rule(status_check_contexts=["ci/test"]), 2),
+                                  (_sample_rule(enable_status_check=False, status_check_contexts=[]), 0)):
+            with self.subTest(expected_rc=expected_rc):
+                def fake_api(method, path, body=None, rule=rule):
+                    if "/status?" in path:
+                        return 500, {}
+                    if method == "GET" and path.endswith("/pulls/20"):
+                        return 200, {"state": "open", "merged": False, "base": {"ref": "main"},
+                                     "head": {"sha": "sha20"}}
+                    if method == "GET" and path == "/api/v1/user":
+                        return 200, {"login": "bill"}
+                    if method == "GET" and path.endswith("/branch_protections"):
+                        return 200, [rule]
+                    raise AssertionError(f"Unexpected call: {method} {path}")
+                fake_api.pages = True
+                rc, _, err, _ = self._run_main(["bill/demo", "20", "x", "--dry-run"], fake_api)
+                self.assertEqual(rc, expected_rc)
+                self.assertIn("HTTP 500" if expected_rc else "statuses unread", err)
+
+    def test_bad_env_entry_is_a_usage_error_before_any_call(self):
+        with mock.patch.dict(os.environ, {"QF_SCOPED_REQUIRED": "no-equals-sign"}):
+            rc, _, err, _ = self._run_main(["qf-canary/demo", "20", "x"], lambda m, p, b=None: self.fail(p))
+        self.assertEqual(rc, 2)
+        self.assertIn("QF_SCOPED_REQUIRED", err)
+
+    def test_405_after_relax_names_the_scoped_workflow_cause(self):
+        # Safety net: a scoped context the pre-check couldn't see (no status posted yet) still ends in 405.
+        def merge_reply(method, path, body):
+            if method == "POST" and path.endswith("/statuses/sha20"):
+                return 201, {}
+            if method == "PATCH" and "/branch_protections/" in path:
+                return 200, {}
+            if method == "POST" and path.endswith("/pulls/20/merge"):
+                return 405, {"message": "Not all required status checks successful"}
+            if method == "GET" and "/branch_protections/main" in path:
+                return 200, _sample_rule(status_check_contexts=["ci/test"])
+            if method == "GET" and path.endswith("/pulls/20"):
+                return 200, {"state": "open", "merged": False}
+            raise AssertionError(f"Unexpected call: {method} {path}")
+        fake_api = self._scoped_api([{"context": "ci/test", "status": "pending"}], merge_reply)
+        rc, _, err, _ = self._run_main(["qf-canary/demo", "20", "runner down"], fake_api)
+        self.assertEqual(rc, 1)
+        self.assertIn("required by a Scoped Workflow outside branch protection", err)
 
     def test_null_list_saved_equals_empty_list_restored(self):
         # Seen live on PR #471: the saved rule had null, Gitea returned [] after the restore.

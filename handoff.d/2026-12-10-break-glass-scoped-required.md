@@ -1,0 +1,2 @@
+- 2026-12-10 QF: AT7 route A2 FAIL → break_glass.py refuses up front on known Required Scoped Workflow globs; route-A2 drawback in BREAK-GLASS.md/PLAN.md. AT7-B (route B, runner down) still to run.
+- r3: PLAN/BREAK-GLASS say route B with the runner down is tested by AT7-B (not yet proven).
