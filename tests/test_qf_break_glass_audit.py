@@ -213,6 +213,21 @@ def test_comment_only_repo_config_alerts_failure(tmp_path):
     assert "FAILED" in message and "no owners" in message
 
 
+def test_duplicate_owner_alerts_failure_before_any_audit(tmp_path):
+    # Each owner's results land in work/<owner>.json, so a second line for one owner would overwrite the first.
+    config = tmp_path / "audit-repos.txt"
+    config.write_text("bill Uncle-J-s-Refinery\nagent-bot qf-at7b-canary\nbill spore\n")
+    env = make(tmp_path, flagged=[])
+    env["QF_AUDIT_REPOS_FILE"] = str(config)
+
+    r = run(tmp_path, env)
+
+    assert r.returncode == 1, r.stdout + r.stderr
+    message, = alerts(tmp_path)
+    assert "FAILED" in message and "duplicate owner bill" in message and "line 3" in message
+    assert not (tmp_path / "audit-argv-bill").exists()
+
+
 def test_malformed_repo_config_alerts_failure(tmp_path):
     config = tmp_path / "audit-repos.txt"
     config.write_text("# Missing repo list\nagent-bot\n")

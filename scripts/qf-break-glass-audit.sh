@@ -89,24 +89,32 @@ audit_owner() {
 }
 
 [[ -f "$REPOS_FILE" ]] && repo_config=$(cat -- "$REPOS_FILE") || fail "can't read repo config $REPOS_FILE"
-audit_owners=()
+# Read and check the whole file before auditing anything. One line per owner: each owner's results land in
+# $work/<owner>.json, so a second line for an owner would overwrite the first one's.
+audit_owners=(); owner_repos=(); owner_globs=()
+declare -A owner_line=()
 line_number=0
 while read -r owner repos glob; do
   ((line_number += 1))
   [[ -z "$owner" || "$owner" = \#* ]] && continue
   [[ -n "$repos" && "$owner" != */* && "$owner$repos$glob" != *\#* ]] ||
     fail "malformed repo config $REPOS_FILE at line $line_number"
+  [[ -z "${owner_line[$owner]:-}" ]] ||
+    fail "duplicate owner $owner in repo config $REPOS_FILE at line $line_number (first at line ${owner_line[$owner]})"
+  owner_line[$owner]=$line_number
   if [[ "$owner" = bill ]]; then
     repos=${QF_AUDIT_REPOS:-$repos}
   fi
-  scoped=()
-  if [[ -n "$glob" ]]; then
-    scoped=(--scoped-required "$owner=$glob")
-  fi
-  audit_owner "$owner" "$repos" "${scoped[@]}"
-  audit_owners+=("$owner")
+  audit_owners+=("$owner"); owner_repos+=("$repos"); owner_globs+=("$glob")
 done <<< "$repo_config"
 [[ ${#audit_owners[@]} -gt 0 ]] || fail "no owners in repo config $REPOS_FILE"
+for i in "${!audit_owners[@]}"; do
+  scoped=()
+  if [[ -n "${owner_globs[$i]}" ]]; then
+    scoped=(--scoped-required "${audit_owners[$i]}=${owner_globs[$i]}")
+  fi
+  audit_owner "${audit_owners[$i]}" "${owner_repos[$i]}" "${scoped[@]}"
+done
 
 # New keys and the alert text; the JSON and the seen-list go in as argv paths (no secrets in them).
 python3 -I - "$work" "$SEEN" "${audit_owners[@]}" <<'PYCODE' || fail "couldn't read the audit's JSON"
