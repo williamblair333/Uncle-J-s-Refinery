@@ -1,0 +1,3 @@
+## 2026-12-10 — QF plan: stages built in parallel, passed in order
+
+- **Changed:** PLAN.md "Build order". Stages 2 and 3 are built and trialled on their pilots now, alongside Stage 1's window, instead of waiting for the previous stage to pass. Every pass test is unchanged and stages still pass in order; machinery reaches repos beyond its pilot only after its stage passes; Stage 2/3 work stays off spore and the shared floor gates during Stage 1's window. Freeze wording clarified: it covers additions outside the plan's stages (as the sequential plan already implied). Approved by William 2026-12-10.

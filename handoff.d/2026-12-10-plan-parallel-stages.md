@@ -1,0 +1,1 @@
+- 2026-12-10 QF: PLAN.md build order now runs Stages 2-3 in parallel with Stage 1's window (William-approved); pass tests unchanged, passes stay in order. Worker queue: Stage 2 gates on qf-voice v2 + Stage 3 action limits on anatomy-lab, never touching spore or shared floor gates.
