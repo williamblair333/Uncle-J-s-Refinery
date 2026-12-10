@@ -1072,7 +1072,7 @@ command itself excludes inventions, e.g. `find /opt/proj -name x -not -path '*/i
 - `python3 -m pytest -q tests/test_invention_guard.py` passes.
 - `python3 scripts/invention_guard_bench.py --days 7` reports 0 denies for R1-R4 on ordinary work, and only
   intended R5 denies (recursive searches without an exclusion); subprocess p95 stays under 50 ms.
-- Live: a Read of a file under an `inventions/` root is denied with a reason that starts `invention-guard R`.
+- Live: a Read of a file inside one of the protected folders is denied with a reason that starts `invention-guard R`.
 
 #### Undo
 

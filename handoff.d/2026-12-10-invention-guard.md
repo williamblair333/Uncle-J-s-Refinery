@@ -17,3 +17,4 @@ To disable the guard, create `~/.config/uj-guards/disabled` if needed and run `t
 Run `python3 scripts/invention_guard_bench.py --days 7` to replay recent Claude Code transcripts and report denials and subprocess timings.
 - Worker review: an internal error in decide() now denies (it used to escape and exit 1, which Claude Code treats as allow); test_internal_error_denies_instead_of_failing_open. Real 7-day replay: 15,341 calls, 8 denies (all R5: 7 find from /opt/proj without an inventions exclusion, 1 jcodemunch index_folder of anatomy-lab), all intended; R1-R4 0; subprocess p95 31.9 ms.
 - Runbook: docs/RUNBOOKS.md "Invention guard" (get inputs, install, configure, verify, undo).
+- CI fix: runbook Verify line reworded (test_doc_claims flagged the bare `inventions/` path).
