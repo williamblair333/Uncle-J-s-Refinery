@@ -620,6 +620,27 @@ class SecretScanTests(GateTestCase):
             with self.subTest(name=name, line=line[:30]):
                 self.assertIn(name, self.findings(line))
 
+    def test_punctuated_and_spaced_secrets_are_still_found(self):
+        # Codex review: wrapper stripping must not shorten a 24-character secret below the minimum, and random
+        # groups split by a space are scored whole, as before.
+        import random
+        distinct = "".join(random.Random(5).sample(string.ascii_letters + string.digits, 23))
+        short = distinct[:22]
+        hex32 = self.random_token(32, "0123456789abcdef", seed=17)
+        groups = " ".join(distinct[i:i + 7] + mark for i, mark in zip(range(0, 21, 7), "#@&"))
+        # agy review (2026-12-10): a short or hex token beside a credential word, random groups with spaces,
+        # a password in a URL, and a token whose wrapper punctuation is part of it.
+        for line in (f'pw = "{distinct}!"', f"pw={distinct}!", f'data = "{distinct}x\\nmore"',
+                     f'phrase = "{groups} B1cyc$2"', f'h = "Authorization: Bearer {short}"',
+                     f'h = "Basic {short}=="', f'h = "Authorization: Bearer {hex32}"',
+                     "".join(['cmd = "psql postgres://', "admin:", short[:18], '@db.internal/app"']),
+                     f'auth = "{distinct}:"', f'pw = "!{distinct[:22]}k9?"',
+                     # Codex r2: a label outside the quotes, and one joined by an underscore.
+                     "PASSWORD = " + '"' + " ".join(["Quartz", "Fjord", "Waxy", "Nymph", "6789#%&!@"]) + '"',
+                     "creds = " + '"' + " ".join(["client_secret:", "Quartz", "Fjord", "Waxy", "Nymph", "67#%&!"]) + '"'):
+            with self.subTest(line=line[:12]):
+                self.assertIn("high entropy", self.findings(line))
+
     def test_per_token_scoring_keeps_the_minimum_length(self):
         # 24 characters is still enough for a token on its own or inside prose; 23 never was (log2 23 < 4.53).
         import random
