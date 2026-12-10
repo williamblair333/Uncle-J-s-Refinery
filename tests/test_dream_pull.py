@@ -63,7 +63,7 @@ class Pull:
             timeout=10,
         )
         assert result.returncode == status, result.stdout + result.stderr
-        return result.stdout
+        return result.stderr if status else result.stdout
 
 
 @pytest.fixture
@@ -159,32 +159,111 @@ def test_disabled_exits_without_copying(pull):
     assert not pull.alerts.exists()
 
 
-def test_install_cron_preserves_existing_jobs_and_adds_tag_once(pull):
+@pytest.fixture
+def cron_table(pull):
     bin_dir = pull.root / "bin"
     bin_dir.mkdir()
     table = pull.root / "crontab"
-    existing = "0 7 * * * other-job # keep"
-    table.write_text(existing + "\n")
     crontab = bin_dir / "crontab"
     crontab.write_text(
         '#!/bin/bash\n'
         'case "$1" in\n'
-        '  -l) cat "$CRON_TABLE" ;;\n'
-        '  -) cat > "$CRON_TABLE" ;;\n'
-        '  *) exit 2 ;;\n'
+        '  -l)\n'
+        '    if [[ -n "${CRON_READ_ERROR:-}" ]]; then\n'
+        '      printf "%s\\n" "$CRON_READ_ERROR" >&2\n'
+        '      exit 1\n'
+        '    fi\n'
+        '    if [[ ! -e "$CRON_TABLE" ]]; then\n'
+        '      echo "no crontab for bill" >&2\n'
+        '      exit 1\n'
+        '    fi\n'
+        '    cat "$CRON_TABLE" ;;\n'
+        '  -)\n'
+        '    if [[ "${CRON_DROP_LINE:-}" == 1 ]]; then\n'
+        '      tail -n +2 > "$CRON_TABLE"\n'
+        '    else\n'
+        '      cat > "$CRON_TABLE"\n'
+        '    fi ;;\n'
+        '  *)\n'
+        '    if [[ "${CRON_FAIL_RESTORE:-}" == 1 ]]; then\n'
+        '      echo "cannot restore spool" >&2\n'
+        '      exit 1\n'
+        '    fi\n'
+        '    cat "$1" > "$CRON_TABLE" ;;\n'
         'esac\n'
     )
     crontab.chmod(0o755)
     pull.env["CRON_TABLE"] = str(table)
     pull.env["PATH"] = f"{bin_dir}:{pull.env['PATH']}"
+    return table
+
+
+def test_install_cron_preserves_existing_jobs_and_adds_tag_once(pull, cron_table):
+    existing = "0 7 * * * other-job # keep"
+    cron_table.write_text(existing + "\n")
 
     pull.run("--install-cron")
     assert "already present" in pull.run("--install-cron")
 
-    original, line = table.read_text().splitlines()
+    original, line = cron_table.read_text().splitlines()
     assert original == existing
     assert line.startswith("30 9 * * * ")
     assert f"timeout 300 bash {pull.script} # dream-pull" in line
+    assert len(list(pull.state.glob("crontab-backup-*.txt"))) == 1
+
+
+def test_install_cron_aborts_on_listing_error(pull, cron_table):
+    original = b"0 7 * * * other-job\n"
+    cron_table.write_bytes(original)
+    pull.env["CRON_READ_ERROR"] = "cannot open spool"
+
+    assert "cannot open spool" in pull.run("--install-cron", status=1)
+    assert cron_table.read_bytes() == original
+    assert not list(pull.state.glob("crontab-backup-*.txt"))
+
+
+def test_install_cron_backs_up_original_with_private_permissions(pull, cron_table):
+    original = b"# old jobs\n0 7 * * * other-job\n\n"
+    cron_table.write_bytes(original)
+
+    pull.run("--install-cron")
+
+    (backup,) = pull.state.glob("crontab-backup-*.txt")
+    assert backup.read_bytes() == original
+    assert backup.stat().st_mode & 0o777 == 0o600
+
+
+def test_install_cron_restores_original_when_write_drops_a_line(pull, cron_table):
+    original = b"0 7 * * * other-job\n0 8 * * * second-job\n"
+    cron_table.write_bytes(original)
+    pull.env["CRON_DROP_LINE"] = "1"
+
+    assert "restored" in pull.run("--install-cron", status=1)
+    assert cron_table.read_bytes() == original
+
+
+def test_install_cron_creates_table_when_none_exists(pull, cron_table):
+    pull.run("--install-cron")
+
+    (line,) = cron_table.read_text().splitlines()
+    assert line.endswith("# dream-pull")
+    (backup,) = pull.state.glob("crontab-backup-*.txt")
+    assert backup.read_bytes() == b""
+
+
+def test_install_cron_reports_failed_restore(pull, cron_table):
+    original = b"0 7 * * * other-job\n"
+    cron_table.write_bytes(original)
+    pull.env["CRON_DROP_LINE"] = "1"
+    pull.env["CRON_FAIL_RESTORE"] = "1"
+
+    error = pull.run("--install-cron", status=2)
+
+    (backup,) = pull.state.glob("crontab-backup-*.txt")
+    assert "crontab restore failed" in error
+    assert "cannot restore spool" in error
+    assert str(backup) in error
+    assert backup.read_bytes() == original
 
 
 def test_busy_log_lock_exits_successfully(pull):

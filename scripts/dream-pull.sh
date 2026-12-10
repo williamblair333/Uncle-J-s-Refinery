@@ -6,16 +6,85 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)" || exit 1
 case "$#:${1:-}" in
   0:) ;;
   1:--install-cron)
-    current=$(crontab -l 2>/dev/null || true)
-    if grep -q '# dream-pull$' <<<"$current"; then
-      echo "cron line already present"
-      exit 0
-    fi
-    script=$(python3 -I -c 'import shlex, sys; print(shlex.quote(sys.argv[1]).replace("%", r"\%"))' "$ROOT/scripts/dream-pull.sh") || exit 1
-    line="30 9 * * * PATH=/usr/local/bin:/usr/bin:/bin timeout 300 bash $script # dream-pull"
-    { [ -z "$current" ] || printf '%s\n' "$current"; printf '%s\n' "$line"; } | crontab - || exit 1
-    echo "cron line added: $line"
-    exit 0 ;;
+    exec python3 -I - "$ROOT" <<'INSTALL_CRON_PY'
+import os
+import shlex
+import subprocess
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+
+
+def crontab(argument, data=None):
+    command = ["crontab", argument]
+    try:
+        return subprocess.run(
+            command, input=data, capture_output=True,
+            env={**os.environ, "LC_ALL": "C"},
+        )
+    except OSError as exc:
+        return subprocess.CompletedProcess(command, 1, b"", os.fsencode(str(exc)))
+
+
+def report_error(operation, result):
+    print(f"dream-pull: {operation} (exit {result.returncode})", file=sys.stderr)
+    if result.stderr:
+        print(os.fsdecode(result.stderr).rstrip("\n"), file=sys.stderr)
+
+
+root = Path(sys.argv[1])
+listing = crontab("-l")
+if listing.returncode == 0:
+    current = listing.stdout
+elif listing.returncode == 1 and listing.stderr.startswith(b"no crontab for "):
+    current = b""
+else:
+    report_error("could not read crontab", listing)
+    sys.exit(1)
+
+if any(line.endswith(b"# dream-pull") for line in current.split(b"\n")):
+    print("cron line already present")
+    sys.exit(0)
+
+script = shlex.quote(str(root / "scripts/dream-pull.sh")).replace("%", r"\%")
+line = f"30 9 * * * PATH=/usr/local/bin:/usr/bin:/bin timeout 300 bash {script} # dream-pull"
+separator = b"\n" if current and not current.endswith(b"\n") else b""
+expected = current + separator + os.fsencode(line) + b"\n"
+
+stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S.%fZ")
+backup = root / "state" / f"crontab-backup-{stamp}.txt"
+previous_umask = os.umask(0o077)
+try:
+    backup.parent.mkdir(exist_ok=True)
+    with backup.open("xb") as file:
+        file.write(current)
+except OSError as exc:
+    sys.exit(f"dream-pull: could not back up crontab: {exc}")
+finally:
+    os.umask(previous_umask)
+
+write = crontab("-", expected)
+if write.returncode != 0:
+    report_error("could not install crontab", write)
+    sys.exit(1)
+
+verified = crontab("-l")
+if verified.returncode == 0 and verified.stdout == expected:
+    print(f"cron line added: {line}")
+    sys.exit(0)
+
+if verified.returncode != 0:
+    report_error("could not re-read crontab after installation", verified)
+else:
+    print("dream-pull: crontab verification failed: installed table differs", file=sys.stderr)
+
+restored = crontab(str(backup))
+if restored.returncode != 0:
+    report_error(f"ERROR: crontab restore failed; backup is at {backup}", restored)
+    sys.exit(2)
+sys.exit(f"dream-pull: restored the original crontab from {backup}")
+INSTALL_CRON_PY
+    ;;
   *) echo "usage: dream-pull.sh [--install-cron]" >&2; exit 2 ;;
 esac
 

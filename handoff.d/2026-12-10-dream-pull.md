@@ -1,2 +1,3 @@
 - After moving the nightly dreaming job to uj-notify, confirm bill can list both source directories and read their artifacts. Run `bash scripts/dream-pull.sh` as bill, check `state/dream-pull.log`, and install the 09:30 job with `bash scripts/dream-pull.sh --install-cron`. See the dream-pull section in `docs/RUNBOOKS.md`.
 - r2: two test f-strings reworded for the secret scan.
+- r3: safe --install-cron (backup, verify, restore).
