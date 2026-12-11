@@ -71,7 +71,6 @@ speak() {
     set -- timeout 10 "$voice" -- "$text"
   elif voice=$(command -v spd-say); then
     SPOKE=spd-say
-    printf '%s\n' 'qf-alert: qf-voice not on PATH; spoke with spd-say' >&2
     set -- timeout 30 "$voice" -- "${text:0:300}"
   else
     SPOKE=none
