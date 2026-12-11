@@ -1,0 +1,4 @@
+- New QF floor gate `docs/quality-framework/gates/evidence_gate.py` (QF Stage 3, item 3.3): checks that a CAD
+  figure rebuilt offline matches its tracked `evidence.toml` (normalised STEP, one STL per body, SVG sheets, PDF
+  page renders by a pinned pdftoppm, numeral mapping) and that every view has 0 lead-line crossings. Validity,
+  watertightness and sheet rules stay with the figure repo's own checker.
