@@ -70,15 +70,15 @@ def _sandbox_loadable(rule: str) -> bool:
     return path.startswith("/") and not any(c in path for c in GLOB_CHARS)
 
 
-def load_dropped_rules(permissions_path: Path) -> list[tuple[str, str]]:
-    """Return (rule_kind, pattern) for every file deny rule that for_agy() drops."""
+def load_dropped_rules(permissions_path: Path, *, include_sandbox_rules: bool = False) -> list[tuple[str, str]]:
+    """Load file denies omitted by for_agy(), or all file denies for Codex."""
     data = json.loads(Path(permissions_path).read_text(encoding="utf-8"))
     deny = data.get("deny")
     if not isinstance(deny, list):
         raise ValueError("permissions.json missing 'deny' list")
     out: list[tuple[str, str]] = []
     for rule in deny:
-        if not isinstance(rule, str) or _sandbox_loadable(rule):
+        if not isinstance(rule, str) or (not include_sandbox_rules and _sandbox_loadable(rule)):
             continue
         kind, sep, rest = rule.partition("(")
         if not sep or not rest.endswith(")"):
@@ -88,7 +88,7 @@ def load_dropped_rules(permissions_path: Path) -> list[tuple[str, str]]:
             if pat:
                 out.append((kind, pat))
     if not out:
-        raise ValueError("no dropped file deny rules found in permissions.json")
+        raise ValueError("no applicable file deny rules found in permissions.json")
     return out
 
 
@@ -147,6 +147,9 @@ def _matches_pattern(path_str: str, pattern: str) -> bool:
     if not parts:
         return False
     pat = pattern.replace("\\", "/")
+    if pat.startswith("/") and not any(c in pat for c in GLOB_CHARS):
+        prefix = pat.rstrip("/")
+        return posix == prefix or posix.startswith(prefix + "/")
 
     # Directory prefix rule such as ".git/" (relative dir, no glob): match any path component.
     if pat.endswith("/") and not any(c in pat for c in GLOB_CHARS):
@@ -345,6 +348,25 @@ def _surface_deny_reason(raw_path: str, conversation_id: str, target_real: str =
     )
 
 
+def _surface_write_denial(
+    raw_path: str, candidates: list[str], cwd: str, surfaces: dict,
+    conversation_id: str, interactive_only: bool,
+) -> str | None:
+    if not any(is_surface(candidate, surfaces) for candidate in candidates):
+        return None
+    if interactive_only:
+        if not _has_interactive_clearance(conversation_id, time.time()):
+            session = conversation_id or "<session_id>"
+            return (
+                f"Blocked write to surface {raw_path!r} without clearance. "
+                f"Run /pre-mortem to authorize {INTERACTIVE_TOKEN_PREFIX}{session} (valid 2h)."
+            )
+    elif not _is_tmp_scratch_exempt(candidates):
+        if not _has_surface_clearance(candidates[-1], cwd, conversation_id):
+            return _surface_deny_reason(raw_path, conversation_id, candidates[-1])
+    return None
+
+
 def _check_path(
     tool_name: str,
     raw_path: str,
@@ -353,6 +375,8 @@ def _check_path(
     protected: set[str],
     surfaces: dict,
     conversation_id: str = "",
+    *,
+    interactive_only: bool = False,
 ) -> str | None:
     """Return a denial reason if raw_path violates a dropped deny rule, self-protection, or surface guard."""
     try:
@@ -375,10 +399,8 @@ def _check_path(
             if _matches_pattern(cand, pat):
                 return f"Blocked by permissions.json deny rule {kind}({pat}): {raw_path}"
 
-    if tool_name in WRITE_TOOLS and any(is_surface(cand, surfaces) for cand in candidates):
-        if not _is_tmp_scratch_exempt(candidates):
-            if not _has_surface_clearance(candidates[-1], cwd, conversation_id):
-                return _surface_deny_reason(raw_path, conversation_id, candidates[-1])
+    if tool_name in WRITE_TOOLS:
+        return _surface_write_denial(raw_path, candidates, cwd, surfaces, conversation_id, interactive_only)
     return None
 
 
@@ -410,6 +432,8 @@ def _check_write_token(
     protected: set[str],
     surfaces: dict,
     conversation_id: str,
+    *,
+    interactive_only: bool = False,
 ) -> str | None:
     candidates = _candidate_paths(tok, cwd, require_cwd_for_relative=False)
     for cand in candidates:
@@ -421,11 +445,7 @@ def _check_write_token(
         for cand in candidates:
             if _matches_pattern(cand, pat):
                 return f"Blocked shell write matching {kind}({pat}): {tok}"
-    if any(is_surface(cand, surfaces) for cand in candidates):
-        if not _is_tmp_scratch_exempt(candidates):
-            if not _has_surface_clearance(candidates[-1], cwd, conversation_id):
-                return _surface_deny_reason(tok, conversation_id, candidates[-1])
-    return None
+    return _surface_write_denial(tok, candidates, cwd, surfaces, conversation_id, interactive_only)
 
 
 def _check_command(
@@ -435,6 +455,8 @@ def _check_command(
     protected: set[str],
     surfaces: dict,
     conversation_id: str = "",
+    *,
+    interactive_only: bool = False,
 ) -> str | None:
     """Best-effort shell token check against dropped rules and protected guard/policy paths."""
     tokens = _shell_tokens(cmd)
@@ -477,7 +499,8 @@ def _check_command(
                         return f"Blocked shell reference matching {kind}({pat}): {tok}"
 
         if tok_write:
-            reason = _check_write_token(tok, cwd, write_rules, protected, surfaces, conversation_id)
+            reason = _check_write_token(tok, cwd, write_rules, protected, surfaces, conversation_id,
+                                        interactive_only=interactive_only)
             if reason:
                 return reason
 
@@ -485,7 +508,8 @@ def _check_command(
         for piece in re.split(r"[\s'\"(),;=`]+", cmd):
             if not piece or piece.startswith("-"):
                 continue
-            reason = _check_write_token(piece, cwd, write_rules, protected, surfaces, conversation_id)
+            reason = _check_write_token(piece, cwd, write_rules, protected, surfaces, conversation_id,
+                                        interactive_only=interactive_only)
             if reason:
                 return reason
     return None

@@ -12,6 +12,11 @@ default:
 setup *args:
     ./install.sh "$@"
 
+# install or remove Codex parity in the selected CODEX_HOME
+[positional-arguments]
+codex-install *args:
+    ./features/codex/install.sh "$@"
+
 # run the tests (only tests/: bare pytest also collects third-party clones in reviewed/)
 [positional-arguments]
 test *args:
