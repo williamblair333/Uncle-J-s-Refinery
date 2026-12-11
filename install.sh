@@ -513,6 +513,50 @@ else:
     print("    OK  MCP_TIMEOUT already 60000 in settings.json env block")
 PY
 
+# --- 5b2. Invention folder guard --------------------------------------------
+step "Installing invention-guard PreToolUse hook"
+mkdir -p "$CLAUDE_DIR/hooks/guardrails"
+ln -sfn "$STACK_ROOT/hooks/guardrails/invention-guard.py" \
+    "$CLAUDE_DIR/hooks/guardrails/invention-guard.py"
+python3 - "$CLAUDE_DIR" <<'PY'
+import json
+import os
+from pathlib import Path
+import shlex
+import sys
+import tempfile
+
+claude_dir = Path(sys.argv[1]).absolute()
+settings = claude_dir / "settings.json"
+installed = shlex.quote(str(claude_dir / "hooks/guardrails/invention-guard.py"))
+command = (
+    '[ -f "$HOME/.config/uj-guards/disabled/invention-guard" ] && exit 0; '
+    f"python3 {installed}"
+)
+data = json.loads(settings.read_text(encoding="utf-8"))
+groups = data.setdefault("hooks", {}).setdefault("PreToolUse", [])
+if not any(
+    "/guardrails/invention-guard.py" in hook.get("command", "")
+    for group in groups for hook in group.get("hooks", [])
+):
+    groups.append({"matcher": "*", "hooks": [
+        {"type": "command", "command": command, "timeout": 10}
+    ]})
+    with tempfile.NamedTemporaryFile(
+        mode="w", encoding="utf-8", dir=settings.parent, delete=False
+    ) as output:
+        temporary = Path(output.name)
+        try:
+            os.fchmod(output.fileno(), settings.stat().st_mode & 0o777)
+            json.dump(data, output, indent=2)
+            output.write("\n")
+            output.flush()
+            temporary.replace(settings)
+        finally:
+            temporary.unlink(missing_ok=True)
+PY
+ok "invention-guard wired into settings.json"
+
 # --- 5c. Maintenance jobs ---------------------------------------------------
 # Windows has no cron daemon, so the block below registers nothing there and the
 # maintenance jobs simply never run — with no warning, because `install_cron`'s

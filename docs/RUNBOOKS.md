@@ -30,6 +30,8 @@ For operators setting up, checking, or removing the Refinery’s quality-framewo
 - [Idempotence gate](#idempotence-gate)
 - [sudo-handoff-check Stop hook](#sudo-handoff-check-stop-hook)
 - [Memweave WAL](#memweave-wal)
+- [Telegram work spool](#telegram-work-spool)
+- [Invention guard](#invention-guard)
 
 ## Must-act alerts
 
@@ -842,6 +844,91 @@ To do this by hand, run `git fetch -q origin` and `git worktree list --porcelain
 
 While the branch exists, recreate its worktree with `git worktree add <path> <branch>`. If `git branch -d` deleted the merged branch, restore it with `git branch <name> <sha>` using the recorded tip SHA, then recreate the worktree. For a detached worktree, use `git worktree add --detach <path> <sha>`.
 
+## Nightly maintenance in the agent clone
+
+### Runbook
+
+Use this procedure to move the 03:00 invocation of `scripts/auto-maintain.sh`
+to the agent account. The run opens PRs for documentation commits and for lock
+updates. Review and merge them through the normal PR workflow.
+
+#### Get inputs
+
+Have the absolute path to William's checkout, HTTP(S) Gitea URLs for the base
+repository and the agent-bot fork, and the agent's login and repository
+credentials. Give the agent read access to William's scripts and libraries.
+Use operating-system permissions to protect William's checkout from writes
+by the agent.
+
+pushes to Refinery main are refused for everyone by branch protection (enable_push off, no whitelist); merges are limited to bill; agent-bot has read-only access and works through its fork; these script checks are defense in depth.
+
+#### Install
+
+1. In a login shell as the agent, run `claude auth login` and complete the login.
+   Confirm the same account can run `claude -p` from a non-interactive shell.
+2. As the agent, fork the base repository in Gitea, then run
+   `git clone <agent-fork-url> <absolute-agent-clone>`. From the clone, run
+   `git remote add upstream <base-repo-url>`. Use a standalone clone outside
+   William's checkout. Configure Git commit identity and verify that the agent
+   can fetch from upstream and push automation branches to origin.
+3. In the clone, run `uv venv --copies` and `uv sync --inexact` to prepare its
+   environment. Keep virtual environment symlink targets within their respective
+   environments. Set scheduled job options
+   in the agent's environment. The clone's regular .env file accepts literal
+   assignments for `GITEA_TOKEN`, `GITEA_URL`, `GITEA_API`, `GITHUB_TOKEN`,
+   `TELEGRAM_BOT_TOKEN`, and `TELEGRAM_CHAT_ID`. The maintenance process can
+   also use the agent's Git credential helper. Use the agent's own Claude and
+   MCP configuration.
+
+#### Configure
+
+`AUTO_MAINTAIN_PR_ONLY` defaults to 0. Set it to 1 and set
+`AUTO_MAINTAIN_CLONE_DIR` to the absolute path of the agent clone to enable
+PR-only maintenance. Configure HTTP(S) fetch and push URLs for both remotes.
+The job refuses a dirty clone before fetching. It starts from `main` on the `upstream` remote
+on `<auto/maintain-YYYYMMDD>`, pushes work and lock branches to the fork, and
+opens PRs against the base repository with `<fork-owner>:<branch>` heads. It
+writes run state in the clone and uses the agent's home for Claude and MCP state.
+The usual index jobs refresh William's checkout after changes land. If the job
+cannot acquire the uv lock guard within 120 seconds, it alerts and exits before
+performing uv maintenance in either mode.
+
+After the by-hand check, remove William's 03:00 entry and install the following
+entry in the agent's crontab. Replace the angle-bracket placeholders with actual
+paths. Keep stderr in an agent-owned location so early refusals are visible.
+
+```cron
+AUTO_MAINTAIN_PR_ONLY=1
+AUTO_MAINTAIN_CLONE_DIR=<absolute-agent-clone>
+0 3 * * * bash <william-checkout>/scripts/auto-maintain.sh >> <agent-log> 2>&1
+```
+
+#### Verify
+
+From the agent's login shell, run the command by hand with the same settings.
+
+```bash
+export AUTO_MAINTAIN_PR_ONLY=1
+export AUTO_MAINTAIN_CLONE_DIR=<absolute-agent-clone>
+bash <william-checkout>/scripts/auto-maintain.sh
+```
+
+Check the clone's `state/auto-maintain.log`. When the run commits edits, confirm
+that the dated branch was pushed to the fork and has a PR targeting upstream
+main. Verify any lock update has its own upstream PR and William's checkout is
+unchanged. Branch violations stop the run and report recovery or a dirty
+clone. For a dirty clone, review and
+save the pending changes before retrying. If a same-day push is rejected,
+inspect the already-pushed branch and PR before retrying. The job preserves an
+existing dated branch if it has commits outside the fetched main history.
+
+#### Undo
+
+Remove the agent's 03:00 entry and unset both knobs. Restore William's previous
+03:00 entry to resume the original workflow. Close any unwanted open PRs and
+revert any merged changes through the repository's normal revert workflow.
+Revert the implementation commit if the PR-only option itself must be removed.
+
 ## dream-pull
 
 Run as bill to copy the nightly dream Markdown from uj-notify into bill's dreaming output and Memweave memory. Held playbooks go to the local review queue as `held-<YYYY-MM-DD>T<HHMM>.md`. Bill needs read access to the artifacts and directory listing and traversal access to their source directories.
@@ -872,3 +959,123 @@ Each run can write up to 8 MiB across all destinations. A dream written to both 
 Run `bash scripts/dream-pull.sh` by hand and check `state/dream-pull.log` for copy counts and refusal details. Refusals generate one summary alert per run. A refused source directory counts as one refusal. Alert commands have a 30-second timeout. A run that finds the log locked records a skip and exits 0. A missing or stale dream exits 1 and triggers a separate alert once per local calendar day. To pause copying, add a line containing `dream-pull` to `state/disabled-features`.
 
 To undo the installation, run `crontab -e` as bill and remove the line ending in `# dream-pull`.
+
+## Telegram work spool
+
+When `TG_WORK_SPOOL_DIR` is set, the Telegram poller queues sanitized `/work`
+prompts after the existing chat allow-list, age, and rate-limit checks. Telegram
+gets a queue ID. The agent user's timer claims at most one job per run, runs
+Claude in the agent's clone, scans and escapes the reply, and sends it through
+the notification backend to the job's chat. With the variable unset, the poller
+uses its existing inline route and the drainer exits immediately.
+
+| Setting | Where | Value |
+| --- | --- | --- |
+| `TG_WORK_SPOOL_DIR` | Poller and drainer | The same absolute, real spool directory. An empty value is invalid. |
+| `AGENT_WORK_CLONE` | Drainer | Absolute path to the agent's own Git clone, outside William's checkout. |
+| `PROJ_ROOT` | Drainer | Absolute path to William's checkout. Defaults to the wrapper's checkout. The agent clone must be separate from both. |
+| `WORK_SPOOL_WRITER_UID` | Drainer | Numeric UID of the poller. Defaults to the UID of `uj-notify` and fails closed if that user is unknown. |
+| `WORK_SPOOL_TIMEOUT` | Drainer | Positive whole seconds. Defaults to 1800. The Python wait adds a 15-second backstop. |
+| `WORK_SPOOL_MAX_AGE` | Drainer | Maximum queue age in positive whole seconds. Defaults to 3600. |
+| `CLAUDE_BIN` | Drainer | Optional executable override. Defaults to `claude` on the service's PATH. |
+| `TELEGRAM_BOT_TOKEN` | Drainer | Supply through the system unit's root-owned environment file. The destination comes from the job. |
+
+### Enable the handoff
+
+1. William creates the spool with mode `2770`, owner `uj-notify`, and group
+   `agent` using `sudo install -d -m 2770 -o uj-notify -g agent "<spool-dir>"`.
+   The setgid bit gives new files the directory's group. The drainer verifies
+   the spool and job owners. Use distinct poller and drainer accounts.
+2. Install `work-spool-drain.service` as a system unit. Use a root- or
+   bill-owned read-only checkout for the drainer. Keep its path, notification
+   libraries, and executable search path outside the agent's control. Point
+   `ExecStart` at the read-only checkout every time.
+
+   ```ini
+   [Service]
+   Type=oneshot
+   User=agent
+   ExecStart=<readonly-refinery>/scripts/work-spool-drain.sh
+   EnvironmentFile=<private-env-file>
+   TimeoutStartSec=35min
+   KillMode=control-group
+   ```
+
+   Set the drainer variables in the root-owned environment file with mode
+   `0600` and make Claude's subscription login available to the agent.
+   The system manager reads the file before starting the service as the
+   agent. Adjust `TimeoutStartSec` if you raise the job timeout, allowing
+   time for setup, the 15-second backstop, and the 30-second notification
+   limit. Systemd can clean up descendants that create their own session
+   because they remain in the service cgroup.
+
+   Install `work-spool-drain.timer` as a system timer with
+   `OnCalendar=minutely` under `[Timer]` and `WantedBy=timers.target` under
+   `[Install]`. Run `sudo systemctl daemon-reload` and
+   `sudo systemctl enable --now work-spool-drain.timer`.
+3. Once the gateway poller runs as `uj-notify`, set `TG_WORK_SPOOL_DIR` in its
+   cron environment. Send an authorized `/work` message and check for the queue
+   ID, reply, and an entry in `<spool-dir>/done/`. Use
+   `journalctl -u work-spool-drain.service` for drainer diagnostics.
+
+The drainer supplies Claude with an allowlisted environment. It uses the
+Telegram token for notification after Claude returns. Any token file readable
+by the agent is also readable by Claude. A root-owned file prevents direct
+file access, but the running drainer and its notification helpers still hold
+the token under the agent UID. Claude or a background descendant can attempt
+same-UID process inspection where host permissions allow it. Full token
+isolation requires sending notifications from a separate service identity.
+
+Each run retains the latest 50 agent-owned receipts in each of
+`<spool-dir>/done/` and `<spool-dir>/failed/`. Unexpected owners and
+invalid filenames are left in place and logged. The drainer unlinks each
+claimed writer-owned file before running Claude. It rejects stale jobs and
+records accepted IDs in mode-`0600` files under `<spool-dir>/seen/`.
+The ledger grows with accepted jobs and shares the agent UID with Claude.
+An interrupted run may leave a file in `<spool-dir>/processing/` or a seen
+ID without a receipt. Check the journal before requesting the work again.
+Claude may already have acted on the prompt.
+
+To undo, unset `TG_WORK_SPOOL_DIR` in the poller's cron environment. This
+restores inline execution under the poller's current account. Disable the
+agent timer separately if it should stop consuming jobs already queued.
+
+## Invention guard
+
+`hooks/guardrails/invention-guard.py` keeps Claude out of anatomy-lab's invention folders (QF Stage 3, item 3.2b;
+William 2026-12-10: invention figures are local only). It runs before every tool call and denies any call whose
+path-bearing input reaches a folder listed in `config/invention-roots.txt`. `scripts/invention_guard_bench.py`
+replays real tool calls through it to count denies by rule and measure latency.
+
+### Runbook
+
+#### Get inputs
+
+- The protected folders: `config/invention-roots.txt`, one absolute path per line (a path segment may be a glob).
+- For the bench: Claude Code transcripts under `~/.claude/projects/*/*.jsonl`.
+
+#### Install
+
+`./install.sh` symlinks the hook to `~/.claude/hooks/guardrails/invention-guard.py` and adds one PreToolUse entry
+(matcher `*`, timeout 10 s) to `~/.claude/settings.json`; it is idempotent. By hand: create that symlink, then add
+the same entry under `hooks.PreToolUse` with the command shown in `install.sh` (section 5b2).
+
+#### Configure
+
+Add or remove protected folders in `config/invention-roots.txt` and commit. A missing or unreadable file makes
+the hook deny any call that mentions anatomy-lab. A recursive search from a parent folder passes only when the
+command itself excludes inventions, e.g. `find /opt/proj -name x -not -path '*/inventions/*'` or
+`grep -r --exclude-dir=inventions x /opt/proj`.
+
+#### Verify
+
+- `python3 -m pytest -q tests/test_invention_guard.py` passes.
+- `python3 scripts/invention_guard_bench.py --days 7` reports 0 denies for R1-R4 on ordinary work, and only
+  intended R5 denies (recursive searches without an exclusion); subprocess p95 stays under 50 ms.
+- Live: a Read of a file inside one of the protected folders is denied with a reason that starts `invention-guard R`.
+
+#### Undo
+
+Create the off-switch file named `invention-guard` in the guards' disabled folder (see
+[Guard off switches](#guard-off-switches)) to stop it at once, or remove the PreToolUse entry whose command ends in
+`guardrails/invention-guard.py` from `~/.claude/settings.json` and delete the symlink.

@@ -1,0 +1,1 @@
+- 2026-12-10 QF: AT7 DONE; qf-at7b-canary archived and removed from config/qf-audit-repos.txt.

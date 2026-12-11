@@ -300,7 +300,7 @@ def _match_gate_pattern(path: str, pattern: str) -> bool:
     return re.match("".join(regex_parts), path) is not None
 
 
-def _check_clean_machine_gate(base: str) -> tuple[bool, str]:
+def _check_clean_machine_gate(base: str, head: str = "HEAD") -> tuple[bool, str]:
     """Enforce clean-machine gate on PRs touching install/hook/settings files.
 
     Returns (allowed, body_suffix). Fails closed if git commands fail.
@@ -317,7 +317,7 @@ def _check_clean_machine_gate(base: str) -> tuple[bool, str]:
     repo_root = top_proc.stdout.strip()
 
     head_proc = subprocess.run(
-        ["git", "rev-parse", "HEAD"],
+        ["git", "rev-parse", head],
         cwd=repo_root,
         capture_output=True,
         text=True,
@@ -330,7 +330,7 @@ def _check_clean_machine_gate(base: str) -> tuple[bool, str]:
     short_sha = head_sha[:7]
 
     diff_proc = subprocess.run(
-        ["git", "diff", "--name-only", f"{base}...HEAD"],
+        ["git", "diff", "--name-only", f"{base}...{head_sha}"],
         cwd=repo_root,
         capture_output=True,
         text=True,
@@ -959,14 +959,17 @@ def _check_runbook_gate(args: argparse.Namespace, base: str, head: str) -> tuple
     return False, ""
 
 
-def _fetch_branch(branch: str) -> str:
-    remote_ref = f"refs/remotes/origin/{branch}"
+def _fetch_branch(branch: str, remote: str = "origin", *, allow_cached: bool = True) -> str:
+    remote_ref = f"refs/remotes/{remote}/{branch}"
+    fetch_options = [] if allow_cached else ["--refmap="]
     try:
         _runbook_git(
-            "fetch", "origin", f"+refs/heads/{branch}:{remote_ref}",
-            failure=f"could not fetch origin {branch}",
+            "fetch", *fetch_options, remote, f"+refs/heads/{branch}:{remote_ref}",
+            failure=f"could not fetch {remote} {branch}",
         )
     except GiteaAPIError as exc:
+        if not allow_cached:
+            raise
         if not _local_commit(remote_ref):
             raise GiteaAPIError(f"{exc}. No local {remote_ref}") from exc
         print(f"warning: {exc}. Using local {remote_ref}", file=sys.stderr)
@@ -983,16 +986,24 @@ def _local_commit(ref: str) -> str:
 def cmd_open(args: argparse.Namespace, base_url: str, repo: str, token: str) -> int:
     """Open a pull request after checking both gates, compare commits, and duplicates."""
     body_suffix = runbook_suffix = ""
+    head_owner, separator, branch = args.head.partition(":")
+    fork = bool(separator)
+    if fork and (not head_owner or not branch):
+        raise GiteaAPIError("cross-repo head must use owner:branch")
+    if not fork:
+        branch = args.head
+    base_remote = "upstream" if fork else "origin"
     try:
-        base = _fetch_branch(args.base)
+        base = _fetch_branch(args.base, base_remote, allow_cached=not fork)
     except GiteaAPIError as exc:
         reason = os.environ.get("GITEA_PR_NO_RUNBOOK", "").strip()
-        if not reason:
+        if fork or not reason:
             raise GiteaAPIError(f"refusing: {exc}") from exc
         base = f"refs/heads/{args.base}"
         print(f"warning: {exc}. Proceeding with GITEA_PR_NO_RUNBOOK", file=sys.stderr)
         runbook_suffix = f"\n\n> Runbook gate overridden: {reason}"
 
+    head = _fetch_branch(branch, allow_cached=False) if fork else "HEAD"
     if runbook_suffix and not _local_commit(base):
         # No base to diff against: the clean-machine gate can't run, so only its own override passes.
         if os.environ.get("GITEA_PR_GATE_OVERRIDE", "") != "1":
@@ -1005,26 +1016,29 @@ def cmd_open(args: argparse.Namespace, base_url: str, repo: str, token: str) -> 
             "\n\n> Opened with GITEA_PR_GATE_OVERRIDE=1: no local base, clean-machine gate not run."
         )
     else:
-        allowed, body_suffix = _check_clean_machine_gate(base)
+        allowed, body_suffix = _check_clean_machine_gate(base, head)
         if not allowed:
             return 1
     if not runbook_suffix:
-        head = _local_commit(f"refs/heads/{args.head}")
-        if not head:
-            head = _fetch_branch(args.head)
+        if not fork:
+            head = _local_commit(f"refs/heads/{branch}") or _fetch_branch(branch)
         allowed, runbook_suffix = _check_runbook_gate(args, base, head)
         if not allowed:
             return 1
 
-    base_q = urllib.parse.quote(args.base, safe="")
-    head_q = urllib.parse.quote(args.head, safe="")
-    _, compare_data, _ = api_request(
-        base_url,
-        token,
-        "GET",
-        f"/api/v1/repos/{repo}/compare/{base_q}...{head_q}",
-    )
-    total_commits = compare_data.get("total_commits") if isinstance(compare_data, dict) else None
+    if fork:
+        # Compare the fetched refs locally; Gitea versions differ in fork compare support.
+        total_commits = int(_runbook_git("rev-list", "--count", f"{base}..{head}").strip())
+    else:
+        base_q = urllib.parse.quote(args.base, safe="")
+        head_q = urllib.parse.quote(args.head, safe="")
+        _, compare_data, _ = api_request(
+            base_url,
+            token,
+            "GET",
+            f"/api/v1/repos/{repo}/compare/{base_q}...{head_q}",
+        )
+        total_commits = compare_data.get("total_commits") if isinstance(compare_data, dict) else None
     if not total_commits:
         print(f"no commits ahead of {args.base}: refusing an empty PR")
         return 1
@@ -1037,7 +1051,13 @@ def cmd_open(args: argparse.Namespace, base_url: str, repo: str, token: str) -> 
     )
     if isinstance(open_pulls, list):
         for pr in open_pulls:
-            if isinstance(pr, dict) and pr.get("head", {}).get("ref") == args.head:
+            if not isinstance(pr, dict):
+                continue
+            pr_head = pr.get("head") or {}
+            pr_repo = pr_head.get("repo") or {}
+            if fork and (pr_repo.get("full_name") or "").partition("/")[0].casefold() != head_owner.casefold():
+                continue
+            if pr_head.get("ref") == branch:
                 num = pr.get("number", "?")
                 print(f"open PR already exists for head {args.head} (#{num})")
                 return 1
