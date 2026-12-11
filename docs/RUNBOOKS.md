@@ -1056,9 +1056,25 @@ replays real tool calls through it to count denies by rule and measure latency.
 
 #### Install
 
-`./install.sh` symlinks the hook to `~/.claude/hooks/guardrails/invention-guard.py` and adds one PreToolUse entry
-(matcher `*`, timeout 10 s) to `~/.claude/settings.json`; it is idempotent. By hand: create that symlink, then add
-the same entry under `hooks.PreToolUse` with the command shown in `install.sh` (section 5b2).
+`./install.sh` (section 5b2) and `just doctor --fix --check invention-guard` both run
+`scripts/invention_guard_install.py install`. It symlinks the hook to `~/.claude/hooks/guardrails/invention-guard.py`
+and adds one PreToolUse entry (matcher `*`, timeout 10 s) to `~/.claude/settings.json`. It is idempotent. It never
+deletes a regular file at the link path (it reports `blocked`) and leaves unreadable settings or settings with
+invalid hook structure untouched (it reports `unreadable`). Restart Claude Code to load the hook.
+
+By hand:
+
+1. Back up the settings: `cp -p ~/.claude/settings.json ~/.claude/settings.json.bak-invention-guard`
+2. Create the folder: `mkdir -p ~/.claude/hooks/guardrails`
+3. If `~/.claude/hooks/guardrails/invention-guard.py` exists and isn't a symlink, look at it and move it aside first.
+4. Link the hook: `ln -sfn "$PWD/hooks/guardrails/invention-guard.py" ~/.claude/hooks/guardrails/invention-guard.py`
+   (run from the stack checkout).
+5. Add the entry under `hooks.PreToolUse`: `{"matcher": "*", "hooks": [{"type": "command", "timeout": 10,
+   "command": "[ -f \"$HOME/.config/uj-guards/disabled/invention-guard\" ] && exit 0; python3
+   /home/<you>/.claude/hooks/guardrails/invention-guard.py"}]}` (the command is one line).
+6. Check: `python3 scripts/invention_guard_install.py check` prints `installed`.
+
+`just doctor` reports a missing symlink or entry as a migration, so a lost install heals with `--fix`.
 
 #### Configure
 
@@ -1067,9 +1083,19 @@ the hook deny any call that mentions anatomy-lab. A recursive search from a pare
 command itself excludes inventions, e.g. `find /opt/proj -name x -not -path '*/inventions/*'` or
 `grep -r --exclude-dir=inventions x /opt/proj`.
 
+Two limits to know:
+
+- The `INVENTION_ROOTS_FILE` environment variable points the hook at another roots file. It exists for the tests.
+  Setting it when Claude Code starts weakens the guard no more than the off-switch file does: both need the
+  same access to William's session.
+- A dangling symlink makes `python3` exit 2, which Claude Code treats as a block. This denies every tool call
+  (fails closed) until the install is fixed or the hook is switched off. Claude Code treats a Python startup
+  failure that exits 1, such as a broken standard-library import, as allow. `just doctor` reports a dangling symlink.
+
 #### Verify
 
-- `python3 -m pytest -q tests/test_invention_guard.py` passes.
+- `python3 -m pytest -q tests/test_invention_guard.py tests/test_doctor_invention_guard.py` passes.
+- `just doctor --check invention-guard` prints `OK  invention-guard symlinked and in PreToolUse`.
 - `python3 scripts/invention_guard_bench.py --days 7` reports 0 denies for R1-R4 on ordinary work, and only
   intended R5 denies (recursive searches without an exclusion); subprocess p95 stays under 50 ms.
 - Live: a Read of a file inside one of the protected folders is denied with a reason that starts `invention-guard R`.

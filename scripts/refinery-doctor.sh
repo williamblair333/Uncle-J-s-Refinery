@@ -397,6 +397,35 @@ check_agy_file_guard() {
     fi
 }
 
+check_invention_guard() {
+    step "invention-guard — anatomy-lab inventions PreToolUse hook"
+    local helper="$SCRIPT_DIR/invention_guard_install.py" state
+    state=$(python3 "$helper" check) || { info "invention-guard check failed"; return; }
+    case "$state" in
+        installed) ok "invention-guard symlinked and in PreToolUse" ;;
+        missing)
+            migration "invention-guard symlink or PreToolUse entry missing — anatomy-lab inventions unguarded"
+            suggest "run: $0 --fix --check invention-guard"
+            record_migration "invention-guard"
+            if [[ "$FIX_MODE" == true ]]; then
+                state=$(python3 "$helper" install) || true
+                [[ "$state" == installed ]] \
+                    && fixed "invention-guard installed (restart Claude Code to load the hook)" \
+                    || info "invention-guard install returned '${state:-nothing}'"
+            fi
+            ;;
+        blocked)
+            info "a regular file sits at ~/.claude/hooks/guardrails/invention-guard.py — not touched; look, then remove it and rerun --fix"
+            record_migration "invention-guard"
+            ;;
+        unreadable)
+            info "~/.claude/settings.json is unreadable or has an invalid hook structure — not touched"
+            record_migration "invention-guard"
+            ;;
+        *) info "check failed (helper output: ${state:-none}) — skipping" ;;
+    esac
+}
+
 check_env_placeholders() {
     step "env-placeholders — template values in .env"
     if [[ ! -f "$ENV_FILE" ]]; then
@@ -463,6 +492,7 @@ run_check claude-md-sync
 run_check dcup-guard
 run_check context-pct
 run_check agy-file-guard
+run_check invention-guard
 run_check env-placeholders
 run_check keybindings
 
