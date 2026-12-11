@@ -159,6 +159,18 @@ jobs:
           HEAD_SHA: ${{ gitea.event.pull_request.head.sha }}
         run: |
           set -eu
+          # Shared temp dirs the builder could plant files in (FreeCAD and Chrome use fixed paths there).
+          QF_SHARED_TMP=""
+          for d in /tmp /var/tmp /dev/shm; do
+            if [ -d "$d" ]; then QF_SHARED_TMP="$QF_SHARED_TMP $d"; fi
+          done
+          # The builder-file cleanup below must never reach the checkout itself.
+          case "$(pwd -P)/" in
+            /tmp/*|/var/tmp/*|/dev/shm/*)
+              echo "FAIL qf-figure: job workspace is under a shared temp dir"
+              exit 2
+              ;;
+          esac
           mapfile -t FIGURES < figures.list
           [ "${#FIGURES[@]}" -gt 0 ] || exit 0
           for u in checker qfgate; do
@@ -190,6 +202,9 @@ jobs:
           anatomy_sha="$(git -C vendor/anatomy rev-parse HEAD)"
           test -n "$pin_sha"
           test "$anatomy_sha" = "$pin_sha"
+          mv .git ../src.git
+          chown -R root:root ../src.git
+          chmod 0700 ../src.git
           chown -R builder:builder .
           for name in "${FIGURES[@]}"; do
             test -n "$name" || continue
@@ -208,18 +223,42 @@ jobs:
             echo "FAIL qf-figure: builder processes survived"
             exit 2
           fi
+          find $QF_SHARED_TMP -xdev -depth -user builder -delete
+          if [ -n "$(find $QF_SHARED_TMP -xdev -user builder -print -quit)" ]; then
+            echo "FAIL qf-figure: builder files left in temp dirs"
+            exit 2
+          fi
+          find . -name .git -prune -exec rm -rf {} +
           if [ -L out ] || { [ -e out ] && [ -n "$(find out -type l)" ]; }; then
             echo "FAIL qf-figure: symlink under out/"
             exit 1
           fi
           chown -R root:root .
           rm -rf scripts
-          git checkout "$BASE_SHA" -- scripts
+          git --git-dir=../src.git --work-tree=. checkout "$BASE_SHA" -- scripts
           chmod -R a-w .
+          chmod -R a-w ../src.git
+          chmod -R go+rX ../src.git
           rm -rf /tmp/qf-checker-home
           mkdir -p /tmp/qf-checker-home/tmp
           chown -R checker:checker /tmp/qf-checker-home
           chmod 0700 /tmp/qf-checker-home
+          src_abs="$(pwd -P)"
+          gitdir_abs="$(cd ../src.git && pwd -P)"
+          if ! runuser -u checker -- env -i \
+            HOME=/tmp/qf-checker-home \
+            TMPDIR=/tmp/qf-checker-home/tmp \
+            PATH=/usr/local/bin:/usr/bin:/bin \
+            FREECAD_CMD="${FREECAD_CMD:-}" \
+            CHROME_PATH="${CHROME_PATH:-}" \
+            GIT_DIR="$gitdir_abs" \
+            GIT_WORK_TREE="$src_abs" \
+            GIT_CONFIG_COUNT=1 \
+            GIT_CONFIG_KEY_0=safe.directory \
+            GIT_CONFIG_VALUE_0="$gitdir_abs" git status --porcelain >/dev/null; then
+            echo "FAIL qf-figure: checker cannot read git metadata"
+            exit 2
+          fi
           for name in "${FIGURES[@]}"; do
             test -n "$name" || continue
             runuser -u checker -- env -i \
@@ -228,9 +267,11 @@ jobs:
               PATH=/usr/local/bin:/usr/bin:/bin \
               FREECAD_CMD="${FREECAD_CMD:-}" \
               CHROME_PATH="${CHROME_PATH:-}" \
+              GIT_DIR="$gitdir_abs" \
+              GIT_WORK_TREE="$src_abs" \
               GIT_CONFIG_COUNT=1 \
               GIT_CONFIG_KEY_0=safe.directory \
-              GIT_CONFIG_VALUE_0='*' \
+              GIT_CONFIG_VALUE_0="$gitdir_abs" \
               python3 -E -s ../judge/check-figure.py "$name" --root . --no-write
           done
           rc=0

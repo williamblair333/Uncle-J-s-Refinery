@@ -376,6 +376,8 @@ def test_build_check_kills_builder_and_checker_processes(workflow):
         assert pgrep_cmd in build_code
         pgrep_block = build_code[build_code.index(pgrep_cmd) :]
         assert "exit 2" in re.split(r"\n\s*fi\n", pgrep_block, maxsplit=1)[0]
+        # Once a user's processes are killed, nothing may start as that user again.
+        assert f"runuser -u {user}" not in build_code[build_code.index(pkill_cmd) :]
 
 
 def test_build_check_python_isolation_flags(workflow):
@@ -395,7 +397,7 @@ def test_build_check_restores_base_scripts_before_chmod(workflow):
     build_code = _build_check_code(workflow)
     # rm first: checkout alone would keep files the PR added under scripts/.
     rm_idx = build_code.index("rm -rf scripts\n")
-    checkout_idx = build_code.index('git checkout "$BASE_SHA" -- scripts')
+    checkout_idx = build_code.index('git --git-dir=../src.git --work-tree=. checkout "$BASE_SHA" -- scripts')
     chown_idx = build_code.index("chown -R root:root .\n")
     chmod_idx = build_code.index("chmod -R a-w .\n")
     assert chown_idx < rm_idx < checkout_idx < chmod_idx
@@ -562,3 +564,63 @@ def test_git_exit_codes_are_checked_explicitly(workflow):
     assert '[ "$rc" -eq 0 ]' in build_code
     assert '[ "$rc" -eq 1 ]' in build_code
     assert "exit 2" in build_code
+
+
+def test_build_check_moves_git_dir_before_builder_chown(workflow):
+    build_code = _build_check_code(workflow)
+    mv_idx = build_code.index("mv .git ../src.git")
+    chown_git_idx = build_code.index("chown -R root:root ../src.git", mv_idx)
+    chmod_git_idx = build_code.index("chmod 0700 ../src.git", mv_idx)
+    chown_builder_idx = build_code.index("chown -R builder:builder .")
+    assert mv_idx < chown_git_idx < chown_builder_idx
+    assert mv_idx < chmod_git_idx < chown_builder_idx
+
+
+def test_build_check_git_commands_after_mv_use_external_git_dir(workflow):
+    build_code = _build_check_code(workflow)
+    mv_idx = build_code.index("mv .git ../src.git")
+    after_mv = build_code[mv_idx:]
+    for line in after_mv.splitlines():
+        stripped = line.lstrip()
+        if stripped.startswith("git "):
+            assert "--git-dir=../src.git" in stripped, f"git command after mv must pass --git-dir=../src.git: {stripped}"
+
+
+def test_workflow_never_uses_wildcard_safe_directory(workflow):
+    for step, script in run_steps(workflow):
+        # safe.directory is set through GIT_CONFIG_KEY_n / GIT_CONFIG_VALUE_n, on separate lines.
+        assert not re.search(r"safe\.directory\s*=?\s*['\"]?\*", script), f"{step}: wildcard safe.directory"
+        for value in re.findall(r"GIT_CONFIG_VALUE_\d+=(\S+)", script):
+            assert "*" not in value, f"{step}: wildcard git config value {value}"
+            assert value == '"$gitdir_abs"', f"{step}: safe.directory must be the exact src.git path"
+
+
+def test_build_check_cleans_builder_temp_files_before_check(workflow):
+    build_code = _build_check_code(workflow)
+    pkill_idx = build_code.index("pkill -KILL -u builder")
+    delete_idx = build_code.index("-user builder -delete")
+    fail_idx = build_code.index("FAIL qf-figure: builder files left in temp dirs")
+    check_idx = build_code.index("check-figure.py")
+    assert pkill_idx < delete_idx < fail_idx < check_idx
+
+
+def test_build_check_removes_nested_git_before_lock(workflow):
+    build_code = _build_check_code(workflow)
+    prune_idx = build_code.index("find . -name .git -prune -exec rm -rf {} +")
+    lock_idx = build_code.index("chmod -R a-w .\n")
+    assert prune_idx < lock_idx
+
+
+def test_build_check_checker_git_self_check_before_loop(workflow):
+    build_code = _build_check_code(workflow)
+    fail_idx = build_code.index("FAIL qf-figure: checker cannot read git metadata")
+    check_idx = build_code.index("check-figure.py")
+    assert fail_idx < check_idx
+
+
+def test_builder_temp_cleanup_covers_all_shared_dirs_and_spares_the_checkout(workflow):
+    build_code = _build_check_code(workflow)
+    assert "for d in /tmp /var/tmp /dev/shm; do" in build_code
+    guard_idx = build_code.index("FAIL qf-figure: job workspace is under a shared temp dir")
+    assert re.search(r'case "\$\(pwd -P\)/" in\n\s*/tmp/\*\|/var/tmp/\*\|/dev/shm/\*\)', build_code)
+    assert guard_idx < build_code.index("-user builder -delete")

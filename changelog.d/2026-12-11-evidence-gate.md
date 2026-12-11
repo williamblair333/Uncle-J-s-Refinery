@@ -5,4 +5,5 @@
 - QF 3.3 figure deploy templates: a Gitea-only bridge, an offline runner config and a workflow that
   builds figures as an unprivileged user and judges them with trusted code.
   Its lint tests are `test_figure_deploy.py`, named apart from stage 2's `test_deploy.py` so one pytest run collects both.
-  Build, check and judge run as three separate users, and nothing judges as root.
+  Build, check and judge run as three separate users, and nothing judges as root. The builder never holds
+  the repo's git metadata.

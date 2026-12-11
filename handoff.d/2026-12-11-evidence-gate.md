@@ -23,4 +23,7 @@ wired into run_all.py; anatomy-lab's workflow calls it from Refinery main in the
   anything judges; scripts/ comes from BASE; python3 -E -s / -I. Gate: the STEP timestamp is masked by
   statement boundaries (a one-line HEADER works), and crossings need fig ids 1..N. The README threat
   model names the residuals (PR workflow content, replay, self-reported crossings, new invention figures).
-  Follow-up: take the workflow from a protected ref.
+- Round 5 (manager re-review): .git moves to ../src.git (root 0700) before the build. Later git calls use
+  --git-dir, or GIT_DIR plus exact-path safe.directory for the checker. Nested .git and builder temp files
+  are deleted after the build. Rollout precondition (manager decision): anatomy-lab main must require the
+  qf-figure status (its .gitea/workflows/** protected-file pattern is already set).
