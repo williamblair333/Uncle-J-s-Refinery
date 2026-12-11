@@ -162,6 +162,24 @@ def test_runner_config_mounts_only_the_review_dir(runner):
     assert runner["cache"].get("enabled") is False, "no shared cache between jobs"
 
 
+def test_runner_config_never_gives_jobs_the_daemon(runner):
+    # Gitea runner docs say a concrete docker_host (or an empty one) is mounted into job containers; only "-" isn't.
+    # A probe on 2026-12-11 found the daemon socket inside a qf-review job container. The runner gets the daemon
+    # from DOCKER_HOST in its own container environment instead.
+    assert runner["container"].get("docker_host") == "-", (
+        'container.docker_host must be "-" so the runner does not mount the daemon socket into job containers'
+    )
+
+
+def test_runner_options_are_exactly_the_review_mount(runner):
+    # An allowlist, not a denylist: any extra token could bind a parent dir of the daemon socket (`-v=/run:/x`),
+    # switch to host networking or add privileges, and a denylist always misses a spelling (Codex review 12-11).
+    tokens = shlex.split(runner["container"].get("options") or "")
+    assert tokens == ["-v", f"{HOST_DIR}:{JOB_DIR}"], f"runner options must be exactly -v {HOST_DIR}:{JOB_DIR}"
+    # container.network is a separate runner setting; host networking there would bypass the options check.
+    assert runner["container"].get("network", "") in ("", None), "container.network must stay unset (no host network)"
+
+
 def test_review_invocations(workflow):
     for name, job in workflow["jobs"].items():
         script = job["steps"][1]["run"].replace("\\\n", "")
