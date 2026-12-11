@@ -197,8 +197,8 @@ def test_judge_comes_from_refinery_main_and_base_sha(workflow):
     )
     assert "mapfile -t" in build_code
     assert "runuser -u builder -- env -i" in build_code
-    assert "python3 ../judge/check-figure.py" in build_code
-    assert "python3 ../judge/evidence_gate.py" in build_code
+    assert "python3 -E -s ../judge/check-figure.py" in build_code
+    assert "python3 -I ../judge/evidence_gate.py" in build_code
     assert '--manifest "../manifests/$name.toml"' in build_code
     assert "scripts/check-figure.py" not in build_code
 
@@ -323,21 +323,90 @@ def test_rebuild_all_triggers(workflow, tmp_path, trigger_file):
     assert (tmp_path / "figures.list").read_text(encoding="utf-8").splitlines() == ["fig1", "fig2"]
 
 
-def test_check_figure_runs_as_builder(workflow):
-    build_code = non_comment_lines(
+def _build_check_code(workflow) -> str:
+    return non_comment_lines(
         next(s["run"] for s in workflow["jobs"]["figure"]["steps"] if s.get("name") == "build+check")
     )
-    pattern = re.compile(
-        r"runuser -u builder -- env -i \\\n"
-        r"\s*HOME=/tmp/builder \\\n"
-        r"\s*PATH=/usr/local/bin:/usr/bin:/bin \\\n"
-        r"\s*FREECAD_CMD=\"\$\{FREECAD_CMD:-\}\" \\\n"
-        r"\s*CHROME_PATH=\"\$\{CHROME_PATH:-\}\" \\\n"
-        r"\s*python3 \.\./judge/check-figure\.py \"\$name\" --root \."
+
+
+def test_build_check_users_and_distinct_homes(workflow):
+    build_code = _build_check_code(workflow)
+    builder_m = re.search(
+        r"runuser -u builder -- env -i \\\n\s*HOME=(\S+) .*?just patent",
+        build_code,
+        re.DOTALL,
     )
-    assert pattern.search(build_code), "check-figure.py must run as builder with env -i and --root ."
+    checker_m = re.search(
+        r"runuser -u checker -- env -i \\\n\s*HOME=(\S+) .*?check-figure\.py",
+        build_code,
+        re.DOTALL,
+    )
+    qfgate_m = re.search(
+        r"runuser -u qfgate -- env -i \\\n\s*HOME=(\S+) .*?evidence_gate\.py",
+        build_code,
+        re.DOTALL,
+    )
+    assert builder_m, "builds must run as builder with env -i and HOME"
+    assert checker_m, "check-figure.py must run as checker with env -i and HOME"
+    assert qfgate_m, "evidence_gate.py must run as qfgate with env -i and HOME"
+    homes = {builder_m.group(1), checker_m.group(1), qfgate_m.group(1)}
+    assert len(homes) == 3, f"builder, checker, and qfgate HOME values must differ: {homes}"
     assert build_code.count("check-figure.py") == 1
-    assert "runuser -u builder" not in build_code.split("evidence_gate.py")[0].splitlines()[-1]
+
+
+def test_build_check_phase_ordering(workflow):
+    build_code = _build_check_code(workflow)
+    build_idx = build_code.index("just patent")
+    build_done_idx = build_code.index("done", build_idx)
+    pkill_idx = build_code.index("pkill -KILL -u builder")
+    # Trailing newline: "chown -R root:root ." alone also matches the earlier "../manifests" lines.
+    chown_idx = build_code.index("chown -R root:root .\n")
+    chmod_idx = build_code.index("chmod -R a-w .\n")
+    check_idx = build_code.index("check-figure.py")
+    assert build_done_idx < pkill_idx < chown_idx < chmod_idx < check_idx
+    assert build_code.index("pkill -KILL -u checker") < build_code.index("evidence_gate.py")
+
+
+def test_build_check_kills_builder_and_checker_processes(workflow):
+    build_code = _build_check_code(workflow)
+    for user in ("builder", "checker"):
+        pkill_cmd = f"pkill -KILL -u {user}"
+        pgrep_cmd = f"pgrep -u {user}"
+        assert pkill_cmd in build_code
+        assert pgrep_cmd in build_code
+        pgrep_block = build_code[build_code.index(pgrep_cmd) :]
+        assert "exit 2" in re.split(r"\n\s*fi\n", pgrep_block, maxsplit=1)[0]
+
+
+def test_build_check_python_isolation_flags(workflow):
+    build_code = _build_check_code(workflow)
+    assert re.search(r"python3 -E -s \.\./judge/check-figure\.py [^\n]*--no-write", build_code)
+    assert "python3 -I ../judge/evidence_gate.py" in build_code
+
+
+def test_build_check_rejects_symlinks_under_out(workflow):
+    build_code = _build_check_code(workflow)
+    assert "[ -L out ]" in build_code
+    assert "find out -type l" in build_code
+    assert "FAIL qf-figure: symlink under out/" in build_code
+
+
+def test_build_check_restores_base_scripts_before_chmod(workflow):
+    build_code = _build_check_code(workflow)
+    # rm first: checkout alone would keep files the PR added under scripts/.
+    rm_idx = build_code.index("rm -rf scripts\n")
+    checkout_idx = build_code.index('git checkout "$BASE_SHA" -- scripts')
+    chown_idx = build_code.index("chown -R root:root .\n")
+    chmod_idx = build_code.index("chmod -R a-w .\n")
+    assert chown_idx < rm_idx < checkout_idx < chmod_idx
+
+
+def test_build_check_creates_checker_and_qfgate_users(workflow):
+    build_code = _build_check_code(workflow)
+    assert "useradd --system --no-create-home --shell /usr/sbin/nologin" in build_code
+    useradd_idx = build_code.index("useradd --system --no-create-home --shell /usr/sbin/nologin")
+    header = build_code[:useradd_idx + 120]
+    assert "checker" in header and "qfgate" in header
 
 
 def test_symlinks_in_head_tree_are_rejected(workflow, tmp_path):

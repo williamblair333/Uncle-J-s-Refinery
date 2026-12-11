@@ -18,8 +18,17 @@ DPI = 100
 NUMBER = re.compile(r"[0-9]+")
 CANONICAL_NUMERAL = re.compile(r"0|[1-9][0-9]*")
 HASH = re.compile(r"[0-9a-fA-F]{64}")
-STEP_TIME = re.compile(rb"^(\s*FILE_NAME\s*\(\s*'(?:[^']|'')*'\s*,\s*)'(?:[^']|'')*'", re.M)
-STEP_IGNORED = re.compile(rb"/\*.*?\*/|'(?:[^']|'')*'", re.S)
+STEP_COMMENT = rb"(?>/\*.*?\*/)"
+STEP_STRING = rb"(?>'(?:[^']|'')*')"
+STEP_TRIVIA = rb"(?:\s|" + STEP_COMMENT + rb")*"
+STEP_IGNORED = re.compile(STEP_COMMENT + rb"|" + STEP_STRING, re.S)
+STEP_BOUNDARY = re.compile(STEP_IGNORED.pattern + rb"|;", re.S)
+STEP_SECTION = re.compile(STEP_TRIVIA + rb"(HEADER|ENDSEC|DATA)" + STEP_TRIVIA, re.S)
+STEP_TIME = re.compile(
+    STEP_TRIVIA + rb"FILE_NAME" + STEP_TRIVIA + rb"\(" + STEP_TRIVIA
+    + STEP_STRING + STEP_TRIVIA + rb"," + STEP_TRIVIA + rb"(" + STEP_STRING + rb")",
+    re.S,
+)
 STEP_SOLID = re.compile(rb"^\s*#\d+\s*=\s*MANIFOLD_SOLID_BREP\s*\(")
 PGM_HEADER = re.compile(rb"P5\s+(\d+)\s+(\d+)\s+255\n")
 RENDER_VERSION = re.compile(rb"pdftoppm version [0-9][0-9.]*")
@@ -43,7 +52,24 @@ def digest(data):
 
 
 def step_hash(data):
-    return digest(STEP_TIME.sub(rb"\1'T'", data, count=1))
+    in_header = False
+    start = 0
+    for boundary in STEP_BOUNDARY.finditer(data):
+        if boundary[0] != b";":
+            continue
+        end = boundary.start()
+        section = STEP_SECTION.fullmatch(data, start, end)
+        if section:
+            if section[1] != b"HEADER":
+                break
+            in_header = True
+        elif in_header:
+            timestamp = STEP_TIME.match(data, start, end)
+            if timestamp:
+                first, last = timestamp.span(1)
+                return digest(data[:first] + b"'T'" + data[last:])
+        start = boundary.end()
+    return digest(data)
 
 
 def count_solids(step_data):
@@ -178,7 +204,10 @@ def view_crossings(path):
         or not is_count(view.get("crossings")) for view in views
     ):
         raise EvidenceError("invalid checks JSON")
-    return [view["crossings"] for view in sorted(views, key=lambda view: view["fig"])]
+    views = sorted(views, key=lambda view: view["fig"])
+    if any(view["fig"] != fig for fig, view in enumerate(views, start=1)):
+        raise EvidenceError("invalid checks JSON")
+    return [view["crossings"] for view in views]
 
 
 def numeral_failure(missing=(), extra=()):

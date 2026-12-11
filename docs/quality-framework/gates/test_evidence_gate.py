@@ -212,6 +212,15 @@ def test_duplicate_json_keys(build, label, invalid):
     assert_write_failure(build, f"ERROR evidence: invalid {label} JSON")
 
 
+@pytest.mark.parametrize(("first", "second"), [(1, 1), (1, 3)], ids=["duplicate", "gap"])
+def test_fig_ids_must_be_unique_and_contiguous(build, first, second):
+    (build / "patent" / f"{STEM}-checks.json").write_text(
+        f'{{"views":[{{"fig":{first},"crossings":0}},{{"fig":{second},"crossings":0}}]}}',
+        encoding="utf-8",
+    )
+    assert_write_failure(build, "ERROR evidence: invalid checks JSON")
+
+
 @pytest.mark.parametrize(("label", "empty", "message"), [
     ("checks", '{"views":[]}', "crossings: no views"),
     ("numerals", '{}', "numerals: no numerals"),
@@ -292,6 +301,36 @@ def test_symlinked_input(build, relative, label, dangling):
         "quoted-entity"])
 def test_step_solid_statements(section, expected):
     assert count_solids(STEP.replace(b"DATA;\n", section)) == expected
+
+
+@pytest.mark.parametrize("separator", [b" ", b"\n"], ids=["one-line", "multi-line"])
+def test_step_hash_masks_header_timestamp(separator):
+    header = separator.join([
+        b"HEADER;",
+        b"FILE_DESCRIPTION(('text''; ENDSEC;'),'2;1');",
+        b"FILE_NAME('a''b, c', /* timestamp */ '2026-01-01T00:00:00',('author'));",
+        b"ENDSEC;",
+    ])
+    start = STEP.index(b"HEADER;")
+    end = STEP.index(b"DATA;")
+    step = STEP[:start] + header + b"\n" + STEP[end:]
+    assert step_hash(step) == step_hash(step.replace(b"2026-01-01", b"2026-01-02"))
+    assert step_hash(step) != step_hash(step.replace(b"author", b"editor"))
+
+
+def test_step_hash_preserves_quoted_and_commented_file_names():
+    step = STEP.replace(
+        b"HEADER;\n",
+        b"HEADER;\n/* comment; ENDSEC;\nFILE_NAME('fake','comment');\n*/\n",
+    ).replace(
+        b"DATA;\n",
+        b"DATA;\n#9=OTHER('text''; HEADER;\nFILE_NAME(''fake'',''data'');');\n",
+    )
+    expected = step.replace(b"'2026-01-01T00:00:00'", b"'T'")
+    assert step_hash(step) == sha256(expected).hexdigest()
+
+    no_header_record = step.replace(STEP.splitlines()[2] + b"\n", b"")
+    assert step_hash(no_header_record) == sha256(no_header_record).hexdigest()
 
 
 def test_step_comment_mention_not_counted(build):

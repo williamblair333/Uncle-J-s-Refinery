@@ -18,3 +18,9 @@ wired into run_all.py; anatomy-lab's workflow calls it from Refinery main in the
   `figure-runner.sh` (not yet written), image local/qf-figure:1 4bb2ee698e15 with a keeper container.
 - Reviews: agy wrote the deploy dir; Codex reviewed rounds 1-2 (all findings fixed in agy rounds 2-3);
   the manager reviews round 3 in the PR.
+- Round 4 (PR #652 review: manager + Codex): build, check and judge now run as three users (builder,
+  checker, qfgate); builder and checker processes are killed and the checkout is made read-only before
+  anything judges; scripts/ comes from BASE; python3 -E -s / -I. Gate: the STEP timestamp is masked by
+  statement boundaries (a one-line HEADER works), and crossings need fig ids 1..N. The README threat
+  model names the residuals (PR workflow content, replay, self-reported crossings, new invention figures).
+  Follow-up: take the workflow from a protected ref.
