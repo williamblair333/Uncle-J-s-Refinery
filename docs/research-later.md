@@ -3,6 +3,33 @@
 Topics William flagged to look into when there's room. Newest first. When one is researched,
 move it to the bottom under **Done** with a one-line verdict and a link to the write-up.
 
+- **Why Heretic can't see past conversations** (added 2026-12-11). In the chat page at
+  `localhost:8090`, the sidebar lists older chats ("Chat 12/9/2026", the Godot port; "hello";
+  "test"). Asked about them, Heretic said its chat-history search finds only the current
+  conversation, even for keywords from those chats. It blamed index lag, another account, or
+  a browser/server storage split. Find out what it actually searched: a real tool, one that
+  reads another store than the sidebar's, or nothing at all (a made-up lookup). Then decide
+  how past chats should reach it, e.g. the sidebar's own store, or the memweave corpus.
+
+- **One shared "watched run" helper for commands William runs himself** (added 2026-12-10,
+  from the mafski session). Goal: William never pastes output, and the session knows the
+  moment his command ends and whether it failed. Today each project rolls its own: the QF
+  manager skills append `<cmd> >> william-run.log 2>&1; echo "=== TAG rc=$?"` to a fixed
+  QF path and lean on a Monitor that expires after ~30 min; other projects use
+  `cmd | tee -a watcher.log`, which can't tell "finished" from "hung or at a prompt" and
+  reports tee's exit code, so a failure reads as success. mafski's
+  `~/.claude/scripts/watched-run.sh ID cmd...` (user-level, in no repo) tees to
+  `~/.cache/claude-watched/ID.log`, writes the exit code to `ID.rc` last (tmp + mv), and
+  clears a stale `ID.rc` itself because the delete guard stops the session doing it; the
+  session waits with a background `until [ -f ID.rc ]` loop under `timeout 7200`.
+  - **Where it lives:** a stack script (`scripts/`), installed to `~/.local/bin`, named in
+    CLAUDE.md's operating rules, and replacing the QF-only pattern in the manager skills.
+  - **Open points:** prompts that need a TTY (sudo, `gh auth login`) under `tee`; IDs that
+    collide across sessions; the 2-hour wait cap; a log that may capture secrets.
+  - **Side finding:** `/opt/proj/gitea/.api-token` is read-only now (PR create returned
+    `required=[write:repository]`), so sessions that can't read `~/.git-credentials` can't
+    open PRs. Check whether that scope change was meant.
+
 - **Local LLMs using the Uncle J tools the way Claude does** (added 2026-12-10). Today
   Claude gets the retrieval stack (jcodemunch, jdocmunch, jdatamunch, memweave, serena,
   duckdb, context7), the delegate tools, the routing policy in CLAUDE.md, skills and hooks.
