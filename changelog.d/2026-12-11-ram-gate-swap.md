@@ -1,0 +1,1 @@
+- The RAM gate adds `RAM_GATE_SWAP_FULL_EXTRA_GIB` (default 6 GiB) to its available RAM floor when swap usage exceeds `RAM_GATE_MAX_SWAP_PCT` (default 80%). Status reports swap usage, the threshold, the effective floor, and the configured extra margin.
