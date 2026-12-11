@@ -44,6 +44,12 @@ if [[ "${AGY_JAIL:-}" == 1 ]]; then
         s="$(PATH=/usr/bin:/bin realpath -e -- "$AGY_SCRATCH")"
         [[ "$s" == "$sroot"/* ]] && args+=(--bind "$s" "$s")
     fi
+    # The job's surface-write clearance (agy-jail ro-binds it; empty for uncleared jobs). agy's
+    # file-guard hook runs as `python3 ...`, which the python3 shim sends through here, so without
+    # this the hook saw the empty /run above and denied every edits=True job (QF, 2026-12-11).
+    # Read-only and only a regular file: code in here can read it but never forge one.
+    c=/run/agy-surface-clear.json
+    if [[ -f "$c" && ! -L "$c" ]]; then args+=(--ro-bind "$c" "$c"); fi
 fi
 # The current directory's own venv, so `sandbox-run pytest` finds it. It is already inside the
 # writable bind below; nothing outside the current directory is mounted on the caller's say-so.
