@@ -46,7 +46,7 @@ transcripts from local-only projects. Put what agy needs from past sessions in t
 
 **How to clear surface writes:**
 - **Interactive `agy`:** run `/pre-mortem` to write `/tmp/premortem-cleared-<conversationId>` (regular file, not a symlink, owned by current user, `{"ts": <epoch>, "status": "PRE-MORTEM-COMPLETE"}`, valid 2 h).
-- **Headless `ask_agy(..., edits=True)`:** `ask_agy.py` writes a clearance JSON in the parent and `agy-jail` ro-binds it at `/run/agy-surface-clear.json` (`{"ts": <epoch>, "root": "<worktree realpath>"}`, valid 2 h); writes are allowed only when both the target's realpath and `cwd`'s realpath are under `root`.
+- **Headless `ask_agy(..., edits=True)`:** `ask_agy.py` writes a clearance JSON in the parent and `agy-jail` ro-binds it at `/run/agy-surface-clear.json` (`{"ts": <epoch>, "root": "<worktree realpath>"}`, valid 2 h); writes are allowed only when the target's realpath is under `root`. The hook's `cwd` isn't checked: agy can leave it out of the payload (#644). A denied surface write ends with `Headless check: <why>`. `~/.cache/agy-scratch` is not exempt like `/tmp`: an uncleared job could stage a script there and run it to write the checkout.
 
 **It fails closed:** an unreadable policy, a missing `Path` argument or bad input all get a deny.
 
