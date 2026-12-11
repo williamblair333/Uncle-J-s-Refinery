@@ -1,0 +1,9 @@
+# Keep sessions that worked on these directories out of shared memory (QF Stage 3, item 3.2-b).
+# One directory per line; a # starts a comment. Each root also covers its worktrees,
+# /opt/proj/worktrees/<basename>* (prefix match).
+# A session is excluded when its cwd is under a root, or when any tool call it made names a path under one.
+# Every root here must also be listed in config/delegate-local-only.txt (a test checks it), so the two files
+# can only drift in the safe direction. If this file is missing, the memory export refuses to run.
+/opt/proj/anatomy-lab
+/opt/proj/patentengine
+/opt/proj/business

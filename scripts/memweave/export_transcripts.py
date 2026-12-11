@@ -21,6 +21,7 @@ import argparse
 import json
 import os
 import re
+import stat
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -31,6 +32,7 @@ PROJECTS_ROOT = Path(os.path.expanduser("~/.claude/projects"))
 # index dir), which would exclude every memory file. Hence ~/.uncle-j-memory.
 DEFAULT_WORKSPACE = Path(os.path.expanduser("~/.uncle-j-memory"))
 EXCLUDE_FILE = Path(__file__).resolve().parents[2] / "config" / "memweave-exclude-projects.txt"
+LOCAL_ONLY_FILE = EXCLUDE_FILE.with_name("memweave-local-only-roots.txt")
 
 _SYS_REMINDER_RE = re.compile(r"<system-reminder>.*?</system-reminder>", re.DOTALL)
 
@@ -95,9 +97,9 @@ def iter_turns(lines) -> list[tuple[str, str]]:
             continue
         try:
             d = json.loads(line)
-        except (json.JSONDecodeError, ValueError):
+        except (ValueError, RecursionError):
             continue
-        if d.get("type") not in ("user", "assistant"):
+        if not isinstance(d, dict) or d.get("type") not in ("user", "assistant"):
             continue
         msg = d.get("message")
         if not isinstance(msg, dict):
@@ -125,7 +127,7 @@ def is_investigator_session(lines) -> bool:
             continue
         try:
             rec = json.loads(line)
-        except (json.JSONDecodeError, TypeError):
+        except (ValueError, TypeError, RecursionError):
             continue
         cwd = rec.get("cwd") if isinstance(rec, dict) else None
         if isinstance(cwd, str) and cwd:
@@ -135,6 +137,60 @@ def is_investigator_session(lines) -> bool:
         if any((d / INVESTIGATOR_MARKER).exists() for d in (path, *path.parents)):
             return True
     return False
+
+
+def _input_strings(value):
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, dict):
+        for item in value.values():
+            yield from _input_strings(item)
+    elif isinstance(value, list):
+        for item in value:
+            yield from _input_strings(item)
+
+
+def is_local_only_session(lines, roots, prefixes) -> bool:
+    """Check recorded working directories and assistant tool inputs."""
+    prefixes = tuple(prefixes)
+    root_patterns = [
+        re.compile(re.escape(str(root)) + ("" if str(root) == "/" else r"(?![A-Za-z0-9._+-])"))
+        for root in roots
+    ]
+    parseable = False
+    for line in lines:
+        try:
+            entry = json.loads(line)
+        except (ValueError, RecursionError):
+            continue
+        parseable = True
+        if not isinstance(entry, dict):
+            continue
+        cwd = entry.get("cwd")
+        if isinstance(cwd, str) and cwd:
+            path = Path(os.path.normpath(cwd))
+            if any(path.is_relative_to(root) for root in roots):
+                return True
+            if cwd.startswith(prefixes) or str(path).startswith(prefixes):
+                return True
+
+        message = entry.get("message")
+        if not isinstance(message, dict):
+            continue
+        if entry.get("type") != "assistant" and message.get("role") != "assistant":
+            continue
+        content = message.get("content")
+        if not isinstance(content, list):
+            continue
+        for block in content:
+            if not isinstance(block, dict) or block.get("type") != "tool_use":
+                continue
+            for value in _input_strings(block.get("input")):
+                if any(prefix in value for prefix in prefixes):
+                    return True
+                if any(pattern.search(value) for pattern in root_patterns):
+                    return True
+    return not parseable
 
 
 def render_markdown(session_id, turns, *, project=None, date_iso=None) -> str:
@@ -157,7 +213,7 @@ def render_markdown(session_id, turns, *, project=None, date_iso=None) -> str:
 
 
 class ProjectExclusionError(Exception):
-    """The project exclusion policy prevents export."""
+    """An exclusion policy prevents export."""
 
 
 def load_excluded_projects(path=EXCLUDE_FILE) -> set[str]:
@@ -173,6 +229,33 @@ def load_excluded_projects(path=EXCLUDE_FILE) -> set[str]:
     return {name for name in names if name}
 
 
+def load_local_only_paths() -> tuple[set[Path], tuple[str, ...]]:
+    path = Path(os.environ.get("MEMWEAVE_LOCAL_ONLY_FILE", LOCAL_ONLY_FILE)).expanduser()
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except (OSError, UnicodeError) as exc:
+        raise ProjectExclusionError(f"cannot read local-only file {path}: {exc}") from exc
+
+    roots = set()
+    for line in lines:
+        entry = line.partition("#")[0].strip()
+        if not entry:
+            continue
+        root = Path(os.path.abspath(Path(entry).expanduser()))
+        try:
+            if stat.S_ISREG(root.stat().st_mode):
+                continue
+        except (FileNotFoundError, NotADirectoryError):
+            pass
+        except OSError as exc:
+            raise ProjectExclusionError(f"cannot inspect local-only path {root}: {exc}") from exc
+        roots.add(root)
+
+    worktrees = Path(os.environ.get("WORKTREES", "/opt/proj/worktrees")).expanduser()
+    prefixes = tuple(str(worktrees / root.name) for root in sorted(roots))
+    return roots, prefixes
+
+
 def is_excluded(name: str, excluded: set[str]) -> bool:
     # Claude Code flattens paths, so this can also exclude a sibling named
     # entry + "-something". Over-excluding is the safe direction.
@@ -186,22 +269,32 @@ def export_project(project, *, projects_root=PROJECTS_ROOT, out_workspace=DEFAUL
     proj_dir = Path(projects_root).expanduser() / project
     if is_excluded(proj_dir.name, excluded) or is_excluded(proj_dir.resolve().name, excluded):
         raise ProjectExclusionError(f"project {project!r} is excluded from shared memory")
-    return _export_project(project, proj_dir, out_workspace, limit, min_chars)
+    return _export_project(project, proj_dir, out_workspace, limit, min_chars,
+                           *load_local_only_paths())
 
 
-def _export_project(project, proj_dir, out_workspace, limit, min_chars):
+def _export_project(project, proj_dir, out_workspace, limit, min_chars, roots, prefixes):
     """Export newest first and return counts for written, small, empty, and failed."""
     if not proj_dir.is_dir():
         raise FileNotFoundError(f"project transcript dir not found: {proj_dir}")
-    transcripts = sorted(proj_dir.glob("*.jsonl"), key=lambda p: p.stat().st_mtime, reverse=True)
+    failed = 0
+    transcripts = []
+    for tp in proj_dir.glob("*.jsonl"):
+        try:
+            transcripts.append((tp.stat().st_mtime, tp))
+        except OSError as exc:
+            print(f"export_transcripts: FAILED {tp.name}: {type(exc).__name__}: {exc}",
+                  file=sys.stderr)
+            failed += 1
+    transcripts.sort(key=lambda item: item[0], reverse=True)
     if limit is not None:
         transcripts = transcripts[:limit]
 
     mem_dir = Path(out_workspace).expanduser() / "memory"
     mem_dir.mkdir(parents=True, exist_ok=True)
 
-    written = skipped_small = skipped_empty = failed = excluded = 0
-    for tp in transcripts:
+    written = skipped_small = skipped_empty = excluded = local_only = 0
+    for mtime, tp in transcripts:
         try:
             # encoding= is NOT redundant, however much it looks it on Linux.
             # Claude writes these transcripts as UTF-8, but Python picks the
@@ -221,8 +314,12 @@ def _export_project(project, proj_dir, out_workspace, limit, min_chars):
                 out_path.unlink(missing_ok=True)
                 excluded += 1
                 continue
+            if is_local_only_session(lines, roots, prefixes):
+                out_path.unlink(missing_ok=True)
+                local_only += 1
+                continue
             turns = iter_turns(lines)
-            date_iso = datetime.fromtimestamp(tp.stat().st_mtime, timezone.utc).strftime("%Y-%m-%d")
+            date_iso = datetime.fromtimestamp(mtime, timezone.utc).strftime("%Y-%m-%d")
             md = render_markdown(tp.stem, turns, project=project, date_iso=date_iso)
             if not md or len(md) < min_chars:
                 # Too-small/empty after filtering. Remove any stale .md left by a prior
@@ -253,6 +350,8 @@ def _export_project(project, proj_dir, out_workspace, limit, min_chars):
     if excluded:
         print(f"export_transcripts: excluded {excluded} clean-room investigator "
               f"session(s) in {project}")
+    if local_only:
+        print(f"export_transcripts: excluded {local_only} local-only session(s) in {project}")
     return written, skipped_small, skipped_empty, failed
 
 
@@ -292,6 +391,7 @@ def export_all_projects(*, projects_root=PROJECTS_ROOT, out_workspace=DEFAULT_WO
     """Purge excluded exports and export the remaining projects to one shared store."""
     if excluded is None:
         excluded = load_excluded_projects()
+    roots, prefixes = load_local_only_paths()
     root = Path(projects_root).expanduser()
     project_dirs = sorted(p for p in root.iterdir() if p.is_dir())
     skipped = {p.name for p in project_dirs
@@ -307,7 +407,8 @@ def export_all_projects(*, projects_root=PROJECTS_ROOT, out_workspace=DEFAULT_WO
     for proj_dir in project_dirs:
         if proj_dir.name in skipped:
             continue
-        w, s, e, f = _export_project(proj_dir.name, proj_dir, out_workspace, limit, min_chars)
+        w, s, e, f = _export_project(proj_dir.name, proj_dir, out_workspace, limit, min_chars,
+                                     roots, prefixes)
         written += w
         skipped_small += s
         skipped_empty += e
