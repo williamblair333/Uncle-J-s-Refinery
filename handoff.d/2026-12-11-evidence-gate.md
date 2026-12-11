@@ -12,7 +12,7 @@ wired into run_all.py; anatomy-lab's workflow calls it from Refinery main in the
   127.0.0.1:3000), runner config (docker_host "-", options exactly `--network none` + the qf-figure dir `:ro`),
   workflow template (judge = evidence_gate from Refinery main + check-figure from the figure repo's BASE; symlinks
   in the PR tree rejected; relay killed after fetch; build and check-figure run as an unprivileged `builder`
-  with an empty environment; manifests and SOURCE.md read from git objects), lint tests, README with the threat
+  with an empty environment; manifests and SOURCE.md read from git objects), lint tests (`test_figure_deploy.py`), README with the threat
   model and its residuals (vendored pre-built outputs; crossings self-reported; head-workflow content).
 - Host steps outside the repo: `qf-figure-setup.sh` (William's sudo, unit hash-pinned after merge),
   `figure-runner.sh` (not yet written), image local/qf-figure:1 4bb2ee698e15 with a keeper container.

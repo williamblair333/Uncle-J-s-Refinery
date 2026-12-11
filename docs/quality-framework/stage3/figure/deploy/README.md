@@ -7,7 +7,7 @@ Templates and lint tests for running the Stage 3 figure evidence gate on an isol
 - `qf-figure-bridge.service`: systemd system unit (runs as `ci-qfgate`) exposing `/var/lib/ci-qfgate/qf-figure/gitea.sock` (mode `0600`) and forwarding only to `TCP:127.0.0.1:3000` (Gitea).
 - `runner-config.yaml`: Gitea `act_runner` configuration for the `qf-figure` label (`--network none`, `docker_host: "-"`, mounts only `/var/lib/ci-qfgate/qf-figure:/run/qf-figure:ro`).
 - `qf-figure.yml`: workflow template vendored into the figure repo at `.gitea/workflows/qf-figure.yml`.
-- `test_deploy.py`: offline pytest suite enforcing the isolation, token, and judge-provenance invariants.
+- `test_figure_deploy.py`: offline pytest suite (named apart from stage 2's `test_deploy.py`, since pytest can't collect two modules with one basename in one run) enforcing the isolation, token, and judge-provenance invariants.
 
 ## Invariants
 
