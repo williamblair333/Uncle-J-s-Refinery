@@ -1,0 +1,626 @@
+"""Offline lint checks for the stage 3 figure evidence gate deployment templates."""
+
+import configparser
+import os
+from pathlib import Path
+import re
+import shlex
+import subprocess
+
+import pytest
+import yaml
+
+
+DEPLOY = Path(__file__).resolve().parent
+SOCKET_HOST = "/var/lib/ci-qfgate/qf-figure/gitea.sock"
+HOST_DIR = str(Path(SOCKET_HOST).parent)
+JOB_DIR = "/run/qf-figure"
+
+
+@pytest.fixture
+def workflow():
+    return yaml.safe_load((DEPLOY / "qf-figure.yml").read_text(encoding="utf-8"))
+
+
+@pytest.fixture
+def bridge():
+    unit = configparser.ConfigParser(strict=False, interpolation=None)
+    unit.optionxform = str
+    with (DEPLOY / "qf-figure-bridge.service").open(encoding="utf-8") as source:
+        unit.read_file(source)
+    return unit
+
+
+@pytest.fixture
+def runner():
+    return yaml.safe_load((DEPLOY / "runner-config.yaml").read_text(encoding="utf-8"))
+
+
+def run_steps(workflow):
+    for job_name, job in workflow["jobs"].items():
+        for index, step in enumerate(job["steps"], start=1):
+            if "run" in step:
+                yield f"{job_name} step {index} ({step.get('name', '')})", step["run"]
+
+
+def test_workflow_trigger_and_runner(workflow):
+    assert isinstance(workflow, dict), "Workflow YAML must parse as a mapping"
+    assert workflow.get("on", workflow.get(True)) == ["pull_request"], (
+        "Workflow must trigger only on pull_request"
+    )
+    jobs = workflow["jobs"]
+    assert set(jobs) == {"figure"}, "Expected a single figure job"
+    assert jobs["figure"].get("runs-on") == "qf-figure"
+
+
+def test_run_steps_do_not_interpolate_expressions(workflow):
+    for step, script in run_steps(workflow):
+        assert "${{" not in script, f"{step} must pass Gitea expressions through env"
+
+
+def test_run_steps_have_valid_bash_syntax(workflow):
+    if not Path("/bin/bash").is_file():
+        pytest.skip("/bin/bash is unavailable")
+    for step, script in run_steps(workflow):
+        result = subprocess.run(
+            ["/bin/bash", "-n"], input=script, text=True, capture_output=True, check=False
+        )
+        assert result.returncode == 0, f"{step} failed bash -n: {result.stderr.strip()}"
+
+
+def test_gitea_token_is_confined_to_fetch_env(workflow):
+    steps = workflow["jobs"]["figure"]["steps"]
+    fetch_steps = [s for s in steps if s.get("name") == "fetch"]
+    assert len(fetch_steps) == 1
+    fetch_step = fetch_steps[0]
+    fetch_env = fetch_step.get("env", {})
+    token_count = sum(str(v).count("gitea.token") for v in fetch_env.values())
+    assert token_count == 1, "fetch step must receive gitea.token exactly once in env"
+    for step in steps:
+        if step is not fetch_step:
+            assert "gitea.token" not in str(step.get("env", {})), (
+                f"step {step.get('name')} env must not receive gitea.token"
+            )
+            assert "TOKEN" not in step.get("env", {}), (
+                f"step {step.get('name')} env must not define TOKEN"
+            )
+    assert str(workflow).count("gitea.token") == 1, "gitea.token must appear only in fetch env"
+
+
+def test_job_token_is_sent_only_to_the_figure_repo(workflow):
+    # The token belongs to the figure repo. Refinery is public on this Gitea and is fetched without it.
+    fetch = next(s for s in workflow["jobs"]["figure"]["steps"] if s.get("name") == "fetch")["run"]
+    lines = [line for line in fetch.splitlines() if "fetch" in line and "git" in line]
+    header_lines = [line for line in lines if "extraHeader" in line]
+    assert len(header_lines) == 1 and "/$REPO.git" in header_lines[0]
+    refinery = [line for line in lines if "Uncle-J-s-Refinery" in line]
+    assert refinery and all("extraHeader" not in line for line in refinery)
+
+
+def test_workflow_never_references_docker_or_ci_qfgate(workflow):
+    text = (DEPLOY / "qf-figure.yml").read_text(encoding="utf-8")
+    for forbidden in ("docker", "docker.sock", "DOCKER_HOST", "ci-qfgate"):
+        assert forbidden.lower() not in text.lower(), f"qf-figure.yml must not mention {forbidden!r}"
+
+
+def test_workflow_adds_no_containers_services_or_volumes(workflow):
+    for name, job in workflow["jobs"].items():
+        for key in ("container", "services", "volumes"):
+            assert key not in job, f"{name} must not declare {key}"
+        for index, step in enumerate(job["steps"], start=1):
+            for key in ("container", "services", "volumes", "uses"):
+                assert key not in step, f"{name} step {index} must not declare {key}"
+
+
+def test_runner_config_isolation(runner):
+    container = runner["container"]
+    assert container.get("valid_volumes") == [HOST_DIR], (
+        "valid_volumes must be exactly the qf-figure dir"
+    )
+    options = shlex.split(container.get("options", ""))
+    assert options == ["--network", "none", "-v", f"{HOST_DIR}:{JOB_DIR}:ro"], (
+        f"runner options must be exactly --network none -v {HOST_DIR}:{JOB_DIR}:ro"
+    )
+    assert "network" not in container, "container.network must be unset"
+    assert container.get("privileged") is False
+    assert container.get("force_pull") is False
+    assert container.get("docker_host") == "-"
+    assert runner["runner"].get("labels") == ["qf-figure:docker://local/qf-figure:1"]
+    assert runner["runner"].get("capacity") == 1
+    assert runner["runner"].get("timeout") == "1h"
+    assert runner["cache"].get("enabled") is False
+
+
+def test_bridge_system_unit(bridge):
+    service = bridge["Service"]
+    start = service.get("ExecStart", "")
+    assert start.startswith("/usr/bin/socat "), "Bridge ExecStart must launch /usr/bin/socat"
+    for argument in (f"UNIX-LISTEN:{SOCKET_HOST},", "mode=0600", "fork", "max-children=2"):
+        assert argument in start, f"Bridge ExecStart is missing {argument}"
+    assert start.endswith(" TCP:127.0.0.1:3000"), "Bridge must forward only to TCP:127.0.0.1:3000"
+    assert service.get("ExecStartPre") == f"/bin/rm -f {SOCKET_HOST}"
+    assert service.get("Restart") == "always"
+    assert bridge["Install"].get("WantedBy") == "multi-user.target"
+    assert service.get("User") == "ci-qfgate" and service.get("Group") == "ci-qfgate"
+    hardening = {
+        "NoNewPrivileges": "yes",
+        "ProtectSystem": "strict",
+        "ReadWritePaths": HOST_DIR,
+        "ProtectHome": "yes",
+        "PrivateTmp": "yes",
+        "RestrictAddressFamilies": "AF_UNIX AF_INET",
+        "IPAddressDeny": "any",
+        "IPAddressAllow": "localhost",
+        "UMask": "0077",
+    }
+    for key, value in hardening.items():
+        assert service.get(key) == value, f"Bridge must set {key}={value}"
+
+
+def test_bridge_socket_name_matches_workflow(bridge, workflow):
+    listener = re.search(r"\bUNIX-LISTEN:([^,\s]+),", bridge["Service"].get("ExecStart", ""))
+    assert listener, "Bridge ExecStart must specify a UNIX-LISTEN socket path"
+    host_socket = Path(listener[1])
+    assert str(host_socket.parent) == HOST_DIR
+    bridge_step = workflow["jobs"]["figure"]["steps"][0]
+    assert bridge_step["name"] == "bridge"
+    connect = re.search(r"\bUNIX-CONNECT:([^\s]+)", bridge_step["run"])
+    assert connect, "Workflow bridge step must connect to a unix socket"
+    assert connect[1] == f"{JOB_DIR}/{host_socket.name}"
+
+
+def non_comment_lines(script: str) -> str:
+    return "\n".join(line for line in script.splitlines() if not line.lstrip().startswith("#"))
+
+
+def test_bridge_checks_http_version(workflow):
+    bridge_code = non_comment_lines(workflow["jobs"]["figure"]["steps"][0]["run"])
+    assert "curl " in bridge_code
+    assert "http://127.0.0.1:3000/api/v1/version" in bridge_code
+    assert "qf-version.json" in bridge_code
+    assert "-w" in bridge_code
+    assert "200" in bridge_code
+
+
+def test_judge_comes_from_refinery_main_and_base_sha(workflow):
+    fetch_code = non_comment_lines(
+        next(s["run"] for s in workflow["jobs"]["figure"]["steps"] if s.get("name") == "fetch")
+    )
+    assert "http://127.0.0.1:3000/bill/Uncle-J-s-Refinery.git" in fetch_code
+    assert "docs/quality-framework/gates/evidence_gate.py" in fetch_code
+    assert 'git archive "$BASE_SHA" scripts/check-figure.py scripts/check_figure_fc.py' in fetch_code
+    assert 'git archive "$HEAD_SHA"' not in fetch_code
+    assert "chown -R root:root ../judge" in fetch_code
+    assert "chmod -R a-w ../judge" in fetch_code
+    build_code = non_comment_lines(
+        next(s["run"] for s in workflow["jobs"]["figure"]["steps"] if s.get("name") == "build+check")
+    )
+    assert "mapfile -t" in build_code
+    assert "runuser -u builder -- env -i" in build_code
+    assert "python3 -E -s ../judge/check-figure.py" in build_code
+    assert "python3 -I ../judge/evidence_gate.py" in build_code
+    assert '--manifest "../manifests/$name.toml"' in build_code
+    assert "scripts/check-figure.py" not in build_code
+
+
+def _init_git_repo(src: Path) -> None:
+    src.mkdir()
+    subprocess.run(["git", "init", "-q"], cwd=src, check=True)
+    subprocess.run(["git", "config", "user.email", "test@example.com"], cwd=src, check=True)
+    subprocess.run(["git", "config", "user.name", "Test"], cwd=src, check=True)
+
+
+def test_invention_figures_are_skipped(workflow, tmp_path):
+    if not Path("/bin/bash").is_file():
+        pytest.skip("/bin/bash is unavailable")
+    src = tmp_path / "src"
+    _init_git_repo(src)
+
+    (src / "figures" / "fig1").mkdir(parents=True)
+    (src / "figures" / "fig1" / "SOURCE.md").write_text("---\ninvention: no\n---\n", encoding="utf-8")
+    (src / "figures" / "fig2").mkdir(parents=True)
+    (src / "figures" / "fig2" / "SOURCE.md").write_text("---\ninvention: yes\n---\n", encoding="utf-8")
+    (src / "figures" / "fig3").mkdir(parents=True)
+    (src / "figures" / "fig3" / "SOURCE.md").write_text(
+        "---\ninvention: no\n---\n\ninvention: yes\n", encoding="utf-8"
+    )
+    (src / "figures" / "fig4").mkdir(parents=True)
+    (src / "figures" / "fig4" / "SOURCE.md").write_text("---\ninvention: no\n---\n", encoding="utf-8")
+    subprocess.run(["git", "add", "."], cwd=src, check=True)
+    subprocess.run(["git", "commit", "-q", "-m", "base"], cwd=src, check=True)
+    base_sha = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=src, text=True).strip()
+
+    (src / "figures" / "fig1" / "build.mjs").write_text("// changed\n", encoding="utf-8")
+    (src / "figures" / "fig2" / "build.mjs").write_text("// changed\n", encoding="utf-8")
+    (src / "figures" / "fig3" / "build.mjs").write_text("// changed\n", encoding="utf-8")
+    # Flipping fig4 to invention: yes in HEAD must not dodge the gate (BASE says no).
+    (src / "figures" / "fig4" / "SOURCE.md").write_text("---\ninvention: yes\n---\n", encoding="utf-8")
+    # New invention figure in HEAD must be skipped.
+    (src / "figures" / "fig5").mkdir(parents=True)
+    (src / "figures" / "fig5" / "SOURCE.md").write_text("---\ninvention: yes\n---\n", encoding="utf-8")
+    subprocess.run(["git", "add", "."], cwd=src, check=True)
+    subprocess.run(["git", "commit", "-q", "-m", "head"], cwd=src, check=True)
+    head_sha = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=src, text=True).strip()
+
+    figures_step = next(s for s in workflow["jobs"]["figure"]["steps"] if s.get("name") == "figures")
+    env = {**os.environ, "BASE_SHA": base_sha, "HEAD_SHA": head_sha}
+    result = subprocess.run(
+        ["/bin/bash", "-c", figures_step["run"]],
+        cwd=tmp_path,
+        env=env,
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.splitlines() == ["skip fig2: invention", "skip fig5: invention"]
+    assert (tmp_path / "figures.list").read_text(encoding="utf-8").splitlines() == ["fig1", "fig3", "fig4"]
+
+
+def test_invalid_figure_name_is_rejected(workflow, tmp_path):
+    if not Path("/bin/bash").is_file():
+        pytest.skip("/bin/bash is unavailable")
+    src = tmp_path / "src"
+    _init_git_repo(src)
+    (src / "figures" / "fig1").mkdir(parents=True)
+    (src / "figures" / "fig1" / "SOURCE.md").write_text("---\ninvention: no\n---\n", encoding="utf-8")
+    subprocess.run(["git", "add", "."], cwd=src, check=True)
+    subprocess.run(["git", "commit", "-q", "-m", "base"], cwd=src, check=True)
+    base_sha = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=src, text=True).strip()
+
+    (src / "figures" / "bad name").mkdir(parents=True)
+    (src / "figures" / "bad name" / "build.mjs").write_text("// bad\n", encoding="utf-8")
+    subprocess.run(["git", "add", "."], cwd=src, check=True)
+    subprocess.run(["git", "commit", "-q", "-m", "head"], cwd=src, check=True)
+    head_sha = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=src, text=True).strip()
+
+    figures_step = next(s for s in workflow["jobs"]["figure"]["steps"] if s.get("name") == "figures")
+    env = {**os.environ, "BASE_SHA": base_sha, "HEAD_SHA": head_sha}
+    result = subprocess.run(
+        ["/bin/bash", "-c", figures_step["run"]],
+        cwd=tmp_path,
+        env=env,
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+    assert result.returncode != 0
+    assert "invalid figure name" in result.stderr
+
+
+@pytest.mark.parametrize("trigger_file", ["justfile", "package.json", "scripts/helper.py", ".gitea/workflows/qf-figure.yml"])
+def test_rebuild_all_triggers(workflow, tmp_path, trigger_file):
+    if not Path("/bin/bash").is_file():
+        pytest.skip("/bin/bash is unavailable")
+    src = tmp_path / "src"
+    _init_git_repo(src)
+    (src / "figures" / "fig1").mkdir(parents=True)
+    (src / "figures" / "fig1" / "SOURCE.md").write_text("---\ninvention: no\n---\n", encoding="utf-8")
+    (src / "figures" / "fig2").mkdir(parents=True)
+    (src / "figures" / "fig2" / "SOURCE.md").write_text("---\ninvention: no\n---\n", encoding="utf-8")
+    subprocess.run(["git", "add", "."], cwd=src, check=True)
+    subprocess.run(["git", "commit", "-q", "-m", "base"], cwd=src, check=True)
+    base_sha = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=src, text=True).strip()
+
+    target = src / trigger_file
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text("changed\n", encoding="utf-8")
+    subprocess.run(["git", "add", "."], cwd=src, check=True)
+    subprocess.run(["git", "commit", "-q", "-m", "head"], cwd=src, check=True)
+    head_sha = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=src, text=True).strip()
+
+    figures_step = next(s for s in workflow["jobs"]["figure"]["steps"] if s.get("name") == "figures")
+    env = {**os.environ, "BASE_SHA": base_sha, "HEAD_SHA": head_sha}
+    result = subprocess.run(
+        ["/bin/bash", "-c", figures_step["run"]],
+        cwd=tmp_path,
+        env=env,
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    assert (tmp_path / "figures.list").read_text(encoding="utf-8").splitlines() == ["fig1", "fig2"]
+
+
+def _build_check_code(workflow) -> str:
+    return non_comment_lines(
+        next(s["run"] for s in workflow["jobs"]["figure"]["steps"] if s.get("name") == "build+check")
+    )
+
+
+def test_build_check_users_and_distinct_homes(workflow):
+    build_code = _build_check_code(workflow)
+    builder_m = re.search(
+        r"runuser -u builder -- env -i \\\n\s*HOME=(\S+) .*?just patent",
+        build_code,
+        re.DOTALL,
+    )
+    checker_m = re.search(
+        r"runuser -u checker -- env -i \\\n\s*HOME=(\S+) .*?check-figure\.py",
+        build_code,
+        re.DOTALL,
+    )
+    qfgate_m = re.search(
+        r"runuser -u qfgate -- env -i \\\n\s*HOME=(\S+) .*?evidence_gate\.py",
+        build_code,
+        re.DOTALL,
+    )
+    assert builder_m, "builds must run as builder with env -i and HOME"
+    assert checker_m, "check-figure.py must run as checker with env -i and HOME"
+    assert qfgate_m, "evidence_gate.py must run as qfgate with env -i and HOME"
+    homes = {builder_m.group(1), checker_m.group(1), qfgate_m.group(1)}
+    assert len(homes) == 3, f"builder, checker, and qfgate HOME values must differ: {homes}"
+    assert build_code.count("check-figure.py") == 1
+
+
+def test_build_check_phase_ordering(workflow):
+    build_code = _build_check_code(workflow)
+    build_idx = build_code.index("just patent")
+    build_done_idx = build_code.index("done", build_idx)
+    pkill_idx = build_code.index("pkill -KILL -u builder")
+    # Trailing newline: "chown -R root:root ." alone also matches the earlier "../manifests" lines.
+    chown_idx = build_code.index("chown -R root:root .\n")
+    chmod_idx = build_code.index("chmod -R a-w .\n")
+    check_idx = build_code.index("check-figure.py")
+    assert build_done_idx < pkill_idx < chown_idx < chmod_idx < check_idx
+    assert build_code.index("pkill -KILL -u checker") < build_code.index("evidence_gate.py")
+
+
+def test_build_check_kills_builder_and_checker_processes(workflow):
+    build_code = _build_check_code(workflow)
+    for user in ("builder", "checker"):
+        pkill_cmd = f"pkill -KILL -u {user}"
+        pgrep_cmd = f"pgrep -u {user}"
+        assert pkill_cmd in build_code
+        assert pgrep_cmd in build_code
+        pgrep_block = build_code[build_code.index(pgrep_cmd) :]
+        assert "exit 2" in re.split(r"\n\s*fi\n", pgrep_block, maxsplit=1)[0]
+        # Once a user's processes are killed, nothing may start as that user again.
+        assert f"runuser -u {user}" not in build_code[build_code.index(pkill_cmd) :]
+
+
+def test_build_check_python_isolation_flags(workflow):
+    build_code = _build_check_code(workflow)
+    assert re.search(r"python3 -E -s \.\./judge/check-figure\.py [^\n]*--no-write", build_code)
+    assert "python3 -I ../judge/evidence_gate.py" in build_code
+
+
+def test_build_check_rejects_symlinks_under_out(workflow):
+    build_code = _build_check_code(workflow)
+    assert "[ -L out ]" in build_code
+    assert "find out -type l" in build_code
+    assert "FAIL qf-figure: symlink under out/" in build_code
+
+
+def test_build_check_restores_base_scripts_before_chmod(workflow):
+    build_code = _build_check_code(workflow)
+    # rm first: checkout alone would keep files the PR added under scripts/.
+    rm_idx = build_code.index("rm -rf scripts\n")
+    checkout_idx = build_code.index('git --git-dir=../src.git --work-tree=. checkout "$BASE_SHA" -- scripts')
+    chown_idx = build_code.index("chown -R root:root .\n")
+    chmod_idx = build_code.index("chmod -R a-w .\n")
+    assert chown_idx < rm_idx < checkout_idx < chmod_idx
+
+
+def test_build_check_creates_checker_and_qfgate_users(workflow):
+    build_code = _build_check_code(workflow)
+    assert "useradd --system --no-create-home --shell /usr/sbin/nologin" in build_code
+    useradd_idx = build_code.index("useradd --system --no-create-home --shell /usr/sbin/nologin")
+    header = build_code[:useradd_idx + 120]
+    assert "checker" in header and "qfgate" in header
+
+
+def test_symlinks_in_head_tree_are_rejected(workflow, tmp_path):
+    fetch_code = non_comment_lines(
+        next(s["run"] for s in workflow["jobs"]["figure"]["steps"] if s.get("name") == "fetch")
+    )
+    assert "git ls-tree -r HEAD" in fetch_code
+    assert "^120000 " in fetch_code
+    assert "FAIL qf-figure: symlinks in the PR tree" in fetch_code
+    assert fetch_code.index("ls-tree -r HEAD") < fetch_code.index("../judge")
+
+    src = tmp_path / "src"
+    _init_git_repo(src)
+    (src / "figures" / "fig1").mkdir(parents=True)
+    (src / "figures" / "fig1" / "SOURCE.md").symlink_to("/etc/passwd")
+    subprocess.run(["git", "add", "."], cwd=src, check=True)
+    subprocess.run(["git", "commit", "-q", "-m", "symlink"], cwd=src, check=True)
+    tree = subprocess.check_output(["git", "-C", str(src), "ls-tree", "-r", "HEAD"], text=True)
+    assert any(line.startswith("120000 ") for line in tree.splitlines())
+
+
+def test_renamed_justfile_still_triggers_rebuild_all(workflow, tmp_path):
+    if not Path("/bin/bash").is_file():
+        pytest.skip("/bin/bash is unavailable")
+    figures_step = next(s for s in workflow["jobs"]["figure"]["steps"] if s.get("name") == "figures")
+    assert "--no-renames" in figures_step["run"]
+
+    src = tmp_path / "src"
+    _init_git_repo(src)
+    (src / "justfile").write_text("default:\n\techo ok\n", encoding="utf-8")
+    (src / "figures" / "fig1").mkdir(parents=True)
+    (src / "figures" / "fig1" / "SOURCE.md").write_text("---\ninvention: no\n---\n", encoding="utf-8")
+    (src / "figures" / "fig2").mkdir(parents=True)
+    (src / "figures" / "fig2" / "SOURCE.md").write_text("---\ninvention: no\n---\n", encoding="utf-8")
+    subprocess.run(["git", "add", "."], cwd=src, check=True)
+    subprocess.run(["git", "commit", "-q", "-m", "base"], cwd=src, check=True)
+    base_sha = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=src, text=True).strip()
+
+    subprocess.run(["git", "mv", "justfile", "justfile.moved"], cwd=src, check=True)
+    subprocess.run(["git", "commit", "-q", "-m", "rename"], cwd=src, check=True)
+    head_sha = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=src, text=True).strip()
+
+    env = {**os.environ, "BASE_SHA": base_sha, "HEAD_SHA": head_sha}
+    result = subprocess.run(
+        ["/bin/bash", "-c", figures_step["run"]],
+        cwd=tmp_path,
+        env=env,
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    assert (tmp_path / "figures.list").read_text(encoding="utf-8").splitlines() == ["fig1", "fig2"]
+
+
+def test_bridge_relay_is_killed_after_fetch(workflow):
+    bridge_code = non_comment_lines(
+        next(s["run"] for s in workflow["jobs"]["figure"]["steps"] if s.get("name") == "bridge")
+    )
+    fetch_code = non_comment_lines(
+        next(s["run"] for s in workflow["jobs"]["figure"]["steps"] if s.get("name") == "fetch")
+    )
+    assert 'echo "$!" > qf-bridge.pid' in bridge_code
+    assert 'kill "$(cat ../qf-bridge.pid)"' in fetch_code
+    assert "rm -f ../qf-bridge.pid" in fetch_code
+    assert "http://127.0.0.1:3000/api/v1/version" in fetch_code
+
+
+def test_manifests_and_source_md_are_read_from_git_objects(workflow, tmp_path):
+    if not Path("/bin/bash").is_file():
+        pytest.skip("/bin/bash is unavailable")
+    build_code = non_comment_lines(
+        next(s["run"] for s in workflow["jobs"]["figure"]["steps"] if s.get("name") == "build+check")
+    )
+    assert 'git show "$BASE_SHA:figures/$name/evidence.toml"' in build_code
+    assert 'git show "$HEAD_SHA:figures/$name/evidence.toml"' in build_code
+    assert 'cp "figures/$name/evidence.toml"' not in build_code
+
+    src = tmp_path / "src"
+    _init_git_repo(src)
+    (src / "README.md").write_text("init\n", encoding="utf-8")
+    subprocess.run(["git", "add", "."], cwd=src, check=True)
+    subprocess.run(["git", "commit", "-q", "-m", "base"], cwd=src, check=True)
+    base_sha = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=src, text=True).strip()
+
+    (src / "figures" / "fig1").mkdir(parents=True)
+    (src / "figures" / "fig1" / "SOURCE.md").write_text("---\ninvention: no\n---\n", encoding="utf-8")
+    subprocess.run(["git", "add", "."], cwd=src, check=True)
+    subprocess.run(["git", "commit", "-q", "-m", "head"], cwd=src, check=True)
+    head_sha = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=src, text=True).strip()
+
+    # Tamper with working tree SOURCE.md; figures step must read HEAD git object, not filesystem.
+    (src / "figures" / "fig1" / "SOURCE.md").write_text("---\ninvention: yes\n---\n", encoding="utf-8")
+
+    figures_step = next(s for s in workflow["jobs"]["figure"]["steps"] if s.get("name") == "figures")
+    env = {**os.environ, "BASE_SHA": base_sha, "HEAD_SHA": head_sha}
+    result = subprocess.run(
+        ["/bin/bash", "-c", figures_step["run"]],
+        cwd=tmp_path,
+        env=env,
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    assert (tmp_path / "figures.list").read_text(encoding="utf-8").splitlines() == ["fig1"]
+
+
+def test_indented_invention_key_is_not_skipped(workflow, tmp_path):
+    if not Path("/bin/bash").is_file():
+        pytest.skip("/bin/bash is unavailable")
+    src = tmp_path / "src"
+    _init_git_repo(src)
+    (src / "figures" / "fig1").mkdir(parents=True)
+    (src / "figures" / "fig1" / "SOURCE.md").write_text("---\nmeta:\n  invention: yes\n---\n", encoding="utf-8")
+    subprocess.run(["git", "add", "."], cwd=src, check=True)
+    subprocess.run(["git", "commit", "-q", "-m", "base"], cwd=src, check=True)
+    base_sha = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=src, text=True).strip()
+
+    (src / "figures" / "fig1" / "build.mjs").write_text("// changed\n", encoding="utf-8")
+    subprocess.run(["git", "add", "."], cwd=src, check=True)
+    subprocess.run(["git", "commit", "-q", "-m", "head"], cwd=src, check=True)
+    head_sha = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=src, text=True).strip()
+
+    figures_step = next(s for s in workflow["jobs"]["figure"]["steps"] if s.get("name") == "figures")
+    env = {**os.environ, "BASE_SHA": base_sha, "HEAD_SHA": head_sha}
+    result = subprocess.run(
+        ["/bin/bash", "-c", figures_step["run"]],
+        cwd=tmp_path,
+        env=env,
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == ""
+    assert (tmp_path / "figures.list").read_text(encoding="utf-8").splitlines() == ["fig1"]
+
+
+def test_git_exit_codes_are_checked_explicitly(workflow):
+    fetch_code = non_comment_lines(
+        next(s["run"] for s in workflow["jobs"]["figure"]["steps"] if s.get("name") == "fetch")
+    )
+    assert 'git cat-file -e "$HEAD_SHA^{commit}" || {' in fetch_code
+    assert 'git cat-file -e "$BASE_SHA^{commit}" || {' in fetch_code
+    assert 'git cat-file -e "$HEAD_SHA^{commit}" &&' not in fetch_code
+
+    build_code = non_comment_lines(
+        next(s["run"] for s in workflow["jobs"]["figure"]["steps"] if s.get("name") == "build+check")
+    )
+    assert "if git diff --quiet" not in build_code
+    assert 'git diff --quiet "$BASE_SHA" "$HEAD_SHA" -- "figures/$name/evidence.toml" || rc=$?' in build_code
+    assert '[ "$rc" -eq 0 ]' in build_code
+    assert '[ "$rc" -eq 1 ]' in build_code
+    assert "exit 2" in build_code
+
+
+def test_build_check_moves_git_dir_before_builder_chown(workflow):
+    build_code = _build_check_code(workflow)
+    mv_idx = build_code.index("mv .git ../src.git")
+    chown_git_idx = build_code.index("chown -R root:root ../src.git", mv_idx)
+    chmod_git_idx = build_code.index("chmod 0700 ../src.git", mv_idx)
+    chown_builder_idx = build_code.index("chown -R builder:builder .")
+    assert mv_idx < chown_git_idx < chown_builder_idx
+    assert mv_idx < chmod_git_idx < chown_builder_idx
+
+
+def test_build_check_git_commands_after_mv_use_external_git_dir(workflow):
+    build_code = _build_check_code(workflow)
+    mv_idx = build_code.index("mv .git ../src.git")
+    after_mv = build_code[mv_idx:]
+    for line in after_mv.splitlines():
+        stripped = line.lstrip()
+        if stripped.startswith("git "):
+            assert "--git-dir=../src.git" in stripped, f"git command after mv must pass --git-dir=../src.git: {stripped}"
+
+
+def test_workflow_never_uses_wildcard_safe_directory(workflow):
+    for step, script in run_steps(workflow):
+        # safe.directory is set through GIT_CONFIG_KEY_n / GIT_CONFIG_VALUE_n, on separate lines.
+        assert not re.search(r"safe\.directory\s*=?\s*['\"]?\*", script), f"{step}: wildcard safe.directory"
+        for value in re.findall(r"GIT_CONFIG_VALUE_\d+=(\S+)", script):
+            assert "*" not in value, f"{step}: wildcard git config value {value}"
+            assert value == '"$gitdir_abs"', f"{step}: safe.directory must be the exact src.git path"
+
+
+def test_build_check_cleans_builder_temp_files_before_check(workflow):
+    build_code = _build_check_code(workflow)
+    pkill_idx = build_code.index("pkill -KILL -u builder")
+    delete_idx = build_code.index("-user builder -delete")
+    fail_idx = build_code.index("FAIL qf-figure: builder files left in temp dirs")
+    check_idx = build_code.index("check-figure.py")
+    assert pkill_idx < delete_idx < fail_idx < check_idx
+
+
+def test_build_check_removes_nested_git_before_lock(workflow):
+    build_code = _build_check_code(workflow)
+    prune_idx = build_code.index("find . -name .git -prune -exec rm -rf {} +")
+    lock_idx = build_code.index("chmod -R a-w .\n")
+    assert prune_idx < lock_idx
+
+
+def test_build_check_checker_git_self_check_before_loop(workflow):
+    build_code = _build_check_code(workflow)
+    fail_idx = build_code.index("FAIL qf-figure: checker cannot read git metadata")
+    check_idx = build_code.index("check-figure.py")
+    assert fail_idx < check_idx
+
+
+def test_builder_temp_cleanup_covers_all_shared_dirs_and_spares_the_checkout(workflow):
+    build_code = _build_check_code(workflow)
+    assert "for d in /tmp /var/tmp /dev/shm; do" in build_code
+    guard_idx = build_code.index("FAIL qf-figure: job workspace is under a shared temp dir")
+    assert re.search(r'case "\$\(pwd -P\)/" in\n\s*/tmp/\*\|/var/tmp/\*\|/dev/shm/\*\)', build_code)
+    assert guard_idx < build_code.index("-user builder -delete")

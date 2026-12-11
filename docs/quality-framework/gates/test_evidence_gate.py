@@ -1,0 +1,421 @@
+"""Exercise the evidence gate against synthetic CAD build artifacts."""
+
+from hashlib import sha256
+import os
+from pathlib import Path
+import struct
+import subprocess
+import sys
+import tomllib
+
+import pytest
+
+from .evidence_gate import count_solids, step_hash
+
+
+GATE = Path(__file__).with_name("evidence_gate.py")
+STEM = "figure"
+VERTICES = [(0, 0, 0), (1, 0, 0), (1, 1, 0), (0, 1, 0),
+            (0, 0, 1), (1, 0, 1), (1, 1, 1), (0, 1, 1)]
+FACES = [(0, 1, 2), (0, 2, 3), (4, 6, 5), (4, 7, 6), (0, 4, 5), (0, 5, 1),
+         (1, 5, 6), (1, 6, 2), (2, 6, 7), (2, 7, 3), (3, 7, 4), (3, 4, 0)]
+STEP = (
+    b"ISO-10303-21;\n"
+    b"HEADER;\n"
+    b"FILE_NAME('a''b, c','2026-01-01T00:00:00',('author'));\n"
+    b"ENDSEC;\n"
+    b"DATA;\n"
+    b"#1=MANIFOLD_SOLID_BREP('body1',#10);\n"
+    b"#2=MANIFOLD_SOLID_BREP('body2',#20);\n"
+    b"ENDSEC;\n"
+    b"END-ISO-10303-21;\n"
+)
+
+
+def cube_stl(faces=FACES, binary=False):
+    if binary:
+        header = b"solid cube".ljust(80, b"\0")
+        facets = [
+            struct.pack("<12fH", 0, 0, 0, *(axis for i in face for axis in VERTICES[i]), 0)
+            for face in faces
+        ]
+        return header + struct.pack("<I", len(faces)) + b"".join(facets)
+    lines = ["solid cube"]
+    for face in faces:
+        lines.extend(("facet normal 0 0 0", "outer loop"))
+        lines.extend("vertex {} {} {}".format(*VERTICES[i]) for i in face)
+        lines.extend(("endloop", "endfacet"))
+    return ("\n".join([*lines, "endsolid cube"]) + "\n").encode()
+
+
+def minimal_pdf(page_count=1):
+    page_ids = " ".join(f"{4 + index} 0 R" for index in range(page_count))
+    objects = [
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        f"<< /Type /Pages /Kids [{page_ids}] /Count {page_count} >>".encode(),
+        b"<< /Length 0 >>\nstream\nendstream",
+        *[b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 72 72] /Contents 3 0 R >>"]
+        * page_count,
+    ]
+    data = bytearray(b"%PDF-1.4\n")
+    offsets = []
+    for number, obj in enumerate(objects, start=1):
+        offsets.append(len(data))
+        data.extend(f"{number} 0 obj\n".encode() + obj + b"\nendobj\n")
+    xref = len(data)
+    data.extend(f"xref\n0 {len(objects) + 1}\n0000000000 65535 f \n".encode())
+    for offset in offsets:
+        data.extend(f"{offset:010} 00000 n \n".encode())
+    data.extend(f"trailer\n<< /Root 1 0 R /Size {len(objects) + 1} >>\n"
+                f"startxref\n{xref}\n%%EOF\n".encode())
+    return bytes(data)
+
+
+def invoke(command, build, *args, env=None):
+    return subprocess.run(
+        [sys.executable, "-B", str(GATE), command, "--build-dir", str(build),
+         "--stem", STEM, *map(str, args)],
+        capture_output=True, text=True, env=env,
+    )
+
+
+@pytest.fixture
+def build(tmp_path):
+    patent = tmp_path / "patent"
+    patent.mkdir()
+    bodies = tmp_path / f"{STEM}-bodies"
+    bodies.mkdir()
+    (bodies / "01.stl").write_bytes(cube_stl())
+    (bodies / "02.stl").write_bytes(cube_stl(binary=True))
+    (tmp_path / f"{STEM}.step").write_bytes(STEP)
+    (patent / f"{STEM}-sheet1.svg").write_text(
+        '<svg xmlns="http://www.w3.org/2000/svg"></svg>',
+        encoding="utf-8",
+    )
+    (patent / f"{STEM}.pdf").write_bytes(minimal_pdf())
+    (patent / f"{STEM}-numerals.json").write_text(
+        '{"12":"private-part-b","10":"private-part-a"}', encoding="utf-8",
+    )
+    (patent / f"{STEM}-checks.json").write_text(
+        '{"views":[{"fig":1,"crossings":0}]}', encoding="utf-8",
+    )
+    return tmp_path
+
+
+def write_manifest(build):
+    result = invoke("write", build)
+    assert result.returncode == 0, (result.stdout, result.stderr)
+    path = build / "evidence.toml"
+    path.write_text(result.stdout, encoding="utf-8")
+    return path
+
+
+def replace_manifest(path, old, new):
+    original = path.read_text(encoding="utf-8")
+    assert old in original
+    path.write_text(original.replace(old, new), encoding="utf-8")
+
+
+def check(build, manifest, prefix, *args, env=None):
+    result = invoke("check", build, "--manifest", manifest, *args, env=env)
+    assert result.returncode == (0 if prefix.startswith("PASS") else 1)
+    assert not result.stderr
+    lines = result.stdout.splitlines()
+    assert len(lines) == 1
+    assert lines[0].startswith(prefix)
+    return lines[0]
+
+
+def test_round_trip(build):
+    manifest = write_manifest(build)
+    evidence = tomllib.loads(manifest.read_text(encoding="utf-8"))
+    assert evidence["schema"] == "qf-evidence/2"
+    assert evidence["counts"] == {"solids": 2, "bodies": 2,
+                                  "numerals": ["10", "12"], "crossings": [0], "pages": 1}
+    assert len(evidence["hashes"]["stl_bodies"]) == 2
+    check(build, manifest, "PASS evidence:")
+
+
+def test_step_time():
+    updated = STEP.replace(b"2026-01-01T00:00:00", b"2026-12-11T00:00:00")
+    assert step_hash(STEP) == step_hash(updated)
+    assert step_hash(STEP) != step_hash(STEP.replace(b"author", b"other"))
+
+
+def test_crossings_policy(build):
+    manifest = write_manifest(build)
+    replace_manifest(manifest, "crossings = [0]", "crossings = [1]")
+    (build / "patent" / f"{STEM}-checks.json").write_text(
+        '{"views":[{"fig":1,"crossings":1}]}', encoding="utf-8",
+    )
+    check(build, manifest, "FAIL evidence: crossings:")
+
+
+def test_missing_numeral(build):
+    manifest = write_manifest(build)
+    (build / "patent" / f"{STEM}-numerals.json").write_text(
+        '{"10":"private-part-a"}', encoding="utf-8",
+    )
+    assert check(build, manifest, "FAIL evidence: numerals:") == (
+        "FAIL evidence: numerals: missing 12"
+    )
+
+
+def test_renderer_missing(build):
+    manifest = write_manifest(build)
+    empty = build / "empty"
+    empty.mkdir()
+    check(build, manifest, "ERROR evidence: pdftoppm missing", env={**os.environ, "PATH": str(empty)})
+
+
+def test_renderer_version_mismatch(build):
+    manifest = write_manifest(build)
+    replace_manifest(manifest, "version = \"pdftoppm", "version = \"different pdftoppm")
+    check(build, manifest, "FAIL evidence: render.version:")
+
+
+def test_multiple_pdf_pages(build):
+    (build / "patent" / f"{STEM}.pdf").write_bytes(minimal_pdf(2))
+    manifest = write_manifest(build)
+    evidence = tomllib.loads(manifest.read_text(encoding="utf-8"))
+    assert evidence["counts"]["pages"] == len(evidence["hashes"]["pdf_pages"]) == 2
+    check(build, manifest, "PASS evidence:")
+
+
+def assert_write_failure(build, message, **kwargs):
+    result = invoke("write", build, **kwargs)
+    assert result.returncode == 1
+    assert result.stdout == message + "\n"
+    assert not result.stderr
+
+
+def test_canonical_numerals_hash(build):
+    manifest = write_manifest(build)
+    canonical = b'{"10":"private-part-a","12":"private-part-b"}'
+    digest = sha256(canonical).hexdigest()
+    assert tomllib.loads(manifest.read_text(encoding="utf-8"))["hashes"]["numerals"] == digest
+    mapping = build / "patent" / f"{STEM}-numerals.json"
+    mapping.write_bytes(canonical + b"\n")
+    check(build, manifest, "PASS evidence:")
+    mapping.write_bytes(canonical.replace(b"part-a", b"part-c"))
+    check(build, manifest, "FAIL evidence: hashes.numerals:")
+    replace_manifest(manifest, f'numerals = "{digest}"\n', "")
+    check(build, manifest, "FAIL evidence: schema: invalid hashes.numerals")
+
+
+@pytest.mark.parametrize(("label", "invalid"), [
+    ("numerals", '{"10":"discarded","10":"private-part-a","12":"private-part-b"}'),
+    ("checks", '{"views":[{"fig":1,"crossings":1,"crossings":0}]}'),
+])
+def test_duplicate_json_keys(build, label, invalid):
+    (build / "patent" / f"{STEM}-{label}.json").write_text(invalid, encoding="utf-8")
+    assert_write_failure(build, f"ERROR evidence: invalid {label} JSON")
+
+
+@pytest.mark.parametrize(("first", "second"), [(1, 1), (1, 3)], ids=["duplicate", "gap"])
+def test_fig_ids_must_be_unique_and_contiguous(build, first, second):
+    (build / "patent" / f"{STEM}-checks.json").write_text(
+        f'{{"views":[{{"fig":{first},"crossings":0}},{{"fig":{second},"crossings":0}}]}}',
+        encoding="utf-8",
+    )
+    assert_write_failure(build, "ERROR evidence: invalid checks JSON")
+
+
+@pytest.mark.parametrize(("label", "empty", "message"), [
+    ("checks", '{"views":[]}', "crossings: no views"),
+    ("numerals", '{}', "numerals: no numerals"),
+])
+def test_empty_evidence_policy(build, label, empty, message):
+    (build / "patent" / f"{STEM}-{label}.json").write_text(empty, encoding="utf-8")
+    assert_write_failure(build, f"FAIL evidence: {message}")
+
+
+def test_step_without_solids(build):
+    (build / f"{STEM}.step").write_bytes(STEP.replace(b"MANIFOLD_SOLID_BREP", b"NO_SOLIDS"))
+    assert_write_failure(build, "FAIL evidence: counts.solids: no solids")
+
+
+def test_combined_stl_present(build):
+    manifest = write_manifest(build)
+    (build / f"{STEM}.stl").write_bytes(cube_stl())
+    check(build, manifest, "FAIL evidence: stl: combined STL present")
+
+
+def test_dangling_combined_stl_present(build):
+    (build / f"{STEM}.stl").symlink_to(build / "missing.stl")
+    assert_write_failure(build, "FAIL evidence: stl: combined STL present")
+
+
+def test_missing_and_empty_bodies_dir(build):
+    bodies = build / f"{STEM}-bodies"
+    for path in bodies.iterdir():
+        path.unlink()
+    assert_write_failure(build, "ERROR evidence: missing STL bodies")
+    bodies.rmdir()
+    assert_write_failure(build, "ERROR evidence: missing STL bodies dir")
+
+
+@pytest.mark.parametrize("name", ["notes.txt", "03.stl"])
+def test_unexpected_body_entry(build, name):
+    entry = build / f"{STEM}-bodies" / name
+    if name.endswith(".stl"):
+        entry.mkdir()
+    else:
+        entry.touch()
+    assert_write_failure(build, f"FAIL evidence: stl: unexpected body file {name}")
+
+
+@pytest.mark.parametrize("name", ["2.stl", "03.stl", "002.stl"])
+def test_body_files_must_be_contiguous_and_padded(build, name):
+    bodies = build / f"{STEM}-bodies"
+    (bodies / "02.stl").rename(bodies / name)
+    assert_write_failure(build, "FAIL evidence: stl: body files not 1..N")
+
+
+@pytest.mark.parametrize(("relative", "label"), [
+    (f"{STEM}.step", "STEP"),
+    (f"patent/{STEM}.pdf", "PDF"),
+    (f"patent/{STEM}-sheet1.svg", "SVG sheet"),
+    (f"patent/{STEM}-numerals.json", "numerals JSON"),
+    (f"patent/{STEM}-checks.json", "checks JSON"),
+    (f"{STEM}-bodies/01.stl", "STL body"),
+])
+@pytest.mark.parametrize("dangling", [False, True])
+def test_symlinked_input(build, relative, label, dangling):
+    path = build / relative
+    target = build / "target"
+    path.rename(target)
+    path.symlink_to(target)
+    if dangling:
+        target.unlink()
+    assert_write_failure(build, f"ERROR evidence: symlinked {label}")
+
+
+@pytest.mark.parametrize(("section", "expected"), [
+    (b"DATA; /* comment\n#9=MANIFOLD_SOLID_BREP('ignored',#9);\n*/\n", 2),
+    (b"DATA;\n    ", 2),
+    (b"DATA;\n#9=MANIFOLD_SOLID_BREP('first',#9);\nENDSEC;\nDATA;\n", 3),
+    (b"DATA;\n/* comment\nENDSEC;\n*/\n", 2),
+    (b"DATA;\n#9=OTHER('text'';\n#8=MANIFOLD_SOLID_BREP('');');\n", 2),
+], ids=["commented-entity", "indentation", "multiple-sections", "commented-endsec",
+        "quoted-entity"])
+def test_step_solid_statements(section, expected):
+    assert count_solids(STEP.replace(b"DATA;\n", section)) == expected
+
+
+@pytest.mark.parametrize("separator", [b" ", b"\n"], ids=["one-line", "multi-line"])
+def test_step_hash_masks_header_timestamp(separator):
+    header = separator.join([
+        b"HEADER;",
+        b"FILE_DESCRIPTION(('text''; ENDSEC;'),'2;1');",
+        b"FILE_NAME('a''b, c', /* timestamp */ '2026-01-01T00:00:00',('author'));",
+        b"ENDSEC;",
+    ])
+    start = STEP.index(b"HEADER;")
+    end = STEP.index(b"DATA;")
+    step = STEP[:start] + header + b"\n" + STEP[end:]
+    assert step_hash(step) == step_hash(step.replace(b"2026-01-01", b"2026-01-02"))
+    assert step_hash(step) != step_hash(step.replace(b"author", b"editor"))
+
+
+def test_step_hash_preserves_quoted_and_commented_file_names():
+    step = STEP.replace(
+        b"HEADER;\n",
+        b"HEADER;\n/* comment; ENDSEC;\nFILE_NAME('fake','comment');\n*/\n",
+    ).replace(
+        b"DATA;\n",
+        b"DATA;\n#9=OTHER('text''; HEADER;\nFILE_NAME(''fake'',''data'');');\n",
+    )
+    expected = step.replace(b"'2026-01-01T00:00:00'", b"'T'")
+    assert step_hash(step) == sha256(expected).hexdigest()
+
+    no_header_record = step.replace(STEP.splitlines()[2] + b"\n", b"")
+    assert step_hash(no_header_record) == sha256(no_header_record).hexdigest()
+
+
+def test_step_comment_mention_not_counted(build):
+    comment_step = (
+        b"ISO-10303-21;\n"
+        b"HEADER;\n"
+        b"FILE_DESCRIPTION(('MANIFOLD_SOLID_BREP'),'2;1');\n"
+        b"FILE_NAME('a','2026-01-01T00:00:00',('author'));\n"
+        b"ENDSEC;\n"
+        b"DATA;\n"
+        b"/* #1=MANIFOLD_SOLID_BREP('commented',#10); */\n"
+        b"ENDSEC;\n"
+        b"END-ISO-10303-21;\n"
+    )
+    (build / f"{STEM}.step").write_bytes(comment_step)
+    assert_write_failure(build, "FAIL evidence: counts.solids: no solids")
+
+
+def test_solids_bodies_mismatch(build):
+    one_solid = STEP.replace(b"#2=MANIFOLD_SOLID_BREP('body2',#20);\n", b"")
+    (build / f"{STEM}.step").write_bytes(one_solid)
+    assert_write_failure(build, "FAIL evidence: counts.solids: 1 solids but 2 body files")
+
+
+@pytest.mark.parametrize("bad_numerals", [
+    '["10", "10"]',
+    '["12", "10"]',
+])
+def test_manifest_numerals_order_and_duplicates(build, bad_numerals):
+    manifest = write_manifest(build)
+    replace_manifest(manifest, '["10", "12"]', bad_numerals)
+    check(build, manifest, "FAIL evidence: schema: invalid counts.numerals")
+
+
+@pytest.mark.parametrize("suffix", ["01", "3"])
+def test_sheets_must_be_canonical_and_contiguous(build, suffix):
+    patent = build / "patent"
+    (patent / f"{STEM}-sheet{suffix}.svg").write_bytes(
+        (patent / f"{STEM}-sheet1.svg").read_bytes()
+    )
+    assert_write_failure(build, "FAIL evidence: svg: sheets not 1..N")
+
+
+def test_numerals_reject_leading_zeros(build):
+    (build / "patent" / f"{STEM}-numerals.json").write_text(
+        '{"0":"zero","01":"leading-zero"}', encoding="utf-8",
+    )
+    assert_write_failure(build, "ERROR evidence: invalid numerals JSON")
+
+
+def test_sheet_rejects_separator(build):
+    patent = build / "patent"
+    (patent / f"{STEM}-sheet1.svg").rename(patent / f"{STEM}-sheet-1.svg")
+    assert_write_failure(build, "ERROR evidence: missing SVG sheets")
+
+
+def renderer_env(build, version, render_stderr=b"", render_status=0):
+    renderer = build / "pdftoppm"
+    renderer.write_text(
+        f"#!{sys.executable}\n"
+        "import sys\n"
+        "if sys.argv[1] == '-v':\n"
+        f"    sys.stderr.buffer.write({version!r})\n"
+        "else:\n"
+        "    sys.stdout.buffer.write(b'P5\\n1 1\\n255\\n\\xff')\n"
+        f"    sys.stderr.buffer.write({render_stderr!r})\n"
+        f"    sys.exit({render_status})\n",
+        encoding="utf-8",
+    )
+    renderer.chmod(0o755)
+    return {**os.environ, "PATH": str(build)}
+
+
+@pytest.mark.parametrize("render_status", [0, 1])
+def test_renderer_page_stderr_is_an_error(build, render_status):
+    env = renderer_env(build, b"pdftoppm version 1.2\n", b"private diagnostic\n", render_status)
+    assert_write_failure(build, "ERROR evidence: pdftoppm reported errors", env=env)
+
+
+@pytest.mark.parametrize("version", [b"", b"vendor tool 1.2\n", b"pdftoppm version \xff\n"])
+def test_renderer_requires_recognised_version(build, version):
+    env = renderer_env(build, version)
+    assert_write_failure(build, "ERROR evidence: pdftoppm version unrecognised", env=env)
+
+
+def test_renderer_version_suffix_is_rejected_without_echo(build):
+    env = renderer_env(build, b"pdftoppm version 1.2 private figure name\n")
+    assert_write_failure(build, "ERROR evidence: pdftoppm version unrecognised", env=env)
