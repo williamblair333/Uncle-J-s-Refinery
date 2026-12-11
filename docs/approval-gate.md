@@ -40,8 +40,9 @@ numbers (see Verify). To register it, add a PreToolUse entry to `~/.claude/setti
 ### Configure
 
 No settings file: the rules are code, because a tunable gate is a gate an agent can loosen.
-The bench takes `--sample N` (random hits per rule) and `--sample-out PATH` (default
-`./approval-gate-samples.txt`, mode 0600; excerpts never go to stdout).
+The bench takes `--sample N` (random hits per rule) and `--sample-out PATH` (default: a
+file named approval-gate-samples.txt in the current directory, mode 0600; excerpts never go
+to stdout).
 
 ### Verify
 
