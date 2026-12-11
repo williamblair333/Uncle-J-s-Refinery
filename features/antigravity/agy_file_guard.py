@@ -228,23 +228,15 @@ def is_surface(path_str: str, surfaces: dict) -> bool:
     return False
 
 
-def _scratch_roots() -> list[str]:
-    """/tmp and the jobs' own scratch root (~/.cache/agy-scratch, which ask_agy hands each job
-    and the jail binds writable). A test file agy wrote there was denied as a surface write on
-    2026-12-11 (QF worker), though apply_permissions already allows writes there."""
-    roots = [TMP_SCRATCH_ROOT] if TMP_SCRATCH_ROOT else []
-    roots.append(os.path.realpath(Path.home() / ".cache" / "agy-scratch"))
-    return roots
-
-
 def _is_tmp_scratch_exempt(candidates: list[str]) -> bool:
-    # The real path (candidates[-1]) must be strictly inside a scratch root, so a symlink in
-    # scratch that points at a repo surface is judged by where it lands.
+    # ~/.cache/agy-scratch is deliberately NOT exempt (Codex review of #644, 2026-12-11): it
+    # persists and sandbox-run mounts it next to a writable checkout, so an uncleared job
+    # could stage a .py there and run it to write repo surfaces the hook never sees.
+    if not TMP_SCRATCH_ROOT:
+        return False
+    tmp_parts = Path(TMP_SCRATCH_ROOT).parts
     real_parts = Path(candidates[-1]).parts
-    if not any(
-        len(real_parts) > len(rp) and real_parts[:len(rp)] == rp
-        for rp in (Path(r).parts for r in _scratch_roots())
-    ):
+    if len(real_parts) <= len(tmp_parts) or real_parts[:len(tmp_parts)] != tmp_parts:
         return False
     for cand in candidates:
         if _is_token_path(cand):

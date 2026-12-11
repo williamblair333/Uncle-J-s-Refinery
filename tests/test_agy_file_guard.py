@@ -436,30 +436,17 @@ def test_headless_clearance_root_and_cwd_checks(tmp_path, monkeypatch):
     assert guard.evaluate(_surface_payload("write_file", {"Path": str(repo / "app.py")}, cwd=str(repo)), REPO_PERMS)["decision"] == "deny"
 
 
-def test_agy_scratch_root_is_exempt_by_real_path(tmp_path, monkeypatch):
-    """A job's own scratch folder (~/.cache/agy-scratch) takes surface files like /tmp does
-    (QF worker, 2026-12-11), judged by real path so a symlink out of it is still a surface write."""
+def test_agy_scratch_root_stays_a_surface_without_clearance(tmp_path, monkeypatch):
+    """~/.cache/agy-scratch is not exempt like /tmp (Codex review of #644, 2026-12-11): it
+    persists and sits beside a writable checkout in sandbox-run, so an uncleared job could stage
+    a .py there and run it to write repo surfaces the hook never sees."""
     _isolate_guard(tmp_path, monkeypatch)
     home = tmp_path / "home"
     scratch = home / ".cache" / "agy-scratch" / "repo-1234abcd"
     scratch.mkdir(parents=True)
     monkeypatch.setenv("HOME", str(home))
-    assert guard.evaluate(_surface_payload("write_file", {"Path": str(scratch / "test_x.py")}), REPO_PERMS) == {"decision": "allow"}
-    assert guard.evaluate(_surface_payload("run_command", {"CommandLine": f"echo x > {scratch / 'run.sh'}"}), REPO_PERMS) == {"decision": "allow"}
-
-    # A sibling named like the root is not inside it
-    assert guard.evaluate(_surface_payload("write_file", {"Path": str(home / ".cache" / "agy-scratch.py")}), REPO_PERMS)["decision"] == "deny"
-
-    # A symlink in scratch that lands on a repo surface is judged where it lands
-    repo = tmp_path / "repo"
-    repo.mkdir()
-    (repo / "hook.py").write_text("x = 1\n")
-    (scratch / "notes.txt").symlink_to(repo / "hook.py")
-    assert guard.evaluate(_surface_payload("write_file", {"Path": str(scratch / "notes.txt")}), REPO_PERMS)["decision"] == "deny"
-
-    # The guards' own config dir stays blocked even inside scratch
-    guards_dir = scratch / ".config" / ("uj" + "-guards")
-    assert guard.evaluate(_surface_payload("write_file", {"Path": str(guards_dir / "x.py")}), REPO_PERMS)["decision"] == "deny"
+    assert guard.evaluate(_surface_payload("write_file", {"Path": str(scratch / "replay.py")}), REPO_PERMS)["decision"] == "deny"
+    assert guard.evaluate(_surface_payload("run_command", {"CommandLine": f"echo x > {scratch / 'run.sh'}"}), REPO_PERMS)["decision"] == "deny"
 
 
 @pytest.mark.parametrize(
