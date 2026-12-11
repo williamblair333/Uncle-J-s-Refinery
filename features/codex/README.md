@@ -22,6 +22,12 @@ export CODEX_HOME="$(mktemp -d "$PWD/.codex-parity.XXXXXX")"
 just codex-install
 ```
 
+The recipe runs `features/codex/install.sh`. It calls
+`features/codex/install_mcp.py`, `features/codex/install_hooks.py`, and
+`features/codex/install_policy.py` to install the MCP entries, hook, and
+user policy. The hook installer copies `features/codex/codex_file_guard.py`
+into the selected Codex home.
+
 The installer replaces its marked MCP block and preserves unrelated TOML
 bytes. It stops if a same-named MCP server is already configured outside the
 block. Move those entries aside before retrying if the Refinery should own
