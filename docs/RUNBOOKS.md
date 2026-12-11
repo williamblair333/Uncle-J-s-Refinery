@@ -32,6 +32,11 @@ For operators setting up, checking, or removing the Refinery’s quality-framewo
 - [Memweave WAL](#memweave-wal)
 - [Telegram work spool](#telegram-work-spool)
 - [Invention guard](#invention-guard)
+- [RAM gate](#ram-gate)
+
+## RAM gate
+
+`RAM_GATE_FLOOR_GIB` sets the minimum available RAM after accounting for live leases and the new request (default 6 GiB). The gate reads `SwapTotal` and `SwapFree` from `/proc/meminfo`. When swap usage is strictly above `RAM_GATE_MAX_SWAP_PCT` (default 80%), the gate adds `RAM_GATE_SWAP_FULL_EXTRA_GIB` (default 6 GiB) to the floor to compensate for reduced swap capacity. With defaults, a request then needs to leave at least 12 GiB of available RAM. At or below the threshold, or when swap capacity is zero or missing, the base floor applies. Refusals under the raised floor report the remaining RAM and the swap percentage. Run `just ram-gate status` to see swap usage, the threshold, `effective_floor_gib`, `swap_full_extra_gib`, and active leases.
 
 ## Must-act alerts
 
