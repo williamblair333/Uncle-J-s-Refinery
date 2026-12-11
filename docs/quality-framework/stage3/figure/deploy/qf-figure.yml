@@ -1,0 +1,296 @@
+# TEMPLATE for the figure repo's .gitea/workflows/qf-figure.yml (QF Stage 3, figure evidence gate).
+# Copy it verbatim; .gitea/workflows/** is protected there.
+# The JUDGE (evidence_gate.py from Refinery main; check-figure.py and check_figure_fc.py from the PR's
+# BASE commit) never comes from the PR head.
+# Jobs run with --network none; the only way out is /run/qf-figure/gitea.sock (from qf-figure-bridge.service),
+# bridged locally to 127.0.0.1:3000. The daemon socket never enters a job.
+name: QF figure
+on: [pull_request]
+jobs:
+  figure:
+    runs-on: qf-figure
+    timeout-minutes: 50
+    steps:
+      - name: bridge
+        run: |
+          set -eu
+          socat TCP-LISTEN:3000,bind=127.0.0.1,reuseaddr,fork UNIX-CONNECT:/run/qf-figure/gitea.sock &
+          echo "$!" > qf-bridge.pid
+          code=""
+          for _ in $(seq 1 50); do
+            if code="$(curl -sS --max-time 2 -o qf-version.json -w '%{http_code}' http://127.0.0.1:3000/api/v1/version 2>/dev/null)" && [ "$code" = "200" ]; then
+              echo "$code"
+              exit 0
+            fi
+            sleep 0.1
+          done
+          echo "ERROR qf-figure: bridge did not return HTTP 200 (got ${code:-none})"
+          exit 1
+      - name: fetch
+        env:
+          TOKEN: ${{ gitea.token }}
+          REPO: ${{ gitea.repository }}
+          PR: ${{ gitea.event.pull_request.number }}
+          BASE_REF: ${{ gitea.event.pull_request.base.ref }}
+          BASE_SHA: ${{ gitea.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ gitea.event.pull_request.head.sha }}
+        run: |
+          set -eu
+          h="Authorization: token $TOKEN"
+          git init -q src && cd src
+          git -c http.extraHeader="$h" fetch -q "http://127.0.0.1:3000/$REPO.git" "refs/pull/$PR/head" "$BASE_REF"
+          git cat-file -e "$HEAD_SHA^{commit}" || { echo "ERROR qf-figure: HEAD_SHA commit missing"; exit 2; }
+          git cat-file -e "$BASE_SHA^{commit}" || { echo "ERROR qf-figure: BASE_SHA commit missing"; exit 2; }
+          git checkout -q "$HEAD_SHA"
+          head_tree="$(git ls-tree -r HEAD)"
+          if printf '%s\n' "$head_tree" | grep -q '^120000 '; then
+            echo "FAIL qf-figure: symlinks in the PR tree"
+            exit 1
+          fi
+          mkdir -p ../judge ../refinery
+          git -C ../refinery init -q
+          # Refinery is public on this Gitea: fetch it WITHOUT the job token (the token is the figure repo's).
+          git -C ../refinery fetch -q --depth=1 "http://127.0.0.1:3000/bill/Uncle-J-s-Refinery.git" main
+          git -C ../refinery archive FETCH_HEAD docs/quality-framework/gates/evidence_gate.py | tar -x --strip-components=3 -C ../judge
+          rm -rf ../refinery
+          git archive "$BASE_SHA" scripts/check-figure.py scripts/check_figure_fc.py | tar -x --strip-components=1 -C ../judge
+          test -f ../judge/evidence_gate.py || { echo "ERROR qf-figure: evidence_gate.py missing"; exit 2; }
+          test -f ../judge/check-figure.py || { echo "ERROR qf-figure: check-figure.py missing at base"; exit 2; }
+          test -f ../judge/check_figure_fc.py || { echo "ERROR qf-figure: check_figure_fc.py missing at base"; exit 2; }
+          chown -R root:root ../judge && chmod -R a-w ../judge
+          sha256sum ../judge/evidence_gate.py | cut -c1-12
+          kill "$(cat ../qf-bridge.pid)" 2>/dev/null || true
+          rm -f ../qf-bridge.pid
+          for _ in $(seq 1 20); do
+            if ! curl -sS --max-time 1 -o /dev/null http://127.0.0.1:3000/api/v1/version 2>/dev/null; then
+              exit 0
+            fi
+            sleep 0.1
+          done
+          echo "ERROR qf-figure: bridge still answering on 127.0.0.1:3000 after kill"
+          exit 1
+      - name: figures
+        env:
+          BASE_SHA: ${{ gitea.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ gitea.event.pull_request.head.sha }}
+        run: |
+          set -eu
+          python3 -I -c '
+          import os, re, subprocess
+          from pathlib import Path
+
+          NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]*$")
+          PACKAGE_FILES = {
+              "package.json",
+              "package-lock.json",
+              "npm-shrinkwrap.json",
+              "pnpm-lock.yaml",
+              "yarn.lock",
+              "pyproject.toml",
+              "uv.lock",
+          }
+
+          def is_invention(text: str) -> bool:
+              lines = text.lstrip("\ufeff").splitlines()
+              if not lines or lines[0].strip() != "---":
+                  return False
+              end = None
+              for idx, line in enumerate(lines[1:], start=1):
+                  if line.strip() == "---":
+                      end = idx
+                      break
+              if end is None:
+                  return False
+              for line in lines[1:end]:
+                  m = re.match(r"^invention:\s*(.+?)\s*(?:#.*)?$", line, re.I)
+                  if m and m.group(1).strip().strip("\"\x27").lower() == "yes":
+                      return True
+              return False
+
+          base = os.environ["BASE_SHA"]
+          head = os.environ["HEAD_SHA"]
+          src = Path("src")
+          raw_diff = subprocess.check_output(
+              ["git", "-C", str(src), "diff", "-z", "--no-renames", "--name-only", base, head]
+          )
+          diff = [p.decode("utf-8", errors="surrogateescape") for p in raw_diff.split(b"\0") if p]
+
+          rebuild_all = any(
+              p.startswith("scripts/")
+              or p.startswith(".gitea/workflows/")
+              or p in {"anatomy.pin", "justfile"}
+              or p in PACKAGE_FILES
+              for p in diff
+          )
+          figures_dir = src / "figures"
+          if rebuild_all:
+              candidates = sorted(d.name for d in figures_dir.iterdir() if d.is_dir()) if figures_dir.is_dir() else []
+          else:
+              names = {p.split("/", 2)[1] for p in diff if p.startswith("figures/") and len(p.split("/")) >= 3}
+              candidates = sorted(n for n in names if (figures_dir / n).is_dir())
+
+          for name in candidates:
+              if not NAME_RE.fullmatch(name):
+                  raise SystemExit(f"ERROR qf-figure: invalid figure name {name!r}")
+
+          selected = []
+          for name in candidates:
+              in_base = subprocess.run(
+                  ["git", "-C", str(src), "cat-file", "-e", f"{base}:figures/{name}"],
+                  capture_output=True,
+              ).returncode == 0
+              ref = base if in_base else head
+              res = subprocess.run(
+                  ["git", "-C", str(src), "show", f"{ref}:figures/{name}/SOURCE.md"],
+                  text=True,
+                  capture_output=True,
+              )
+              source_text = res.stdout if res.returncode == 0 else ""
+              if is_invention(source_text):
+                  print(f"skip {name}: invention")
+              else:
+                  selected.append(name)
+
+          Path("figures.list").write_text("\n".join(selected) + ("\n" if selected else ""), encoding="utf-8")
+          '
+      - name: build+check
+        env:
+          BASE_SHA: ${{ gitea.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ gitea.event.pull_request.head.sha }}
+        run: |
+          set -eu
+          # Shared temp dirs the builder could plant files in (FreeCAD and Chrome use fixed paths there).
+          QF_SHARED_TMP=""
+          for d in /tmp /var/tmp /dev/shm; do
+            if [ -d "$d" ]; then QF_SHARED_TMP="$QF_SHARED_TMP $d"; fi
+          done
+          # The builder-file cleanup below must never reach the checkout itself.
+          case "$(pwd -P)/" in
+            /tmp/*|/var/tmp/*|/dev/shm/*)
+              echo "FAIL qf-figure: job workspace is under a shared temp dir"
+              exit 2
+              ;;
+          esac
+          mapfile -t FIGURES < figures.list
+          [ "${#FIGURES[@]}" -gt 0 ] || exit 0
+          for u in checker qfgate; do
+            id -u "$u" >/dev/null 2>&1 || useradd --system --no-create-home --shell /usr/sbin/nologin "$u"
+          done
+          mkdir -p manifests /tmp/builder
+          chown root:root manifests
+          chown builder:builder /tmp/builder
+          cd src
+          for name in "${FIGURES[@]}"; do
+            test -n "$name" || continue
+            rc=0
+            git diff --quiet "$BASE_SHA" "$HEAD_SHA" -- "figures/$name/evidence.toml" || rc=$?
+            if [ "$rc" -eq 0 ]; then
+              git show "$BASE_SHA:figures/$name/evidence.toml" > "../manifests/$name.toml"
+            elif [ "$rc" -eq 1 ]; then
+              git show "$HEAD_SHA:figures/$name/evidence.toml" > "../manifests/$name.toml"
+            else
+              echo "ERROR qf-figure: git diff failed for figures/$name/evidence.toml (rc=$rc)"
+              exit 2
+            fi
+          done
+          chown -R root:root ../manifests
+          chmod -R a-w ../manifests
+          rm -rf vendor/anatomy
+          mkdir -p vendor
+          cp -a "$QF_ANATOMY_DIR" vendor/anatomy
+          pin_sha="$(awk '!/^[[:space:]]*(#|$)/ {print $2; exit}' anatomy.pin)"
+          anatomy_sha="$(git -C vendor/anatomy rev-parse HEAD)"
+          test -n "$pin_sha"
+          test "$anatomy_sha" = "$pin_sha"
+          mv .git ../src.git
+          chown -R root:root ../src.git
+          chmod 0700 ../src.git
+          chown -R builder:builder .
+          for name in "${FIGURES[@]}"; do
+            test -n "$name" || continue
+            runuser -u builder -- env -i \
+              HOME=/tmp/builder \
+              PATH=/usr/local/bin:/usr/bin:/bin \
+              FREECAD_CMD="${FREECAD_CMD:-}" \
+              CHROME_PATH="${CHROME_PATH:-}" \
+              bash -c 'set -eu; just cad "figures/$1/build.mjs"; just patent "$1"' _ "$name"
+          done
+          rc=0
+          pkill -KILL -u builder || rc=$?
+          [ "$rc" -le 1 ] || exit "$rc"
+          sleep 0.2
+          if pgrep -u builder >/dev/null 2>&1; then
+            echo "FAIL qf-figure: builder processes survived"
+            exit 2
+          fi
+          find $QF_SHARED_TMP -xdev -depth -user builder -delete
+          if [ -n "$(find $QF_SHARED_TMP -xdev -user builder -print -quit)" ]; then
+            echo "FAIL qf-figure: builder files left in temp dirs"
+            exit 2
+          fi
+          find . -name .git -prune -exec rm -rf {} +
+          if [ -L out ] || { [ -e out ] && [ -n "$(find out -type l)" ]; }; then
+            echo "FAIL qf-figure: symlink under out/"
+            exit 1
+          fi
+          chown -R root:root .
+          rm -rf scripts
+          git --git-dir=../src.git --work-tree=. checkout "$BASE_SHA" -- scripts
+          chmod -R a-w .
+          chmod -R a-w ../src.git
+          chmod -R go+rX ../src.git
+          rm -rf /tmp/qf-checker-home
+          mkdir -p /tmp/qf-checker-home/tmp
+          chown -R checker:checker /tmp/qf-checker-home
+          chmod 0700 /tmp/qf-checker-home
+          src_abs="$(pwd -P)"
+          gitdir_abs="$(cd ../src.git && pwd -P)"
+          if ! runuser -u checker -- env -i \
+            HOME=/tmp/qf-checker-home \
+            TMPDIR=/tmp/qf-checker-home/tmp \
+            PATH=/usr/local/bin:/usr/bin:/bin \
+            FREECAD_CMD="${FREECAD_CMD:-}" \
+            CHROME_PATH="${CHROME_PATH:-}" \
+            GIT_DIR="$gitdir_abs" \
+            GIT_WORK_TREE="$src_abs" \
+            GIT_CONFIG_COUNT=1 \
+            GIT_CONFIG_KEY_0=safe.directory \
+            GIT_CONFIG_VALUE_0="$gitdir_abs" git status --porcelain >/dev/null; then
+            echo "FAIL qf-figure: checker cannot read git metadata"
+            exit 2
+          fi
+          for name in "${FIGURES[@]}"; do
+            test -n "$name" || continue
+            runuser -u checker -- env -i \
+              HOME=/tmp/qf-checker-home \
+              TMPDIR=/tmp/qf-checker-home/tmp \
+              PATH=/usr/local/bin:/usr/bin:/bin \
+              FREECAD_CMD="${FREECAD_CMD:-}" \
+              CHROME_PATH="${CHROME_PATH:-}" \
+              GIT_DIR="$gitdir_abs" \
+              GIT_WORK_TREE="$src_abs" \
+              GIT_CONFIG_COUNT=1 \
+              GIT_CONFIG_KEY_0=safe.directory \
+              GIT_CONFIG_VALUE_0="$gitdir_abs" \
+              python3 -E -s ../judge/check-figure.py "$name" --root . --no-write
+          done
+          rc=0
+          pkill -KILL -u checker || rc=$?
+          [ "$rc" -le 1 ] || exit "$rc"
+          sleep 0.2
+          if pgrep -u checker >/dev/null 2>&1; then
+            echo "FAIL qf-figure: checker processes survived"
+            exit 2
+          fi
+          rm -rf /tmp/qf-gate-tmp
+          mkdir -p /tmp/qf-gate-tmp
+          chown qfgate:qfgate /tmp/qf-gate-tmp
+          chmod 0700 /tmp/qf-gate-tmp
+          for name in "${FIGURES[@]}"; do
+            test -n "$name" || continue
+            runuser -u qfgate -- env -i \
+              HOME=/nonexistent \
+              TMPDIR=/tmp/qf-gate-tmp \
+              PATH=/usr/local/bin:/usr/bin:/bin \
+              python3 -I ../judge/evidence_gate.py check --manifest "../manifests/$name.toml" --build-dir "out/$name" --stem "$name"
+          done

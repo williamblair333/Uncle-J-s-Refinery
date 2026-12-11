@@ -1,0 +1,23 @@
+# Runner config for qf-figure, the runner that serves `qf-figure` jobs (QF Stage 3, figure evidence gate).
+# Jobs run on the rootless ci-qfgate daemon (DOCKER_HOST in the runner's own container; docker_host: "-" keeps it out of jobs).
+# INVARIANT: the daemon socket never enters a job. Jobs run with --network none; the only host path
+# a job gets is the qf-figure dir (Gitea unix socket), mounted read-only at /run/qf-figure. test_figure_deploy.py enforces it.
+log:
+  level: info
+runner:
+  capacity: 1
+  timeout: 1h
+  shutdown_timeout: 10m
+  fetch_timeout: 5s
+  fetch_interval: 2s
+  labels:
+    - "qf-figure:docker://local/qf-figure:1"
+cache:
+  enabled: false
+container:
+  privileged: false
+  options: "--network none -v /var/lib/ci-qfgate/qf-figure:/run/qf-figure:ro"
+  force_pull: false
+  valid_volumes:
+    - "/var/lib/ci-qfgate/qf-figure"
+  docker_host: "-"
