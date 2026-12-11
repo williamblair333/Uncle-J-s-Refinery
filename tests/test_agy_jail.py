@@ -603,3 +603,30 @@ def test_surface_clearance_json_is_ro_bound_when_set(box):
     )
     assert payload in r_set.stdout
     assert clear_file.read_text() == payload
+
+
+def test_surface_clearance_reaches_sandbox_run(box):
+    """agy's guard hook runs as `python3 ...` through the shim, i.e. inside sandbox-run, whose
+    fresh /run hid the clearance: every edits=True job was denied (QF, 2026-12-11). The file must
+    show through read-only, and an uncleared job's empty file must stay empty."""
+    clear_file = box["tmp"] / "clear.json"
+    payload = json.dumps({"ts": 1234567890, "root": str(box["job"]), "status": "CALLER-CLEARED"})
+    clear_file.write_text(payload)
+    r_set = run(
+        box,
+        f"cd {box['job']} && {SANDBOX_RUN} cat /run/agy-surface-clear.json; echo ''; "
+        f"{SANDBOX_RUN} sh -c 'echo forged > /run/agy-surface-clear.json' 2>&1 || true",
+        AGY_SURFACE_CLEAR=str(clear_file),
+    )
+    assert payload in r_set.stdout, r_set.stderr
+    assert clear_file.read_text() == payload
+
+    r_unset = run(
+        box,
+        f"cd {box['job']} && {SANDBOX_RUN} sh -c "
+        "'test ! -s /run/agy-surface-clear.json && echo EMPTY_INSIDE; "
+        "echo forged > /run/agy-surface-clear.json 2>/dev/null; "
+        "test ! -s /run/agy-surface-clear.json && echo STILL_EMPTY_INSIDE'",
+    )
+    assert "EMPTY_INSIDE" in r_unset.stdout, r_unset.stderr
+    assert "STILL_EMPTY_INSIDE" in r_unset.stdout, r_unset.stderr
