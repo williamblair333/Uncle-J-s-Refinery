@@ -219,6 +219,22 @@ def _session(sid_dir, sid, cwds, text="the investigator saw decompiled output ")
     (sid_dir / f"{sid}.jsonl").write_text("\n".join(lines) + "\n")
 
 
+@pytest.fixture(autouse=True)
+def local_only_paths(tmp_path, monkeypatch):
+    root = tmp_path / "secret-lab"
+    second_root = tmp_path / "secret-engine"
+    file_entry = tmp_path / "x.env"
+    worktrees = tmp_path / "worktrees"
+    root.mkdir()
+    worktrees.mkdir()
+    policy = tmp_path / "local-only.txt"
+    policy.write_text(f"# Local-only paths\n\n{root}  # existing directory\n"
+                      f"{second_root}\n{file_entry}\n")
+    monkeypatch.setenv("MEMWEAVE_LOCAL_ONLY_FILE", str(policy))
+    monkeypatch.setenv("WORKTREES", str(worktrees))
+    return policy, root, second_root, file_entry, worktrees
+
+
 @pytest.fixture
 def project_exports(tmp_path, monkeypatch):
     home = tmp_path / "home"
@@ -239,6 +255,66 @@ def _run_export(out, *args):
          "--out", str(out), *args],
         capture_output=True, text=True,
     )
+
+
+def test_export_excludes_local_only_sessions(project_exports, local_only_paths):
+    projects, out, exclude_file = project_exports
+    _, root, second_root, file_entry, worktrees = local_only_paths
+    exclude_file.write_text("# Allow all projects\n")
+    project = projects / "shared"
+    _session(project, "cwd", [project, root / "notes"])
+    _session(project, "worktree-cwd", [worktrees / "secret-lab-feature"])
+    _session(project, "sibling-cwd", [root.with_name("secret-labx") / "foo"])
+    _session(project, "file-entry", [file_entry])
+    (project / "garbage.jsonl").write_text("broken JSON\nmore broken JSON\n")
+
+    tool_calls = [
+        ("bash", "Bash", {"command": f"cd {worktrees}/secret-lab-feature"}),
+        ("read", "Read", {"file_path": str(second_root / "notes.md")}),
+        ("nested", "Bash", {"args": [{"command": f"cd '{second_root}'"}]}),
+        ("sibling-tool", "Read", {"file_path": f"{second_root}x/foo"}),
+        ("file-tool", "Read", {"file_path": str(file_entry)}),
+    ]
+    for session, tool, inputs in tool_calls:
+        _session(project, session, [project])
+        with (project / f"{session}.jsonl").open("a") as transcript:
+            transcript.write(json.dumps({
+                "type": "assistant",
+                "message": {"role": "assistant", "content": [
+                    {"type": "tool_use", "name": tool, "input": inputs},
+                ]},
+            }) + "\n")
+
+    mem = out / "memory"
+    mem.mkdir(parents=True)
+    for session in ("cwd", "garbage"):
+        (mem / f"{session}.md").write_text("stale export")
+
+    result = _run_export(out, "--all-projects")
+    assert result.returncode == 0, result.stderr
+    assert "export_transcripts: excluded 6 local-only session(s) in shared" in result.stdout
+    assert {doc.stem for doc in mem.iterdir()} == {
+        "private", "shared", "sibling-cwd", "sibling-tool", "file-entry", "file-tool",
+    }
+
+
+@pytest.mark.parametrize("args", [("--all-projects",), ("--project", "shared")])
+@pytest.mark.parametrize("unreadable", [False, True], ids=["missing", "unreadable"])
+def test_export_refuses_without_readable_local_only_file(
+    project_exports, local_only_paths, args, unreadable,
+):
+    _, out, exclude_file = project_exports
+    policy, *_ = local_only_paths
+    exclude_file.write_text("# Allow all projects\n")
+    policy.unlink()
+    if unreadable:
+        policy.mkdir()
+
+    result = _run_export(out, *args)
+    assert result.returncode == 3
+    assert "refusing export: cannot read local-only file" in result.stderr
+    assert str(policy) in result.stderr
+    assert not out.exists()
 
 
 def test_export_all_projects_skips_listed_project(project_exports):
@@ -455,6 +531,27 @@ def test_export_skips_session_that_entered_investigator_dir_midway(tmp_path):
 
     assert written == 0 and failed == 0
     assert not (out / "memory" / "abababab-7777.md").exists()
+
+
+def _parse_policy_entries(path: Path) -> list[str]:
+    entries = []
+    for line in path.read_text(encoding="utf-8").splitlines():
+        entry = line.partition("#")[0].strip()
+        if entry:
+            entries.append(entry)
+    return entries
+
+
+def test_real_memweave_local_only_roots_non_empty():
+    roots = _parse_policy_entries(_REPO / "config" / "memweave-local-only-roots.txt")
+    assert len(roots) >= 1
+
+
+def test_real_memweave_local_only_roots_subset_of_delegate_local_only():
+    memweave_roots = _parse_policy_entries(_REPO / "config" / "memweave-local-only-roots.txt")
+    delegate_entries = set(_parse_policy_entries(_REPO / "config" / "delegate-local-only.txt"))
+    missing = [root for root in memweave_roots if root not in delegate_entries]
+    assert not missing, f"memweave-local-only-roots.txt entries missing from delegate-local-only.txt: {missing}"
 
 
 def test_export_round_trips_characters_cp1252_cannot_encode(tmp_path):

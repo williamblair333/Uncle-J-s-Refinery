@@ -5,3 +5,7 @@
 # If this file is missing, --all-projects refuses to export.
 -opt-proj-anatomy-lab
 -opt-proj-worktrees-anatomy-lab
+-opt-proj-patentengine
+-opt-proj-worktrees-patentengine
+-opt-proj-business
+-opt-proj-worktrees-business
