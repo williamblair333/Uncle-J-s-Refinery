@@ -6,5 +6,12 @@
   on the 3.5 build list). Effect: sessions that touched those paths (QF workers, the manager) leave memory;
   over-excluding is the safe direction. Not checked on real transcripts (the dry run was denied); unit tests
   only. Tests override paths with `MEMWEAVE_LOCAL_ONLY_FILE` and `WORKTREES`.
+- Old exports: `sync_memory.sh --all` (the 02:30 cron passes no limit) re-scans every transcript, so the first
+  nightly run unlinks every older local-only export too. No separate purge is needed.
+- The index follows: memweave's `index()` prunes files no longer on disk (installed memweave `store.py:729-735`
+  deletes their chunks, FTS rows and file row; on by default). Their embeddings stay in `chunks_vec`, but vector
+  search joins `chunks` (`search/vector.py:141-142`), so they can't be returned.
+- Residual: a relative path in a one-off subshell (`cd /opt/proj && cat anatomy-lab/x`) evades the tool-input
+  trigger. The per-entry `cwd` catches a persistent `cd` in the main session, but not a subshell.
 - Codex wrote the core before hitting its usage limit; agy switched it to the dedicated roots file and added the
   subset test; Claude reviewed it. Codex reviews the final diff after 16:52.
