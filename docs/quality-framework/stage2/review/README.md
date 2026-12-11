@@ -132,6 +132,21 @@ runs its own HEAD workflow (see below). A job that could reach the daemon could 
 `runner-config.yaml` mounts only the qf-review dir, and `test_deploy.py` fails if the workflow mentions docker
 or adds containers, services or volumes.
 
+`docker_host` must be `"-"`. Any other value, an empty one included, makes the runner mount the daemon socket
+into every job container. That happened here until 2026-12-11: a probe PR (qf-voice run 1981) found
+`/var/run/docker.sock` inside a qf-review job. Every job run until then was our own bench or setup work. The
+runner reaches the daemon through `DOCKER_HOST` in its own container instead (`review-runner.sh` sets it), and
+`test_deploy.py` fails unless `docker_host` is `"-"` and the options hold no host network, `--privileged` or
+socket mount. Gate B differs on purpose: its base-commit judge starts an offline sandbox, so its jobs need the
+socket.
+
+**Keep the job image.** `ci-docker-prune-qfgate.timer` (daily, 04:40) removes images older than 7 days that no
+container uses. On 2026-12-11 it removed `local/mx-runner:25`, and every review job failed at the image pull.
+A stopped keeper container per pinned image (`qf-keep-<name>`, label `qf-keeper=1`) keeps it.
+`review-runner.sh up` creates missing keepers, and `status` prints `keeper MISSING` if one is gone. By hand,
+through the ci-qfgate daemon: `docker create --name qf-keep-mx-runner-25 --label qf-keeper=1 --network none
+local/mx-runner:25 true`.
+
 What this gives up: an earlier draft ran `review.py` in a second `--network none` container inside the job.
 That needed the daemon socket in the job, so it's gone. The job has the same network as any gate job. That's
 acceptable here because `review.py` comes from BASE and nothing from the PR is executed. Rootless docker also

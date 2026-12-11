@@ -162,6 +162,30 @@ def test_runner_config_mounts_only_the_review_dir(runner):
     assert runner["cache"].get("enabled") is False, "no shared cache between jobs"
 
 
+def test_runner_config_never_gives_jobs_the_daemon(runner):
+    # Gitea runner docs say a concrete docker_host (or an empty one) is mounted into job containers; only "-" isn't.
+    # A probe on 2026-12-11 found the daemon socket inside a qf-review job container. The runner gets the daemon
+    # from DOCKER_HOST in its own container environment instead.
+    assert runner["container"].get("docker_host") == "-", (
+        'container.docker_host must be "-" so the runner does not mount the daemon socket into job containers'
+    )
+
+
+def test_runner_options_do_not_use_host_network(runner):
+    tokens = shlex.split(runner["container"].get("options") or "")
+    for index, token in enumerate(tokens):
+        assert token not in ("--network=host", "--net=host"), f"runner options must not set {token}"
+        assert token != "--privileged", "runner options must not pass --privileged"
+        if token in ("--network", "--net") and index + 1 < len(tokens):
+            assert tokens[index + 1] != "host", f"runner options must not set {token} host"
+        if token in ("-v", "--volume", "--mount") and index + 1 < len(tokens):
+            assert "docker.sock" not in tokens[index + 1], (
+                f"runner options {token} must not mount docker.sock"
+            )
+        elif token.startswith(("-v=", "--volume=", "--mount=")) or (token.startswith("-v") and len(token) > 2):
+            assert "docker.sock" not in token, f"runner options {token!r} must not mount docker.sock"
+
+
 def test_review_invocations(workflow):
     for name, job in workflow["jobs"].items():
         script = job["steps"][1]["run"].replace("\\\n", "")
