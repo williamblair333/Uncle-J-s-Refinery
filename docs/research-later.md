@@ -3,6 +3,14 @@
 Topics William flagged to look into when there's room. Newest first. When one is researched,
 move it to the bottom under **Done** with a one-line verdict and a link to the write-up.
 
+- **Why Heretic can't see past conversations** (added 2026-12-11). In the chat page at
+  `localhost:8090`, the sidebar lists older chats ("Chat 12/9/2026", the Godot port; "hello";
+  "test"). Asked about them, Heretic said its chat-history search finds only the current
+  conversation, even for keywords from those chats. It blamed index lag, another account, or
+  a browser/server storage split. Find out what it actually searched: a real tool, one that
+  reads another store than the sidebar's, or nothing at all (a made-up lookup). Then decide
+  how past chats should reach it, e.g. the sidebar's own store, or the memweave corpus.
+
 - **One shared "watched run" helper for commands William runs himself** (added 2026-12-10,
   from the mafski session). Goal: William never pastes output, and the session knows the
   moment his command ends and whether it failed. Today each project rolls its own: the QF
