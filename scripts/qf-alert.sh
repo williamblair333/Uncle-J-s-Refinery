@@ -9,8 +9,9 @@
 # python3 through its environment (/proc/<pid>/environ is owner-only), not argv.
 #
 # Prints SENT or FAIL (exit 0 / 1; 2 = usage). Appends one line per call to state/qf-alert.log: time, result, HTTP code
-# or curl exit code, and the text (newlines folded). The token and chat id are never printed or logged. A message that
-# was sent stays SENT/exit 0 even if the log can't be written.
+# or curl exit code, text (newlines and tabs folded), and voice=<backend>, separated by tabs. The backend is qf-voice,
+# spd-say, none, or off. The token and chat id are never printed or logged. A message that was sent stays SENT/exit 0
+# even if the log can't be written.
 #
 # Also speaks alerts through qf-voice, with spd-say as a fallback. Set QF_ALERT_VOICE=0 to disable speech.
 # Test mode defaults to silent unless QF_ALERT_VOICE=1. The qf-voice config setting mode = "off" silences it centrally.
@@ -59,25 +60,30 @@ quiet_now() {
 }
 
 speak() {
+  SPOKE=off
   [ "${QF_ALERT_VOICE:-}" != 0 ] || return
   if [ -n "${QF_ALERT_ROOT:-}" ] && [ "${QF_ALERT_VOICE:-}" != 1 ]; then return; fi
-  if quiet_now; then return; fi
+  if quiet_now 2>/dev/null; then return; fi
 
   local voice
   if voice=$(command -v qf-voice) && [ -x "$voice" ]; then
+    SPOKE=qf-voice
     set -- timeout 10 "$voice" -- "$text"
   elif voice=$(command -v spd-say); then
+    SPOKE=spd-say
+    printf '%s\n' 'qf-alert: qf-voice not on PATH; spoke with spd-say' >&2
     set -- timeout 30 "$voice" -- "${text:0:300}"
   else
+    SPOKE=none
     return
   fi
-  ( env -u TELEGRAM_BOT_TOKEN -u TELEGRAM_CHAT_ID "$@" & )
+  env -u TELEGRAM_BOT_TOKEN -u TELEGRAM_CHAT_ID "$@" </dev/null >/dev/null 2>&1 &
 }
-speak </dev/null >/dev/null 2>&1 || true
+speak </dev/null || true
 
 log() {   # result code; never fatal
-  { mkdir -p "$(dirname "$LOG")" && printf '%s\t%s\t%s\t%s\n' "$(date '+%F %T')" "$1" "$2" \
-      "$(printf '%s' "$text" | tr '\n\t' '  ')" >> "$LOG"; } 2>/dev/null || true
+  { mkdir -p "$(dirname "$LOG")" && printf '%s\t%s\t%s\t%s\tvoice=%s\n' "$(date '+%F %T')" "$1" "$2" \
+      "$(printf '%s' "$text" | tr '\n\t' '  ')" "$SPOKE" >> "$LOG"; } 2>/dev/null || true
 }
 fail() { echo "FAIL: $1"; log FAIL "${2:--}"; exit 1; }
 
