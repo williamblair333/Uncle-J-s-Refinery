@@ -222,10 +222,11 @@ def _session(sid_dir, sid, cwds, text="the investigator saw decompiled output ")
 @pytest.fixture(autouse=True)
 def local_only_paths(tmp_path, monkeypatch):
     root = tmp_path / "secret-lab"
-    second_root = tmp_path / "secret-engine"
+    second_root = tmp_path / "client.v2"
     file_entry = tmp_path / "x.env"
     worktrees = tmp_path / "worktrees"
     root.mkdir()
+    file_entry.touch()
     worktrees.mkdir()
     policy = tmp_path / "local-only.txt"
     policy.write_text(f"# Local-only paths\n\n{root}  # existing directory\n"
@@ -265,10 +266,18 @@ def test_export_excludes_local_only_sessions(project_exports, local_only_paths):
     _session(project, "cwd", [project, root / "notes"])
     _session(project, "worktree-cwd", [worktrees / "secret-lab-feature"])
     _session(project, "sibling-cwd", [root.with_name("secret-labx") / "foo"])
+    _session(project, "dotted", [second_root])
+    _session(project, "dotted-worktree", [worktrees / "client.v2-feature"])
     _session(project, "file-entry", [file_entry])
     (project / "garbage.jsonl").write_text("broken JSON\nmore broken JSON\n")
 
     tool_calls = [
+        ("and", "Bash", {"command": f"cd {root}&&pwd"}),
+        ("semicolon", "Bash", {"command": f"cd {root}; pwd"}),
+        ("pipe", "Bash", {"command": f"ls {root}|head"}),
+        ("paren", "Bash", {"command": f"(cd {root})"}),
+        ("dash", "Bash", {"command": f"cd {root}-other"}),
+        ("dot", "Bash", {"command": f"cd {root}.v2"}),
         ("bash", "Bash", {"command": f"cd {worktrees}/secret-lab-feature"}),
         ("read", "Read", {"file_path": str(second_root / "notes.md")}),
         ("nested", "Bash", {"args": [{"command": f"cd '{second_root}'"}]}),
@@ -292,10 +301,33 @@ def test_export_excludes_local_only_sessions(project_exports, local_only_paths):
 
     result = _run_export(out, "--all-projects")
     assert result.returncode == 0, result.stderr
-    assert "export_transcripts: excluded 6 local-only session(s) in shared" in result.stdout
+    assert "export_transcripts: excluded 12 local-only session(s) in shared" in result.stdout
     assert {doc.stem for doc in mem.iterdir()} == {
-        "private", "shared", "sibling-cwd", "sibling-tool", "file-entry", "file-tool",
+        "private", "shared", "dash", "dot", "sibling-cwd", "sibling-tool", "file-entry", "file-tool",
     }
+
+
+def test_dangling_transcript_counts_failure_and_exports_valid(project_exports):
+    projects, out, exclude_file = project_exports
+    exclude_file.write_text("")
+    (projects / "shared" / "broken.jsonl").symlink_to("missing")
+
+    result = _run_export(out, "--project", "shared")
+    assert result.returncode == 1
+    assert "1 failed" in result.stdout
+    assert "broken.jsonl" in result.stderr
+    assert (out / "memory/shared.md").is_file()
+
+
+def test_deep_json_line_preserves_valid_turns(project_exports):
+    projects, out, exclude_file = project_exports
+    exclude_file.write_text("")
+    with (projects / "shared/shared.jsonl").open("a") as transcript:
+        transcript.write("[" * 10000 + '"cwd"\n')
+
+    result = _run_export(out, "--project", "shared")
+    assert result.returncode == 0, result.stderr
+    assert "shared project conversation" in (out / "memory/shared.md").read_text()
 
 
 @pytest.mark.parametrize("args", [("--all-projects",), ("--project", "shared")])

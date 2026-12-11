@@ -15,3 +15,5 @@
   trigger. The per-entry `cwd` catches a persistent `cd` in the main session, but not a subshell.
 - Codex wrote the core before hitting its usage limit; agy switched it to the dedicated roots file and added the
   subset test; Claude reviewed it. Codex reviews the final diff after 16:52.
+
+- 16:5x Codex review (2 high, fixed by Codex, manager-reviewed): config entries that are regular files are skipped, all others are roots; tool-input boundary is "not followed by a path-name char".
