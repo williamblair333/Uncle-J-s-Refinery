@@ -14,7 +14,7 @@ import agy_file_guard as policy
 
 PATCH_PATH = re.compile(r"^\*\*\* (?:Add File|Delete File|Update File|Move to): (.+)$", re.MULTILINE)
 SHELL_SEPARATORS = {";", "&&", "||", "|", "|&", "&"}
-OPAQUE_WRITERS = {"apply_patch", "patch"}
+OPAQUE_WRITERS = {"apply_patch", "patch", "awk", "gawk", "mawk"}
 INLINE_INTERPRETERS = {"bash", "sh", "dash", "zsh", "ksh", "python", "python3", "perl", "node", "ruby"}
 SHELL_WRAPPERS = {"builtin", "command", "env", "exec", "nohup", "nice", "timeout", "stdbuf"}
 READ_COMMANDS = {"cat", "head", "tail", "ls", "stat", "wc", "grep", "rg", "diff",
@@ -159,6 +159,15 @@ def _check_shell(command, cwd, rules, protected, surfaces, session):
                 )
                 if reason:
                     return reason
+        if executable == "sed" and not _is_read_only(tokens, unwrapped):
+            plain_substitution = (
+                in_place and len(args) >= 3
+                and (args[0] == "--in-place" or re.fullmatch(r"-[En]*i", args[0]))
+                and re.fullmatch(r"s/[^/\\\n]+/[^/\\\n]*/[gIp0-9]*", args[1])
+                and all(not arg.startswith("-") for arg in args[2:])
+            )
+            if not plain_substitution:
+                return "Blocked shell command whose file operations cannot be inspected"
     if not all(_is_read_only(tokens, unwrapped) for tokens, unwrapped in commands):
         guarded_paths = [
             _guarded_paths(tokens, cwd, rules, protected, surfaces, _script_index(tokens, unwrapped))
