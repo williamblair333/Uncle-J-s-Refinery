@@ -624,3 +624,126 @@ def test_builder_temp_cleanup_covers_all_shared_dirs_and_spares_the_checkout(wor
     guard_idx = build_code.index("FAIL qf-figure: job workspace is under a shared temp dir")
     assert re.search(r'case "\$\(pwd -P\)/" in\n\s*/tmp/\*\|/var/tmp/\*\|/dev/shm/\*\)', build_code)
     assert guard_idx < build_code.index("-user builder -delete")
+
+
+def _run_figures_step(workflow, tmp_path: Path, base_sha: str, head_sha: str) -> subprocess.CompletedProcess:
+    figures_step = next(s for s in workflow["jobs"]["figure"]["steps"] if s.get("name") == "figures")
+    env = {**os.environ, "BASE_SHA": base_sha, "HEAD_SHA": head_sha}
+    return subprocess.run(
+        ["/bin/bash", "-c", figures_step["run"]],
+        cwd=tmp_path,
+        env=env,
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+
+
+def test_legacy_figure_without_source_md_at_base_is_skipped(workflow, tmp_path):
+    if not Path("/bin/bash").is_file():
+        pytest.skip("/bin/bash is unavailable")
+    src = tmp_path / "src"
+    _init_git_repo(src)
+    (src / "figures" / "legacy-fig").mkdir(parents=True)
+    (src / "figures" / "legacy-fig" / "build.mjs").write_text("// base\n", encoding="utf-8")
+    subprocess.run(["git", "add", "."], cwd=src, check=True)
+    subprocess.run(["git", "commit", "-q", "-m", "base"], cwd=src, check=True)
+    base_sha = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=src, text=True).strip()
+
+    (src / "figures" / "legacy-fig" / "build.mjs").write_text("// changed\n", encoding="utf-8")
+    subprocess.run(["git", "add", "."], cwd=src, check=True)
+    subprocess.run(["git", "commit", "-q", "-m", "head"], cwd=src, check=True)
+    head_sha = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=src, text=True).strip()
+
+    result = _run_figures_step(workflow, tmp_path, base_sha, head_sha)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.splitlines() == ["skip legacy-fig: legacy (no SOURCE.md at base)"]
+    assert (tmp_path / "figures.list").read_text(encoding="utf-8").splitlines() == []
+
+
+def test_deleting_source_md_does_not_opt_out_gated_figure(workflow, tmp_path):
+    if not Path("/bin/bash").is_file():
+        pytest.skip("/bin/bash is unavailable")
+    src = tmp_path / "src"
+    _init_git_repo(src)
+    (src / "figures" / "fig1").mkdir(parents=True)
+    (src / "figures" / "fig1" / "SOURCE.md").write_text("---\ninvention: no\n---\n", encoding="utf-8")
+    subprocess.run(["git", "add", "."], cwd=src, check=True)
+    subprocess.run(["git", "commit", "-q", "-m", "base"], cwd=src, check=True)
+    base_sha = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=src, text=True).strip()
+
+    subprocess.run(["git", "rm", "-q", "figures/fig1/SOURCE.md"], cwd=src, check=True)
+    # git rm removes the now-empty dir; recreate it for the changed build file.
+    (src / "figures" / "fig1").mkdir(parents=True, exist_ok=True)
+    (src / "figures" / "fig1" / "build.mjs").write_text("// changed\n", encoding="utf-8")
+    subprocess.run(["git", "add", "."], cwd=src, check=True)
+    subprocess.run(["git", "commit", "-q", "-m", "head"], cwd=src, check=True)
+    head_sha = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=src, text=True).strip()
+
+    result = _run_figures_step(workflow, tmp_path, base_sha, head_sha)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == ""
+    assert (tmp_path / "figures.list").read_text(encoding="utf-8").splitlines() == ["fig1"]
+
+
+def test_new_figure_without_source_md_fails(workflow, tmp_path):
+    if not Path("/bin/bash").is_file():
+        pytest.skip("/bin/bash is unavailable")
+    src = tmp_path / "src"
+    _init_git_repo(src)
+    (src / "README.md").write_text("init\n", encoding="utf-8")
+    subprocess.run(["git", "add", "."], cwd=src, check=True)
+    subprocess.run(["git", "commit", "-q", "-m", "base"], cwd=src, check=True)
+    base_sha = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=src, text=True).strip()
+
+    (src / "figures" / "new-fig").mkdir(parents=True)
+    (src / "figures" / "new-fig" / "build.mjs").write_text("// new\n", encoding="utf-8")
+    subprocess.run(["git", "add", "."], cwd=src, check=True)
+    subprocess.run(["git", "commit", "-q", "-m", "head"], cwd=src, check=True)
+    head_sha = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=src, text=True).strip()
+
+    result = _run_figures_step(workflow, tmp_path, base_sha, head_sha)
+    assert result.returncode != 0
+    assert "FAIL qf-figure: new figure new-fig has no SOURCE.md" in result.stdout + result.stderr
+
+
+def test_rebuild_all_skips_legacy_figures(workflow, tmp_path):
+    if not Path("/bin/bash").is_file():
+        pytest.skip("/bin/bash is unavailable")
+    src = tmp_path / "src"
+    _init_git_repo(src)
+    (src / "justfile").write_text("default:\n\techo ok\n", encoding="utf-8")
+    (src / "figures" / "legacy-fig").mkdir(parents=True)
+    (src / "figures" / "legacy-fig" / "build.mjs").write_text("// legacy\n", encoding="utf-8")
+    (src / "figures" / "normal-fig").mkdir(parents=True)
+    (src / "figures" / "normal-fig" / "SOURCE.md").write_text("---\ninvention: no\n---\n", encoding="utf-8")
+    subprocess.run(["git", "add", "."], cwd=src, check=True)
+    subprocess.run(["git", "commit", "-q", "-m", "base"], cwd=src, check=True)
+    base_sha = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=src, text=True).strip()
+
+    (src / "justfile").write_text("default:\n\techo changed\n", encoding="utf-8")
+    subprocess.run(["git", "add", "."], cwd=src, check=True)
+    subprocess.run(["git", "commit", "-q", "-m", "head"], cwd=src, check=True)
+    head_sha = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=src, text=True).strip()
+
+    result = _run_figures_step(workflow, tmp_path, base_sha, head_sha)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.splitlines() == ["skip legacy-fig: legacy (no SOURCE.md at base)"]
+    assert (tmp_path / "figures.list").read_text(encoding="utf-8").splitlines() == ["normal-fig"]
+
+
+def test_build_check_guards_git_show_with_cat_file_and_has_fail_messages(workflow):
+    build_code = _build_check_code(workflow)
+    show_matches = list(re.finditer(r'git show ("[^"]+"|\S+)', build_code))
+    assert show_matches, "Expected at least one git show in build+check"
+    for match in show_matches:
+        target = match.group(1).strip('"')
+        preceding = build_code[: match.start()]
+        assert f'git cat-file -e "{target}"' in preceding, (
+            f"git show {target!r} must be preceded by git cat-file -e {target!r}"
+        )
+
+    assert "FAIL qf-figure: figures/$name/evidence.toml missing" in build_code
+    assert "FAIL qf-figure: figures/$name/evidence.toml deleted in this PR" in build_code
+    figures_code = next(s["run"] for s in workflow["jobs"]["figure"]["steps"] if s.get("name") == "figures")
+    assert "FAIL qf-figure: new figure {name} has no SOURCE.md" in figures_code

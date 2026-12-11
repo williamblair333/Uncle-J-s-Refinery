@@ -140,6 +140,15 @@ jobs:
                   capture_output=True,
               ).returncode == 0
               ref = base if in_base else head
+              has_source = subprocess.run(
+                  ["git", "-C", str(src), "cat-file", "-e", f"{ref}:figures/{name}/SOURCE.md"],
+                  capture_output=True,
+              ).returncode == 0
+              if not has_source:
+                  if in_base:
+                      print(f"skip {name}: legacy (no SOURCE.md at base)")
+                      continue
+                  raise SystemExit(f"FAIL qf-figure: new figure {name} has no SOURCE.md")
               res = subprocess.run(
                   ["git", "-C", str(src), "show", f"{ref}:figures/{name}/SOURCE.md"],
                   text=True,
@@ -182,15 +191,33 @@ jobs:
           cd src
           for name in "${FIGURES[@]}"; do
             test -n "$name" || continue
-            rc=0
-            git diff --quiet "$BASE_SHA" "$HEAD_SHA" -- "figures/$name/evidence.toml" || rc=$?
-            if [ "$rc" -eq 0 ]; then
-              git show "$BASE_SHA:figures/$name/evidence.toml" > "../manifests/$name.toml"
-            elif [ "$rc" -eq 1 ]; then
+            in_base=0
+            in_head=0
+            if git cat-file -e "$BASE_SHA:figures/$name/evidence.toml" 2>/dev/null; then
+              in_base=1
+            fi
+            if git cat-file -e "$HEAD_SHA:figures/$name/evidence.toml" 2>/dev/null; then
+              in_head=1
+            fi
+            if [ "$in_base" -eq 0 ] && [ "$in_head" -eq 0 ]; then
+              echo "FAIL qf-figure: figures/$name/evidence.toml missing"
+              exit 1
+            elif [ "$in_base" -eq 1 ] && [ "$in_head" -eq 0 ]; then
+              echo "FAIL qf-figure: figures/$name/evidence.toml deleted in this PR"
+              exit 1
+            elif [ "$in_base" -eq 0 ] && [ "$in_head" -eq 1 ]; then
               git show "$HEAD_SHA:figures/$name/evidence.toml" > "../manifests/$name.toml"
             else
-              echo "ERROR qf-figure: git diff failed for figures/$name/evidence.toml (rc=$rc)"
-              exit 2
+              rc=0
+              git diff --quiet "$BASE_SHA" "$HEAD_SHA" -- "figures/$name/evidence.toml" || rc=$?
+              if [ "$rc" -eq 0 ]; then
+                git show "$BASE_SHA:figures/$name/evidence.toml" > "../manifests/$name.toml"
+              elif [ "$rc" -eq 1 ]; then
+                git show "$HEAD_SHA:figures/$name/evidence.toml" > "../manifests/$name.toml"
+              else
+                echo "ERROR qf-figure: git diff failed for figures/$name/evidence.toml (rc=$rc)"
+                exit 2
+              fi
             fi
           done
           chown -R root:root ../manifests
