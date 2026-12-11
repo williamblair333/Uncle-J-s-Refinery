@@ -228,12 +228,23 @@ def is_surface(path_str: str, surfaces: dict) -> bool:
     return False
 
 
+def _scratch_roots() -> list[str]:
+    """/tmp and the jobs' own scratch root (~/.cache/agy-scratch, which ask_agy hands each job
+    and the jail binds writable). A test file agy wrote there was denied as a surface write on
+    2026-12-11 (QF worker), though apply_permissions already allows writes there."""
+    roots = [TMP_SCRATCH_ROOT] if TMP_SCRATCH_ROOT else []
+    roots.append(os.path.realpath(Path.home() / ".cache" / "agy-scratch"))
+    return roots
+
+
 def _is_tmp_scratch_exempt(candidates: list[str]) -> bool:
-    if not TMP_SCRATCH_ROOT:
-        return False
-    tmp_parts = Path(TMP_SCRATCH_ROOT).parts
+    # The real path (candidates[-1]) must be strictly inside a scratch root, so a symlink in
+    # scratch that points at a repo surface is judged by where it lands.
     real_parts = Path(candidates[-1]).parts
-    if len(real_parts) <= len(tmp_parts) or real_parts[:len(tmp_parts)] != tmp_parts:
+    if not any(
+        len(real_parts) > len(rp) and real_parts[:len(rp)] == rp
+        for rp in (Path(r).parts for r in _scratch_roots())
+    ):
         return False
     for cand in candidates:
         if _is_token_path(cand):
@@ -294,20 +305,33 @@ def _is_under(path_str: str, root_str: str) -> bool:
         return False
 
 
-def _has_headless_clearance(target_real: str, cwd: str, now: float) -> bool:
-    if not cwd:
-        return False
+def _headless_clearance_miss(target_real: str, now: float) -> str | None:
+    """None when the job's headless clearance covers target_real, else why it doesn't.
+
+    The clearance file is written per job by ask_agy (edits=True) and ro-bound into that job's
+    jail only, so its root is the scope. The hook's cwd is not checked: agy sends it as
+    `cwd,omitempty`, and on 2026-12-10 two edits=True jobs (rhcsa-lab, QF) were denied because
+    the payload had no usable cwd, while the same file and target passed with one."""
     data = _read_regular_json(Path(HEADLESS_TOKEN_PATH), check_uid=False)
-    if not data or data.get("status") != "CALLER-CLEARED" or not _valid_ts(data.get("ts"), now):
-        return False
+    if not data:
+        return f"no clearance file at {HEADLESS_TOKEN_PATH} (job not run with edits=True)"
+    if data.get("status") != "CALLER-CLEARED":
+        return "clearance file has the wrong status"
+    if not _valid_ts(data.get("ts"), now):
+        return f"clearance expired (older than {TOKEN_MAX_AGE}s) or has a bad timestamp"
     root = data.get("root")
     if not isinstance(root, str) or not root.strip():
-        return False
+        return "clearance file has no root"
     root_real = os.path.realpath(root)
     if root_real == "/":
-        return False
-    cwd_real = os.path.realpath(cwd)
-    return _is_under(target_real, root_real) and _is_under(cwd_real, root_real)
+        return "clearance root is /"
+    if not _is_under(target_real, root_real):
+        return f"target is outside the cleared root {root_real}"
+    return None
+
+
+def _has_headless_clearance(target_real: str, cwd: str, now: float) -> bool:
+    return _headless_clearance_miss(target_real, now) is None
 
 
 def _has_surface_clearance(target_real: str, cwd: str, conversation_id: str) -> bool:
@@ -318,12 +342,14 @@ def _has_surface_clearance(target_real: str, cwd: str, conversation_id: str) -> 
     )
 
 
-def _surface_deny_reason(raw_path: str, conversation_id: str) -> str:
+def _surface_deny_reason(raw_path: str, conversation_id: str, target_real: str = "") -> str:
     cid = conversation_id or "<conversationId>"
+    why = _headless_clearance_miss(target_real, time.time()) if target_real else None
     return (
         f"Blocked write to surface {raw_path!r} without clearance. "
         f"Interactive: run /pre-mortem to write {INTERACTIVE_TOKEN_PREFIX}{cid} (valid 2h). "
         f"Headless: run via ask_agy(..., edits=True) with {HEADLESS_TOKEN_PATH} bound."
+        + (f" Headless check: {why}." if why else "")
     )
 
 
@@ -360,7 +386,7 @@ def _check_path(
     if tool_name in WRITE_TOOLS and any(is_surface(cand, surfaces) for cand in candidates):
         if not _is_tmp_scratch_exempt(candidates):
             if not _has_surface_clearance(candidates[-1], cwd, conversation_id):
-                return _surface_deny_reason(raw_path, conversation_id)
+                return _surface_deny_reason(raw_path, conversation_id, candidates[-1])
     return None
 
 
@@ -406,7 +432,7 @@ def _check_write_token(
     if any(is_surface(cand, surfaces) for cand in candidates):
         if not _is_tmp_scratch_exempt(candidates):
             if not _has_surface_clearance(candidates[-1], cwd, conversation_id):
-                return _surface_deny_reason(tok, conversation_id)
+                return _surface_deny_reason(tok, conversation_id, candidates[-1])
     return None
 
 

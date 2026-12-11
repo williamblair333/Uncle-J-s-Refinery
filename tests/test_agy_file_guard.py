@@ -414,9 +414,16 @@ def test_headless_clearance_root_and_cwd_checks(tmp_path, monkeypatch):
     escape.symlink_to(ext_py)
     assert guard.evaluate(_surface_payload("write_file", {"Path": str(escape)}, cwd=str(repo)), REPO_PERMS)["decision"] == "deny"
 
-    # Denied when cwd is outside root or missing
-    assert guard.evaluate(_surface_payload("write_file", {"Path": str(repo / "app.py")}, cwd=str(outside)), REPO_PERMS)["decision"] == "deny"
-    assert guard.evaluate(_surface_payload("write_file", {"Path": str(repo / "app.py")}, cwd=""), REPO_PERMS)["decision"] == "deny"
+    # The root scopes the clearance, not the hook's cwd: agy sends cwd as `omitempty`, and two
+    # edits=True jobs were denied on 2026-12-10 with no usable cwd. Absolute targets under the
+    # root pass whatever the cwd; a relative path with no cwd still fails closed.
+    assert guard.evaluate(_surface_payload("write_file", {"Path": str(repo / "app.py")}, cwd=str(outside)), REPO_PERMS)["decision"] == "allow"
+    assert guard.evaluate(_surface_payload("write_file", {"Path": str(repo / "app.py")}, cwd=""), REPO_PERMS)["decision"] == "allow"
+    assert guard.evaluate(_surface_payload("write_file", {"Path": "app.py"}, cwd=""), REPO_PERMS)["decision"] == "deny"
+
+    # The deny names the headless check that failed
+    out = guard.evaluate(_surface_payload("write_file", {"Path": str(outside / "app.py")}, cwd=str(repo)), REPO_PERMS)
+    assert out["decision"] == "deny" and "outside the cleared root" in out["reason"]
 
     # Denied when headless token is expired or symlinked
     clear_path.write_text(json.dumps({"ts": now - 7201, "root": str(repo), "status": "CALLER-CLEARED"}))
@@ -427,6 +434,32 @@ def test_headless_clearance_root_and_cwd_checks(tmp_path, monkeypatch):
     clear_path.unlink()
     clear_path.symlink_to(real_clear)
     assert guard.evaluate(_surface_payload("write_file", {"Path": str(repo / "app.py")}, cwd=str(repo)), REPO_PERMS)["decision"] == "deny"
+
+
+def test_agy_scratch_root_is_exempt_by_real_path(tmp_path, monkeypatch):
+    """A job's own scratch folder (~/.cache/agy-scratch) takes surface files like /tmp does
+    (QF worker, 2026-12-11), judged by real path so a symlink out of it is still a surface write."""
+    _isolate_guard(tmp_path, monkeypatch)
+    home = tmp_path / "home"
+    scratch = home / ".cache" / "agy-scratch" / "repo-1234abcd"
+    scratch.mkdir(parents=True)
+    monkeypatch.setenv("HOME", str(home))
+    assert guard.evaluate(_surface_payload("write_file", {"Path": str(scratch / "test_x.py")}), REPO_PERMS) == {"decision": "allow"}
+    assert guard.evaluate(_surface_payload("run_command", {"CommandLine": f"echo x > {scratch / 'run.sh'}"}), REPO_PERMS) == {"decision": "allow"}
+
+    # A sibling named like the root is not inside it
+    assert guard.evaluate(_surface_payload("write_file", {"Path": str(home / ".cache" / "agy-scratch.py")}), REPO_PERMS)["decision"] == "deny"
+
+    # A symlink in scratch that lands on a repo surface is judged where it lands
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "hook.py").write_text("x = 1\n")
+    (scratch / "notes.txt").symlink_to(repo / "hook.py")
+    assert guard.evaluate(_surface_payload("write_file", {"Path": str(scratch / "notes.txt")}), REPO_PERMS)["decision"] == "deny"
+
+    # The guards' own config dir stays blocked even inside scratch
+    guards_dir = scratch / ".config" / ("uj" + "-guards")
+    assert guard.evaluate(_surface_payload("write_file", {"Path": str(guards_dir / "x.py")}), REPO_PERMS)["decision"] == "deny"
 
 
 @pytest.mark.parametrize(
