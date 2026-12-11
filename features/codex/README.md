@@ -45,12 +45,14 @@ networking disabled. Surface clearance uses the current hook payload's
 pre-mortem token format. Reinstall after updating the source policy or guard.
 
 The Bash hook checks paths it can resolve from the working directory. For
-guarded paths, each command in a pipeline or compound statement must be on
-the read-only allowlist and run without redirection. The hook rejects
+guarded paths, unapproved operations must match the read-only allowlist
+across the entire pipeline or compound statement. Input redirection is
+allowed for read-only commands. Interactive clearance permits Bash surface
+edits while the protected-file and token rules still apply. The hook rejects
 compound directory changes, inline interpreter commands, and unsupported
-shell syntax. Set the tool's working directory directly for relative paths
-and use the native `apply_patch` tool for cleared surface edits. Keep the
-filesystem sandbox enabled to enforce access independently of shell parsing.
+shell syntax. A direct Python script operand is treated as a reference to
+the script. Keep the filesystem sandbox enabled to enforce access for the
+launched process.
 
 ### Verify
 

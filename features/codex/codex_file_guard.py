@@ -6,6 +6,7 @@ import os
 import re
 import shlex
 import sys
+import time
 from pathlib import Path
 
 sys.dont_write_bytecode = True
@@ -16,10 +17,12 @@ SHELL_SEPARATORS = {";", "&&", "||", "|", "|&", "&"}
 OPAQUE_WRITERS = {"apply_patch", "patch"}
 INLINE_INTERPRETERS = {"bash", "sh", "dash", "zsh", "ksh", "python", "python3", "perl", "node", "ruby"}
 SHELL_WRAPPERS = {"builtin", "command", "env", "exec", "nohup", "nice", "timeout", "stdbuf"}
-READ_COMMANDS = {"cat", "head", "tail", "ls", "stat", "wc", "grep", "rg", "diff"}
-READ_GIT_COMMANDS = {"diff", "log", "show", "status"}
+READ_COMMANDS = {"cat", "head", "tail", "ls", "stat", "wc", "grep", "rg", "diff",
+                 "file", "tree", "find", "sed"}
+READ_GIT_COMMANDS = {"diff", "log", "show", "status", "blame", "ls-files"}
 REDIRECTS = {">", ">>", "<", "&>", "<>"}
 ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z_0-9]*=")
+PYTHON = re.compile(r"python(?:\d+(?:\.\d+)*)?")
 
 
 def _unwrap(tokens):
@@ -46,38 +49,58 @@ def _unwrap(tokens):
 
 
 def _is_read_only(tokens, unwrapped):
-    if not unwrapped or any(token in REDIRECTS or ASSIGNMENT.match(token) for token in tokens):
+    if any((token in REDIRECTS and token != "<") or ASSIGNMENT.match(token) for token in tokens):
         return False
     executable, *args = unwrapped
     name = Path(executable).name
     if executable not in {name, f"/usr/bin/{name}", f"/bin/{name}"}:
         return False
+    options = {arg.partition("=")[0] for arg in args if arg.startswith("-")}
     if name == "git":
-        return bool(args and args[0] in READ_GIT_COMMANDS and all(
-            not arg.startswith("-") or arg in {"--", "--short", "--stat", "--oneline",
-                                               "--no-ext-diff", "--no-textconv"}
-            for arg in args[1:]
-        ))
-    return name in READ_COMMANDS and all(
-        not arg.startswith("-") or arg in {"--", "-n", "-l", "-i", "-r", "-R", "-a", "-c", "-F",
-                                          "-E", "-H", "-q", "-s", "-w", "-v", "-u", "--line-number"}
-        for arg in args
-    )
+        return bool(args and args[0] in READ_GIT_COMMANDS and not options & {
+            "--output", "-o", "--ext-diff", "--textconv", "--open-files-in-pager",
+        })
+    if name == "sed":
+        return len(args) >= 2 and args[0] == "-n" and bool(
+            re.fullmatch(r"(?:[0-9]+(?:,[0-9]+|,\$)?|\$)?p", args[1])
+        ) and all(not arg.startswith("-") for arg in args[2:])
+    if name == "find":
+        return not options & {"-exec", "-execdir", "-ok", "-okdir", "-delete",
+                              "-fprint", "-fprint0", "-fprintf", "-fls", "-files0-from"}
+    if name == "rg":
+        return not options & {"--pre", "--pre-glob", "--hostname-bin"}
+    if name == "tree":
+        return not any(option.startswith("-o") or option == "--output" for option in options)
+    return name in READ_COMMANDS
 
 
-def _mentions_guarded_path(tokens, cwd, rules, protected, surfaces):
+def _script_index(tokens, unwrapped):
+    """Locate a direct Python script operand without blessing its arguments."""
+    if (tokens != unwrapped or not PYTHON.fullmatch(Path(unwrapped[0]).name)
+            or any(token in REDIRECTS for token in tokens)):
+        return None
+    first_arg = 2 if unwrapped[1:2] == ["-B"] else 1
+    if len(unwrapped) > first_arg and unwrapped[first_arg].endswith(".py"):
+        return first_arg
+    return None
+
+
+def _guarded_paths(tokens, cwd, rules, protected, surfaces, script_index):
     write_patterns = [pattern for kind, pattern in rules if kind == "write_file"]
-    for token in tokens:
+    surface_found = False
+    for idx, token in enumerate(tokens):
         value = token
         if "=" in token and (token.startswith("-") or ASSIGNMENT.match(token)):
             value = token.partition("=")[2]
         if not value or value in REDIRECTS:
             continue
         for path in policy._candidate_paths(value, cwd, require_cwd_for_relative=False):
-            if (path in protected or policy._is_token_path(path) or policy.is_surface(path, surfaces)
+            if (path in protected or policy._is_token_path(path)
                     or any(policy._matches_pattern(path, pattern) for pattern in write_patterns)):
-                return True
-    return False
+                return True, surface_found
+            if idx != script_index and policy.is_surface(path, surfaces):
+                surface_found = True
+    return False, surface_found
 
 
 def _check_shell(command, cwd, rules, protected, surfaces, session):
@@ -98,9 +121,11 @@ def _check_shell(command, cwd, rules, protected, surfaces, session):
 
     commands = [(tokens, _unwrap(tokens)) for tokens in segments if tokens]
     for tokens, unwrapped in commands:
-        executable = Path(unwrapped[0]).name if unwrapped else ""
+        if not unwrapped:
+            return "Blocked shell command with an unrecognized wrapper or assignment"
+        executable = Path(unwrapped[0]).name
         args = unwrapped[1:]
-        interpreter = executable in INLINE_INTERPRETERS or re.fullmatch(r"python\d+(?:\.\d+)+", executable)
+        interpreter = executable in INLINE_INTERPRETERS or PYTHON.fullmatch(executable)
         opaque = (
             executable in OPAQUE_WRITERS
             or executable == "git" and "apply" in args
@@ -134,9 +159,16 @@ def _check_shell(command, cwd, rules, protected, surfaces, session):
                 )
                 if reason:
                     return reason
-    if any(_mentions_guarded_path(tokens, cwd, rules, protected, surfaces) for tokens, _ in commands):
-        if not all(_is_read_only(tokens, unwrapped) for tokens, unwrapped in commands):
-            return "Blocked Bash access to a guarded path outside the read-only allowlist"
+    if not all(_is_read_only(tokens, unwrapped) for tokens, unwrapped in commands):
+        guarded_paths = [
+            _guarded_paths(tokens, cwd, rules, protected, surfaces, _script_index(tokens, unwrapped))
+            for tokens, unwrapped in commands
+        ]
+        if any(protected_found for protected_found, _ in guarded_paths):
+            return "Blocked Bash access to a protected path outside the read-only allowlist"
+        if any(surface_found for _, surface_found in guarded_paths):
+            if not policy._has_interactive_clearance(session, time.time()):
+                return "Blocked Bash access to a guarded path outside the read-only allowlist without clearance"
     return None
 
 
