@@ -1,0 +1,1 @@
+- Fixed: agy `edits=True` jobs were still denied surface writes after #644. The guard hook runs as `python3 ...` through the shim, so inside `sandbox-run`, whose fresh `/run` hid the jail's clearance file. `sandbox-run` now ro-binds `/run/agy-surface-clear.json` from the jail (regular files only).

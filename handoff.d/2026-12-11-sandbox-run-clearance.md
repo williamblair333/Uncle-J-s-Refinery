@@ -1,0 +1,1 @@
+- After merge: re-run `features/antigravity/install.sh` from main, then live-check an agy edits=True write in a repo under /opt/proj (NOT /tmp: the /tmp exemption made the #644 live check pass without testing clearance). Tell the QF manager.
