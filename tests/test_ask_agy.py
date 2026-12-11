@@ -851,6 +851,22 @@ def test_print_timeout_preserves_streamed_partial_response(tmp_path):
     assert "Split the job into smaller prompts" in out["error"]
 
 
+def test_process_timeout_preserves_streamed_partial_response(tmp_path, monkeypatch):
+    script, _ = fake_agy(tmp_path, [])
+    event = {"event": "step_update", "step_update": {
+        "step_type": "text", "text_delta": "half a report\n"}}
+
+    def timeout(cmd, **kwargs):
+        output = json.dumps(event).encode() + b'\n{"event":'
+        raise subprocess.TimeoutExpired(cmd, kwargs["timeout"], output=output)
+
+    monkeypatch.setattr(ask.subprocess, "run", timeout)
+    out = ask.ask("p", agy_bin=str(script), cwd=str(tmp_path), timeout=600)
+    assert out["ok"] is False
+    assert out["error"] == "agy did not finish within 660s"
+    assert out["partial_response"] == "half a report"
+
+
 def test_print_timeout_omits_partial_response_when_no_text_was_captured(tmp_path):
     out, _ = run(tmp_path, [step("DONE"), result(" \n")], stderr=TIMEOUT_STDERR)
     assert out["ok"] is False
