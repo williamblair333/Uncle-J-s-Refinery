@@ -33,5 +33,17 @@ case "${1:-}" in
         fi
         exec python3 "$PROJ_ROOT/scripts/render_gpu.py" start docker compose -f "$COMPOSE" "$@"
         ;;
+    down)
+        # During a game session, stop and keep the container: freeplay journaled it and its
+        # restore only runs `docker start`, so a removed container can't come back
+        # (2026-12-09: "No such container: llama-heretic"). FREEPLAY_IGNORE=1 removes it.
+        if [[ -z "${FREEPLAY_IGNORE:-}" ]] && command -v freeplay >/dev/null \
+                && freeplay active 2>/dev/null; then
+            shift
+            echo "heretic: a game session is open; stopping Heretic but keeping its container" \
+                "so freeplay restore can start it. To remove it anyway: FREEPLAY_IGNORE=1" >&2
+            exec docker compose -f "$COMPOSE" stop "$@"
+        fi
+        ;;
 esac
 exec docker compose -f "$COMPOSE" "$@"

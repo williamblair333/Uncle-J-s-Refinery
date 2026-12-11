@@ -8,6 +8,7 @@ import http.client
 import json
 import os
 from pathlib import Path
+import re
 import signal
 import subprocess
 import tempfile
@@ -54,16 +55,27 @@ def git(repo, *args, timeout=None, input_bytes=None, allowed=(0,), failure=None)
     return result
 
 
-def gitea_settings(repo):
+def gitea_settings(repo, upstream_repo=None):
     api = os.environ.get("GITEA_API")
     token = os.environ.get("GITEA_TOKEN")
-    if not api or not token:
-        origin = urlsplit(git(repo, "remote", "get-url", "origin").stdout.decode().strip())
+    fork_repo = None
+    if upstream_repo or not api or not token:
+        origin_args = ("config", "--get", "remote.origin.url") if upstream_repo else (
+            "remote", "get-url", "origin",
+        )
+        origin = urlsplit(git(repo, *origin_args).stdout.decode().strip())
         if origin.scheme not in ("http", "https") or not origin.hostname:
             raise Failure("origin must be an HTTP(S) URL or set GITEA_API and GITEA_TOKEN")
         host = origin.netloc.rsplit("@", 1)[-1]
-        if not api:
-            slug = origin.path.strip("/").removesuffix(".git")
+        slug = origin.path.strip("/").removesuffix(".git")
+        if upstream_repo:
+            fork_repo = slug
+            slug_pattern = r"[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+"
+            if not re.fullmatch(slug_pattern, slug) or not re.fullmatch(slug_pattern, upstream_repo):
+                raise Failure("origin and upstream must identify an owner and repository")
+            api_root = api.partition("/api/v1/repos/")[0] if api else f"{origin.scheme}://{host}"
+            api = f"{api_root}/api/v1/repos/{upstream_repo}"
+        elif not api:
             api = urlunsplit((origin.scheme, host, f"/api/v1/repos/{slug}", "", ""))
         if not token:
             credentials = git(
@@ -76,7 +88,7 @@ def gitea_settings(repo):
                           if line.startswith("password=")), "")
             if not token:
                 raise Failure("git credential fill returned no password")
-    return api.rstrip("/"), token
+    return api.rstrip("/"), token, fork_repo
 
 
 def gitea_request(api, token, endpoint, payload=None):
@@ -128,21 +140,24 @@ def push_lock(repo, content, base, branch, title):
             worktree.rmdir()
 
 
-def open_pr(repo, content, dry_run):
-    api, token = gitea_settings(repo)
+def open_pr(repo, content, dry_run, base_ref, upstream_repo):
+    api, token, fork_repo = gitea_settings(repo, upstream_repo)
     prs = gitea_request(api, token, "?state=open&limit=50")
     if not isinstance(prs, list):
         raise Failure("invalid Gitea pull request list")
     pr = next((pr for pr in prs
                if pr["head"]["ref"].startswith(BRANCH_PREFIX)
-               and (pr.get("base") or {}).get("ref") == "main"), None)
+               and (pr.get("base") or {}).get("ref") == "main"
+               and (not fork_repo or
+                    ((pr["head"].get("repo") or {}).get("full_name") or "").casefold()
+                    == fork_repo.casefold())), None)
     today = date.today()
     title = f"chore(deps): uv.lock from auto-maintain {today}"
     branch = pr["head"]["ref"] if pr is not None else f"{BRANCH_PREFIX}{today:%Y%m%d}"
     url = pr_url(pr) if pr is not None else None
     # A branch can exist without a PR: an earlier run pushed it and then the POST
     # failed. Build on it, or the retry's sibling commit is rejected as non-fast-forward.
-    base = remote_branch(repo, branch) or "origin/main"
+    base = remote_branch(repo, branch) or base_ref
     needs_push = content != git(repo, "show", f"{base}:{LOCKFILE}").stdout
     if pr is not None and not needs_push:
         print(f"OK no lock change vs PR branch {url}")
@@ -167,8 +182,9 @@ def open_pr(repo, content, dry_run):
         "After merge, `uv-lock-pr.py heal` runs during auto-maintain and at "
         "session start. It restores the main checkout's dirty uv.lock so pulls work."
     )
+    head = f"{fork_repo.partition('/')[0]}:{branch}" if fork_repo else branch
     created = gitea_request(
-        api, token, "", {"title": title, "body": body, "head": branch, "base": "main"},
+        api, token, "", {"title": title, "body": body, "head": head, "base": "main"},
     )
     print(f"OPENED {pr_url(created)}")
 
@@ -191,18 +207,24 @@ def lock_changed(repo):
                allowed=(0, 1)).returncode == 1
 
 
-def run(repo, action, dry_run):
+def run(repo, action, dry_run, upstream_repo=None):
     if not lock_changed(repo):
         print("OK uv.lock clean")
         return
-    git(repo, "fetch", "-q", "origin", "main", timeout=30)
-    upstream = git(repo, "show", f"origin/main:{LOCKFILE}").stdout
+    base_remote = "upstream" if upstream_repo else "origin"
+    base_ref = f"{base_remote}/main"
+    if upstream_repo:
+        main_ref = f"+refs/heads/main:refs/remotes/{base_ref}"
+        git(repo, "fetch", "-q", "--refmap=", base_remote, main_ref, timeout=30)
+    else:
+        git(repo, "fetch", "-q", base_remote, "main", timeout=30)
+    upstream = git(repo, "show", f"{base_ref}:{LOCKFILE}").stdout
     content = (repo / LOCKFILE).read_bytes()
     if action == "open":
         if content == upstream:
-            print("OK uv.lock already on origin/main")
+            print(f"OK uv.lock already on {base_ref}")
         else:
-            open_pr(repo, content, dry_run)
+            open_pr(repo, content, dry_run, base_ref, upstream_repo)
         return
 
     if content != upstream:
@@ -241,10 +263,10 @@ def heal(repo, content):
     return "HEALED uv.lock matches origin/main; restored and fast-forwarded main"
 
 
-def guarded(repo, action, dry_run):
+def guarded(repo, action, dry_run, upstream_repo=None):
     """Run heal under state/uv-lock.lock unless the caller already holds it."""
     if action != "heal" or os.environ.get("UV_LOCK_HELD") == "1":
-        return run(repo, action, dry_run)
+        return run(repo, action, dry_run, upstream_repo)
     guard = repo / LOCK_GUARD
     guard.parent.mkdir(exist_ok=True)
     with open(guard, "a") as handle:
@@ -267,9 +289,12 @@ def main():
     parser.add_argument("action", choices=("open", "heal"))
     parser.add_argument("--repo", type=Path, default=Path(__file__).resolve().parents[1])
     parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument("--upstream-repo", metavar="OWNER/NAME", help="open the PR against upstream")
     args = parser.parse_args()
+    if args.upstream_repo is not None and args.action != "open":
+        parser.error("--upstream-repo requires open")
     try:
-        guarded(args.repo, args.action, args.dry_run)
+        guarded(args.repo, args.action, args.dry_run, args.upstream_repo)
     except Failure as exc:
         print(f"FAIL {exc}")
         return 1

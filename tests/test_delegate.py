@@ -966,6 +966,28 @@ def test_agy_tools_hide_ctx_from_the_schema():
     for name in ("ask_agy", "ask_agy_packet", "ask_codex"):
         props = tools[name].inputSchema["properties"]
         assert "ctx" not in props and "prompt" in props and "timeout" in props
+    assert "branch" in tools["ask_codex"].inputSchema["properties"]
+
+
+@pytest.mark.parametrize("task, timeout, review_default, expected", [
+    ("review", None, 600, 600),
+    ("review", 45, 600, 45),
+    ("review", None, 2000, 1680),
+    ("code", None, 600, 300),
+])
+def test_ask_agy_timeout_selection(monkeypatch, task, timeout, review_default, expected):
+    import asyncio
+
+    async def fake_tool(ctx, run, timeout, *args, **kwargs):
+        return {"ok": True, "timeout": timeout}
+
+    monkeypatch.setattr(d, "_agy_tool", fake_tool)
+    monkeypatch.setattr(d, "AGY_TIMEOUT", 300)
+    monkeypatch.setattr(d, "AGY_REVIEW_TIMEOUT", review_default)
+    monkeypatch.setattr(d, "CLIENT_IDLE_S", 1800)
+    out = asyncio.run(d.build_server().call_tool(
+        "ask_agy", {"prompt": "review this", "task": task, "timeout": timeout}))
+    assert json.loads(out[0].text)["timeout"] == expected
 
 
 # --- ask_codex ---------------------------------------------------------------------------------
@@ -1029,6 +1051,96 @@ def test_codex_success_runs_jailed_and_logs_no_content(tmp_path, codex):
     assert cmd[0] == "JAIL" and kw["input"] == "secret prompt" and "secret prompt" not in cmd
     rec = json.loads((tmp_path / "log.jsonl").read_text())
     assert rec["backend"] == "codex" and rec["ok"] and "secret" not in json.dumps(rec)
+
+
+@pytest.mark.parametrize("steps, error", [
+    ([("check-ref-format --branch topic", "", "fatal: invalid branch", 128)], "bad_branch"),
+    ([("check-ref-format --branch topic", "topic\n", "", 0),
+      ("symbolic-ref --quiet HEAD", "refs/heads/topic\n", "", 0)], None),
+    ([("check-ref-format --branch topic", "topic\n", "", 0),
+      ("symbolic-ref --quiet HEAD", "refs/heads/main\n", "", 0),
+      ("status --porcelain", " M work.txt\n", "", 0)], "dirty_worktree"),
+    ([("check-ref-format --branch topic", "topic\n", "", 0),
+      ("symbolic-ref --quiet HEAD", "refs/heads/main\n", "", 0),
+      ("status --porcelain", "", "", 0),
+      ("show-ref --verify --quiet refs/heads/topic", "", "", 0),
+      ("switch topic", "", "", 0)], None),
+    ([("check-ref-format --branch topic", "topic\n", "", 0),
+      ("symbolic-ref --quiet HEAD", "", "", 1),
+      ("status --porcelain", "", "", 0),
+      ("show-ref --verify --quiet refs/heads/topic", "", "", 1),
+      ("switch -c topic", "", "", 0)], None),
+    ([("check-ref-format --branch topic", "topic\n", "", 0),
+      ("symbolic-ref --quiet HEAD", "refs/heads/main\n", "", 0),
+      ("status --porcelain", "", "", 0),
+      ("show-ref --verify --quiet refs/heads/topic", "", "", 0),
+      ("switch topic", "", "x" * 900 + "checked out elsewhere", 128)], "branch_failed"),
+])
+def test_codex_selects_branch_before_launch(tmp_path, codex, steps, error):
+    calls, _ = codex
+    git_steps = iter(steps)
+
+    def run(cmd, **kwargs):
+        calls.append(cmd)
+        assert kwargs["cwd"] == str(tmp_path) and kwargs["timeout"] > 0
+        if cmd[0] == "JAIL":
+            assert not error
+            return Proc(CODEX_OK)
+        args, stdout, stderr, code = next(git_steps)
+        assert cmd == ["git", *args.split()]
+        return Proc(stdout, stderr, code)
+
+    out = d.run_codex("hi", cwd=str(tmp_path), branch="topic", run=run)
+    assert out["branch"] == "topic" and out["ok"] is (error is None)
+    assert next(git_steps, None) is None
+    assert len(calls) == len(steps) + (error is None)
+    if error:
+        assert out["error"] == error
+        assert out["detail"] == (steps[-1][2] or steps[-1][1]).rstrip()[-800:]
+
+
+@pytest.mark.parametrize("answer, expected", [
+    ("I couldn't create `feat/repair-tasks`. The sandbox mounts `.git` read-only, and the "
+     "escalation request failed before Git could run. Since you asked me to create the branch "
+     "first, I left the working tree unchanged. No VMs were touched and no tests were run.",
+     {".git read-only", "escalation failed"}),
+    ("`bats tests/` — 366 tests, exit 1. All 59 practice tests passed. Other tests reported "
+     "`uv` missing from `PATH`, PyYAML unavailable to the test Python, and "
+     "`PermissionError: [Errno 1] Operation not permitted` when creating loopback sockets. "
+     "The approval request for an unrestricted rerun failed.",
+     {"tool missing from PATH", "operation not permitted", "approval failed"}),
+    ("The final `bats tests/` run, using an existing PyYAML installation, recorded "
+     "**326 passed, 45 failed, and 2 skipped**. The failures were 39 Anki tests with "
+     "`uv` unavailable on `PATH` and six exam-paper tests blocked from opening localhost sockets. "
+     "Approval requests to download dependencies and run the socket tests outside the sandbox "
+     "were rejected.", {"tool missing from PATH", "socket access blocked", "approval failed"}),
+    ("The full `bats tests/` run reported **187 passed, 185 failed, and 2 skipped**. "
+     "I blocked Git-writing commands, including those used to create test fixtures. "
+     "Missing `uv` and sandbox socket restrictions also affected the run.", {"Git writes blocked"}),
+    ("Added the test; `pytest -q` passed: 12 passed.", set()),
+])
+def test_codex_reports_sandbox_blocks_from_answer(tmp_path, codex, answer, expected):
+    _, runner = codex
+    stdout = CODEX_OK.replace(json.dumps(" answer "), json.dumps(answer))
+    out = d.run_codex("hi", cwd=str(tmp_path), run=runner(Proc(stdout)))
+    assert out["ok"] and out["response"] == answer
+    if expected:
+        assert set(out["sandbox_blocked"]) == expected
+        assert out["hint"] == ("Codex reported sandbox blocks; its test counts don't reflect "
+                               "the real suite. Run the checks yourself.")
+    else:
+        assert "sandbox_blocked" not in out and "hint" not in out
+
+
+def test_codex_reports_failed_command_sandbox_output(tmp_path, codex):
+    _, runner = codex
+    blocked = {"type": "item.completed", "item": {
+        "type": "command_execution", "command": "touch .git/test", "exit_code": 1,
+        "status": "failed", "aggregated_output": "touch: .git/test: Read-only file system"}}
+    stdout = json.dumps(blocked) + "\n" + CODEX_OK
+    out = d.run_codex("hi", cwd=str(tmp_path), run=runner(Proc(stdout)))
+    assert out["ok"] and out["commands_run"] == 2
+    assert out["sandbox_blocked"] == ["command permission denied"]
 
 
 def test_codex_refuses_local_only_without_running(tmp_path, codex, monkeypatch):

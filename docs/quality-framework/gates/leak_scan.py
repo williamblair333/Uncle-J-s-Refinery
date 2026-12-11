@@ -39,6 +39,15 @@ PATTERNS = tuple((name, re.compile(pattern)) for name, pattern in (
 HUNK = re.compile(r"^@@ -\d+(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 CANDIDATE = re.compile(r"""(["'])([^"'\r\n]{24,})\1|\b[\w.-]+\s*[:=]\s*([^\s'"]{24,})""")
 HEX = re.compile(r"[0-9a-fA-F]+")
+# Punctuation that wraps a token inside prose: (token), 'token', "token", token, token; token.
+WRAPPERS = "()[]{}<>\"'`,;:.!?"
+# A word of prose: letters only, at least three of them.
+PLAIN_WORD = re.compile(r"[A-Za-z]{3,}")
+# Words or forms that put a short secret next to them: a header scheme, a credential name, a URL with a password.
+CREDENTIAL_WORDS = ("authorization", "bearer", "basic", "token", "password", "passwd", "passphrase", "secret",
+                    "api[_-]?key", "apikey", "auth", "credentials?", "private", "key")
+CREDENTIAL_CONTEXT = re.compile("(?i)(?<![a-z0-9])(" + "|".join(CREDENTIAL_WORDS) + ")(?![a-z0-9])"
+                                + r"|://[^\s/@]*:[^\s/@]*@")
 PATH_OR_URL = re.compile(
     r"(?:[a-zA-Z][a-zA-Z0-9+.-]*://|(?:[a-zA-Z]:)?[/\\]|(?:\.{1,2}|~)[/\\])\S+"
     r"|[\w.-]+(?:[/\\][\w.-]+){2,}|[\w.-]+[/\\][\w.-]+\.[a-zA-Z0-9]{1,10}"
@@ -77,13 +86,28 @@ def high_entropy(line):
         value = match[2] if match[2] is not None else match[3].rstrip(",;)]}")
         # Source strings can encode several separate lines of fixture or config data.
         for segment in re.split(r"\\[nr]", value):
-            if len(segment) < 24 or HEX.fullmatch(segment) or PATH_OR_URL.fullmatch(segment):
-                continue
-            counts = Counter(segment)
-            probabilities = (count / len(segment) for count in counts.values())
-            if -sum(p * log2(p) for p in probabilities) >= 4.5:
+            # A sentence or f-string mixes enough distinct characters to pass 4.5 bits as a whole though none
+            # of its words does (Stage 1 false blocks, 2026-12-10). Prose (two or more plain words and no
+            # credential word) is scored word by word; everything else is still scored whole as well.
+            words = segment.split()
+            plain = sum(1 for word in words if PLAIN_WORD.fullmatch(word.strip(WRAPPERS)))
+            # The whole line counts, so a label outside the quotes (PASSWORD = "...") is seen too.
+            prose = plain >= 2 and not CREDENTIAL_CONTEXT.search(line)
+            candidates = [] if prose else [segment]
+            for word in words:
+                candidates += [word, word.strip(WRAPPERS)]
+            if any(random_looking(candidate) for candidate in candidates):
                 return True
     return False
+
+
+def random_looking(text):
+    # Same 24-character minimum as before; below ~23 characters nothing can reach 4.5 bits.
+    if len(text) < 24 or HEX.fullmatch(text) or PATH_OR_URL.fullmatch(text):
+        return False
+    counts = Counter(text)
+    probabilities = (count / len(text) for count in counts.values())
+    return -sum(p * log2(p) for p in probabilities) >= 4.5
 
 
 def scan(diff, paths=(), regexes=()):

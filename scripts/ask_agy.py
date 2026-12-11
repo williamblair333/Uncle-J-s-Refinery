@@ -460,6 +460,7 @@ def _ask(prompt: str, agy_bin: str = None, cwd: str = None, edits: bool = False,
                     "detail": f"needs bubblewrap and {JAIL}; refusing to run agy outside the jail"}
     cmd = capped(cmd)
     clear_file: Path | None = None
+    process_timed_out = False
     try:
         if edits and not agy_bin:
             tf = tempfile.NamedTemporaryFile(
@@ -483,8 +484,12 @@ def _ask(prompt: str, agy_bin: str = None, cwd: str = None, edits: bool = False,
                                   env=env, stdin=subprocess.DEVNULL)
         except FileNotFoundError:
             return {"ok": False, "error": f"agy not found: {agy}"}
-        except subprocess.TimeoutExpired:
-            return {"ok": False, "error": f"agy did not finish within {timeout + 60}s"}
+        except subprocess.TimeoutExpired as exc:
+            process_timed_out = True
+            # TimeoutExpired usually carries bytes even when subprocess.run uses text mode.
+            def _text(v):
+                return v.decode(errors="replace") if isinstance(v, bytes) else (v or "")
+            proc = subprocess.CompletedProcess(cmd, -1, _text(exc.stdout), _text(exc.stderr))
     finally:
         if clear_file is not None:
             clear_file.unlink(missing_ok=True)
@@ -574,8 +579,9 @@ def _ask(prompt: str, agy_bin: str = None, cwd: str = None, edits: bool = False,
         recent = ([None] * len(denied) + steps)[len(steps):]
         out["denied"] = [describe_denied(a, s) for a, s in zip(denied, recent)]
         out["usage"] = final.get("usage")
-    if timed_out:
-        out["error"] = (f"agy hit its print timeout ({timeout}s); the response is partial. "
+    if process_timed_out or timed_out:
+        out["error"] = (f"agy did not finish within {timeout + 60}s" if process_timed_out else
+                        f"agy hit its print timeout ({timeout}s); the response is partial. "
                         "Split the job into smaller prompts.")
         if partial := out["response"] or "".join(response_deltas).strip():
             out["partial_response"] = partial

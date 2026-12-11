@@ -56,9 +56,15 @@ Changing the tier takes its own PR, approved by William.
    this plan needs William's approval to merge, whatever the repo's tier.
 3. **Break-glass.** One documented manual path lets William merge when the runner is down. The
    nightly audit flags every use, and each use is listed in the weekly digest.
+   Route A2's drawback (AT7, 2026-12-10): a Scoped Workflow marked Required is enforced outside branch
+   protection, so break-glass can't merge past it while its runner is down. The way out is the owner
+   unticking Required, or, as William's own decision, the delete-rule route via `gate_bootstrap.py`
+   (BREAK-GLASS.md, "Break-glass can't merge past a Required Scoped Workflow"). Route B: break-glass with the
+   runner down is tested by AT7-B.
 4. **Forge locks on every governed repo:**
    - protected main, direct push off;
-   - required statuses with one exact name per gate (Gitea passes a pattern when any single match succeeds);
+   - required statuses with one exact name per gate (Gitea needs every pattern matched by at least one status, and all
+     matching statuses green);
    - `block_admin_merge_override` on;
    - `protected_file_patterns` covering the workflow files, gate config and `.quality/tier`.
    - If the runner is down, merges block.
@@ -81,14 +87,24 @@ Changing the tier takes its own PR, approved by William.
 
 ## Build order
 
-Each stage must pass before the next starts.
+Stages are built and trialled in parallel; they pass in order (William, 2026-12-10). Every pass test below
+is unchanged, so no evidence is dropped. Overlap only removes the waiting:
 
-**Exception (William, 2026-12-07):** Stage 2's trial may run alongside Stage 1's. Stage 2 is qf-voice's
-next feature (v2), with its gates in order from the start. Stage 2 still can't pass before Stage 1 does. If
-Stage 1 misses a threshold and the shared gate code changes, the Stage 2 trial restarts from that change.
+- Stage 2's and Stage 3's machinery is built now and trialled on their pilots (qf-voice v2, anatomy-lab)
+  while Stage 1's window runs.
+- No stage passes before the stages before it. Stage 2 still can't pass before Stage 1 does.
+- A stage's machinery reaches repos beyond its pilot only after that stage passes. Stage 4's retrofit of a
+  mechanism waits for the pass of the stage that built it.
+- Stage 2 and 3 work never touches spore or the shared floor gate code while Stage 1's window runs, so
+  Stage 1's measurement stays clean. If Stage 1 misses a threshold and the shared gate code changes, a
+  trial that uses that code restarts from the change.
 
-**Freeze:** no new hooks, skills or guards anywhere until Stage 4. If Stage 1 misses its
-thresholds, fix what was built or roll it back. Never add gates to make up the difference.
+(Before 2026-12-10 each stage had to pass before the next started; the 12-07 exception already let
+Stage 2's trial run alongside Stage 1's.)
+
+**Freeze:** no new hooks, skills or guards outside this plan's stages until Stage 4. A stage's own machinery,
+on its pilot, isn't covered. If Stage 1 misses its thresholds, fix what was built or roll it back. Never add
+gates to make up the difference.
 
 ### Stage 1: Foundation (pilot: spore, retrofit path; dma64 first)
 

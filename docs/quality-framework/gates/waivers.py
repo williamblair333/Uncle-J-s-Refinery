@@ -10,13 +10,16 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+from urllib.error import HTTPError
 
 if __package__:
-    from .common import FAIL, PASS, gate_parser, gitea_get, load_config, paginated, repo_endpoint, run_gate
+    from .common import FAIL, PASS, gate_parser, gitea_base_url, gitea_get
+    from .common import load_config, paginated, repo_endpoint, run_gate
 else:
     if sys.flags.isolated:
         sys.path.insert(0, str(Path(__file__).resolve().parent))
-    from common import FAIL, PASS, gate_parser, gitea_get, load_config, paginated, repo_endpoint, run_gate
+    from common import FAIL, PASS, gate_parser, gitea_base_url, gitea_get
+    from common import load_config, paginated, repo_endpoint, run_gate
 
 
 _waived_checks = frozenset()
@@ -122,6 +125,11 @@ def evaluate(argv, get):
         checks.add(waiver["check"])
 
     if files:
+        if get is gitea_get:
+            try:
+                gitea_base_url()
+            except ValueError as exc:
+                return FAIL, f"{files[0].name}: cannot verify bill approval: {exc}"
         path = f"{repo_endpoint(args.owner, args.repo)}/pulls/{args.pr}/reviews"
         try:
             approved = any(
@@ -132,6 +140,11 @@ def evaluate(argv, get):
                 for review in paginated(get, path)
             )
         except Exception as exc:
+            if isinstance(exc, HTTPError) and exc.code in (401, 403, 404):
+                # Gitea answers 404 to a fork PR's job token on every PR endpoint of a private repo.
+                return FAIL, (f"{files[0].name}: cannot verify bill approval: job token can't read "
+                              f"this PR's reviews (HTTP {exc.code}; a fork PR into a private repo "
+                              "gets this); push the branch to the base repo")
             return FAIL, f"{files[0].name}: review lookup failed ({type(exc).__name__})"
         if not approved:
             return FAIL, f"{files[0].name}: no bill approval for this head"

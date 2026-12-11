@@ -1,0 +1,131 @@
+# TEMPLATE for qf-voice's .gitea/workflows/qf-review.yml (QF Stage 2, gates b and c). Copy it verbatim;
+# .gitea/workflows/** is protected there, so the copy lands by break-glass.
+# The JUDGE (review.py, prompts, .quality/review.toml) comes from the PR's BASE commit, never the head.
+# The PR's diff and design doc go in as data only; nothing from the PR is executed. review.py runs directly in
+# the job container. No container engine is used here, and the daemon socket never enters a job: the only host
+# path a job gets is the qf-review dir at /run/qf-review (Heretic socket from qf-review-bridge.service, a system
+# unit running as ci-qfgate, plus the quota ledger), set by deploy/runner-config.yaml, never by this file.
+# Exit codes: 0 PASS, 1 FAIL, 2 ERROR. ERROR (reviewer down, busy, quota, malformed) is not a
+# judgement on the code, but it blocks the same way; see stage2/review/README.md.
+# Contexts: `QF review / adversarial (pull_request)` and `QF review / design (pull_request)`. The design job
+# always reports; it passes at once when docs/design.md is unchanged, so both contexts can be required.
+# timeout-minutes 50 = max_wait 900 + 3 calls x timeout 600 + 120 s busy backoff, plus margin.
+name: QF review
+on: [pull_request]
+jobs:
+  adversarial:
+    runs-on: qf-review
+    timeout-minutes: 50
+    steps:
+      - name: fetch the PR head and the base, take the judge from the BASE commit
+        env:
+          TOKEN: ${{ gitea.token }}
+          SERVER: ${{ gitea.server_url }}
+          REPO: ${{ gitea.repository }}
+          PR: ${{ gitea.event.pull_request.number }}
+          BASE_SHA: ${{ gitea.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ gitea.event.pull_request.head.sha }}
+        run: |
+          set -eu
+          h="Authorization: token $TOKEN"
+          git init -q src && cd src
+          git -c http.extraHeader="$h" fetch -q "$SERVER/$REPO.git" "refs/pull/$PR/head" main
+          git cat-file -e "$HEAD_SHA^{commit}" && git cat-file -e "$BASE_SHA^{commit}"
+          mkdir -p ../in
+          git archive "$BASE_SHA" .quality/review .quality/review.toml | tar -x -C ../in
+          test -f ../in/.quality/review/review.py || { echo "ERROR qf-review: judge missing at base"; exit 2; }
+          git diff "$BASE_SHA...$HEAD_SHA" > ../in/pr.diff
+          echo "judge from base $BASE_SHA"
+      - name: adversarial review (gate c)
+        env:
+          REPO: ${{ gitea.repository }}
+          PR: ${{ gitea.event.pull_request.number }}
+          HEAD_SHA: ${{ gitea.event.pull_request.head.sha }}
+        run: |
+          set -eu
+          exec python3 -I -B in/.quality/review/review.py --gate adversarial --config in/.quality/review.toml \
+            --diff in/pr.diff --ledger /run/qf-review/review-quota.jsonl \
+            --repo "$REPO" --pr "$PR" --head "$HEAD_SHA" --out in/result.json
+      - name: print all findings
+        if: always()
+        run: |
+          python3 -I -c '
+          import json
+          from pathlib import Path
+
+          try:
+              with Path("in/result.json").open(encoding="utf-8") as source:
+                  result = json.load(source)
+          except FileNotFoundError:
+              print("no review result")
+              raise SystemExit(0)
+
+          for finding in result["findings"]:
+              file = " ".join(finding["file"].splitlines())
+              print("finding {!r} {!r}:{!r}: {!r}".format(finding["severity"], file, finding["line"], finding["issue"]))
+          for expert in result["experts"]:
+              print("expert {!r} checked={!r}: {!r}".format(expert["role"], expert["checked"], expert.get("note", "")))
+          '
+
+  design:
+    runs-on: qf-review
+    timeout-minutes: 50
+    steps:
+      - name: fetch the PR head and the base, take the judge from the BASE commit
+        env:
+          TOKEN: ${{ gitea.token }}
+          SERVER: ${{ gitea.server_url }}
+          REPO: ${{ gitea.repository }}
+          PR: ${{ gitea.event.pull_request.number }}
+          BASE_SHA: ${{ gitea.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ gitea.event.pull_request.head.sha }}
+        run: |
+          set -eu
+          h="Authorization: token $TOKEN"
+          git init -q src && cd src
+          git -c http.extraHeader="$h" fetch -q "$SERVER/$REPO.git" "refs/pull/$PR/head" main
+          git cat-file -e "$HEAD_SHA^{commit}" && git cat-file -e "$BASE_SHA^{commit}"
+          mkdir -p ../in
+          git archive "$BASE_SHA" .quality/review .quality/review.toml | tar -x -C ../in
+          test -f ../in/.quality/review/review.py || { echo "ERROR qf-review: judge missing at base"; exit 2; }
+          if git diff --quiet "$BASE_SHA...$HEAD_SHA" -- docs/design.md; then
+            touch ../in/unchanged
+          else
+            git diff "$BASE_SHA...$HEAD_SHA" > ../in/pr.diff
+            git show "$HEAD_SHA:docs/design.md" > ../in/design.md || touch ../in/deleted
+          fi
+          echo "judge from base $BASE_SHA"
+      - name: design review (gate b)
+        env:
+          REPO: ${{ gitea.repository }}
+          PR: ${{ gitea.event.pull_request.number }}
+          HEAD_SHA: ${{ gitea.event.pull_request.head.sha }}
+        run: |
+          set -eu
+          if [ -e in/unchanged ]; then echo "PASS qf-review/design: docs/design.md unchanged"; exit 0; fi
+          if [ -e in/deleted ]; then echo "ERROR qf-review/design: docs/design.md deleted"; exit 2; fi
+          exec python3 -I -B in/.quality/review/review.py --gate design --config in/.quality/review.toml \
+            --diff in/pr.diff --doc in/design.md --ledger /run/qf-review/review-quota.jsonl \
+            --repo "$REPO" --pr "$PR" --head "$HEAD_SHA" --out in/result.json
+      - name: print all findings
+        if: always()
+        run: |
+          python3 -I -c '
+          import json
+          from pathlib import Path
+
+          try:
+              with Path("in/result.json").open(encoding="utf-8") as source:
+                  result = json.load(source)
+          except FileNotFoundError:
+              print("no review result")
+              raise SystemExit(0)
+
+          for finding in result["findings"]:
+              file = " ".join(finding["file"].splitlines())
+              print("finding {!r} {!r}:{!r}: {!r}".format(finding["severity"], file, finding["line"], finding["issue"]))
+          for expert in result["experts"]:
+              print("expert {!r} checked={!r}: {!r}".format(expert["role"], expert["checked"], expert.get("note", "")))
+          for section in result.get("sections", []):
+              print("section {!r} answered={!r}: {!r}".format(section["name"], section["answered"], section.get("note", "")))
+          '

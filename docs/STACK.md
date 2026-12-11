@@ -191,7 +191,7 @@ Each call adds a line to `state/ask_local.jsonl` with counts and elapsed time. T
 `openai` for llama-server), `ASK_LOCAL_URL`, `ASK_LOCAL_MODEL`, `ASK_LOCAL_TIMEOUT` (default
 300 s), `ASK_LOCAL_LOG` (set it to empty to disable the log).
 
-**llama-server backend.** The main host runs Qwen3.6-35B-A3B Heretic this way:
+**llama-server backend.** The main host runs Heretic (Qwen4-35B-A3B Uncensored since 2026-12-09) this way:
 `just heretic up -d` starts `docker/llama-heretic/compose.yaml` on 127.0.0.1:8090, and
 ask_local reads `ASK_LOCAL_BACKEND=openai ASK_LOCAL_URL=http://127.0.0.1:8090
 ASK_LOCAL_MODEL=heretic` from `config/ask_local.env`, so a reinstall keeps them.

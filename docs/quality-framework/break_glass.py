@@ -3,8 +3,10 @@
 
 import argparse
 from datetime import datetime, timezone
+from fnmatch import fnmatchcase
 import json
 import os
+import re
 from pathlib import Path
 import subprocess
 import sys
@@ -14,6 +16,15 @@ import urllib.parse
 import urllib.request
 
 DEFAULT_GITEA_URL = "http://10.0.0.100:3000"
+# Gitea names a Scoped Workflow's status "<source owner>/<source repo>: <workflow> / <job> (<event>)". A source marked
+# Required is enforced outside branch protection (services/pull/commit_status.go IsPullCommitStatusPass ->
+# EffectiveRequiredContexts), so relaxing the rule can't merge past it while that context isn't green.
+SCOPED_CONTEXT = re.compile(r"^[^\s/:]+/[^\s:]+: ")
+# Gitea's own reading of a status (modules/commitstatus CommitStatusStates.Combine): skipped passes, warning fails.
+GREEN = ("success", "skipped")
+FAILED = ("failure", "error", "warning")
+SCOPED_HINT = ("required by a Scoped Workflow outside branch protection; options: owner unticks Required, "
+               "or (William's decision) delete-rule route via gate_bootstrap")
 
 RESTORE_KEYS = (
     "enable_push",
@@ -227,6 +238,56 @@ def _restore_and_verify(
     return False
 
 
+def _read_statuses(owner: str, repo: str, head_sha: str):
+    """Every latest status on the head, read page by page until an empty page (Gitea may cap the page size).
+
+    Returns None after printing why. Drops Actions' "(workflow_dispatch)" statuses, as Gitea's merge check does.
+    """
+    statuses = {}
+    for page in range(1, 22):
+        path = f"/api/v1/repos/{owner}/{repo}/commits/{head_sha}/status?limit=50&page={page}"
+        try:
+            code, combined = api("GET", path)
+        except Exception as exc:
+            print(f"Failed to read the PR's statuses: {type(exc).__name__}", file=sys.stderr)
+            return None
+        if not (200 <= code < 300) or not isinstance(combined, dict):
+            print(f"Failed to read the PR's statuses (HTTP {code})", file=sys.stderr)
+            return None
+        batch = [s for s in (combined.get("statuses") or [])
+                 if isinstance(s, dict) and isinstance(s.get("context"), str)]
+        if not batch:
+            return [s for context, s in statuses.items() if not context.endswith(" (workflow_dispatch)")]
+        for status in batch:
+            statuses.setdefault(status["context"], status)
+    print("Failed to read the PR's statuses (more than 20 pages)", file=sys.stderr)
+    return None
+
+
+def _glob_match(context: str, pattern: str) -> bool:
+    """Gitea's status glob: '*' and '?' cross '/', and {a,b} lists alternatives (one level)."""
+    if (start := pattern.find("{")) != -1 and (end := pattern.find("}", start)) != -1:
+        return any(_glob_match(context, pattern[:start] + choice + pattern[end + 1:])
+                   for choice in pattern[start + 1:end].split(","))
+    return fnmatchcase(context, pattern)
+
+
+def _env_scoped_required() -> list:
+    """QF_SCOPED_REQUIRED: '<owner>=<glob>' entries separated by ';', the audit's --scoped-required form."""
+    entries = []
+    for item in os.environ.get("QF_SCOPED_REQUIRED", "").split(";"):
+        if item.strip():
+            entries.append(_scoped_requirement(item.strip()))
+    return entries
+
+
+def _scoped_requirement(value: str):
+    owner, separator, pattern = value.partition("=")
+    if not separator or not owner.strip() or not pattern.strip():
+        raise argparse.ArgumentTypeError("expected <owner>=<glob>")
+    return owner.strip(), pattern
+
+
 def _parse_args(argv=None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description="Temporarily relax Gitea branch protection to merge a PR and restore it."
@@ -235,6 +296,9 @@ def _parse_args(argv=None) -> argparse.Namespace:
     parser.add_argument("pr_number", type=int, help="Pull request number")
     parser.add_argument("reason", help="Reason for break-glass merge")
     parser.add_argument("--dry-run", action="store_true", help="Inspect and save rule without changing anything")
+    parser.add_argument("--scoped-required", action="append", type=_scoped_requirement, default=[],
+                        metavar="<owner>=<glob>",
+                        help="a Required scoped status glob; repeatable")  # also: QF_SCOPED_REQUIRED, ';'-separated
     return parser.parse_args(argv)
 
 
@@ -249,6 +313,12 @@ def main(argv=None) -> int:
     owner, repo = parts
     pr_number = args.pr_number
     reason = args.reason
+    try:
+        env_scoped = _env_scoped_required()
+    except argparse.ArgumentTypeError:
+        print("Usage error: QF_SCOPED_REQUIRED takes '<owner>=<glob>' entries separated by ';' "
+              "(use --scoped-required for a glob containing ';')", file=sys.stderr)
+        return 2
 
     _BASE_URL = get_base_url()
     try:
@@ -311,22 +381,38 @@ def main(argv=None) -> int:
 
     # Break-glass covers a missing check (runner down) or an approved protected-file change, never a failed one.
     required = (saved_rule.get("status_check_contexts") or []) if saved_rule.get("enable_status_check") else []
-    if required:
-        try:
-            cs_status, combined = api("GET", f"/api/v1/repos/{owner}/{repo}/commits/{head_sha}/status")
-        except Exception as exc:
-            print(f"Failed to read the PR's statuses: {type(exc).__name__}", file=sys.stderr)
+    known = [pattern for pattern_owner, pattern in args.scoped_required + env_scoped if pattern_owner == owner]
+    statuses = _read_statuses(owner, repo, head_sha)
+    if statuses is None:
+        if required or known:
             return 2
-        if not (200 <= cs_status < 300) or not isinstance(combined, dict):
-            print(f"Failed to read the PR's statuses (HTTP {cs_status})", file=sys.stderr)
-            return 2
-        failed = sorted({
-            s.get("context") for s in (combined.get("statuses") or [])
-            if s.get("context") in required and s.get("status") in ("failure", "error")
-        })
-        if failed:
-            print(f"refused: required check failed ({', '.join(failed)}); fix it in the PR or waive it", file=sys.stderr)
-            return 2
+        # Nothing required depends on the read (a protected-file-only merge): don't let it block the emergency path.
+        print("warning: statuses unread; going on, as the rule requires none", file=sys.stderr)
+        statuses = []
+    failed = sorted({
+        s["context"] for s in statuses
+        if any(_glob_match(s["context"], pattern) for pattern in required) and s.get("status") in FAILED
+    })
+    if failed:
+        print(f"refused: required check failed ({', '.join(failed)}); fix it in the PR or waive it", file=sys.stderr)
+        return 2
+    # A Required Scoped Workflow is enforced outside the rule, so relaxing the rule can't merge past it. Gitea needs
+    # every required pattern matched by a status, all of them green; a missing status blocks as much as a red one.
+    unmet = [pattern for pattern in known
+             if not (matching := [s for s in statuses if _glob_match(s["context"], pattern)])
+             or any(s.get("status") not in GREEN for s in matching)]
+    if unmet:
+        print(f"refused: {', '.join(unmet)}: {SCOPED_HINT}", file=sys.stderr)
+        return 2
+    # Not known to be Required, but named like a scoped workflow and not green: say so, then go on.
+    looks_scoped = sorted({
+        s["context"] for s in statuses
+        if SCOPED_CONTEXT.match(s["context"]) and s.get("status") not in GREEN
+        and not any(_glob_match(s["context"], pattern) for pattern in required + known)
+    })
+    if looks_scoped:
+        print(f"warning: {', '.join(looks_scoped)} looks like a Scoped Workflow; if it is Required it is "
+              f"{SCOPED_HINT}", file=sys.stderr)
 
     # Step 4: Save whole rule JSON
     saved_path = _save_rule(owner, repo, pr_number, saved_rule)
@@ -440,6 +526,9 @@ def main(argv=None) -> int:
         return 3
     if merged:
         return 0
+    if last_http_code == 405 and "required status checks" in last_message:
+        # The rule's own checks were off, so something outside it still gates the merge.
+        print("not merged: likely " + SCOPED_HINT, file=sys.stderr)
     return 1
 
 

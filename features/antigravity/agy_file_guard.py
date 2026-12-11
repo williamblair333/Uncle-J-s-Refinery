@@ -229,6 +229,9 @@ def is_surface(path_str: str, surfaces: dict) -> bool:
 
 
 def _is_tmp_scratch_exempt(candidates: list[str]) -> bool:
+    # ~/.cache/agy-scratch is deliberately NOT exempt (Codex review of #644, 2026-12-11): it
+    # persists and sandbox-run mounts it next to a writable checkout, so an uncleared job
+    # could stage a .py there and run it to write repo surfaces the hook never sees.
     if not TMP_SCRATCH_ROOT:
         return False
     tmp_parts = Path(TMP_SCRATCH_ROOT).parts
@@ -294,20 +297,33 @@ def _is_under(path_str: str, root_str: str) -> bool:
         return False
 
 
-def _has_headless_clearance(target_real: str, cwd: str, now: float) -> bool:
-    if not cwd:
-        return False
+def _headless_clearance_miss(target_real: str, now: float) -> str | None:
+    """None when the job's headless clearance covers target_real, else why it doesn't.
+
+    The clearance file is written per job by ask_agy (edits=True) and ro-bound into that job's
+    jail only, so its root is the scope. The hook's cwd is not checked: agy sends it as
+    `cwd,omitempty`, and on 2026-12-10 two edits=True jobs (rhcsa-lab, QF) were denied because
+    the payload had no usable cwd, while the same file and target passed with one."""
     data = _read_regular_json(Path(HEADLESS_TOKEN_PATH), check_uid=False)
-    if not data or data.get("status") != "CALLER-CLEARED" or not _valid_ts(data.get("ts"), now):
-        return False
+    if not data:
+        return f"no clearance file at {HEADLESS_TOKEN_PATH} (job not run with edits=True)"
+    if data.get("status") != "CALLER-CLEARED":
+        return "clearance file has the wrong status"
+    if not _valid_ts(data.get("ts"), now):
+        return f"clearance expired (older than {TOKEN_MAX_AGE}s) or has a bad timestamp"
     root = data.get("root")
     if not isinstance(root, str) or not root.strip():
-        return False
+        return "clearance file has no root"
     root_real = os.path.realpath(root)
     if root_real == "/":
-        return False
-    cwd_real = os.path.realpath(cwd)
-    return _is_under(target_real, root_real) and _is_under(cwd_real, root_real)
+        return "clearance root is /"
+    if not _is_under(target_real, root_real):
+        return f"target is outside the cleared root {root_real}"
+    return None
+
+
+def _has_headless_clearance(target_real: str, cwd: str, now: float) -> bool:
+    return _headless_clearance_miss(target_real, now) is None
 
 
 def _has_surface_clearance(target_real: str, cwd: str, conversation_id: str) -> bool:
@@ -318,12 +334,14 @@ def _has_surface_clearance(target_real: str, cwd: str, conversation_id: str) -> 
     )
 
 
-def _surface_deny_reason(raw_path: str, conversation_id: str) -> str:
+def _surface_deny_reason(raw_path: str, conversation_id: str, target_real: str = "") -> str:
     cid = conversation_id or "<conversationId>"
+    why = _headless_clearance_miss(target_real, time.time()) if target_real else None
     return (
         f"Blocked write to surface {raw_path!r} without clearance. "
         f"Interactive: run /pre-mortem to write {INTERACTIVE_TOKEN_PREFIX}{cid} (valid 2h). "
         f"Headless: run via ask_agy(..., edits=True) with {HEADLESS_TOKEN_PATH} bound."
+        + (f" Headless check: {why}." if why else "")
     )
 
 
@@ -342,7 +360,7 @@ def _surface_write_denial(
             )
     elif not _is_tmp_scratch_exempt(candidates):
         if not _has_surface_clearance(candidates[-1], cwd, conversation_id):
-            return _surface_deny_reason(raw_path, conversation_id)
+            return _surface_deny_reason(raw_path, conversation_id, candidates[-1])
     return None
 
 

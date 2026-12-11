@@ -159,7 +159,11 @@ def test_audit_receives_lookback_date_and_default_repos(tmp_path):
     assert argv[argv.index("--since") + 1] in {
         (today - timedelta(days=days)).isoformat() for today in (before, after)
     }
-    assert argv[argv.index("--repos") + 1] == "Uncle-J-s-Refinery,spore"
+    # bill's repos come from the shipped config (a test window may add one, e.g. AT7-B's qf-at7b-canary).
+    bill_line = next(line.split() for line in (REPO / "config/qf-audit-repos.txt").read_text().splitlines()
+                     if line.startswith("bill "))
+    assert argv[argv.index("--repos") + 1] == bill_line[1]
+    assert {"Uncle-J-s-Refinery", "spore"} <= set(bill_line[1].split(","))
 
     canary = (tmp_path / "audit-argv-qf-canary").read_text().split("\0")[:-1]
     assert canary[:6] == [
@@ -169,6 +173,76 @@ def test_audit_receives_lookback_date_and_default_repos(tmp_path):
     assert canary[8:] == [
         "--scoped-required", "qf-canary=qf-canary/qf-a2-canary-gates: QF gate / *",
     ]
+
+
+def test_audit_reads_third_owner_from_repo_config(tmp_path):
+    config = tmp_path / "audit repos.txt"
+    defaults = (REPO / "config" / "qf-audit-repos.txt").read_text()
+    config.write_text(defaults + "\nagent-bot qf-at7b-canary")
+    env = make(tmp_path, flagged=[])
+    env["QF_AUDIT_REPOS_FILE"] = str(config)
+    env["QF_AUDIT_REPOS"] = "spore"
+
+    r = run(tmp_path, env)
+
+    assert r.returncode == 0, r.stdout + r.stderr
+    argv = (tmp_path / "audit-argv-agent-bot").read_text().split("\0")[:-1]
+    assert argv[:4] == ["--owner", "agent-bot", "--repos", "qf-at7b-canary"]
+    assert "--scoped-required" not in argv
+    bill = (tmp_path / "audit-argv-bill").read_text().split("\0")[:-1]
+    assert bill[bill.index("--repos") + 1] == "spore"
+
+
+def test_missing_repo_config_alerts_failure(tmp_path):
+    env = make(tmp_path, flagged=[])
+    env["QF_AUDIT_REPOS_FILE"] = str(tmp_path / "missing.txt")
+
+    r = run(tmp_path, env)
+
+    assert r.returncode == 1, r.stdout + r.stderr
+    message, = alerts(tmp_path)
+    assert "FAILED" in message and "can't read repo config" in message
+
+
+def test_comment_only_repo_config_alerts_failure(tmp_path):
+    config = tmp_path / "audit-repos.txt"
+    config.write_text("# No owners\n\n  # Indented comment\n")
+    env = make(tmp_path, flagged=[])
+    env["QF_AUDIT_REPOS_FILE"] = str(config)
+
+    r = run(tmp_path, env)
+
+    assert r.returncode == 1, r.stdout + r.stderr
+    message, = alerts(tmp_path)
+    assert "FAILED" in message and "no owners" in message
+
+
+def test_duplicate_owner_alerts_failure_before_any_audit(tmp_path):
+    # Each owner's results land in work/<owner>.json, so a second line for one owner would overwrite the first.
+    config = tmp_path / "audit-repos.txt"
+    config.write_text("bill Uncle-J-s-Refinery\nagent-bot qf-at7b-canary\nbill spore\n")
+    env = make(tmp_path, flagged=[])
+    env["QF_AUDIT_REPOS_FILE"] = str(config)
+
+    r = run(tmp_path, env)
+
+    assert r.returncode == 1, r.stdout + r.stderr
+    message, = alerts(tmp_path)
+    assert "FAILED" in message and "duplicate owner bill" in message and "line 3" in message
+    assert not (tmp_path / "audit-argv-bill").exists()
+
+
+def test_malformed_repo_config_alerts_failure(tmp_path):
+    config = tmp_path / "audit-repos.txt"
+    config.write_text("# Missing repo list\nagent-bot\n")
+    env = make(tmp_path, flagged=[])
+    env["QF_AUDIT_REPOS_FILE"] = str(config)
+
+    r = run(tmp_path, env)
+
+    assert r.returncode == 1, r.stdout + r.stderr
+    message, = alerts(tmp_path)
+    assert "FAILED" in message and "malformed repo config" in message and "line 2" in message
 
 
 def test_both_orgs_share_alert_and_seen_list(tmp_path):

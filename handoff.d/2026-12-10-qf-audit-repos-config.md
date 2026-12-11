@@ -1,0 +1,2 @@
+- 2026-12-10 QF: audit repo list is config/qf-audit-repos.txt. AT7-B adds `agent-bot qf-at7b-canary` for the test window and removes it at teardown (second PR).
+- r2: a duplicate owner line fails with an alert before any audit runs (review: it would have overwritten that owner's results).

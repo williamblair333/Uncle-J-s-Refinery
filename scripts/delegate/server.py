@@ -14,11 +14,15 @@ Backends, one tool each:
                entry named "local:heretic" or "local:ask_local" is a free local model
                (Heretic, the ask_local Ollama model) tried in order; it is skipped for
                edits=True or a prompt naming a path, since it cannot read files or run tools.
+               DELEGATE_AGY_TIMEOUT defaults to 300 s; DELEGATE_AGY_REVIEW_TIMEOUT defaults
+               to 600 s for task="review". A timeout may include partial_response.
 - ask_codex:   OpenAI Codex CLI (`codex exec --json --ephemeral`) on the ChatGPT login in
                ~/.codex, run inside the agy jail (features/antigravity/agy-jail) with Codex's
                own read-only or workspace-write sandbox nested in it. CODEX_BIN, DELEGATE_CODEX_MODEL
                and DELEGATE_CODEX_TIMEOUT (default 600 s) tune it. A usage-limit failure is
                recorded as "codex" in state/agy-quota.json and skipped until reset.
+               branch selects or creates a local branch on the host before launch.
+               sandbox_blocked lists reported sandbox blocks when present.
 - ask_heretic: the local llama-server (Heretic) on :8090. Nothing leaves the machine.
 - ask_openai:  any OpenAI-compatible API. Off until the env var named by
                DELEGATE_OPENAI_KEY_ENV (default OPENAI_API_KEY) holds a key and
@@ -74,6 +78,7 @@ SERVER_BRANCH = _git_at_load("branch", "--show-current")
 
 AGY_MODEL = os.environ.get("DELEGATE_AGY_MODEL", "gemini-4-hydrogen-medium")
 AGY_TIMEOUT = int(os.environ.get("DELEGATE_AGY_TIMEOUT", "300"))
+AGY_REVIEW_TIMEOUT = int(os.environ.get("DELEGATE_AGY_REVIEW_TIMEOUT", "600"))
 # Claude Code aborts an MCP call that sends "no response or progress for 1800s" (two mtw2 edit jobs
 # lost that way on 2026-11-20). The agy tools ping progress every PING_S while agy runs; when the
 # client gave no progress token there is nothing to ping, so the agy timeout is clamped under the
@@ -87,6 +92,15 @@ CODEX_MODEL = os.environ.get("DELEGATE_CODEX_MODEL", "")  # empty: Codex's own d
 CODEX_TIMEOUT = int(os.environ.get("DELEGATE_CODEX_TIMEOUT", "600"))
 CODEX_QUOTA_KEY = "codex"  # in state/agy-quota.json, so a spent ChatGPT window is skipped until reset
 _CODEX_LIMIT_RE = re.compile(r"usage limit|rate limit|too many requests|\b429\b", re.I)
+_CODEX_BLOCK_PATTERNS = {
+    "escalation failed": r"\bescalation request failed\b",
+    "approval failed": r"\bapproval requests?\b[^.\n]*\b(?:failed|rejected|denied)\b",
+    ".git read-only": r"\.git\s+read-only\b",
+    "operation not permitted": r"\boperation not permitted\b",
+    "tool missing from PATH": r"\b[\w+.-]+\s+(?:is\s+)?(?:missing from|not on|unavailable on)\s+PATH\b",
+    "socket access blocked": r"\bblocked from opening (?:localhost|loopback) sockets\b",
+    "Git writes blocked": r"\bI blocked Git-writing commands\b",
+}
 OPENAI_URL = os.environ.get("DELEGATE_OPENAI_URL", "https://api.openai.com/v1").rstrip("/")
 OPENAI_MODEL = os.environ.get("DELEGATE_OPENAI_MODEL", "")
 OPENAI_KEY_ENV = os.environ.get("DELEGATE_OPENAI_KEY_ENV", "OPENAI_API_KEY")
@@ -458,9 +472,17 @@ def _heretic_raw(prompt: str, system: str | None = None, think: bool = False) ->
     """One Heretic call, unlogged: {"ok", "text", "usage"} or {"ok": False, "error"}."""
     messages = ([{"role": "system", "content": system}] if system else []) + \
         [{"role": "user", "content": prompt}]
-    out = local_chat().ask_heretic(messages, think=think)
+    lc = local_chat()
+    out = lc.ask_heretic(messages, think=think)
     if not out["ok"] and "unreachable" in out.get("error", ""):
-        out["hint"] = "start it from the chat page (:8091) or scripts/heretic.sh"
+        try:
+            game_open = lc.render_gpu.game_session_open()
+        except Exception:  # noqa: BLE001 — a broken check must not hide the plain hint
+            game_open = False
+        out["hint"] = (
+            "stopped on purpose: a freeplay game session is open (freeplay status). "
+            "Don't start it; use ask_agy until William runs freeplay restore"
+            if game_open else "start it from the chat page (:8091) or scripts/heretic.sh")
     return out
 
 
@@ -598,6 +620,14 @@ def _reserve_agy_start() -> dict | None:
 _REAL_AGY_ASK = ask_agy.ask
 
 
+def _agy_timeout(timeout: int | None, task: str | None) -> int:
+    if timeout is not None:
+        return timeout
+    if task == "review":
+        return min(AGY_REVIEW_TIMEOUT, CLIENT_IDLE_S - IDLE_MARGIN_S)
+    return AGY_TIMEOUT
+
+
 def run_agy(prompt: str, cwd: str | None = None, model: str | None = None,
             timeout: int | None = None, edits: bool = False, ask=_REAL_AGY_ASK,
             task: str | None = None, local: dict | None = None) -> dict:
@@ -652,7 +682,7 @@ def run_agy(prompt: str, cwd: str | None = None, model: str | None = None,
             skipped.append({"model": m, "reason": f"exhausted until {_iso(quota[m])}"})
             continue
         started = time.time()
-        kwargs = dict(cwd=cwd, edits=edits, timeout=timeout or AGY_TIMEOUT, model=m)
+        kwargs = dict(cwd=cwd, edits=edits, timeout=_agy_timeout(timeout, task), model=m)
         if not pace_off and exhausted_starts > max_hops:
             out = _paced("agy quota fallback hop limit reached", _agy_pace_status()["next_start_ok_in"])
         elif pace_off:
@@ -902,12 +932,19 @@ def codex_cmd(binary: str, cwd: str, model: str | None, edits: bool) -> list[str
     return cmd + ["-"]  # prompt on stdin: no argv length limit, not visible in ps
 
 
+def _codex_blocks(text: str) -> list[str]:
+    text = text.replace("`", "")
+    return [label for label, pattern in _CODEX_BLOCK_PATTERNS.items()
+            if re.search(pattern, text, re.I)]
+
+
 def parse_codex_events(stdout: str) -> dict:
     """The answer, usage, thread id and errors from `codex exec --json` lines.
 
     Unknown or malformed lines are skipped, so a schema change after an upgrade reads as no
     answer (and fails closed in run_codex), never as a made-up one."""
     out: dict = {"messages": [], "errors": [], "warnings": [], "commands": 0}
+    blocks = []
     for line in stdout.splitlines():
         try:
             ev = json.loads(line)
@@ -926,6 +963,13 @@ def parse_codex_events(stdout: str) -> dict:
                 out["messages"].append(item["text"].strip())
         elif kind == "item.completed" and item.get("type") == "command_execution":
             out["commands"] += 1
+            if item.get("exit_code") or item.get("status") == "failed":
+                output = str(item.get("aggregated_output") or "")
+                labels = _codex_blocks(output)
+                if not labels and re.search(r"sandbox.{0,80}denied|permission denied|read-only file system",
+                                            output, re.I):
+                    labels = ["command permission denied"]
+                blocks.extend(labels)
         elif kind == "turn.completed" and isinstance(ev.get("usage"), dict):
             out["usage"] = ev["usage"]
         elif kind in ("turn.failed", "error"):
@@ -934,11 +978,58 @@ def parse_codex_events(stdout: str) -> dict:
             # "error" events include retries Codex recovers from ("Reconnecting... 3/5");
             # only a failed turn fails the job
             out["errors" if kind == "turn.failed" else "warnings"].append(msg)
+            blocks.extend(_codex_blocks(msg))
+    if blocks:
+        out["sandbox_blocked"] = list(dict.fromkeys(blocks))
     return out
 
 
+def _codex_branch(branch: str, cwd: str, run) -> dict | None:
+    def git(*args):
+        return run(["git", *args], cwd=cwd, capture_output=True, text=True, timeout=10)
+
+    def failure(proc, error="branch_failed"):
+        return {"ok": False, "error": error, "branch": branch,
+                "detail": (proc.stderr or "").strip()[-800:]}
+
+    if "\0" in branch:
+        return {"ok": False, "error": "bad_branch", "branch": branch,
+                "detail": "branch name contains a NUL byte"}
+    try:
+        checked = git("check-ref-format", "--branch", branch)
+        # Git expands previous-checkout shorthand, which isn't a literal branch name.
+        if checked.returncode or checked.stdout.rstrip("\n") != branch:
+            return failure(checked, "bad_branch")
+        head = git("symbolic-ref", "--quiet", "HEAD")
+        if head.returncode not in (0, 1):
+            return failure(head)
+        ref = f"refs/heads/{branch}"
+        if head.returncode == 0 and head.stdout.rstrip("\n") == ref:
+            return None
+        status = git("status", "--porcelain")
+        if status.returncode:
+            return failure(status)
+        if status.stdout.strip():
+            return {"ok": False, "error": "dirty_worktree", "branch": branch,
+                    "detail": status.stdout[-800:].rstrip()}
+        exists = git("show-ref", "--verify", "--quiet", ref)
+        if exists.returncode not in (0, 1):
+            return failure(exists)
+        switched = git("switch", branch) if exists.returncode == 0 else git("switch", "-c", branch)
+        if switched.returncode:
+            return failure(switched)
+    except (OSError, subprocess.TimeoutExpired, ValueError) as exc:
+        stderr = getattr(exc, "stderr", None)
+        if isinstance(stderr, bytes):
+            stderr = stderr.decode(errors="replace")
+        return {"ok": False, "error": "branch_failed", "branch": branch,
+                "detail": (stderr or str(exc)).strip()[-800:]}
+    return None
+
+
 def run_codex(prompt: str, cwd: str | None = None, model: str | None = None,
-              timeout: int | None = None, edits: bool = False, run=subprocess.run) -> dict:
+              timeout: int | None = None, edits: bool = False, run=subprocess.run,
+              branch: str | None = None) -> dict:
     """One `codex exec` job inside the agy jail, on the ChatGPT subscription login."""
     cwd = os.path.realpath(cwd or os.getcwd())
     model = model or CODEX_MODEL or None
@@ -960,6 +1051,9 @@ def run_codex(prompt: str, cwd: str | None = None, model: str | None = None,
     if cmd is None:
         return {"ok": False, "error": "no jail",
                 "detail": f"needs bubblewrap and {ask_agy.JAIL}; refusing to run Codex outside the jail"}
+    # The jail mounts .git read-only, so select the branch before launching it.
+    if branch is not None and (failure := _codex_branch(branch, cwd, run)):
+        return failure
     env = {**os.environ, "PATH": f"{Path(binary).parent}{os.pathsep}{os.environ.get('PATH', '')}"}
     saved, dest, snap_errors = [], None, []
     if edits:
@@ -999,7 +1093,13 @@ def run_codex(prompt: str, cwd: str | None = None, model: str | None = None,
             if _CODEX_LIMIT_RE.search(text):
                 until = mark_exhausted(CODEX_QUOTA_KEY, text, pools=[])
                 out["hint"] = f"Codex usage limit; skipping Codex until {_iso(until)}"
+        if blocks := list(dict.fromkeys(ev.get("sandbox_blocked", []) + _codex_blocks(answer))):
+            out["sandbox_blocked"] = blocks
+            hint = "Codex reported sandbox blocks; its test counts don't reflect the real suite. Run the checks yourself."
+            out["hint"] = f"{out['hint']}\n{hint}" if "hint" in out else hint
         out = {k: v for k, v in out.items() if v is not None and v != ""}
+    if branch is not None:
+        out["branch"] = branch
     if edits:
         if snap_errors:
             out["snapshot_error"] = "; ".join(snap_errors)[:600]
@@ -1199,8 +1299,10 @@ def build_server():
         (non-Claude first). model overrides task ("local:heretic" / "local:ask_local" too).
         In a local-only directory only the local models run. Long jobs send progress every 60 s;
         a client that takes no progress gets timeout clamped under its idle limit
-        (timeout_clamped in the result)."""
-        return await _agy_tool(ctx, run_agy, timeout, prompt, cwd, model, edits=edits, task=task)
+        (timeout_clamped in the result). Review defaults to 600 s (DELEGATE_AGY_REVIEW_TIMEOUT).
+        A timeout can include partial_response if agy streamed text."""
+        return await _agy_tool(ctx, run_agy, _agy_timeout(timeout, task), prompt, cwd, model,
+                               edits=edits, task=task)
 
     @mcp.tool(name="ask_agy_packet")
     async def _agy_packet(ctx: Context, prompt: str, files: list[str], base: str | None = None,
@@ -1217,15 +1319,17 @@ def build_server():
 
     @mcp.tool(name="ask_codex")
     async def _codex(ctx: Context, prompt: str, cwd: str | None = None, model: str | None = None,
-                     timeout: int | None = None, edits: bool = False) -> dict:
+                     timeout: int | None = None, edits: bool = False, branch: str | None = None) -> dict:
         """Run one prompt in OpenAI Codex CLI (`codex exec`) on the ChatGPT subscription. Codex reads
         files and runs shell commands in its own sandbox, inside the same empty-root jail as agy:
         it sees only cwd's repo. Read-only by default; edits=True lets it write inside the repo
         (uncommitted files are backed up, overwrote_uncommitted says if it touched them). No stack
         MCP servers. model: a Codex model id, default the plan's own. Refuses in local-only
-        directories. A spent usage limit is remembered and skipped until reset (default 1 h)."""
+        directories. A spent usage limit is remembered and skipped until reset (default 1 h).
+        branch selects or creates a local branch before launch when the worktree is clean,
+        or uses the current branch as-is. sandbox_blocked lists reported sandbox blocks."""
         return await _agy_tool(ctx, run_codex, timeout, prompt, cwd, model, edits=edits,
-                               lock=_CODEX_LOCK, label="codex")
+                               branch=branch, lock=_CODEX_LOCK, label="codex")
 
     @mcp.tool(name="ask_heretic")
     def _heretic(prompt: str, system: str | None = None, think: bool = False) -> dict:

@@ -3,15 +3,92 @@
 from contextlib import redirect_stdout
 from hashlib import sha256
 from io import BytesIO, StringIO
+import os
 from pathlib import Path
+import re
+import string
 import subprocess
 import sys
 import tarfile
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import Mock, patch
+from urllib.error import HTTPError
 
-from . import budget, fast_tests, leak_scan as secret_scan, run_all, waivers
+from . import budget, common, fast_tests, leak_scan as secret_scan, run_all, waivers
+
+
+class GiteaURLTests(unittest.TestCase):
+    def test_url_precedence_and_normalization(self):
+        env = {
+            "GITEA_URL": "  https://explicit.example/  ",
+            "GITEA_SERVER_URL": "https://gitea.example/",
+            "GITHUB_SERVER_URL": "http://actions.example/",
+        }
+        with patch.dict(os.environ, env, clear=True):
+            self.assertEqual(common.gitea_base_url(), "https://explicit.example")
+            os.environ["GITEA_URL"] = "  "
+            self.assertEqual(common.gitea_base_url(), "https://gitea.example")
+            del os.environ["GITEA_SERVER_URL"]
+            self.assertEqual(common.gitea_base_url(), "http://actions.example")
+
+    def test_missing_url(self):
+        with patch.dict(os.environ, {}, clear=True):
+            with self.assertRaisesRegex(ValueError, "^no Gitea URL: set GITEA_URL$"):
+                common.gitea_base_url()
+
+    def test_invalid_url(self):
+        env = {
+            "GITEA_URL": "ftp://gitea.example",
+            "GITEA_SERVER_URL": "https://gitea.example",
+        }
+        with patch.dict(os.environ, env, clear=True):
+            reason = "invalid Gitea URL in GITEA_URL: expected http or https"
+            with self.assertRaisesRegex(ValueError, reason):
+                common.gitea_base_url()
+
+    def test_url_rejects_credentials(self):
+        host = "gitea.example"
+        password = "pw"
+        for userinfo in ("user" + ":" + password, "user"):
+            url = "https://" + userinfo + "@" + host
+            with self.subTest(has_password=":" in userinfo):
+                with patch.dict(os.environ, {"GITEA_URL": url}, clear=True):
+                    with self.assertRaises(ValueError) as caught:
+                        common.gitea_base_url()
+                self.assertEqual(
+                    str(caught.exception),
+                    "invalid Gitea URL in GITEA_URL: "
+                    "credentials in the URL are not allowed",
+                )
+                self.assertNotIn(password, str(caught.exception))
+
+    def test_url_requires_host(self):
+        for url in ("http://", "https://" + "/path"):
+            with self.subTest(url=url):
+                with patch.dict(os.environ, {"GITEA_SERVER_URL": url}, clear=True):
+                    reason = "invalid Gitea URL in GITEA_SERVER_URL: no host"
+                    with self.assertRaisesRegex(ValueError, reason):
+                        common.gitea_base_url()
+
+    def test_url_preserves_port_and_path(self):
+        host = "gitea.example"
+        port_url = "http://" + host + ":3000"
+        path_url = "https://" + host + "/sub"
+        for url, expected in ((port_url, port_url), (path_url + "/", path_url)):
+            with self.subTest(url=url):
+                with patch.dict(os.environ, {"GITEA_URL": url}, clear=True):
+                    self.assertEqual(common.gitea_base_url(), expected)
+
+    def test_gate_files_have_no_private_ipv4_literals(self):
+        octet = rb"\.[0-9]{1,3}"
+        prefixes = (rb"10" + octet, rb"172\.(?:1[6-9]|2[0-9]|3[01])", rb"192\.168")
+        pattern = re.compile(
+            rb"(?<![0-9.])(?:" + b"|".join(prefixes) + rb")" + octet * 2 + rb"(?![0-9])"
+        )
+        for path in Path(__file__).resolve().parent.rglob("*"):
+            if path.is_file():
+                self.assertIsNone(pattern.search(path.read_bytes()), str(path))
 
 
 class GateTestCase(unittest.TestCase):
@@ -569,6 +646,83 @@ class SecretScanTests(GateTestCase):
         self.assertEqual(self.run_diff(self.diff("app.txt", f'URL = "https://example.test/{value}"',
                                                 'hex = "1234567890abcdef1234567890abcdef"'))[0], 0)
 
+    @staticmethod
+    def random_token(length, alphabet=None, seed=7):
+        # Built at runtime so this file carries no token-shaped literal.
+        import random
+        import string
+        alphabet = alphabet or string.ascii_letters + string.digits
+        rng = random.Random(seed)
+        return "".join(rng.choice(alphabet) for _ in range(length))
+
+    def findings(self, *lines):
+        return [finding.split(" ", 1)[1] for finding in secret_scan.scan(self.diff("x.py", *lines))]
+
+    def test_prose_and_code_strings_are_not_entropy_findings(self):
+        # Stage 1 false blocks 1 and 2 (2026-12-10, spore #53 job 7268, #54 job 7270): a quoted sentence or
+        # f-string mixes enough distinct characters to pass 4.5 bits/char as a whole, though no word in it does.
+        # Joined at runtime: written out whole, these lines would trip the older scanner that judges this file.
+        for line in (" ".join(["echo", '"judge', "from", "base", "$BASE_SHA,", "bundle", "sha256", '$bundle"']),
+                     " ".join(["return", "FAIL,", 'f"{files[0].name}:', "review", "lookup", "failed",
+                               '({type(exc).__name__})"']),
+                     " ".join(["(1,", 'f"FAIL', "waivers:", "lint.toml:", "review", "lookup", "failed",
+                               '({type(error).__name__})"))']),
+                     '    print(f"Step 6 PATCH /api/v1/repos/{owner}/{repo}/branch_protections/{base_ref}")'):
+            with self.subTest(line=line):
+                self.assertEqual(self.findings(line), [])
+
+    def test_real_format_tokens_inside_prose_are_still_found(self):
+        token = self.random_token(32)
+        hex40 = self.random_token(40, "0123456789abcdef")
+        jwt = ".".join(self.random_token(n, seed=n) for n in (36, 64, 43))
+        pem = self.random_token(64, string.ascii_letters + string.digits + "+/")
+        ghp = "ghp_" + self.random_token(36)
+        akia = "AKIA" + self.random_token(16, "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567")
+        cases = {
+            f'msg = "use {token} to log in"': "high entropy",
+            f'msg = "the key ({token}) is set"': "high entropy",
+            f"""msg = "the key '{token}', then go" """: "high entropy",
+            f'log("Bearer {jwt} sent")': "high entropy",
+            f'note = "line {pem} of the key"': "high entropy",
+            f'note = "token: {hex40} here"': "Gitea/generic 40-hex token assigned to a token-like name",
+            f'note = "Authorization: token {hex40}"': "Gitea token in an Authorization header",
+            f'note = "push with {ghp} today"': "GitHub token",
+            f'note = "id {akia} in prose"': "AWS access key ID",
+            f'SAMPLE = "{token}"': "high entropy",
+            f"key={token}": "high entropy",
+        }
+        for line, name in cases.items():
+            with self.subTest(name=name, line=line[:30]):
+                self.assertIn(name, self.findings(line))
+
+    def test_punctuated_and_spaced_secrets_are_still_found(self):
+        # Codex review: wrapper stripping must not shorten a 24-character secret below the minimum, and random
+        # groups split by a space are scored whole, as before.
+        import random
+        distinct = "".join(random.Random(5).sample(string.ascii_letters + string.digits, 23))
+        short = distinct[:22]
+        hex32 = self.random_token(32, "0123456789abcdef", seed=17)
+        groups = " ".join(distinct[i:i + 7] + mark for i, mark in zip(range(0, 21, 7), "#@&"))
+        # agy review (2026-12-10): a short or hex token beside a credential word, random groups with spaces,
+        # a password in a URL, and a token whose wrapper punctuation is part of it.
+        for line in (f'pw = "{distinct}!"', f"pw={distinct}!", f'data = "{distinct}x\\nmore"',
+                     f'phrase = "{groups} B1cyc$2"', f'h = "Authorization: Bearer {short}"',
+                     f'h = "Basic {short}=="', f'h = "Authorization: Bearer {hex32}"',
+                     "".join(['cmd = "psql postgres://', "admin:", short[:18], '@db.internal/app"']),
+                     f'auth = "{distinct}:"', f'pw = "!{distinct[:22]}k9?"',
+                     # Codex r2: a label outside the quotes, and one joined by an underscore.
+                     "PASSWORD = " + '"' + " ".join(["Quartz", "Fjord", "Waxy", "Nymph", "6789#%&!@"]) + '"',
+                     "creds = " + '"' + " ".join(["client_secret:", "Quartz", "Fjord", "Waxy", "Nymph", "67#%&!"]) + '"'):
+            with self.subTest(line=line[:12]):
+                self.assertIn("high entropy", self.findings(line))
+
+    def test_per_token_scoring_keeps_the_minimum_length(self):
+        # 24 characters is still enough for a token on its own or inside prose; 23 never was (log2 23 < 4.53).
+        import random
+        token = "".join(random.Random(3).sample(string.ascii_letters + string.digits, 24))
+        self.assertEqual(self.findings(f'x = "{token}"'), ["high entropy"])
+        self.assertEqual(self.findings(f'x = "see {token} here"'), ["high entropy"])
+
     def test_existing_break_glass_fixtures_are_clean(self):
         fixture = Path(__file__).resolve().parents[1] / "test_break_glass.py"
         self.assertEqual(self.run_diff(self.diff("docs/quality-framework/test_break_glass.py",
@@ -630,6 +784,36 @@ class WaiverTests(GateTestCase):
         self.assertTrue(waivers.waived("lint"))
         self.assertFalse(waivers.waived("lint-extra"))
 
+    def test_missing_url_fails_without_network(self):
+        self.write_waiver()
+        self.set_head(self.commit("Add waiver"))
+        with patch.dict(os.environ, {}, clear=True):
+            with patch.object(common, "build_opener") as opener:
+                code, reason = self.invoke(waivers.main, self.args)
+        opener.assert_not_called()
+        self.assertEqual(code, 1)
+        self.assertEqual(
+            reason,
+            "FAIL waivers: lint.toml: cannot verify bill approval: "
+            "no Gitea URL: set GITEA_URL",
+        )
+
+    def test_invalid_url_reports_reason_without_network(self):
+        self.write_waiver()
+        self.set_head(self.commit("Add waiver"))
+        url = "https://" + "user" + ":" + "pw" + "@" + "gitea.example"
+        with patch.dict(os.environ, {"GITHUB_SERVER_URL": url}, clear=True):
+            with patch.object(common, "build_opener") as opener:
+                code, reason = self.invoke(waivers.main, self.args)
+        opener.assert_not_called()
+        self.assertEqual(code, 1)
+        self.assertEqual(
+            reason,
+            "FAIL waivers: lint.toml: cannot verify bill approval: "
+            "invalid Gitea URL in GITHUB_SERVER_URL: "
+            "credentials in the URL are not allowed",
+        )
+
     def test_expired_unused_waiver_invalidates_all_waivers(self):
         self.write_waiver()
         self.set_head(self.commit("Add valid waiver"))
@@ -688,6 +872,30 @@ class WaiverTests(GateTestCase):
                 self.api.return_value = [review]
                 self.assertEqual(self.invoke(waivers.main, self.args, api=self.api),
                                  (1, "FAIL waivers: lint.toml: no bill approval for this head"))
+
+    def test_unreadable_reviews_fail_with_clear_reason(self):
+        # A fork PR into a private repo: the job token gets 404 on every PR endpoint.
+        self.write_waiver()
+        self.set_head(self.commit("Add waiver"))
+        for code in (401, 403, 404):
+            with self.subTest(code=code):
+                self.api.side_effect = HTTPError("http://gitea/x", code, "denied", {}, None)
+                self.assertEqual(
+                    self.invoke(waivers.main, self.args, api=self.api),
+                    (1, "FAIL waivers: lint.toml: cannot verify bill approval: job token can't read "
+                        f"this PR's reviews (HTTP {code}; a fork PR into a private repo gets this); "
+                        "push the branch to the base repo"))
+
+    def test_other_lookup_errors_keep_generic_reason(self):
+        self.write_waiver()
+        self.set_head(self.commit("Add waiver"))
+        for error in (HTTPError("http://gitea/x", 500, "boom", {}, None),
+                      HTTPError("http://gitea/x", 302, "redirect refused", {}, None),
+                      TimeoutError("slow")):
+            with self.subTest(error=error):
+                self.api.side_effect = error
+                self.assertEqual(self.invoke(waivers.main, self.args, api=self.api),
+                                 (1, "FAIL waivers: lint.toml: review lookup failed (%s)" % type(error).__name__))
 
 
 class RunAllTests(GateTestCase):
