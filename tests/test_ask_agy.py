@@ -72,6 +72,26 @@ def test_fix_cause_advice(cmd, fix):
 def test_fix_cause_never_suggests_allowing_a_shell(cmd):
     # 11-30 (spore): the hint said add command(bash), which would let agy run any script.
     assert "to allow in" not in ask._compute_fix("RunCommand", cmd)
+
+
+def test_fix_cause_unwraps_prefixes():
+    hint = ask._compute_fix("run_command", 'nice -n 19 bats tests/x.bats -f "a b"')
+    assert "command(bats)" in hint and "command(nice)" not in hint
+    # bats runs any bash in the .bats file: point at a just recipe, never at the allow list (rhcsa-lab 12-11).
+    assert "runs any script" in hint and "to allow in" not in hint
+
+    assert "command(bats)" in ask._compute_fix("run_command", "timeout 60 nice -n 10 bats t.bats")
+
+    launcher_hint = ask._compute_fix("run_command", "nice -n 19 bash scripts/anki.sh x")
+    assert "runs any script" in launcher_hint and "just" in launcher_hint
+
+    assert "git push" in ask._compute_fix("run_command", "ionice -c3 nice -n 19 git push")
+    assert "command(bats)" in ask._compute_fix("run_command", "bats t.bats")
+    assert "command(bats)" in ask._compute_fix("run_command", "FOO=1 bats t.bats")
+    # A denied program behind a wrapper is still "denied on purpose", never "add to allow".
+    assert "denied on purpose" in ask._compute_fix("run_command", "nice -n 19 chmod 600 x")
+
+
 sync = load("sync_mcp", "features/antigravity/sync_mcp.py")
 rules_mod = load("install_rules", "features/antigravity/install_rules.py")
 
