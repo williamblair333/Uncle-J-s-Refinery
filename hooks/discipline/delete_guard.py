@@ -301,7 +301,8 @@ def path_ok(target: str, cwd: str | None, shvars: dict[str, str] | None = None) 
         comp = rest.split("/")[0]
         if comp.startswith((".", "[")) and fnmatch.fnmatch(".git", comp):
             return False  # `.*`, `.git*`, `.[a-z]*` match .git (bash's `*` skips dotfiles)
-        if comp.startswith("$") and os.path.exists(os.path.join(p, ".git")):
+        if (comp.startswith("$") and fnmatch.fnmatch(".git", VAR_REF.sub("*", comp))
+                and os.path.exists(os.path.join(p, ".git"))):
             return False  # `$x` beside a .git could be .git
         if "$" in rest and ".." in rest:
             return False

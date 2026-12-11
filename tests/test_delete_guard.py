@@ -23,7 +23,8 @@ BASH = shutil.which("bash") or "/bin/bash"
 def run(cmd: str, tmp_path: Path, cwd: str | None = None, env: dict | None = None):
     payload = json.dumps({"session_id": "sess-del", "cwd": cwd or str(REPO),
                           "tool_input": {"command": cmd}})
-    e = {**os.environ, "DELETE_GUARD_LOG": str(tmp_path / "hook-blocks.log"), **(env or {})}
+    e = {**os.environ, "TMPDIR": str(tmp_path),
+         "DELETE_GUARD_LOG": str(tmp_path / "hook-blocks.log"), **(env or {})}
     return subprocess.run([BASH, str(GUARD)], input=payload, capture_output=True,
                           text=True, env=e, timeout=30)
 
@@ -194,6 +195,18 @@ def test_blocks(cmd, tmp_path):
 def test_allows(cmd, tmp_path):
     r = run(cmd, tmp_path)
     assert not blocked(r), f"blocked: {cmd!r} stderr={r.stderr!r}"
+
+
+def test_allows_variable_with_literal_suffix_beside_stray_git_dir(tmp_path):
+    (tmp_path / ".git").mkdir()
+    result = run(f"for f in a b; do rm -f {tmp_path}/$f.txt; done", tmp_path)
+    assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.parametrize("variable", ["$f", "${f}"])
+def test_blocks_bare_variable_beside_stray_git_dir(tmp_path, variable):
+    (tmp_path / ".git").mkdir()
+    assert blocked(run(f"rm -rf {tmp_path}/{variable}", tmp_path))
 
 
 def test_incident_direct_virsh_names_the_iso_risk(tmp_path):
