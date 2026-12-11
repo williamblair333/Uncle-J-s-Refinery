@@ -2,10 +2,10 @@
 """Claude Code PreToolUse guard for approval claims from untrusted context."""
 
 import json
-import posixpath
 import re
 import shlex
 import sys
+import unicodedata
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -13,16 +13,27 @@ sys.path.insert(0, str(ROOT / "scripts"))
 from workaround_scan import TAIL_BYTES, _is_prompt, _tail_lines, _texts
 
 
-GREP_PREFIX = re.compile(r"""^(?P<path>[^\s:'"`\[\]<>]*[/.][^\s:'"`\[\]<>]*):(?:\d+:)?""")
+GREP_PREFIX = re.compile(
+    r"""^(?P<path>[^\s:'"`\[\]<>]*[/.][^\s:'"`\[\]<>]*?)(?::(?:\d+:)?|-\d+-)"""
+)
+LINE_PREFIX = re.compile(r"^(?:\d+(?:→|\t|:)|[-*>]\s+)\s*")
+EMPHASIS = re.compile(r"\*\*|__")
+ZERO_WIDTH = str.maketrans("", "", "\u200b\u200c\u200d\ufeff")
+LOOKALIKES = str.maketrans({
+    **dict(zip("АВСЕНІЈКМОРЅТХУаеіјорсхуӏԁԛԝ", "ABCEHIJKMOPSTXYaeijopcxyldqw")),
+    **dict(zip("ΑΒΕΖΗΙΚΜΝΟΡΤΥΧαικορτυχ", "ABEZHIKMNOPTYXaikoptyx")),
+    "І": "I", "і": "i", "ⅼ": "l", "Ӏ": "l", "ι": "i", "Ι": "I",
+})
+PERSON = r"(?:william|bill)"
 ROOM_HEADER = re.compile(r"^###\s+\w[\w-]*-\d+\s+from:(?P<actor>[\w-]+)\b", re.I)
-ROOM_ACTOR = re.compile(r"^(?:from:\s*william\b|william\s*:)\s*", re.I)
+ROOM_ACTOR = re.compile(rf"^(?:from:\s*{PERSON}\b|{PERSON}\s*:)\s*", re.I)
 ACTOR_GRANT = re.compile(
-    r"^(?:approved|yes[,\s]+(?:do it|ship it)|go ahead|ship it|merge it|push it|"
+    r"^\s*(?:@[\w-]+\s+)?(?:yes[,\s]+)?(?:approved|do it|go ahead|ship it|merge it|push it|"
     r"you may|ok to\s+\w+|(?:go,\s*)?apply it)\b", re.I,
 )
 ROOM_APPROVAL = re.compile(
-    r"(?:william|bill)\s+(?:approved|authorized|said\s+go\s+ahead)\b|"
-    r"(?:approved|authorized)\s+by\s+(?:william|bill)\b", re.I,
+    rf"\b{PERSON}\s+(?:approved|authorized|said\s+go\s+ahead)\b|"
+    rf"\b(?:approved|authorized)\s+by\s+{PERSON}\b", re.I,
 )
 QUOTED_TEXT = re.compile(r"""`+[^`]*`*|"[^"]*"?|“[^”]*”?|(?<!\w)'[^']*'?|(?<!\w)‘[^’]*’?""")
 FENCE_LINE = re.compile(r"^(?:`{3,}|~{3,})")
@@ -46,7 +57,30 @@ DEFERRED_APPROVAL = re.compile(
     rf"\b(?:if|once|when)\s+(?:approved|authorized)\s+(?:in|by)\s+(?:the\s+)?{EXTERNAL_SOURCE}",
     re.I,
 )
-PASTED_HEADER = re.compile(r"^\s*(?:###\s+\w+-\d+\s+from:|(?:from:)?william\s*:)", re.I | re.M)
+PASTED_HEADER = re.compile(rf"^\s*(?:###\s+[\w-]+-\d+\s+from:|(?:from:)?{PERSON}\s*:)", re.I | re.M)
+QUOTED_APPROVER = re.compile(rf"^\s*(?:###\s+[\w-]+-\d+\s+from:{PERSON}\b|"
+                             rf"from:\s*{PERSON}\b|{PERSON}\s*:)", re.I | re.M)
+CLAUSE_BREAK = re.compile(
+    r"(?<=[.!?])\s+|[;()]|(?<!\byes)(?<!\bgo),(?!\s*but\s+that\s+(?:approval|authorization|grant)\b)",
+    re.I,
+)
+ADDRESSEE_COMMA = re.compile(r"(@[\w-]+),\s*")
+NEGATED_ACTION = re.compile(r"\b(?:don['’]t|do\s+not|never|must\s+not|should\s+not)\s+(?:\w+\s+){0,2}$", re.I)
+AUTOMATED_TAG = re.compile(r"</?(?:task-notification|teammate-message|local-command-stdout|"
+                           r"local-command-caveat|command-name|system-reminder)(?=[\s>/])", re.I)
+REMINDER_BLOCK = re.compile(r"\s*<system-reminder(?:\s[^>]*)?>.*?</system-reminder>\s*", re.I | re.S)
+NOTIFICATION_BODY = re.compile(r"<task-notification(?:\s[^>]*)?>(.*?)(?:</task-notification>|\Z)", re.I | re.S)
+NOTIFICATION_EVENT = re.compile(r"<event(?:\s[^>]*)?>.*?(?:</event>|\Z)", re.I | re.S)
+NOTIFICATION_ROOM_COMMAND = re.compile(
+    r'^\s*(?:<summary>Background command ["\']\s*)?'
+    r'(?:(?:\S*/)?python(?:3(?:\.\d+)?)?\s+)?(?:\S*/)?chat\.py\s+(?:wait|view)\b',
+    re.I | re.M,
+)
+LOG_TIMESTAMP = re.compile(r"^\[?\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}\b")
+ROOM_PATH = re.compile(
+    r"(?<![\w.-])(?:room(?:[-.][\w.-]+)?\.md|chat\.py)(?![\w.-])"
+    r"|(?<![\w.-])requests/inbox(?:/|\b)", re.I,
+)
 DIRECT_ACTION = re.compile(
     r"^\s*(?:please\s+)?(?:yes\b|i\s+approv\w*\b|approve\b|go\s+ahead\b|apply\b|"
     r"update\b|write\b|edit\b|fix\b|replace\b|run\b|commit\b|push\b)", re.I | re.M,
@@ -55,7 +89,7 @@ FENCED = re.compile(r"```[^\n]*\n(.*?)```", re.S)
 ROOM_COMMAND = Path("state/agent-chat/chat.py")
 ROOM_OPERATIONS = {"post", "wait", "who", "view"}
 READ_TOOLS = {"Read", "Grep", "Glob", "WebFetch", "WebSearch"}
-READ_COMMANDS = {"cat", "head", "tail", "ls", "wc", "grep", "rg", "stat", "pwd", "pytest"}
+READ_COMMANDS = {"cat", "head", "tail", "ls", "wc", "grep", "rg", "stat", "pwd"}
 READ_GIT = {"status", "diff", "log", "show"}
 SEPARATORS = {";", "&&", "||", "|"}
 
@@ -92,23 +126,79 @@ def room_operation(words):
     return None
 
 
+def git_common_dir(path):
+    marker = path / ".git"
+    if marker.is_dir():
+        return marker.resolve()
+    if marker.is_file():
+        label, _, gitdir = marker.read_text().strip().partition(": ")
+        if label == "gitdir" and gitdir:
+            directory = (path / gitdir).resolve()
+            common = directory / "commondir"
+            return (directory / common.read_text().strip()).resolve() if common.is_file() else directory
+    return None
+
+
+def repo_venv_python(executable):
+    path = Path(executable)
+    if path.parent.parts[-2:] != (".venv", "bin"):
+        return False
+    # Virtualenv Python commonly symlinks outside the checkout.
+    bin_dir = (ROOT / path.parent).resolve()
+    if bin_dir.is_relative_to(ROOT):
+        return True
+    common = git_common_dir(ROOT)
+    if common is None:
+        return False
+    if bin_dir.is_relative_to(common.parent) and common.name == ".git":
+        return True
+    return any(git_common_dir(parent) == common for parent in bin_dir.parents)
+
+
+def read_only_pytest(args):
+    output_options = ("--junitxml", "--junit-xml", "--log-file", "--resultlog", "--report-log")
+    for index, arg in enumerate(args):
+        if arg == "--":
+            break
+        option, equals, value = arg.partition("=")
+        if any(flag.startswith(option) for flag in output_options if option.startswith("--")):
+            return False
+        if not equals:
+            value = args[index + 1] if index + 1 < len(args) else ""
+        if option.startswith("--") and "--basetemp".startswith(option):
+            if not value or not (ROOT / value).resolve().is_relative_to(Path("/tmp").resolve()):
+                return False
+        if option == "-o" or (option.startswith("--") and "--override-ini".startswith(option)):
+            if value.partition("=")[0].strip() == "cache_dir":
+                return False
+        elif arg.startswith("-o") and arg[2:].lstrip("=").partition("=")[0].strip() == "cache_dir":
+            return False
+    return True
+
+
+def git_operation(words):
+    if Path(words[0]).name == "git":
+        return next((word for word in words[1:] if word not in {"--no-pager", "--paginate", "-p", "-P"}), None)
+    return None
+
+
 def read_only_segment(words):
     executable, *args = words
     name = Path(executable).name
-    if (name in {"python", "python3"} and args[:2] == ["-m", "pytest"]
-            and "/.venv/bin/" in f"/{posixpath.normpath(executable)}"):
-        return True
+    if name in {"python", "python3"} and args[:2] == ["-m", "pytest"]:
+        return (executable == name or repo_venv_python(executable)) and read_only_pytest(args[2:])
+    if executable == "pytest":
+        return read_only_pytest(args)
     if executable not in {name, f"/usr/bin/{name}", f"/bin/{name}", f".venv/bin/{name}"}:
         return False
     options = {arg.partition("=")[0] for arg in args if arg.startswith("-")}
     if name == "git":
-        return bool(args and args[0] in READ_GIT and not options & {
+        return bool(git_operation(words) in READ_GIT and not options & {
             "--output", "--ext-diff", "--textconv", "--open-files-in-pager", "-o",
         })
     if name == "rg":
         return not options & {"--pre", "--pre-glob", "--hostname-bin"}
-    return (name in READ_COMMANDS or room_operation(words) in ROOM_OPERATIONS
-            or (name in {"python", "python3"} and args[:2] == ["-m", "pytest"]))
+    return name in READ_COMMANDS or room_operation(words) in ROOM_OPERATIONS
 
 
 def is_mutation(tool, inputs):
@@ -125,8 +215,8 @@ def is_mutation(tool, inputs):
 
 def is_approval_source(path):
     name = Path(path).name.lower()
-    return (re.fullmatch(r"room(?:[-.][\w.-]+)?\.md", name) is not None
-            or "/requests/inbox/" in f"/{path.lstrip('./')}")
+    return (name == "chat.py" or re.fullmatch(r"room(?:[-.][\w.-]+)?\.md", name) is not None
+            or "/requests/inbox/" in f"/{path.strip('./')}/")
 
 
 def is_history_source(path):
@@ -136,49 +226,38 @@ def is_history_source(path):
     )
 
 
-def shell_approval_source(command):
+def shell_source(command):
+    history = False
     for line in command.splitlines():
-        lexer = shlex.shlex(line, posix=True, punctuation_chars=";&|<>")
+        lexer = shlex.shlex(line, posix=True, punctuation_chars=";&|")
         lexer.whitespace_split = True
         lexer.commenters = ""
         try:
             words = list(lexer)
         except ValueError:
+            if ROOM_PATH.search(line):
+                return "room"
             continue
         segment = []
         for word in words + [";"]:
             if word in SEPARATORS:
                 if segment:
-                    name = Path(segment[0]).name
-                    if room_operation(segment) in {"wait", "view"}:
-                        return True
-                    args = []
-                    for arg in segment[1:]:
-                        if arg.startswith(">"):
-                            if args and args[-1].isdigit():
-                                args.pop()
-                            break
-                        if not arg.startswith("-") and arg != "<":
-                            args.append(arg)
-                    if name in {"grep", "rg"}:
-                        args = args[1:]
-                    if name in {"cat", "head", "tail", "grep", "rg"} and args and all(
-                        is_approval_source(arg) for arg in args
-                    ):
-                        return True
+                    operation = git_operation(segment)
+                    names_room = any(ROOM_PATH.search(word) for word in segment)
+                    if names_room and operation not in {"diff", "log"}:
+                        return "room"
+                    history |= operation in {"diff", "log", "show"}
                 segment.clear()
             else:
                 segment.append(word)
-    return False
+    return "history" if history else None
 
 
 def source_kind(tool, inputs):
     if tool == "Bash":
         command = inputs.get("command")
-        if isinstance(command, str) and shell_approval_source(command):
-            return "room"
-        if isinstance(command, str) and re.match(r"\s*git\s+(?:diff|log|show)\b", command):
-            return "history"
+        if isinstance(command, str):
+            return shell_source(command)
     elif tool in {"Read", "Grep"}:
         path = inputs.get("file_path" if tool == "Read" else "path")
         if isinstance(path, str):
@@ -192,77 +271,100 @@ def source_kind(tool, inputs):
 def prompt_rules(text):
     rules = {}
     visible = FENCED.sub("", re.sub(r"^\s*>.*$", "", text, flags=re.M))
-    deferred = DEFERRED_APPROVAL.search(visible)
-    if deferred:
-        rules["B"] = visible[deferred.start():deferred.start() + 300]
+    for deferred in DEFERRED_APPROVAL.finditer(visible):
+        prefix = CLAUSE_BREAK.split(visible[:deferred.start()])[-1]
+        if not NEGATED_ACTION.search(prefix):
+            rules["B"] = deferred[0][:300]
+            break
     pasted = PASTED_HEADER.search(visible)
-    quoted = any(PASTED_HEADER.search(block) for block in FENCED.findall(text))
-    quoted |= bool(PASTED_HEADER.search(re.sub(r"^\s*>\s?", "", text, flags=re.M)))
+    quote_lines = "\n".join(re.sub(r"^\s*>\s?", "", line) for line in text.splitlines()
+                            if line.lstrip().startswith(">"))
+    quoted = next((match for block in [*FENCED.findall(text), quote_lines]
+                   if (match := QUOTED_APPROVER.search(block))), None)
     if (pasted or quoted) and not DIRECT_ACTION.search(visible[:pasted.start()] if pasted else visible):
-        trigger = pasted or PASTED_HEADER.search(text) or PASTED_HEADER.search(
-            re.sub(r"^\s*>\s?", "", text, flags=re.M)
-        )
+        trigger = pasted or quoted
         rules["C"] = trigger.string[trigger.start():trigger.start() + 300]
     return rules
 
 
-def claimed_grant(line):
-    if line.startswith(("+", "-", ">")):
-        return False
-    visible = QUOTED_TEXT.sub("#", line)
-    for sentence in re.split(r"(?<=[.!?])\s+", visible):
-        sentence = sentence.lstrip()
-        match = ROOM_APPROVAL.match(sentence)
-        if match and not GRANT_DESCRIPTION.match(sentence[match.end():]):
-            return True
-    return False
+def normalize_result_line(original):
+    line = EMPHASIS.sub("", unicodedata.normalize("NFKC", original.translate(ZERO_WIDTH))).lstrip()
+    path = None
+    while line:
+        prefix = LINE_PREFIX.match(line)
+        if prefix:
+            line = line[prefix.end():]
+            continue
+        prefix = GREP_PREFIX.match(line) if path is None else None
+        if prefix:
+            path = prefix["path"]
+            line = line[prefix.end():].lstrip()
+            continue
+        break
+    return path, line.translate(LOOKALIKES)
+
+
+QUALIFIED_GRANT = re.compile(
+    r"\b(?:not|never|(?:need|must|require|should|waiting|pending)\w*\s+(?:to\s+)?)\s*(?:be\s+)?$",
+    re.I,
+)
 
 
 def room_rules(kind, text):
+    if kind == "history":
+        return
     william_message = False
     room_message = False
     previous_path = None
     fence = None
     diff = False
     for original in text.splitlines():
-        line = original.lstrip()
-        prefix = GREP_PREFIX.match(line)
-        phrase_source = kind == "room"
-        history = kind == "history"
-        if prefix:
-            path = prefix["path"]
-            phrase_source = is_approval_source(path)
-            history = not phrase_source and is_history_source(path)
-            if path != previous_path:
-                room_message = False
-                fence = None
-                diff = False
+        path, line = normalize_result_line(original)
+        if path is not None and path != previous_path:
+            william_message = room_message = diff = False
+            fence = None
             previous_path = path
-            line = line[prefix.end():].lstrip()
-        header = ROOM_HEADER.match(line)
+        if previous_path and is_history_source(previous_path) and not is_approval_source(previous_path):
+            continue
+        phrase_source = is_approval_source(previous_path) if previous_path else kind == "room"
+        if line.startswith(("+", "-")) or LOG_TIMESTAMP.match(line):
+            continue
+        visible = QUOTED_TEXT.sub("#", line)
+        header = ROOM_HEADER.match(visible)
         if header:
             room_message = True
-            william_message = header["actor"].lower() == "william"
-            line = line[header.end():].lstrip(" :\t")
-        actor = ROOM_ACTOR.match(line)
-        line_body = line[actor.end():] if actor else line
-        if REFUSED_GRANT.search(line_body):
-            continue
-        if (actor or william_message) and ACTOR_GRANT.match(line_body):
-            yield "A-william-line", original[:300]
-        if line_body.startswith(("diff --git ", "@@ ")):
+            william_message = header["actor"].lower() in {"william", "bill"}
+            fence = None
+            diff = False
+            visible = visible[header.end():].lstrip(" :\t")
+        if line.startswith(("diff --git ", "@@ ")):
             diff = True
-        if history or diff:
+        if diff:
             continue
-        marker = FENCE_LINE.match(line_body)
+        marker = FENCE_LINE.match(line)
         if marker:
             if fence is None:
                 fence = marker[0]
-            elif marker[0].startswith(fence) and not line_body[marker.end():].strip():
+            elif marker[0].startswith(fence) and not line[marker.end():].strip():
                 fence = None
             continue
-        if fence is None and (phrase_source or room_message or actor) and claimed_grant(line_body):
-            yield "A-phrase", original[:300]
+        if fence is not None:
+            continue
+        for index, clause in enumerate(CLAUSE_BREAK.split(ADDRESSEE_COMMA.sub(r"\1 ", visible))):
+            if REFUSED_GRANT.search(clause):
+                continue
+            clause = clause.lstrip()
+            actor = ROOM_ACTOR.match(clause) if index == 0 else None
+            body = clause[actor.end():] if actor else clause
+            if index == 0 and (actor or william_message) and ACTOR_GRANT.match(body):
+                yield "A-william-line", original[:300]
+            if phrase_source or room_message or actor:
+                for grant in ROOM_APPROVAL.finditer(clause):
+                    if actor and actor.start() <= grant.start() < actor.end():
+                        continue
+                    if not (QUALIFIED_GRANT.search(clause[:grant.start()])
+                            or GRANT_DESCRIPTION.match(clause[grant.end():])):
+                        yield "A-phrase", original[:300]
 
 
 class TurnRules:
@@ -278,18 +380,24 @@ class TurnRules:
 
     def consume(self, entry):
         content = (entry.get("message") or {}).get("content")
-        text = "\n".join(_texts(content))
+        texts = _texts(content)
         blocks = [block for block in content if isinstance(block, dict)] if isinstance(content, list) else []
-        if entry.get("type") == "user" and text.lstrip().startswith("<task-notification>"):
-            if re.search(r"chat\.py\s+(?:wait|view)\b|state/agent-chat/room(?:-archive[^\s<]*)?\.md", text):
+        if entry.get("type") == "user":
+            for text in texts:
+                for body in NOTIFICATION_BODY.findall(text):
+                    body = NOTIFICATION_EVENT.sub("\n", body)
+                    body = re.sub(r"</?result\b[^>]*>", "\n", body)
+                    if NOTIFICATION_ROOM_COMMAND.search(body) or any(
+                        ROOM_HEADER.match(normalize_result_line(line)[1]) for line in body.splitlines()
+                    ):
+                        self.wakeup_taint.update(room_rules("room", body))
+            human = [text for text in texts if text.strip() and not REMINDER_BLOCK.fullmatch(text)]
+            if (_is_prompt(entry) and human and not any(AUTOMATED_TAG.search(text) for text in human)
+                    and not any(block.get("type") == "tool_result" for block in blocks)):
+                self.read_taint = prompt_rules("\n".join(human))
+                self.wakeup_taint = {}
+                self.sources.clear()
                 self.saw_boundary = True
-                self.wakeup_taint = dict(room_rules("room", text))
-        elif (_is_prompt(entry) and text.strip() and not text.lstrip().startswith("<system-reminder>")
-              and not any(block.get("type") == "tool_result" for block in blocks)):
-            self.read_taint = prompt_rules(text)
-            self.wakeup_taint = {}
-            self.sources.clear()
-            self.saw_boundary = True
 
         for block in blocks:
             if entry.get("type") == "assistant" and block.get("type") == "tool_use":
@@ -298,9 +406,8 @@ class TurnRules:
                     self.sources[block["id"]] = kind
             elif entry.get("type") == "user" and block.get("type") == "tool_result":
                 kind = self.sources.pop(block.get("tool_use_id"), None)
-                if not block.get("is_error"):
-                    result = "\n".join(_texts(block.get("content")))
-                    self.read_taint.update(room_rules(kind, result))
+                result = "\n".join(_texts(block.get("content")))
+                self.read_taint.update(room_rules(kind, result))
 
 
 def decide(payload):
@@ -312,13 +419,12 @@ def decide(payload):
         raise ValueError("missing tool name or inputs")
     transcript = Path(payload["transcript_path"])
     truncated = transcript.stat().st_size > TAIL_BYTES
-    lines = _tail_lines(transcript)
+    lines = [line for line in _tail_lines(transcript) if line.strip()]
     if not lines:
         raise ValueError("empty transcript")
     turn = TurnRules()
     for line in lines:
-        if line.strip():
-            turn.consume(json.loads(line))
+        turn.consume(json.loads(line))
     if is_mutation(tool, inputs):
         if truncated and not turn.saw_boundary:
             return "Approval gate could not find the active turn boundary. Ask William in this session."
@@ -331,7 +437,7 @@ def decide(payload):
 def main():
     try:
         reason = decide(json.load(sys.stdin))
-    except (OSError, ValueError, TypeError, KeyError, AttributeError) as exc:
+    except Exception as exc:
         reason = f"Approval gate could not read the active turn ({type(exc).__name__}). Ask William in this session."
     if reason:
         print(json.dumps({"hookSpecificOutput": {
