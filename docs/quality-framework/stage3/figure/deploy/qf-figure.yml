@@ -288,11 +288,14 @@ jobs:
             rc=0
             pkill -KILL -u builder || rc=$?
             [ "$rc" -le 1 ] || exit "$rc"
+            rc=0
+            pkill -KILL -U builder || rc=$?
+            [ "$rc" -le 1 ] || exit "$rc"
             sleep 0.2
             rc=0
             ps_out="$(mktemp)"
             ps_err="$(mktemp)"
-            ps -L -u builder -o pid=,lwp=,stat=,comm= >"$ps_out" 2>"$ps_err" || rc=$?
+            ps -L -u builder -U builder -o pid=,lwp=,stat=,comm= >"$ps_out" 2>"$ps_err" || rc=$?
             stdout_bytes="$(wc -c <"$ps_out")"
             stderr_bytes="$(wc -c <"$ps_err")"
             threads="$(cat "$ps_out")"
@@ -367,11 +370,14 @@ jobs:
             rc=0
             pkill -KILL -u checker || rc=$?
             [ "$rc" -le 1 ] || exit "$rc"
+            rc=0
+            pkill -KILL -U checker || rc=$?
+            [ "$rc" -le 1 ] || exit "$rc"
             sleep 0.2
             rc=0
             ps_out="$(mktemp)"
             ps_err="$(mktemp)"
-            ps -L -u checker -o pid=,lwp=,stat=,comm= >"$ps_out" 2>"$ps_err" || rc=$?
+            ps -L -u checker -U checker -o pid=,lwp=,stat=,comm= >"$ps_out" 2>"$ps_err" || rc=$?
             stdout_bytes="$(wc -c <"$ps_out")"
             stderr_bytes="$(wc -c <"$ps_err")"
             threads="$(cat "$ps_out")"
