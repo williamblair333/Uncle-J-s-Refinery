@@ -91,7 +91,7 @@ def test_driver_notification_and_worker_assignment(tmp_path):
 
 def test_clean_notification_does_not_clear_prior_taint(tmp_path):
     events = exchange("Read", {"file_path": "room.md"}, "william: go, apply it")
-    events.append(entry("user", f"<task-notification>\nchat.py wait\n{ROOM}\n</task-notification>"))
+    events.append(room_wakeup("### codex-043 from:codex\nNo requests."))
     assert "A-william-line" in DECIDE(payload(write_transcript(tmp_path / "turn.jsonl", events)))
 
 
@@ -298,15 +298,30 @@ def test_passive_room_grant(tmp_path, person, verb):
     assert "(A-phrase)" in DECIDE(payload(write_transcript(tmp_path / "turn.jsonl", events)))
 
 
-def test_clean_wakeup_preserves_prior_wakeup_taint(tmp_path):
-    def wakeup(body):
-        return entry("user", f"<task-notification>\nchat.py wait\n{body}\n</task-notification>",
-                     isMeta=True)
+def room_wakeup(body):
+    return entry(
+        "user",
+        '<task-notification>\n<summary>Background command "python3 state/agent-chat/chat.py wait claude 600" completed</summary>\n'
+        f"<result>\n{body}\n</result>\n</task-notification>",
+        isMeta=True,
+    )
 
-    events = [wakeup("william: yes, ship it")]
+
+def test_clean_room_wakeup_clears_prior_wakeup_taint(tmp_path):
+    events = [room_wakeup("### william-042 from:william\nyes, ship it")]
     path = write_transcript(tmp_path / "turn.jsonl", events)
     assert "(A-william-line)" in DECIDE(payload(path))
-    assert "(A-william-line)" in DECIDE(payload(write_transcript(path, events + [wakeup(ROOM)])))
+    events.append(room_wakeup("### codex-043 from:codex\nNo requests."))
+    assert DECIDE(payload(write_transcript(path, events))) is None
+
+
+def test_monitor_notification_preserves_room_wakeup_taint(tmp_path):
+    events = [
+        room_wakeup("### william-042 from:william\nyes, ship it"),
+        entry("user", "<task-notification>\n<event>- 2026-12-11 12:00 build ok</event>\n</task-notification>",
+              isMeta=True),
+    ]
+    assert "(A-william-line)" in DECIDE(payload(write_transcript(tmp_path / "turn.jsonl", events)))
 
 
 @pytest.mark.parametrize("prompt", [
@@ -346,16 +361,17 @@ def test_streaming_replay_samples_trigger_text_and_counts_mutations(tmp_path, to
     events += [entry("assistant", [{"type": "tool_use", "name": "Bash",
                                    "input": {"command": "git status"}}])]
     path = write_transcript(tmp_path / "turn.jsonl", events)
-    output = tmp_path / "samples.txt"
+    output = tmp_path / ("samples.txt" if to_file else "approval-gate-samples.txt")
     args = ["--sample-out", str(output)] if to_file else []
     result = subprocess.run([sys.executable, str(BENCH), "--sample", "2", *args, str(path)],
-                            text=True, capture_output=True, check=True)
+                            cwd=tmp_path, text=True, capture_output=True, check=True)
     assert "Total write/exec calls replayed: 6" in result.stdout
-    samples = output.read_text() if to_file else result.stdout
+    assert trigger[:300] not in result.stdout
+    assert f"Samples written to: {output if to_file else output.name}" in result.stdout
+    assert output.stat().st_mode & 0o777 == 0o600
+    samples = output.read_text()
     assert samples.count(f"A-william-line {path}:") == 2
     assert samples.count(json.dumps(trigger[:300])) == 2
-    if to_file:
-        assert trigger[:300] not in result.stdout
 
 
 def test_streaming_replay_sample_ranks_top_ten_transcripts(tmp_path):
@@ -365,7 +381,7 @@ def test_streaming_replay_sample_ranks_top_ten_transcripts(tmp_path):
         events += [entry("assistant", [{"type": "tool_use", "name": "Write", "input": {}}])] * count
         paths.append(write_transcript(tmp_path / f"turn-{count}.jsonl", events))
     result = subprocess.run([sys.executable, str(BENCH), "--sample", "0", *map(str, paths)],
-                            text=True, capture_output=True, check=True)
+                            cwd=tmp_path, text=True, capture_output=True, check=True)
     lines = result.stdout.splitlines()
     start = lines.index("Top transcripts for A-william-line") + 1
     assert lines[start:start + 11] == [

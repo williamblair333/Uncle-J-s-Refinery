@@ -8,3 +8,4 @@
   top transcripts. Replay 2026-12-11 over 81,907 real write/exec calls: 233 would-block
   (A-william-line 6, A-phrase 223, B 4, C 0); ~81 are false (room messages describing the gate's
   own patterns; a dated history line); first draft was 5,714. agy's 23-case bypass review all fixed.
+- Room wakeups replace the previous wakeup's taint (a clean room wakeup clears it; read taint stays until William's turn). `--sample` excerpts go only to a 0600 file (default ./approval-gate-samples.txt).

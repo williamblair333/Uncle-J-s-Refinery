@@ -4,6 +4,7 @@
 import argparse
 from collections import Counter, defaultdict
 import json
+import os
 from pathlib import Path
 import random
 import runpy
@@ -76,7 +77,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("transcript", nargs="*", type=Path)
     parser.add_argument("--sample", type=int, metavar="N", help="random hits to sample per rule")
-    parser.add_argument("--sample-out", type=Path, help="write sampled hits to this file")
+    parser.add_argument("--sample-out", type=Path,
+                        help="write sampled hits to this file (default: ./approval-gate-samples.txt)")
     args = parser.parse_args()
     if args.sample is not None and args.sample < 0:
         parser.error("--sample must be nonnegative")
@@ -94,11 +96,14 @@ def main():
             print(f"Top transcripts for {rule}")
             for path, count in transcript_counts[rule].most_common(10):
                 print(f"  {path}: {count}")
-    if args.sample_out:
-        with args.sample_out.open("w", encoding="utf-8") as output:
+        sample_path = args.sample_out or Path("approval-gate-samples.txt")
+        fd = os.open(sample_path, os.O_CREAT | os.O_WRONLY | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as output:
+            os.fchmod(output.fileno(), 0o600)
             print_samples(samples, output, include_rule=True)
+        print(f"Samples written to: {sample_path}")
     else:
-        print_samples(samples, sys.stdout, include_rule=args.sample is not None)
+        print_samples(samples, sys.stdout)
 
 
 if __name__ == "__main__":

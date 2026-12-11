@@ -390,7 +390,7 @@ class TurnRules:
                     if NOTIFICATION_ROOM_COMMAND.search(body) or any(
                         ROOM_HEADER.match(normalize_result_line(line)[1]) for line in body.splitlines()
                     ):
-                        self.wakeup_taint.update(room_rules("room", body))
+                        self.wakeup_taint = dict(room_rules("room", body))
             human = [text for text in texts if text.strip() and not REMINDER_BLOCK.fullmatch(text)]
             if (_is_prompt(entry) and human and not any(AUTOMATED_TAG.search(text) for text in human)
                     and not any(block.get("type") == "tool_result" for block in blocks)):
