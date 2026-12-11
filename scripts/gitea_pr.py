@@ -380,8 +380,7 @@ def _check_clean_machine_gate(base: str, head: str = "HEAD") -> tuple[bool, str]
     print(
         f"refusing: this branch changes install, hook or settings files ({names_preview}) "
         f"and has no passing clean-machine gate for {short_sha}. "
-        f"Run: python3 features/product-quality/first_run_gate.py . (or just install-gate), "
-        f"then open again."
+        "Run: python3 features/product-quality/first_run_gate.py ., then open again."
     )
     return False, ""
 

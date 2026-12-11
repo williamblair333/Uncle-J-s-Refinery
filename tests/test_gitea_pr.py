@@ -779,7 +779,8 @@ def test_gate_refuses_install_sh_without_report(tmp_path: Path) -> None:
         f"refusing: this branch changes install, hook or settings files (install.sh) "
         f"and has no passing clean-machine gate for {head_sha[:7]}."
     ) in proc.stdout
-    assert "python3 features/product-quality/first_run_gate.py ." in proc.stdout
+    assert "Run: python3 features/product-quality/first_run_gate.py ., then open again." in proc.stdout
+    assert "just install-gate" not in proc.stdout
     assert not any(r.method == "POST" and r.path.endswith("/pulls") for r in state.requests)
 
 
