@@ -70,15 +70,15 @@ def _sandbox_loadable(rule: str) -> bool:
     return path.startswith("/") and not any(c in path for c in GLOB_CHARS)
 
 
-def load_dropped_rules(permissions_path: Path) -> list[tuple[str, str]]:
-    """Return (rule_kind, pattern) for every file deny rule that for_agy() drops."""
+def load_dropped_rules(permissions_path: Path, *, include_sandbox_rules: bool = False) -> list[tuple[str, str]]:
+    """Load file denies omitted by for_agy(), or all file denies for Codex."""
     data = json.loads(Path(permissions_path).read_text(encoding="utf-8"))
     deny = data.get("deny")
     if not isinstance(deny, list):
         raise ValueError("permissions.json missing 'deny' list")
     out: list[tuple[str, str]] = []
     for rule in deny:
-        if not isinstance(rule, str) or _sandbox_loadable(rule):
+        if not isinstance(rule, str) or (not include_sandbox_rules and _sandbox_loadable(rule)):
             continue
         kind, sep, rest = rule.partition("(")
         if not sep or not rest.endswith(")"):
@@ -88,7 +88,7 @@ def load_dropped_rules(permissions_path: Path) -> list[tuple[str, str]]:
             if pat:
                 out.append((kind, pat))
     if not out:
-        raise ValueError("no dropped file deny rules found in permissions.json")
+        raise ValueError("no applicable file deny rules found in permissions.json")
     return out
 
 
@@ -147,6 +147,9 @@ def _matches_pattern(path_str: str, pattern: str) -> bool:
     if not parts:
         return False
     pat = pattern.replace("\\", "/")
+    if pat.startswith("/") and not any(c in pat for c in GLOB_CHARS):
+        prefix = pat.rstrip("/")
+        return posix == prefix or posix.startswith(prefix + "/")
 
     # Directory prefix rule such as ".git/" (relative dir, no glob): match any path component.
     if pat.endswith("/") and not any(c in pat for c in GLOB_CHARS):

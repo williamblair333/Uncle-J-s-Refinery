@@ -44,6 +44,12 @@ networking disabled. Surface clearance uses the current hook payload's
 `session_id` in `/tmp/premortem-cleared-<session_id>` and the shared
 pre-mortem token format. Reinstall after updating the source policy or guard.
 
+The Bash hook checks paths it can resolve from the working directory. It
+rejects compound directory changes, inline interpreter commands, and shell
+syntax it cannot inspect. Set the tool's working directory directly for
+relative paths and use the native `apply_patch` tool for patches. Keep the
+filesystem sandbox enabled to enforce access independently of shell parsing.
+
 ### Verify
 
 Run `codex mcp list` and check for `delegate`, `jcodemunch`, and

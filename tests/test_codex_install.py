@@ -98,6 +98,22 @@ def test_hooks_merge_keeps_foreign_hooks(configured):
         ("apply_patch", "*** Update File: plain.txt\n*** Move to: hooks/x.cfg",
          False, "without clearance"),
         ("Bash", "touch hooks/x.cfg", False, "without clearance"),
+        ("Bash", "cat /opt/proj/gitea/runner-config.yaml", False, "read_file"),
+        ("Bash", "cat /opt/proj/gitea/state-sibling/file", False, None),
+        ("apply_patch", "*** Add File: /opt/proj/Uncle-J-s-Refinery/review/probe.txt\n+demo",
+         False, "read_file"),
+        ("Bash", "cat 'ordinary file.txt'|wc -l", False, None),
+        ("Bash", "printf demo>'ordinary file.txt'", False, None),
+        ("Bash", "cd nested && touch plain.txt", False, "directory changes"),
+        ("Bash", "sed -Ei s/a/b/ hooks/x.cfg", False, "without clearance"),
+        ("Bash", "sed --in-place s/a/b/ hooks/x.cfg", False, "without clearance"),
+        ("Bash", "perl -i hooks/x.cfg", False, "without clearance"),
+        ("Bash", "printf demo|tee hooks/x.cfg", False, "without clearance"),
+        ("Bash", "true;rm hooks/x.cfg", False, "without clearance"),
+        ("Bash", "git apply submitted.patch", False, "cannot be inspected"),
+        ("Bash", "patch -p1", False, "cannot be inspected"),
+        ("Bash", "sh -c 'echo hello'", False, "cannot be inspected"),
+        ("Bash", "rm -r {guard_dir}", False, "write_file"),
     ],
 )
 def test_installed_guard(configured, tmp_path, tool, command, cleared, reason):
@@ -105,6 +121,7 @@ def test_installed_guard(configured, tmp_path, tool, command, cleared, reason):
     install(home, "--source", source)
     entry = json.loads((home / "hooks.json").read_bytes())["hooks"]["PreToolUse"][0]
     executable = shlex.split(entry["hooks"][0]["command"])
+    command = command.replace("{guard_dir}", shlex.quote(str(Path(executable[0]).parent)))
     invocation = executable
     if cleared:
         # Exercise the actual token validator without writing a token outside the worktree.
