@@ -1,0 +1,1 @@
+Fixed guard false blocks caused by stray `.git` directories in temp paths. The session edit guard requires a Git marker and skips system temp roots, and the delete guard allows variable suffixes that cannot match `.git`.
