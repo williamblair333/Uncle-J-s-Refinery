@@ -23,13 +23,20 @@ pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="flock + /proc a
 def env(tmp_path, monkeypatch):
     mem = tmp_path / "meminfo"
 
-    def set_avail(gib: float):
-        mem.write_text(f"MemTotal: 48000000 kB\nMemAvailable: {int(gib * 1024 * 1024)} kB\n")
+    def set_avail(gib: float, *, swap_total_kib=None, swap_free_kib=None):
+        text = f"MemTotal: 48000000 kB\nMemAvailable: {int(gib * 1024 * 1024)} kB\n"
+        if swap_total_kib is not None:
+            text += f"SwapTotal: {swap_total_kib} kB\n"
+        if swap_free_kib is not None:
+            text += f"SwapFree: {swap_free_kib} kB\n"
+        mem.write_text(text)
 
     set_avail(20)
     monkeypatch.setenv("RAM_GATE_DIR", str(tmp_path / "store"))
     monkeypatch.setenv("RAM_GATE_MEMINFO", str(mem))
     monkeypatch.delenv("RAM_GATE_FLOOR_GIB", raising=False)
+    monkeypatch.delenv("RAM_GATE_MAX_SWAP_PCT", raising=False)
+    monkeypatch.delenv("RAM_GATE_SWAP_FULL_EXTRA_GIB", raising=False)
     monkeypatch.delenv("RAM_GATE_OFF", raising=False)
     return set_avail
 
@@ -143,6 +150,83 @@ def test_low_memory_refuses_and_names_top_users(env):
 def test_floor_env(env, monkeypatch):
     monkeypatch.setenv("RAM_GATE_FLOOR_GIB", "1")
     assert rg.acquire(18, "x", 600)[0]
+
+
+def test_full_swap_grants_with_enough_ram(env):
+    env(20, swap_total_kib=7 * 1024**2, swap_free_kib=0)
+    assert rg.acquire(4, "vm", 600)[0]
+
+
+def test_full_swap_refuses_below_raised_floor(env):
+    env(20, swap_total_kib=7 * 1024**2, swap_free_kib=0)
+    ok, why = rg.acquire(10, "vm", 600)
+    assert not ok
+    assert "that leaves 10.0 GiB, under the 12 GiB floor" in why
+    assert "the floor was raised from 6 GiB because swap is 100.0% used" in why
+    assert rg.status()["leases"] == []
+
+
+def test_swap_below_threshold_uses_base_floor(env):
+    env(20, swap_total_kib=100, swap_free_kib=50)
+    assert rg.acquire(13, "vm", 600)[0]
+
+
+def test_swap_exact_edge_grants(env):
+    env(20, swap_total_kib=5 * 1024**2, swap_free_kib=1024**2)
+    assert rg.acquire(14, "vm", 600)[0]
+
+
+def test_swap_threshold_env_override_and_invalid_fallback(env, monkeypatch):
+    for cap, free, granted in [("50", 40, False), ("95", 10, True),
+                               ("bogus", 10, False), ("nan", 10, False),
+                               ("100", 0, True)]:
+        monkeypatch.setenv("RAM_GATE_MAX_SWAP_PCT", cap)
+        env(20, swap_total_kib=100, swap_free_kib=free)
+        assert rg.acquire(10, "vm", 600)[0] is granted, cap
+
+
+def test_swap_extra_env_override_and_invalid_fallback(env, monkeypatch):
+    env(20, swap_total_kib=100, swap_free_kib=0)
+    for value, extra, granted in [("4", 4, True), ("0", 0, True),
+                                  ("bogus", 6, False), ("nan", 6, False),
+                                  ("inf", 6, False), ("-1", 6, False)]:
+        monkeypatch.setenv("RAM_GATE_SWAP_FULL_EXTRA_GIB", value)
+        assert rg.acquire(10, "vm", 600)[0] is granted, value
+        status = rg.status()
+        assert status["effective_floor_gib"] == 6 + extra
+        assert status["swap_full_extra_gib"] == extra
+
+
+def test_swap_zero_total_or_missing_grants(env, monkeypatch):
+    monkeypatch.setattr(rg, "top_users", lambda: ["sample (pid 42) 1.0 GiB"])
+    for total, free in ((0, 0), (None, 0), (100, 50)):
+        env(20, swap_total_kib=total, swap_free_kib=free)
+        assert rg.acquire(4, "vm", 600)[0]
+        env(5, swap_total_kib=total, swap_free_kib=free)
+        assert rg.acquire(4, "vm", 600) == (
+            False, "needs 4 GiB for 'vm'; MemAvailable is 5.0 GiB. "
+            "that leaves 1.0 GiB, under the 6 GiB floor. biggest: sample (pid 42) 1.0 GiB")
+
+
+def test_swap_refuses_both_ram_and_swap_reasons(env):
+    env(5, swap_total_kib=100, swap_free_kib=10)
+    ok, why = rg.acquire(4, "vm", 600)
+    assert not ok
+    assert "because swap is 90.0% used" in why and "under the 12 GiB floor" in why
+
+
+def test_swap_status(env):
+    env(20, swap_total_kib=5 * 1024**2, swap_free_kib=1024**2)
+    status = rg.status()
+    assert (status["swap_used_gib"], status["swap_total_gib"], status["swap_used_pct"],
+            status["max_swap_pct"]) == (4.0, 5.0, 80.0, 80.0)
+    assert status["effective_floor_gib"] == status["floor_gib"] == status["swap_full_extra_gib"] == 6
+    env(20, swap_total_kib=100, swap_free_kib=110)
+    assert rg.status()["swap_used_pct"] == 0.0
+    env(20)
+    status = rg.status()
+    assert status["swap_used_gib"] is status["swap_total_gib"] is status["swap_used_pct"] is None
+    assert status["effective_floor_gib"] == 6
 
 
 def test_unreadable_meminfo_grants_without_lease(env, monkeypatch, tmp_path):
@@ -298,6 +382,18 @@ def test_size_virsh_create_xml(tmp_path):
 
 def _assume(argv, **kw):
     return subprocess.CompletedProcess(argv, 1, stdout="")
+
+
+def test_raised_floor_blocks_hook_and_lease(env):
+    env(19, swap_total_kib=100, swap_free_kib=10)
+    data = {"tool_name": "Bash", "tool_input": {"command": "virsh start rhcsa1"}}
+    msg = rg.hook(data, run=_assume)
+    assert msg and msg.startswith("ram-gate: VM start refused") and "because swap is 90.0% used" in msg
+    data["tool_input"]["command"] += " # ram-gate: ok test override"
+    assert rg.hook(data, run=_assume) is None
+    with pytest.raises(rg.Refused, match=r"because swap is 90\.0% used"):
+        with rg.lease(8, "load"):
+            pytest.fail("body must not run")
 
 
 def test_hook_refuses_and_skip_marker(env):

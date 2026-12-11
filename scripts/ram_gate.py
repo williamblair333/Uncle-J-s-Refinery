@@ -10,7 +10,9 @@ already counts memory a VM or model has taken, so a lease only covers the part n
 it shrinks linearly from N to 0 over its TTL (a started VM isn't counted twice for long).
 A request is granted when
 
-    MemAvailable - (what live leases still hold) - N >= FLOOR (6 GiB)
+    MemAvailable - (what live leases still hold) - N >= effective floor
+
+The effective floor is normally 6 GiB and rises by 6 GiB when measured swap usage exceeds 80%.
 
 All of it runs under one flock, so two sessions can't both pass on the same free memory.
 Asking again with the same label replaces that label's lease (a retried start doesn't stack).
@@ -33,8 +35,10 @@ It sizes the VM from `--memory`/`-m`, the domain's XML or `virsh dominfo`, and a
 it can't tell. A command holding `# ram-gate: ok <reason>` skips the check (say why).
 
 Env (tests and other hosts): RAM_GATE_DIR (lease store, default ~/.claude/state/ram-gate),
-RAM_GATE_MEMINFO (default /proc/meminfo), RAM_GATE_FLOOR_GIB (default 6), RAM_GATE_OFF=1
-(Python callers skip leasing; the hook and the CLI ignore it).
+RAM_GATE_MEMINFO (default /proc/meminfo), RAM_GATE_FLOOR_GIB (default 6),
+RAM_GATE_MAX_SWAP_PCT (default 80), RAM_GATE_SWAP_FULL_EXTRA_GIB (default 6),
+RAM_GATE_OFF=1 (Python callers skip leasing,
+while the hook and CLI still check).
 Exit: 0 granted, 1 refused (or the lock stayed busy 10 s), 2 usage error or hook block.
 """
 from __future__ import annotations
@@ -42,6 +46,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import json
+import math
 import os
 import re
 import shlex
@@ -76,21 +81,60 @@ def store() -> Path:
     return Path(os.environ.get("RAM_GATE_DIR") or Path.home() / ".claude" / "state" / "ram-gate")
 
 
-def floor_gib() -> float:
+def _finite_env_float(name: str, default: float) -> float:
     try:
-        return float(os.environ.get("RAM_GATE_FLOOR_GIB", "6"))
+        value = float(os.environ.get(name, default))
     except ValueError:
-        return 6.0
+        return default
+    return value if math.isfinite(value) else default
 
 
-def available_bytes() -> int | None:
+def floor_gib() -> float:
+    return _finite_env_float("RAM_GATE_FLOOR_GIB", 6.0)
+
+
+def max_swap_pct() -> float:
+    pct = _finite_env_float("RAM_GATE_MAX_SWAP_PCT", 80.0)
+    return pct if 0 <= pct <= 100 else 80.0
+
+
+def swap_full_extra_gib() -> float:
+    extra = _finite_env_float("RAM_GATE_SWAP_FULL_EXTRA_GIB", 6.0)
+    return extra if extra >= 0 else 6.0
+
+
+def effective_floor_gib(
+    floor: float, swap: tuple[int, int, float] | None, cap: float, extra: float
+) -> float:
+    return floor + extra if swap is not None and swap[2] > cap else floor
+
+
+def _meminfo_text() -> str:
     path = os.environ.get("RAM_GATE_MEMINFO", "/proc/meminfo")
     try:
-        text = Path(path).read_text()
+        return Path(path).read_text()
     except OSError:
-        return None
+        return ""
+
+
+def available_bytes(text: str | None = None) -> int | None:
+    if text is None:
+        text = _meminfo_text()
     m = re.search(r"^MemAvailable:\s+(\d+) kB", text, re.M)
     return int(m.group(1)) * 1024 if m else None
+
+
+def swap_usage(text: str) -> tuple[int, int, float] | None:
+    """Return used bytes, total bytes and percent used when swap is measurable."""
+    total_match = re.search(r"^SwapTotal:\s+(\d+) kB", text, re.M)
+    free_match = re.search(r"^SwapFree:\s+(\d+) kB", text, re.M)
+    if total_match is None or free_match is None:
+        return None
+    total = int(total_match.group(1)) * 1024
+    if total == 0:
+        return None
+    used = max(0, total - int(free_match.group(1)) * 1024)
+    return used, total, used / total * 100
 
 
 class Locked:
@@ -174,18 +218,24 @@ def acquire(gib: float, label: str, ttl: int, now: float | None = None) -> tuple
     now = time.time() if now is None else now
     with Locked():
         leases = [x for x in load_leases(now) if x.get("label") != label]   # same label = retry
-        avail = available_bytes()
+        text = _meminfo_text()
+        avail = available_bytes(text)
         if avail is None:
             return True, "unmeasured: MemAvailable unreadable, granted without a lease"
         held = sum(held_gib(x, now) for x in leases) * GIB
         left = avail - held - gib * GIB
-        if left < floor_gib() * GIB:
+        floor = floor_gib()
+        swap = swap_usage(text)
+        effective_floor = effective_floor_gib(floor, swap, max_swap_pct(), swap_full_extra_gib())
+        if left < effective_floor * GIB:
             parts = [f"needs {gib:g} GiB for {label!r}; MemAvailable is {avail / GIB:.1f} GiB"]
             if leases:
                 parts.append("already leased: " + ", ".join(
                     f"{x.get('label', '?')} {held_gib(x, now):.1f} of {x['gib']:g} GiB "
                     f"({int(x['expires'] - now)} s left, id {x.get('id')})" for x in leases))
-            parts.append(f"that leaves {left / GIB:.1f} GiB, under the {floor_gib():g} GiB floor")
+            parts.append(f"that leaves {left / GIB:.1f} GiB, under the {effective_floor:g} GiB floor")
+            if swap is not None and effective_floor > floor:
+                parts.append(f"the floor was raised from {floor:g} GiB because swap is {swap[2]:.1f}% used")
             users = top_users()
             if users:
                 parts.append("biggest: " + "; ".join(users))
@@ -245,9 +295,20 @@ def status() -> dict:
     now = time.time()
     with Locked():
         leases = load_leases(now)
-    avail = available_bytes()
+    text = _meminfo_text()
+    avail = available_bytes(text)
+    swap = swap_usage(text)
+    floor = floor_gib()
+    cap = max_swap_pct()
+    extra = swap_full_extra_gib()
     return {"mem_available_gib": None if avail is None else round(avail / GIB, 1),
-            "floor_gib": floor_gib(),
+            "floor_gib": floor,
+            "effective_floor_gib": effective_floor_gib(floor, swap, cap, extra),
+            "swap_full_extra_gib": extra,
+            "swap_used_gib": None if swap is None else round(swap[0] / GIB, 1),
+            "swap_total_gib": None if swap is None else round(swap[1] / GIB, 1),
+            "swap_used_pct": None if swap is None else round(swap[2], 1),
+            "max_swap_pct": cap,
             "leases": [{**x, "seconds_left": int(x["expires"] - now),
                         "holds_gib": round(held_gib(x, now), 2)} for x in leases]}
 
