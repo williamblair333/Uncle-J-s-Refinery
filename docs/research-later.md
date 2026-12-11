@@ -3,6 +3,10 @@
 Topics William flagged to look into when there's room. Newest first. When one is researched,
 move it to the bottom under **Done** with a one-line verdict and a link to the write-up.
 
+- **Private download experiment** (added 2026-12-11). Parked. Research write-up and open
+  questions are in the gitignored private folder (`review/`, see the 12-11 memory note).
+  This repo is mirrored publicly, so details stay out of this file.
+
 - **Why Heretic can't see past conversations** (added 2026-12-11). In the chat page at
   `localhost:8090`, the sidebar lists older chats ("Chat 12/9/2026", the Godot port; "hello";
   "test"). Asked about them, Heretic said its chat-history search finds only the current
