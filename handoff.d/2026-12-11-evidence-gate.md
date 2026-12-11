@@ -8,3 +8,13 @@ wired into run_all.py; anatomy-lab's workflow calls it from Refinery main in the
 - Real data, memweave: two offline rebuilds give identical normalised STEP, STLs, SVG, numerals, and 100-dpi
   renders (pdftoppm 25.03.0); raw STEP/PDF bytes differ (header time, Chrome dates), hence the normalising.
 - Reviews: Codex wrote v1; agy reviewed (8 findings); agy wrote v2; Codex reviewed (7 findings) and fixed. 52 tests.
+- Deploy (docs/quality-framework/stage3/figure/deploy/): Gitea-only socat bridge unit (system unit, ci-qfgate,
+  127.0.0.1:3000), runner config (docker_host "-", options exactly `--network none` + the qf-figure dir `:ro`),
+  workflow template (judge = evidence_gate from Refinery main + check-figure from the figure repo's BASE; symlinks
+  in the PR tree rejected; relay killed after fetch; build and check-figure run as an unprivileged `builder`
+  with an empty environment; manifests and SOURCE.md read from git objects), lint tests, README with the threat
+  model and its residuals (vendored pre-built outputs; crossings self-reported; head-workflow content).
+- Host steps outside the repo: `qf-figure-setup.sh` (William's sudo, unit hash-pinned after merge),
+  `figure-runner.sh` (not yet written), image local/qf-figure:1 4bb2ee698e15 with a keeper container.
+- Reviews: agy wrote the deploy dir; Codex reviewed rounds 1-2 (all findings fixed in agy rounds 2-3);
+  the manager reviews round 3 in the PR.

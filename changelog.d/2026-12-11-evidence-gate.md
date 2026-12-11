@@ -2,3 +2,5 @@
   figure rebuilt offline matches its tracked `evidence.toml` (normalised STEP, one STL per body, SVG sheets, PDF
   page renders by a pinned pdftoppm, numeral mapping) and that every view has 0 lead-line crossings. Validity,
   watertightness and sheet rules stay with the figure repo's own checker.
+- QF 3.3 figure deploy templates: a Gitea-only bridge, an offline runner config and a workflow that
+  builds figures as an unprivileged user and judges them with trusted code.
