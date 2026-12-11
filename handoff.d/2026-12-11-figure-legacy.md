@@ -5,3 +5,7 @@
   (byte-identical check) and re-run. Backlog "Review later": bring the 3 legacy figures under the gate
   (SOURCE.md + manifest; they must pass C1-C16).
 - Workflow + tests: agy. Test fix (git rm removes the dir), README, mutants: Claude. Codex reviews.
+- Codex review round: checked git ls-tree lookups (a git error never reads as absent); only a tree counts as a
+  figure dir at BASE; a gated figure removed or moved FAILs; manifests must be regular blobs; a behavioural test
+  of the manifest loop. Mutants by real pytest runs: 7/8 caught, and the 8th is equivalent (dropping the
+  added-at-HEAD branch falls through to the diff branch, which copies HEAD too).

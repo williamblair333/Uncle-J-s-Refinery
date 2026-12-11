@@ -110,6 +110,27 @@ jobs:
           base = os.environ["BASE_SHA"]
           head = os.environ["HEAD_SHA"]
           src = Path("src")
+          def ls_tree(ref, path, *options):
+              result = subprocess.run(
+                  ["git", "-C", str(src), "ls-tree", *options, ref, "--", path],
+                  capture_output=True,
+              )
+              if result.returncode != 0:
+                  raise SystemExit(f"ERROR qf-figure: git ls-tree failed for {ref}:{path}")
+              return result.stdout
+
+          def object_kind(ref, path):
+              entry = ls_tree(ref, path)
+              return tuple(entry.split(maxsplit=2)[:2]) if entry else None
+
+          REGULAR_BLOBS = {(b"100644", b"blob"), (b"100755", b"blob")}
+
+          def source_is_invention(ref, path):
+              text = subprocess.check_output(
+                  ["git", "-C", str(src), "show", f"{ref}:{path}"], text=True
+              )
+              return is_invention(text)
+
           raw_diff = subprocess.check_output(
               ["git", "-C", str(src), "diff", "-z", "--no-renames", "--name-only", base, head]
           )
@@ -133,29 +154,43 @@ jobs:
               if not NAME_RE.fullmatch(name):
                   raise SystemExit(f"ERROR qf-figure: invalid figure name {name!r}")
 
+          base_figures = {}
+          for entry in ls_tree(base, "figures/", "-z").split(b"\0"):
+              if not entry:
+                  continue
+              metadata, path_bytes = entry.split(b"\t", 1)
+              _, kind, _ = metadata.split()
+              if kind != b"tree":
+                  continue
+              path = os.fsdecode(path_bytes)
+              name = path.split("/", 1)[1]
+              source = f"{path}/SOURCE.md"
+              source_kind = object_kind(base, source)
+              if source_kind is None:
+                  base_figures[name] = None
+                  continue
+              if source_kind not in REGULAR_BLOBS:
+                  raise SystemExit(f"FAIL qf-figure: {source} is not a regular file at base")
+              invention = source_is_invention(base, source)
+              base_figures[name] = invention
+              if not invention:
+                  head_kind = object_kind(head, path)
+                  if head_kind is None or head_kind[1] != b"tree":
+                      raise SystemExit(f"FAIL qf-figure: gated figure {name} removed or moved in this PR")
+
           selected = []
           for name in candidates:
-              in_base = subprocess.run(
-                  ["git", "-C", str(src), "cat-file", "-e", f"{base}:figures/{name}"],
-                  capture_output=True,
-              ).returncode == 0
-              ref = base if in_base else head
-              has_source = subprocess.run(
-                  ["git", "-C", str(src), "cat-file", "-e", f"{ref}:figures/{name}/SOURCE.md"],
-                  capture_output=True,
-              ).returncode == 0
-              if not has_source:
-                  if in_base:
+              if name in base_figures:
+                  invention = base_figures[name]
+                  if invention is None:
                       print(f"skip {name}: legacy (no SOURCE.md at base)")
                       continue
-                  raise SystemExit(f"FAIL qf-figure: new figure {name} has no SOURCE.md")
-              res = subprocess.run(
-                  ["git", "-C", str(src), "show", f"{ref}:figures/{name}/SOURCE.md"],
-                  text=True,
-                  capture_output=True,
-              )
-              source_text = res.stdout if res.returncode == 0 else ""
-              if is_invention(source_text):
+              else:
+                  source = f"figures/{name}/SOURCE.md"
+                  if object_kind(head, source) not in REGULAR_BLOBS:
+                      raise SystemExit(f"FAIL qf-figure: new figure {name} has no SOURCE.md")
+                  invention = source_is_invention(head, source)
+              if invention:
                   print(f"skip {name}: invention")
               else:
                   selected.append(name)
@@ -191,21 +226,28 @@ jobs:
           cd src
           for name in "${FIGURES[@]}"; do
             test -n "$name" || continue
-            in_base=0
-            in_head=0
-            if git cat-file -e "$BASE_SHA:figures/$name/evidence.toml" 2>/dev/null; then
-              in_base=1
-            fi
-            if git cat-file -e "$HEAD_SHA:figures/$name/evidence.toml" 2>/dev/null; then
-              in_head=1
-            fi
-            if [ "$in_base" -eq 0 ] && [ "$in_head" -eq 0 ]; then
+            manifest="figures/$name/evidence.toml"
+            base_entry="$(git ls-tree "$BASE_SHA" -- "$manifest")" &&
+              head_entry="$(git ls-tree "$HEAD_SHA" -- "$manifest")" || {
+                echo "ERROR qf-figure: git ls-tree failed"
+                exit 2
+              }
+            for entry in "$base_entry" "$head_entry"; do
+              case "$entry" in
+                ""|"100644 blob "*|"100755 blob "*) ;;
+                *)
+                  echo "FAIL qf-figure: figures/$name/evidence.toml is not a regular file"
+                  exit 1
+                  ;;
+              esac
+            done
+            if [ -z "$base_entry" ] && [ -z "$head_entry" ]; then
               echo "FAIL qf-figure: figures/$name/evidence.toml missing"
               exit 1
-            elif [ "$in_base" -eq 1 ] && [ "$in_head" -eq 0 ]; then
+            elif [ -z "$head_entry" ]; then
               echo "FAIL qf-figure: figures/$name/evidence.toml deleted in this PR"
               exit 1
-            elif [ "$in_base" -eq 0 ] && [ "$in_head" -eq 1 ]; then
+            elif [ -z "$base_entry" ]; then
               git show "$HEAD_SHA:figures/$name/evidence.toml" > "../manifests/$name.toml"
             else
               rc=0

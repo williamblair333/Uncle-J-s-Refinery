@@ -686,16 +686,23 @@ def test_deleting_source_md_does_not_opt_out_gated_figure(workflow, tmp_path):
     assert (tmp_path / "figures.list").read_text(encoding="utf-8").splitlines() == ["fig1"]
 
 
-def test_new_figure_without_source_md_fails(workflow, tmp_path):
+@pytest.mark.parametrize("base_blob", [False, True])
+def test_new_figure_without_source_md_fails(workflow, tmp_path, base_blob):
     if not Path("/bin/bash").is_file():
         pytest.skip("/bin/bash is unavailable")
     src = tmp_path / "src"
     _init_git_repo(src)
+    figure = src / "figures" / "new-fig"
+    if base_blob:
+        figure.parent.mkdir()
+        figure.write_text("base blob\n", encoding="utf-8")
     (src / "README.md").write_text("init\n", encoding="utf-8")
     subprocess.run(["git", "add", "."], cwd=src, check=True)
     subprocess.run(["git", "commit", "-q", "-m", "base"], cwd=src, check=True)
     base_sha = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=src, text=True).strip()
 
+    if base_blob:
+        figure.unlink()
     (src / "figures" / "new-fig").mkdir(parents=True)
     (src / "figures" / "new-fig" / "build.mjs").write_text("// new\n", encoding="utf-8")
     subprocess.run(["git", "add", "."], cwd=src, check=True)
@@ -732,18 +739,137 @@ def test_rebuild_all_skips_legacy_figures(workflow, tmp_path):
     assert (tmp_path / "figures.list").read_text(encoding="utf-8").splitlines() == ["normal-fig"]
 
 
-def test_build_check_guards_git_show_with_cat_file_and_has_fail_messages(workflow):
-    build_code = _build_check_code(workflow)
-    show_matches = list(re.finditer(r'git show ("[^"]+"|\S+)', build_code))
-    assert show_matches, "Expected at least one git show in build+check"
-    for match in show_matches:
-        target = match.group(1).strip('"')
-        preceding = build_code[: match.start()]
-        assert f'git cat-file -e "{target}"' in preceding, (
-            f"git show {target!r} must be preceded by git cat-file -e {target!r}"
-        )
+@pytest.mark.parametrize("invention", ["no", "yes"])
+def test_figure_moved_into_legacy_directory(workflow, tmp_path, invention):
+    if not Path("/bin/bash").is_file():
+        pytest.skip("/bin/bash is unavailable")
+    src = tmp_path / "src"
+    _init_git_repo(src)
+    figure = src / "figures" / "fig1"
+    legacy = src / "figures" / "legacy"
+    figure.mkdir(parents=True)
+    legacy.mkdir()
+    (figure / "SOURCE.md").write_text(f"---\ninvention: {invention}\n---\n", encoding="utf-8")
+    (figure / "build.mjs").write_text("// build\n", encoding="utf-8")
+    (legacy / "README.md").write_text("legacy\n", encoding="utf-8")
+    subprocess.run(["git", "add", "."], cwd=src, check=True)
+    subprocess.run(["git", "commit", "-q", "-m", "base"], cwd=src, check=True)
+    base_sha = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=src, text=True).strip()
 
-    assert "FAIL qf-figure: figures/$name/evidence.toml missing" in build_code
-    assert "FAIL qf-figure: figures/$name/evidence.toml deleted in this PR" in build_code
+    subprocess.run(
+        ["git", "mv", "figures/fig1/SOURCE.md", "figures/fig1/build.mjs", "figures/legacy"],
+        cwd=src,
+        check=True,
+    )
+    subprocess.run(["git", "commit", "-q", "-m", "head"], cwd=src, check=True)
+    head_sha = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=src, text=True).strip()
+
+    result = _run_figures_step(workflow, tmp_path, base_sha, head_sha)
+    if invention == "yes":
+        assert result.returncode == 0, result.stderr
+        assert "FAIL" not in result.stdout + result.stderr
+        assert (tmp_path / "figures.list").read_text(encoding="utf-8") == ""
+    else:
+        assert result.returncode == 1
+        assert "FAIL qf-figure: gated figure fig1 removed or moved in this PR" in result.stderr
+
+
+@pytest.mark.parametrize(
+    "base_contents,head_contents,expected,fail_message",
+    [
+        pytest.param("value = 1\n", "value = 1\n", "value = 1\n", None, id="unchanged"),
+        pytest.param("value = 1\n", "value = 2\n", "value = 2\n", None, id="changed"),
+        pytest.param(None, "value = 2\n", "value = 2\n", None, id="added"),
+        pytest.param("value = 1\n", None, None, "deleted in this PR", id="deleted"),
+        pytest.param(None, None, None, "missing", id="missing"),
+    ],
+)
+def test_manifest_loop(workflow, tmp_path, base_contents, head_contents, expected, fail_message):
+    if not Path("/bin/bash").is_file():
+        pytest.skip("/bin/bash is unavailable")
+    src = tmp_path / "src"
+    _init_git_repo(src)
+    manifests = tmp_path / "manifests"
+    manifests.mkdir()
+    manifest = src / "figures" / "fig1" / "evidence.toml"
+    manifest.parent.mkdir(parents=True)
+    refs = {}
+    for ref, contents in (("BASE_SHA", base_contents), ("HEAD_SHA", head_contents)):
+        if contents is not None:
+            manifest.write_text(contents, encoding="utf-8")
+        else:
+            manifest.unlink(missing_ok=True)
+        subprocess.run(["git", "add", "."], cwd=src, check=True)
+        subprocess.run(["git", "commit", "-q", "--allow-empty", "-m", ref], cwd=src, check=True)
+        refs[ref] = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=src, text=True).strip()
+
+    # Distinguish committed contents from the working copy.
+    manifest.parent.mkdir(parents=True, exist_ok=True)
+    manifest.write_text("value = 3\n", encoding="utf-8")
+    build_code = _build_check_code(workflow)
+    start = build_code.index('for name in "${FIGURES[@]}"; do\n')
+    end = build_code.index("\ndone\n", start)
+    loop = build_code[start : end + len("\ndone\n")]
+    result = subprocess.run(
+        ["/bin/bash", "-eu", "-c", "FIGURES=(fig1)\n" + loop],
+        cwd=src,
+        env={**os.environ, **refs},
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+
+    output = manifests / "fig1.toml"
+    if fail_message is None:
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert output.read_text(encoding="utf-8") == expected
+    else:
+        assert result.returncode == 1, result.stdout + result.stderr
+        assert result.stdout.strip() == f"FAIL qf-figure: figures/fig1/evidence.toml {fail_message}"
+        assert not output.exists()
+
+
+def test_manifest_loop_rejects_a_non_file_manifest(workflow, tmp_path):
+    # evidence.toml committed as a directory must FAIL, not be read with git show (a tree listing).
+    if not Path("/bin/bash").is_file():
+        pytest.skip("/bin/bash is unavailable")
+    src = tmp_path / "src"
+    _init_git_repo(src)
+    (tmp_path / "manifests").mkdir()
+    (src / "README.md").write_text("init\n", encoding="utf-8")
+    subprocess.run(["git", "add", "."], cwd=src, check=True)
+    subprocess.run(["git", "commit", "-q", "-m", "base"], cwd=src, check=True)
+    base_sha = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=src, text=True).strip()
+    tree = src / "figures" / "fig1" / "evidence.toml"
+    tree.mkdir(parents=True)
+    (tree / "inner").write_text("value = 1\n", encoding="utf-8")
+    subprocess.run(["git", "add", "."], cwd=src, check=True)
+    subprocess.run(["git", "commit", "-q", "-m", "head"], cwd=src, check=True)
+    head_sha = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=src, text=True).strip()
+
+    build_code = _build_check_code(workflow)
+    start = build_code.index('for name in "${FIGURES[@]}"; do\n')
+    end = build_code.index("\ndone\n", start)
+    loop = build_code[start : end + len("\ndone\n")]
+    result = subprocess.run(
+        ["/bin/bash", "-eu", "-c", "FIGURES=(fig1)\n" + loop],
+        cwd=src,
+        env={**os.environ, "BASE_SHA": base_sha, "HEAD_SHA": head_sha},
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert result.stdout.strip() == "FAIL qf-figure: figures/fig1/evidence.toml is not a regular file"
+    assert not (tmp_path / "manifests" / "fig1.toml").exists()
+
+
+def test_build_check_guards_git_show_with_ls_tree(workflow):
+    build_code = _build_check_code(workflow)
+    for ref in ("BASE_SHA", "HEAD_SHA"):
+        lookup = build_code.index(f'git ls-tree "${ref}" -- "$manifest"')
+        show = build_code.index(f'git show "${ref}:figures/$name/evidence.toml"')
+        assert lookup < show
+
     figures_code = next(s["run"] for s in workflow["jobs"]["figure"]["steps"] if s.get("name") == "figures")
     assert "FAIL qf-figure: new figure {name} has no SOURCE.md" in figures_code
