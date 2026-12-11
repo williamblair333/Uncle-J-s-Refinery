@@ -171,19 +171,13 @@ def test_runner_config_never_gives_jobs_the_daemon(runner):
     )
 
 
-def test_runner_options_do_not_use_host_network(runner):
+def test_runner_options_are_exactly_the_review_mount(runner):
+    # An allowlist, not a denylist: any extra token could bind a parent dir of the daemon socket (`-v=/run:/x`),
+    # switch to host networking or add privileges, and a denylist always misses a spelling (Codex review 12-11).
     tokens = shlex.split(runner["container"].get("options") or "")
-    for index, token in enumerate(tokens):
-        assert token not in ("--network=host", "--net=host"), f"runner options must not set {token}"
-        assert token != "--privileged", "runner options must not pass --privileged"
-        if token in ("--network", "--net") and index + 1 < len(tokens):
-            assert tokens[index + 1] != "host", f"runner options must not set {token} host"
-        if token in ("-v", "--volume", "--mount") and index + 1 < len(tokens):
-            assert "docker.sock" not in tokens[index + 1], (
-                f"runner options {token} must not mount docker.sock"
-            )
-        elif token.startswith(("-v=", "--volume=", "--mount=")) or (token.startswith("-v") and len(token) > 2):
-            assert "docker.sock" not in token, f"runner options {token!r} must not mount docker.sock"
+    assert tokens == ["-v", f"{HOST_DIR}:{JOB_DIR}"], f"runner options must be exactly -v {HOST_DIR}:{JOB_DIR}"
+    # container.network is a separate runner setting; host networking there would bypass the options check.
+    assert runner["container"].get("network", "") in ("", None), "container.network must stay unset (no host network)"
 
 
 def test_review_invocations(workflow):

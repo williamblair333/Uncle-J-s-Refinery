@@ -132,12 +132,12 @@ runs its own HEAD workflow (see below). A job that could reach the daemon could 
 `runner-config.yaml` mounts only the qf-review dir, and `test_deploy.py` fails if the workflow mentions docker
 or adds containers, services or volumes.
 
-`docker_host` must be `"-"`. Any other value, an empty one included, makes the runner mount the daemon socket
-into every job container. That happened here until 2026-12-11: a probe PR (qf-voice run 1981) found
+`docker_host` must be `"-"`. A unix socket path there, or an empty value that resolves to one, makes the runner
+mount the daemon socket into every job container. That happened here until 2026-12-11: a probe PR (qf-voice run 1981) found
 `/var/run/docker.sock` inside a qf-review job. Every job run until then was our own bench or setup work. The
 runner reaches the daemon through `DOCKER_HOST` in its own container instead (`review-runner.sh` sets it), and
-`test_deploy.py` fails unless `docker_host` is `"-"` and the options hold no host network, `--privileged` or
-socket mount. Gate B differs on purpose: its base-commit judge starts an offline sandbox, so its jobs need the
+`test_deploy.py` fails unless `docker_host` is `"-"`, the options are exactly the one qf-review mount, and
+`container.network` is unset. Gate B differs on purpose: its base-commit judge starts an offline sandbox, so its jobs need the
 socket.
 
 **Keep the job image.** `ci-docker-prune-qfgate.timer` (daily, 04:40) removes images older than 7 days that no

@@ -8,3 +8,4 @@
   normal reviews still giving verdicts.
 - Same day: `ci-docker-prune-qfgate.timer` had removed `local/mx-runner:25` at 04:50. Restored (same ID) and
   protected with keeper containers. Gate B keeps its socket by design.
+- Codex review: the lint was a denylist (a `-v=` bind of a parent dir slipped through); now an allowlist, plus container.network unset. Verified red with a planted `-v=/run:/x`.
