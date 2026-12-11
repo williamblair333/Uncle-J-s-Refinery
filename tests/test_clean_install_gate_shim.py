@@ -70,3 +70,11 @@ def test_gate_asserts_both_plugins_and_forwards_the_fail_switch():
     text = GATE.read_text(encoding="utf-8")
     assert "superpowers@claude-plugins-official ralph-loop@claude-code-plugins" in text
     assert '-e GATE_SHIM_PLUGIN_FAIL="${GATE_SHIM_PLUGIN_FAIL:-0}"' in text
+
+
+def test_inside_takes_back_the_shared_uv_cache_before_install():
+    """The host run chowns the uv cache back to the host user; the next run is root in the container, and git
+    in uv's git cache then refuses the repo ("dubious ownership"), failing every run after the first (2026-12-11)."""
+    inside = GATE.read_text(encoding="utf-8").split('if [[ "${1:-}" == "--inside" ]]; then', 1)[1]
+    take = inside.index("chown -R 0:0 /root/.cache/uv")
+    assert take < inside.index("./install.sh --non-interactive")
