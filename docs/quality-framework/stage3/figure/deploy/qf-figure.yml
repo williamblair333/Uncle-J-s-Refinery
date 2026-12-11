@@ -284,11 +284,31 @@ jobs:
               CHROME_PATH="${CHROME_PATH:-}" \
               bash -c 'set -eu; just cad "figures/$1/build.mjs"; just patent "$1"' _ "$name"
           done
-          rc=0
-          pkill -KILL -u builder || rc=$?
-          [ "$rc" -le 1 ] || exit "$rc"
-          sleep 0.2
-          if pgrep -u builder >/dev/null 2>&1; then
+          for ((round=1; round<=5; round++)); do
+            rc=0
+            pkill -KILL -u builder || rc=$?
+            [ "$rc" -le 1 ] || exit "$rc"
+            sleep 0.2
+            rc=0
+            ps_out="$(mktemp)"
+            ps_err="$(mktemp)"
+            ps -L -u builder -o pid=,lwp=,stat=,comm= >"$ps_out" 2>"$ps_err" || rc=$?
+            stdout_bytes="$(wc -c <"$ps_out")"
+            stderr_bytes="$(wc -c <"$ps_err")"
+            threads="$(cat "$ps_out")"
+            rm -f "$ps_out" "$ps_err"
+            # ps exits 1 with empty output when the user has no processes.
+            if [ "$rc" -gt 1 ] || { [ "$rc" -eq 1 ] && { [ "$stdout_bytes" -ne 0 ] || [ "$stderr_bytes" -ne 0 ]; }; }; then
+              echo "ERROR qf-figure: ps failed for builder (rc=$rc)"
+              exit 2
+            fi
+            zombies="$(awk '$3 ~ /^Z/ { count++ } END { print count+0 }' <<< "$threads")"
+            survivors="$(awk 'NF >= 3 && $3 !~ /^Z/' <<< "$threads")"
+            [ -z "$survivors" ] && break
+          done
+          echo "note: $zombies builder zombie thread(s) left"
+          if [ -n "$survivors" ]; then
+            printf '%s\n' "$survivors"
             echo "FAIL qf-figure: builder processes survived"
             exit 2
           fi
@@ -343,11 +363,31 @@ jobs:
               GIT_CONFIG_VALUE_0="$gitdir_abs" \
               python3 -E -s ../judge/check-figure.py "$name" --root . --no-write
           done
-          rc=0
-          pkill -KILL -u checker || rc=$?
-          [ "$rc" -le 1 ] || exit "$rc"
-          sleep 0.2
-          if pgrep -u checker >/dev/null 2>&1; then
+          for ((round=1; round<=5; round++)); do
+            rc=0
+            pkill -KILL -u checker || rc=$?
+            [ "$rc" -le 1 ] || exit "$rc"
+            sleep 0.2
+            rc=0
+            ps_out="$(mktemp)"
+            ps_err="$(mktemp)"
+            ps -L -u checker -o pid=,lwp=,stat=,comm= >"$ps_out" 2>"$ps_err" || rc=$?
+            stdout_bytes="$(wc -c <"$ps_out")"
+            stderr_bytes="$(wc -c <"$ps_err")"
+            threads="$(cat "$ps_out")"
+            rm -f "$ps_out" "$ps_err"
+            # ps exits 1 with empty output when the user has no processes.
+            if [ "$rc" -gt 1 ] || { [ "$rc" -eq 1 ] && { [ "$stdout_bytes" -ne 0 ] || [ "$stderr_bytes" -ne 0 ]; }; }; then
+              echo "ERROR qf-figure: ps failed for checker (rc=$rc)"
+              exit 2
+            fi
+            zombies="$(awk '$3 ~ /^Z/ { count++ } END { print count+0 }' <<< "$threads")"
+            survivors="$(awk 'NF >= 3 && $3 !~ /^Z/' <<< "$threads")"
+            [ -z "$survivors" ] && break
+          done
+          echo "note: $zombies checker zombie thread(s) left"
+          if [ -n "$survivors" ]; then
+            printf '%s\n' "$survivors"
             echo "FAIL qf-figure: checker processes survived"
             exit 2
           fi

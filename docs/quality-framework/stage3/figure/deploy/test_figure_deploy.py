@@ -363,21 +363,91 @@ def test_build_check_phase_ordering(workflow):
     chown_idx = build_code.index("chown -R root:root .\n")
     chmod_idx = build_code.index("chmod -R a-w .\n")
     check_idx = build_code.index("check-figure.py")
-    assert build_done_idx < pkill_idx < chown_idx < chmod_idx < check_idx
-    assert build_code.index("pkill -KILL -u checker") < build_code.index("evidence_gate.py")
+    builder_ps_idx = build_code.index("ps -L -u builder -o pid=,lwp=,stat=,comm=")
+    assert build_done_idx < pkill_idx < builder_ps_idx < chown_idx < chmod_idx < check_idx
+    checker_kill_idx = build_code.index("pkill -KILL -u checker")
+    checker_ps_idx = build_code.index("ps -L -u checker -o pid=,lwp=,stat=,comm=")
+    assert check_idx < checker_kill_idx < checker_ps_idx < build_code.index("evidence_gate.py")
+
+
+def _survivor_check(build_code, user):
+    match = re.search(
+        rf'^for [^\n]*; do\n  rc=0\n  pkill -KILL -u {user} .*?'
+        rf'\ndone\n[^\n]*\nif [^\n]*\n.*?'
+        rf'FAIL qf-figure: {user} processes survived"\n  exit 2\nfi$',
+        build_code,
+        re.MULTILINE | re.DOTALL,
+    )
+    assert match, f"Missing {user} survivor check"
+    return match.group()
 
 
 def test_build_check_kills_builder_and_checker_processes(workflow):
     build_code = _build_check_code(workflow)
     for user in ("builder", "checker"):
         pkill_cmd = f"pkill -KILL -u {user}"
-        pgrep_cmd = f"pgrep -u {user}"
         assert pkill_cmd in build_code
-        assert pgrep_cmd in build_code
-        pgrep_block = build_code[build_code.index(pgrep_cmd) :]
-        assert "exit 2" in re.split(r"\n\s*fi\n", pgrep_block, maxsplit=1)[0]
+        assert f'echo "FAIL qf-figure: {user} processes survived"\n  exit 2' in (
+            _survivor_check(build_code, user)
+        )
         # Once a user's processes are killed, nothing may start as that user again.
         assert f"runuser -u {user}" not in build_code[build_code.index(pkill_cmd) :]
+
+
+@pytest.mark.parametrize("user", ["builder", "checker"])
+@pytest.mark.parametrize(
+    ("processes", "ps_status", "zombies", "survivors"),
+    [
+        ("  123 123 Z chromium\n  456 456 Zs chrome_crashpad\n", 0, 2, []),
+        ("  789 789 S chromium\n", 0, 0, ["  789 789 S chromium"]),
+        ("", 1, 0, []),
+        ("  321 321 T chromium\n", 0, 0, ["  321 321 T chromium"]),
+        ("  654 654 D chromium\n  123 123 Z chromium\n", 0, 1, ["  654 654 D chromium"]),
+        ("  123 123 Z chromium\n  123 124 S chromium\n", 0, 1, ["  123 124 S chromium"]),
+        ("", 2, 0, "ERROR"),
+        ("ERR", 1, 0, "ERROR"),
+        ("unexpected output", 1, 0, "ERROR"),
+        ("\n", 1, 0, "ERROR"),
+    ],
+)
+def test_survivor_check(workflow, tmp_path, user, processes, ps_status, zombies, survivors):
+    # "ERR" represents output on stderr with no stdout.
+    body = "echo 'ps: error' >&2" if processes == "ERR" else f"printf '%s' {shlex.quote(processes)}"
+    kill_log = tmp_path / "kills"
+    stubs = {
+        "pkill": (
+            f'[ "$*" = "-KILL -u {user}" ] || exit 3\n'
+            f"echo kill >> {shlex.quote(str(kill_log))}\nexit 1"
+        ),
+        "sleep": '[ "$*" = "0.2" ]',
+        "ps": (
+            f'[ "$*" = "-L -u {user} -o pid=,lwp=,stat=,comm=" ] || exit 3\n'
+            f"{body}\nexit {ps_status}"
+        ),
+    }
+    for name, script in stubs.items():
+        stub = tmp_path / name
+        stub.write_text(f"#!/bin/sh\n{script}\n", encoding="utf-8")
+        stub.chmod(0o755)
+
+    result = subprocess.run(
+        ["bash", "-euo", "pipefail", "-c", _survivor_check(_build_check_code(workflow), user)],
+        env={**os.environ, "PATH": f"{tmp_path}{os.pathsep}{os.environ['PATH']}", "TMPDIR": str(tmp_path)},
+        capture_output=True,
+        text=True,
+    )
+    assert {path.name for path in tmp_path.iterdir()} == {*stubs, kill_log.name}
+    if survivors == "ERROR":
+        assert kill_log.read_text().splitlines() == ["kill"]
+        assert result.returncode == 2, result.stderr
+        assert result.stdout.splitlines() == [f"ERROR qf-figure: ps failed for {user} (rc={ps_status})"]
+        return
+    expected = [f"note: {zombies} {user} zombie thread(s) left"]
+    if survivors:
+        expected += survivors + [f"FAIL qf-figure: {user} processes survived"]
+    assert kill_log.read_text().splitlines() == ["kill"] * (5 if survivors else 1)
+    assert result.returncode == (2 if survivors else 0), result.stderr
+    assert result.stdout.splitlines() == expected
 
 
 def test_build_check_python_isolation_flags(workflow):
