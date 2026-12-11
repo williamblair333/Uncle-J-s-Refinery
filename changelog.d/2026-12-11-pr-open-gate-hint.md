@@ -1,0 +1,1 @@
+- The PR open command now points to `python3 features/product-quality/first_run_gate.py .` when a passing clean-machine report is required.
