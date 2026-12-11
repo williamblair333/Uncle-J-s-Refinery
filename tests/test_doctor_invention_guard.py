@@ -121,31 +121,25 @@ def test_install_writes_through_settings_symlink(tmp_path):
     assert (target.stat().st_mode & 0o777) == 0o640
 
 
+# The entry the old inline install.sh 5b2 (at 1dea435) wrote, with the Claude dir as <DIR>. Pinned as a
+# literal because CI clones shallow and can't `git show` that commit. Proven equal to the old
+# block's output on 2026-12-11, and to the live install the manager made with it.
+OLD_5B2_GROUP = {"matcher": "*", "hooks": [{
+    "type": "command",
+    "command": '[ -f "$HOME/.config/uj-guards/disabled/invention-guard" ] && exit 0; '
+               "python3 <DIR>/hooks/guardrails/invention-guard.py",
+    "timeout": 10,
+}]}
+
+
 def test_parity_with_old_inline_5b2(tmp_path):
-    text = subprocess.run(
-        ["git", "show", "1dea435:install.sh"],
-        capture_output=True, text=True, check=True, timeout=30, cwd=REPO_ROOT,
-    ).stdout
-    lines = text.splitlines()
-    start = next(i for i, line in enumerate(lines) if "5b2." in line)
-    py_start = next(i for i in range(start, len(lines)) if lines[i].endswith("<<'PY'")) + 1
-    py_end = next(i for i in range(py_start, len(lines)) if lines[i] == "PY")
-    snippet = "\n".join(lines[py_start:py_end]) + "\n"
-
-    old_dir, new_dir = tmp_path / "old_claude", tmp_path / "new_claude"
-    for d in (old_dir, new_dir):
-        d.mkdir()
-        (d / "settings.json").write_text("{}\n", encoding="utf-8")
-
-    subprocess.run([sys.executable, "-", str(old_dir)], input=snippet, text=True, check=True, timeout=30)
+    new_dir = tmp_path / "new_claude"
+    new_dir.mkdir()
+    (new_dir / "settings.json").write_text("{}\n", encoding="utf-8")
     assert run_helper(tmp_path, "install", claude_dir=new_dir).returncode == 0
-
-    def norm(d: Path) -> dict:
-        group = json.loads((d / "settings.json").read_text(encoding="utf-8"))["hooks"]["PreToolUse"][0]
-        group["hooks"][0]["command"] = group["hooks"][0]["command"].replace(str(d), "<DIR>")
-        return group
-
-    assert norm(new_dir) == norm(old_dir)
+    group = json.loads((new_dir / "settings.json").read_text(encoding="utf-8"))["hooks"]["PreToolUse"][0]
+    group["hooks"][0]["command"] = group["hooks"][0]["command"].replace(str(new_dir), "<DIR>")
+    assert group == OLD_5B2_GROUP
 
 
 def test_blocked_regular_file(tmp_path):
