@@ -1,0 +1,7 @@
+# Folders Claude must never read, write, search or index (QF Stage 3, item 3.2b).
+# William, 2026-12-10: invention figures are local only; Claude builds tooling and explainers, never inventions.
+# hooks/guardrails/invention-guard.py denies any tool call whose path-bearing input resolves inside one of these.
+# One absolute path per line; a trailing /* segment matches any single folder name (shell-style glob on that part).
+# If this file is missing or unreadable, the guard fails closed for any call that mentions anatomy-lab.
+/opt/proj/anatomy-lab/inventions
+/opt/proj/worktrees/anatomy-lab*/inventions

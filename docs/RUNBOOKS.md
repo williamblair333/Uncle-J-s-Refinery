@@ -31,6 +31,7 @@ For operators setting up, checking, or removing the Refinery’s quality-framewo
 - [sudo-handoff-check Stop hook](#sudo-handoff-check-stop-hook)
 - [Memweave WAL](#memweave-wal)
 - [Telegram work spool](#telegram-work-spool)
+- [Invention guard](#invention-guard)
 
 ## Must-act alerts
 
@@ -1038,3 +1039,43 @@ Claude may already have acted on the prompt.
 To undo, unset `TG_WORK_SPOOL_DIR` in the poller's cron environment. This
 restores inline execution under the poller's current account. Disable the
 agent timer separately if it should stop consuming jobs already queued.
+
+## Invention guard
+
+`hooks/guardrails/invention-guard.py` keeps Claude out of anatomy-lab's invention folders (QF Stage 3, item 3.2b;
+William 2026-12-10: invention figures are local only). It runs before every tool call and denies any call whose
+path-bearing input reaches a folder listed in `config/invention-roots.txt`. `scripts/invention_guard_bench.py`
+replays real tool calls through it to count denies by rule and measure latency.
+
+### Runbook
+
+#### Get inputs
+
+- The protected folders: `config/invention-roots.txt`, one absolute path per line (a path segment may be a glob).
+- For the bench: Claude Code transcripts under `~/.claude/projects/*/*.jsonl`.
+
+#### Install
+
+`./install.sh` symlinks the hook to `~/.claude/hooks/guardrails/invention-guard.py` and adds one PreToolUse entry
+(matcher `*`, timeout 10 s) to `~/.claude/settings.json`; it is idempotent. By hand: create that symlink, then add
+the same entry under `hooks.PreToolUse` with the command shown in `install.sh` (section 5b2).
+
+#### Configure
+
+Add or remove protected folders in `config/invention-roots.txt` and commit. A missing or unreadable file makes
+the hook deny any call that mentions anatomy-lab. A recursive search from a parent folder passes only when the
+command itself excludes inventions, e.g. `find /opt/proj -name x -not -path '*/inventions/*'` or
+`grep -r --exclude-dir=inventions x /opt/proj`.
+
+#### Verify
+
+- `python3 -m pytest -q tests/test_invention_guard.py` passes.
+- `python3 scripts/invention_guard_bench.py --days 7` reports 0 denies for R1-R4 on ordinary work, and only
+  intended R5 denies (recursive searches without an exclusion); subprocess p95 stays under 50 ms.
+- Live: a Read of a file inside one of the protected folders is denied with a reason that starts `invention-guard R`.
+
+#### Undo
+
+Create the off-switch file named `invention-guard` in the guards' disabled folder (see
+[Guard off switches](#guard-off-switches)) to stop it at once, or remove the PreToolUse entry whose command ends in
+`guardrails/invention-guard.py` from `~/.claude/settings.json` and delete the symlink.
