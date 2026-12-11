@@ -15,6 +15,69 @@ PATCH_PATH = re.compile(r"^\*\*\* (?:Add File|Delete File|Update File|Move to): 
 SHELL_SEPARATORS = {";", "&&", "||", "|", "|&", "&"}
 OPAQUE_WRITERS = {"apply_patch", "patch"}
 INLINE_INTERPRETERS = {"bash", "sh", "dash", "zsh", "ksh", "python", "python3", "perl", "node", "ruby"}
+SHELL_WRAPPERS = {"builtin", "command", "env", "exec", "nohup", "nice", "timeout", "stdbuf"}
+READ_COMMANDS = {"cat", "head", "tail", "ls", "stat", "wc", "grep", "rg", "diff"}
+READ_GIT_COMMANDS = {"diff", "log", "show", "status"}
+REDIRECTS = {">", ">>", "<", "&>", "<>"}
+ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z_0-9]*=")
+
+
+def _unwrap(tokens):
+    args = list(tokens)
+    while args:
+        if ASSIGNMENT.match(args[0]):
+            args.pop(0)
+            continue
+        wrapper = Path(args[0]).name
+        if wrapper not in SHELL_WRAPPERS:
+            return args
+        args.pop(0)
+        if wrapper == "stdbuf":
+            while args and re.fullmatch(r"-[ioe][0-9LKMG]+", args[0]):
+                args.pop(0)
+        if args and args[0] == "--":
+            args.pop(0)
+        if wrapper == "timeout":
+            if not args or not re.fullmatch(r"[0-9.]+[smhd]?", args.pop(0)):
+                return []
+        if args and args[0].startswith("-"):
+            return []
+    return []
+
+
+def _is_read_only(tokens, unwrapped):
+    if not unwrapped or any(token in REDIRECTS or ASSIGNMENT.match(token) for token in tokens):
+        return False
+    executable, *args = unwrapped
+    name = Path(executable).name
+    if executable not in {name, f"/usr/bin/{name}", f"/bin/{name}"}:
+        return False
+    if name == "git":
+        return bool(args and args[0] in READ_GIT_COMMANDS and all(
+            not arg.startswith("-") or arg in {"--", "--short", "--stat", "--oneline",
+                                               "--no-ext-diff", "--no-textconv"}
+            for arg in args[1:]
+        ))
+    return name in READ_COMMANDS and all(
+        not arg.startswith("-") or arg in {"--", "-n", "-l", "-i", "-r", "-R", "-a", "-c", "-F",
+                                          "-E", "-H", "-q", "-s", "-w", "-v", "-u", "--line-number"}
+        for arg in args
+    )
+
+
+def _mentions_guarded_path(tokens, cwd, rules, protected, surfaces):
+    write_patterns = [pattern for kind, pattern in rules if kind == "write_file"]
+    for token in tokens:
+        value = token
+        if "=" in token and (token.startswith("-") or ASSIGNMENT.match(token)):
+            value = token.partition("=")[2]
+        if not value or value in REDIRECTS:
+            continue
+        for path in policy._candidate_paths(value, cwd, require_cwd_for_relative=False):
+            if (path in protected or policy._is_token_path(path) or policy.is_surface(path, surfaces)
+                    or any(policy._matches_pattern(path, pattern) for pattern in write_patterns)):
+                return True
+    return False
 
 
 def _check_shell(command, cwd, rules, protected, surfaces, session):
@@ -28,21 +91,24 @@ def _check_shell(command, cwd, rules, protected, surfaces, session):
     for token in lexer:
         if token in SHELL_SEPARATORS:
             segments.append([])
-        elif token and all(char in ";&|<>()" for char in token) and token not in {
-            ">", ">>", "<", "&>", "<>",
-        }:
+        elif token and all(char in ";&|<>()" for char in token) and token not in REDIRECTS:
             return "Blocked shell command with unsupported operators"
         else:
             segments[-1].append(token)
 
-    for tokens in filter(None, segments):
-        executable = Path(tokens[0]).name
-        args = tokens[1:]
+    commands = [(tokens, _unwrap(tokens)) for tokens in segments if tokens]
+    for tokens, unwrapped in commands:
+        executable = Path(unwrapped[0]).name if unwrapped else ""
+        args = unwrapped[1:]
+        interpreter = executable in INLINE_INTERPRETERS or re.fullmatch(r"python\d+(?:\.\d+)+", executable)
         opaque = (
             executable in OPAQUE_WRITERS
             or executable == "git" and "apply" in args
-            or executable in INLINE_INTERPRETERS
-            and any(re.fullmatch(r"-[A-Za-z]*[ce][A-Za-z]*", arg) for arg in args)
+            or interpreter and any(
+                re.fullmatch(r"-[A-Za-z]*[ce][A-Za-z]*", arg)
+                or arg.partition("=")[0] in {"--eval", "--print", "--command"}
+                for arg in args
+            )
         )
         if opaque or executable in {"eval", "source", "."}:
             return "Blocked shell command whose file operations cannot be inspected"
@@ -68,6 +134,9 @@ def _check_shell(command, cwd, rules, protected, surfaces, session):
                 )
                 if reason:
                     return reason
+    if any(_mentions_guarded_path(tokens, cwd, rules, protected, surfaces) for tokens, _ in commands):
+        if not all(_is_read_only(tokens, unwrapped) for tokens, unwrapped in commands):
+            return "Blocked Bash access to a guarded path outside the read-only allowlist"
     return None
 
 
