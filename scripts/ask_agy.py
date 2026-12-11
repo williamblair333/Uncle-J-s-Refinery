@@ -178,15 +178,69 @@ def _is_command_denied(cmd_spec: str, inp: str) -> bool:
 
 
 # Launchers that run whatever they are handed: allowing one makes the allow list meaningless.
-_LAUNCHERS = {"bash", "sh", "zsh", "dash", "ksh", "fish", "env", "eval", "exec", "source", "."}
+_LAUNCHERS = {"bash", "sh", "zsh", "dash", "ksh", "fish", "env", "eval", "exec", "source", ".",
+              "bats"}  # bats runs arbitrary bash from the .bats file
+
+
+# Wrapper prefixes that don't decide the real command: (value_opts, flag_opts, attached_prefixes, positional_args).
+_WRAPPERS = {
+    "nice": ({"-n", "--adjustment"}, set(), ("-n", "--adjustment="), 0),
+    "ionice": ({"-c", "-n", "--class", "--classdata"}, {"-t", "--ignore"}, ("-c", "-n", "--class=", "--classdata="), 0),
+    "timeout": (
+        {"-s", "-k", "--signal", "--kill-after"},
+        {"--foreground", "--preserve-status", "-v", "--verbose"},
+        ("-s", "-k", "--signal=", "--kill-after="),
+        1,
+    ),
+    "stdbuf": ({"-o", "-e", "-i", "--output", "--error", "--input"}, set(), ("-o", "-e", "-i", "--output=", "--error=", "--input="), 0),
+}
+_ENV_ASSIGN_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
+
+
+def _split_words(inp: str) -> list[str]:
+    try:
+        return shlex.split(inp)
+    except ValueError:  # unbalanced quotes: the plain split is still a fair guess
+        return inp.split()
 
 
 def _first_word(inp: str) -> str:
-    try:
-        words = shlex.split(inp)
-    except ValueError:  # unbalanced quotes: the plain split is still a fair guess
-        words = inp.split()
+    words = _split_words(inp)
     return words[0] if words else ""
+
+
+def _unwrap_command(inp: str) -> list[str]:
+    """Strip leading NAME=value assignments and priority/timeout/stdio wrappers."""
+    words = _split_words(inp)
+    i = 0
+    while i < len(words):
+        w = words[i]
+        if _ENV_ASSIGN_RE.match(w):
+            i += 1
+            continue
+        prog = os.path.basename(w)
+        spec = _WRAPPERS.get(prog)
+        if not spec:
+            break
+        value_opts, flag_opts, attached_prefixes, positional_args = spec
+        i += 1
+        while i < len(words):
+            opt = words[i]
+            if opt == "--":
+                i += 1
+                break
+            if opt in value_opts:
+                i += 2
+            elif (
+                opt in flag_opts
+                or opt.startswith(attached_prefixes)
+                or (prog == "nice" and len(opt) > 1 and opt[0] == "-" and opt[1:].isdigit())
+            ):
+                i += 1
+            else:
+                break
+        i += positional_args
+    return words[i:]
 
 
 def _compute_fix(tool: str | None, inp: str | None) -> str:
@@ -195,17 +249,17 @@ def _compute_fix(tool: str | None, inp: str | None) -> str:
 
     is_command = bool(tool and tool.lower() in ("run_command", "runcommand", "command", "bash", "sh"))
     if is_command and inp:
-        launcher = os.path.basename(_first_word(inp))
-        if launcher in _LAUNCHERS:
-            return (f"command({launcher}) runs any script, so it stays off the allow list; have the "
-                    "project add a just recipe for it and run `just <recipe>` (command(just) is allowed)")
-        words = inp.strip().split()
+        words = _unwrap_command(inp)
         if words:
+            launcher = os.path.basename(words[0])
+            if launcher in _LAUNCHERS:
+                return (f"command({launcher}) runs any script, so it stays off the allow list; have the "
+                        "project add a just recipe for it and run `just <recipe>` (command(just) is allowed)")
             if words[0] in ("git", "uv", "just") and len(words) >= 2:
                 cmd_spec = f"{words[0]} {words[1]}"
             else:
                 cmd_spec = words[0]
-            if _is_command_denied(cmd_spec, inp):
+            if _is_command_denied(cmd_spec, shlex.join(words)):
                 alt = _ALLOWED_ALTERNATIVES.get(cmd_spec)
                 if alt:
                     return f"command({cmd_spec}) is denied on purpose; use {alt}"
