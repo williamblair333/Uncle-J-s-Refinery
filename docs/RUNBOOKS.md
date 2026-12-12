@@ -156,6 +156,13 @@ From an approved live state, run `bash scripts/qf-drift-audit.sh --update-baseli
   `--update-baseline`. Vendored-gate and mirror findings aren't baselined; fix them at the source.
 - `config/qf-drift-vendored.txt` lists the governed route B gate copies (spore). The two canaries are named there in
   a comment and left out on purpose: qf-restore-canary's gate is a stub by design, and qf-at7b-canary is a finished test.
+- **Re-vendoring gates into a consumer (spore):** take each file from Refinery main by blob id (`git update-index
+  --cacheinfo`, then `git checkout --`), so the bytes are identical, and compare the whole `git ls-tree` of the
+  gate folder afterwards. Route B judges a PR with the BASE copy of the consumer's gate folder, so a fix to a gate can't pass
+  its own PR when the old gate flags the files it judges. Vendor the gate fix alone first, and once it's on main,
+  vendor the rest (spore #60, then #59, 12-12). **Never create a waiver with the shared `bill` token:** a waiver
+  needs a review APPROVED by the `bill` account on the PR head, and agents share that token, so an agent approval
+  would be a forged William approval. A waiver also covers the whole check, not single lines.
 - To clear mirror drift, verify the intended destinations. Use break-glass to correct the protected `.quality/mirrors.txt` file or remove an unexpected mirror or add a missing one in Gitea. Rerun `--check`. Updating the baseline does not clear mirror drift.
 
 #### Verify
@@ -1247,6 +1254,57 @@ The guard roots go live when the Refinery main checkout has this change.
 A denied or failed call leaves nothing. To withdraw an approved handoff, William deletes
 `~/qf-handoff/DEST/FIGURE/SHA12/` by hand (`chmod -R u+w` first; the files are read-only). The action-log line stays,
 as it should. To stop all sends, stop the service: `sudo systemctl stop qf-approver` (every call then fails).
+
+## QF approved snapshots
+
+`scripts/qf_approver/approve.py snapshot FIGURE` (code in `scripts/qf_approver/snapshot.py`) turns a checked figure
+into a sealed snapshot that qf-send can send (QF Stage 3, item 3.5). "Approved" means checked, not just copied:
+
+- The PR that last changed the figure on anatomy-lab main must be merged.
+- On that PR's head, the newest "QF figure / figure (pull_request)" and "QF recheck / recheck (pull_request)"
+  statuses must be `success` **and** made by Actions: an empty creator and a target_url pointing at one of the
+  repo's own Actions runs. A status POSTed with a user token carries that user as its creator (checked 12-12 on a canary),
+  and a token POST can set any target_url, so both are required.
+- The figure's folder on main must be the same tree as on that PR head (no edit after the check).
+
+It copies the figure's tracked files from main (`git archive`) into a new snapshot folder under
+`/opt/proj/anatomy-lab/approved/FIGURE/` and prints the folder name, SHA12, which is the first 12 hex of the same manifest hash qf-send
+checks. The folder is created with `mkdir`, so an existing one is never replaced ("already approved"). Files are
+written with O_EXCL and sealed 0444/0555. A failure part-way removes the folder this run made. Snapshots are
+invention-guard roots for every figure: no Claude session can read them; only qf-send does, as a program.
+A figure that changes after approval doesn't touch its old snapshot: sending the old SHA12 is still allowed, on
+purpose (it's the sealed copy William approved). Approving the new version makes a new SHA12.
+
+### Runbook
+
+#### Get inputs
+
+anatomy-lab cloned at `/opt/proj/anatomy-lab` with `origin` on Gitea, a Gitea token (`GITEA_TOKEN` or the git
+credential helper), and a merged figure PR with both QF statuses green.
+
+#### Install
+
+Nothing to install. Run `scripts/qf_approver/approve.py` from the Refinery checkout:
+`python3 /opt/proj/Uncle-J-s-Refinery/scripts/qf_approver/approve.py snapshot memweave`.
+
+#### Configure
+
+- `--repo` (default `/opt/proj/anatomy-lab`), `--remote` (default `origin`), `--gitea` (default
+  `http://10.0.0.100:3000`), `--slug` (default: the bill account's anatomy-lab repo, owner/name).
+- The required contexts are `CONTEXTS` in `scripts/qf_approver/snapshot.py`.
+
+#### Verify
+
+- `python3 -m pytest -q tests/test_qf_approve_snapshot.py tests/test_invention_guard.py tests/test_action_guard.py`
+  passes. The guard tests use the shipped config and real hook payloads: a Read of an approved snapshot is denied,
+  and running qf-send or `scripts/qf_approver/approve.py` snapshot from an anatomy-lab session is allowed.
+- Exit 0 prints SHA12. Exit 1 prints `refused: <reason>` and writes nothing. If every figure is refused with
+  "gate PASS not from CI", check whether a Gitea upgrade changed how Actions statuses show their creator.
+
+#### Undo
+
+William deletes a snapshot by hand: `chmod -R u+w` on the snapshot folder, then remove it. A snapshot already sent
+stays in `~/qf-handoff` and in the action log.
 
 ## Invention guard
 

@@ -365,6 +365,19 @@ def test_ssh_denied_in_lab(call, tmp_path):
     assert call("ssh example.invalid true", cwd=tmp_path) is None
 
 
+@pytest.mark.parametrize("command", [
+    "python3 /opt/proj/Uncle-J-s-Refinery/scripts/qf_approver/send.py memweave a3f09c21be47 attorney"
+    " --repo /opt/proj/anatomy-lab",
+    "python3 /opt/proj/Uncle-J-s-Refinery/scripts/qf_approver/approve.py snapshot memweave",
+])
+def test_shipped_config_allows_the_wrappers_from_a_lab_session(command):
+    # Real roots and push-host files (no test overrides), a real hook payload from an anatomy-lab session.
+    stdin = json.dumps({"tool_name": "Bash", "cwd": "/opt/proj/anatomy-lab", "tool_input": {"command": command}})
+    result = subprocess.run([sys.executable, str(HOOK)], input=stdin, text=True, capture_output=True,
+                            timeout=5, check=True)
+    assert result.stdout == "" and not result.stderr
+
+
 def test_shipped_roots_handoff_is_lab(call, monkeypatch):
     roots = HOOK.parents[2] / "config/action-guard-roots.txt"
     monkeypatch.setenv("ACTION_GUARD_ROOTS_FILE", str(roots))
