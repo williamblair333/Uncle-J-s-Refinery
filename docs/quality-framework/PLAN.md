@@ -232,7 +232,9 @@ session can read:
 - Physical results can only be gated on evidence. A program can't check reality.
 - Design quality is only as good as the exemplars and the reviewers.
 - Codex and agy fail-closed behaviour is untested.
-- The software pack and the 12207 mapping aren't written yet.
+- The software pack and the 12207 mapping are written and manager-accepted (2026-12-05; the mapping uses
+  ISO/IEC/IEEE 12207:2026, 30 processes: 5 covered, 22 partial, 3 ruled out). Both still live only in the local
+  review folder (`stage2/software-pack.md`, `stage4/12207-mapping.md`), so they aren't part of the tracked plan yet.
 
 ## Decisions recorded (William, 2026-12-03)
 
