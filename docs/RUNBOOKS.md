@@ -1080,7 +1080,8 @@ bot token folder `/etc/qf-approver` (root:qf-approver 0750, empty until the appr
 
 #### Install
 
-On the host, William reads the script first, then runs:
+The script is `scripts/qf_approver/deploy/qf-approver-setup.sh`; the unit it installs runs
+`/usr/local/lib/qf-approver/service.py` as qf-approver. On the host, William reads the script first, then runs:
 `sudo bash /opt/proj/Uncle-J-s-Refinery/scripts/qf_approver/deploy/qf-approver-setup.sh`.
 It stops before changing anything if `/usr/bin/python3` is older than 3.11, the unit or the user already exists,
 or any of the unit, `service.py`, `log.py` or `cli.py` differs from its sha256 pin in the script. The output goes to
