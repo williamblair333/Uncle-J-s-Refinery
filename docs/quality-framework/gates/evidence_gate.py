@@ -1,4 +1,9 @@
-"""Compare rebuilt CAD figure evidence with a tracked manifest."""
+"""Compare rebuilt CAD figure evidence with a tracked manifest.
+
+checks.json is {"moved": bool, "views": [{fig, crossings, exploded: bool, labels: [numerals]}]}, no other keys.
+Labels must be in the numerals map; moving parts need an exploded view carrying every numeral.
+With --tracked-numerals the file must equal the canonical bytes of the rebuilt map; the rebuild decides.
+"""
 
 import argparse
 from hashlib import sha256
@@ -196,18 +201,83 @@ def load_json(path, label):
         raise EvidenceError(f"invalid {label} JSON") from None
 
 
-def view_crossings(path):
+def valid_view(view):
+    if not isinstance(view, dict) or set(view) != {"fig", "crossings", "exploded", "labels"}:
+        return False
+    labels = view["labels"]
+    return (
+        is_count(view["fig"]) and is_count(view["crossings"])
+        and type(view["exploded"]) is bool
+        and list_of(labels, lambda v: isinstance(v, str) and CANONICAL_NUMERAL.fullmatch(v) is not None)
+        and len(set(labels)) == len(labels)
+    )
+
+
+def checks_views(path):
     checks = load_json(path, "checks")
-    views = checks.get("views") if isinstance(checks, dict) else None
-    if not isinstance(views, list) or any(
-        not isinstance(view, dict) or not is_count(view.get("fig"))
-        or not is_count(view.get("crossings")) for view in views
-    ):
+    if not isinstance(checks, dict) or set(checks) != {"moved", "views"}:
+        raise EvidenceError("invalid checks JSON")
+    moved, views = checks["moved"], checks["views"]
+    if type(moved) is not bool or not isinstance(views, list) or not all(map(valid_view, views)):
         raise EvidenceError("invalid checks JSON")
     views = sorted(views, key=lambda view: view["fig"])
     if any(view["fig"] != fig for fig, view in enumerate(views, start=1)):
         raise EvidenceError("invalid checks JSON")
-    return [view["crossings"] for view in views]
+    return moved, views
+
+
+def no_symlink_on_path(path):
+    """True when no component of the path (folders included) is a symlink."""
+    absolute = Path(os.path.abspath(path))
+    return os.path.realpath(absolute) == str(absolute)
+
+
+def write_numerals_out(path, build_dir, data):
+    """Write the canonical numerals file atomically, never into the build and never through a symlink."""
+    if not no_symlink_on_path(path.parent) or os.path.islink(path):
+        raise EvidenceError("numerals output path has a symlink")
+    if os.path.lexists(path) and not path.is_file():
+        raise EvidenceError("numerals output is not a regular file")
+    build_real = os.path.realpath(build_dir)
+    out_real = os.path.realpath(path)
+    if out_real == build_real or out_real.startswith(build_real + os.sep):
+        raise EvidenceError("numerals output is inside the build dir")
+    temp = path.with_name(f".{path.name}.tmp-{os.getpid()}")
+    try:
+        with open(temp, "xb") as handle:
+            handle.write(data)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temp, path)
+    finally:
+        if os.path.lexists(temp):
+            os.unlink(temp)
+
+
+def canonical_numerals(mapping):
+    return json.dumps(mapping, sort_keys=True, separators=(",", ":")).encode("utf-8")
+
+
+def check_exploded(mapping, moved, views):
+    for view in views:
+        bad = [label for label in view["labels"] if label not in mapping]
+        if bad:
+            raise EvidenceFailure(
+                f"labels: FIG {view['fig']} labels numeral {min(bad, key=numeral_order)}"
+                " not in the numerals map"
+            )
+    exploded = [view for view in views if view["exploded"]]
+    if moved and not exploded:
+        raise EvidenceFailure("exploded: parts move but no exploded view")
+    for view in exploded:
+        lacking = set(mapping) - set(view["labels"])
+        if lacking:
+            raise EvidenceFailure(
+                f"exploded: FIG {view['fig']} lacks numerals "
+                + ", ".join(sorted(lacking, key=numeral_order))
+            )
+    if not moved and exploded:
+        raise EvidenceFailure(f"exploded: FIG {exploded[0]['fig']} is exploded but no parts move")
 
 
 def numeral_failure(missing=(), extra=()):
@@ -274,7 +344,8 @@ def collect(args, version, manifest=None):
            for index, path in enumerate(sheets, start=1)):
         raise EvidenceFailure("svg: sheets not 1..N")
 
-    crossings = view_crossings(checks_path)
+    moved, views = checks_views(checks_path)
+    crossings = [view["crossings"] for view in views]
     if not crossings:
         raise EvidenceFailure("crossings: no views")
     if any(crossings):
@@ -292,6 +363,7 @@ def collect(args, version, manifest=None):
     if manifest is not None:
         expected = set(manifest["counts"]["numerals"])
         numeral_failure(expected - numerals, numerals - expected)
+    check_exploded(mapping, moved, views)
 
     step_data = step.read_bytes()
     solids = count_solids(step_data)
@@ -305,13 +377,12 @@ def collect(args, version, manifest=None):
     svg_data = [sheet.read_bytes() for sheet in sheets]
     body_data = [body.read_bytes() for body in body_files]
     pages = page_hashes(pdf)
-    canonical_numerals = json.dumps(mapping, sort_keys=True, separators=(",", ":"))
-    return {
+    return mapping, {
         "schema": SCHEMA,
         "render": {"tool": TOOL, "version": version, "dpi": DPI},
         "hashes": {"step": step_hash(step_data),
                    "stl_bodies": [digest(data) for data in body_data],
-                   "numerals": digest(canonical_numerals.encode("utf-8")),
+                   "numerals": digest(canonical_numerals(mapping)),
                    "svg": [digest(data) for data in svg_data], "pdf_pages": pages},
         "counts": {"solids": solids,
                    "bodies": len(body_files),
@@ -355,7 +426,9 @@ def main(argv=None):
     commands = parser.add_subparsers(dest="command", required=True)
     check = commands.add_parser("check")
     check.add_argument("--manifest", required=True, type=Path)
+    check.add_argument("--tracked-numerals", type=Path)
     write = commands.add_parser("write")
+    write.add_argument("--numerals-out", type=Path)
     for command in (check, write):
         command.add_argument("--build-dir", required=True, type=Path)
         command.add_argument("--stem", required=True)
@@ -375,10 +448,21 @@ def main(argv=None):
                 raise EvidenceFailure("render.version: renderer version differs")
             if manifest["render"]["dpi"] != DPI:
                 raise EvidenceFailure(f"render.dpi: expected {DPI}")
-        actual = collect(args, version, manifest)
+        mapping, actual = collect(args, version, manifest)
         if manifest is None:
+            if args.numerals_out is not None:
+                write_numerals_out(args.numerals_out, args.build_dir, canonical_numerals(mapping))
             print(manifest_text(actual))
         else:
+            tracked = args.tracked_numerals
+            if tracked is not None:
+                reject_symlink(tracked, "tracked numerals")
+                if not no_symlink_on_path(tracked):
+                    raise EvidenceError("tracked numerals path has a symlink")
+                if not tracked.is_file():
+                    raise EvidenceError("missing tracked numerals")
+                if tracked.read_bytes() != canonical_numerals(mapping):
+                    raise EvidenceFailure("numerals: tracked numerals.json differs from the build")
             compare(manifest, actual)
             print(f"{PASS} evidence: {actual['counts']['pages']} pages")
         return 0
