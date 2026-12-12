@@ -11,6 +11,10 @@ margins are checked by code in the 3.3 evidence gate, so their columns show "-".
 through Stage 2's `review.py` transport, with the same quota ledger and runaway guard (gate `recheck`).
 Before any call, `check` refuses a figure whose `numerals.json` doesn't match evidence.toml `hashes.numerals`
 (`pin-mismatch`), or whose inputs are symlinks, and a figure with no `SOURCE.md` (`no-spec`).
+Code decides first: if `SOURCE.md`'s front matter has a `numerals:` block, `precheck_n` compares it with
+`numerals.json` and settles unnamed groups (`part-unlabelled`), duplicate names or extra numerals
+(`numeral-extra`), missing numerals (`numeral-missing`) and exact name matches (PASS) with no model call. Those
+records show checker `code` and prompt `-`. Only differing names, or a `SOURCE.md` with no block, go to the model.
 Design note: `~/qf-drop/stage3/3.4-design.md` (approved by the QF manager, 2026-12-12).
 
 ## The rules

@@ -154,7 +154,8 @@ def validate_record(rec):
               and _names(rec["population"])
               and (rec["figure"] is None or _is_str(rec["figure"], _NAME_RE))
               and isinstance(rec["checker"], str)
-              and (rec["checker"] in ("-", "william") or _CHECKER_RE.fullmatch(rec["checker"]))
+              and (rec["checker"] in ("-", "william", "code") or _CHECKER_RE.fullmatch(rec["checker"]))
+              and (rec["checker"] != "code" or rec["prompt"] == "-")
               and all(isinstance(rec[f], str) and rec[f] in _TERNARY
                       for f in ("numerals", "exploded", "sheet"))
               and isinstance(rec["verdict"], str) and rec["verdict"] in _VERDICTS
@@ -310,6 +311,61 @@ def outcome_n(answer):
 
 PIN_MAX_BYTES = 1 << 20
 
+_NUMERAL_LINE_RE = re.compile(r"^\s+(\d{1,4}):\s*(\S.*?)\s*$")
+_NUMERAL_KEY_RE = re.compile(r"\d{1,4}")
+_UNNAMED_RE = re.compile(r"[a-z]+\d+")
+
+
+def source_numerals(text):
+    """The `numerals:` block of SOURCE.md's front matter as {digits: name}, or None if there is none."""
+    lines = text.splitlines()
+    if not lines or lines[0] != "---":
+        return None
+    try:
+        end = lines.index("---", 1)
+    except ValueError:
+        return None
+    front = lines[1:end]
+    if "numerals:" not in front:
+        return None
+    found = {}
+    for line in front[front.index("numerals:") + 1:]:
+        if not line or line[0] not in " \t":
+            break
+        m = _NUMERAL_LINE_RE.match(line)
+        if not m:
+            raise RecheckError("bad numerals block")
+        if m[1] in found:
+            raise RecheckError("duplicate numeral in numerals block")
+        found[m[1]] = m[2]
+    return found
+
+
+def precheck_n(source_text, numerals_bytes):
+    """Decide check N in code where possible: (status, code), or None when a model must judge names."""
+    try:
+        nums = json.loads(numerals_bytes.decode("utf-8"))
+    except (ValueError, RecursionError):
+        return ("ERROR", "malformed")
+    if not (isinstance(nums, dict)
+            and all(isinstance(k, str) and _NUMERAL_KEY_RE.fullmatch(k) and isinstance(v, str)
+                    for k, v in nums.items())):
+        return ("ERROR", "malformed")
+    if any(_UNNAMED_RE.fullmatch(v) for v in nums.values()):
+        return ("FAIL", "part-unlabelled")
+    if len(set(nums.values())) != len(nums):
+        return ("FAIL", "numeral-extra")
+    src = source_numerals(source_text)
+    if src is None:
+        return None
+    if set(nums) - set(src):
+        return ("FAIL", "numeral-extra")
+    if set(src) - set(nums):
+        return ("FAIL", "numeral-missing")
+    if all(nums[k].strip().lower() == src[k].strip().lower() for k in nums):
+        return ("PASS", "-")
+    return None
+
 
 def _read_capped(path, limit):
     with open(path, "rb") as f:
@@ -453,6 +509,16 @@ def check_figure(review_mod, cfg, figdir, nonce_hex):
         return out
     if not pin_ok(figdir, "numerals.json", "evidence.toml", "hashes.numerals"):
         out["code"] = "pin-mismatch"
+        return out
+    try:
+        source_text = _read_capped(figdir / "SOURCE.md", PIN_MAX_BYTES).decode("utf-8")
+        decided = precheck_n(source_text, _read_capped(figdir / "numerals.json", PIN_MAX_BYTES))
+    except (OSError, ValueError, RecheckError):
+        decided = ("ERROR", "malformed")
+    if decided is not None:
+        status, code = decided
+        out.update(verdict=status, code=code, checker="code", prompt="-", reason="",
+                   numerals={"PASS": "yes", "FAIL": "no"}.get(status, "-"))
         return out
     result = dict(gate="recheck", repo=cfg["repo"], pr=cfg["pr"], head=cfg["head"], reviewer="local",
                   model="", run_seconds=0.0, wait_seconds=0.0)
