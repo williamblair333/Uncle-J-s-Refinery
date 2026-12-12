@@ -15,10 +15,15 @@ GENERIC_NAMES = {
 }
 
 
-def git(*args):
+def git(*args, timeout=5):
     return subprocess.run(
-        ["git", *args], capture_output=True, stdin=subprocess.DEVNULL, timeout=5,
+        ["git", *args], capture_output=True, stdin=subprocess.DEVNULL, timeout=timeout,
     )
+
+
+# Network calls in the delete path. A real fetch from Gitea took 10 s on 12-12 (5 s refused every delete);
+# fetch + 2 ls-remote stay under the gate's 100 s timeout.
+NETWORK_TIMEOUT = {"fetch": 30, "ls-remote": 20}
 
 
 def find_base():
@@ -159,7 +164,7 @@ def delete_push(command):
 
 def check_deletions(cwd, remote, names):
     def run(*args):
-        result = git("-C", str(cwd), *args)
+        result = git("-C", str(cwd), *args, timeout=NETWORK_TIMEOUT.get(args[0], 5))
         if result.returncode and result.stderr:
             print(os.fsdecode(result.stderr).strip(), file=sys.stderr)
         return result
