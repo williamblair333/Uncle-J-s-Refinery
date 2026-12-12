@@ -132,6 +132,31 @@ def test_nonfragment_paths_select_referencing_tests(repo, name):
     assert "1 files changed, 1 test files selected" in result.stdout
 
 
+@pytest.mark.parametrize("changed", [
+    "docs/RUNBOOKS.md", "README.md", "CLAUDE.md", "AGENTS.md", "bench/doc-claims-baseline.txt",
+])
+def test_doc_claims_sources_select_its_test(repo, monkeypatch, changed):
+    # f30: a RUNBOOKS-only change skipped test_doc_claims and CI went red (#688, 12-12).
+    (repo / "tests/test_doc_claims.py").write_text("def test_claims(): pass\n")
+    monkeypatch.chdir(repo)
+    assert Path("tests/test_doc_claims.py") in preflight.select_tests({Path(changed)})
+
+
+@pytest.mark.parametrize("changed", ["docs/sub/x.md", "changelog.d/2026-12-12-x.md", "notes.md"])
+def test_other_markdown_does_not_select_doc_claims(repo, monkeypatch, changed):
+    (repo / "tests/test_doc_claims.py").write_text("def test_claims(): pass\n")
+    monkeypatch.chdir(repo)
+    assert Path("tests/test_doc_claims.py") not in preflight.select_tests({Path(changed)})
+
+
+def test_doc_claims_mapping_matches_what_doc_claims_reads():
+    # If doc_claims starts reading other docs, this mapping must follow (pre-mortem f30).
+    source = (REPO / "scripts/doc_claims.py").read_text()
+    for name in ("README.md", "CLAUDE.md", "AGENTS.md"):
+        assert f'"{name}"' in source and name in preflight.DOC_CLAIMS_SOURCES
+    assert '(root / "docs").glob("*.md")' in source
+
+
 def test_conftest_change_selects_all(repo):
     (repo / "tests/conftest.py").write_text("# changed fixtures\n")
     result = run_check(repo)

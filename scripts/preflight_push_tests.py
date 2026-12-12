@@ -57,12 +57,26 @@ def changed_files(base):
     return changed
 
 
+# What scripts/doc_claims.py reads: these root docs plus docs/*.md, and its baseline. test_doc_claims checks every
+# doc, so it mentions none by name and plain reference matching never picked it (f30: #688 went red in CI).
+DOC_CLAIMS_SOURCES = ("README.md", "CLAUDE.md", "AGENTS.md")
+DOC_CLAIMS_BASELINE = Path("bench/doc-claims-baseline.txt")
+DOC_CLAIMS_TEST = Path("tests/test_doc_claims.py")
+
+
+def doc_claims_source(path):
+    return (path.as_posix() in DOC_CLAIMS_SOURCES or path == DOC_CLAIMS_BASELINE
+            or (path.parent == Path("docs") and path.suffix == ".md"))
+
+
 def select_tests(changed):
     tests = {path for path in Path("tests").glob("test_*.py") if path.is_file()}
     if Path("tests/conftest.py") in changed:
         return sorted(tests)
 
     selected = tests & changed
+    if DOC_CLAIMS_TEST in tests and any(doc_claims_source(path) for path in changed):
+        selected.add(DOC_CLAIMS_TEST)
     references = set()
     module_stems = set()
     for path in changed:
