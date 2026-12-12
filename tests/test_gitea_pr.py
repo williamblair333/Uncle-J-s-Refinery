@@ -42,6 +42,7 @@ class RecordedRequest:
 class FakeGiteaState:
     pr_responses: list[dict[str, Any]] = field(default_factory=list)
     status_responses: list[dict[str, Any]] = field(default_factory=list)
+    context_response: tuple[int, Any] = (503, None)
     contents_responses: dict[str, tuple[int, Any]] = field(default_factory=dict)
     branch_shas: dict[str, str] = field(default_factory=lambda: {"main": "base123"})
     branch_responses: dict[str, list[tuple[int, Any]]] = field(default_factory=dict)
@@ -137,6 +138,8 @@ class FakeGiteaServer:
                     if state.status_delays:
                         time.sleep(state.status_delays.pop(0))
                     self._send_json(200, state.next_status())
+                elif parsed.path == STATUS_PATH + "es":
+                    self._send_json(*state.context_response)
                 elif parsed.path.startswith("/api/v1/repos/o/r/branches/"):
                     ref = urllib.parse.unquote(parsed.path.removeprefix("/api/v1/repos/o/r/branches/"))
                     sha = state.branch_shas.get(ref)
@@ -709,6 +712,55 @@ def test_merge_busy_reply(
     )
     pr_reads = [req for req in state.requests if req.path == "/api/v1/repos/o/r/pulls/1"]
     assert len(pr_reads) == 1 + sum(message is not None for message in messages)
+
+
+@pytest.mark.parametrize("ci_state", ["failure", "error", "warning"])
+def test_merge_when_ready_stops_before_next_pr_on_failed_ci(ci_state: str) -> None:
+    state = FakeGiteaState(
+        status_responses=[{"state": ci_state}, {"state": "success"}],
+        context_response=(200, [
+            {"context": "tests", "status": ci_state},
+            {"context": "lint", "status": "warning"},
+            {"context": "build", "status": "success"},
+            {"context": "build", "status": "failure"},
+        ]),
+    )
+    with FakeGiteaServer(state) as srv:
+        proc = run_cli(srv, "merge-when-ready", "1", "2", "--interval", "0", "--deadline", "60")
+    assert proc.returncode == 1
+    assert proc.stdout.strip() == f"PR #1: CI {ci_state}: tests, lint"
+    assert [(r.method, r.path) for r in state.requests] == [
+        ("GET", PR_PATH), ("GET", STATUS_PATH), ("GET", STATUS_PATH + "es"),
+    ]
+
+
+@pytest.mark.parametrize("ci_state", ["failure", "success"])
+def test_merge_when_ready_polls_pending_until_ci_finishes(ci_state: str) -> None:
+    state = FakeGiteaState(status_responses=[
+        {"state": "pending"},
+        {"state": ci_state, "statuses": [{"context": "build", "status": ci_state}]},
+        {"state": "success"},
+    ])
+    with FakeGiteaServer(state) as srv:
+        proc = run_cli(srv, "merge-when-ready", "1", "--interval", "0", "--deadline", "60")
+    assert sum(r.path == STATUS_PATH for r in state.requests) == 2
+    posts = [r.path for r in state.requests if r.method == "POST"]
+    if ci_state == "failure":
+        assert proc.returncode == 1
+        assert proc.stdout.strip() == "PR #1: CI failure: build"
+        assert posts == []
+    else:
+        assert proc.returncode == 0
+        assert posts == [MERGE_PATH]
+
+
+def test_merge_when_ready_reports_failure_even_when_contexts_unavailable() -> None:
+    state = FakeGiteaState(status_responses=[{"state": "failure"}, {"state": "success"}])
+    with FakeGiteaServer(state) as srv:
+        proc = run_cli(srv, "merge-when-ready", "1", "--interval", "0")
+    assert proc.returncode == 1
+    assert proc.stdout.strip() == "PR #1: CI failure"
+    assert not any(r.method == "POST" for r in state.requests)
 
 
 def test_merge_when_ready_polls_through_unmergeable_then_merges() -> None:
