@@ -85,6 +85,7 @@ Every project it prints with a "Waiting on William" / "Blocked" / open-questions
 
 | Source | What to pull |
 | --- | --- |
+| `docs/PRIORITIES.md` | **First.** The top five ranked items, fired triggers, and anything filed in ROADMAP or research-later that it doesn't rank yet (rank it with its rules) |
 | `ROADMAP.md` | `## In Progress` and every `## Planned` item (headings and bold `- **` bullets) |
 | `HANDOFF.md`, **all entries** | "William to", "awaiting", "next session", "pick up", "verify after", "resume" |
 | Auto-memory `project_*.md` | Top-priority and parked projects (e.g. anatomy-lab, local models) — then check their live state |
