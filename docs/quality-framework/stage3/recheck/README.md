@@ -17,9 +17,16 @@ Design note: `~/qf-drop/stage3/3.4-design.md` (approved by the QF manager, 2026-
 - **Seed** = `sha256("qf-recheck/2|repo|PR|BASE|nonce")`. The nonce is 128 random bits the runner makes on its first
   run for a PR+BASE and keeps in the ledger, so the builder can't work out the draw before pushing. The head commit
   isn't in the seed, so amending commits doesn't change the draw.
+- **Recorded first**: the runner writes each draw to the ledger before any review starts. A run that dies halfway
+  still checks every drawn figure next time.
 - **Sticky**: a figure drawn once stays drawn for that PR while it's still in the PR. New figures are drawn 1 in 5
-  among the new ones only. A rebase (new BASE, new nonce) can only add figures to the sample.
-- **After a FAIL**, every figure in the PR is checked.
+  among the new ones only. A rebase (new BASE, new nonce) can only add figures to the sample. When drawn figures
+  leave the PR, the sample is topped up to 1 in 5 of what remains.
+- **After a FAIL**, every figure in the PR is checked. A figure whose latest check anywhere in the repo is FAIL is
+  always in the sample, in any PR, until a later check passes.
+- **Known limits**: a figure is identified by its folder name, so a renamed figure counts as new and is drawn 1 in 5
+  (a FAILED figure is still forced in under its old name). A PR that drops every figure after a FAIL passes as
+  `no-figures`; the FAIL stays on those figures for the next PR that touches them.
 - **Verdicts**: all three checks "yes" is PASS. Any "unsure" is FAIL `unsure` until William clears it. Any "no" is
   FAIL with its code. A malformed answer, a checker that's down or a timeout is ERROR. ERROR is never PASS, and
   merges block.
@@ -45,8 +52,10 @@ python3 recheck.py render-log --ledger L > .quality/recheck-log.md
 python3 recheck.py check-log --ledger L --log .quality/recheck-log.md
 ```
 
-`plan` writes only the nonce record and prints the draw as JSON. Running it twice gives the same draw.
-`record` refuses a record with an unknown verdict or code. Exit codes: 0 ok, 1 `check-log` mismatch, 2 error.
+`plan` (also takes `--head`) writes the nonce record and the draw record, and prints only the mode, sample and
+counts. It never prints the nonce or the seed. Running it twice gives the same draw and adds no second record.
+`record` refuses any record outside the schema: names, hashes, codes and timestamps are all checked, so nothing
+free-form reaches the table. Exit codes: 0 ok, 1 `check-log` mismatch, 2 error.
 
 ### Refresh the repo log by hand
 
@@ -68,5 +77,6 @@ python3 recheck.py check-log --ledger L --log .quality/recheck-log.md
 ```
 
 These are synthetic only: no figure repository content. They cover the seed and draw, the nonce under 12 racing
-processes, the torn-line append, stickiness and rebases, the full check after a FAIL, verdict mapping, pinned inputs
-and every log-mismatch case.
+processes, a refused torn ledger, stickiness, rebases, interrupted runs and top-ups, FAILs within a PR and across the
+repo, schema checks, verdict mapping, pinned inputs and every log-mismatch case. CI runs only `tests/`, so run these
+by hand.

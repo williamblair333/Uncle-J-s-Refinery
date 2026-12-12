@@ -8,4 +8,7 @@
   behind passes; an edited row, an extra row, or a rewritten or lost ledger fails `log-mismatch`.
 - Prompt for the checker (Heretic): numerals vs description per 37 CFR 1.84(p)(5), exploded labels, sheet numbers.
   The reviewer call itself comes in a follow-up PR.
-- 52 tests, synthetic only.
+- After a Codex review: draws are recorded before reviews start, the sample is topped up when drawn figures leave
+  the PR, a figure that last FAILED anywhere in the repo is always drawn, every ledger record is schema-checked,
+  a torn ledger is refused, lines split on LF only, the log compares bytes, and `plan` never prints the nonce.
+- 68 tests, synthetic only.

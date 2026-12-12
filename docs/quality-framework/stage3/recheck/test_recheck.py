@@ -119,11 +119,33 @@ def test_ledger_append_is_one_json_line(tmp_path):
     assert [json.loads(line)["x"] for line in lines] == [1, 2]
 
 
-def test_ledger_append_after_torn_last_line_starts_a_new_line(tmp_path):
+def test_ledger_append_refuses_a_torn_last_line(tmp_path):
+    # Codex review: inserting a newline kept the fragment forever and changed old snapshots' hash.
     p = tmp_path / "l.jsonl"
-    p.write_bytes(b'{"kind": "check", "x": 1}')  # no trailing newline
-    rc.Ledger(p).append({"kind": "check", "x": 2})
-    assert [json.loads(line)["x"] for line in p.read_bytes().splitlines()] == [1, 2]
+    p.write_bytes(b'{"kind": "check", "x": 1}\n{"kind": "ch')
+    before = p.read_bytes()
+    with pytest.raises(rc.RecheckError):
+        rc.Ledger(p).append({"kind": "check", "x": 2})
+    with pytest.raises(rc.RecheckError):
+        rc.Ledger(p).nonce(REPO, PR, BASE)
+    assert p.read_bytes() == before
+
+
+def test_ledger_lines_split_on_lf_only(tmp_path):
+    p = tmp_path / "l.jsonl"
+    p.write_bytes(b'{}\r{}\n')  # a bare CR inside one JSONL line is not a line break
+    with pytest.raises(rc.RecheckError):
+        rc.Ledger(p).read()
+
+
+def test_malformed_nonce_record_is_an_error(tmp_path):
+    for bad in [{}, {"nonce": None}, {"nonce": ""}, {"nonce": False}, {"nonce": "ab" * 15}, {"nonce": "AB" * 16}]:
+        p = tmp_path / "l.jsonl"
+        rec = {"kind": "nonce", "repo": REPO, "pr": PR, "base": BASE, "ts": 1}
+        rec.update(bad)
+        p.write_text(json.dumps(rec) + "\n")
+        with pytest.raises(rc.RecheckError):
+            rc.Ledger(p).nonce(REPO, PR, BASE, rand=fixed(9))
 
 
 def test_unreadable_ledger_line_is_an_error(tmp_path):
@@ -135,9 +157,16 @@ def test_unreadable_ledger_line_is_an_error(tmp_path):
 
 # --- plan: sticky draws, fresh figures, 100% after FAIL, N=0 -------------------------------------------
 
+def draw_rec(sample, population, base=BASE, pr=PR):
+    """The runner records each draw before any review starts (Codex review: an interrupted run lost a draw)."""
+    return {"kind": "draw", "ts": 1765530000, "repo": REPO, "pr": pr, "base": base, "head": "c" * 40,
+            "population": sorted(population), "sample": sorted(sample), "mode": "sample"}
+
+
 def check_rec(figure, population, verdict="PASS", base=BASE, pr=PR):
-    return {"kind": "check", "repo": REPO, "pr": pr, "base": base, "head": "c" * 40,
-            "population": population, "figure": figure, "verdict": verdict}
+    rec = full_check(figure, verdict, "numeral-missing" if verdict == "FAIL" else "-")
+    rec.update(pr=pr, base=base, population=sorted(population), n=len(population))
+    return rec
 
 
 def test_plan_none_when_no_figures():
@@ -165,7 +194,7 @@ def test_plan_sticky_on_new_head_and_rebase():
     pop = [f"f{i}" for i in range(5)]
     first = rc.plan([], REPO, PR, BASE, "ab" * 16, pop)
     drawn = first["sample"][0]
-    entries = [check_rec(drawn, pop)]
+    entries = [draw_rec([drawn], pop)]
     # rebase: new base and nonce, same population -> the drawn figure stays, nothing is swapped out
     later = rc.plan(entries, REPO, PR, BASE2, "cd" * 16, pop)
     assert later["sample"] == [drawn]
@@ -173,7 +202,7 @@ def test_plan_sticky_on_new_head_and_rebase():
 
 def test_plan_new_figures_drawn_among_new_ones_only():
     pop = [f"f{i}" for i in range(5)]
-    entries = [check_rec("f0", pop)]
+    entries = [draw_rec(["f0"], pop)]
     grown = pop + [f"g{i}" for i in range(6)]
     p = rc.plan(entries, REPO, PR, BASE, "ab" * 16, grown)
     new = sorted(set(grown) - set(pop))
@@ -182,8 +211,26 @@ def test_plan_new_figures_drawn_among_new_ones_only():
     assert extra == rc.draw(new, p["seed"], 2)
 
 
+def test_plan_interrupted_run_keeps_every_drawn_figure():
+    pop = [f"f{i}" for i in range(10)]
+    entries = [draw_rec(["f2", "f7"], pop), check_rec("f2", pop)]  # runner died before reviewing f7
+    p = rc.plan(entries, REPO, PR, BASE, "ab" * 16, pop)
+    assert p["sample"] == ["f2", "f7"]
+
+
+def test_plan_tops_up_to_one_in_five_when_drawn_figures_leave():
+    pop = [f"f{i:02d}" for i in range(50)]
+    drawn = pop[:10]
+    entries = [draw_rec(drawn, pop)]
+    now = [f for f in pop if f not in drawn[1:]]  # 41 left, one of them drawn before
+    p = rc.plan(entries, REPO, PR, BASE, "ab" * 16, now)
+    assert len(p["sample"]) == rc.sample_size(41) == 9
+    assert drawn[0] in p["sample"]
+    assert p == rc.plan(entries, REPO, PR, BASE, "ab" * 16, now)
+
+
 def test_plan_sticky_figure_dropped_from_pr_is_not_checked():
-    entries = [check_rec("f0", ["f0", "f1"])]
+    entries = [draw_rec(["f0"], ["f0", "f1"])]
     p = rc.plan(entries, REPO, PR, BASE, "ab" * 16, ["f1"])
     assert "f0" not in p["sample"]
     assert p["sample"] == ["f1"]  # never empty while the population isn't
@@ -196,11 +243,37 @@ def test_plan_full_after_fail():
     assert p["mode"] == "full" and p["sample"] == sorted(pop)
 
 
-def test_plan_ignores_other_prs_history():
+def test_plan_fail_applies_after_a_rebase():
+    pop = [f"f{i}" for i in range(7)]
+    entries = [check_rec("f3", pop, verdict="FAIL", base=BASE)]
+    assert rc.plan(entries, REPO, PR, BASE2, "cd" * 16, pop)["mode"] == "full"
+
+
+def test_plan_other_prs_fail_forces_that_figure_only():
+    # A figure that last FAILED in any PR of the repo is always checked when it appears again
+    # (a new PR can't escape a FAIL by luck of the draw).
     pop = [f"f{i}" for i in range(7)]
     entries = [check_rec("f3", pop, verdict="FAIL", pr=PR + 1)]
     p = rc.plan(entries, REPO, PR, BASE, "ab" * 16, pop)
-    assert p["mode"] == "sample" and len(p["sample"]) == 2
+    assert p["mode"] == "sample" and "f3" in p["sample"] and len(p["sample"]) < len(pop)
+
+
+def test_plan_later_pass_clears_the_forced_figure():
+    pop = [f"f{i}" for i in range(7)]
+    entries = [check_rec("f3", pop, verdict="FAIL", pr=PR + 1), check_rec("f3", pop, pr=PR + 1)]
+    entries[1]["ts"] += 60
+    p = rc.plan(entries, REPO, PR, BASE, "ab" * 16, pop)
+    assert p == rc.plan([], REPO, PR, BASE, "ab" * 16, pop)
+
+
+def test_plan_malformed_history_is_an_error():
+    pop = ["f0", "f1"]
+    for bad in [{"pr": "18"}, {"population": 42}, {"population": "f0f1"}, {"population": [[]]},
+                {"figure": []}, {"repo": None}, {"verdict": "MAYBE"}]:
+        rec = check_rec("f0", pop)
+        rec.update(bad)
+        with pytest.raises(rc.RecheckError):
+            rc.plan([rec], REPO, PR, BASE, "ab" * 16, pop)
 
 
 def test_plan_ignores_nonce_records():
@@ -236,6 +309,19 @@ def test_outcome_unknown_code_or_value_is_error():
 
 def test_outcome_fail_needs_a_fail_code():
     assert rc.outcome(ans(s="no", code="-")) == ("ERROR", "malformed")
+
+
+def test_outcome_pass_needs_dash_code_and_string_values():
+    assert rc.outcome(ans(code="numeral-missing")) == ("ERROR", "malformed")
+    assert rc.outcome(ans(code="checker-down")) == ("ERROR", "malformed")
+    assert rc.outcome(ans(n=[])) == ("ERROR", "malformed")
+    assert rc.outcome(ans(code={})) == ("ERROR", "malformed")
+
+
+def test_population_refuses_names_that_break_a_table_row():
+    for bad in ["figures/a b/x", "figures/a|b/x", "figures/.hidden/x", "figures/a\nb/x"]:
+        with pytest.raises(rc.RecheckError):
+            rc.figures_changed([bad])
 
 
 def test_reason_codes_cover_the_design_list():
@@ -327,10 +413,52 @@ def test_check_log_behind_copy_passes(tmp_path):
     assert rc.check_log(old, p) == (True, "-")
 
 
-def test_check_log_empty_copy_passes(tmp_path):
+def test_check_log_missing_copy_passes_but_blank_copy_fails(tmp_path):
     p = tmp_path / "l.jsonl"
     write_ledger(p, [full_check("a")])
-    assert rc.check_log("", p) == (True, "-")
+    assert rc.check_log(None, p) == (True, "-")  # no copy yet: behind
+    for blank in ["", " ", "\n\t\n"]:
+        assert rc.check_log(blank, p) == (False, "log-mismatch")
+
+
+def test_check_log_zero_line_render_passes(tmp_path):
+    p = tmp_path / "l.jsonl"
+    p.write_bytes(b"")
+    zero = rc.render_log(p)
+    write_ledger(p, [full_check("a")])
+    assert rc.check_log(zero, p) == (True, "-")
+
+
+def test_check_log_crlf_copy_fails(tmp_path):
+    p = tmp_path / "l.jsonl"
+    write_ledger(p, [full_check("a")])
+    assert rc.check_log(rc.render_log(p).replace("\n", "\r\n"), p) == (False, "log-mismatch")
+
+
+def test_check_log_huge_line_count_is_a_mismatch(tmp_path):
+    p = tmp_path / "l.jsonl"
+    write_ledger(p, [full_check("a")])
+    text = rc.render_log(p).replace("lines=1 ", "lines=" + "9" * 5000 + " ")
+    assert rc.check_log(text, p) == (False, "log-mismatch")
+
+
+def test_check_log_invalid_record_in_prefix_is_a_mismatch(tmp_path):
+    p = tmp_path / "l.jsonl"
+    bad = full_check("a")
+    bad["checker"] = "free text | with a pipe"
+    write_ledger(p, [bad])
+    assert rc.check_log("# QF re-check log\n", p) == (False, "log-mismatch")
+    with pytest.raises(rc.RecheckError):
+        rc.render_log(p)
+
+
+def test_render_row_refuses_fields_outside_their_schema():
+    for key, value in [("figure", "A | B"), ("checker", "anything else"), ("ts", None), ("ts", 10 ** 30),
+                       ("numerals", "maybe"), ("seed", "zz"), ("figure", ["a"])]:
+        rec = full_check("a")
+        rec[key] = value
+        with pytest.raises(rc.RecheckError):
+            rc.render_row(rec)
 
 
 def test_check_log_edited_row_fails(tmp_path):
@@ -361,17 +489,24 @@ def test_check_log_rewritten_ledger_fails(tmp_path):
     assert rc.check_log(text, p) == (False, "log-mismatch")
 
 
-def test_cli_plan_writes_only_a_nonce_and_is_stable(tmp_path, capsys):
+def test_cli_plan_records_the_draw_once_and_never_prints_the_nonce(tmp_path, capsys):
     led, changed = tmp_path / "l.jsonl", tmp_path / "changed.txt"
     changed.write_text("figures/a/x\nfigures/b/y\nREADME.md\n")
     argv = ["plan", "--ledger", str(led), "--repo", REPO, "--pr", str(PR), "--base", BASE,
-            "--changed", str(changed)]
+            "--head", "c" * 40, "--changed", str(changed)]
     assert rc.main(argv) == 0
-    first = json.loads(capsys.readouterr().out)
+    out1 = capsys.readouterr().out
     assert rc.main(argv) == 0
-    second = json.loads(capsys.readouterr().out)
-    assert first == second and first["population"] == ["a", "b"] and len(first["sample"]) == 1
-    assert [r["kind"] for r in rc.Ledger(led).read()] == ["nonce"]
+    out2 = capsys.readouterr().out
+    first = json.loads(out1)
+    assert first == json.loads(out2)
+    assert set(first) == {"mode", "sample", "n", "k"}
+    assert first["n"] == 2 and len(first["sample"]) == 1
+    recs = rc.Ledger(led).read()
+    assert [r["kind"] for r in recs] == ["nonce", "draw"]
+    nonce, seed = recs[0]["nonce"], recs[1].get("seed", "")
+    assert nonce[:8] not in out1 and (not seed or seed[:8] not in out1)
+    assert recs[1]["sample"] == first["sample"] and recs[1]["population"] == ["a", "b"]
 
 
 def test_cli_record_validates_then_appends(tmp_path):
@@ -391,6 +526,25 @@ def test_cli_check_log_exit_codes(tmp_path, capsys):
     log.write_text(rc.render_log(led).replace("PASS", "FAIL"))
     assert rc.main(["check-log", "--ledger", str(led), "--log", str(log)]) == 1
     assert capsys.readouterr().out.strip().endswith("log-mismatch")
+    log.write_bytes(rc.render_log(led).replace("\n", "\r\n").encode())  # no newline translation on read
+    assert rc.main(["check-log", "--ledger", str(led), "--log", str(log)]) == 1
+
+
+def test_cli_record_refuses_bad_schema(tmp_path):
+    led, rec = tmp_path / "l.jsonl", tmp_path / "rec.json"
+    for key, value in [("pr", "18"), ("repo", None), ("population", "ab"), ("ts", 10 ** 30),
+                       ("code", []), ("verdict", "PASS "), ("checker", "x | y")]:
+        r = full_check("a")
+        r[key] = value
+        rec.write_text(json.dumps(r))
+        assert rc.main(["record", "--ledger", str(led), "--record", str(rec)]) == 2
+    assert not led.exists() or rc.Ledger(led).read() == []
+
+
+def test_cli_deeply_nested_record_is_a_clean_error(tmp_path):
+    led, rec = tmp_path / "l.jsonl", tmp_path / "rec.json"
+    rec.write_text("[" * 100000 + "]" * 100000)
+    assert rc.main(["record", "--ledger", str(led), "--record", str(rec)]) == 2
 
 
 def test_check_log_lost_ledger_fails(tmp_path):
