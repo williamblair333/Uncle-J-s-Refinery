@@ -44,7 +44,7 @@ The following callers send William a Telegram message through `scripts/qf-alert.
 
 | Caller | Trigger | Silence the job |
 | --- | --- | --- |
-| `scripts/qf-drift-audit.sh` | A normal audit finds branch protection or runner drift, or fails. Check and baseline-update modes suppress alerts. | Add `qf-drift-audit` to the off-switch file. |
+| `scripts/qf-drift-audit.sh` | A normal audit finds branch protection, runner, vendored gate or push mirror drift, or fails. Check and baseline-update modes suppress alerts. | Add `qf-drift-audit` to the off-switch file. |
 | `scripts/qf-break-glass-audit.sh` | Newly flagged merges with a protected file, missing successful status at merge time, or saved break-glass record. Audit failures also alert, including failures during seeding. | Add `qf-break-glass-audit` for normal runs. Avoid seeding while silenced. |
 | `scripts/qf_rate_limits.py` | L2: a backend’s trailing streak reaches five consecutive status errors. L4: zero events (blocked plus allowed) for a guard in the last seven days, when its median over the four weeks before is at least ten (the guard has gone silent). Pages are deduplicated by ISO week, limit and name after a successful send. Corrupt feeds also alert during normal runs. | Add `qf-rate-limits`. |
 | `scripts/qf_weekly_digest.py` | An explicitly requested summary send for a week without a sent marker, or a forced resend. The installed line writes reports only. | Add `qf-weekly-digest`, or omit the send options to keep reports. |
@@ -144,6 +144,9 @@ From an approved live state, run `bash scripts/qf-drift-audit.sh --update-baseli
 - `QF_DRIFT_GITEA` defaults to `http://10.0.0.100:3000` for API reads. The wrapper credential lookup uses the fixed host even if the API URL is overridden. `QF_DRIFT_OWNER` defaults to `bill`.
 - `QF_DRIFT_RUNNERS_CMD` defaults to the Docker command in the source, which queries the non-deleted action runners in the read-only database. An override is shell-split, runs without the token and supplies inventory as one row per line.
 - `QF_DRIFT_REPOS` defaults to reading `config/qf-drift-repos.txt`. An override is a comma-separated repo list. The file uses one bare repo name per line, strips inline comments after # and ignores blank lines. Empty or unreadable config falls back to Uncle-J-s-Refinery and spore.
+- List one owner/name per line in `config/qf-drift-mirrors.txt` to check push mirrors. The token needs admin read on each listed repo. An empty or comment-only list skips the check.
+- The audit compares live push mirrors with `.quality/mirrors.txt` on `main`. A missing file means no expected mirrors. Use one address per line. Blank lines and `#` comments (including trailing comments) are ignored. Only the host is lowercased. The comparison strips the scheme, credentials, trailing slash and `.git`.
+- To clear mirror drift, verify the intended destinations. Use break-glass to correct the protected `.quality/mirrors.txt` file or remove an unexpected mirror or add a missing one in Gitea. Rerun `--check`. Updating the baseline does not clear mirror drift.
 
 #### Verify
 

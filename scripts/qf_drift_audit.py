@@ -1,4 +1,4 @@
-"""Audit Gitea branch protections and runner inventory against a baseline, and check vendored gates."""
+"""Audit Gitea branch protections and runner inventory against a baseline, and check vendored gates and push mirrors."""
 
 import argparse
 from base64 import b64decode
@@ -13,7 +13,7 @@ import shlex
 import subprocess
 import tempfile
 from urllib.error import HTTPError
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 
@@ -34,6 +34,12 @@ RUNNERS_CMD = [
 
 class AuditError(Exception):
     """A reportable error whose message contains no raw source data."""
+
+
+class GiteaHTTPError(AuditError):
+    def __init__(self, section, code):
+        super().__init__(f"{section}: HTTP {code}")
+        self.code = code
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -84,7 +90,7 @@ def gitea_json(repo, path, token, section):
             return json.load(response)
     except HTTPError as error:
         error.close()
-        raise AuditError(f"{section}: HTTP {error.code}") from None
+        raise GiteaHTTPError(section, error.code) from None
     except (OSError, HTTPException, ValueError, TypeError, AttributeError, KeyError, RecursionError):
         raise AuditError(section) from None
 
@@ -293,6 +299,7 @@ def save_baseline(baseline, files, token):
 
 
 REPOS_FILE = ROOT / "config" / "qf-drift-repos.txt"
+MIRRORS_FILE = ROOT / "config" / "qf-drift-mirrors.txt"
 VENDORED_FILE = ROOT / "config" / "qf-drift-vendored.txt"
 
 
@@ -315,6 +322,61 @@ def configured_vendored():
                     if (entry := line.split("#", 1)[0].strip()))
     except (OSError, ValueError, argparse.ArgumentTypeError):
         raise AuditError("config/qf-drift-vendored.txt unreadable") from None
+
+
+def configured_mirrors():
+    try:
+        lines = MIRRORS_FILE.read_text(encoding="utf-8").splitlines()
+        repos = [entry for line in lines if (entry := line.split("#", 1)[0].strip())]
+        if not all(re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repo) for repo in repos):
+            raise ValueError
+        return list(dict.fromkeys(repos))
+    except (OSError, ValueError):
+        raise AuditError("config/qf-drift-mirrors.txt unreadable") from None
+
+
+def mirror_address(value):
+    address = value.strip()
+    url = urlsplit(address if "://" in address else "//" + address)
+    path = url.path.rstrip("/").removesuffix(".git")
+    if not re.fullmatch(r"[A-Za-z0-9.-]+", url.hostname or "") or not re.fullmatch(
+            r"/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", path):
+        raise ValueError
+    return url.hostname.lower() + path
+
+
+def compare_mirrors(repos, token):
+    for repo in repos:
+        section = f"{repo} push mirrors unreadable"
+        try:
+            mirrors = gitea_json(repo, "push_mirrors", token, section)
+            if not isinstance(mirrors, list):
+                raise ValueError
+            live = {mirror_address(item["remote_address"]) for item in mirrors}
+        except GiteaHTTPError as error:
+            if error.code in (401, 403):
+                raise AuditError(f"token lacks admin read for {repo}") from None
+            raise
+        except (ValueError, TypeError, AttributeError, KeyError):
+            raise AuditError(section) from None
+
+        section = f"{repo} mirrors.txt unreadable"
+        try:
+            file = gitea_json(repo, "contents/.quality/mirrors.txt?ref=main", token, section)
+            content = b64decode("".join(file["content"].split()), validate=True).decode("utf-8")
+            listed = {mirror_address(entry) for line in content.splitlines()
+                      if (entry := line.split("#", 1)[0].strip())}
+        except GiteaHTTPError as error:
+            if error.code != 404:
+                raise
+            listed = set()
+        except (ValueError, TypeError, AttributeError, KeyError):
+            raise AuditError(section) from None
+
+        if live != listed:
+            extra = ", ".join(sorted(live - listed)) or "-"
+            missing = ", ".join(sorted(listed - live)) or "-"
+            yield f"mirror drift {repo}: live not in mirrors.txt: {extra}; listed but not live: {missing}"
 
 
 def configured_repos():
@@ -373,6 +435,7 @@ def audit(update, token, vendored=()):
         findings.append(f"runners: +{len(added)} -{len(removed)} (names: {', '.join(names)})")
     gate_findings, info = compare_vendored(governed, vendored, token)
     findings.extend(gate_findings)
+    findings.extend(compare_mirrors(configured_mirrors(), token))
     return findings + info, len(findings), len(added), len(removed)
 
 
