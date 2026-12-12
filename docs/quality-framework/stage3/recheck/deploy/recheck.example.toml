@@ -1,0 +1,25 @@
+# Copy to .quality/recheck.toml. The re-check never uses a cloud model.
+reviewer = "local"
+
+[local]
+# Clear socket to use url instead. The local URL is the server base.
+socket = "/run/qf-review/heretic.sock"
+url = "http://127.0.0.1:8090"
+model = "heretic"
+timeout = 600    # Seconds per call.
+json_schema = true
+busy_retries = 2
+busy_backoff = [30, 90]  # Seconds before each busy retry.
+busy_poll = 15           # Seconds between /slots polls.
+max_wait = 900           # Seconds allowed for each slot preflight.
+
+[quota]
+# Every reviewer call is logged before it is made, including retries.
+cloud_per_pr = 0
+cloud_per_week = 0
+# Local attempts per repo/PR/head include all sampled figures and retries.
+local_per_head = 3
+
+[limits]
+max_diff_bytes = 60000
+max_doc_bytes = 60000

@@ -85,6 +85,31 @@ free-form reaches the table. Exit codes: 0 ok, 1 `check-log` mismatch, 2 error.
 
 **Undo:** revert that commit. The ledger itself is never edited by hand.
 
+## Deploy
+
+1. In the figure repository, vendor `recheck.py` and `prompts/recheck.md` under `.quality/recheck/`.
+   Copy [Stage 2's review.py](../../stage2/review/review.py) to `.quality/review/review.py` and
+   [recheck.example.toml](deploy/recheck.example.toml) to `.quality/recheck.toml`. Land these files
+   on the base branch first. The workflow loads the judge and its configuration from BASE.
+2. Copy [qf-recheck.yml](deploy/qf-recheck.yml) verbatim to `.gitea/workflows/qf-recheck.yml`.
+   This protected path requires a break-glass merge.
+3. Use a repo-level `qf-review` runner registered to the figure repository with the
+   [Stage 2 runner configuration](../../stage2/review/deploy/runner-config.yaml). The Stage 2
+   script lives in the QF operator's drop folder outside this repository. For the `anatomy`
+   instance, run the following commands in order.
+
+   ```sh
+   review-runner.sh up anatomy
+   review-runner.sh status anatomy
+   review-runner.sh status
+   ```
+
+   Confirm that the anatomy runner is online and that the last command still shows qf-voice online.
+   To undo the anatomy runner startup, run `review-runner.sh down anatomy`.
+4. Log the ledger permission probe and two proof batches in order, a real FAIL followed by a real
+   PASS. Only after all three results are logged, require `QF recheck / recheck (pull_request)`
+   in branch protection.
+
 ## Tests
 
 ```
