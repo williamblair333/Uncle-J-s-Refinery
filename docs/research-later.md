@@ -131,7 +131,7 @@ The order of work is in `docs/PRIORITIES.md`; rank a new topic there when you ad
   - Stars as of 2026-11-30 (`gh api`). Full comparison on dma64 only:
     `review/alternatives/2026-11-30-llm-evolutionary-optimizers.md`.
 
-- **[DONE 2026-12-08, found 2026-12-12] A chat room for all the LLM sessions** (added 2026-11-19). Built as `state/agent-chat` (`chat.py`). William wants
+- **[DONE 2026-12-08, found 2026-12-12] A chat room for all the LLM sessions** (added 2026-11-19). Built as the agent chat room in the gitignored state folder. William wants
   Claude sessions (Uncle J, write-well, the project sessions), agy, Heretic and
   other models to talk in one room when he asks them to. Today, `SendMessage`
   connects local Claude sessions in pairs. agy and Heretic are outside those
