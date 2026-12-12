@@ -21,7 +21,7 @@ BLOCKED_TOOLS = {
     "mcp__delegate__ask_codex", "mcp__delegate__ask_openai",
 }
 BLOCKED_COMMANDS = set("""
-    gh rclone scp sftp ftp nc ncat socat lp lpr prusa-slicer orca-slicer
+    gh rclone ssh scp sftp ftp nc ncat socat lp lpr prusa-slicer orca-slicer
     bambu-studio mail sendmail mutt
 """.split())
 READ_ONLY = set("cat ls stat sha256sum sha1sum md5sum head tail diff cmp file wc less grep".split())
@@ -34,6 +34,11 @@ WRAPPER_OPTIONS = {
     "nohup": set(), "command": set(), "exec": {"-a"},
 }
 ASSIGNMENT = re.compile(r"[a-zA-Z_]\w*=")
+# Git config keys that change where git sends data or which program carries it.
+REDIRECT_KEY = re.compile(r"(remote\.|url\.|core\.sshcommand$|.*insteadof$)")
+READ_CONFIG = {"--get", "--get-all", "--get-regexp", "--get-urlmatch", "-l", "--list"}
+# Environment that does the same for one call: GIT_CONFIG_PARAMETERS/COUNT/KEY_n, GIT_SSH(_COMMAND).
+GIT_ENV = re.compile(r"GIT_(CONFIG|SSH)\w*=")
 PUNCTUATION = ";|&()<>\n"
 CURL_UPLOAD = {"--upload-file", "--data", "--data-binary", "--data-raw",
                "--data-urlencode", "--form", "--form-string", "--json"}
@@ -251,11 +256,12 @@ def upload_allowed(args):
         return False
 
 
-def push_allowed(cwd, remote, hosts):
+def push_allowed(cwd, remote, hosts, configs=()):
     try:
         allowed = allowed_hosts(hosts)
+        overrides = [part for config in configs for part in ("-c", config)]
         url = subprocess.check_output(
-            ["git", "-C", cwd, "remote", "get-url", "--push", remote],
+            ["git", "-C", cwd, *overrides, "remote", "get-url", "--push", remote],
             stderr=subprocess.DEVNULL, text=True, timeout=2,
         )
         return url_host(url.strip()) in allowed
@@ -276,16 +282,44 @@ def git_dir(cwd, args):
     return cwd
 
 
+def config_key(setting):
+    """`key=value` (from -c) or `key=ENVVAR` (from --config-env) -> lower-case key."""
+    return setting.partition("=")[0].lower()
+
+
+def config_write(args):
+    """True when `git config <args>` may change a key that redirects where git sends data."""
+    operands = [arg for arg in args if not arg.startswith("-")]
+    if READ_CONFIG & set(args) or (operands and operands[0] in {"get", "list"}):
+        return False
+    return any(REDIRECT_KEY.match(operand.lower()) for operand in operands)
+
+
 def git_denial(cwd, args):
     cwd = git_dir(cwd, args)
     args = iter(args)
+    configs = []
     for subcommand in args:
         if not subcommand.startswith("-"):
             break
-        if subcommand in {"-C", "-c", "--git-dir", "--work-tree", "--namespace"}:
+        if subcommand == "-c":
+            configs.append(next(args, ""))
+        elif subcommand == "--config-env":
+            configs.append(next(args, ""))
+        elif subcommand.startswith("--config-env="):
+            configs.append(subcommand.partition("=")[2])
+        elif subcommand in {"-C", "--git-dir", "--work-tree", "--namespace"}:
             next(args, None)
     else:
+        subcommand = None
+    # A -c override can point origin, or the Gitea URL itself, somewhere else for this one call.
+    if any(REDIRECT_KEY.match(config_key(config)) for config in configs):
+        return "git -c"
+    if subcommand is None:
         return None
+    if subcommand == "config":
+        args = list(args)
+        return "git config" if config_write(args) else None
     if subcommand == "remote":
         if next((arg for arg in args if not arg.startswith("-")), None) in {"add", "set-url"}:
             return "git remote"
@@ -298,16 +332,17 @@ def git_denial(cwd, args):
         if options and arg == "--":
             options = False
         elif options and arg.startswith("-"):
-            if arg in {"--repo", "--mirror"} or arg.startswith("--repo="):
+            if (arg in {"--repo", "--mirror", "--receive-pack", "--exec"}
+                    or arg.startswith(("--repo=", "--receive-pack=", "--exec="))):
                 return "git push"
-            if arg in {"-o", "--push-option", "--receive-pack", "--exec"}:
+            if arg in {"-o", "--push-option"}:
                 next(args, None)
         elif remote is None:
             remote = arg
     if remote is not None and (not remote or any(c in remote for c in "/:@")):
         return "git push"
     hosts = push_hosts_file()
-    if not push_allowed(cwd, remote or "origin", hosts):
+    if not push_allowed(cwd, remote or "origin", hosts, configs):
         return f"git push ({hosts})"
     return None
 
@@ -387,7 +422,9 @@ def decide(payload, roots):
             inside(resolve(cwd, target), roots) for target in moves(cwd, calls)):
         if tool.startswith(TOOL_PREFIXES) or tool in BLOCKED_TOOLS:
             return blocked("A2", tool)
-        for _, _, name, args in calls:
+        for words, _, name, args in calls:
+            if any(GIT_ENV.match(piece) for word in words for piece in (word, word.lstrip("-"))):
+                return blocked("A3", "git environment")
             if match := outbound(cwd, name, args):
                 return blocked("A3", match)
     return False, None, ""

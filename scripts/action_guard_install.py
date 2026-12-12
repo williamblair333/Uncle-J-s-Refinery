@@ -136,37 +136,70 @@ def install(base):
         changed = True
     if changed:
         data.setdefault("hooks", {})["PreToolUse"] = updated_groups
-        target = settings.resolve() if settings.is_symlink() else settings
-        mode = stat.S_IMODE(target.stat().st_mode) if target.exists() else 0o600
-        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=target.parent, delete=False) as output:
-            temporary = Path(output.name)
-            try:
-                os.fchmod(output.fileno(), mode)
-                json.dump(data, output, indent=2)
-                output.write("\n")
-                output.flush()
-                temporary.replace(target)
-            finally:
-                temporary.unlink(missing_ok=True)
+        write_settings(settings, data)
     seed_hosts()
     return check(base)
 
 
+def write_settings(settings, data):
+    target = settings.resolve() if settings.is_symlink() else settings
+    mode = stat.S_IMODE(target.stat().st_mode) if target.exists() else 0o600
+    with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=target.parent, delete=False) as output:
+        temporary = Path(output.name)
+        try:
+            os.fchmod(output.fileno(), mode)
+            json.dump(data, output, indent=2)
+            output.write("\n")
+            output.flush()
+            temporary.replace(target)
+        finally:
+            temporary.unlink(missing_ok=True)
+
+
+def uninstall(base):
+    """Remove every action-guard PreToolUse entry and our symlink. The push-hosts file stays."""
+    settings = base / "settings.json"
+    try:
+        data = load(settings)
+    except (ValueError, AttributeError, TypeError):
+        return "unreadable"
+    link = link_path(base)
+    if link.exists() and not link.is_symlink():
+        return "blocked"
+    groups = data.get("hooks", {}).get("PreToolUse", [])
+    updated_groups = []
+    for group in groups:
+        hooks = group.get("hooks", [])
+        kept = [hook for hook in hooks
+                if not (isinstance(hook.get("command"), str) and MARKER in hook["command"])]
+        if len(kept) == len(hooks):
+            updated_groups.append(group)
+        elif kept:
+            updated_groups.append({**group, "hooks": kept})
+    if updated_groups != groups:
+        data["hooks"]["PreToolUse"] = updated_groups
+        write_settings(settings, data)
+    if link.is_symlink():
+        link.unlink()
+    return "removed" if check(base) == "missing" else check(base)
+
+
 def main(argv):
-    if len(argv) != 2 or argv[1] not in ("check", "install"):
-        print("usage: action_guard_install.py check|install", file=sys.stderr)
+    actions = ("check", "install", "uninstall")
+    if len(argv) != 2 or argv[1] not in actions:
+        print("usage: action_guard_install.py check|install|uninstall", file=sys.stderr)
         return 2
     base = claude_dir()
-    if argv[1] == "install":
+    if argv[1] == "check":
+        state = check(base)
+    else:
         try:
-            state = install(base)
+            state = install(base) if argv[1] == "install" else uninstall(base)
         except OSError as exc:
             print(f"error: {exc}", file=sys.stderr)
             return 1
-    else:
-        state = check(base)
     print(state)
-    return 0 if argv[1] == "check" or state == "installed" else 1
+    return 0 if state in {"installed", "removed"} or argv[1] == "check" else 1
 
 
 if __name__ == "__main__":

@@ -80,6 +80,38 @@ def test_install_twice_idempotent(tmp_path):
     assert len(hits) == 1
 
 
+def test_uninstall_restores_other_settings(tmp_path):
+    cdir = tmp_path / "claude"
+    cdir.mkdir()
+    settings = cdir / "settings.json"
+    other = {"matcher": "Bash", "hooks": [{"type": "command", "command": "echo other"}]}
+    before = {"hooks": {"PreToolUse": [other]}, "env": {"X": "1"}}
+    settings.write_text(json.dumps(before), encoding="utf-8")
+    settings.chmod(0o640)
+    assert run_helper(tmp_path, "install").stdout.strip() == "installed"
+    hosts = tmp_path / ".config/uj-guards/action-guard-push-hosts"
+    assert hosts.exists()
+
+    r = run_helper(tmp_path, "uninstall")
+    assert r.returncode == 0 and r.stdout.strip() == "removed"
+    assert json.loads(settings.read_text(encoding="utf-8")) == before
+    assert (settings.stat().st_mode & 0o777) == 0o640
+    assert not (cdir / "hooks/guardrails/action-guard.py").exists()
+    assert hosts.exists()  # kept: it's config, not the hook
+    assert run_helper(tmp_path, "check").stdout.strip() == "missing"
+    again = run_helper(tmp_path, "uninstall")
+    assert again.returncode == 0 and again.stdout.strip() == "removed"
+
+
+def test_uninstall_leaves_regular_file(tmp_path):
+    link = tmp_path / "claude/hooks/guardrails/action-guard.py"
+    link.parent.mkdir(parents=True)
+    link.write_text("mine")
+    r = run_helper(tmp_path, "uninstall")
+    assert r.returncode == 1 and r.stdout.strip() == "blocked"
+    assert link.read_text() == "mine"
+
+
 def test_install_replaces_stale_marker_command(tmp_path):
     cdir = tmp_path / "claude"
     assert run_helper(tmp_path, "install").returncode == 0
