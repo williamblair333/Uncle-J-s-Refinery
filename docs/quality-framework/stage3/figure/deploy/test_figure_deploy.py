@@ -245,7 +245,7 @@ def test_build_uses_base_scripts_and_justfile(workflow):
     rm_idx = code.index("rm -rf scripts justfile")
     archive_idx = code.index('git archive "$BASE_SHA" justfile scripts')
     assert "ERROR qf-figure: BASE scripts/justfile missing" in code
-    assert rm_idx < archive_idx < code.index("just cad")
+    assert rm_idx < archive_idx < code.index("node scripts/export-solids.mjs")
     assert archive_idx < code.index("mv .git ../src.git")
     assert "run from BASE" in step["run"] or "run from BASE" in (DEPLOY / "qf-figure.yml").read_text(encoding="utf-8")
 
@@ -386,7 +386,7 @@ def _build_check_code(workflow) -> str:
 def test_build_check_users_and_distinct_homes(workflow):
     build_code = _build_check_code(workflow)
     builder_m = re.search(
-        r"runuser -u builder -- env -i \\\n\s*HOME=(\S+) .*?just patent",
+        r"runuser -u builder -- env -i \\\n\s*HOME=(\S+) .*?node scripts/export-solids.mjs",
         build_code,
         re.DOTALL,
     )
@@ -395,9 +395,10 @@ def test_build_check_users_and_distinct_homes(workflow):
         build_code,
         re.DOTALL,
     )
+    gate_code = build_code[build_code.rindex("runuser -u qfgate"):]
     qfgate_m = re.search(
         r"runuser -u qfgate -- env -i \\\n\s*HOME=(\S+) .*?evidence_gate\.py",
-        build_code,
+        gate_code,
         re.DOTALL,
     )
     assert builder_m, "builds must run as builder with env -i and HOME"
@@ -410,7 +411,7 @@ def test_build_check_users_and_distinct_homes(workflow):
 
 def test_build_check_phase_ordering(workflow):
     build_code = _build_check_code(workflow)
-    build_idx = build_code.index("just patent")
+    build_idx = build_code.index("node scripts/export-solids.mjs")
     build_done_idx = build_code.index("done", build_idx)
     pkill_idx = build_code.index("pkill -KILL -u builder")
     # Trailing newline: "chown -R root:root ." alone also matches the earlier "../manifests" lines.
@@ -420,7 +421,10 @@ def test_build_check_phase_ordering(workflow):
     builder_ps_idx = build_code.index("ps -L -u builder -U builder -o pid=,lwp=,stat=,comm=")
     builder_real_kill_idx = build_code.index("pkill -KILL -U builder")
     assert build_done_idx < pkill_idx < builder_real_kill_idx < builder_ps_idx
-    assert builder_ps_idx < chown_idx < chmod_idx < check_idx
+    phase_b = build_code.index("runuser -u qfgate")
+    assert builder_ps_idx < build_code.index("python3 -I - ") < phase_b
+    assert phase_b < build_code.index("pkill -KILL -u qfgate") < build_code.index("ps -L -u qfgate")
+    assert build_code.index("ps -L -u qfgate") < chown_idx < chmod_idx < check_idx
     checker_kill_idx = build_code.index("pkill -KILL -u checker")
     checker_ps_idx = build_code.index("ps -L -u checker -U checker -o pid=,lwp=,stat=,comm=")
     checker_real_kill_idx = build_code.index("pkill -KILL -U checker")
@@ -429,6 +433,8 @@ def test_build_check_phase_ordering(workflow):
 
 
 def _survivor_check(build_code, user):
+    if user == "qfgate":
+        build_code = re.sub("^  ", "", build_code, flags=re.MULTILINE)
     match = re.search(
         rf'^for [^\n]*; do\n  rc=0\n  pkill -KILL -u {user} .*?'
         rf'\ndone\n[^\n]*\nif [^\n]*\n.*?'
@@ -460,11 +466,11 @@ def test_build_check_process_selections_use_both_uids(workflow):
     selections = re.findall(r"^\s*ps -L\s+([^\n]+)", build_code, re.MULTILINE)
     assert sorted(kills) == sorted(
         f"-KILL {flag} {user} || rc=$?"
-        for user in ("builder", "checker")
+        for user in ("builder", "qfgate", "checker")
         for flag in ("-u", "-U")
     )
     assert [selection.split()[:4] for selection in selections] == [
-        ["-u", user, "-U", user] for user in ("builder", "checker")
+        ["-u", user, "-U", user] for user in ("builder", "qfgate", "checker")
     ]
 
 
@@ -480,7 +486,7 @@ def test_ps_combines_effective_and_real_uid_selection():
     assert os.getpid() in {int(line.split()[0]) for line in result.splitlines()}
 
 
-@pytest.mark.parametrize("user", ["builder", "checker"])
+@pytest.mark.parametrize("user", ["builder", "checker", "qfgate"])
 @pytest.mark.parametrize(
     ("processes", "ps_status", "zombies", "survivors"),
     [
@@ -738,6 +744,8 @@ def test_build_check_git_commands_after_mv_use_external_git_dir(workflow):
     after_mv = build_code[mv_idx:]
     for line in after_mv.splitlines():
         stripped = line.lstrip()
+        if stripped == "git -C vendor/anatomy checkout --quiet -- examples":
+            continue
         if stripped.startswith("git "):
             assert "--git-dir=../src.git" in stripped, f"git command after mv must pass --git-dir=../src.git: {stripped}"
 
@@ -1085,3 +1093,220 @@ def test_numerals_json_is_required_and_staged_from_head(workflow, tmp_path, mode
         assert result.returncode == 1, result.stdout + result.stderr
         assert result.stdout.strip() == "FAIL qf-figure: figures/x/numerals.json is not a regular file"
         assert not output.exists()
+
+
+@pytest.mark.parametrize("kind", ["link", "parent", "large", "invalid", "scalar", "nan", "valid"])
+def test_solids_handoff(workflow, tmp_path, kind):
+    src = tmp_path / "src"
+    folder = src / "out/x"
+    folder.mkdir(parents=True)
+    (tmp_path / "measure").mkdir()
+    solids = folder / "solids.json"
+    solids.write_text('{"data":[]}')
+    if kind == "link":
+        solids.rename(folder / "other")
+        solids.symlink_to("other")
+    elif kind == "parent":
+        folder.rename(src / "other")
+        folder.symlink_to("../other")
+    elif kind == "large":
+        with solids.open("ab") as stream:
+            stream.truncate(64 * 1024 * 1024 + 1)
+    elif kind != "valid":
+        solids.write_text({"invalid": "{", "scalar": "1", "nan": "[NaN]"}[kind])
+    code = _build_check_code(workflow)
+    handoff = code[code.index("workspace="):code.index("if [ -L out")]
+    result = subprocess.run(
+        ["bash", "-eu", "-c", 'FIGURES=(x)\nchown() { echo "$@"; }\n' + handoff],
+        cwd=src, text=True, capture_output=True,
+    )
+    copy = tmp_path / "measure/x/solids.json"
+    if kind == "valid":
+        assert result.returncode == 0, result.stderr
+        assert copy.read_bytes() == solids.read_bytes()
+        assert copy.stat().st_mode & 0o777 == 0o444
+        assert result.stdout.strip() == f"root:root {copy}"
+    else:
+        assert result.returncode == 1
+        assert result.stdout.strip() == "FAIL qf-figure: solids.json invalid for x"
+        assert not copy.exists()
+
+
+@pytest.mark.parametrize("drift", [None, "to-cad.sh", "patent.sh", "head:to-cad.sh", "head:patent.sh"])
+def test_isolated_build_and_gate(workflow, tmp_path, drift):
+    step = next(s for s in workflow["jobs"]["figure"]["steps"] if s["name"] == "build+check")
+    assert step["env"]["TOCAD_SHA256"] == "91d2a1f4725c82ec0bbf34be76858e6ea97490b83507f26fa39f4a60052cd904"
+    assert step["env"]["PATENT_SH_SHA256"] == "d2dd97f43d2bd3806577229f0cd238dc3a82565b493ede242c7d6db07e06ff0e"
+    src = tmp_path / "src"
+    _init_git_repo(src)
+    scripts = src / "scripts"
+    scripts.mkdir()
+    (src / "justfile").touch()
+    # Absolute tool paths, as the image's ENV gives them (the template refuses relative ones).
+    env = dict(os.environ, FREECAD_CMD=str(tmp_path / "trusted/cad"), CHROME_PATH=str(tmp_path / "trusted/chrome"))
+    for key, filename in [("TOCAD_SHA256", "to-cad.sh"), ("PATENT_SH_SHA256", "patent.sh")]:
+        env[key] = hashlib.sha256(filename.encode()).hexdigest()
+        (scripts / filename).write_text("changed" if drift == filename else filename)
+    (scripts / "patent-sheet.py").write_text('open(os.environ["PATENT_OUT"]+".html","w").write("BASE")')
+    # Like the real solids2cad.py, CAD_OUT is a stem: it writes <stem>.step (and <stem>-bodies/).
+    (scripts / "solids2cad.py").write_text(
+        'cp "$SOLIDS_IN" "$CAD_OUT.step"; mkdir -p "$CAD_OUT-bodies"; echo body > "$CAD_OUT-bodies/01.stl"')
+    (scripts / "export-solids.mjs").write_text('bash -eu "$1" "$2"')
+    subprocess.run(["git", "add", "."], cwd=src, check=True)
+    subprocess.run(["git", "commit", "-qm", "base"], cwd=src, check=True)
+    env["BASE_SHA"] = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=src, text=True).strip()
+    (scripts / "patent-sheet.py").write_text("HEAD")
+    if drift and drift.startswith("head:"):
+        # BASE's wrappers match the pins; the PR itself changes one of them.
+        (scripts / drift[len("head:"):]).write_text("changed in the PR")
+    subprocess.run(["git", "commit", "-qam", "head"], cwd=src, check=True)
+    env["HEAD_SHA"] = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=src, text=True).strip()
+
+    builder = tmp_path / "builder"
+    trusted = tmp_path / "trusted"
+    judge = tmp_path / "judge"
+    for folder in (builder, trusted, judge, src / "figures/x"):
+        folder.mkdir(parents=True)
+
+    def executable(path, body):
+        path.write_text("#!/bin/bash -eu\n" + body)
+        path.chmod(0o755)
+
+    executable(builder / "node", 'bash -eu "$@"')
+    executable(builder / "git", 'test "$*" = "-C vendor/anatomy checkout --quiet -- examples"')
+    (src / "figures/x/build.mjs").write_text(r'''
+echo planted > scripts/patent-sheet.py
+for d in "${PATH%%:*}" "$HOME"; do
+  printf '#!/bin/bash\ntouch "%s/planted"\n' "$PWD" > "$d/chrome"
+  chmod +x "$d/chrome"
+done
+mkdir -p out/x
+echo '[]' > "$1"
+''')
+    executable(trusted / "cad", r'''
+test "$PWD/solids.json" = "$SOLIDS_IN"
+test "$HOME" != "$TMPDIR"
+test "$(stat -c %a "$HOME" "$TMPDIR" "$PWD" | sort -u)" = 700
+if [[ $1 == -c ]]; then
+  test "$PATENT_SCRIPTS" = "$(cd ../../tooling/scripts && pwd)"
+  python3 -I -c "import os; $2"
+else
+  bash -eu "$1"
+fi
+''')
+    executable(trusted / "chrome", r'''
+cp "${5#file://}" "${4#--print-to-pdf=}"
+sleep 10 </dev/null >/dev/null 2>&1 &
+echo $! > child
+''')
+    (judge / "evidence_gate.py").write_text(r'''
+import sys
+from pathlib import Path
+assert sys.argv[1:] == ["check", "--manifest", "../manifests/x.toml", "--tracked-numerals",
+                       "../manifests/x.numerals.json", "--build-dir", "../measure/x", "--stem", "x"]
+dest = Path("../measure/x")
+pid = (dest / "child").read_text().strip()
+status = Path("/proc") / pid / "stat"
+assert not status.exists() or status.read_text().split()[2] == "Z"
+assert (dest / "patent/x.pdf").read_text() == "BASE"
+assert (dest / "x.step").read_text().strip() == "[]"  # the stem lands inside the measure dir
+assert (dest / "x-bodies/01.stl").read_text().strip() == "body"
+# The checker's layout in the tree: out/<name>/<name>.step, <name>-bodies/ and patent/.
+assert Path("out/x/x.step").read_text().strip() == "[]"
+assert Path("out/x/x-bodies/01.stl").read_text().strip() == "body"
+assert Path("out/x/patent/x.pdf").read_text() == "BASE"
+print("gate ran")
+''')
+    code = _build_check_code(workflow)
+    build = code[code.index("rm -rf scripts justfile"):code.index("chown -R root:root .\n")]
+    gate = code[code.rindex('for name in "${FIGURES[@]}"; do'):]
+    # Scope process selection to the child started by the fake browser.
+    shim = r'''
+FIGURES=(x)
+QF_SHARED_TMP=../builder-temp
+mkdir "$QF_SHARED_TMP" ../builder-home
+chown() { :; }
+runuser() {
+  local user=$2
+  shift 3
+  # Permission probes as builder: nothing in this fixture is builder-writable.
+  if [[ $1 == test ]]; then [[ $2 == "!" ]] && return 0; return 1; fi
+  local bin=$PWD/../trusted
+  if [[ $user == builder ]]; then bin=$PWD/../builder; fi
+  local args=() arg
+  for arg; do
+    case "$arg" in
+      PATH=*) arg="PATH=$bin:${arg#PATH=}" ;;
+      HOME=/tmp/builder) arg="HOME=$PWD/../builder-home" ;;
+    esac
+    args+=("$arg")
+  done
+  "${args[@]}"
+}
+find() {
+  if [[ $1 == "$QF_SHARED_TMP" ]]; then return 0; fi
+  command find "$@"
+}
+pkill() {
+  [[ $3 == qfgate ]] || return 1
+  kill -KILL "$(cat ../measure/x/child)" 2>/dev/null || return 1
+}
+ps() {
+  [[ $3 == qfgate ]] || return 1
+  command ps -L -p "$(cat ../measure/x/child)" -o pid=,lwp=,stat=,comm=
+}
+'''
+    result = subprocess.run(["bash", "-eu", "-c", shim + build + gate], cwd=src,
+                            env=env, capture_output=True, text=True, timeout=15)
+    tooling = tmp_path / "tooling/scripts/patent-sheet.py"
+    assert "BASE" in tooling.read_text()
+    assert tooling.stat().st_mode & 0o222 == 0
+    if drift and drift.startswith("head:"):
+        # The PR that changes a wrapper fails itself, before any build runs.
+        assert result.returncode == 2, result.stderr
+        assert ("ERROR qf-figure: build wrappers changed in this PR; update the Refinery template and re-copy first"
+                in result.stdout)
+        assert not (builder / "chrome").exists()
+    elif drift:
+        assert result.returncode == 2, result.stderr
+        assert "ERROR qf-figure: build wrappers changed; update the template's phase commands and hashes" in result.stdout
+        assert not (builder / "chrome").exists()
+    else:
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert "gate ran" in result.stdout
+        assert (scripts / "patent-sheet.py").read_text().strip() == "planted"
+        assert (builder / "chrome").exists() and (tmp_path / "builder-home/chrome").exists()
+        assert not (src / "planted").exists()
+
+
+@pytest.mark.parametrize("case,expect", [
+    ("clean", None),
+    ("relative", "ERROR qf-figure: FREECAD_CMD/CHROME_PATH must be absolute paths from the image"),
+    ("not-executable", "is not executable"),
+    ("builder-writable", "is writable by builder"),
+])
+def test_tool_paths_come_from_the_image_and_are_not_builder_writable(workflow, tmp_path, case, expect):
+    code = _build_check_code(workflow)
+    start = code.index('for tool in "${FREECAD_CMD:-}" "${CHROME_PATH:-}"; do')
+    end = code.index("done", code.index("done", start) + 4) + len("done")
+    snippet = code[start:end]
+    tools = tmp_path / "opt/bin"
+    tools.mkdir(parents=True)
+    for name in ("freecadcmd", "chromium-ci"):
+        (tools / name).write_text("#!/bin/sh\n")
+        (tools / name).chmod(0o755)
+    freecad, chrome = str(tools / "freecadcmd"), str(tools / "chromium-ci")
+    if case == "relative":
+        freecad = "freecadcmd"
+    if case == "not-executable":
+        (tools / "chromium-ci").chmod(0o644)
+    writable = str(tools) if case == "builder-writable" else "/nonexistent"
+    # runuser shim: "test -w P" as builder succeeds only for the path this case marks builder-writable.
+    shim = f'runuser() {{ shift 3; [[ $1 == test && $2 == -w ]] && {{ [[ $3 == "{writable}" ]]; return; }}; "$@"; }}\n'
+    result = subprocess.run(["bash", "-eu", "-c", shim + snippet],
+                            env=dict(os.environ, FREECAD_CMD=freecad, CHROME_PATH=chrome),
+                            capture_output=True, text=True, timeout=10)
+    if expect is None:
+        assert result.returncode == 0, result.stdout + result.stderr
+    else:
+        assert result.returncode == 2 and expect in result.stdout, result.stdout + result.stderr
