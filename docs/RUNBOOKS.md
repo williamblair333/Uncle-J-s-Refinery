@@ -1222,7 +1222,7 @@ The approval service installed and running (`/run/qf-approver/approver.sock`), t
 
 #### Install
 
-Nothing to install: run them from the Refinery checkout, e.g.
+Nothing to install: run `scripts/qf_approver/send.py` and `scripts/qf_approver/spend.py` from the Refinery checkout, e.g.
 `python3 /opt/proj/Uncle-J-s-Refinery/scripts/qf_approver/send.py memweave a3f09c21be47 attorney --repo /opt/proj/anatomy-lab`.
 The guard roots go live when the Refinery main checkout has this change.
 
