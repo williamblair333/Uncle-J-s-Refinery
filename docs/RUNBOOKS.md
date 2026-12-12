@@ -149,7 +149,7 @@ From an approved live state, run `bash scripts/qf-drift-audit.sh --update-baseli
 - **Drift is must-act (f27).** The plain run marks each finding that wasn't in the previous plain run with `NEW: `
   and sends one alert per new finding (at most 10, then one "N more new findings" alert). If drift persists with
   nothing new, it sends one "DRIFT persists: N finding(s)" alert every night until it's cleared. It remembers the
-  last run's findings in `alerted-findings.txt` under `QF_DRIFT_STATE`. An OK run deletes that file, so a finding
+  last run's findings in `~/.local/state/quality-framework/alerted-findings.txt` (the `QF_DRIFT_STATE` folder). An OK run deletes that file, so a finding
   that comes back alerts again. `--check` and `--update-baseline` don't read or write it. If the file can't be
   written, every finding counts as new. To clear a finding: tie it to the PR or decision that caused it (record that
   in LOG.md), then fix the live setting, or, for protection and runner findings that were intended, run
@@ -166,7 +166,7 @@ nightly persists alert, the 10-alert cap, recurrence after an OK run, and alert-
 
 #### Undo
 
-Add `qf-drift-audit` to the off-switch file and run `crontab -l | grep -v '# qf-drift-audit' | crontab -`. Keep the approved drift-baseline directory to resume comparisons, or restore an earlier copy to undo a baseline update. Removing it requires seeding again. The cron log and drift-audit.lock can be removed with the job stopped and idle. Deleting `alerted-findings.txt` only makes every current finding alert once more. The audit only reads live Gitea settings.
+Add `qf-drift-audit` to the off-switch file and run `crontab -l | grep -v '# qf-drift-audit' | crontab -`. Keep the approved drift-baseline directory to resume comparisons, or restore an earlier copy to undo a baseline update. Removing it requires seeding again. The cron log and drift-audit.lock can be removed with the job stopped and idle. Deleting `~/.local/state/quality-framework/alerted-findings.txt` only makes every current finding alert once more. The audit only reads live Gitea settings.
 
 ## Break-glass merge
 
