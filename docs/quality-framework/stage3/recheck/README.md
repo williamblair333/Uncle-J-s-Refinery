@@ -1,0 +1,72 @@
+# QF 3.4: random re-check
+
+A second reader, one that didn't build the figure, re-checks a sample of the figures in each pull request. The
+evidence gate (3.3) has already proved each figure rebuilds, is watertight, has no lead-line crossings and meets the
+sheet margins. This adds the checks code can't make: that the numerals match the description, and that the exploded
+figure's labels are consistent with the part names.
+
+`recheck.py` is the sampling, ledger and log part. It's stdlib only and has no repository-specific names. The
+reviewer call, with Heretic as the checker, reuses Stage 2's `review.py` transport and comes in a follow-up PR.
+Design note: `~/qf-drop/stage3/3.4-design.md` (approved by the QF manager, 2026-12-12).
+
+## The rules
+
+- **Batch** = one pull request. **Population** = figures with a changed file under `figures/<name>/`.
+- **Sample** = 1 in 5, at least 1: `k = max(1, ceil(N/5))`. A PR that changes no figure passes with code
+  `no-figures` and still gets one ledger row, so the required check never waits forever.
+- **Seed** = `sha256("qf-recheck/2|repo|PR|BASE|nonce")`. The nonce is 128 random bits the runner makes on its first
+  run for a PR+BASE and keeps in the ledger, so the builder can't work out the draw before pushing. The head commit
+  isn't in the seed, so amending commits doesn't change the draw.
+- **Sticky**: a figure drawn once stays drawn for that PR while it's still in the PR. New figures are drawn 1 in 5
+  among the new ones only. A rebase (new BASE, new nonce) can only add figures to the sample.
+- **After a FAIL**, every figure in the PR is checked.
+- **Verdicts**: all three checks "yes" is PASS. Any "unsure" is FAIL `unsure` until William clears it. Any "no" is
+  FAIL with its code. A malformed answer, a checker that's down or a timeout is ERROR. ERROR is never PASS, and
+  merges block.
+
+## The ledger and the repo log
+
+- The ledger is the source of truth: `/var/lib/ci-qfgate/qf-review/recheck.jsonl` on the runner host, next to the
+  review quota ledger. Only the job's BASE-commit judge appends to it, under `flock`. No pull request code runs in
+  the job.
+- It exists only on this machine. It joins the off-machine backup when that lands (Refinery `project_backup-gap`).
+- The repo keeps a copy, `.quality/recheck-log.md`. Its header records the ledger's line count and sha256 at the time
+  of the refresh. The check passes when the copy is an exact render of the ledger's first L lines. A copy that's
+  behind passes. A changed row, an extra row, a rewritten ledger or a lost ledger fails with `log-mismatch`.
+- Rows hold names, short hashes and fixed codes only. The checker's free-text reason stays in the ledger and never
+  reaches the job log or the repo, because the figure repositories are local-only.
+
+## Commands
+
+```
+python3 recheck.py plan --ledger L --repo owner/name --pr 18 --base <sha> --changed changed.txt
+python3 recheck.py record --ledger L --record rec.json
+python3 recheck.py render-log --ledger L > .quality/recheck-log.md
+python3 recheck.py check-log --ledger L --log .quality/recheck-log.md
+```
+
+`plan` writes only the nonce record and prints the draw as JSON. Running it twice gives the same draw.
+`record` refuses a record with an unknown verdict or code. Exit codes: 0 ok, 1 `check-log` mismatch, 2 error.
+
+### Refresh the repo log by hand
+
+1. On the runner host, as `ci-qfgate`, render the log to a temporary file:
+
+   ```
+   sudo -u ci-qfgate python3 recheck.py render-log --ledger /var/lib/ci-qfgate/qf-review/recheck.jsonl > /tmp/recheck-log.md
+   ```
+
+2. Copy it to `.quality/recheck-log.md` in the figure repository, on a branch.
+3. Open a pull request. Its qf-recheck run checks the copy against the ledger.
+
+**Undo:** revert that commit. The ledger itself is never edited by hand.
+
+## Tests
+
+```
+.venv/bin/python -m pytest -q docs/quality-framework/stage3/recheck/test_recheck.py
+```
+
+These are synthetic only: no figure repository content. They cover the seed and draw, the nonce under 12 racing
+processes, the torn-line append, stickiness and rebases, the full check after a FAIL, verdict mapping, pinned inputs
+and every log-mismatch case.
