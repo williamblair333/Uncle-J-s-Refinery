@@ -1232,3 +1232,54 @@ rule's test first.
 
 **Undo:** it writes nothing, so a run needs no undo. To remove the tool, delete `scripts/repo_hygiene.py`,
 `tests/test_repo_hygiene.py` and the `hygiene` recipe in a PR.
+
+## Invention pre-push hook
+
+anatomy-lab has a Gitea push mirror that copies every pushed ref to an outside host on each push, before any CI
+runs. `hooks/git/invention-prepush.py` is a git pre-push hook that refuses the push while a mirror is listed in
+`.quality/mirrors.txt` and the push brings invention content: anything under the top-level `inventions/`, or a
+`SOURCE.md` with an `invention: yes` line, in the pushed tip or in any commit the remote doesn't have yet (QF f26).
+A mirror counts if the pushed commit's `mirrors.txt` lists one or the remote main's copy (as last fetched) does,
+so a branch can't switch it off by emptying the file. It prints the ref and the first path, never file contents.
+Any error refuses the push. The figure gate's mirror backstop catches what gets past it, after the fact.
+
+Residual: a push with `git push --no-verify`, or from a clone without the hook, isn't checked. The order that
+makes this safe: step 1 of any invention work is that the manager removes the push mirror and empties
+`mirrors.txt` by break-glass.
+
+### Runbook
+
+`scripts/invention_prepush_install.py` manages the hook.
+
+#### Get inputs
+
+The anatomy-lab checkout and any worktree of it (they share one hooks folder, the common git dir).
+
+#### Install
+
+`python3 scripts/invention_prepush_install.py install /opt/proj/anatomy-lab` symlinks
+`<common git dir>/hooks/pre-push` to this checkout's hook and prints `<path>: installed`. It changes nothing and
+prints `blocked` if another pre-push hook is already there, or `hookspath` if the repo sets `core.hooksPath`.
+
+By hand:
+
+1. `cd /opt/proj/anatomy-lab && git rev-parse --git-common-dir` (usually `.git`).
+2. Check nothing is there yet: `ls -l .git/hooks/pre-push` should say "No such file".
+3. `ln -s /opt/proj/Uncle-J-s-Refinery/hooks/git/invention-prepush.py .git/hooks/pre-push`
+
+#### Configure
+
+`.quality/mirrors.txt` in anatomy-lab, one push mirror per line; blank lines and `#` lines don't count. It's a
+protected path, so it changes only by break-glass. Empty it in the same break-glass that removes the mirror.
+
+#### Verify
+
+- `python3 -m pytest -q tests/test_invention_prepush.py` passes.
+- `python3 scripts/invention_prepush_install.py check /opt/proj/anatomy-lab` prints `installed`.
+- Live, with a mirror listed: a branch adding a file under `inventions/` is refused with `invention-prepush: push
+  refused` and the path; nothing reaches the remote.
+
+#### Undo
+
+`python3 scripts/invention_prepush_install.py uninstall /opt/proj/anatomy-lab` removes only our symlink. By hand:
+`rm /opt/proj/anatomy-lab/.git/hooks/pre-push` after checking with `ls -l` that it points at `invention-prepush.py`.

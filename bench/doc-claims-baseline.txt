@@ -75,3 +75,8 @@ docs/RUNBOOKS.md|path|bill/host-status|Gitea owner/repo name, not a path
 docs/RUNBOOKS.md|path|origin/main|git ref name, not a path
 docs/RUNBOOKS.md|path|bin/|example directory names in the runbook gate's rules and known limits, in any repo the gate runs on
 docs/RUNBOOKS.md|path|tools/|example directory names in the runbook gate's rules and known limits, in any repo the gate runs on
+docs/RUNBOOKS.md|path|.quality/mirrors.txt|anatomy-lab path named by the invention pre-push hook runbook, not this repo
+docs/RUNBOOKS.md|path|inventions/|anatomy-lab path named by the invention pre-push hook runbook, not this repo
+docs/RUNBOOKS.md|path|SOURCE.md|anatomy-lab path named by the invention pre-push hook runbook, not this repo
+docs/RUNBOOKS.md|path|mirrors.txt|anatomy-lab path named by the invention pre-push hook runbook, not this repo
+docs/RUNBOOKS.md|path|invention-prepush.py|basename of hooks/git/invention-prepush.py as seen in ls -l output
