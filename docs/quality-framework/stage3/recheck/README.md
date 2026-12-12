@@ -5,8 +5,12 @@ evidence gate (3.3) has already proved each figure rebuilds, is watertight, has 
 sheet margins. This adds the checks code can't make: that the numerals match the description, and that the exploded
 figure's labels are consistent with the part names.
 
-`recheck.py` is the sampling, ledger and log part. It's stdlib only and has no repository-specific names. The
-reviewer call, with Heretic as the checker, reuses Stage 2's `review.py` transport and comes in a follow-up PR.
+`recheck.py` is stdlib only and has no repository-specific names. The model checks one thing, **N**
+(37 CFR 1.84(p)(5)): the figure's numeral map ⇔ the parts its `SOURCE.md` names. The exploded view and the sheet
+margins are checked by code in the 3.3 evidence gate, so their columns show "-". The checker is Heretic, reached
+through Stage 2's `review.py` transport, with the same quota ledger and runaway guard (gate `recheck`).
+Before any call, `check` refuses a figure whose `numerals.json` doesn't match evidence.toml `hashes.numerals`
+(`pin-mismatch`), or whose inputs are symlinks, and a figure with no `SOURCE.md` (`no-spec`).
 Design note: `~/qf-drop/stage3/3.4-design.md` (approved by the QF manager, 2026-12-12).
 
 ## The rules
@@ -47,6 +51,8 @@ Design note: `~/qf-drop/stage3/3.4-design.md` (approved by the QF manager, 2026-
 
 ```
 python3 recheck.py plan --ledger L --repo owner/name --pr 18 --base <sha> --changed changed.txt
+python3 recheck.py check --config review.toml --quota-ledger Q --ledger L --repo owner/name --pr 18 \
+  --base <sha> --head <sha> --figures-root figures --plan-json plan.json
 python3 recheck.py record --ledger L --record rec.json
 python3 recheck.py render-log --ledger L > .quality/recheck-log.md
 python3 recheck.py check-log --ledger L --log .quality/recheck-log.md
@@ -54,6 +60,9 @@ python3 recheck.py check-log --ledger L --log .quality/recheck-log.md
 
 `plan` (also takes `--head`) writes the nonce record and the draw record, and prints only the mode, sample and
 counts. It never prints the nonce or the seed. Running it twice gives the same draw and adds no second record.
+`check` reads the draw from the ledger, and refuses a plan file that disagrees with it. It appends one record per
+sampled figure and prints only `<figure> <verdict> <code>`. It exits 0 when everything passes, 1 on any FAIL,
+2 on any ERROR. The checker's reason goes only into the ledger.
 `record` refuses any record outside the schema: names, hashes, codes and timestamps are all checked, so nothing
 free-form reaches the table. Exit codes: 0 ok, 1 `check-log` mismatch, 2 error.
 
