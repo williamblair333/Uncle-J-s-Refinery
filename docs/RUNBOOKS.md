@@ -1045,6 +1045,57 @@ To undo, unset `TG_WORK_SPOOL_DIR` in the poller's cron environment. This
 restores inline execution under the poller's current account. Disable the
 agent timer separately if it should stop consuming jobs already queued.
 
+## QF approval service
+
+`scripts/qf_approver/` is the local service that decides publish, send, spend, wipe and print requests for
+anatomy-lab and writes each decision to a hash-chained action log (QF Stage 3, item 3.5, step 1b). The wrappers
+(`qf-send` and the rest, built later) ask it over a unix socket; the agent never writes the log. It executes nothing
+itself. Code only so far: it isn't installed or running anywhere, and it has no human approval channel yet.
+
+| Request | Decision today |
+|---|---|
+| publish | `blocked` (no approval path) |
+| print | `blocked` (printer parked) |
+| wipe | `blocked` (approved sheets are never overwritten) |
+| send | asks the approval channel; with none yet, `denied` |
+| spend | over the cap (`--spend-cap-usd`, default 0): `denied` without asking; else as send |
+
+A request is one JSON line: `op` = `request`, `action`, `figure`, `invention`, `item_sha256` (lower-case hex),
+`dest` (patentengine, attorney, gallery or other), `cost_usd`, `wrapper` (a short name and version of the calling wrapper).
+Unknown keys or bad values get `{"ok": false}` and log nothing. The log holds only those fields, the decision, a
+reason, a nonce, a timestamp, `seq` and `prev` (sha256 of the previous line), never content. The service refuses
+to start if the existing log fails the chain check.
+
+### Runbook
+
+#### Get inputs
+
+A socket path and a state folder. The planned live layout is `/run/qf-approver/approver.sock` and
+`/var/lib/qf-approver`, under a `qf-approver` system user; that setup (a sudo script with an undo) comes in a later
+step, so nothing here needs sudo.
+
+#### Install
+
+Not installed yet. To try it by hand in a scratch folder:
+
+1. Start it: `python3 scripts/qf_approver/service.py --socket /tmp/qa/s.sock --state-dir /tmp/qa/state &`
+2. Send a request: `printf '%s\n' '{"op":"request","action":"publish","figure":"memweave","invention":false,"item_sha256":"<64 lower-case hex>","dest":"other","cost_usd":0,"wrapper":"manual"}' | nc -U -q1 /tmp/qa/s.sock`
+   (or the Python socket client in `tests/test_qf_approver.py`).
+3. Stop it: `kill %1` (or the pid). The socket file is removed on exit.
+
+#### Verify
+
+- `python3 -m pytest -q tests/test_qf_approver.py` passes.
+- `python3 scripts/qf_approver/cli.py verify --log /tmp/qa/state/actions.log` prints `ok <n> lines head <sha12>`;
+  an edited, deleted or reordered line makes it exit 1 and name the first bad seq.
+- `python3 scripts/qf_approver/cli.py summary --log /tmp/qa/state/actions.log` prints the last seq, the chain head
+  and counts per action and decision.
+- Modes: socket 0660, state folder 0700, log and lock 0600.
+
+#### Undo
+
+Nothing is installed. For the scratch run, stop the process and delete the scratch folder.
+
 ## Invention guard
 
 `hooks/guardrails/invention-guard.py` keeps Claude out of anatomy-lab's invention folders (QF Stage 3, item 3.2b;
