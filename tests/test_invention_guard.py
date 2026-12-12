@@ -29,14 +29,19 @@ def layout(tmp_path):
     figures = repo / "figures"
     inventions = repo / "inventions"
     worktree = proj / "worktrees/anatomy-lab-wt"
-    for directory in (figures, inventions, worktree / "inventions", proj / "other/inventions"):
+    alwt = proj / "worktrees/al-wt"      # QF names anatomy-lab worktrees al-*
+    qfwt = proj / "worktrees/qf-wt"      # any other repo's worktree
+    for directory in (figures, inventions, worktree / "inventions", proj / "other/inventions",
+                      alwt / "inventions", alwt / "figures", qfwt / "docs"):
         directory.mkdir(parents=True)
     (inventions / "secret.txt").touch()
     (figures / "link").symlink_to("../inventions/secret.txt")
     (figures / "repo-link").symlink_to("..", target_is_directory=True)
     roots_file = tmp_path / "roots.txt"
-    roots_file.write_text(f"# Protected roots\n\n{inventions}\n{proj}/worktrees/anatomy-lab*/inventions\n")
-    return roots_file, {"repo": repo, "proj": proj, "figures": figures, "worktree": worktree}
+    roots_file.write_text(f"# Protected roots\n\n{inventions}\n{proj}/worktrees/anatomy-lab*/inventions\n"
+                          f"{proj}/worktrees/al-*/inventions\n")
+    return roots_file, {"repo": repo, "proj": proj, "figures": figures, "worktree": worktree,
+                        "alwt": alwt, "qfwt": qfwt}
 
 
 def expand(value, paths):
@@ -105,6 +110,13 @@ DENIES = [
     ("mcp__example__read", {"options": [{"paths": ["{figures}/link"]}]}, "{proj}", "R2"),
     ("Read", {"file_path": "{figures}/a.txt"}, "{repo}/inventions", "R1"),
     ("SendMessage", {"message": "hello"}, "{repo}/inventions", "R1"),
+    # anatomy-lab worktrees named al-* (12-12 gap): path checks and Bash both deny.
+    ("Read", {"file_path": "{alwt}/inventions/fig/SOURCE.md"}, "{proj}", "R2"),
+    ("Grep", {"path": "{alwt}/inventions"}, "{proj}", "R2"),
+    ("Bash", {"command": "cat {alwt}/inventions/fig/SOURCE.md"}, "{proj}", "R2"),
+    ("Bash", {"command": "cat inventions/fig/SOURCE.md"}, "{alwt}", "R2"),
+    # The accepted cost: an al-* worktree is an ancestor of its inventions/, like the main checkout.
+    ("Grep", {}, "{alwt}", "R5"),
 ]
 
 ALLOWS = [
@@ -131,7 +143,35 @@ ALLOWS = [
     ("mcp__jcodemunch__search_text", {"repo": "."}, "/"),
     ("mcp__jcodemunch__search_text", {"repo": "bill/anatomy-lab"}, "/"),
     ("Read", {"file_path": "{proj}/other/inventions/x"}, "{proj}"),
+    # False-positive controls for the al-* root.
+    ("Read", {"file_path": "{alwt}/figures/a.txt"}, "{proj}"),
+    ("Grep", {"path": "{alwt}/figures"}, "{proj}"),
+    # Regression guard: other repos' worktrees stay searchable (a worktrees/* root would deny these).
+    ("Grep", {}, "{qfwt}"),
+    ("Bash", {"command": "grep -r foo ."}, "{qfwt}"),
+    ("Bash", {"command": "rg foo"}, "{qfwt}"),
+    ("mcp__jcodemunch__index_folder", {"path": "{qfwt}"}, "{proj}"),
 ]
+
+
+REAL_ROOTS = Path(__file__).resolve().parents[1] / "config/invention-roots.txt"
+
+
+@pytest.mark.parametrize("path", [
+    "/opt/proj/anatomy-lab/inventions/fig/SOURCE.md",
+    "/opt/proj/worktrees/anatomy-lab-x/inventions/fig/SOURCE.md",
+    "/opt/proj/worktrees/al-x/inventions/fig/SOURCE.md",
+])
+def test_shipped_roots_cover_every_anatomy_lab_worktree_pattern(path):
+    call = {"tool_name": "Read", "tool_input": {"file_path": path}, "cwd": "/"}
+    deny, rule, _ = guard.decide(call, guard.load_roots(REAL_ROOTS))
+    assert deny and rule == "R2"
+
+
+@pytest.mark.parametrize("cwd", ["/opt/proj/worktrees/qf-x", "/opt/proj/worktrees/fix-anything"])
+def test_shipped_roots_leave_other_worktrees_searchable(cwd):
+    call = {"tool_name": "Grep", "tool_input": {"pattern": "x"}, "cwd": cwd}
+    assert guard.decide(call, guard.load_roots(REAL_ROOTS))[0] is False
 
 
 @pytest.mark.parametrize("name,inputs,cwd,rule", DENIES)
