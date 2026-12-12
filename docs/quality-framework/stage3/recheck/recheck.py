@@ -140,6 +140,13 @@ def validate_record(rec):
         ok = (_is_str(rec["head"], _SHA_RE) and _sorted_unique(rec["population"])
               and _sorted_unique(rec["sample"]) and set(rec["sample"]) <= set(rec["population"])
               and isinstance(rec["mode"], str) and rec["mode"] in ("none", "sample", "full"))
+        # The mode must agree with the lists: none = nothing to check, full = everything, sample = something.
+        if ok and rec["mode"] == "none":
+            ok = rec["population"] == [] and rec["sample"] == []
+        elif ok and rec["mode"] == "full":
+            ok = rec["sample"] == rec["population"] != []
+        elif ok:
+            ok = rec["sample"] != []
     elif ok:
         ok = (_is_str(rec["head"], _SHA_RE) and _is_str(rec["nonce"], _NONCE_RE)
               and _is_str(rec["seed"], _SEED_RE)
@@ -301,11 +308,21 @@ def outcome_n(answer):
     return ("PASS", "-") if code == "-" else bad
 
 
-def pin_ok(figdir, file, manifest, key):
+PIN_MAX_BYTES = 1 << 20
+
+
+def _read_capped(path, limit):
+    with open(path, "rb") as f:
+        data = f.read(limit + 1)
+    if len(data) > limit:
+        raise ValueError("input too large")
+    return data
+
+
+def pin_ok(figdir, file, manifest, key, limit=PIN_MAX_BYTES):
     try:
-        data = (figdir / file).read_bytes()
-        with open(figdir / manifest, "rb") as f:
-            value = tomllib.load(f)
+        data = _read_capped(figdir / file, limit)
+        value = tomllib.loads(_read_capped(figdir / manifest, limit).decode("utf-8"))
         for part in key.split("."):
             value = value[part]
     except (OSError, ValueError, KeyError, TypeError):
@@ -420,11 +437,17 @@ def check_figure(review_mod, cfg, figdir, nonce_hex):
     prompt_bytes = PROMPT.read_bytes()
     out = dict(numerals="-", verdict="ERROR", code="checker-down", reason="", checker="-",
                prompt=hashlib.sha256(prompt_bytes).hexdigest())
-    # Head files are data: a symlink could point the reviewer at a runner file (the ledger holds nonces).
-    if any(p.is_symlink() for p in (figdir, figdir / "SOURCE.md", figdir / "numerals.json",
-                                    figdir / "evidence.toml")):
+    # Head files are data: a symlink anywhere (the figures root, the folder or a file) could point the reviewer
+    # at a runner file (the ledger holds nonces). Each input's real path must be exactly where it appears to be.
+    root_real = os.path.realpath(figdir.parent)
+    if figdir.parent.is_symlink() or os.path.realpath(figdir) != os.path.join(root_real, figdir.name):
         out["code"] = "pin-mismatch"
         return out
+    for name in ("SOURCE.md", "numerals.json", "evidence.toml"):
+        p = figdir / name
+        if p.is_symlink() or (p.exists() and os.path.realpath(p) != os.path.join(root_real, figdir.name, name)):
+            out["code"] = "pin-mismatch"
+            return out
     if not (figdir / "SOURCE.md").is_file():
         out["code"] = "no-spec"
         return out
@@ -437,7 +460,7 @@ def check_figure(review_mod, cfg, figdir, nonce_hex):
     answer = None
     try:
         (unix_path, address, credential, timeout, busy_retries, busy_backoff, busy_poll, max_wait,
-         _schema, cloud_per_pr, cloud_per_week, local_per_head, _max_diff, max_doc,
+         schema, cloud_per_pr, cloud_per_week, local_per_head, _max_diff, max_doc,
          max_response) = rv.settings(cfg["config"], result, secrets)
         out["checker"] = "heretic@" + hashlib.sha256(result["model"].encode()).hexdigest()[:12]
         desc, _ = rv.defuse(rv.read_input(figdir / "SOURCE.md", "description", max_doc))
@@ -455,15 +478,18 @@ def check_figure(review_mod, cfg, figdir, nonce_hex):
                          {"role": "user", "content": "\n\n".join(blocks)}],
             "temperature": 0,
             "max_tokens": 1024,
-            "response_format": {"type": "json_schema",
-                                "json_schema": {"name": "recheck", "schema": _response_schema()}},
-            "chat_template_kwargs": {"enable_thinking": False},
         }
+        # Same provider handling as Stage 2's run_review.
+        if result["reviewer"] == "local":
+            body["chat_template_kwargs"] = {"enable_thinking": False}
+        if schema:
+            body["response_format"] = {"type": "json_schema",
+                                       "json_schema": {"name": "recheck", "schema": _response_schema()}}
         busy_attempts, attempts, malformed = 0, 0, False
         while True:
+            if busy_poll is not None:
+                rv.wait_for_slot(unix_path, address, busy_poll, max_wait, result)
             try:
-                if busy_poll is not None:
-                    rv.wait_for_slot(unix_path, address, busy_poll, max_wait, result)
                 rv.reserve_attempt(cfg["quota_ledger"], rv.redact(result, secrets), attempts + 1,
                                    cloud_per_pr, cloud_per_week, local_per_head)
                 attempts += 1
@@ -477,6 +503,10 @@ def check_figure(review_mod, cfg, figdir, nonce_hex):
                 continue
             try:
                 answer = _answer_json(content)
+                # The declared schema exactly: these three keys, all strings. Anything else is malformed.
+                if not (isinstance(answer, dict) and set(answer) == {"numerals", "code", "reason"}
+                        and isinstance(answer["reason"], str)):
+                    raise ValueError("answer shape")
                 status, code = outcome_n(answer)
             except (ValueError, RecursionError):
                 status, code = "ERROR", "malformed"
@@ -519,10 +549,14 @@ def _cmd_check(args):
     if (plan_doc["mode"], plan_doc["sample"]) != (draws[-1]["mode"], draws[-1]["sample"]):
         raise RecheckError("plan file does not match the recorded draw")
     population = draws[-1]["population"]
+    if (plan_doc["n"], plan_doc["k"]) != (len(population), len(draws[-1]["sample"])):
+        raise RecheckError("plan file does not match the recorded draw")
+    if args.figures_root.is_symlink():
+        raise RecheckError("figures root is a symlink")
     seed = make_seed(args.repo, args.pr, args.base, nonce)
     base_rec = {"kind": "check", "repo": args.repo, "pr": args.pr, "base": args.base,
-                "head": args.head, "nonce": nonce, "seed": seed, "n": plan_doc["n"],
-                "k": plan_doc["k"], "population": population, "exploded": "-", "sheet": "-"}
+                "head": args.head, "nonce": nonce, "seed": seed, "n": len(population),
+                "k": len(draws[-1]["sample"]), "population": population, "exploded": "-", "sheet": "-"}
     verdicts = []
     if plan_doc["mode"] == "none":
         rec = dict(base_rec, ts=int(time.time()), figure=None, checker="-", numerals="-",
@@ -535,7 +569,13 @@ def _cmd_check(args):
     cfg = {"config": args.config, "quota_ledger": args.quota_ledger, "repo": args.repo,
            "pr": args.pr, "head": args.head}
     for figure in plan_doc["sample"]:
-        got = check_figure(review, cfg, args.figures_root / figure, token_hex(8))
+        try:
+            got = check_figure(review, cfg, args.figures_root / figure, token_hex(8))
+        except Exception:
+            # One figure's failure must not drop the rest of the sample: record it as ERROR and go on.
+            # (A failure to append to the check ledger itself still stops the run, below.)
+            got = dict(numerals="-", verdict="ERROR", code="checker-down", reason="", checker="-",
+                       prompt=hashlib.sha256(PROMPT.read_bytes()).hexdigest())
         rec = dict(base_rec, ts=int(time.time()), figure=figure, checker=got["checker"],
                    numerals=got["numerals"], verdict=got["verdict"], code=got["code"],
                    prompt=got["prompt"], reason=got["reason"])

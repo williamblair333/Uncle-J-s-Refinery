@@ -9,14 +9,14 @@ Answer one check, **numerals** (37 CFR 1.84(p)(5): numerals not in the descripti
 reverse), with "yes", "no" or "unsure".
 
 "yes" when all of these hold:
-- every numeral maps to a part the description names or describes as a part;
+- every numeral in the map appears in the description, and the description uses it for that same part;
 - no two numerals map to the same part;
 - no numeral maps to an unnamed group (a bare kind plus a number, such as `box3`);
 - every part the description calls out with a numeral appears in the numerals map with that numeral.
 
 Otherwise "no", with one code:
-- `numeral-extra`: a numeral maps to something the description does not name or describe as a part, or two numerals
-  map to the same part.
+- `numeral-extra`: a numeral in the map doesn't appear in the description, the description uses it for a different
+  part, or two numerals map to the same part.
 - `numeral-missing`: the description calls out a part with a numeral that is not in the map, or is in the map with a
   different numeral.
 - `part-unlabelled`: a numeral maps to an unnamed group (a bare kind plus a number).

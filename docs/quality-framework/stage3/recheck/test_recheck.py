@@ -701,6 +701,87 @@ def test_check_figure_symlinked_input_is_refused_without_a_call(env, tmp_path):
     assert reqs == []
 
 
+def test_check_figure_symlinked_figures_root_is_refused(env, tmp_path):
+    real = tmp_path / "elsewhere"
+    real.mkdir()
+    d = env.make_figure("a")
+    link_root = tmp_path / "linkroot"
+    link_root.symlink_to(d.parent)
+    with fake_reviewer(env.sock, []) as reqs:
+        got = rc.check_figure(rv, env.cfg, link_root / "a", NONCE)
+    assert (got["verdict"], got["code"]) == ("ERROR", "pin-mismatch") and reqs == []
+
+
+def test_pin_ok_refuses_oversized_inputs(tmp_path):
+    body = b"{}" + b" " * 64
+    (tmp_path / "numerals.json").write_bytes(body)
+    (tmp_path / "evidence.toml").write_text(f'[hashes]\nnumerals = "{hashlib.sha256(body).hexdigest()}"\n')
+    assert rc.pin_ok(tmp_path, "numerals.json", "evidence.toml", "hashes.numerals", limit=1024)
+    assert not rc.pin_ok(tmp_path, "numerals.json", "evidence.toml", "hashes.numerals", limit=16)
+
+
+@pytest.mark.parametrize("bad", [{"numerals": "yes", "code": "-"},
+                                 {"numerals": "yes", "code": "-", "reason": 42},
+                                 {"numerals": "yes", "code": "-", "reason": "ok", "extra": 1}])
+def test_check_figure_answer_outside_schema_is_malformed(env, bad):
+    d = env.make_figure("a")
+    with fake_reviewer(env.sock, [reply(bad), reply(bad)]) as reqs:
+        got = rc.check_figure(rv, env.cfg, d, NONCE)
+    assert (got["verdict"], got["code"]) == ("ERROR", "malformed") and len(reqs) == 2
+
+
+def test_check_figure_honours_schema_off(env):
+    env.config.write_text(env.config.read_text().replace("json_schema = true", "json_schema = false"))
+    d = env.make_figure("a")
+    good = {"numerals": "yes", "code": "-", "reason": "ok"}
+    with fake_reviewer(env.sock, [reply(good)]) as reqs:
+        got = rc.check_figure(rv, env.cfg, d, NONCE)
+    assert got["verdict"] == "PASS"
+    if "json_schema = false" in env.config.read_text():
+        assert "response_format" not in reqs[0]
+
+
+def test_cli_check_one_figure_crash_still_records_the_rest(env, capsys, monkeypatch):
+    for name in ("a", "b"):
+        env.make_figure(name)
+    write_ledger(env.tmp / "recheck.jsonl", [full_check("a", "FAIL", "numeral-missing")])
+    led, plan_file = run_plan(env, capsys, ["a/x", "b/x"])
+    real = rc.check_figure
+
+    def flaky(review_mod, cfg, figdir, nonce_hex):
+        if figdir.name == "a":
+            raise OSError("disk gone")
+        return real(review_mod, cfg, figdir, nonce_hex)
+
+    monkeypatch.setattr(rc, "check_figure", flaky)
+    good = {"numerals": "yes", "code": "-", "reason": "ok"}
+    with fake_reviewer(env.sock, [reply(good)]):
+        assert run_check(env, led, plan_file) == 2
+    assert capsys.readouterr().out == "a ERROR checker-down\nb PASS -\n"
+    figs = [r["figure"] for r in rc.Ledger(led).read() if r["kind"] == "check"][1:]
+    assert figs == ["a", "b"]
+
+
+def test_cli_check_refuses_plan_counts_that_disagree(env, capsys):
+    env.make_figure("a")
+    led, plan_file = run_plan(env, capsys, ["a/x"])
+    doc = json.loads(plan_file.read_text())
+    doc.update(n=100, k=50)
+    plan_file.write_text(json.dumps(doc))
+    with fake_reviewer(env.sock, []) as reqs:
+        assert run_check(env, led, plan_file) == 2
+    assert reqs == []
+
+
+@pytest.mark.parametrize("mode,pop,sample", [("none", ["a", "b"], ["a", "b"]), ("sample", ["a"], []),
+                                             ("full", ["a", "b"], ["a"]), ("full", [], [])])
+def test_draw_record_mode_must_agree_with_lists(mode, pop, sample):
+    rec = {"kind": "draw", "ts": 1, "repo": REPO, "pr": PR, "base": BASE, "head": "c" * 40,
+           "population": pop, "sample": sample, "mode": mode}
+    with pytest.raises(rc.RecheckError):
+        rc.validate_record(rec)
+
+
 def test_cli_check_refuses_a_plan_file_that_disagrees_with_the_ledger(env, capsys):
     env.make_figure("a")
     env.make_figure("b")
