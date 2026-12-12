@@ -1085,13 +1085,35 @@ to start if the existing log fails the chain check.
 
 #### Get inputs
 
-A socket path and a state folder. The planned live layout is `/run/qf-approver/approver.sock` and
-`/var/lib/qf-approver`, under a `qf-approver` system user; that setup (a sudo script with an undo) comes in a later
-step, so nothing here needs sudo.
+Sudo on the host, and Refinery main pulled into `/opt/proj/Uncle-J-s-Refinery` with this code merged. The live
+layout: socket `/run/qf-approver/approver.sock` (folder qf-approver:qf-approver-clients 0750, socket 0660), log
+`/var/lib/qf-approver/actions.log` (folder 0700, qf-approver only), code `/usr/local/lib/qf-approver` (root-owned),
+bot token folder `/etc/qf-approver` (root:qf-approver 0750, empty until the approval bot step).
 
 #### Install
 
-Not installed yet. To try it by hand in a scratch folder:
+The script is `scripts/qf_approver/deploy/qf-approver-setup.sh`; the unit it installs runs
+`/usr/local/lib/qf-approver/service.py` as qf-approver. On the host, William reads the script first, then runs:
+`sudo bash /opt/proj/Uncle-J-s-Refinery/scripts/qf_approver/deploy/qf-approver-setup.sh`.
+It stops before changing anything if `/usr/bin/python3` is older than 3.11, the unit or the user already exists,
+or any of the unit, `service.py`, `log.py` or `cli.py` differs from its sha256 pin in the script. The output goes to
+`~/.local/state/quality-framework/william-run.log` between `=== QF-APPROVER-SETUP` and `=== DONE ... rc=<n>`.
+By hand, the same steps are:
+
+1. `sudo groupadd --system qf-approver-clients`
+2. `sudo useradd --system --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin --user-group qf-approver`
+3. `sudo usermod -aG qf-approver-clients bill`
+4. `sudo install -d -o root -g root -m 0755 /usr/local/lib/qf-approver`, then
+   `sudo install -o root -g root -m 0644 scripts/qf_approver/{service,log,cli}.py /usr/local/lib/qf-approver/`
+   and compare `sha256sum` of each with the pins in the script.
+5. `sudo install -d -o root -g qf-approver -m 0750 /etc/qf-approver`
+6. `sudo install -o root -g root -m 0644 scripts/qf_approver/deploy/qf-approver.service /etc/systemd/system/`
+7. `sudo systemctl daemon-reload && sudo systemctl enable --now qf-approver.service`
+
+A change to any pinned file needs a new pin in the script (the test fails otherwise) and a re-install:
+`--undo`, then setup.
+
+To try the service by hand in a scratch folder, no sudo:
 
 1. Start it: `python3 scripts/qf_approver/service.py --socket /tmp/qa/s.sock --state-dir /tmp/qa/state &`
 2. Send a request: `printf '%s\n' '{"op":"request","action":"publish","figure":"memweave","invention":false,"item_sha256":"<64 lower-case hex>","dest":"other","cost_usd":0,"wrapper":"manual"}' | nc -U -q1 /tmp/qa/s.sock`
@@ -1114,10 +1136,30 @@ Not installed yet. To try it by hand in a scratch folder:
 - `python3 scripts/qf_approver/cli.py summary --log /tmp/qa/state/actions.log` prints the last seq, the chain head
   and counts per action and decision.
 - Modes: socket 0660, state folder 0700, log and lock 0600.
+- `python3 -m pytest -q tests/test_qf_approver_setup.py` passes (pins match, unit and script agree, the installed
+  layout runs outside the package).
+- Live, after setup: the script ends `PROOF OK`. Each proof line by hand:
+  `sudo -u bill test -w /var/lib/qf-approver/actions.log` fails; `sudo -u bill python3 -c "open('/var/lib/qf-approver/actions.log','ab')"`
+  fails with PermissionError; `sudo -u bill ls /var/lib/qf-approver /etc/qf-approver` fails;
+  `sudo -u bill test -w /usr/local/lib/qf-approver/service.py` fails; `sudo -u qf-approver test -x /etc/qf-approver`
+  succeeds; `grep Groups /proc/$(systemctl show -p MainPID --value qf-approver)/status` lists the qf-approver gid
+  (the unit's `SupplementaryGroups`, so the service can read the token folder); `systemctl is-active qf-approver` says
+  `active`; `sudo -u qf-approver python3 /usr/local/lib/qf-approver/cli.py verify --log /var/lib/qf-approver/actions.log`
+  prints `ok <n> lines`. The setup's test request is logged as figure `setup-proof`, wrapper `qf-approver-setup`.
 
 #### Undo
 
-Nothing is installed. For the scratch run, stop the process and delete the scratch folder.
+`sudo bash /opt/proj/Uncle-J-s-Refinery/scripts/qf_approver/deploy/qf-approver-setup.sh --undo`. It stops and
+disables the unit, removes it, copies `actions.log` to `~/qf-drop/stage3/qf-approver-actions.<time>.log` (stops
+without removing anything if the copy's sha256 differs), removes the log, lock and the three code files, removes
+the folders if empty (it lists and keeps any it didn't make), then deletes the `qf-approver` user and the
+`qf-approver-clients` group. By hand: `sudo systemctl disable --now qf-approver`, `sudo rm /etc/systemd/system/qf-approver.service`,
+`sudo systemctl daemon-reload`, copy the log out with `sudo install -o bill -g bill -m 0600 /var/lib/qf-approver/actions.log ~/qf-drop/stage3/`,
+`sudo rm -r /var/lib/qf-approver /usr/local/lib/qf-approver`, `sudo rmdir /etc/qf-approver`, `sudo userdel qf-approver`,
+`sudo groupdel qf-approver-clients`. Check: `systemctl status qf-approver` says could not be found; `id qf-approver`
+says no such user.
+
+For the scratch run, stop the process and delete the scratch folder.
 
 ## Invention guard
 

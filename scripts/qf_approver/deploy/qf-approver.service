@@ -1,0 +1,40 @@
+# QF approval service (Stage 3, item 3.5): a SYSTEM unit that runs as the qf-approver user.
+# Claude sessions run as bill. The action log lives in /var/lib/qf-approver (qf-approver, 0700), so no session
+# can read or write it; only this service appends to it. Sessions reach the service through
+# /run/qf-approver/approver.sock: the folder is qf-approver:qf-approver-clients 0750 and the socket 0660, and
+# bill is the only member of qf-approver-clients.
+# The code runs from /usr/local/lib/qf-approver (root-owned copies, hash-checked by qf-approver-setup.sh), never
+# from the Refinery checkout, which bill can write.
+# Install and undo: scripts/qf_approver/deploy/qf-approver-setup.sh (sudo); see docs/RUNBOOKS.md.
+[Unit]
+Description=QF approval service (decides publish/send/spend/wipe/print; writes the action log)
+
+[Service]
+User=qf-approver
+Group=qf-approver-clients
+# initgroups adds only groups that list the user as a member, so name its own group here: the bot token folder
+# /etc/qf-approver is root:qf-approver 0750 (bill can't read it, the service can).
+SupplementaryGroups=qf-approver
+UMask=0077
+RuntimeDirectory=qf-approver
+RuntimeDirectoryMode=0750
+StateDirectory=qf-approver
+StateDirectoryMode=0700
+ExecStart=/usr/bin/python3 -s -E /usr/local/lib/qf-approver/service.py --socket /run/qf-approver/approver.sock --state-dir /var/lib/qf-approver --spend-cap-usd 0
+Restart=always
+RestartSec=5
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+LockPersonality=yes
+RestrictSUIDSGID=yes
+
+[Install]
+WantedBy=multi-user.target
