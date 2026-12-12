@@ -34,7 +34,26 @@ Score each row 0–3:
 - 2: solid
 - 3: something a reviewer would point at as good
 
-A label's bar is met when every row that applies scores 2 or more.
+### Two parts: hygiene and code quality (calibrated 2026-12-12)
+
+The rows below fall into two parts, judged in different ways. A first calibration made the
+reason plain. Codex scored GNU hello, pipx, the kernel's bootconfig tool and three of our
+repos, cold, with evidence that was spot-checked. Summing all 20 rows didn't separate good
+code from weak code: our showcase repo outscored GNU hello, and the kernel tool tied our
+experiment. The totals were rewarding paperwork kept inside the repo. Six code-quality rows,
+on their own, put the repos in the expected order.
+
+- **Hygiene: S1, S2, S5, S7, T8, B2, B4, and the mechanical part of S4.** A script checks
+  these on every repo, with no model needed.
+- **Code quality: T4, T5, T6, T7, S8, B1, B3.** A reviewer judges these, model or human,
+  with file:line evidence.
+- **Judgment-and-history: T1, T2, T3, S3, S6.** A reviewer judges these on a full clone.
+  On a clone without its history, T1–T3 are marked "not judged", never 0.
+- **CI and release notes count wherever they're enforced** (kernel CI, a GNU release process),
+  not only as a file in the repo.
+
+A label's bar is met when its hygiene checks pass **and** its code-quality rows average 2 or
+more, with none at 0.
 
 ### Half 1: is it good engineering? (Torvalds)
 
