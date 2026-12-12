@@ -434,6 +434,28 @@ def test_delete_requires_every_branch_merged(clone, monkeypatch, name):
     assert f"refusing to delete {name}: not merged into origin/main" in result.stdout
 
 
+@pytest.mark.parametrize("command", [
+    "git push origin --delete main",
+    "git push origin :main",
+    "git push origin -d master",
+    "git push origin --delete b main",
+])
+def test_delete_of_a_trunk_is_refused(clone, monkeypatch, command):
+    # main is trivially "merged into main": the gate must still never wave its deletion through (#696 review).
+    monkeypatch.setenv("PREFLIGHT_COMMAND", command)
+    result = run_check(clone)
+    assert result.returncode == 1
+    assert "protected trunk or the default branch" in result.stdout
+
+
+def test_delete_of_the_remote_default_branch_is_refused(clone, monkeypatch):
+    git(clone.parent, "switch", "-q", "b")  # the remote's HEAD now names b, which is merged into main
+    monkeypatch.setenv("PREFLIGHT_COMMAND", "git push origin --delete b")
+    result = run_check(clone)
+    assert result.returncode == 1
+    assert "refusing to delete b: it's a protected trunk or the default branch" in result.stdout
+
+
 def test_delete_fetch_failure(clone, monkeypatch):
     git(clone, "remote", "set-url", "origin", str(clone / "missing.git"))
     monkeypatch.setenv("PREFLIGHT_COMMAND", "git push origin -d b")

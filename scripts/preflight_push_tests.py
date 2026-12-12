@@ -164,6 +164,19 @@ def check_deletions(cwd, remote, names):
             print(os.fsdecode(result.stderr).strip(), file=sys.stderr)
         return result
 
+    # Never wave through deleting a trunk: main is trivially "merged into main" (manager review of #696). Refuse the
+    # usual trunk names and whatever the remote says its default branch is.
+    protected = {"main", "master", "trunk", "production"}
+    head = run("ls-remote", "--symref", remote, "HEAD")
+    head.check_returncode()
+    for line in os.fsdecode(head.stdout).splitlines():
+        if line.startswith("ref: refs/heads/") and line.endswith("\tHEAD"):
+            protected.add(line.removeprefix("ref: refs/heads/").removesuffix("\tHEAD"))
+    for name in names:
+        if name in protected:
+            print(f"preflight push-tests: refusing to delete {name}: it's a protected trunk or the default branch")
+            return 1
+
     run("fetch", "--quiet", remote).check_returncode()
     # Fetch leaves stale tracking refs. Verify the advertised tips without pruning.
     listing = run("ls-remote", "--heads", remote, "refs/heads/main",
