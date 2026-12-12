@@ -137,11 +137,13 @@ jobs:
 
           REGULAR_BLOBS = {(b"100644", b"blob"), (b"100755", b"blob")}
 
-          def source_is_invention(ref, path):
-              text = subprocess.check_output(
+          def read_blob(ref, path):
+              return subprocess.check_output(
                   ["git", "-C", str(src), "show", f"{ref}:{path}"], text=True
               )
-              return is_invention(text)
+
+          def source_is_invention(ref, path):
+              return is_invention(read_blob(ref, path))
 
           raw_diff = subprocess.check_output(
               ["git", "-C", str(src), "diff", "-z", "--no-renames", "--name-only", base, head]
@@ -183,6 +185,23 @@ jobs:
               raise SystemExit(
                   f"FAIL qf-figure: {marked} figure(s) under figures/ marked invention: yes;"
                   " invention figures live under inventions/ (names not printed)"
+              )
+
+          # Mirror backstop detects exposure after the fact. It cannot prevent it because
+          # the mirror copies every pushed ref before CI runs. Prevention requires the
+          # local pre-push hook (hooks/git/invention-prepush.py) and removing the mirror first.
+          def lists_mirror(ref):
+              path = ".quality/mirrors.txt"
+              if object_kind(ref, path) not in REGULAR_BLOBS:
+                  return False
+              return any(line.strip() and not line.lstrip().startswith("#")
+                         for line in read_blob(ref, path).splitlines())
+
+          mirrored = any((lists_mirror(base), lists_mirror(head)))
+          if mirrored and ls_tree(head, "inventions/", "--name-only", "-z"):
+              raise SystemExit(
+                  "FAIL qf-figure: inventions/ present while .quality/mirrors.txt lists a push mirror;"
+                  " remove the mirror first (names not printed)"
               )
 
           base_figures = {}

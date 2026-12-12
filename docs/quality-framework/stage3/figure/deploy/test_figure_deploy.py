@@ -316,6 +316,52 @@ def _commit(src: Path, files: dict, message: str) -> str:
     return subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=src, text=True).strip()
 
 
+@pytest.mark.parametrize(
+    "base_list, head_list, inventions, fails",
+    [
+        ("mirror", None, True, True),
+        (None, "mirror", True, True),
+        ("mirror", "mirror", True, True),
+        (None, None, True, False),
+        ("comments", "comments", True, False),
+        ("mirror", "mirror", False, False),
+    ],
+)
+def test_mirror_backstop(workflow, tmp_path, base_list, head_list, inventions, fails):
+    if not Path("/bin/bash").is_file():
+        pytest.skip("/bin/bash is unavailable")
+    src = tmp_path / "src"
+    _init_git_repo(src)
+    listing = ".quality/mirrors.txt"
+    comments = "# ignored\n  \n  # ignored too\n"
+    contents = {"comments": comments, "mirror": comments + "push-marker\n"}
+    marker = "private-marker.txt"
+    files = {"README.md": "base"}
+    if inventions:
+        files[f"inventions/nested/{marker}"] = "fixture"
+    if base_list:
+        files[listing] = contents[base_list]
+    base_sha = _commit(src, files, "base")
+    files = {"README.md": "head"}
+    if head_list:
+        files[listing] = contents[head_list]
+    elif base_list:
+        (src / listing).unlink()
+    head_sha = _commit(src, files, "head")
+    result = _run_figures_step(workflow, tmp_path, base_sha, head_sha)
+    output = result.stdout + result.stderr
+    assert marker not in output and "nested" not in output and "push-marker" not in output
+    if fails:
+        assert result.returncode != 0
+        assert output.splitlines() == [
+            "FAIL qf-figure: inventions/ present while .quality/mirrors.txt lists a push mirror;"
+            " remove the mirror first (names not printed)"
+        ]
+    else:
+        assert result.returncode == 0, output
+        assert "FAIL" not in output
+
+
 def test_tripwire_fails_an_unchanged_marked_figure(workflow, tmp_path):
     if not Path("/bin/bash").is_file():
         pytest.skip("/bin/bash is unavailable")
