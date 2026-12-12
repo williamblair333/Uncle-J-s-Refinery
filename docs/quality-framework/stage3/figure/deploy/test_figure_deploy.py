@@ -1148,7 +1148,8 @@ def test_isolated_build_and_gate(workflow, tmp_path, drift):
         (scripts / filename).write_text("changed" if drift == filename else filename)
     (scripts / "patent-sheet.py").write_text('open(os.environ["PATENT_OUT"]+".html","w").write("BASE")')
     # Like the real solids2cad.py, CAD_OUT is a stem: it writes <stem>.step (and <stem>-bodies/).
-    (scripts / "solids2cad.py").write_text('cp "$SOLIDS_IN" "$CAD_OUT.step"')
+    (scripts / "solids2cad.py").write_text(
+        'cp "$SOLIDS_IN" "$CAD_OUT.step"; mkdir -p "$CAD_OUT-bodies"; echo body > "$CAD_OUT-bodies/01.stl"')
     (scripts / "export-solids.mjs").write_text('bash -eu "$1" "$2"')
     subprocess.run(["git", "add", "."], cwd=src, check=True)
     subprocess.run(["git", "commit", "-qm", "base"], cwd=src, check=True)
@@ -1208,6 +1209,11 @@ status = Path("/proc") / pid / "stat"
 assert not status.exists() or status.read_text().split()[2] == "Z"
 assert (dest / "patent/x.pdf").read_text() == "BASE"
 assert (dest / "x.step").read_text().strip() == "[]"  # the stem lands inside the measure dir
+assert (dest / "x-bodies/01.stl").read_text().strip() == "body"
+# The checker's layout in the tree: out/<name>/<name>.step, <name>-bodies/ and patent/.
+assert Path("out/x/x.step").read_text().strip() == "[]"
+assert Path("out/x/x-bodies/01.stl").read_text().strip() == "body"
+assert Path("out/x/patent/x.pdf").read_text() == "BASE"
 print("gate ran")
 ''')
     code = _build_check_code(workflow)
