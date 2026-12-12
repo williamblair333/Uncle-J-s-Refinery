@@ -166,6 +166,25 @@ jobs:
               if not NAME_RE.fullmatch(name):
                   raise SystemExit(f"ERROR qf-figure: invalid figure name {name!r}")
 
+          # Tripwire (QF 3.5): invention figures live under inventions/, which the invention guard keeps
+          # every Claude session out of. One marked "invention: yes" under figures/ is readable by any session,
+          # so FAIL the whole PR while one is there, changed or not. Count only: never print its name.
+          marked = 0
+          for entry in ls_tree(head, "figures/", "-z").split(b"\0"):
+              if not entry:
+                  continue
+              metadata, path_bytes = entry.split(b"\t", 1)
+              if metadata.split()[1] != b"tree":
+                  continue
+              source = os.fsdecode(path_bytes) + "/SOURCE.md"
+              if object_kind(head, source) in REGULAR_BLOBS and source_is_invention(head, source):
+                  marked += 1
+          if marked:
+              raise SystemExit(
+                  f"FAIL qf-figure: {marked} figure(s) under figures/ marked invention: yes;"
+                  " invention figures live under inventions/ (names not printed)"
+              )
+
           base_figures = {}
           for entry in ls_tree(base, "figures/", "-z").split(b"\0"):
               if not entry:
@@ -202,7 +221,7 @@ jobs:
                   if object_kind(head, source) not in REGULAR_BLOBS:
                       raise SystemExit(f"FAIL qf-figure: new figure {name} has no SOURCE.md")
                   invention = source_is_invention(head, source)
-              if invention:
+              if invention:  # backstop only: the tripwire above has already failed any marked figure at HEAD
                   print(f"skip {name}: invention")
               else:
                   selected.append(name)
