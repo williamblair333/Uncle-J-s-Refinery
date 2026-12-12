@@ -146,15 +146,27 @@ From an approved live state, run `bash scripts/qf-drift-audit.sh --update-baseli
 - `QF_DRIFT_REPOS` defaults to reading `config/qf-drift-repos.txt`. An override is a comma-separated repo list. The file uses one bare repo name per line, strips inline comments after # and ignores blank lines. Empty or unreadable config falls back to Uncle-J-s-Refinery and spore.
 - List one owner/name per line in `config/qf-drift-mirrors.txt` to check push mirrors. The token needs admin read on each listed repo. An empty or comment-only list skips the check.
 - The audit compares live push mirrors with `.quality/mirrors.txt` on `main`. A missing file means no expected mirrors. Use one address per line. Blank lines and `#` comments (including trailing comments) are ignored. Only the host is lowercased. The comparison strips the scheme, credentials, trailing slash and `.git`.
+- **Drift is must-act (f27).** The plain run marks each finding that wasn't in the previous plain run with `NEW: `
+  and sends one alert per new finding (at most 10, then one "N more new findings" alert). If drift persists with
+  nothing new, it sends one "DRIFT persists: N finding(s)" alert every night until it's cleared. It remembers the
+  last run's findings in `~/.local/state/quality-framework/alerted-findings.txt` (the `QF_DRIFT_STATE` folder). An OK run deletes that file, so a finding
+  that comes back alerts again. `--check` and `--update-baseline` don't read or write it. If the file can't be
+  written, every finding counts as new. To clear a finding: tie it to the PR or decision that caused it (record that
+  in LOG.md), then fix the live setting, or, for protection and runner findings that were intended, run
+  `--update-baseline`. Vendored-gate and mirror findings aren't baselined; fix them at the source.
+- `config/qf-drift-vendored.txt` lists the governed route B gate copies (spore). The two canaries are named there in
+  a comment and left out on purpose: qf-restore-canary's gate is a stub by design, and qf-at7b-canary is a finished test.
 - To clear mirror drift, verify the intended destinations. Use break-glass to correct the protected `.quality/mirrors.txt` file or remove an unexpected mirror or add a missing one in Gitea. Rerun `--check`. Updating the baseline does not clear mirror drift.
 
 #### Verify
 
 Run `bash scripts/qf-drift-audit.sh --check`. A clean comparison prints `no drift` and exits 0. A baseline update prints `saved {path.relative_to(baseline)}` for each snapshot. Exit 1 is drift or failure. Exit 2 is usage. A normal run also returns 0 if switched off or the lock is held.
+`python3 -m pytest -q tests/test_qf_drift_audit.py` covers the new-finding alerts: one alert per new finding, the
+nightly persists alert, the 10-alert cap, recurrence after an OK run, and alert-all when the state can't be written.
 
 #### Undo
 
-Add `qf-drift-audit` to the off-switch file and run `crontab -l | grep -v '# qf-drift-audit' | crontab -`. Keep the approved drift-baseline directory to resume comparisons, or restore an earlier copy to undo a baseline update. Removing it requires seeding again. The cron log and drift-audit.lock can be removed with the job stopped and idle. The audit only reads live Gitea settings.
+Add `qf-drift-audit` to the off-switch file and run `crontab -l | grep -v '# qf-drift-audit' | crontab -`. Keep the approved drift-baseline directory to resume comparisons, or restore an earlier copy to undo a baseline update. Removing it requires seeding again. The cron log and drift-audit.lock can be removed with the job stopped and idle. Deleting `~/.local/state/quality-framework/alerted-findings.txt` only makes every current finding alert once more. The audit only reads live Gitea settings.
 
 ## Break-glass merge
 
@@ -463,7 +475,7 @@ python3 scripts/gitea_pr.py merge-when-ready "<pr>" "<pr>"
 | Subcommand | Inputs and defaults |
 | --- | --- |
 | `open` | Required `--head` and `--title`, and exactly one of `--body-file` (file path) or `--body` (text): they're mutually exclusive and one is required. `--base` defaults to `main`. |
-| `wait-ci` | Required SHA. `--interval` defaults to 30 seconds and `--deadline` to 2400 seconds. |
+| `wait-ci` | Required SHA. `--interval` defaults to 30 seconds and `--deadline` to 2400 seconds. It prints the final state and exits 0 only on `success`; `failure`, `error`, `warning` and `DEADLINE` exit 1, so `wait-ci && merge` is safe. |
 | `merge` | Required PR number. Allows a success or empty CI state. |
 | `merge-when-ready` | One or more PR numbers. Waits for a mergeable PR with successful CI. `--interval` defaults to 30 seconds and `--deadline` to 3600 seconds. |
 

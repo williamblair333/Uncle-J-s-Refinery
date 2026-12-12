@@ -392,6 +392,46 @@ def configured_repos():
     return [n for n in names if n] or [REFINERY, "spore"]
 
 
+def state_dir():
+    return Path(os.environ.get("QF_DRIFT_STATE") or Path.home() / ".local/state/quality-framework")
+
+
+def mark_new(report, count, token):
+    """Prefix findings not reported on the previous nightly run with "NEW: " and remember this run's set.
+
+    Persistent drift with nothing new gets one "DRIFT persists" line first, so it still alerts every night.
+    If the state can't be read or written, every finding counts as new (alert all rather than none).
+    """
+    findings = [" ".join(line.splitlines()) for line in report[:count]]
+    path = state_dir() / "alerted-findings.txt"
+    notes = []
+    try:
+        prior = set(path.read_text(encoding="utf-8").splitlines())
+    except FileNotFoundError:
+        prior = set()
+    except (OSError, UnicodeError):
+        prior, notes = set(), ["alerted-findings state unreadable; every finding counts as new"]
+    content = "".join(line + "\n" for line in findings)
+    staged = None
+    try:
+        if token and token in content:
+            raise OSError("credential data")
+        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as output:
+            staged = Path(output.name)
+            output.write(content)
+        os.replace(staged, path)
+    except OSError:
+        if staged:
+            staged.unlink(missing_ok=True)
+        prior, notes = set(), ["alerted-findings state could not be written; every finding counts as new"]
+    lines = [f"NEW: {line}" if line not in prior else line for line in findings]
+    if not any(line.startswith("NEW: ") for line in lines):
+        lines.insert(0, f"DRIFT persists: {count} finding(s), none new since the last run; "
+                        "tie each to its PR or decision, then fix it or run --update-baseline")
+    return lines + report[count:] + notes
+
+
 def audit(update, token, vendored=()):
     if not token:
         raise AuditError("GITEA_TOKEN is required")
@@ -399,7 +439,7 @@ def audit(update, token, vendored=()):
     repos = list(dict.fromkeys(name.strip() for name in configured_repos() if name.strip()))
     if not all(re.fullmatch(r"[A-Za-z0-9_.-]+", repo) for repo in repos):
         raise AuditError("invalid QF_DRIFT_REPOS")
-    state = Path(os.environ.get("QF_DRIFT_STATE") or Path.home() / ".local/state/quality-framework")
+    state = state_dir()
     baseline = state / "drift-baseline"
     paths = {repo: baseline / "protections" / f"{repo}.json" for repo in repos}
     runners_path = baseline / "runners.txt"
@@ -457,6 +497,16 @@ def main():
         report = [str(error)]
         result = "FAIL"
         errors = 1
+
+    # Only the nightly run (no mode flag) tracks what it has alerted; --check and --update-baseline leave it alone.
+    if not (args.check or args.update_baseline):
+        if result == "DRIFT":
+            report = mark_new(report, findings, token)
+        elif result == "OK":
+            try:
+                (state_dir() / "alerted-findings.txt").unlink(missing_ok=True)
+            except OSError:
+                pass
 
     try:
         LOG.parent.mkdir(exist_ok=True)
