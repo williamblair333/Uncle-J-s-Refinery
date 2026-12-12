@@ -1084,7 +1084,6 @@ def test_precheck_n_propagates_bad_numerals_block():
     (SRC, {"10": "stand"}, ("no", "FAIL", "numeral-missing")),
     (SRC, {"10": "box3", "12": "bed"}, ("no", "FAIL", "part-unlabelled")),
     (SRC, {"10": "bed", "12": "bed"}, ("no", "FAIL", "numeral-extra")),
-    (SRC, {"10": "stand", "12": "bed"}, ("yes", "PASS", "-")),
 ])
 def test_check_figure_code_decides_without_a_call(env, src, nums, want):
     d = env.make_figure("a", source_text=src, numerals=nums)
@@ -1094,6 +1093,35 @@ def test_check_figure_code_decides_without_a_call(env, src, nums, want):
     assert (got["checker"], got["prompt"], got["reason"]) == ("code", "-", "")
     assert reqs == []
     assert not env.cfg["quota_ledger"].exists()
+
+
+def test_agreeing_lists_are_never_a_code_pass(env):
+    # Manager review of #666: both lists come from the builder, so agreement must still go to a non-builder.
+    src = "---\nnumerals:\n  10: stand\n  12: bed\n---\nThe stand 10 holds the widget.\n"  # 12 never in prose
+    d = env.make_figure("a", source_text=src, numerals={"10": "stand", "12": "bed"})
+    ans = {"numerals": "no", "code": "numeral-extra", "reason": "12 not in prose"}
+    with fake_reviewer(env.sock, [reply(ans)]) as reqs:
+        got = rc.check_figure(rv, env.cfg, d, NONCE)
+    assert len(reqs) == 1
+    assert got["checker"].startswith("heretic@") and (got["verdict"], got["code"]) == ("FAIL", "numeral-extra")
+    assert got["reason"].startswith("code: front-matter list agrees")
+    user = reqs[0]["messages"][1]["content"]
+    assert "The stand 10 holds the widget." in user
+    assert "numerals:" not in user.split("<<<DATA")[1]  # the front matter is not sent as the description
+
+
+def test_pin_check_runs_before_precheck_reads_numerals(env, monkeypatch):
+    d = env.make_figure("a", pinned=False)
+    monkeypatch.setattr(rc, "precheck_n", lambda *a: pytest.fail("precheck reached before the pin check"))
+    with fake_reviewer(env.sock, []) as reqs:
+        got = rc.check_figure(rv, env.cfg, d, NONCE)
+    assert (got["verdict"], got["code"]) == ("ERROR", "pin-mismatch") and reqs == []
+
+
+def test_strip_front_matter():
+    assert rc.strip_front_matter("---\na: 1\n---\nbody\n") == "body\n"
+    assert rc.strip_front_matter("no front matter\n") == "no front matter\n"
+    assert rc.strip_front_matter("---\nunterminated\n") == "---\nunterminated\n"
 
 
 def test_check_figure_bad_numerals_block_is_error_malformed_without_a_call(env):

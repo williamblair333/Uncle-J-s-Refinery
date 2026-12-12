@@ -341,6 +341,17 @@ def source_numerals(text):
     return found
 
 
+def strip_front_matter(text):
+    """SOURCE.md without its leading `---` ... `---` block (unchanged when there is none)."""
+    lines = text.splitlines(keepends=True)
+    if not lines or lines[0].rstrip("\r\n") != "---":
+        return text
+    for i, line in enumerate(lines[1:], start=1):
+        if line.rstrip("\r\n") == "---":
+            return "".join(lines[i + 1:])
+    return text
+
+
 def precheck_n(source_text, numerals_bytes):
     """Decide check N in code where possible: (status, code), or None when a model must judge names."""
     try:
@@ -515,11 +526,15 @@ def check_figure(review_mod, cfg, figdir, nonce_hex):
         decided = precheck_n(source_text, _read_capped(figdir / "numerals.json", PIN_MAX_BYTES))
     except (OSError, ValueError, RecheckError):
         decided = ("ERROR", "malformed")
-    if decided is not None:
+    # Code may decide FAIL or ERROR alone. It never decides PASS: both lists come from the builder, so when
+    # they agree a non-builder (the model) must still read the description's prose against the map.
+    lists_agree = decided == ("PASS", "-")
+    if decided is not None and not lists_agree:
         status, code = decided
         out.update(verdict=status, code=code, checker="code", prompt="-", reason="",
-                   numerals={"PASS": "yes", "FAIL": "no"}.get(status, "-"))
+                   numerals="no" if status == "FAIL" else "-")
         return out
+    body = strip_front_matter(source_text)
     result = dict(gate="recheck", repo=cfg["repo"], pr=cfg["pr"], head=cfg["head"], reviewer="local",
                   model="", run_seconds=0.0, wait_seconds=0.0)
     secrets = []
@@ -529,7 +544,10 @@ def check_figure(review_mod, cfg, figdir, nonce_hex):
          schema, cloud_per_pr, cloud_per_week, local_per_head, _max_diff, max_doc,
          max_response) = rv.settings(cfg["config"], result, secrets)
         out["checker"] = "heretic@" + hashlib.sha256(result["model"].encode()).hexdigest()[:12]
-        desc, _ = rv.defuse(rv.read_input(figdir / "SOURCE.md", "description", max_doc))
+        # The description is the prose body only: the front matter's numerals list is builder data.
+        if len(body.encode("utf-8")) > max_doc:
+            raise rv.ReviewError("input", "description too large")
+        desc, _ = rv.defuse(body)
         nums, _ = rv.defuse(rv.read_input(figdir / "numerals.json", "numerals", max_doc))
         blocks = [rv.data_block("description", "markdown", desc, nonce_hex),
                   rv.data_block("numerals", "json", nums, nonce_hex)]
@@ -588,6 +606,8 @@ def check_figure(review_mod, cfg, figdir, nonce_hex):
     reason = answer.get("reason")
     if isinstance(reason, str):
         out["reason"] = rv.redact(rv.normalise_reason(reason), secrets)[:300]
+    if lists_agree:
+        out["reason"] = ("code: front-matter list agrees with numerals.json; " + out["reason"])[:300]
     return out
 
 
