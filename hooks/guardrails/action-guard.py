@@ -37,6 +37,9 @@ ASSIGNMENT = re.compile(r"[a-zA-Z_]\w*=")
 # Git config keys that change where git sends data or which program carries it.
 REDIRECT_KEY = re.compile(r"(remote\.|url\.|include\.|includeif\.|core\.sshcommand$|.*insteadof$)")
 READ_CONFIG = {"--get", "--get-all", "--get-regexp", "--get-urlmatch", "-l", "--list"}
+WRITE_CONFIG = {"--add", "--replace-all", "--unset", "--unset-all", "--rename-section", "--remove-section",
+                "--edit", "-e"}
+WRITE_SUBCOMMANDS = {"set", "unset", "rename-section", "remove-section", "edit"}
 # Environment that does the same for one call: GIT_CONFIG_PARAMETERS/COUNT/KEY_n, GIT_SSH(_COMMAND).
 GIT_ENV = re.compile(r"GIT_(CONFIG|SSH)\w*=")
 PUNCTUATION = ";|&()<>\n"
@@ -364,7 +367,11 @@ def config_write(args):
     operands = [arg for arg in args if not arg.startswith("-")]
     if READ_CONFIG & set(args) or (operands and operands[0] in {"get", "list"}):
         return False
-    return any(REDIRECT_KEY.match(operand.lower()) for operand in operands)
+    if not any(REDIRECT_KEY.match(operand.lower()) for operand in operands):
+        return False
+    # `git config <key>` with no value only reads it. A value, a write option or a write subcommand changes it.
+    # An option that takes a value (--file x) adds an operand, so it errs towards "write".
+    return bool(WRITE_CONFIG & set(args)) or operands[0] in WRITE_SUBCOMMANDS or len(operands) >= 2
 
 
 def git_denial(cwd, args):

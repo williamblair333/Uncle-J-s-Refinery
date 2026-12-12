@@ -289,6 +289,12 @@ def lab_repo(tmp_path):
     "git config --add remote.origin.pushurl https://example.invalid/x.git",
     "git config set remote.origin.url https://example.invalid/x.git",
     "git config --unset remote.origin.pushurl",
+    "git config --unset-all remote.origin.pushurl",
+    "git config --replace-all remote.origin.pushurl https://example.invalid/x.git",
+    "git config --remove-section remote.origin",
+    "git config --rename-section remote.origin remote.old",
+    "git config unset remote.origin.url",
+    "git config --file .git/config remote.origin.pushurl https://example.invalid/x.git",
     "git config url.https://example.invalid/.insteadOf http://allowed.test:3000/",
     "GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=remote.origin.pushurl GIT_CONFIG_VALUE_0=x git push",
     "env GIT_CONFIG_PARAMETERS=x git push",
@@ -305,6 +311,9 @@ def test_push_redirects_denied(call, lab_repo, command):
     "git config --get remote.origin.url", "git config get remote.origin.url",
     "git config -l", "git config user.name x", "git -c color.ui=never status",
     "git -c user.name=x commit -m y",
+    # second review (Codex, reproduced by the manager): one key and no value is a read
+    "git config remote.origin.url", "git config --local remote.origin.fetch",
+    "git config url.https://x/.insteadOf",
 ])
 def test_ordinary_git_config_allowed(call, lab_repo, command):
     assert call(command, cwd=lab_repo) is None
