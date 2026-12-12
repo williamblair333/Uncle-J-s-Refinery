@@ -716,6 +716,18 @@ class SecretScanTests(GateTestCase):
             with self.subTest(line=line[:12]):
                 self.assertIn("high entropy", self.findings(line))
 
+    def test_fstring_replacement_fields_are_not_entropy_findings(self):
+        # f29 (2026-12-12): spore's gate B blocked the vendored evidence_gate.py on this exact line.
+        line = '            lines.append(f"{key} = {json.dumps(value, ensure_ascii=False)}")'
+        self.assertEqual(self.findings(line), [])
+        self.assertEqual(self.findings('msg = "{name}: {count} of {total} ({ratio:.1%}) in {elapsed:.2f} s"'), [])
+
+    def test_secret_inside_braces_is_still_found(self):
+        token = self.random_token(32)
+        for line in (f'x = "{{{token}}}"', f'x = f"{{key}} = {token}"', f'x = "{{a}}{token}{{b}}"'):
+            with self.subTest(line=line[:16]):
+                self.assertEqual(self.findings(line), ["high entropy"])
+
     def test_per_token_scoring_keeps_the_minimum_length(self):
         # 24 characters is still enough for a token on its own or inside prose; 23 never was (log2 23 < 4.53).
         import random
@@ -725,6 +737,10 @@ class SecretScanTests(GateTestCase):
 
     def test_existing_break_glass_fixtures_are_clean(self):
         fixture = Path(__file__).resolve().parents[1] / "test_break_glass.py"
+        if not fixture.is_file():
+            # f28: the fixture lives only in Refinery (docs/quality-framework/); a vendored copy of this test in a
+            # consumer repo (.quality/gates/) has no such sibling, so the check can't run there.
+            self.skipTest(f"Refinery-only fixture {fixture.name} absent: vendored copy in a consumer repo")
         self.assertEqual(self.run_diff(self.diff("docs/quality-framework/test_break_glass.py",
                                                 *fixture.read_text().splitlines()))[0], 0)
 

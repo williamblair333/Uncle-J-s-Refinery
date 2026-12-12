@@ -39,6 +39,7 @@ PATTERNS = tuple((name, re.compile(pattern)) for name, pattern in (
 HUNK = re.compile(r"^@@ -\d+(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 CANDIDATE = re.compile(r"""(["'])([^"'\r\n]{24,})\1|\b[\w.-]+\s*[:=]\s*([^\s'"]{24,})""")
 HEX = re.compile(r"[0-9a-fA-F]+")
+REPLACEMENT_FIELD = re.compile(r"\{[^{}]*\}")
 # Punctuation that wraps a token inside prose: (token), 'token', "token", token, token; token.
 WRAPPERS = "()[]{}<>\"'`,;:.!?"
 # A word of prose: letters only, at least three of them.
@@ -93,7 +94,10 @@ def high_entropy(line):
             plain = sum(1 for word in words if PLAIN_WORD.fullmatch(word.strip(WRAPPERS)))
             # The whole line counts, so a label outside the quotes (PASSWORD = "...") is seen too.
             prose = plain >= 2 and not CREDENTIAL_CONTEXT.search(line)
-            candidates = [] if prose else [segment]
+            # f29 (2026-12-12): an f-string or format template is code, not a value. Its {...} replacement
+            # fields are dropped from the whole-segment score only; every word, braces stripped, is still
+            # scored below, so a token placed inside braces is still found.
+            candidates = [] if prose else [REPLACEMENT_FIELD.sub("", segment)]
             for word in words:
                 candidates += [word, word.strip(WRAPPERS)]
             if any(random_looking(candidate) for candidate in candidates):
