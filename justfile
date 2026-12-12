@@ -371,3 +371,8 @@ host-report *args:
 [positional-arguments]
 worktree-cleanup *args:
     python3 scripts/worktree_cleanup.py "$@"
+
+# check repository hygiene for selected paths or a project root
+[positional-arguments]
+hygiene *args:
+    python3 scripts/repo_hygiene.py "$@"

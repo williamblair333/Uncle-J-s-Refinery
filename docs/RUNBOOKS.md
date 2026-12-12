@@ -1110,3 +1110,30 @@ Two limits to know:
 Create the off-switch file named `invention-guard` in the guards' disabled folder (see
 [Guard off switches](#guard-off-switches)) to stop it at once, or remove the PreToolUse entry whose command ends in
 `guardrails/invention-guard.py` from `~/.claude/settings.json` and delete the symlink.
+
+## Repo hygiene check
+
+`just hygiene` runs `scripts/repo_hygiene.py`, which checks the hygiene rows of the engineering bar
+(`docs/ENGINEERING-BAR.md`) on local checkouts: licence or private notice, README, changelog, a build+test
+command, lint, CI with a test step, secret scanning and `--version`. It is offline and read-only: it reads
+files and runs `git ls-files`, nothing else.
+
+### Runbook
+
+**Get inputs:** local git checkouts, by default every direct child of `/opt/proj` whose `.git` is a folder
+(worktrees are skipped). No network, credentials or model are needed.
+
+**Install:** nothing to install. `scripts/repo_hygiene.py` is standard-library Python 3.11+ and the `hygiene`
+recipe in the justfile runs it.
+
+**Configure:** `--root` picks the folder to scan (default `/opt/proj`); `just hygiene PATH...` checks only the
+named repos; `--json` prints machine-readable results; `--strict` exits 1 if any check fails, for a CI or cron
+gate. What counts for each row lives in one function per row and in `tests/test_repo_hygiene.py`; change a
+rule's test first.
+
+**Verify:** `python3 -m pytest -q tests/test_repo_hygiene.py` passes; `just hygiene --version` prints
+`repo_hygiene 1.0`; `just hygiene /opt/proj/Uncle-J-s-Refinery` shows PASS for S1, S4, S5, S7, T8, B2 and B4;
+`just hygiene /no/such/path` prints `repo_hygiene: /no/such/path: not a git repository` and exits 2.
+
+**Undo:** it writes nothing, so a run needs no undo. To remove the tool, delete `scripts/repo_hygiene.py`,
+`tests/test_repo_hygiene.py` and the `hygiene` recipe in a PR.
