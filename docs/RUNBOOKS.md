@@ -1126,7 +1126,7 @@ Bash command that `cd`s or `pushd`s into one or runs `git -C` on one.
 | A1 | every session | any call naming `publish.mjs` (Anatomy's public-gallery publisher), even to read it |
 | A2 | lab sessions | artifact and claude.ai connector tools (Gmail, Drive, Docs, Calendar), WebFetch, WebSearch, RemoteTrigger, the off-machine delegate tools |
 | A3 | lab sessions, Bash | `gh`, `rclone`, `scp`, `sftp`, `ftp`, `nc`, `ncat`, `socat`, mail tools, `lp`, `lpr`, slicer CLIs; curl/wget uploads or non-GET methods unless every URL's host is in the push-hosts file; rsync to a remote host; `git push` to a URL, with `--mirror` or `--repo`, or to a remote whose host isn't in the push-hosts file; `git remote add` / `set-url` |
-| A4 | every session | Write/Edit, or a shell command other than a read-only one, that touches a root's `approved/` folder |
+| A4 | every session | Write/Edit, or a shell command other than a read-only one, that touches the folder named approved directly under a lab root |
 
 A malformed call, an unreadable roots file or an internal error denies. A command `shlex` can't parse
 (unbalanced quotes) is checked word by word instead of being denied.
