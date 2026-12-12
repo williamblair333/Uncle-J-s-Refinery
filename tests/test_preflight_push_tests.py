@@ -388,3 +388,75 @@ def test_bash_hook_checks_checkout_before_refresh_and_push(repo, bash_push_hook,
     assert run_full(wt).returncode == 1
     checked = bash_push_hook("git push -q", wt)
     assert "incoming test failed" in checked["permissionDecisionReason"]
+
+
+@pytest.fixture
+def clone(repo):
+    git(repo, "branch", "b")
+    git(repo, "switch", "-qc", "main")
+    git(repo, "commit", "--allow-empty", "-qm", "advance main")
+    git(repo, "switch", "-qc", "ahead")
+    git(repo, "commit", "--allow-empty", "-qm", "unmerged work")
+    git(repo, "switch", "-q", "main")
+    git(repo, "clone", "-q", ".", "checkout")
+    return repo / "checkout"
+
+
+@pytest.mark.parametrize("command", [
+    "git push origin --delete b",
+    "git push --quiet origin -d refs/heads/b",
+    "git push origin :b",
+    "git push -q origin :refs/heads/b",
+    "cd {clone} && git push origin --delete b",
+    "cd checkout; git push origin -d b",
+    "git -C checkout push origin -d b",
+])
+def test_merged_delete_skips_failing_worktree(clone, monkeypatch, command):
+    (clone / "widget.py").write_text("VALUE = 2\n")
+    monkeypatch.setenv("PREFLIGHT_COMMAND", command.format(clone=clone))
+    result = run_check(clone if command.startswith("git push") else clone.parent)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == (
+        "preflight push-tests: delete-only push of merged branches (b), no tests needed"
+    )
+    assert not (clone / ".git/preflight-push-tests.ok").exists()
+
+
+@pytest.mark.parametrize("name", ["ahead", "missing", "topic"])
+def test_delete_requires_every_branch_merged(clone, monkeypatch, name):
+    if name == "topic":
+        git(clone.parent, "branch", "-d", "topic")  # stale origin/topic in clone
+    if name == "ahead":
+        git(clone, "update-ref", "refs/remotes/origin/ahead", "HEAD")  # fetch must refresh it
+    monkeypatch.setenv("PREFLIGHT_COMMAND", f"git push origin --delete b {name}")
+    result = run_check(clone)
+    assert result.returncode == 1
+    assert f"refusing to delete {name}: not merged into origin/main" in result.stdout
+
+
+def test_delete_fetch_failure(clone, monkeypatch):
+    git(clone, "remote", "set-url", "origin", str(clone / "missing.git"))
+    monkeypatch.setenv("PREFLIGHT_COMMAND", "git push origin -d b")
+    result = run_check(clone)
+    assert result.returncode == 1
+    assert "missing.git" in result.stderr
+
+
+@pytest.mark.parametrize("command", [
+    None, "git push origin main", "git push origin :b main",
+    "git push origin --delete b; rm -rf x", "git push origin --delete $(echo b)",
+    "git push origin -d b\ngit push origin main", "git push origin -d $b",
+    "git push origin -d b*", "git push origin -d 'b'", "git push origin -d 'b",
+    "git push origin -d b --force", "git push origin -d", "git push origin :",
+])
+def test_other_pushes_select_tests(clone, monkeypatch, command):
+    if command is None:
+        monkeypatch.delenv("PREFLIGHT_COMMAND", raising=False)
+    else:
+        monkeypatch.setenv("PREFLIGHT_COMMAND", command)
+    assert "test files selected" in run_check(clone).stdout
+
+
+def test_full_ignores_delete_command(clone, monkeypatch):
+    monkeypatch.setenv("PREFLIGHT_COMMAND", "git push origin -d b")
+    assert "test files selected" in run_full(clone).stdout
