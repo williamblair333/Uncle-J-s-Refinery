@@ -270,3 +270,12 @@ def test_internal_error_denies_instead_of_failing_open(monkeypatch, capsys):
     assert decision["permissionDecision"] == "deny"
     assert "internal error (RuntimeError)" in decision["permissionDecisionReason"]
     assert PARSE_REASON in decision["permissionDecisionReason"]
+
+
+@pytest.mark.parametrize("tool", ["Read", "Bash"])
+def test_shipped_roots_deny_handoff(tool):
+    path = "/home/bill/qf-handoff/attorney/x/abc/sheet.html"
+    inputs = {"file_path": path} if tool == "Read" else {"command": f"cat {path}"}
+    call = {"tool_name": tool, "tool_input": inputs, "cwd": "/"}
+    deny, rule, _ = guard.decide(call, guard.load_roots(REAL_ROOTS))
+    assert deny and rule == "R2"

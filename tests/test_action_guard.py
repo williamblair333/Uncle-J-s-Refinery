@@ -376,3 +376,9 @@ def test_shipped_config_allows_the_wrappers_from_a_lab_session(command):
     result = subprocess.run([sys.executable, str(HOOK)], input=stdin, text=True, capture_output=True,
                             timeout=5, check=True)
     assert result.stdout == "" and not result.stderr
+
+
+def test_shipped_roots_handoff_is_lab(call, monkeypatch):
+    roots = HOOK.parents[2] / "config/action-guard-roots.txt"
+    monkeypatch.setenv("ACTION_GUARD_ROOTS_FILE", str(roots))
+    assert "A2" in call(tool="WebFetch", cwd="/home/bill/qf-handoff/attorney")

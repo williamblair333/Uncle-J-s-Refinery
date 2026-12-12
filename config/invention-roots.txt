@@ -13,3 +13,5 @@
 /opt/proj/anatomy-lab/approved
 /opt/proj/worktrees/anatomy-lab*/approved
 /opt/proj/worktrees/al-*/approved
+# qf-send handoff copies (may hold invention figures); QF 3.5, manager 12-12
+/home/bill/qf-handoff
