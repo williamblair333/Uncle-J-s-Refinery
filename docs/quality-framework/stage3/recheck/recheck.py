@@ -36,10 +36,10 @@ PROMPT = HERE / "prompts" / "recheck.md"
 REASON_CODES = frozenset({
     "-", "numeral-missing", "numeral-extra", "part-unlabelled", "exploded-incomplete",
     "sheet-1.84", "unsure", "checker-down", "malformed", "no-figures", "no-spec",
-    "log-mismatch", "pin-mismatch",
+    "log-mismatch", "pin-mismatch", "william-bad",
 })
 FAIL_CODES = REASON_CODES - {"-", "no-figures", "unsure", "checker-down", "malformed",
-                             "log-mismatch", "pin-mismatch", "no-spec"}
+                             "log-mismatch", "pin-mismatch", "no-spec", "william-bad"}
 _ANSWERS = {"yes", "no", "unsure"}
 _HEADER_RE = re.compile(r"<!-- qf-recheck ledger lines=(\d{1,9}) sha256=([0-9a-f]{64}) -->")
 _NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
@@ -157,6 +157,8 @@ def validate_record(rec):
               and (rec["checker"] in ("-", "william", "code") or _CHECKER_RE.fullmatch(rec["checker"]))
               # Code never passes a figure: a "code" record is a FAIL or ERROR with no prompt.
               and (rec["checker"] != "code" or (rec["prompt"] == "-" and rec["verdict"] in ("FAIL", "ERROR")))
+              # A William row is his signed PASS or FAIL: no prompt, never ERROR.
+              and (rec["checker"] != "william" or (rec["prompt"] == "-" and rec["verdict"] in ("PASS", "FAIL")))
               and all(isinstance(rec[f], str) and rec[f] in _TERNARY
                       for f in ("numerals", "exploded", "sheet"))
               and isinstance(rec["verdict"], str) and rec["verdict"] in _VERDICTS
@@ -635,6 +637,182 @@ def check_figure(review_mod, cfg, figdir, nonce_hex):
     return out
 
 
+# --- William's signed row (3.4b) ------------------------------------------------------------------------
+# William settles a figure with a signed statement committed to the PR as data under
+# .quality/recheck-william/<PR>-<figure>.txt (+ .txt.sig). It binds repo, PR, figure and the git tree of
+# figures/<figure> at signing, so committing the statement doesn't invalidate it, and any later change to the
+# figure does. The judge verifies it against .quality/william.allowed_signers from BASE (protected path).
+# His key is a FIDO ed25519-sk key (a touch per signature), so no session can sign for him.
+WILLIAM_NS = "qf-recheck"
+WILLIAM_PRINCIPAL = "william"
+_STATEMENT_TAG = "qf-recheck-william/1"
+_TREE_RE = re.compile(r"[0-9a-f]{40}([0-9a-f]{24})?")
+_PR_RE = re.compile(r"[1-9][0-9]{0,9}")
+_TREE_LINE_RE = re.compile(r"[0-7]{6} tree ([0-9a-f]{40}(?:[0-9a-f]{24})?)\tfigures/([^/\t\n]+)")
+STATEMENT_MAX_BYTES = 4096
+SIG_MAX_BYTES = 16384
+TREES_MAX_BYTES = 1 << 20
+
+
+def william_statement(repo, pr, figure, tree, verdict, code):
+    """The one line William signs. PASS carries code "-"; FAIL carries a fail code; nothing else."""
+    ok = (code == "-") if verdict == "PASS" else (code in FAIL_CODES) if verdict == "FAIL" else False
+    ok = (ok and _is_str(repo, _REPO_RE) and _is_int(pr) and 1 <= pr <= 10 ** 9
+          and _is_str(figure, _NAME_RE) and _is_str(tree, _TREE_RE))
+    if not ok:
+        raise RecheckError("bad william statement")
+    return f"{_STATEMENT_TAG}|{repo}|{pr}|{figure}|{tree}|{verdict}|{code}\n".encode("ascii")
+
+
+def parse_statement(data):
+    bad = RecheckError("bad william statement")
+    if not isinstance(data, bytes) or len(data) > STATEMENT_MAX_BYTES or not data.endswith(b"\n"):
+        raise bad
+    try:
+        parts = data[:-1].decode("ascii").split("|")
+    except UnicodeDecodeError:
+        raise bad from None
+    if len(parts) != 7 or parts[0] != _STATEMENT_TAG or not _PR_RE.fullmatch(parts[2]):
+        raise bad
+    _, repo, pr, figure, tree, verdict, code = parts
+    # Rebuilding it checks every field and refuses any second line or non-canonical spelling.
+    if william_statement(repo, int(pr), figure, tree, verdict, code) != data:
+        raise bad
+    return {"repo": repo, "pr": int(pr), "figure": figure, "tree": tree, "verdict": verdict, "code": code}
+
+
+def _plain_file(path):
+    return not os.path.islink(path) and os.path.isfile(path)
+
+
+# Only security-key (FIDO) keys may sign for William: a touch per signature, so no session can sign.
+SK_KEY_TYPES = frozenset({"sk-ssh-ed25519@openssh.com", "sk-ecdsa-sha2-nistp256@openssh.com"})
+# Options that only narrow what a key may do. Anything else (no-touch-required, cert-authority, ...) is refused.
+_SIGNER_OPTIONS = frozenset({f'namespaces="{WILLIAM_NS}"', "verify-required"})
+ALLOWED_SIGNERS_MAX_BYTES = 16384
+
+
+def allowed_signers_ok(path):
+    """True only when every key line is `william [narrowing options] <sk key type> <key>`."""
+    import base64
+    import binascii
+
+    if not _plain_file(path):
+        return False
+    try:
+        text = _read_capped(path, ALLOWED_SIGNERS_MAX_BYTES).decode("ascii")
+    except (ValueError, UnicodeDecodeError):
+        return False
+    keys = 0
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        tokens = line.split()
+        if len(tokens) < 3 or tokens[0] != WILLIAM_PRINCIPAL:
+            return False
+        if tokens[1] in SK_KEY_TYPES:
+            options, keytype, blob = [], tokens[1], tokens[2]
+        else:
+            if len(tokens) < 4 or tokens[2] not in SK_KEY_TYPES:
+                return False
+            options, keytype, blob = tokens[1].split(","), tokens[2], tokens[3]
+        if any(opt not in _SIGNER_OPTIONS for opt in options):
+            return False
+        try:
+            raw_key = base64.b64decode(blob, validate=True)
+        except (binascii.Error, ValueError):
+            return False
+        # The key blob names its own type: it must agree with the line's type.
+        n = int.from_bytes(raw_key[:4], "big") if len(raw_key) >= 4 else -1
+        if n < 0 or raw_key[4:4 + n] != keytype.encode():
+            return False
+        keys += 1
+    return keys > 0
+
+
+def _verify_bytes(data, sig, allowed, keygen="ssh-keygen"):
+    if not (_plain_file(sig) and _plain_file(allowed)) or os.path.getsize(sig) > SIG_MAX_BYTES:
+        return False
+    import subprocess
+
+    try:
+        done = subprocess.run([keygen, "-Y", "verify", "-f", str(allowed), "-I", WILLIAM_PRINCIPAL,
+                               "-n", WILLIAM_NS, "-s", str(sig)], input=data, capture_output=True, timeout=30)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return done.returncode == 0
+
+
+def verify_william(txt, sig, allowed, keygen="ssh-keygen"):
+    if not _plain_file(txt) or os.path.getsize(txt) > STATEMENT_MAX_BYTES:
+        return False
+    return _verify_bytes(Path(txt).read_bytes(), sig, allowed, keygen)
+
+
+def read_trees(path):
+    """`git ls-tree HEAD figures/` output → {figure: tree sha}. A missing file is no trees."""
+    if path is None or not _plain_file(path):
+        return {}
+    out = {}
+    for line in _read_capped(path, TREES_MAX_BYTES).decode("ascii", "replace").splitlines():
+        m = _TREE_LINE_RE.fullmatch(line)
+        if m:
+            out[m.group(2)] = m.group(1)
+    return out
+
+
+def william_check(wdir, allowed, trees, repo, pr, figure):
+    """William's row for one drawn figure, None when he left no statement (or a stale one), or ERROR."""
+    if wdir is None:
+        return None
+    txt, sig = Path(wdir) / f"{pr}-{figure}.txt", Path(wdir) / f"{pr}-{figure}.txt.sig"
+    if not (os.path.lexists(txt) or os.path.lexists(sig)):
+        return None
+    bad = dict(numerals="-", verdict="ERROR", code="william-bad", reason="", checker="-", prompt="-")
+    if os.path.islink(wdir) or not _plain_file(txt) or os.path.getsize(txt) > STATEMENT_MAX_BYTES:
+        return bad
+    data = Path(txt).read_bytes()  # read once: the bytes verified are the bytes parsed
+    if allowed is None or not allowed_signers_ok(allowed) or not _verify_bytes(data, sig, allowed):
+        return bad
+    try:
+        st = parse_statement(data)
+    except RecheckError:
+        return bad
+    if (st["repo"], st["pr"], st["figure"]) != (repo, pr, figure) or figure not in trees:
+        return bad
+    if st["tree"] != trees[figure]:
+        return None  # signed for an older version of the figure: the model checks this one
+    return dict(numerals="yes" if st["verdict"] == "PASS" else "no", verdict=st["verdict"], code=st["code"],
+                reason="signed statement", checker="william", prompt="-")
+
+
+def _cmd_william_sign(args):
+    """William's side: write and sign the statement for one figure at the checkout's HEAD."""
+    import subprocess
+
+    git = ["git", "-C", str(args.repo_dir)]
+    if not _is_str(args.figure, _NAME_RE):
+        raise RecheckError("bad figure name")
+    dirty = subprocess.run(git + ["status", "--porcelain", "--", f"figures/{args.figure}"],
+                           capture_output=True, text=True, check=True).stdout
+    if dirty.strip():
+        raise RecheckError("the figure has uncommitted changes: commit and push first")
+    tree = subprocess.run(git + ["rev-parse", f"HEAD:figures/{args.figure}"],
+                          capture_output=True, text=True, check=True).stdout.strip()
+    data = william_statement(args.repo, args.pr, args.figure, tree, args.verdict, args.code)
+    out = args.out_dir or Path(args.repo_dir) / ".quality" / "recheck-william"
+    out.mkdir(parents=True, exist_ok=True)
+    txt = out / f"{args.pr}-{args.figure}.txt"
+    sig = out / f"{args.pr}-{args.figure}.txt.sig"
+    sig.unlink(missing_ok=True)
+    txt.write_bytes(data)
+    subprocess.run(["ssh-keygen", "-q", "-Y", "sign", "-f", str(args.key), "-n", WILLIAM_NS, str(txt)],
+                   check=True)
+    print(f"wrote {txt.name} and {sig.name}: commit both to the PR branch and push")
+    return 0
+
+
 def _cmd_check(args):
     """Run check N on every sampled figure and append one check record per figure."""
     from secrets import token_hex
@@ -678,9 +856,16 @@ def _cmd_check(args):
     review = _review()
     cfg = {"config": args.config, "quota_ledger": args.quota_ledger, "repo": args.repo,
            "pr": args.pr, "head": args.head}
+    trees = read_trees(args.trees)
     for figure in plan_doc["sample"]:
         try:
-            got = check_figure(review, cfg, args.figures_root / figure, token_hex(8))
+            got = william_check(args.william_dir, args.allowed_signers, trees, args.repo, args.pr, figure)
+        except Exception:
+            # A statement the judge can't read is William's row gone wrong, never a reason to ask the model.
+            got = dict(numerals="-", verdict="ERROR", code="william-bad", reason="", checker="-", prompt="-")
+        try:
+            if got is None:
+                got = check_figure(review, cfg, args.figures_root / figure, token_hex(8))
         except Exception:
             # One figure's failure must not drop the rest of the sample: record it as ERROR and go on.
             # (A failure to append to the check ledger itself still stops the run, below.)
@@ -779,7 +964,20 @@ def main(argv=None):
     p.add_argument("--head", required=True)
     p.add_argument("--figures-root", type=Path, required=True)
     p.add_argument("--plan-json", type=Path, required=True, help="file holding `plan` output")
+    p.add_argument("--william-dir", type=Path, help="HEAD's .quality/recheck-william (data)")
+    p.add_argument("--allowed-signers", type=Path, help="BASE's .quality/william.allowed_signers")
+    p.add_argument("--trees", type=Path, help="`git ls-tree HEAD figures/` output")
     p.set_defaults(func=_cmd_check)
+    p = sub.add_parser("william-sign")
+    p.add_argument("--repo-dir", type=Path, default=Path("."))
+    p.add_argument("--repo", required=True)
+    p.add_argument("--pr", type=int, required=True)
+    p.add_argument("--figure", required=True)
+    p.add_argument("--verdict", required=True, choices=["PASS", "FAIL"])
+    p.add_argument("--code", required=True)
+    p.add_argument("--key", type=Path, required=True, help="William's ed25519-sk key handle")
+    p.add_argument("--out-dir", type=Path)
+    p.set_defaults(func=_cmd_william_sign)
     p = sub.add_parser("record")
     p.add_argument("--ledger", type=Path, required=True)
     p.add_argument("--record", type=Path, required=True, help="file holding one check record as JSON")

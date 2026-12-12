@@ -41,6 +41,40 @@ Design note: `~/qf-drop/stage3/3.4-design.md` (approved by the QF manager, 2026-
   FAIL with its code. A malformed answer, a checker that's down or a timeout is ERROR. ERROR is never PASS, and
   merges block.
 
+## William's signed row (3.4b)
+
+William settles a drawn figure himself with a signed statement, for an `unsure` FAIL or while Heretic is down.
+
+- The statement is one line: `qf-recheck-william/1|repo|PR|figure|tree|verdict|code`. `tree` is the git tree hash of
+  `figures/<figure>` when he signs. It binds his verdict to the figure's content, so committing the statement
+  doesn't invalidate it, and any later change to the figure does. PASS carries code `-`. FAIL carries a fail
+  code. He never writes ERROR or `unsure`.
+- He signs with his FIDO `ed25519-sk` key, which needs a touch for every signature. No Claude session can sign
+  for him, even though sessions run as the same Unix user. Code enforces this, not just convention: the judge
+  refuses (`william-bad`) any `allowed_signers` with a line that isn't exactly
+  `william [namespaces="qf-recheck"][,verify-required] sk-ssh-ed25519@openssh.com|sk-ecdsa-sha2-nistp256@openssh.com <key>`.
+  So a plain key, `no-touch-required`, `cert-authority`, another principal or a key blob whose type disagrees
+  with its line never verifies.
+- The statement and its signature go on the PR branch as data:
+  `.quality/recheck-william/<PR>-<figure>.txt` and `.txt.sig`.
+- The judge verifies the signature with `ssh-keygen -Y verify -n qf-recheck -I william` against
+  `.quality/william.allowed_signers` from **BASE**. That file is under the protected `.quality/**`, so it changes
+  only by break-glass.
+- A valid statement for this repo, PR and figure, matching the figure's tree at HEAD, becomes the row
+  (checker `william`, no model call). A statement signed for an older version of the figure is set aside, and
+  the model checks the figure. Anything else is ERROR `william-bad`: a bad or missing signature, no
+  `allowed_signers`, another PR or repo, a symlink, an edited line. It never quietly falls back to the model.
+- His PASS becomes the figure's latest verdict, so it also clears the "always drawn after a FAIL" rule.
+
+Sign, after the figure's last commit is pushed (the figure folder must be clean), in his own checkout:
+
+```
+python3 .quality/recheck/recheck.py william-sign --repo owner/name --pr 18 --figure memweave \
+  --verdict PASS --code - --key ~/.ssh/id_ed25519_sk
+```
+
+Then commit both files to the PR branch and push. The next qf-recheck run reads them.
+
 ## The ledger and the repo log
 
 - The ledger is the source of truth: `/var/lib/ci-qfgate/qf-review/recheck.jsonl` on the runner host, next to the

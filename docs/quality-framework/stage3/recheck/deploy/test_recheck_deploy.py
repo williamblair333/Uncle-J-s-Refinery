@@ -71,7 +71,12 @@ def test_shell_and_data_boundaries():
     assert [args.strip() for args in archives] == [
         '"$BASE_SHA" .quality/recheck .quality/review .quality/recheck.toml',
         '"$HEAD_SHA" figures',
+        '"$HEAD_SHA" .quality/recheck-william',
     ]
+    # William's key is read from BASE only, never from the PR head.
+    assert TEMPLATE.count("william.allowed_signers") == 4  # exists test, read, write target, check arg
+    assert 'git cat-file blob "$BASE_SHA:.quality/william.allowed_signers"' in TEMPLATE
+    assert "$HEAD_SHA:.quality/william" not in TEMPLATE
 
 
 def test_judge_commands():
@@ -80,7 +85,9 @@ def test_judge_commands():
     expected = [
         f"plan {ledger} {common} --changed input/changed.txt > plan.json",
         "check --config judge/.quality/recheck.toml --quota-ledger /run/qf-review/review-quota.jsonl "
-        f"{ledger} {common} --figures-root input/figures --plan-json plan.json",
+        f"{ledger} {common} --figures-root input/figures --plan-json plan.json "
+        "--william-dir input/.quality/recheck-william "
+        "--allowed-signers judge/.quality/william.allowed_signers --trees input/trees.txt",
         f"check-log {ledger} --log input/recheck-log.md",
     ]
     for step, command in zip(STEPS[1:], expected, strict=True):
@@ -142,3 +149,42 @@ def test_stage_base_and_head(tmp_path, with_log, missing):
     assert staged_log.exists() == with_log
     if with_log:
         assert staged_log.read_text() == git("show", f"{head}:{log}")
+    assert (inputs / "trees.txt").read_text().strip() == git("ls-tree", head, "figures/")
+    assert not (tmp_path / "judge" / ".quality" / "william.allowed_signers").exists()
+    assert not (inputs / ".quality").exists()
+
+
+def test_stage_william_key_from_base_and_statements_from_head(tmp_path):
+    repo = tmp_path / "owner/figure.git"
+    repo.mkdir(parents=True)
+
+    def git(*args):
+        return subprocess.check_output(["git", *args], cwd=repo, text=True).strip()
+
+    def commit(label, files):
+        for name, text in files.items():
+            path = repo / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text, encoding="utf-8")
+        git("add", ".")
+        git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", label)
+        return git("rev-parse", "HEAD")
+
+    git("init", "-q", "-b", "main")
+    signers = ".quality/william.allowed_signers"
+    base = commit("base", {**{p: p for p in JUDGE}, signers: "BASE KEY\n", "figures/a/SOURCE.md": "a"})
+    git("switch", "-qc", "proposal")
+    stmt = ".quality/recheck-william/7-a.txt"
+    head = commit("head", {signers: "HEAD KEY\n", stmt: "statement\n", stmt + ".sig": "sig\n",
+                           "figures/a/SOURCE.md": "a2"})
+    git("update-ref", "refs/pull/7/head", head)
+    env = dict(os.environ, SERVER=str(tmp_path), REPO="owner/figure", TOKEN="dummy",
+               PR="7", BASE_SHA=base, HEAD_SHA=head)
+    result = subprocess.run(["bash", "-c", STEPS[0]["run"]], cwd=tmp_path, env=env,
+                            capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
+    assert (tmp_path / "judge" / signers).read_text() == "BASE KEY\n"
+    assert (tmp_path / "input" / stmt).read_text() == "statement\n"
+    assert (tmp_path / "input" / (stmt + ".sig")).read_text() == "sig\n"
+    assert not (tmp_path / "input" / signers).exists()
+    assert (tmp_path / "input" / "trees.txt").read_text().strip() == git("ls-tree", head, "figures/")
