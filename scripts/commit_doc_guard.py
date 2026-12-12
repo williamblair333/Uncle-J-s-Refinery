@@ -3,9 +3,12 @@
 .session-end.yml declares mandatory or their fragments are staged.
 
 Reads the hook payload on stdin. Prints a PreToolUse "deny" decision to
-block; prints nothing to allow. Always exits 0 and fails open: a broken guard
-must never wedge a commit (git's own pre-commit hook, session-end-check.sh, is
-the second gate).
+block; prints nothing to allow. Always exits 0. On an internal error it fails
+closed for git commit commands only (q68, 2026-12-12: a git timeout let commits
+through unchecked) and stays open for every other command, so a guard bug never
+blocks unrelated Bash calls. COMMIT_DOC_GUARD_FAIL_OPEN=1 allows a commit through
+the error path when the guard itself is broken. git's own pre-commit hook,
+session-end-check.sh, is the second gate.
 
 Why this is a parser and not a regex. The inline hook it replaces matched
 `\\bgit\\b.*\\bcommit\\b` against the whole command string, so it fired on
@@ -276,8 +279,18 @@ def main() -> int:
         os.path.dirname(os.path.abspath(__file__)))
     try:
         reason = decide(command, cwd, repo_root)
-    except Exception:
-        return 0  # fail open
+    except Exception as exc:
+        if not isinstance(command, str) or not re.search(
+                r"(^|[;&|(\s])git(\s+-C\s+\S+)*\s+commit\b", command):
+            return 0
+        error_type = type(exc).__name__
+        if os.environ.get("COMMIT_DOC_GUARD_FAIL_OPEN") == "1":
+            print(f"commit_doc_guard: internal error ({error_type}), "
+                  "allowed by COMMIT_DOC_GUARD_FAIL_OPEN", file=sys.stderr)
+            return 0
+        reason = (f"commit_doc_guard hit an internal error ({error_type}); the commit wasn't "
+                  "checked, so it's blocked. Retry the commit; if the guard itself is broken, "
+                  "set COMMIT_DOC_GUARD_FAIL_OPEN=1 for that one command.")
     if reason:
         # Deny this one tool call. {"continue": false} would end the whole turn, which is
         # how four subagents stopped mid-task on 2026-10-22 instead of fixing their docs.
