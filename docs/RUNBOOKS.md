@@ -1202,7 +1202,11 @@ rule, four levels deep; deeper nesting is denied.
 
 #### Install
 
-`python3 scripts/action_guard_install.py install` symlinks the hook to `~/.claude/hooks/guardrails/action-guard.py`,
+`./install.sh` (section 5b3) and `just doctor --fix --check action-guard` both run
+`python3 scripts/action_guard_install.py install`. If the symlink or PreToolUse entry goes missing,
+`just doctor` reports a migration.
+
+The installer symlinks the hook to `~/.claude/hooks/guardrails/action-guard.py`,
 adds one PreToolUse entry (matcher `*`) to `~/.claude/settings.json`, and writes the push-hosts file from this
 checkout's `origin` URL if the file doesn't exist. It's idempotent, never deletes a regular file at the link path
 (`blocked`) and leaves unreadable settings alone (`unreadable`). Restart Claude Code to load the hook.

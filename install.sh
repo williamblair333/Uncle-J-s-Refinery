@@ -525,6 +525,18 @@ else
     warn "invention-guard not installed (${_ig_state:-helper failed}) — see docs/RUNBOOKS.md, Invention guard"
 fi
 
+# --- 5b3. Action guard ------------------------------------------------------
+step "Installing action-guard PreToolUse hook"
+# One helper for install and `refinery-doctor --fix --check action-guard`, so they can't drift.
+# It never deletes a regular file at the link path or rewrites an unparseable settings.json:
+# those print blocked/unreadable and this step warns instead of aborting the installer.
+_ag_state=$(CLAUDE_HOME="$CLAUDE_DIR" python3 "$STACK_ROOT/scripts/action_guard_install.py" install) || true
+if [ "$_ag_state" = installed ]; then
+    ok "action-guard wired into settings.json"
+else
+    warn "action-guard not installed (${_ag_state:-helper failed}) — see docs/RUNBOOKS.md, Action guard"
+fi
+
 # --- 5c. Maintenance jobs ---------------------------------------------------
 # Windows has no cron daemon, so the block below registers nothing there and the
 # maintenance jobs simply never run — with no warning, because `install_cron`'s

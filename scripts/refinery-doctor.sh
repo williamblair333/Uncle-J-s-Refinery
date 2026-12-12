@@ -426,6 +426,35 @@ check_invention_guard() {
     esac
 }
 
+check_action_guard() {
+    step "action-guard — PreToolUse hook"
+    local helper="$SCRIPT_DIR/action_guard_install.py" state
+    state=$(python3 "$helper" check) || { info "action-guard check failed"; return; }
+    case "$state" in
+        installed) ok "action-guard symlinked and in PreToolUse" ;;
+        missing)
+            migration "action-guard symlink or PreToolUse entry missing — actions unguarded"
+            suggest "run: $0 --fix --check action-guard"
+            record_migration "action-guard"
+            if [[ "$FIX_MODE" == true ]]; then
+                state=$(python3 "$helper" install) || true
+                [[ "$state" == installed ]] \
+                    && fixed "action-guard installed (restart Claude Code to load the hook)" \
+                    || info "action-guard install returned '${state:-nothing}'"
+            fi
+            ;;
+        blocked)
+            info "a regular file sits at ~/.claude/hooks/guardrails/action-guard.py — not touched; look, then remove it and rerun --fix"
+            record_migration "action-guard"
+            ;;
+        unreadable)
+            info "~/.claude/settings.json is unreadable or has an invalid hook structure — not touched"
+            record_migration "action-guard"
+            ;;
+        *) info "check failed (helper output: ${state:-none}) — skipping" ;;
+    esac
+}
+
 check_env_placeholders() {
     step "env-placeholders — template values in .env"
     if [[ ! -f "$ENV_FILE" ]]; then
@@ -493,6 +522,7 @@ run_check dcup-guard
 run_check context-pct
 run_check agy-file-guard
 run_check invention-guard
+run_check action-guard
 run_check env-placeholders
 run_check keybindings
 
