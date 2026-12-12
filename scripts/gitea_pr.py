@@ -208,12 +208,35 @@ def _get_pr(base_url: str, token: str, repo: str, pr: str) -> dict[str, Any]:
     return data
 
 
+def _get_combined_status(base_url: str, token: str, repo: str, sha: str) -> dict[str, Any]:
+    _, data, _ = api_request(base_url, token, "GET", f"/api/v1/repos/{repo}/commits/{sha}/status")
+    return data if isinstance(data, dict) else {}
+
+
 def _get_commit_status(base_url: str, token: str, repo: str, sha: str) -> str:
     """Fetch combined commit status state string."""
-    _, data, _ = api_request(base_url, token, "GET", f"/api/v1/repos/{repo}/commits/{sha}/status")
-    if not isinstance(data, dict):
-        return ""
-    return str(data.get("state") or "")
+    return str(_get_combined_status(base_url, token, repo, sha).get("state") or "")
+
+
+FAILED_CI_STATES = ("failure", "error", "warning")
+
+
+def _failed_contexts(reads: _WaitingReads, sha: str, statuses: Any) -> list[str]:
+    """Prefer the combined snapshot, falling back to newest-first commit history."""
+    if not statuses:
+        path = f"/api/v1/repos/{reads.repo}/commits/{sha}/statuses"
+        try:
+            _, statuses, _ = api_request(reads.base_url, reads.token, "GET", path)
+        except (GiteaAPIError, ValueError, OSError, http.client.HTTPException):
+            return []
+    if not isinstance(statuses, list):
+        return []
+    latest = {}
+    for entry in statuses:
+        context = entry.get("context") if isinstance(entry, dict) else None
+        if isinstance(context, str) and context:
+            latest.setdefault(context, entry.get("status") or entry.get("state"))
+    return [name for name, state in latest.items() if state in FAILED_CI_STATES]
 
 
 MERGE_MARKER = "Merged-by: gitea_pr.py"
@@ -1294,11 +1317,19 @@ def cmd_merge_when_ready(args: argparse.Namespace, base_url: str, repo: str, tok
 
                 sha = pr_data.get("head", {}).get("sha", "")
                 mergeable = pr_data.get("mergeable") is True
-                ci_state = reads.read(_get_commit_status, sha) if sha and not args.no_ci else ""
+                combined = reads.read(_get_combined_status, sha) if sha and not args.no_ci else {}
+                ci_state = str(combined.get("state") or "")
             except GiteaTransientError as exc:
                 retries += 1
                 print(f"transient: {exc}; retrying")
                 mergeable, ci_state, sha = False, "", ""
+
+            if ci_state in FAILED_CI_STATES:
+                failed = _failed_contexts(reads, sha, combined.get("statuses"))
+                detail = ": " + _redact(", ".join(failed)) if failed else ""
+                print(f"PR #{pr_str}: CI {ci_state}{detail}")
+                _note_retries(retries)
+                return 1
 
             if mergeable and (args.no_ci or ci_state == "success"):
                 if not sha:
