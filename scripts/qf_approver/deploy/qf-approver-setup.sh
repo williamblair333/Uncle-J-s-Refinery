@@ -1,0 +1,133 @@
+#!/bin/bash
+# QF Stage 3 (item 3.5) approval service: one-time host setup. William reads this file, then runs it with sudo:
+#   sudo bash /opt/proj/Uncle-J-s-Refinery/scripts/qf_approver/deploy/qf-approver-setup.sh          # set up
+#   sudo bash /opt/proj/Uncle-J-s-Refinery/scripts/qf_approver/deploy/qf-approver-setup.sh --undo   # take it out
+# Setup makes the qf-approver system user and the qf-approver-clients group (bill is its only member), copies
+# the service code into /usr/local/lib/qf-approver (root-owned, sha256-checked against the pins below), makes
+# /etc/qf-approver for the bot token that comes later, installs and starts qf-approver.service, then prints the
+# proof: bill can't open the action log, list the state folder, edit the code or read the token folder, and a
+# test request round-trips through the socket. It changes nothing else.
+# Undo copies the action log to /home/bill/qf-drop/stage3 (checked by sha256) before it removes anything.
+# Output and the start/end markers go to /home/bill/.local/state/quality-framework/william-run.log.
+set -euo pipefail
+
+MODE=${1:-setup}
+SRC=/opt/proj/Uncle-J-s-Refinery/scripts/qf_approver
+LIB=/usr/local/lib/qf-approver
+UNIT_DST=/etc/systemd/system/qf-approver.service
+ETC=/etc/qf-approver
+STATE=/var/lib/qf-approver
+ALOG=$STATE/actions.log
+SOCK=/run/qf-approver/approver.sock
+CLIENT=bill
+BACKUP_DIR=/home/bill/qf-drop/stage3
+LOG_DIR=/home/bill/.local/state/quality-framework
+LOG=$LOG_DIR/william-run.log
+# sha256 pins of the reviewed files (tests/test_qf_approver_setup.py fails when one changes without a re-pin).
+declare -A PIN=(
+  [deploy/qf-approver.service]=54ae77d0c589e200daa30d3d83a62a846f34837cf253dd41c688df4b697221a2
+  [service.py]=bb58c8df1974f364113051eb4c051abb84e370ef4ef155efb370b8e2e2cbcac0
+  [log.py]=d9023b6215c96fe151e9e396a24d679ebbe9596707d2d09d4c2bcce1f563d32c
+  [cli.py]=1d166a8c3e64c3da5709c1f7fff4a86731ac3a330f507b1c6ca7d6b040727669
+)
+
+[ "$(id -u)" = 0 ] || { echo "run with sudo" >&2; exit 1; }
+case "$MODE" in setup|--undo) ;; *) echo "usage: $0 [--undo]" >&2; exit 1 ;; esac
+
+install -d -o bill -g bill -m 0700 "$LOG_DIR"
+[ -e "$LOG" ] || install -o bill -g bill -m 0600 /dev/null "$LOG"
+exec > >(tee -a "$LOG") 2>&1
+echo "=== QF-APPROVER-SETUP mode=$MODE $(date -Is)"
+# shellcheck disable=SC2154  # rc is set inside the trap string itself
+trap 'rc=$?; echo "=== DONE QF-APPROVER-SETUP rc=$rc $(date -Is)"' EXIT
+
+if [ "$MODE" = --undo ]; then
+  systemctl disable --now qf-approver.service 2>/dev/null || true
+  rm -f "$UNIT_DST"
+  systemctl daemon-reload
+  if [ -f "$ALOG" ]; then
+    install -d -o bill -g bill -m 0700 "$BACKUP_DIR"
+    copy="$BACKUP_DIR/qf-approver-actions.$(date +%Y%m%dT%H%M%S).log"
+    install -o bill -g bill -m 0600 "$ALOG" "$copy"
+    [ "$(sha256sum < "$ALOG")" = "$(sha256sum < "$copy")" ] || { echo "log copy differs; nothing removed"; exit 1; }
+    echo "action log copied to $copy"
+  fi
+  rm -f "$ALOG" "$ALOG.lock" "$LIB/service.py" "$LIB/log.py" "$LIB/cli.py"
+  for d in "$STATE" "$LIB" "$ETC"; do
+    [ -d "$d" ] || continue
+    rmdir "$d" 2>/dev/null || { echo "left $d in place: it holds files this script didn't make:"; ls -la "$d"; }
+  done
+  getent passwd qf-approver >/dev/null && userdel qf-approver
+  getent group qf-approver-clients >/dev/null && groupdel qf-approver-clients
+  echo "undo complete; check: systemctl status qf-approver (should be 'could not be found'), id qf-approver (no such user)"
+  exit 0
+fi
+
+# --- checks before changing anything
+/usr/bin/python3 -c 'import datetime; datetime.UTC' || { echo "need python 3.11+ at /usr/bin/python3"; exit 1; }
+id "$CLIENT" >/dev/null
+[ ! -e "$UNIT_DST" ] || { echo "$UNIT_DST already exists; run --undo first"; exit 1; }
+! getent passwd qf-approver >/dev/null || { echo "user qf-approver already exists; run --undo first"; exit 1; }
+# Hash root-owned copies, not the bill-writable checkout, so the bytes installed are the bytes checked.
+# The stage folder has a leading dot and no .service file in it, so systemd never loads anything from it.
+STAGE=$(mktemp -d /usr/local/lib/.qf-approver.XXXXXX)
+trap 'rm -rf "$STAGE"' ERR
+for f in "${!PIN[@]}"; do
+  [ -f "$SRC/$f" ] || { echo "missing $SRC/$f (is the Refinery PR merged and main pulled?)"; exit 1; }
+  install -o root -g root -m 0644 "$SRC/$f" "$STAGE/$(basename "$f")"
+  got=$(sha256sum "$STAGE/$(basename "$f")" | cut -d' ' -f1)
+  [ "$got" = "${PIN[$f]}" ] || { echo "$f changed since review: ${got:0:12} != ${PIN[$f]:0:12}"; exit 1; }
+done
+
+# --- set up
+groupadd --system qf-approver-clients
+useradd --system --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin --user-group qf-approver
+usermod -aG qf-approver-clients "$CLIENT"
+install -d -o root -g root -m 0755 "$LIB"
+install -o root -g root -m 0644 "$STAGE/service.py" "$STAGE/log.py" "$STAGE/cli.py" "$LIB/"
+install -d -o root -g qf-approver -m 0750 "$ETC"
+install -o root -g root -m 0644 "$STAGE/qf-approver.service" "$UNIT_DST"
+rm -rf "$STAGE"
+systemctl daemon-reload
+systemctl enable --now qf-approver.service
+
+for _ in $(seq 20); do [ -S "$SOCK" ] && break; sleep 0.5; done
+[ -S "$SOCK" ] || { echo "socket did not appear"; systemctl status --no-pager qf-approver.service; exit 1; }
+
+# --- proof (read-only, except the one test request, which the service logs as wrapper qf-approver-setup)
+echo "--- id $CLIENT"; id "$CLIENT"
+echo "--- namei"; namei -l "$SOCK" "$ALOG"
+fails=0
+expect_denied() {  # user, test flag, path
+  if runuser -u "$1" -- test "$2" "$3"; then echo "BAD: $1 has $2 on $3"; fails=1; else echo "ok: $1 lacks $2 on $3"; fi
+}
+expect_allowed() {
+  if runuser -u "$1" -- test "$2" "$3"; then echo "ok: $1 has $2 on $3"; else echo "BAD: $1 lacks $2 on $3"; fails=1; fi
+}
+expect_denied "$CLIENT" -w "$ALOG"
+expect_denied "$CLIENT" -r "$ALOG"
+expect_denied "$CLIENT" -x "$STATE"
+expect_denied "$CLIENT" -x "$ETC"
+expect_denied "$CLIENT" -w "$LIB/service.py"
+expect_denied "$CLIENT" -w "$LIB"
+expect_allowed "$CLIENT" -w "$SOCK"
+if id agent >/dev/null 2>&1; then expect_denied agent -w "$SOCK"; fi
+# The check William asked for: an actual open for append, not only access(2).
+if runuser -u "$CLIENT" -- /usr/bin/python3 -c "open('$ALOG', 'ab')" 2>/dev/null; then
+  echo "BAD: $CLIENT opened $ALOG for writing"; fails=1
+else echo "ok: $CLIENT can't open $ALOG for writing"; fi
+echo "--- test request as $CLIENT (publish is always blocked)"
+reply=$(runuser -u "$CLIENT" -- /usr/bin/python3 -s -E -c '
+import json, socket, sys
+s = socket.socket(socket.AF_UNIX); s.settimeout(10); s.connect(sys.argv[1])
+s.sendall(json.dumps({"op": "request", "action": "publish", "figure": "setup-proof", "invention": False,
+  "item_sha256": "0" * 64, "dest": "other", "cost_usd": 0, "wrapper": "qf-approver-setup"}).encode() + b"\n")
+print(s.makefile().readline().strip())' "$SOCK") || reply=""
+echo "$reply"
+case "$reply" in *'"ok": true'*'"decision": "blocked"'*) echo "ok: round trip";; *) echo "BAD: no blocked reply"; fails=1;; esac
+echo "--- chain check (as qf-approver)"
+runuser -u qf-approver -- /usr/bin/python3 -s -E "$LIB/cli.py" verify --log "$ALOG" || fails=1
+systemctl is-active qf-approver.service
+echo "note: open shells get the qf-approver-clients group only after a new login."
+[ "$fails" = 0 ] || { echo "PROOF FAILED: run with --undo and report"; exit 1; }
+echo "PROOF OK"
