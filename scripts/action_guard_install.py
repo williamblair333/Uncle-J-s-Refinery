@@ -1,0 +1,173 @@
+"""Check or install the action guard under CLAUDE_HOME and seed its push hosts."""
+
+import json
+import os
+import runpy
+import shlex
+import subprocess
+import stat
+import sys
+import tempfile
+from pathlib import Path
+
+STACK_ROOT = Path(__file__).resolve().parents[1]
+HOOK = STACK_ROOT / "hooks" / "guardrails" / "action-guard.py"
+MARKER = "/guardrails/action-guard.py"
+
+
+def claude_dir():
+    return Path(os.environ.get("CLAUDE_HOME") or Path.home() / ".claude").absolute()
+
+
+def link_path(base):
+    return base / "hooks" / "guardrails" / "action-guard.py"
+
+
+def command(base):
+    installed = shlex.quote(str(link_path(base)))
+    return ('[ -f "$HOME/.config/uj-guards/disabled/action-guard" ] && exit 0; '
+            f"python3 {installed}")
+
+
+def has_entry(groups, expected):
+    return any(group.get("matcher") == "*" and hook.get("type") == "command"
+               and hook.get("command") == expected
+               for group in groups for hook in group.get("hooks", []))
+
+
+def link_ok(base):
+    link = link_path(base)
+    return link.is_symlink() and link.exists() and link.resolve() == HOOK.resolve()
+
+
+def load(settings):
+    try:
+        contents = settings.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return {}
+    data = json.loads(contents)
+    if not isinstance(data, dict):
+        raise ValueError("settings.json is not a JSON object")
+    groups = data.get("hooks", {}).get("PreToolUse", [])
+    if not isinstance(groups, list):
+        raise TypeError("PreToolUse is not a list")
+    for group in groups:
+        hooks = group.get("hooks", [])
+        if not isinstance(hooks, list) or any(not isinstance(hook, dict) for hook in hooks):
+            raise TypeError("group hooks must be a list of objects")
+    return data
+
+
+def check(base):
+    try:
+        data = load(base / "settings.json")
+    except (OSError, ValueError, AttributeError, TypeError):
+        return "unreadable"
+    link = link_path(base)
+    if link.exists() and not link.is_symlink():
+        return "blocked"
+    groups = data.get("hooks", {}).get("PreToolUse", [])
+    return "installed" if link_ok(base) and has_entry(groups, command(base)) else "missing"
+
+
+def seed_hosts():
+    hosts = Path.home() / ".config/uj-guards/action-guard-push-hosts"
+    if hosts.exists():
+        return
+    try:
+        url = subprocess.check_output(
+            ["git", "-C", str(STACK_ROOT), "remote", "get-url", "origin"],
+            text=True, stderr=subprocess.DEVNULL, timeout=2,
+        )
+        host = runpy.run_path(str(HOOK))["url_host"](url.strip())
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return  # No usable origin. Leave pushes disabled.
+    if host:
+        hosts.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            with hosts.open("x", encoding="utf-8") as output:
+                print(host, file=output)
+        except FileExistsError:
+            pass
+
+
+def install(base):
+    settings = base / "settings.json"
+    try:
+        data = load(settings)
+    except (ValueError, AttributeError, TypeError):
+        return "unreadable"
+    link = link_path(base)
+    if link.exists() and not link.is_symlink():
+        return "blocked"
+    if not link_ok(base):
+        link.parent.mkdir(parents=True, exist_ok=True)
+        if link.is_symlink():
+            link.unlink()
+        link.symlink_to(HOOK)
+    expected = command(base)
+    groups = data.get("hooks", {}).get("PreToolUse", [])
+    updated_groups = []
+    found = False
+    changed = False
+    for group in groups:
+        hooks = group.get("hooks", [])
+        kept = []
+        for hook in hooks:
+            current = hook.get("command")
+            if isinstance(current, str) and MARKER in current:
+                if (not found and group.get("matcher") == "*" and hook.get("type") == "command"
+                        and current == expected):
+                    found = True
+                    kept.append(hook)
+                    continue
+                changed = True
+            else:
+                kept.append(hook)
+        if len(kept) == len(hooks):
+            updated_groups.append(group)
+        elif kept:
+            updated_groups.append({**group, "hooks": kept})
+
+    if not found:
+        updated_groups.append({"matcher": "*", "hooks": [
+            {"type": "command", "command": expected, "timeout": 10}
+        ]})
+        changed = True
+    if changed:
+        data.setdefault("hooks", {})["PreToolUse"] = updated_groups
+        target = settings.resolve() if settings.is_symlink() else settings
+        mode = stat.S_IMODE(target.stat().st_mode) if target.exists() else 0o600
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=target.parent, delete=False) as output:
+            temporary = Path(output.name)
+            try:
+                os.fchmod(output.fileno(), mode)
+                json.dump(data, output, indent=2)
+                output.write("\n")
+                output.flush()
+                temporary.replace(target)
+            finally:
+                temporary.unlink(missing_ok=True)
+    seed_hosts()
+    return check(base)
+
+
+def main(argv):
+    if len(argv) != 2 or argv[1] not in ("check", "install"):
+        print("usage: action_guard_install.py check|install", file=sys.stderr)
+        return 2
+    base = claude_dir()
+    if argv[1] == "install":
+        try:
+            state = install(base)
+        except OSError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 1
+    else:
+        state = check(base)
+    print(state)
+    return 0 if argv[1] == "check" or state == "installed" else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

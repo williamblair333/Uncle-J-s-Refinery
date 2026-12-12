@@ -1111,6 +1111,80 @@ Create the off-switch file named `invention-guard` in the guards' disabled folde
 [Guard off switches](#guard-off-switches)) to stop it at once, or remove the PreToolUse entry whose command ends in
 `guardrails/invention-guard.py` from `~/.claude/settings.json` and delete the symlink.
 
+## Action guard
+
+`hooks/guardrails/action-guard.py` stops Claude sessions working in anatomy-lab from publishing, sending,
+uploading or printing, and stops any session from overwriting an approved sheet (QF Stage 3, item 3.5). It runs
+before every tool call and is content-blind: it decides on the tool name, the working directory and paths,
+never on free text. `scripts/action_guard_bench.py` replays real tool calls through it and counts denies.
+
+A **lab session** is a call whose working directory is inside a root in `config/action-guard-roots.txt`, or a
+Bash command that `cd`s or `pushd`s into one or runs `git -C` on one.
+
+| Rule | Where | Denies |
+|---|---|---|
+| A1 | every session | any call naming `publish.mjs` (Anatomy's public-gallery publisher), even to read it |
+| A2 | lab sessions | artifact and claude.ai connector tools (Gmail, Drive, Docs, Calendar), WebFetch, WebSearch, RemoteTrigger, the off-machine delegate tools |
+| A3 | lab sessions, Bash | `gh`, `rclone`, `scp`, `sftp`, `ftp`, `nc`, `ncat`, `socat`, mail tools, `lp`, `lpr`, slicer CLIs; curl/wget uploads or non-GET methods unless every URL's host is in the push-hosts file; rsync to a remote host; `git push` to a URL, with `--mirror` or `--repo`, or to a remote whose host isn't in the push-hosts file; `git remote add` / `set-url` |
+| A4 | every session | Write/Edit, or a shell command other than a read-only one, that touches a root's `approved/` folder |
+
+A malformed call, an unreadable roots file or an internal error denies. A command `shlex` can't parse
+(unbalanced quotes) is checked word by word instead of being denied.
+
+### Runbook
+
+#### Get inputs
+
+- The lab roots: `config/action-guard-roots.txt`, one absolute path per line (a segment may be a glob).
+- The push hosts: `~/.config/uj-guards/action-guard-push-hosts`, one `host` or `host:port` per line (the Gitea
+  server). Not tracked: it names a host on the home network.
+
+#### Install
+
+`python3 scripts/action_guard_install.py install` symlinks the hook to `~/.claude/hooks/guardrails/action-guard.py`,
+adds one PreToolUse entry (matcher `*`) to `~/.claude/settings.json`, and writes the push-hosts file from this
+checkout's `origin` URL if the file doesn't exist. It's idempotent, never deletes a regular file at the link path
+(`blocked`) and leaves unreadable settings alone (`unreadable`). Restart Claude Code to load the hook.
+
+By hand:
+
+1. Back up the settings: `cp -p ~/.claude/settings.json ~/.claude/settings.json.bak-action-guard`
+2. Create the folder: `mkdir -p ~/.claude/hooks/guardrails ~/.config/uj-guards`
+3. If `~/.claude/hooks/guardrails/action-guard.py` exists and isn't a symlink, look at it and move it aside first.
+4. Link the hook (from the stack checkout):
+   `ln -sfn "$PWD/hooks/guardrails/action-guard.py" ~/.claude/hooks/guardrails/action-guard.py`
+5. Write the push host, the `host:port` part of `git remote get-url origin`:
+   `git remote get-url origin | sed -E 's#^[a-z]+://([^@/]*@)?([^/]+).*#\2#' > ~/.config/uj-guards/action-guard-push-hosts`
+6. Add the entry under `hooks.PreToolUse`: `{"matcher": "*", "hooks": [{"type": "command", "timeout": 10,
+   "command": "[ -f \"$HOME/.config/uj-guards/disabled/action-guard\" ] && exit 0; python3
+   /home/<you>/.claude/hooks/guardrails/action-guard.py"}]}` (the command is one line).
+7. Check: `python3 scripts/action_guard_install.py check` prints `installed`.
+
+#### Configure
+
+Edit `config/action-guard-roots.txt` to change which folders count as the lab, and commit. Add a line to the
+push-hosts file to allow pushes and API uploads to another host. From a lab session, open PRs with
+`scripts/gitea_pr.py`. A curl whose URL comes from a shell variable is denied, because the hook can't see the
+value.
+
+Limits: the hook reads tool-call inputs only. A script that uploads from inside Python, `eval`, or a URL built at
+run time gets past it. It narrows the paths an agent takes by habit; it isn't a sandbox. `ACTION_GUARD_ROOTS_FILE`
+and `ACTION_GUARD_PUSH_HOSTS_FILE` exist for the tests.
+
+#### Verify
+
+- `python3 -m pytest -q tests/test_action_guard.py tests/test_action_guard_install.py` passes.
+- `ACTION_GUARD_PUSH_HOSTS_FILE=<the push-hosts file> python3 scripts/action_guard_bench.py --days 7` shows no
+  `parse` denies and only intended A1/A3 denies (12-12: 19,035 calls, 7 denies: 3 A1 reads of the publisher,
+  4 A3 curl uploads to a URL held in a shell variable).
+- Live: from a lab session, `WebFetch` of any page is denied with a reason that starts `action-guard A2`.
+
+#### Undo
+
+Create the off-switch file named `action-guard` in the guards' disabled folder (see
+[Guard off switches](#guard-off-switches)) to stop it at once, or remove the PreToolUse entry whose command ends in
+`guardrails/action-guard.py` from `~/.claude/settings.json` and delete the symlink. The push-hosts file can stay.
+
 ## Repo hygiene check
 
 `just hygiene` runs `scripts/repo_hygiene.py`, which checks the hygiene rows of the engineering bar
