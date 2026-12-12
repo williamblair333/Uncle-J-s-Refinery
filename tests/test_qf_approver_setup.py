@@ -13,7 +13,7 @@ from tempfile import TemporaryDirectory
 SRC = Path(__file__).resolve().parents[1] / "scripts" / "qf_approver"
 SETUP = SRC / "deploy/qf-approver-setup.sh"
 UNIT = "deploy/qf-approver.service"
-MODULES = ("service.py", "log.py", "cli.py")
+MODULES = ("service.py", "log.py", "cli.py", "telegram.py")
 
 
 def test_pins_match_files():
@@ -21,7 +21,7 @@ def test_pins_match_files():
     block = re.search(r"^declare -A PIN=\((.*?)^\)", SETUP.read_text(), re.M | re.S)
     assert block, hint
     pins = re.findall(r"\[([^\]]+)\]=([0-9a-fA-F]+)(?=\s|$)", block[1])
-    assert len(pins) == 4, hint
+    assert len(pins) == len(MODULES) + 1, hint
     assert {path for path, _ in pins} == {UNIT, *MODULES}, hint
     for path, pin in pins:
         digest = hashlib.sha256((SRC / path).read_bytes()).hexdigest()
@@ -34,7 +34,7 @@ def test_setup_script_syntax():
 
 
 def test_unit_matches_script():
-    paths = dict(re.findall(r"^(LIB|SOCK|STATE)=(.+)$", SETUP.read_text(), re.M))
+    paths = dict(re.findall(r"^(LIB|SOCK|STATE|ETC)=(.+)$", SETUP.read_text(), re.M))
     lib = paths["LIB"]
     assert lib == "/usr/local/lib/qf-approver"
     lines = (SRC / UNIT).read_text().splitlines()
@@ -44,6 +44,9 @@ def test_unit_matches_script():
     assert tokens[1:4] == ["-s", "-E", lib + "/service.py"]
     assert tokens[tokens.index("--socket") + 1] == paths["SOCK"]
     assert tokens[tokens.index("--state-dir") + 1] == paths["STATE"]
+    assert tokens[tokens.index("--approval-dir") + 1] == paths["ETC"]
+    assert "PrivateNetwork=yes" not in lines
+    assert "RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6" in lines
     assert {
         "User=qf-approver", "Group=qf-approver-clients",
         "RuntimeDirectoryMode=0750", "StateDirectoryMode=0700",

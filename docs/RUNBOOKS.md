@@ -1053,14 +1053,16 @@ agent timer separately if it should stop consuming jobs already queued.
 `scripts/qf_approver/` is the local service that decides publish, send, spend, wipe and print requests for
 anatomy-lab and writes each decision to a hash-chained action log (QF Stage 3, item 3.5, step 1b). The wrappers
 (`qf-send` and the rest, built later) ask it over a unix socket; the agent never writes the log. It executes nothing
-itself. Code only so far: it isn't installed or running anywhere, and it has no human approval channel yet.
+itself. `qf-approver-setup.sh` installs it as a system service. The human approval channel is a separate Telegram
+bot (`scripts/qf_approver/telegram.py`) that runs inside the service as the qf-approver user. It isn't the
+gateway's bot: it uses its own token, which bill can't read.
 
 | Request | Decision today |
 |---|---|
 | publish | `blocked` (no approval path) |
 | print | `blocked` (printer parked) |
 | wipe | `blocked` (approved sheets are never overwritten) |
-| send | asks the approval channel; with none yet, `denied` |
+| send | asks William through the approval bot: `approved` only on his `/approve CODE` within 15 minutes; `denied` on `/deny`, on timeout, or when there's no channel or it isn't ready |
 | spend | over the cap (`--spend-cap-usd`, default 0): `denied` without asking; else as send |
 
 A request is one JSON line: `op` = `request`, `action`, `figure`, `invention`, `item_sha256` (lower-case hex),
@@ -1076,7 +1078,8 @@ to start if the existing log fails the chain check.
 Sudo on the host, and Refinery main pulled into `/opt/proj/Uncle-J-s-Refinery` with this code merged. The live
 layout: socket `/run/qf-approver/approver.sock` (folder qf-approver:qf-approver-clients 0750, socket 0660), log
 `/var/lib/qf-approver/actions.log` (folder 0700, qf-approver only), code `/usr/local/lib/qf-approver` (root-owned),
-bot token folder `/etc/qf-approver` (root:qf-approver 0750, empty until the approval bot step).
+bot folder `/etc/qf-approver` (root:qf-approver 0750) holding `bot-token` and `chat-id` (root:qf-approver 0640).
+For the bot: a Telegram account on William's phone; the bot itself is created in the Telegram app.
 
 #### Install
 
@@ -1084,7 +1087,7 @@ The script is `scripts/qf_approver/deploy/qf-approver-setup.sh`; the unit it ins
 `/usr/local/lib/qf-approver/service.py` as qf-approver. On the host, William reads the script first, then runs:
 `sudo bash /opt/proj/Uncle-J-s-Refinery/scripts/qf_approver/deploy/qf-approver-setup.sh`.
 It stops before changing anything if `/usr/bin/python3` is older than 3.11, the unit or the user already exists,
-or any of the unit, `service.py`, `log.py` or `cli.py` differs from its sha256 pin in the script. The output goes to
+or any of the unit, `service.py`, `log.py`, `cli.py` or `scripts/qf_approver/telegram.py` differs from its sha256 pin in the script. The output goes to
 `~/.local/state/quality-framework/william-run.log` between `=== QF-APPROVER-SETUP` and `=== DONE ... rc=<n>`.
 By hand, the same steps are:
 
@@ -1092,7 +1095,7 @@ By hand, the same steps are:
 2. `sudo useradd --system --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin --user-group qf-approver`
 3. `sudo usermod -aG qf-approver-clients bill`
 4. `sudo install -d -o root -g root -m 0755 /usr/local/lib/qf-approver`, then
-   `sudo install -o root -g root -m 0644 scripts/qf_approver/{service,log,cli}.py /usr/local/lib/qf-approver/`
+   `sudo install -o root -g root -m 0644 scripts/qf_approver/{service,log,cli,telegram}.py /usr/local/lib/qf-approver/`
    and compare `sha256sum` of each with the pins in the script.
 5. `sudo install -d -o root -g qf-approver -m 0750 /etc/qf-approver`
 6. `sudo install -o root -g root -m 0644 scripts/qf_approver/deploy/qf-approver.service /etc/systemd/system/`
@@ -1100,6 +1103,21 @@ By hand, the same steps are:
 
 A change to any pinned file needs a new pin in the script (the test fails otherwise) and a re-install:
 `--undo`, then setup.
+
+Set up the approval bot (William's hands, after setup). There's no command-line way to create a Telegram bot: it's
+done in the Telegram app.
+
+1. In Telegram, open a chat with `@BotFather`, send `/newbot`, and pick a name and a username. BotFather replies
+   with the bot's token.
+2. Put the token in its file. Run `sudo install -o root -g qf-approver -m 0640 /dev/null /etc/qf-approver/bot-token`,
+   then `sudo vim /etc/qf-approver/bot-token` and paste the token as the only line.
+3. In Telegram, open a chat with the new bot and send it `/start`, so it can message you.
+4. Find your chat id. The service isn't polling yet (it needs both files), so this read doesn't clash with it:
+   `sudo -u qf-approver sh -c 'curl -s "https://api.telegram.org/bot$(cat /etc/qf-approver/bot-token)/getUpdates"' | python3 -c 'import sys, json; print({u["message"]["chat"]["id"] for u in json.load(sys.stdin)["result"] if "message" in u})'`
+   prints one number in braces. The token stays out of the command line and the shell history.
+5. Save the id: `sudo install -o root -g qf-approver -m 0640 /dev/null /etc/qf-approver/chat-id`, then
+   `sudo vim /etc/qf-approver/chat-id` and type the number as the only line.
+6. `sudo systemctl restart qf-approver`. The service skips any messages already waiting and then polls.
 
 To try the service by hand in a scratch folder, no sudo:
 
@@ -1114,7 +1132,20 @@ To try the service by hand in a scratch folder, no sudo:
 - `--spend-cap-usd` (default 0): a spend above it is denied without asking. At 0 every non-zero spend is denied
   and a $0 spend still goes to the approval channel.
 - `scripts/qf_approver/cli.py` takes `--log <path>` for `verify` and `summary`.
-- The approval channel is `ask_human` in `service.py`; today it always answers `denied`.
+- `--approval-dir` (the unit passes `/etc/qf-approver`): the folder with `bot-token` and `chat-id`. If either file
+  is missing, empty, unreadable or (for `chat-id`) not a number, the service runs with no channel and denies every
+  send and spend; the reason goes to the journal (`journalctl -u qf-approver`). Telegram being down at start doesn't
+  stop the service either: it retries, and denies with `approval channel error` until it's through.
+- The message: `send a3f09c21be47-7f2c1d -> attorney, $0.00. /approve a3f09c21be47-7f2c1d or /deny a3f09c21be47-7f2c1d`.
+  The code is the first 12 hex of the item's sha256 plus a random 6-hex nonce, so an old `/approve` never matches a
+  new request. The message never names the figure; the service refuses to send one that does.
+- Only William's private chat counts: the chat id and the sender id must both equal `chat-id`, and the reply must
+  arrive within 15 minutes of the request.
+- Before approving, look the item up locally: `python3 scripts/qf_approver/approve.py show a3f09c21be47-7f2c1d`
+  prints the figure, action, destination, cost and item sha256 (it asks the service over the socket; needs the
+  qf-approver-clients group, so a new login after setup).
+- Network: the unit allows AF_INET/AF_INET6 for the Telegram API, with no IP allow-list (the code is root-owned and
+  pinned).
 
 #### Verify
 
@@ -1139,9 +1170,13 @@ To try the service by hand in a scratch folder, no sudo:
 
 `sudo bash /opt/proj/Uncle-J-s-Refinery/scripts/qf_approver/deploy/qf-approver-setup.sh --undo`. It stops and
 disables the unit, removes it, copies `actions.log` to `~/qf-drop/stage3/qf-approver-actions.<time>.log` (stops
-without removing anything if the copy's sha256 differs), removes the log, lock and the three code files, removes
+without removing anything if the copy's sha256 differs), removes the log, lock and the four code files, removes
 the folders if empty (it lists and keeps any it didn't make), then deletes the `qf-approver` user and the
-`qf-approver-clients` group. By hand: `sudo systemctl disable --now qf-approver`, `sudo rm /etc/systemd/system/qf-approver.service`,
+`qf-approver-clients` group. It keeps `/etc/qf-approver/bot-token` and `chat-id`, so a re-install needs no new bot;
+setup gives them to the new qf-approver group. To retire the bot for good: `sudo rm /etc/qf-approver/bot-token
+/etc/qf-approver/chat-id && sudo rmdir /etc/qf-approver`, then send `/deletebot` to `@BotFather` in Telegram. To stop
+approvals without uninstalling, delete just those two files and `sudo systemctl restart qf-approver`: every send and
+spend is then denied. By hand: `sudo systemctl disable --now qf-approver`, `sudo rm /etc/systemd/system/qf-approver.service`,
 `sudo systemctl daemon-reload`, copy the log out with `sudo install -o bill -g bill -m 0600 /var/lib/qf-approver/actions.log ~/qf-drop/stage3/`,
 `sudo rm -r /var/lib/qf-approver /usr/local/lib/qf-approver`, `sudo rmdir /etc/qf-approver`, `sudo userdel qf-approver`,
 `sudo groupdel qf-approver-clients`. Check: `systemctl status qf-approver` says could not be found; `id qf-approver`

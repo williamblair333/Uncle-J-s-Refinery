@@ -4,7 +4,7 @@
 #   sudo bash /opt/proj/Uncle-J-s-Refinery/scripts/qf_approver/deploy/qf-approver-setup.sh --undo   # take it out
 # Setup makes the qf-approver system user and the qf-approver-clients group (bill is its only member), copies
 # the service code into /usr/local/lib/qf-approver (root-owned, sha256-checked against the pins below), makes
-# /etc/qf-approver for the bot token that comes later, installs and starts qf-approver.service, then prints the
+# /etc/qf-approver for the bot token and chat ID, installs and starts qf-approver.service, then prints the
 # proof: bill can't open the action log, list the state folder, edit the code or read the token folder, and a
 # test request round-trips through the socket. It changes nothing else.
 # Undo copies the action log to /home/bill/qf-drop/stage3 (checked by sha256) before it removes anything.
@@ -25,8 +25,9 @@ LOG_DIR=/home/bill/.local/state/quality-framework
 LOG=$LOG_DIR/william-run.log
 # sha256 pins of the reviewed files (tests/test_qf_approver_setup.py fails when one changes without a re-pin).
 declare -A PIN=(
-  [deploy/qf-approver.service]=3cea1276ab906961996f9480e2061afbcb11a40ce7ad3734ce9dbe5080c98cf8
-  [service.py]=bb58c8df1974f364113051eb4c051abb84e370ef4ef155efb370b8e2e2cbcac0
+  [deploy/qf-approver.service]=5884c6ae0cb10bd7455201cc40bdb3edbd657854c90be7cfdace491864a122ff
+  [telegram.py]=71aa5d0644e587c7a5b694aa772aa9bd12f859cda43e7ab779602a8527141ad2
+  [service.py]=619454e09cb2e88464a0196946cd632c41f1cc67d096acdabc66a6316161b36e
   [log.py]=d9023b6215c96fe151e9e396a24d679ebbe9596707d2d09d4c2bcce1f563d32c
   [cli.py]=1d166a8c3e64c3da5709c1f7fff4a86731ac3a330f507b1c6ca7d6b040727669
 )
@@ -55,7 +56,7 @@ if [ "$MODE" = --undo ]; then
     [ "$(sha256sum < "$ALOG")" = "$(sha256sum < "$copy")" ] || { echo "log copy differs; nothing removed"; exit 1; }
     echo "action log copied to $copy"
   fi
-  rm -f "$ALOG" "$ALOG.lock" "$LIB/service.py" "$LIB/log.py" "$LIB/cli.py"
+  rm -f "$ALOG" "$ALOG.lock" "$LIB/service.py" "$LIB/log.py" "$LIB/cli.py" "$LIB/telegram.py"
   for d in "$STATE" "$LIB" "$ETC"; do
     [ -d "$d" ] || continue
     rmdir "$d" 2>/dev/null || { echo "left $d in place: it holds files this script didn't make:"; ls -la "$d"; }
@@ -87,8 +88,13 @@ groupadd --system qf-approver-clients
 useradd --system --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin --user-group qf-approver
 usermod -aG qf-approver-clients "$CLIENT"
 install -d -o root -g root -m 0755 "$LIB"
-install -o root -g root -m 0644 "$STAGE/service.py" "$STAGE/log.py" "$STAGE/cli.py" "$LIB/"
+install -o root -g root -m 0644 "$STAGE/service.py" "$STAGE/log.py" "$STAGE/cli.py" "$STAGE/telegram.py" "$LIB/"
 install -d -o root -g qf-approver -m 0750 "$ETC"
+# --undo keeps the bot files (a re-install shouldn't need a new bot), but it deletes the qf-approver group, so files
+# left from an earlier install still carry the old gid: give them to the new group.
+for f in bot-token chat-id; do
+  if [ -f "$ETC/$f" ]; then chown root:qf-approver "$ETC/$f"; chmod 0640 "$ETC/$f"; echo "kept $ETC/$f from an earlier install"; fi
+done
 install -o root -g root -m 0644 "$STAGE/qf-approver.service" "$UNIT_DST"
 rm -rf "$STAGE"; STAGE=""
 systemctl daemon-reload
