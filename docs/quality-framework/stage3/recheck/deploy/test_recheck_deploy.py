@@ -36,6 +36,13 @@ def test_status_and_runner():
         assert not {"container", "services", "volumes", "uses", "continue-on-error"} & item.keys()
 
 
+def test_repo_log_check_runs_after_a_failure():
+    # Job 8029 (2026-12-12): the check step FAILed and the repo-log check was skipped.
+    assert STEPS[3]["name"] == "verify the repo log"
+    assert STEPS[3]["if"] == "always()"
+    assert all("if" not in step for step in STEPS[:3])
+
+
 def test_fetch_env():
     assert STEPS[0]["env"]["TOKEN"] == "${{ gitea.token }}"
     assert TEMPLATE.count("gitea.token") == 1
