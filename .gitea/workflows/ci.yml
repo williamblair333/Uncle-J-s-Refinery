@@ -50,7 +50,7 @@ jobs:
       # Job containers start with empty apt lists, hence the update.
       - name: shellcheck
         run: |
-          apt-get update -qq
+          apt-get -o Acquire::Retries=3 update -qq
           apt-get install -y shellcheck
           find . -name '*.sh' ! -path './.venv/*' ! -path './_review/*' \
             | xargs shellcheck --severity=error --exclude=SC1091
@@ -64,13 +64,25 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Install uv
-        run: curl -LsSf https://astral.sh/uv/install.sh | sh
+        # f13: job DNS flakes ("Could not resolve host", incl. the installer's own GitHub download on #679).
+        # Bounded retry of the whole install; pipefail (shell: bash) makes a failed curl fail the try.
+        run: |
+          for try in 1 2 3; do
+            curl --retry 5 --retry-all-errors --retry-delay 3 -LsSf https://astral.sh/uv/install.sh | sh && break
+            [ "$try" = 3 ] && exit 1
+            echo "uv install failed (try $try), retrying in 15 s"; sleep 15
+          done
 
       - name: Add ~/.local/bin to PATH
         run: echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
       - name: uv sync (create venv + install all packages)
-        run: uv sync --inexact
+        run: |
+          for try in 1 2 3; do
+            uv sync --inexact && break
+            [ "$try" = 3 ] && exit 1
+            echo "uv sync failed (try $try), retrying in 15 s"; sleep 15
+          done
 
       - name: Smoke-test MCP binary versions
         run: |
@@ -127,7 +139,7 @@ jobs:
         run: |
           mkdir -p "$HOME/.local/bin"
           f=just-1.40.0-x86_64-unknown-linux-musl.tar.gz
-          curl -fsSLo "/tmp/$f" "https://github.com/casey/just/releases/download/1.40.0/$f"
+          curl --retry 5 --retry-all-errors --retry-delay 3 -fsSLo "/tmp/$f" "https://github.com/casey/just/releases/download/1.40.0/$f"
           echo "181b91d0ceebe8a57723fb648ed2ce1a44d849438ce2e658339df4f8db5f1263  /tmp/$f" | sha256sum -c -
           tar -xzf "/tmp/$f" -C "$HOME/.local/bin" just
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
@@ -139,7 +151,7 @@ jobs:
       # Pillow: the tests/test_comfy.py region test runs `just image --region` under /usr/bin/python3.
       - name: apt packages (bubblewrap, jq, Pillow)
         run: |
-          apt-get update -qq
+          apt-get -o Acquire::Retries=3 update -qq
           apt-get install -y bubblewrap jq python3-pil python3-yaml
           sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
 
@@ -150,7 +162,12 @@ jobs:
           git config --global init.defaultBranch main
 
       - name: uv sync
-        run: uv sync --inexact
+        run: |
+          for try in 1 2 3; do
+            uv sync --inexact && break
+            [ "$try" = 3 ] && exit 1
+            echo "uv sync failed (try $try), retrying in 15 s"; sleep 15
+          done
 
       # nice: the runner shares dma64 with the desktop. Serial on purpose (no -n auto):
       # gitea asked for it, so one suite can't take every core on the host.
