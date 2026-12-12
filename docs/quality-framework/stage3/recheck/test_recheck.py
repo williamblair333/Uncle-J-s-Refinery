@@ -662,12 +662,14 @@ def env(tmp_path):
     e.cfg = {"config": config, "quota_ledger": tmp_path / "quota.jsonl", "repo": REPO, "pr": PR,
              "head": HEAD}
 
-    def make_figure(name, pinned=True, source=True):
+    def make_figure(name, pinned=True, source=True, source_text=None, numerals=None):
         d = e.figures / name
         d.mkdir()
         if source:
-            (d / "SOURCE.md").write_text("The widget 10 has a lid 12.\n")
-        nums = '{"10": "widget", "12": "lid"}\n'
+            (d / "SOURCE.md").write_text(
+                "The widget 10 has a lid 12.\n" if source_text is None else source_text)
+        nums = ('{"10": "widget", "12": "lid"}\n' if numerals is None
+                else json.dumps(numerals) + "\n")
         (d / "numerals.json").write_text(nums)
         digest = hashlib.sha256(nums.encode()).hexdigest() if pinned else "0" * 64
         (d / "evidence.toml").write_text(f'[hashes]\nnumerals = "{digest}"\n')
@@ -1009,3 +1011,224 @@ def test_cli_check_without_nonce_or_draw_is_an_error(env, capsys):
     rc.Ledger(led).nonce(REPO, PR, BASE)
     assert run_check(env, led, plan_file) == 2  # nonce but no draw
     assert [r["kind"] for r in rc.Ledger(led).read()] == ["nonce"]
+
+
+# --- code pre-check for check N ------------------------------------------------------------------------
+
+def fm(*pairs, tail=""):
+    body = "".join(f"  {k}: {v}\n" for k, v in pairs)
+    return f"---\ntitle: x\nnumerals:\n{body}{tail}---\nThe widget.\n"
+
+
+@pytest.mark.parametrize("text,want", [
+    ("The widget 10.\n", None),
+    ("---\ntitle: x\n---\nbody\n", None),
+    ("numerals:\n  10: stand\n", None),  # not inside a front matter
+    (fm((10, "stand"), (12, " bed ")), {"10": "stand", "12": "bed"}),
+    (fm((10, "stand"), tail="other: 1\n  99: ignored\n"), {"10": "stand"}),
+    ("---\nnumerals:\n  10: a b\n\n  12: c\n---\n", {"10": "a b", "12": "c"}),  # blank lines don't end it
+])
+def test_source_numerals_table(text, want):
+    assert rc.source_numerals(text) == want
+
+
+@pytest.mark.parametrize("text", [
+    "---\nnumerals:\n  ten: stand\n---\n",
+    "---\nnumerals:\n  10: \n---\n",
+    "---\nnumerals:\n  10 stand\n---\n",
+    "---\ntitle: x\n",  # front matter that never closes is an error, not "no list"
+    "---\nnumerals:\n  10: stand\n  10: bed\n---\n",
+])
+def test_source_numerals_bad_block_or_duplicate_is_error(text):
+    with pytest.raises(rc.RecheckError):
+        rc.source_numerals(text)
+
+
+def nb(d):
+    return json.dumps(d).encode()
+
+
+SRC = fm((10, "Stand"), (12, "bed"))
+
+
+@pytest.mark.parametrize("src,nums,want", [
+    (SRC, b"\xff", ("ERROR", "malformed")),
+    (SRC, b"not json", ("ERROR", "malformed")),
+    (SRC, b"[1]", ("ERROR", "malformed")),
+    (SRC, nb({"10": 5}), ("ERROR", "malformed")),
+    (SRC, nb({"x": "stand"}), ("ERROR", "malformed")),
+    (SRC, nb({"12345": "stand"}), ("ERROR", "malformed")),
+    (SRC, nb({"10": "box3", "12": "bed"}), ("FAIL", "part-unlabelled")),
+    ("no list", nb({"10": "box3"}), ("FAIL", "part-unlabelled")),
+    (SRC, nb({"10": "stand", "12": "stand"}), ("FAIL", "numeral-extra")),
+    ("no list", nb({"10": "a", "12": "a"}), ("FAIL", "numeral-extra")),
+    ("no list", nb({"10": "stand"}), None),
+    (SRC, nb({"10": "stand", "12": "bed", "14": "lid"}), ("FAIL", "numeral-extra")),
+    (SRC, nb({"10": "stand"}), ("FAIL", "numeral-missing")),
+    (SRC, nb({"10": "stand", "12": "bed"}), ("PASS", "-")),
+    (SRC, nb({"10": " STAND ", "12": "Bed"}), ("PASS", "-")),
+    (SRC, nb({"10": "base_stand", "12": "bed"}), None),
+])
+def test_precheck_n_table(src, nums, want):
+    assert rc.precheck_n(src, nums) == want
+
+
+def test_precheck_n_propagates_bad_numerals_block():
+    with pytest.raises(rc.RecheckError):
+        rc.precheck_n("---\nnumerals:\n  oops\n---\n", nb({"10": "stand"}))
+
+
+@pytest.mark.parametrize("src,nums,want", [
+    (SRC, {"10": "stand", "12": "bed", "14": "lid"}, ("no", "FAIL", "numeral-extra")),
+    (SRC, {"10": "stand"}, ("no", "FAIL", "numeral-missing")),
+    (SRC, {"10": "box3", "12": "bed"}, ("no", "FAIL", "part-unlabelled")),
+    (SRC, {"10": "bed", "12": "bed"}, ("no", "FAIL", "numeral-extra")),
+])
+def test_check_figure_code_decides_without_a_call(env, src, nums, want):
+    d = env.make_figure("a", source_text=src, numerals=nums)
+    with fake_reviewer(env.sock, []) as reqs:
+        got = rc.check_figure(rv, env.cfg, d, NONCE)
+    assert (got["numerals"], got["verdict"], got["code"]) == want
+    assert (got["checker"], got["prompt"], got["reason"]) == ("code", "-", "")
+    assert reqs == []
+    assert not env.cfg["quota_ledger"].exists()
+
+
+def test_agreeing_lists_are_never_a_code_pass(env):
+    # Manager review of #666: both lists come from the builder, so agreement must still go to a non-builder.
+    src = "---\nnumerals:\n  10: stand\n  12: bed\n---\nThe stand 10 holds the widget.\n"  # 12 never in prose
+    d = env.make_figure("a", source_text=src, numerals={"10": "stand", "12": "bed"})
+    ans = {"numerals": "no", "code": "numeral-extra", "reason": "12 not in prose"}
+    with fake_reviewer(env.sock, [reply(ans)]) as reqs:
+        got = rc.check_figure(rv, env.cfg, d, NONCE)
+    assert len(reqs) == 1
+    assert got["checker"].startswith("heretic@") and (got["verdict"], got["code"]) == ("FAIL", "numeral-extra")
+    assert got["reason"].startswith("code: front-matter list agrees")
+    user = reqs[0]["messages"][1]["content"]
+    assert "The stand 10 holds the widget." in user
+    assert "numerals:" not in user.split("<<<DATA")[1]  # the front matter is not sent as the description
+
+
+def test_pin_check_runs_before_precheck_reads_numerals(env, monkeypatch):
+    d = env.make_figure("a", pinned=False)
+    monkeypatch.setattr(rc, "precheck_n", lambda *a: pytest.fail("precheck reached before the pin check"))
+    with fake_reviewer(env.sock, []) as reqs:
+        got = rc.check_figure(rv, env.cfg, d, NONCE)
+    assert (got["verdict"], got["code"]) == ("ERROR", "pin-mismatch") and reqs == []
+
+
+def test_strip_front_matter():
+    assert rc.strip_front_matter("---\na: 1\n---\nbody\n") == "body\n"
+    assert rc.strip_front_matter("no front matter\n") == "no front matter\n"
+
+
+@pytest.mark.parametrize("text", [
+    "---\nnumerals:\n  10: stand\n  12: bed\nThe stand 10 is shown.\n",   # never closes (Codex: leaked list)
+    "---\nThe stand 10 supports the bed 12.\n---\nThe assembly is shown.\n",  # prose between rules
+    "---\nnumerals:\n  10: stand\n--- Body\n",                         # U+2028 is not a line break
+])
+def test_ambiguous_front_matter_is_an_error_not_a_strip(text):
+    with pytest.raises(rc.RecheckError):
+        rc.strip_front_matter(text)
+
+
+@pytest.mark.parametrize("text", [
+    "---\nnumerals: # figure labels\n  10: stand\n---\n",
+    "---\nnumerals:\n  10: stand # main support\n---\n",
+    "---\nnumerals:\n  10: stand\n  # remaining\n  12: bed\n---\n",
+    "---\nnumerals:\n  10: stand\nnumerals:\n  12: bed\n---\n",
+])
+def test_source_numerals_refuses_unsupported_syntax(text):
+    with pytest.raises(rc.RecheckError):
+        rc.source_numerals(text)
+
+
+def test_source_numerals_skips_blank_lines_inside_the_block():
+    assert rc.source_numerals("---\nnumerals:\n  10: stand\n\n  12: bed\n---\nx\n") == {"10": "stand", "12": "bed"}
+
+
+def test_check_figure_unclosed_front_matter_is_malformed_without_a_call(env):
+    src = "---\nnumerals:\n  10: stand\n  12: bed\nThe stand 10 is shown.\n"
+    d = env.make_figure("a", source_text=src, numerals={"10": "stand", "12": "bed"})
+    with fake_reviewer(env.sock, []) as reqs:
+        got = rc.check_figure(rv, env.cfg, d, NONCE)
+    assert (got["verdict"], got["code"]) == ("ERROR", "malformed") and reqs == []
+
+
+def test_check_figure_deep_toml_is_pin_mismatch(env):
+    d = env.make_figure("a")
+    (d / "evidence.toml").write_text("x=" + "[" * 1200 + "]" * 1200 + "\n")
+    with fake_reviewer(env.sock, []) as reqs:
+        got = rc.check_figure(rv, env.cfg, d, NONCE)
+    assert (got["verdict"], got["code"]) == ("ERROR", "pin-mismatch") and reqs == []
+
+
+def test_code_checker_can_never_record_a_pass():
+    rec = full_check("a")
+    rec.update(checker="code", prompt="-")
+    with pytest.raises(rc.RecheckError):
+        rc.validate_record(rec)
+    rec.update(verdict="FAIL", code="numeral-extra")
+    rc.validate_record(rec)
+
+
+def test_check_figure_bad_numerals_block_is_error_malformed_without_a_call(env):
+    d = env.make_figure("a", source_text="---\nnumerals:\n  oops\n---\n")
+    with fake_reviewer(env.sock, []) as reqs:
+        got = rc.check_figure(rv, env.cfg, d, NONCE)
+    assert (got["verdict"], got["code"], got["numerals"]) == ("ERROR", "malformed", "-")
+    assert reqs == []
+
+
+def test_check_figure_non_utf8_source_is_error_malformed(env):
+    d = env.make_figure("a")
+    (d / "SOURCE.md").write_bytes(b"\xff\xfe")
+    with fake_reviewer(env.sock, []) as reqs:
+        got = rc.check_figure(rv, env.cfg, d, NONCE)
+    assert (got["verdict"], got["code"]) == ("ERROR", "malformed") and reqs == []
+
+
+def test_check_figure_differing_names_go_to_the_model(env):
+    d = env.make_figure("a", source_text=fm((10, "stand"), (12, "bed")),
+                        numerals={"10": "base_stand", "12": "bed"})
+    good = {"numerals": "yes", "code": "-", "reason": "ok"}
+    with fake_reviewer(env.sock, [reply(good)]) as reqs:
+        got = rc.check_figure(rv, env.cfg, d, NONCE)
+    assert len(reqs) == 1
+    assert (got["verdict"], got["checker"]) == ("PASS", "heretic@" + hashlib.sha256(b"heretic").hexdigest()[:12])
+
+
+def test_check_figure_no_numerals_block_goes_to_the_model(env):
+    d = env.make_figure("a", source_text="---\ntitle: x\n---\nThe widget 10.\n")
+    good = {"numerals": "yes", "code": "-", "reason": "ok"}
+    with fake_reviewer(env.sock, [reply(good)]) as reqs:
+        got = rc.check_figure(rv, env.cfg, d, NONCE)
+    assert len(reqs) == 1 and got["verdict"] == "PASS" and got["checker"] != "code"
+
+
+def test_validate_record_code_checker_needs_dash_prompt():
+    rec = full_check("a", "FAIL", "numeral-extra")
+    rec.update(checker="code", prompt="-")
+    rc.validate_record(rec)
+    rec["prompt"] = "e" * 64
+    with pytest.raises(rc.RecheckError):
+        rc.validate_record(rec)
+
+
+def test_cli_check_code_precheck_fail_is_logged_as_code_and_exits_1(env, capsys):
+    env.make_figure("a", source_text=SRC, numerals={"10": "stand"})
+    led, plan_file = run_plan(env, capsys, ["a/x"])
+    with fake_reviewer(env.sock, []) as reqs:
+        assert run_check(env, led, plan_file) == 1
+    assert reqs == []
+    assert capsys.readouterr().out == "a FAIL numeral-missing\n"
+    rec = rc.Ledger(led).read()[-1]
+    assert (rec["checker"], rec["prompt"], rec["numerals"]) == ("code", "-", "no")
+    rc.validate_record(rec)
+    row = rc.render_row(rec).split(" | ")
+    assert row[_COLUMNS_IDX["checker"]] == "code"
+    log = rc.render_log(led)
+    assert rc.render_row(rec) in log and rc.check_log(log, led) == (True, "-")
+
+
+_COLUMNS_IDX = {c: i for i, c in enumerate(rc._COLUMNS)}
