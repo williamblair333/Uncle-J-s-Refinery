@@ -685,15 +685,15 @@ def _plain_file(path):
     return not os.path.islink(path) and os.path.isfile(path)
 
 
-# Only security-key (FIDO) keys may sign for William: a touch per signature, so no session can sign.
+# Only security-key (FIDO) keys may sign for William: each signature requires touch and user verification.
 SK_KEY_TYPES = frozenset({"sk-ssh-ed25519@openssh.com", "sk-ecdsa-sha2-nistp256@openssh.com"})
-# Options that only narrow what a key may do. Anything else (no-touch-required, cert-authority, ...) is refused.
+# verify-required is mandatory. Only the namespace restriction may accompany it.
 _SIGNER_OPTIONS = frozenset({f'namespaces="{WILLIAM_NS}"', "verify-required"})
 ALLOWED_SIGNERS_MAX_BYTES = 16384
 
 
 def allowed_signers_ok(path):
-    """True only when every key line is `william [narrowing options] <sk key type> <key>`."""
+    """Require at least one key and verify-required on every william security-key line."""
     import base64
     import binascii
 
@@ -709,15 +709,10 @@ def allowed_signers_ok(path):
         if not line or line.startswith("#"):
             continue
         tokens = line.split()
-        if len(tokens) < 3 or tokens[0] != WILLIAM_PRINCIPAL:
+        if len(tokens) < 4 or tokens[0] != WILLIAM_PRINCIPAL or tokens[2] not in SK_KEY_TYPES:
             return False
-        if tokens[1] in SK_KEY_TYPES:
-            options, keytype, blob = [], tokens[1], tokens[2]
-        else:
-            if len(tokens) < 4 or tokens[2] not in SK_KEY_TYPES:
-                return False
-            options, keytype, blob = tokens[1].split(","), tokens[2], tokens[3]
-        if any(opt not in _SIGNER_OPTIONS for opt in options):
+        options, keytype, blob = tokens[1].split(","), tokens[2], tokens[3]
+        if "verify-required" not in options or any(opt not in _SIGNER_OPTIONS for opt in options):
             return False
         try:
             raw_key = base64.b64decode(blob, validate=True)

@@ -1,6 +1,6 @@
 """QF 3.4b: William's signed re-check row (synthetic keys only; no figure repository content).
 
-The real key is William's FIDO ed25519-sk key, which needs a touch to sign. These tests use a throwaway
+The real key is William's FIDO ed25519-sk key, which requires touch and user verification. These tests use a throwaway
 plain ed25519 key made in tmp_path, only as a fixture: verification is the same for both key types.
 """
 
@@ -39,12 +39,13 @@ def plain_fixture_key_allowed(request, monkeypatch):
         monkeypatch.setattr(rc, "_real_allowed_signers_ok", real, raising=False)
 
 
-def sk_line(keytype="sk-ssh-ed25519@openssh.com", options='namespaces="qf-recheck"', principal="william",
-            blob_type=None):
+def sk_line(keytype="sk-ssh-ed25519@openssh.com",
+            options='namespaces="qf-recheck",verify-required', principal="william",
+            blob_type=None, application=b"ssh:"):
     """A synthetic security-key public key line: the parse needs no hardware."""
     def s(b):
         return len(b).to_bytes(4, "big") + b
-    body = s((blob_type or keytype).encode()) + s(b"\x01" * 32) + s(b"ssh:")
+    body = s((blob_type or keytype).encode()) + s(b"\x01" * 32) + s(application)
     parts = [principal] + ([options] if options else []) + [keytype, base64.b64encode(body).decode(), "w@yk"]
     return " ".join(parts) + "\n"
 
@@ -142,9 +143,11 @@ def test_record_rules_for_william():
 @real_policy
 @pytest.mark.parametrize("text", [
     sk_line(),
-    sk_line(options=None),
+    sk_line(options="verify-required"),
     sk_line(keytype="sk-ecdsa-sha2-nistp256@openssh.com"),
-    sk_line(options='namespaces="qf-recheck",verify-required'),
+    sk_line(options='verify-required,namespaces="qf-recheck"'),
+    sk_line() + sk_line(keytype="sk-ecdsa-sha2-nistp256@openssh.com"),  # spare key
+    sk_line(application=b"ssh:qf-recheck"),
     "# William's YubiKey\n\n" + sk_line(),
 ])
 def test_allowed_signers_accepts_only_security_keys(tmp_path, text):
@@ -157,11 +160,14 @@ def test_allowed_signers_accepts_only_security_keys(tmp_path, text):
 @pytest.mark.parametrize("text", [
     "",                                                                  # no key at all
     "# only a comment\n",
-    sk_line(options='namespaces="qf-recheck",no-touch-required'),        # touch switched off
-    sk_line(options="no-touch-required"),
-    sk_line(options='cert-authority,namespaces="qf-recheck"'),
-    sk_line(options='namespaces="git"'),
-    sk_line(options='namespaces="qf-recheck,git"'),
+    sk_line(options=None),                                              # PIN not required
+    sk_line(options='namespaces="qf-recheck"'),                          # PIN not required
+    sk_line() + sk_line(options=None),                                   # PIN not required on spare
+    sk_line(options='verify-required,namespaces="qf-recheck",no-touch-required'),  # touch switched off
+    sk_line(options="verify-required,no-touch-required"),
+    sk_line(options='verify-required,cert-authority,namespaces="qf-recheck"'),
+    sk_line(options='verify-required,namespaces="git"'),
+    sk_line(options='verify-required,namespaces="qf-recheck,git"'),
     sk_line(principal="william,other"),
     sk_line(principal="*"),
     sk_line(principal="someone"),
@@ -174,6 +180,29 @@ def test_allowed_signers_refuses_anything_else(tmp_path, text):
     path = tmp_path / "allowed"
     path.write_text(text)
     assert not rc.allowed_signers_ok(path)
+
+
+def test_spare_key_verifies_and_removing_a_line_revokes_it(tmp_path):
+    a, b = make_key(tmp_path, "a"), make_key(tmp_path, "b")
+    allowed = tmp_path / "william.allowed_signers"
+    lines = [f'william namespaces="qf-recheck" {key.with_suffix(".pub").read_text()}' for key in (a, b)]
+    allowed.write_text("".join(lines))
+    data = rc.william_statement(REPO, PR, "fig", TREE, "PASS", "-")
+
+    def signature(key):
+        statement = key.with_suffix(".txt")
+        statement.write_bytes(data)
+        subprocess.run(["ssh-keygen", "-q", "-Y", "sign", "-f", str(key), "-n", "qf-recheck", str(statement)],
+                       check=True, capture_output=True)
+        return key.with_suffix(".txt.sig")
+
+    sig_a, sig_b = signature(a), signature(b)
+    assert rc._verify_bytes(data, sig_a, allowed)
+    assert rc._verify_bytes(data, sig_b, allowed)
+
+    allowed.write_text(lines[1])
+    assert not rc._verify_bytes(data, sig_a, allowed)
+    assert rc._verify_bytes(data, sig_b, allowed)
 
 
 @real_policy
