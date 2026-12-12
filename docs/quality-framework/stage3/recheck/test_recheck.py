@@ -1023,11 +1023,10 @@ def fm(*pairs, tail=""):
 @pytest.mark.parametrize("text,want", [
     ("The widget 10.\n", None),
     ("---\ntitle: x\n---\nbody\n", None),
-    ("---\ntitle: x\n", None),
     ("numerals:\n  10: stand\n", None),  # not inside a front matter
     (fm((10, "stand"), (12, " bed ")), {"10": "stand", "12": "bed"}),
     (fm((10, "stand"), tail="other: 1\n  99: ignored\n"), {"10": "stand"}),
-    ("---\nnumerals:\n  10: a b\n\n  12: c\n---\n", {"10": "a b"}),
+    ("---\nnumerals:\n  10: a b\n\n  12: c\n---\n", {"10": "a b", "12": "c"}),  # blank lines don't end it
 ])
 def test_source_numerals_table(text, want):
     assert rc.source_numerals(text) == want
@@ -1037,7 +1036,7 @@ def test_source_numerals_table(text, want):
     "---\nnumerals:\n  ten: stand\n---\n",
     "---\nnumerals:\n  10: \n---\n",
     "---\nnumerals:\n  10 stand\n---\n",
-    "---\nnumerals:\n  10: stand\n   \n---\n",
+    "---\ntitle: x\n",  # front matter that never closes is an error, not "no list"
     "---\nnumerals:\n  10: stand\n  10: bed\n---\n",
 ])
 def test_source_numerals_bad_block_or_duplicate_is_error(text):
@@ -1121,7 +1120,56 @@ def test_pin_check_runs_before_precheck_reads_numerals(env, monkeypatch):
 def test_strip_front_matter():
     assert rc.strip_front_matter("---\na: 1\n---\nbody\n") == "body\n"
     assert rc.strip_front_matter("no front matter\n") == "no front matter\n"
-    assert rc.strip_front_matter("---\nunterminated\n") == "---\nunterminated\n"
+
+
+@pytest.mark.parametrize("text", [
+    "---\nnumerals:\n  10: stand\n  12: bed\nThe stand 10 is shown.\n",   # never closes (Codex: leaked list)
+    "---\nThe stand 10 supports the bed 12.\n---\nThe assembly is shown.\n",  # prose between rules
+    "---\nnumerals:\n  10: stand\n--- Body\n",                         # U+2028 is not a line break
+])
+def test_ambiguous_front_matter_is_an_error_not_a_strip(text):
+    with pytest.raises(rc.RecheckError):
+        rc.strip_front_matter(text)
+
+
+@pytest.mark.parametrize("text", [
+    "---\nnumerals: # figure labels\n  10: stand\n---\n",
+    "---\nnumerals:\n  10: stand # main support\n---\n",
+    "---\nnumerals:\n  10: stand\n  # remaining\n  12: bed\n---\n",
+    "---\nnumerals:\n  10: stand\nnumerals:\n  12: bed\n---\n",
+])
+def test_source_numerals_refuses_unsupported_syntax(text):
+    with pytest.raises(rc.RecheckError):
+        rc.source_numerals(text)
+
+
+def test_source_numerals_skips_blank_lines_inside_the_block():
+    assert rc.source_numerals("---\nnumerals:\n  10: stand\n\n  12: bed\n---\nx\n") == {"10": "stand", "12": "bed"}
+
+
+def test_check_figure_unclosed_front_matter_is_malformed_without_a_call(env):
+    src = "---\nnumerals:\n  10: stand\n  12: bed\nThe stand 10 is shown.\n"
+    d = env.make_figure("a", source_text=src, numerals={"10": "stand", "12": "bed"})
+    with fake_reviewer(env.sock, []) as reqs:
+        got = rc.check_figure(rv, env.cfg, d, NONCE)
+    assert (got["verdict"], got["code"]) == ("ERROR", "malformed") and reqs == []
+
+
+def test_check_figure_deep_toml_is_pin_mismatch(env):
+    d = env.make_figure("a")
+    (d / "evidence.toml").write_text("x=" + "[" * 1200 + "]" * 1200 + "\n")
+    with fake_reviewer(env.sock, []) as reqs:
+        got = rc.check_figure(rv, env.cfg, d, NONCE)
+    assert (got["verdict"], got["code"]) == ("ERROR", "pin-mismatch") and reqs == []
+
+
+def test_code_checker_can_never_record_a_pass():
+    rec = full_check("a")
+    rec.update(checker="code", prompt="-")
+    with pytest.raises(rc.RecheckError):
+        rc.validate_record(rec)
+    rec.update(verdict="FAIL", code="numeral-extra")
+    rc.validate_record(rec)
 
 
 def test_check_figure_bad_numerals_block_is_error_malformed_without_a_call(env):
@@ -1159,7 +1207,7 @@ def test_check_figure_no_numerals_block_goes_to_the_model(env):
 
 
 def test_validate_record_code_checker_needs_dash_prompt():
-    rec = full_check("a")
+    rec = full_check("a", "FAIL", "numeral-extra")
     rec.update(checker="code", prompt="-")
     rc.validate_record(rec)
     rec["prompt"] = "e" * 64

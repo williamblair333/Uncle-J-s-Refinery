@@ -155,7 +155,8 @@ def validate_record(rec):
               and (rec["figure"] is None or _is_str(rec["figure"], _NAME_RE))
               and isinstance(rec["checker"], str)
               and (rec["checker"] in ("-", "william", "code") or _CHECKER_RE.fullmatch(rec["checker"]))
-              and (rec["checker"] != "code" or rec["prompt"] == "-")
+              # Code never passes a figure: a "code" record is a FAIL or ERROR with no prompt.
+              and (rec["checker"] != "code" or (rec["prompt"] == "-" and rec["verdict"] in ("FAIL", "ERROR")))
               and all(isinstance(rec[f], str) and rec[f] in _TERNARY
                       for f in ("numerals", "exploded", "sheet"))
               and isinstance(rec["verdict"], str) and rec["verdict"] in _VERDICTS
@@ -316,40 +317,63 @@ _NUMERAL_KEY_RE = re.compile(r"\d{1,4}")
 _UNNAMED_RE = re.compile(r"[a-z]+\d+")
 
 
+_FRONT_KEY_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_-]*:( .*)?")
+_FRONT_CONT_RE = re.compile(r"[ \t]+\S.*")
+
+
+def split_front_matter(text):
+    """(front matter lines, body) for SOURCE.md; (None, text) when it doesn't start with `---`.
+
+    One parser for both uses, with LF-only line splitting (a U+2028 or bare CR is not a line break). Strict, so
+    nothing ambiguous decides what the reviewer reads: an opening `---` with no closing `---`, or a leading
+    block holding anything but `key: value` lines, indented continuation lines and blank lines, is an error
+    (prose between two rules must not be stripped away as if it were metadata).
+    """
+    lines = text.split("\n")
+    if lines[0].rstrip("\r") != "---":
+        return None, text
+    for i in range(1, len(lines)):
+        if lines[i].rstrip("\r") == "---":
+            front = [line.rstrip("\r") for line in lines[1:i]]
+            for line in front:
+                if line.strip() and not (_FRONT_KEY_RE.fullmatch(line) or _FRONT_CONT_RE.fullmatch(line)):
+                    raise RecheckError("front matter is not key: value lines")
+            return front, "\n".join(lines[i + 1:])
+    raise RecheckError("front matter never closes")
+
+
+def strip_front_matter(text):
+    """SOURCE.md's body: the text after a valid front matter (unchanged when there is none)."""
+    return split_front_matter(text)[1]
+
+
 def source_numerals(text):
-    """The `numerals:` block of SOURCE.md's front matter as {digits: name}, or None if there is none."""
-    lines = text.splitlines()
-    if not lines or lines[0] != "---":
+    """The `numerals:` block of SOURCE.md's front matter as {digits: name}, or None if there is none.
+
+    Supported: `numerals:` alone on its line, then indented `<digits>: <name>` lines (blank lines allowed).
+    Comments, an inline value after `numerals:`, a `#` in a name, or a second `numerals:` key are errors.
+    """
+    front, _ = split_front_matter(text)
+    if front is None:
         return None
-    try:
-        end = lines.index("---", 1)
-    except ValueError:
+    keys = [line for line in front if line.split(":", 1)[0] == "numerals" and _FRONT_KEY_RE.fullmatch(line)]
+    if not keys:
         return None
-    front = lines[1:end]
-    if "numerals:" not in front:
-        return None
+    if len(keys) > 1 or keys[0] != "numerals:":
+        raise RecheckError("bad numerals key")
     found = {}
     for line in front[front.index("numerals:") + 1:]:
-        if not line or line[0] not in " \t":
+        if not line.strip():
+            continue
+        if line[0] not in " \t":
             break
         m = _NUMERAL_LINE_RE.match(line)
-        if not m:
+        if not m or "#" in line:
             raise RecheckError("bad numerals block")
         if m[1] in found:
             raise RecheckError("duplicate numeral in numerals block")
         found[m[1]] = m[2]
     return found
-
-
-def strip_front_matter(text):
-    """SOURCE.md without its leading `---` ... `---` block (unchanged when there is none)."""
-    lines = text.splitlines(keepends=True)
-    if not lines or lines[0].rstrip("\r\n") != "---":
-        return text
-    for i, line in enumerate(lines[1:], start=1):
-        if line.rstrip("\r\n") == "---":
-            return "".join(lines[i + 1:])
-    return text
 
 
 def precheck_n(source_text, numerals_bytes):
@@ -392,7 +416,7 @@ def pin_ok(figdir, file, manifest, key, limit=PIN_MAX_BYTES):
         value = tomllib.loads(_read_capped(figdir / manifest, limit).decode("utf-8"))
         for part in key.split("."):
             value = value[part]
-    except (OSError, ValueError, KeyError, TypeError):
+    except (OSError, ValueError, KeyError, TypeError, RecursionError):
         return False
     return isinstance(value, str) and hashlib.sha256(data).hexdigest() == value
 
@@ -524,6 +548,7 @@ def check_figure(review_mod, cfg, figdir, nonce_hex):
     try:
         source_text = _read_capped(figdir / "SOURCE.md", PIN_MAX_BYTES).decode("utf-8")
         decided = precheck_n(source_text, _read_capped(figdir / "numerals.json", PIN_MAX_BYTES))
+        body = strip_front_matter(source_text)  # validates the front matter even when precheck returned early
     except (OSError, ValueError, RecheckError):
         decided = ("ERROR", "malformed")
     # Code may decide FAIL or ERROR alone. It never decides PASS: both lists come from the builder, so when
@@ -534,7 +559,6 @@ def check_figure(review_mod, cfg, figdir, nonce_hex):
         out.update(verdict=status, code=code, checker="code", prompt="-", reason="",
                    numerals="no" if status == "FAIL" else "-")
         return out
-    body = strip_front_matter(source_text)
     result = dict(gate="recheck", repo=cfg["repo"], pr=cfg["pr"], head=cfg["head"], reviewer="local",
                   model="", run_seconds=0.0, wait_seconds=0.0)
     secrets = []
@@ -660,8 +684,8 @@ def _cmd_check(args):
         except Exception:
             # One figure's failure must not drop the rest of the sample: record it as ERROR and go on.
             # (A failure to append to the check ledger itself still stops the run, below.)
-            got = dict(numerals="-", verdict="ERROR", code="checker-down", reason="", checker="-",
-                       prompt=hashlib.sha256(PROMPT.read_bytes()).hexdigest())
+            # No file reads here: the failure may be the prompt file itself.
+            got = dict(numerals="-", verdict="ERROR", code="checker-down", reason="", checker="-", prompt="-")
         rec = dict(base_rec, ts=int(time.time()), figure=figure, checker=got["checker"],
                    numerals=got["numerals"], verdict=got["verdict"], code=got["code"],
                    prompt=got["prompt"], reason=got["reason"])
