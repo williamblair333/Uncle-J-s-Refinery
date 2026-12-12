@@ -98,10 +98,10 @@ def test_decisions(tmp_path, action, invention, decision):
         assert reply == {"ok": True, **{k: row[k] for k in ("decision", "seq", "nonce", "reason")}}
 
 
-def test_channel(tmp_path, monkeypatch):
+def test_channel(tmp_path):
     ask = Mock(return_value="approved")
-    monkeypatch.setattr(service, "ask_human", ask)
     with running(tmp_path, 2) as server:
+        server.channel = Mock(ask=ask)
         path = server.path
         assert call(server, action="spend", cost_usd=2.01)["decision"] == "denied"
         ask.assert_not_called()
@@ -203,9 +203,10 @@ def test_listener(tmp_path):
     assert not address.exists()
 
 
-def test_channel_error(tmp_path, monkeypatch):
-    monkeypatch.setattr(service, "ask_human", Mock(side_effect=RuntimeError("offline")))
+def test_channel_error(tmp_path):
     with running(tmp_path) as server:
+        server.channel = Mock()
+        server.channel.ask.side_effect = RuntimeError("offline")
         reply = call(server)
         line, = server.path.read_bytes().splitlines()
         row = json.loads(line)
