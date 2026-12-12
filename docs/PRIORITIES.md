@@ -17,21 +17,21 @@ Last ranked: 2026-12-12 (William and Claude).
 
 ## Standing goal: the engineering bar
 
-A Torvalds/Stallman-level reviewer should call every project "decent engineering". The rubric,
-decisions and order of work are in `docs/ENGINEERING-BAR.md`. Its first steps sit at #2 below.
-Every other item is held to that bar as it gets built.
+A Torvalds/Stallman-level reviewer should call every project "decent engineering". The rubric is
+in `docs/ENGINEERING-BAR.md`. **The quality framework (QF) owns this work** since 2026-12-12: the
+rubric is the software pack's published-standards source, `just hygiene` is one of the pack's
+checks, and the tier retrofit, the XP skill and the prior-work gate are Stage 4 items (QF BACKLOG
+f15, f16). This list doesn't schedule it. Send new pieces to the QF manager. Every other item is
+still held to that bar as it gets built.
 
 ## Ranked: work top-down
 
 1. **Measure offload today.** Re-run `just offload`. That gives the first real number since
    the fixes (baseline: agy 22/65 ok). Takes an hour or so. Item 3 needs it as its baseline.
    *(ROADMAP: Offload follow-ups.)*
-2. **Engineering bar: calibrate the rubric, then XP as the daily loop.** First, have Codex
-   score the reference repos and three of ours, cold. Then send the cheap portfolio wins
-   (licences, READMEs, CI, `--help`) to each project's session. Then build the XP umbrella
-   skill from the `xp-pair` draft with its six fixes. XP sets the unit of work (a story with a
-   runnable acceptance test) that item 3 cuts to size.
-   *(docs/ENGINEERING-BAR.md; research-later: XP skill, design skill and delegation.)*
+2. **Engineering bar: done here, now QF's.** The calibration, the rubric split and
+   `just hygiene` were done on 2026-12-12 (#673, #675, #677). Per-repo fixes, tiers and the XP
+   umbrella skill belong to QF Stage 4. Nothing here until QF hands a piece back.
 3. **Delegation sized to each model.** One capability card per model: context size read live,
    speed, privacy, and accuracy measured by task type on a bench. A planner then cuts XP
    stories to fit the card. A piece that fails its check is split smaller or moved up the
@@ -63,7 +63,11 @@ Every other item is held to that bar as it gets built.
 11. **Small guard and test fixes.** Use these as filler work, or hand them to a QF worker:
     session-edit-guard's `/tmp` false positive, the dma64-only delete-guard test failure,
     surface-write-guard not seeing shell variables, and a search-count cap for agy web
-    sweeps. *(ROADMAP, four items.)*
+    sweeps. Two more were found 2026-12-12: the push-runs-tests gate treats `git push --delete`
+    of a merged branch as a code push (two merged remote branches are left: docs/rubric-two-part,
+    feat/repo-hygiene), and `gitea_pr.py merge-when-ready` waits silently on a PR whose CI has
+    already failed instead of exiting with the failure. *(ROADMAP, four items; the last two are
+    from this session.)*
 12. **Skills across projects.** After the QF Stage 4 skill inventory decides which skills
     survive. Prefer looking skills up on demand to loading every project's skills
     everywhere, because each loaded skill costs context in every session.
