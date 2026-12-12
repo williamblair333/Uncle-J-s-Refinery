@@ -1142,7 +1142,8 @@ def test_isolated_build_and_gate(workflow, tmp_path, drift):
     scripts = src / "scripts"
     scripts.mkdir()
     (src / "justfile").touch()
-    env = dict(os.environ, FREECAD_CMD="cad", CHROME_PATH="chrome")
+    # Absolute tool paths, as the image's ENV gives them (the template refuses relative ones).
+    env = dict(os.environ, FREECAD_CMD=str(tmp_path / "trusted/cad"), CHROME_PATH=str(tmp_path / "trusted/chrome"))
     for key, filename in [("TOCAD_SHA256", "to-cad.sh"), ("PATENT_SH_SHA256", "patent.sh")]:
         env[key] = hashlib.sha256(filename.encode()).hexdigest()
         (scripts / filename).write_text("changed" if drift == filename else filename)
@@ -1228,7 +1229,8 @@ chown() { :; }
 runuser() {
   local user=$2
   shift 3
-  if [[ $1 == test ]]; then return 0; fi
+  # Permission probes as builder: nothing in this fixture is builder-writable.
+  if [[ $1 == test ]]; then [[ $2 == "!" ]] && return 0; return 1; fi
   local bin=$PWD/../trusted
   if [[ $user == builder ]]; then bin=$PWD/../builder; fi
   local args=() arg
@@ -1275,3 +1277,36 @@ ps() {
         assert (scripts / "patent-sheet.py").read_text().strip() == "planted"
         assert (builder / "chrome").exists() and (tmp_path / "builder-home/chrome").exists()
         assert not (src / "planted").exists()
+
+
+@pytest.mark.parametrize("case,expect", [
+    ("clean", None),
+    ("relative", "ERROR qf-figure: FREECAD_CMD/CHROME_PATH must be absolute paths from the image"),
+    ("not-executable", "is not executable"),
+    ("builder-writable", "is writable by builder"),
+])
+def test_tool_paths_come_from_the_image_and_are_not_builder_writable(workflow, tmp_path, case, expect):
+    code = _build_check_code(workflow)
+    start = code.index('for tool in "${FREECAD_CMD:-}" "${CHROME_PATH:-}"; do')
+    end = code.index("done", code.index("done", start) + 4) + len("done")
+    snippet = code[start:end]
+    tools = tmp_path / "opt/bin"
+    tools.mkdir(parents=True)
+    for name in ("freecadcmd", "chromium-ci"):
+        (tools / name).write_text("#!/bin/sh\n")
+        (tools / name).chmod(0o755)
+    freecad, chrome = str(tools / "freecadcmd"), str(tools / "chromium-ci")
+    if case == "relative":
+        freecad = "freecadcmd"
+    if case == "not-executable":
+        (tools / "chromium-ci").chmod(0o644)
+    writable = str(tools) if case == "builder-writable" else "/nonexistent"
+    # runuser shim: "test -w P" as builder succeeds only for the path this case marks builder-writable.
+    shim = f'runuser() {{ shift 3; [[ $1 == test && $2 == -w ]] && {{ [[ $3 == "{writable}" ]]; return; }}; "$@"; }}\n'
+    result = subprocess.run(["bash", "-eu", "-c", shim + snippet],
+                            env=dict(os.environ, FREECAD_CMD=freecad, CHROME_PATH=chrome),
+                            capture_output=True, text=True, timeout=10)
+    if expect is None:
+        assert result.returncode == 0, result.stdout + result.stderr
+    else:
+        assert result.returncode == 2 and expect in result.stdout, result.stdout + result.stderr

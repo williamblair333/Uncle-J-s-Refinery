@@ -6,6 +6,7 @@
 # Phase A runs PR code as builder. Root validates solids.json, then qfgate measures it with BASE tools in phase B.
 # checker checks the locked checkout. qfgate runs the pinned gate on the separate measurement directory.
 # Residual limit: a parser exploit in FreeCAD or Chrome running as qfgate could still forge that figure's outputs; it can't rewrite the root-owned gate or tooling.
+# FREECAD_CMD and CHROME_PATH come from the job image's ENV only; the build step refuses them if relative or builder-writable.
 # Jobs run with --network none; the only way out is /run/qf-figure/gitea.sock (from qf-figure-bridge.service),
 # bridged locally to 127.0.0.1:3000. The daemon socket never enters a job.
 name: QF figure
@@ -328,6 +329,24 @@ jobs:
           # Both clean environments use only system directories that builder cannot change.
           for d in /usr/local/bin /usr/bin /bin; do
             runuser -u builder -- test ! -w "$d"
+          done
+          # FREECAD_CMD and CHROME_PATH come only from the job image's ENV (set when the qf-figure image is built),
+          # never from the PR.
+          # Phase B runs them as qfgate, so neither the binary nor any directory above it may be builder-writable.
+          for tool in "${FREECAD_CMD:-}" "${CHROME_PATH:-}"; do
+            case "$tool" in
+              /*) ;;
+              *) echo "ERROR qf-figure: FREECAD_CMD/CHROME_PATH must be absolute paths from the image"; exit 2 ;;
+            esac
+            test -x "$tool" || { echo "ERROR qf-figure: $tool is not executable"; exit 2; }
+            p="$tool"
+            while [ "$p" != "/" ]; do
+              if runuser -u builder -- test -w "$p"; then
+                echo "ERROR qf-figure: $p is writable by builder"
+                exit 2
+              fi
+              p="$(dirname "$p")"
+            done
           done
           mv .git ../src.git
           chown -R root:root ../src.git
