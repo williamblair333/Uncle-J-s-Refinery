@@ -1083,6 +1083,14 @@ Not installed yet. To try it by hand in a scratch folder:
    (or the Python socket client in `tests/test_qf_approver.py`).
 3. Stop it: `kill %1` (or the pid). The socket file is removed on exit.
 
+#### Configure
+
+- `--socket` and `--state-dir`: where it listens and where `actions.log` lives.
+- `--spend-cap-usd` (default 0): a spend above it is denied without asking. At 0 every non-zero spend is denied
+  and a $0 spend still goes to the approval channel.
+- `scripts/qf_approver/cli.py` takes `--log <path>` for `verify` and `summary`.
+- The approval channel is `ask_human` in `service.py`; today it always answers `denied`.
+
 #### Verify
 
 - `python3 -m pytest -q tests/test_qf_approver.py` passes.
