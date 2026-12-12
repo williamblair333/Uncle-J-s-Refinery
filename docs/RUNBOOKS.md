@@ -463,7 +463,7 @@ python3 scripts/gitea_pr.py merge-when-ready "<pr>" "<pr>"
 | Subcommand | Inputs and defaults |
 | --- | --- |
 | `open` | Required `--head` and `--title`, and exactly one of `--body-file` (file path) or `--body` (text): they're mutually exclusive and one is required. `--base` defaults to `main`. |
-| `wait-ci` | Required SHA. `--interval` defaults to 30 seconds and `--deadline` to 2400 seconds. |
+| `wait-ci` | Required SHA. `--interval` defaults to 30 seconds and `--deadline` to 2400 seconds. It prints the final state and exits 0 only on `success`; `failure`, `error`, `warning` and `DEADLINE` exit 1, so `wait-ci && merge` is safe. |
 | `merge` | Required PR number. Allows a success or empty CI state. |
 | `merge-when-ready` | One or more PR numbers. Waits for a mergeable PR with successful CI. `--interval` defaults to 30 seconds and `--deadline` to 3600 seconds. |
 

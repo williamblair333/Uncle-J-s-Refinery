@@ -1341,7 +1341,8 @@ def cmd_wait_ci(args: argparse.Namespace, base_url: str, repo: str, token: str) 
         if ci_state not in ("", "pending"):
             print(ci_state)
             _note_retries(retries)
-            return 0
+            # f23: only success exits 0, so `wait-ci && merge` never trusts a failure, error or warning.
+            return 0 if ci_state == "success" else 1
 
         now = time.monotonic()
         if now >= end_time:
