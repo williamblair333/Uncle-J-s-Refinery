@@ -67,6 +67,7 @@ def audit(tmp_path):
     )
     log = tmp_path / "state" / "qf-drift-audit.log"
     baseline = state / "drift-baseline"
+    alerted = state / "alerted-findings.txt"
 
     def run(*args, wrapper=False):
         argv = ["bash", str(scripts / "qf-drift-audit.sh")] if wrapper else [
@@ -76,8 +77,8 @@ def audit(tmp_path):
             [*argv, *args], cwd=tmp_path, env=env, capture_output=True, text=True, timeout=10,
         )
         assert TOKEN not in result.stdout + result.stderr
-        for path in [log, alerts, *baseline.rglob("*.json"), baseline / "runners.txt"]:
-            if path.exists():
+        for path in [log, alerts, alerted, *baseline.rglob("*.json"), baseline / "runners.txt"]:
+            if path.is_file():
                 assert TOKEN not in path.read_text()
         return result
 
@@ -89,7 +90,7 @@ def audit(tmp_path):
     return SimpleNamespace(
         run=run, seed=seed, rules=rules, requests=requests, failures=failures,
         runners=runners, command=command, baseline=baseline, alerts=alerts, log=log,
-        env=env, root=tmp_path,
+        env=env, root=tmp_path, alerted=alerted,
     )
 
 
@@ -164,7 +165,7 @@ def test_rule_added_and_removed(audit, gitea):
     audit.rules["spore"][1] = {"rule_name": "develop"}
     result = audit.run()
     assert result.returncode == 1
-    assert result.stdout.splitlines() == ["spore develop: rule added", "spore release: rule removed"]
+    assert result.stdout.splitlines() == ["NEW: spore develop: rule added", "NEW: spore release: rule removed"]
 
 
 def test_set_reordering(audit, gitea):
@@ -197,7 +198,7 @@ def test_runner_added(audit, gitea):
         rows.write("2|new-runner|42|0|private-label\n")
     result = audit.run()
     assert result.returncode == 1
-    assert result.stdout == "runners: +1 -0 (names: new-runner)\n"
+    assert result.stdout == "NEW: runners: +1 -0 (names: new-runner)\n"
 
 
 def test_http_error(audit, gitea):
@@ -242,6 +243,104 @@ def test_wrapper_alerts_once_and_check_and_update_are_quiet(audit, gitea):
     audit.failures["spore"] = 401
     assert audit.run("--update-baseline", wrapper=True).returncode == 1
     assert audit.alerts.read_text() == message + "\0"
+
+
+def read_alerts(audit):
+    *messages, end = audit.alerts.read_text().split("\0")
+    assert end == ""
+    return messages
+
+
+def test_new_finding_alerts_once_then_persists(audit, gitea):
+    audit.seed()
+    audit.rules["spore"][0]["enable_status_check"] = False
+    assert audit.run(wrapper=True).returncode == 1
+    first, = read_alerts(audit)
+    assert first.startswith("QF drift audit: spore main: changed keys:")
+    assert "NEW: " not in first
+
+    assert audit.run(wrapper=True).returncode == 1
+    previous, second = read_alerts(audit)
+    assert previous == first
+    assert second.startswith("QF drift audit: DRIFT persists: 1 finding(s)")
+
+
+def test_only_the_new_finding_alerts(audit, gitea):
+    audit.seed()
+    audit.rules["spore"][0]["enable_status_check"] = False
+    assert audit.run(wrapper=True).returncode == 1
+    first, = read_alerts(audit)
+    assert first.startswith("QF drift audit: spore main: changed keys:")
+
+    with audit.runners.open("a") as rows:
+        rows.write("2|new-runner|42|0|private-label\n")
+    assert audit.run(wrapper=True).returncode == 1
+    previous, second = read_alerts(audit)
+    assert previous == first
+    assert second.startswith("QF drift audit: runners: +1")
+    assert "spore" not in second
+
+
+def test_resolved_then_recurring_alerts_again(audit, gitea):
+    audit.seed()
+    main = audit.rules["spore"][0]
+    main["enable_status_check"] = False
+    assert audit.run(wrapper=True).returncode == 1
+    first, = read_alerts(audit)
+    assert audit.alerted.is_file()
+
+    main["enable_status_check"] = True
+    assert audit.run(wrapper=True).returncode == 0
+    assert read_alerts(audit) == [first]
+    assert not audit.alerted.exists()
+
+    main["enable_status_check"] = False
+    result = audit.run(wrapper=True)
+    assert result.returncode == 1
+    assert result.stdout.startswith("NEW: spore main: changed keys:")
+    previous, recurring = read_alerts(audit)
+    assert previous == first
+    assert recurring.startswith("QF drift audit: spore main: changed keys:")
+
+
+def test_check_and_update_leave_state_alone(audit, gitea):
+    audit.seed()
+    audit.rules["spore"][0]["enable_status_check"] = False
+    result = audit.run("--check")
+    assert result.returncode == 1
+    assert "spore main: changed keys:" in result.stdout
+    assert "NEW: " not in result.stdout
+    assert not audit.alerted.exists()
+
+    audit.alerted.write_text("previous finding\n")
+    audit.seed()
+    assert audit.alerted.read_text() == "previous finding\n"
+
+
+def test_more_than_ten_new_findings_are_capped(audit, gitea):
+    audit.seed()
+    branches = [f"release-{i:02}" for i in range(12)]
+    audit.rules["spore"].extend({"rule_name": name} for name in branches)
+    result = audit.run(wrapper=True)
+    assert result.returncode == 1
+    assert result.stdout.splitlines() == [f"NEW: spore {name}: rule added" for name in branches]
+    messages = read_alerts(audit)
+    assert len(messages) == 11
+    for name, message in zip(branches[:10], messages):
+        assert message.startswith(f"QF drift audit: spore {name}: rule added")
+    assert messages[-1] == "QF drift audit: 2 more new findings… Log: state/qf-drift-audit.log"
+
+
+def test_state_unwritable_alerts_everything(audit, gitea):
+    audit.seed()
+    audit.rules["spore"][0]["enable_status_check"] = False
+    audit.alerted.mkdir()
+    result = audit.run()
+    assert result.returncode == 1
+    assert result.stdout.startswith("NEW: spore main")
+    assert result.stdout.splitlines()[-1] == (
+        "alerted-findings state could not be written; every finding counts as new"
+    )
 
 
 def test_wrapper_print_cron(audit):
@@ -508,19 +607,19 @@ def test_mirror_normalization_and_comments(mirrors):
     live = ["https://user:tok@GitHub.COM/X/Y.git/"]
     assert mirrors(live, "\n # ignore\ngithub.com/X/Y # note\ngithub.com/X/Y\n") == (0, "no drift")
     assert mirrors(live, "github.com/x/y") == (
-        1, "mirror drift team/project: live not in mirrors.txt: github.com/X/Y; listed but not live: github.com/x/y")
+        1, "NEW: mirror drift team/project: live not in mirrors.txt: github.com/X/Y; listed but not live: github.com/x/y")
 
 
 @pytest.mark.parametrize("listed", ["", 404])
 def test_live_mirror_missing_from_file(audit, mirrors, listed):
     assert mirrors(["https://user:tok@GitHub.com/x/y.git/"], listed) == (
-        1, "mirror drift team/project: live not in mirrors.txt: github.com/x/y; listed but not live: -")
+        1, "NEW: mirror drift team/project: live not in mirrors.txt: github.com/x/y; listed but not live: -")
     assert "DRIFT findings=1" in audit.log.read_text()
 
 
 def test_listed_mirror_missing_from_live(mirrors):
     assert mirrors([], "github.com/x/y") == (
-        1, "mirror drift team/project: live not in mirrors.txt: -; listed but not live: github.com/x/y")
+        1, "NEW: mirror drift team/project: live not in mirrors.txt: -; listed but not live: github.com/x/y")
 
 
 @pytest.mark.parametrize("code", [401, 403])
