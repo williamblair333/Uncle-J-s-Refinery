@@ -22,7 +22,10 @@ def origin(tmp_path, monkeypatch):
 
 def _env(tmp_path: Path, claude_dir: Path | None = None) -> dict[str, str]:
     cdir = claude_dir or (tmp_path / "claude")
-    return {**os.environ, "HOME": str(tmp_path), "CLAUDE_HOME": str(cdir)}
+    return {
+        **os.environ, "HOME": str(tmp_path), "CLAUDE_HOME": str(cdir),
+        "UJ_GUARD_INSTALL_ALLOW_WORKTREE": "1",
+    }
 
 
 def run_helper(tmp_path: Path, cmd: str, claude_dir: Path | None = None) -> subprocess.CompletedProcess:

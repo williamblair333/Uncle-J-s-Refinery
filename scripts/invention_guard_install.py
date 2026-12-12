@@ -19,6 +19,7 @@ import json
 import os
 import shlex
 import stat
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -137,10 +138,34 @@ def install(base):
     return check(base)
 
 
+def linked_worktree():
+    # Inspect the installer checkout even when invoked from another Git repository.
+    env = os.environ.copy()
+    for key in ("GIT_DIR", "GIT_COMMON_DIR", "GIT_WORK_TREE"):
+        env.pop(key, None)
+
+    def git_path(option):
+        path = subprocess.check_output(
+            ["git", "-C", str(STACK_ROOT), "rev-parse", option],
+            env=env, text=True, stderr=subprocess.DEVNULL,
+        ).rstrip("\n")
+        return (STACK_ROOT / path).resolve()
+
+    try:
+        return git_path("--absolute-git-dir") != git_path("--git-common-dir")
+    except (OSError, subprocess.CalledProcessError):
+        return False  # A release archive need not be a Git checkout.
+
+
 def main(argv):
     if len(argv) != 2 or argv[1] not in ("check", "install"):
         print("usage: invention_guard_install.py check|install", file=sys.stderr)
         return 2
+    if os.environ.get("UJ_GUARD_INSTALL_ALLOW_WORKTREE") != "1" and linked_worktree():
+        print("run this from the main checkout, not a linked worktree: "
+              "the global hook must not point into a worktree that can be removed", file=sys.stderr)
+        print("worktree")
+        return 0 if argv[1] == "check" else 1
     base = claude_dir()
     if argv[1] == "install":
         try:
