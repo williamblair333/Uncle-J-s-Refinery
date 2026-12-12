@@ -737,6 +737,16 @@ def test_wait_ci_deadline_0_exits_1() -> None:
     assert "DEADLINE" in proc.stdout
 
 
+@pytest.mark.parametrize("ci_state, code", [("success", 0), ("failure", 1), ("error", 1), ("warning", 1)])
+def test_wait_ci_exit_code_matches_the_state(ci_state: str, code: int) -> None:
+    # f23 (2026-12-12): wait-ci printed "failure" and exited 0, so `wait-ci && merge` trusted a red CI.
+    state = FakeGiteaState(status_responses=[{"state": ci_state}])
+    with FakeGiteaServer(state) as srv:
+        proc = run_cli(srv, "wait-ci", "sha1", "--interval", "0", "--deadline", "5")
+    assert proc.stdout.splitlines()[0] == ci_state
+    assert proc.returncode == code
+
+
 def test_a_timeout_is_a_clean_error_not_a_traceback(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("GITEA_TIMEOUT", "0.5")
     state = FakeGiteaState(compare_delay=2.0)
