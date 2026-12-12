@@ -12,6 +12,7 @@ import pytest
 REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO / "scripts"))
 import preflight_gate as pg  # noqa: E402
+import preflight_push_tests as preflight  # noqa: E402
 
 SCRIPT = REPO / "scripts" / "preflight_push_tests.py"
 CONFIG = REPO / ".claude" / "preflight.toml"
@@ -454,6 +455,23 @@ def test_delete_of_the_remote_default_branch_is_refused(clone, monkeypatch):
     result = run_check(clone)
     assert result.returncode == 1
     assert "refusing to delete b: it's a protected trunk or the default branch" in result.stdout
+
+
+def test_delete_network_calls_get_more_than_five_seconds(clone, monkeypatch):
+    # A real fetch from Gitea took 10 s (12-12); the 5 s local timeout refused every delete in the live sweep.
+    seen = {}
+    real = preflight.subprocess.run
+
+    def spy(argv, *args, **kwargs):
+        if argv[:1] == ["git"] and len(argv) > 3 and argv[3] in ("fetch", "ls-remote"):
+            seen.setdefault(argv[3], []).append(kwargs.get("timeout"))
+        return real(argv, *args, **kwargs)
+
+    monkeypatch.setattr(preflight.subprocess, "run", spy)
+    monkeypatch.chdir(clone)
+    assert preflight.check_deletions(clone, "origin", ["b"]) == 0
+    assert seen["fetch"] and all(t >= 30 for t in seen["fetch"])
+    assert seen["ls-remote"] and all(t >= 20 for t in seen["ls-remote"])
 
 
 def test_delete_fetch_failure(clone, monkeypatch):
