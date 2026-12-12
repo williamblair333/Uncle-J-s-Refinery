@@ -230,6 +230,33 @@ def test_latency(layout):
     assert p95 < 5
 
 
+LAB = "/opt/proj/anatomy-lab"
+QF = "/opt/proj/Uncle-J-s-Refinery/scripts/qf_approver"
+
+
+def real_payload(tool, cwd=LAB, **inputs):
+    return json.dumps({"tool_name": tool, "tool_input": inputs, "cwd": cwd, "session_id": "test-approved-roots"})
+
+
+@pytest.mark.parametrize("command", [
+    f"python3 {QF}/send.py memweave a3f09c21be47 attorney --repo {LAB}",
+    f"python3 {QF}/approve.py snapshot memweave",
+])
+def test_shipped_roots_still_allow_the_wrappers(command):
+    # qf-send and qf-approve read approved/ as programs; the tool call names no protected path (manager 12-12).
+    assert run_hook(real_payload("Bash", command=command), REAL_ROOTS) is None
+
+
+@pytest.mark.parametrize("path", [
+    f"{LAB}/approved/memweave/a3f09c21be47/memweave.html",
+    "/opt/proj/worktrees/al-x/approved/memweave/a3f09c21be47/memweave.html",
+    "/opt/proj/worktrees/anatomy-lab-x/approved/memweave/a3f09c21be47/memweave.html",
+])
+def test_shipped_roots_deny_reading_approved_snapshots(path):
+    assert run_hook(real_payload("Read", file_path=path), REAL_ROOTS)
+    assert run_hook(real_payload("Bash", command=f"cat {path}"), REAL_ROOTS)
+
+
 def test_internal_error_denies_instead_of_failing_open(monkeypatch, capsys):
     # Claude Code treats a crashing PreToolUse hook (exit 1) as non-blocking, so a bug in
     # decide() must still print a deny, never fall through to "allowed".
