@@ -226,6 +226,34 @@ def checks_views(path):
     return moved, views
 
 
+def no_symlink_on_path(path):
+    """True when no component of the path (folders included) is a symlink."""
+    absolute = Path(os.path.abspath(path))
+    return os.path.realpath(absolute) == str(absolute)
+
+
+def write_numerals_out(path, build_dir, data):
+    """Write the canonical numerals file atomically, never into the build and never through a symlink."""
+    if not no_symlink_on_path(path.parent) or os.path.islink(path):
+        raise EvidenceError("numerals output path has a symlink")
+    if os.path.lexists(path) and not path.is_file():
+        raise EvidenceError("numerals output is not a regular file")
+    build_real = os.path.realpath(build_dir)
+    out_real = os.path.realpath(path)
+    if out_real == build_real or out_real.startswith(build_real + os.sep):
+        raise EvidenceError("numerals output is inside the build dir")
+    temp = path.with_name(f".{path.name}.tmp-{os.getpid()}")
+    try:
+        with open(temp, "xb") as handle:
+            handle.write(data)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temp, path)
+    finally:
+        if os.path.lexists(temp):
+            os.unlink(temp)
+
+
 def canonical_numerals(mapping):
     return json.dumps(mapping, sort_keys=True, separators=(",", ":")).encode("utf-8")
 
@@ -423,13 +451,14 @@ def main(argv=None):
         mapping, actual = collect(args, version, manifest)
         if manifest is None:
             if args.numerals_out is not None:
-                reject_symlink(args.numerals_out, "numerals output")
-                args.numerals_out.write_bytes(canonical_numerals(mapping))
+                write_numerals_out(args.numerals_out, args.build_dir, canonical_numerals(mapping))
             print(manifest_text(actual))
         else:
             tracked = args.tracked_numerals
             if tracked is not None:
                 reject_symlink(tracked, "tracked numerals")
+                if not no_symlink_on_path(tracked):
+                    raise EvidenceError("tracked numerals path has a symlink")
                 if not tracked.is_file():
                     raise EvidenceError("missing tracked numerals")
                 if tracked.read_bytes() != canonical_numerals(mapping):

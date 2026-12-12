@@ -523,7 +523,37 @@ def test_tracked_numerals_symlink_and_missing(build):
 
 
 def test_write_numerals_out(build):
-    out = build / "out.json"
+    out = build.parent / "out.json"
+    out.write_bytes(b"old")  # replaced atomically
     result = invoke("write", build, "--numerals-out", out)
     assert result.returncode == 0, (result.stdout, result.stderr)
     assert out.read_bytes() == CANONICAL
+    assert not [p for p in build.parent.iterdir() if ".tmp-" in p.name]
+
+
+def test_numerals_out_refuses_the_build_dir(build):
+    checks = build / "patent" / f"{STEM}-checks.json"
+    before = checks.read_bytes()
+    result = invoke("write", build, "--numerals-out", checks)
+    assert result.stdout.strip() == "ERROR evidence: numerals output is inside the build dir"
+    assert checks.read_bytes() == before
+
+
+def test_numerals_out_and_tracked_refuse_symlinked_folders(build):
+    real = build.parent / "real"
+    real.mkdir()
+    linked = build.parent / "linked"
+    linked.symlink_to(real)
+    result = invoke("write", build, "--numerals-out", linked / "n.json")
+    assert result.stdout.strip() == "ERROR evidence: numerals output path has a symlink"
+    assert not (real / "n.json").exists()
+    manifest = write_manifest(build)
+    (real / "t.json").write_bytes(CANONICAL)
+    tracked_check(build, manifest, linked / "t.json", "ERROR evidence: tracked numerals path has a symlink")
+
+
+def test_numerals_out_refuses_a_fifo(build):
+    fifo = build.parent / "fifo"
+    os.mkfifo(fifo)
+    result = invoke("write", build, "--numerals-out", fifo)
+    assert result.stdout.strip() == "ERROR evidence: numerals output is not a regular file"
