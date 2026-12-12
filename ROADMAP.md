@@ -2,6 +2,8 @@
 
 Living roadmap. Updated at each session end when items complete or new ones surface.
 Completed items age out after ~4 weeks.
+**Order of work:** `docs/PRIORITIES.md` ranks every open item here and in `docs/research-later.md`.
+Rank a new item there when you add it here.
 
 ---
 
@@ -90,7 +92,7 @@ Completed items age out after ~4 weeks.
      before continuing", in `slowest-loop-first` or a sibling, RED/GREEN tested.
   4. **Status sweeps** flag any "waiting on X" item with no plan to force X.
 
-- **Usage % readable by Claude** (opened 2026-10-30). `/usage` is a built-in dialog Claude can't run or read.
+- **[DONE, found 2026-12-12] Usage % readable by Claude** (opened 2026-10-30). Built as `scripts/context_pct/statusline.py`; sessions see usage on every prompt. `/usage` is a built-in dialog Claude can't run or read.
   The status line JSON carries `rate_limits.five_hour|seven_day.used_percentage` + `resets_at` (Pro/Max, after the
   first reply). Plan: a repo status-line script that prints them and saves the block to `~/.cache/claude/usage.json`,
   wired into `statusLine` by `refinery-doctor.sh --fix` (merge with any existing status line, don't replace it).
