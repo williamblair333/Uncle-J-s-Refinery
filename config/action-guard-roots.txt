@@ -1,0 +1,5 @@
+# Claude sessions whose cwd is inside one of these are lab sessions for hooks/guardrails/action-guard.py.
+# One absolute glob per line; globs match one path component at a time.
+/opt/proj/anatomy-lab
+/opt/proj/worktrees/anatomy-lab*
+/opt/proj/worktrees/al-*
