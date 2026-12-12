@@ -107,6 +107,14 @@ Sources: the GNU Coding Standards, the GNU Maintainers guide and the Free Softwa
    it from request to PR, tests, CI, merge and docs. Gaps along that path count.
 3. **Re-score every quarter.** Keep the scores, so "decent" is a trend rather than one review.
 
+### The hygiene check: `just hygiene`
+
+`scripts/repo_hygiene.py` checks the hygiene rows offline on local checkouts. It needs no
+model and no network. Run `just hygiene` to check every repo directly under `/opt/proj`,
+`just hygiene PATH...` for chosen repos, and add `--json` for machine output or `--strict` to
+exit 1 on any failure. A `.pem` or `.key` counts as a secret only if it holds a private key;
+public CA certificates pass. A failure always names the file it looked for.
+
 ## Order of work
 
 1. **Cheap wins across the portfolio:**
