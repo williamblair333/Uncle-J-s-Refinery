@@ -37,9 +37,18 @@ jobs:
           for file in recheck/recheck.py recheck/prompts/recheck.md review/review.py recheck.toml; do
             test -f "../judge/.quality/$file" || missing_judge
           done
+          # William's public key comes from BASE only. Without it, any statement of his is an ERROR.
+          if git cat-file -e "$BASE_SHA:.quality/william.allowed_signers" 2>/dev/null; then
+            git cat-file blob "$BASE_SHA:.quality/william.allowed_signers" > ../judge/.quality/william.allowed_signers
+          fi
           git diff --name-only "$BASE_SHA...$HEAD_SHA" > ../input/changed.txt
           if git cat-file -e "$HEAD_SHA:figures" 2>/dev/null; then
             git archive "$HEAD_SHA" figures | tar -x -C ../input
+            git ls-tree "$HEAD_SHA" figures/ > ../input/trees.txt
+          fi
+          # William's signed statements are data from HEAD, checked against the BASE key.
+          if git cat-file -e "$HEAD_SHA:.quality/recheck-william" 2>/dev/null; then
+            git archive "$HEAD_SHA" .quality/recheck-william | tar -x -C ../input
           fi
           if git cat-file -e "$HEAD_SHA:.quality/recheck-log.md" 2>/dev/null; then
             git cat-file blob "$HEAD_SHA:.quality/recheck-log.md" > ../input/recheck-log.md
@@ -66,7 +75,9 @@ jobs:
           exec python3 -I -B judge/.quality/recheck/recheck.py check \
             --config judge/.quality/recheck.toml --quota-ledger /run/qf-review/review-quota.jsonl \
             --ledger /run/qf-review/recheck.jsonl --repo "$REPO" --pr "$PR" \
-            --base "$BASE_SHA" --head "$HEAD_SHA" --figures-root input/figures --plan-json plan.json
+            --base "$BASE_SHA" --head "$HEAD_SHA" --figures-root input/figures --plan-json plan.json \
+            --william-dir input/.quality/recheck-william \
+            --allowed-signers judge/.quality/william.allowed_signers --trees input/trees.txt
       # Runs after a FAIL or ERROR too, so every run proves the repo log matches the ledger.
       - name: verify the repo log
         if: always()
