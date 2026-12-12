@@ -1152,6 +1152,9 @@ Two limits to know:
 - The `INVENTION_ROOTS_FILE` environment variable points the hook at another roots file. It exists for the tests.
   Setting it when Claude Code starts weakens the guard no more than the off-switch file does: both need the
   same access to William's session.
+- `UJ_GUARD_INSTALL_ALLOW_WORKTREE=1` exists only for tests in linked worktrees.
+  Setting it during a real install can point the global hook into a removable worktree.
+  Deleting that worktree then breaks Claude Code tool calls. Run the installer and doctor from the main checkout.
 - A dangling symlink makes `python3` exit 2, which Claude Code treats as a block. This denies every tool call
   (fails closed) until the install is fixed or the hook is switched off. Claude Code treats a Python startup
   failure that exits 1, such as a broken standard-library import, as allow. `just doctor` reports a dangling symlink.
@@ -1243,6 +1246,9 @@ so don't read A1, A3 or A4 as complete. These all get past it (checked 2026-12-1
 The real controls for these are outside the model: invention figures can't be read at all (invention guard), and
 the approval service (3.5 step 1b) owns the action log. `ACTION_GUARD_ROOTS_FILE` and
 `ACTION_GUARD_PUSH_HOSTS_FILE` exist for the tests.
+`UJ_GUARD_INSTALL_ALLOW_WORKTREE=1` exists only for tests in linked worktrees.
+Setting it during a real install can point the global hook into a removable worktree.
+Deleting that worktree then breaks Claude Code tool calls. Run the installer and doctor from the main checkout.
 
 #### Verify
 

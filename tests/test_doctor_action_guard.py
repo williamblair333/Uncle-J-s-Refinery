@@ -2,6 +2,7 @@
 
 import os
 from pathlib import Path
+import shutil
 import subprocess
 
 import pytest
@@ -12,7 +13,10 @@ ROOT = Path(__file__).resolve().parents[1]
 def doctor(tmp_path, *args):
     return subprocess.run(
         ["bash", str(ROOT / "scripts/refinery-doctor.sh"), "--check", "action-guard", *args],
-        env={**os.environ, "HOME": str(tmp_path), "CLAUDE_HOME": str(tmp_path / "claude")},
+        env={
+            **os.environ, "HOME": str(tmp_path), "CLAUDE_HOME": str(tmp_path / "claude"),
+            "UJ_GUARD_INSTALL_ALLOW_WORKTREE": "1",
+        },
         capture_output=True, text=True, timeout=30, cwd=ROOT,
     )
 
@@ -91,3 +95,68 @@ python3() {
         assert "OK action-guard wired into settings.json" in result.stdout
     else:
         assert f"WARN action-guard not installed ({state})" in result.stdout
+
+
+@pytest.fixture(params=["action", "invention"])
+def guard_checkout(tmp_path, request):
+    guard = request.param
+    main, linked = tmp_path / "main", tmp_path / "linked"
+    base = tmp_path / "claude"
+    env = {"PATH": os.environ["PATH"], "HOME": str(tmp_path), "CLAUDE_HOME": str(base)}
+    installer = Path(f"scripts/{guard}_guard_install.py")
+    hook = Path(f"hooks/guardrails/{guard}-guard.py")
+
+    def run(*args):
+        return subprocess.run(args, cwd=main, env=env, text=True, capture_output=True, timeout=30)
+
+    main.mkdir()
+    for path in (installer, hook, Path("scripts/refinery-doctor.sh")):
+        (main / path).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(ROOT / path, main / path)
+    run("git", "init").check_returncode()
+    run("git", "add", ".").check_returncode()
+    run("git", "-c", "user.name=Test", "-c", "user.email=test@example.org",
+        "commit", "-m", "Guard fixtures").check_returncode()
+    run("git", "worktree", "add", "--detach", linked).check_returncode()
+    for command in ("install", "check"):
+        result = run("python3", main / installer, command)
+        assert (result.returncode, result.stdout) == (0, "installed\n"), result.stderr
+
+    settings, link = base / "settings.json", base / hook
+    before = settings.read_bytes()
+    assert link.readlink() == main / hook
+
+    def run_linked(*args):
+        result = run(*args)
+        assert settings.read_bytes() == before
+        assert link.readlink() == main / hook
+        return result
+
+    return guard, linked, installer, run_linked
+
+
+def test_linked_worktree_installer(guard_checkout):
+    guard, linked, installer, run = guard_checkout
+    commands = ["check", "install"]
+    if guard == "action":
+        commands.append("uninstall")
+    for command in commands:
+        result = run("python3", linked / installer, command)
+        assert result.stdout == "worktree\n"
+        assert result.returncode == (0 if command == "check" else 1)
+        assert result.stderr == (
+            "run this from the main checkout, not a linked worktree: "
+            "the global hook must not point into a worktree that can be removed\n"
+        )
+
+
+@pytest.mark.parametrize("flags", [(), ("--fix",)])
+def test_linked_worktree_doctor(guard_checkout, flags):
+    guard, linked, _, run = guard_checkout
+    name = f"{guard}-guard"
+    result = run("bash", linked / "scripts/refinery-doctor.sh", *flags, "--check", name)
+    output = result.stdout + result.stderr
+    assert f"INFO  {name}: run doctor from the main checkout to check or fix this guard" in output
+    assert "MIGRATION" not in output
+    assert output.count("run this from the main checkout") == 1
+    assert result.returncode == 0

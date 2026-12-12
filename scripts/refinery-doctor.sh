@@ -403,6 +403,7 @@ check_invention_guard() {
     state=$(python3 "$helper" check) || { info "invention-guard check failed"; return; }
     case "$state" in
         installed) ok "invention-guard symlinked and in PreToolUse" ;;
+        worktree) info "invention-guard: run doctor from the main checkout to check or fix this guard" ;;
         missing)
             migration "invention-guard symlink or PreToolUse entry missing — anatomy-lab inventions unguarded"
             suggest "run: $0 --fix --check invention-guard"
@@ -432,6 +433,7 @@ check_action_guard() {
     state=$(python3 "$helper" check) || { info "action-guard check failed"; return; }
     case "$state" in
         installed) ok "action-guard symlinked and in PreToolUse" ;;
+        worktree) info "action-guard: run doctor from the main checkout to check or fix this guard" ;;
         missing)
             migration "action-guard symlink or PreToolUse entry missing — actions unguarded"
             suggest "run: $0 --fix --check action-guard"
