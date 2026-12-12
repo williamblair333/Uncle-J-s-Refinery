@@ -7,5 +7,10 @@
   `william-bad`. New `william-sign` subcommand for his side (refuses a dirty figure).
 - `deploy/qf-recheck.yml`: stages the BASE key, HEAD's statements and `git ls-tree HEAD figures/` as data, and
   passes them to `check`. Deploy tests pin the key to BASE.
-- 33 new tests use a throwaway ed25519 key as a fixture. His real key is a FIDO ed25519-sk key (William's
-  decision, 12-12), which he generates himself.
+- `allowed_signers_ok`: before any verify, every key line must be principal `william`, a security-key type
+  (`sk-ssh-ed25519` / `sk-ecdsa`, key blob agreeing), and options limited to `namespaces="qf-recheck"` and
+  `verify-required`. A plain key or `no-touch-required` never verifies (the manager's review, enforcing William's
+  FIDO decision in code).
+- 55 new tests. The end-to-end ones sign with a throwaway plain ed25519 key and stand in the key rule. The rule's
+  own tests use synthetic sk public-key lines, and one end-to-end test shows the real rule refusing a plain-key
+  signature. His real key is a FIDO ed25519-sk key (William's decision, 12-12), which he generates himself.

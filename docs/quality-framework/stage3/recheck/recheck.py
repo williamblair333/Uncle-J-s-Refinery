@@ -685,6 +685,52 @@ def _plain_file(path):
     return not os.path.islink(path) and os.path.isfile(path)
 
 
+# Only security-key (FIDO) keys may sign for William: a touch per signature, so no session can sign.
+SK_KEY_TYPES = frozenset({"sk-ssh-ed25519@openssh.com", "sk-ecdsa-sha2-nistp256@openssh.com"})
+# Options that only narrow what a key may do. Anything else (no-touch-required, cert-authority, ...) is refused.
+_SIGNER_OPTIONS = frozenset({f'namespaces="{WILLIAM_NS}"', "verify-required"})
+ALLOWED_SIGNERS_MAX_BYTES = 16384
+
+
+def allowed_signers_ok(path):
+    """True only when every key line is `william [narrowing options] <sk key type> <key>`."""
+    import base64
+    import binascii
+
+    if not _plain_file(path):
+        return False
+    try:
+        text = _read_capped(path, ALLOWED_SIGNERS_MAX_BYTES).decode("ascii")
+    except (ValueError, UnicodeDecodeError):
+        return False
+    keys = 0
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        tokens = line.split()
+        if len(tokens) < 3 or tokens[0] != WILLIAM_PRINCIPAL:
+            return False
+        if tokens[1] in SK_KEY_TYPES:
+            options, keytype, blob = [], tokens[1], tokens[2]
+        else:
+            if len(tokens) < 4 or tokens[2] not in SK_KEY_TYPES:
+                return False
+            options, keytype, blob = tokens[1].split(","), tokens[2], tokens[3]
+        if any(opt not in _SIGNER_OPTIONS for opt in options):
+            return False
+        try:
+            raw_key = base64.b64decode(blob, validate=True)
+        except (binascii.Error, ValueError):
+            return False
+        # The key blob names its own type: it must agree with the line's type.
+        n = int.from_bytes(raw_key[:4], "big") if len(raw_key) >= 4 else -1
+        if n < 0 or raw_key[4:4 + n] != keytype.encode():
+            return False
+        keys += 1
+    return keys > 0
+
+
 def _verify_bytes(data, sig, allowed, keygen="ssh-keygen"):
     if not (_plain_file(sig) and _plain_file(allowed)) or os.path.getsize(sig) > SIG_MAX_BYTES:
         return False
@@ -727,7 +773,7 @@ def william_check(wdir, allowed, trees, repo, pr, figure):
     if os.path.islink(wdir) or not _plain_file(txt) or os.path.getsize(txt) > STATEMENT_MAX_BYTES:
         return bad
     data = Path(txt).read_bytes()  # read once: the bytes verified are the bytes parsed
-    if allowed is None or not _verify_bytes(data, sig, allowed):
+    if allowed is None or not allowed_signers_ok(allowed) or not _verify_bytes(data, sig, allowed):
         return bad
     try:
         st = parse_statement(data)

@@ -50,7 +50,11 @@ William settles a drawn figure himself with a signed statement, for an `unsure` 
   doesn't invalidate it, and any later change to the figure does. PASS carries code `-`. FAIL carries a fail
   code. He never writes ERROR or `unsure`.
 - He signs with his FIDO `ed25519-sk` key, which needs a touch for every signature. No Claude session can sign
-  for him, even though sessions run as the same Unix user.
+  for him, even though sessions run as the same Unix user. Code enforces this, not just convention: the judge
+  refuses (`william-bad`) any `allowed_signers` with a line that isn't exactly
+  `william [namespaces="qf-recheck"][,verify-required] sk-ssh-ed25519@openssh.com|sk-ecdsa-sha2-nistp256@openssh.com <key>`.
+  So a plain key, `no-touch-required`, `cert-authority`, another principal or a key blob whose type disagrees
+  with its line never verifies.
 - The statement and its signature go on the PR branch as data:
   `.quality/recheck-william/<PR>-<figure>.txt` and `.txt.sig`.
 - The judge verifies the signature with `ssh-keygen -Y verify -n qf-recheck -I william` against

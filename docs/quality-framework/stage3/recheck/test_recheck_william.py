@@ -4,7 +4,9 @@ The real key is William's FIDO ed25519-sk key, which needs a touch to sign. Thes
 plain ed25519 key made in tmp_path, only as a fixture: verification is the same for both key types.
 """
 
+import base64
 import json
+from pathlib import Path
 import shutil
 import subprocess
 
@@ -16,6 +18,35 @@ pytestmark = pytest.mark.skipif(shutil.which("ssh-keygen") is None, reason="need
 
 TREE = "1" * 40
 OTHER_TREE = "2" * 40
+
+
+@pytest.fixture
+def real_policy_rule():
+    """Requested by tests that must run under the real allowed_signers rule."""
+
+
+real_policy = pytest.mark.usefixtures("real_policy_rule")
+
+
+@pytest.fixture(autouse=True)
+def plain_fixture_key_allowed(request, monkeypatch):
+    """The end-to-end tests sign with a plain ed25519 key (no hardware here). The real rule refuses plain keys,
+    so those tests stand in a check that accepts the fixture key. Tests marked @real_policy keep the real rule."""
+    if "real_policy_rule" not in request.fixturenames:
+        real = rc.allowed_signers_ok
+        monkeypatch.setattr(rc, "allowed_signers_ok", lambda p: p is not None and Path(p).is_file()
+                            and "william" in Path(p).read_text())
+        monkeypatch.setattr(rc, "_real_allowed_signers_ok", real, raising=False)
+
+
+def sk_line(keytype="sk-ssh-ed25519@openssh.com", options='namespaces="qf-recheck"', principal="william",
+            blob_type=None):
+    """A synthetic security-key public key line: the parse needs no hardware."""
+    def s(b):
+        return len(b).to_bytes(4, "big") + b
+    body = s((blob_type or keytype).encode()) + s(b"\x01" * 32) + s(b"ssh:")
+    parts = [principal] + ([options] if options else []) + [keytype, base64.b64encode(body).decode(), "w@yk"]
+    return " ".join(parts) + "\n"
 
 
 def make_key(tmp_path, name="k"):
@@ -104,6 +135,81 @@ def test_record_rules_for_william():
         with pytest.raises(rc.RecheckError):
             rc.validate_record(dict(base, **bad))
     rc.validate_record(dict(base, checker="-", numerals="-", verdict="ERROR", code="william-bad"))
+
+
+# --- the key rule: only William's security key may sign --------------------------------------------------
+
+@real_policy
+@pytest.mark.parametrize("text", [
+    sk_line(),
+    sk_line(options=None),
+    sk_line(keytype="sk-ecdsa-sha2-nistp256@openssh.com"),
+    sk_line(options='namespaces="qf-recheck",verify-required'),
+    "# William's YubiKey\n\n" + sk_line(),
+])
+def test_allowed_signers_accepts_only_security_keys(tmp_path, text):
+    path = tmp_path / "allowed"
+    path.write_text(text)
+    assert rc.allowed_signers_ok(path)
+
+
+@real_policy
+@pytest.mark.parametrize("text", [
+    "",                                                                  # no key at all
+    "# only a comment\n",
+    sk_line(options='namespaces="qf-recheck",no-touch-required'),        # touch switched off
+    sk_line(options="no-touch-required"),
+    sk_line(options='cert-authority,namespaces="qf-recheck"'),
+    sk_line(options='namespaces="git"'),
+    sk_line(options='namespaces="qf-recheck,git"'),
+    sk_line(principal="william,other"),
+    sk_line(principal="*"),
+    sk_line(principal="someone"),
+    sk_line(blob_type="ssh-ed25519"),                                    # line says sk, key blob says plain
+    sk_line() + "william ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEB\n",
+    "william ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEB\n",
+    "william sk-ssh-ed25519@openssh.com not-base64!\n",
+])
+def test_allowed_signers_refuses_anything_else(tmp_path, text):
+    path = tmp_path / "allowed"
+    path.write_text(text)
+    assert not rc.allowed_signers_ok(path)
+
+
+@real_policy
+def test_allowed_signers_symlink_or_missing_is_refused(tmp_path):
+    real = tmp_path / "real"
+    real.write_text(sk_line())
+    link = tmp_path / "link"
+    link.symlink_to(real)
+    assert not rc.allowed_signers_ok(link) and not rc.allowed_signers_ok(tmp_path / "none")
+
+
+@real_policy
+def test_plain_key_signature_is_error_under_the_real_rule(env, capsys, tmp_path):
+    # A valid signature from a plain key (one any session could hold) must never count.
+    env.make_figure("a")
+    led, plan_file = run_plan(env, capsys, ["a/x"])
+    key = make_key(tmp_path)
+    wdir = sign(tmp_path, key, "a")
+    with fake_reviewer(env.sock, []) as reqs:
+        assert check_with_william(env, led, plan_file, wdir, allowed_for(tmp_path, key),
+                                  trees_file(tmp_path, {"a": TREE})) == 2
+    assert reqs == [] and capsys.readouterr().out == "a ERROR william-bad\n"
+
+
+@real_policy
+def test_well_formed_sk_line_reaches_ssh_keygen(tmp_path, monkeypatch):
+    allowed = tmp_path / "allowed"
+    allowed.write_text(sk_line())
+    seen = []
+    monkeypatch.setattr(rc, "_verify_bytes", lambda data, sig, allowed: seen.append(allowed) or False)
+    wdir = tmp_path / "w"
+    wdir.mkdir()
+    (wdir / f"{PR}-a.txt").write_bytes(rc.william_statement(REPO, PR, "a", TREE, "PASS", "-"))
+    (wdir / f"{PR}-a.txt.sig").write_text("sig")
+    got = rc.william_check(wdir, allowed, {"a": TREE}, REPO, PR, "a")
+    assert seen == [allowed] and got["code"] == "william-bad"  # the fake verify says no
 
 
 # --- the check step -------------------------------------------------------------------------------------
