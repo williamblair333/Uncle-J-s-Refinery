@@ -156,6 +156,13 @@ From an approved live state, run `bash scripts/qf-drift-audit.sh --update-baseli
   `--update-baseline`. Vendored-gate and mirror findings aren't baselined; fix them at the source.
 - `config/qf-drift-vendored.txt` lists the governed route B gate copies (spore). The two canaries are named there in
   a comment and left out on purpose: qf-restore-canary's gate is a stub by design, and qf-at7b-canary is a finished test.
+- **Re-vendoring gates into a consumer (spore):** take each file from Refinery main by blob id (`git update-index
+  --cacheinfo`, then `git checkout --`), so the bytes are identical, and compare the whole `git ls-tree` of the
+  gate folder afterwards. Route B judges a PR with the BASE copy of the consumer's gate folder, so a fix to a gate can't pass
+  its own PR when the old gate flags the files it judges. Vendor the gate fix alone first, and once it's on main,
+  vendor the rest (spore #60, then #59, 12-12). **Never create a waiver with the shared `bill` token:** a waiver
+  needs a review APPROVED by the `bill` account on the PR head, and agents share that token, so an agent approval
+  would be a forged William approval. A waiver also covers the whole check, not single lines.
 - To clear mirror drift, verify the intended destinations. Use break-glass to correct the protected `.quality/mirrors.txt` file or remove an unexpected mirror or add a missing one in Gitea. Rerun `--check`. Updating the baseline does not clear mirror drift.
 
 #### Verify
