@@ -1,6 +1,7 @@
 """Exercise the evidence gate against synthetic CAD build artifacts."""
 
 from hashlib import sha256
+import json
 import os
 from pathlib import Path
 import struct
@@ -96,10 +97,17 @@ def build(tmp_path):
     (patent / f"{STEM}-numerals.json").write_text(
         '{"12":"private-part-b","10":"private-part-a"}', encoding="utf-8",
     )
-    (patent / f"{STEM}-checks.json").write_text(
-        '{"views":[{"fig":1,"crossings":0}]}', encoding="utf-8",
-    )
+    write_checks(tmp_path)
     return tmp_path
+
+
+def view(fig=1, crossings=0, exploded=False, labels=("10", "12")):
+    return {"fig": fig, "crossings": crossings, "exploded": exploded, "labels": list(labels)}
+
+
+def write_checks(build, moved=False, views=None):
+    checks = {"moved": moved, "views": [view()] if views is None else views}
+    (build / "patent" / f"{STEM}-checks.json").write_text(json.dumps(checks), encoding="utf-8")
 
 
 def write_manifest(build):
@@ -145,9 +153,7 @@ def test_step_time():
 def test_crossings_policy(build):
     manifest = write_manifest(build)
     replace_manifest(manifest, "crossings = [0]", "crossings = [1]")
-    (build / "patent" / f"{STEM}-checks.json").write_text(
-        '{"views":[{"fig":1,"crossings":1}]}', encoding="utf-8",
-    )
+    write_checks(build, views=[view(crossings=1)])
     check(build, manifest, "FAIL evidence: crossings:")
 
 
@@ -205,7 +211,8 @@ def test_canonical_numerals_hash(build):
 
 @pytest.mark.parametrize(("label", "invalid"), [
     ("numerals", '{"10":"discarded","10":"private-part-a","12":"private-part-b"}'),
-    ("checks", '{"views":[{"fig":1,"crossings":1,"crossings":0}]}'),
+    ("checks", '{"moved":false,"views":[{"fig":1,"crossings":1,"crossings":0,'
+               '"exploded":false,"labels":[]}]}'),
 ])
 def test_duplicate_json_keys(build, label, invalid):
     (build / "patent" / f"{STEM}-{label}.json").write_text(invalid, encoding="utf-8")
@@ -214,15 +221,12 @@ def test_duplicate_json_keys(build, label, invalid):
 
 @pytest.mark.parametrize(("first", "second"), [(1, 1), (1, 3)], ids=["duplicate", "gap"])
 def test_fig_ids_must_be_unique_and_contiguous(build, first, second):
-    (build / "patent" / f"{STEM}-checks.json").write_text(
-        f'{{"views":[{{"fig":{first},"crossings":0}},{{"fig":{second},"crossings":0}}]}}',
-        encoding="utf-8",
-    )
+    write_checks(build, views=[view(first), view(second)])
     assert_write_failure(build, "ERROR evidence: invalid checks JSON")
 
 
 @pytest.mark.parametrize(("label", "empty", "message"), [
-    ("checks", '{"views":[]}', "crossings: no views"),
+    ("checks", '{"moved":false,"views":[]}', "crossings: no views"),
     ("numerals", '{}', "numerals: no numerals"),
 ])
 def test_empty_evidence_policy(build, label, empty, message):
@@ -419,3 +423,107 @@ def test_renderer_requires_recognised_version(build, version):
 def test_renderer_version_suffix_is_rejected_without_echo(build):
     env = renderer_env(build, b"pdftoppm version 1.2 private figure name\n")
     assert_write_failure(build, "ERROR evidence: pdftoppm version unrecognised", env=env)
+
+
+def raw_checks(build, text):
+    (build / "patent" / f"{STEM}-checks.json").write_text(text, encoding="utf-8")
+
+
+GOOD_VIEW = '{"fig":1,"crossings":0,"exploded":false,"labels":["10","12"]}'
+
+
+@pytest.mark.parametrize("text", [
+    f'{{"views":[{GOOD_VIEW}]}}',
+    f'{{"moved":1,"views":[{GOOD_VIEW}]}}',
+    '{"moved":false,"views":[{"fig":1,"crossings":0,"exploded":"yes","labels":[]}]}',
+    '{"moved":false,"views":[{"fig":1,"crossings":0,"exploded":false,"labels":"10"}]}',
+    '{"moved":false,"views":[{"fig":1,"crossings":0,"exploded":false,"labels":["012"]}]}',
+    '{"moved":false,"views":[{"fig":1,"crossings":0,"exploded":false,"labels":["10","10"]}]}',
+    f'{{"moved":false,"extra":1,"views":[{GOOD_VIEW}]}}',
+    '{"moved":false,"views":[{"fig":1,"crossings":0,"exploded":false,"labels":[],"x":1}]}',
+], ids=["no-moved", "moved-int", "exploded-str", "labels-not-list", "labels-noncanonical",
+        "labels-duplicate", "extra-top-key", "extra-view-key"])
+def test_invalid_checks_shapes(build, text):
+    raw_checks(build, text)
+    assert_write_failure(build, "ERROR evidence: invalid checks JSON")
+
+
+def test_label_not_in_map(build):
+    write_checks(build, views=[view(labels=("10", "12", "99", "11"))])
+    assert_write_failure(build, "FAIL evidence: labels: FIG 1 labels numeral 11 not in the numerals map")
+
+
+def test_moved_without_exploded_view(build):
+    write_checks(build, moved=True)
+    assert_write_failure(build, "FAIL evidence: exploded: parts move but no exploded view")
+
+
+def test_exploded_view_lacks_numeral(build):
+    write_checks(build, moved=True, views=[view(), view(2, exploded=True, labels=("10",))])
+    assert_write_failure(build, "FAIL evidence: exploded: FIG 2 lacks numerals 12")
+
+
+def test_moved_with_complete_exploded_view(build):
+    write_checks(build, moved=True, views=[view(), view(2, exploded=True)])
+    manifest = write_manifest(build)
+    check(build, manifest, "PASS evidence:")
+
+
+def test_exploded_without_movement(build):
+    write_checks(build, views=[view(), view(2, exploded=True)])
+    assert_write_failure(build, "FAIL evidence: exploded: FIG 2 is exploded but no parts move")
+
+
+CANONICAL = b'{"10":"private-part-a","12":"private-part-b"}'
+
+
+def tracked_check(build, manifest, path, prefix):
+    return check(build, manifest, prefix, "--tracked-numerals", path)
+
+
+def test_tracked_numerals_canonical(build):
+    manifest = write_manifest(build)
+    tracked = build / "tracked.json"
+    tracked.write_bytes(CANONICAL)
+    assert tomllib.loads(manifest.read_text(encoding="utf-8"))["hashes"]["numerals"] == (
+        sha256(CANONICAL).hexdigest()
+    )
+    tracked_check(build, manifest, tracked, "PASS evidence:")
+
+
+def test_tracked_numerals_pretty_differs(build):
+    manifest = write_manifest(build)
+    tracked = build / "tracked.json"
+    tracked.write_text(json.dumps(json.loads(CANONICAL), indent=1), encoding="utf-8")
+    assert tracked_check(build, manifest, tracked, "FAIL evidence:") == (
+        "FAIL evidence: numerals: tracked numerals.json differs from the build"
+    )
+
+
+def test_tracked_numerals_edit_with_matching_manifest_still_fails(build):
+    manifest = write_manifest(build)
+    edited = CANONICAL.replace(b"part-a", b"part-c")
+    tracked = build / "tracked.json"
+    tracked.write_bytes(edited)
+    replace_manifest(manifest, sha256(CANONICAL).hexdigest(), sha256(edited).hexdigest())
+    # The tracked file and manifest agree with each other, yet the rebuild decides.
+    assert tracked_check(build, manifest, tracked, "FAIL evidence:") == (
+        "FAIL evidence: numerals: tracked numerals.json differs from the build"
+    )
+
+
+def test_tracked_numerals_symlink_and_missing(build):
+    manifest = write_manifest(build)
+    target = build / "target.json"
+    target.write_bytes(CANONICAL)
+    link = build / "link.json"
+    link.symlink_to(target)
+    tracked_check(build, manifest, link, "ERROR evidence: symlinked tracked numerals")
+    tracked_check(build, manifest, build / "absent.json", "ERROR evidence: missing tracked numerals")
+
+
+def test_write_numerals_out(build):
+    out = build / "out.json"
+    result = invoke("write", build, "--numerals-out", out)
+    assert result.returncode == 0, (result.stdout, result.stderr)
+    assert out.read_bytes() == CANONICAL
