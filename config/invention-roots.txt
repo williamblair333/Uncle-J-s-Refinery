@@ -8,3 +8,5 @@
 # QF names anatomy-lab worktrees al-* (12-12). Not worktrees/*: R5 would then deny recursive search in every
 # worktree of every repo. Name-independent check (the worktree's gitdir) is in BACKLOG "Review later".
 /opt/proj/worktrees/al-*/inventions
+# qf-send handoff copies (may hold invention figures); QF 3.5, manager 12-12
+/home/bill/qf-handoff

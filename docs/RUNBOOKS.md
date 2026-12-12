@@ -1161,6 +1161,58 @@ says no such user.
 
 For the scratch run, stop the process and delete the scratch folder.
 
+## QF action wrappers
+
+`scripts/qf_approver/send.py` (qf-send) and `scripts/qf_approver/spend.py` (qf-spend) are the only way an
+anatomy-lab figure leaves the lab or money is committed (QF Stage 3, item 3.5). Each call makes exactly one request
+to the approval service (see "QF approval service") and waits up to 16 minutes for William's answer.
+
+- `qf-send FIGURE SHA12 DEST`: sends only `/opt/proj/anatomy-lab/approved/FIGURE/SHA12/` (the approved copy in the repo (`--repo`, default the current
+  folder)). Nothing else is ever sent: with no approved copy it prints `no approved copy` and asks nothing. It copies
+  the files into a staging folder first and hashes that copy, so what William approves is exactly what lands. If the
+  hash doesn't start with SHA12, it prints `approved copy changed` and asks nothing. On `approved` the copy moves in
+  one rename to `~/qf-handoff/DEST/FIGURE/SHA12/` (files 0444, folder 0555); otherwise nothing is left and it exits 1.
+- `qf-spend FIGURE USD WHAT`: records William's decision on a spend. It pays nothing; William pays by hand after
+  `approved`. Over the cap it's denied without asking.
+- `~/qf-handoff` may hold invention figures, so it's an invention-guard root and an action-guard root
+  (`config/invention-roots.txt`, `config/action-guard-roots.txt`): no Claude session can read it or send from it.
+  William opens handoff copies himself, outside Claude.
+
+### Runbook
+
+#### Get inputs
+
+The approval service installed and running (`/run/qf-approver/approver.sock`), the bot set up, a new login so
+`bill` is in qf-approver-clients, and an approved copy at `/opt/proj/anatomy-lab/approved/FIGURE/SHA12/`.
+
+#### Install
+
+Nothing to install: run them from the Refinery checkout, e.g.
+`python3 /opt/proj/Uncle-J-s-Refinery/scripts/qf_approver/send.py memweave a3f09c21be47 attorney --repo /opt/proj/anatomy-lab`.
+The guard roots go live when the Refinery main checkout has this change.
+
+#### Configure
+
+- `--repo` (default: current folder), `--socket` (default `/run/qf-approver/approver.sock`).
+- qf-send `--handoff` (default `~/qf-handoff`); DEST is `patentengine` or `attorney`.
+- The invention flag comes from the figure's `SOURCE.md` under `/opt/proj/anatomy-lab/figures/FIGURE/` or
+  `/opt/proj/anatomy-lab/inventions/FIGURE/` (a line `invention: yes`).
+
+#### Verify
+
+- `python3 -m pytest -q tests/test_qf_wrappers.py tests/test_invention_guard.py tests/test_action_guard.py` passes.
+- Exit codes: 0 only on `approved`; 1 on denied, blocked, a service error, no approved copy or a changed copy;
+  2 on bad arguments.
+- Live proof rows (after setup): one send denied with `/deny`, one approved; one spend over the cap denied, one $0
+  spend approved. Each is a line in `/var/lib/qf-approver/actions.log`; check with
+  `sudo -u qf-approver python3 /usr/local/lib/qf-approver/cli.py summary --log /var/lib/qf-approver/actions.log`.
+
+#### Undo
+
+A denied or failed call leaves nothing. To withdraw an approved handoff, William deletes
+`~/qf-handoff/DEST/FIGURE/SHA12/` by hand (`chmod -R u+w` first; the files are read-only). The action-log line stays,
+as it should. To stop all sends, stop the service: `sudo systemctl stop qf-approver` (every call then fails).
+
 ## Invention guard
 
 `hooks/guardrails/invention-guard.py` keeps Claude out of anatomy-lab's invention folders (QF Stage 3, item 3.2b;
