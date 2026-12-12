@@ -67,7 +67,9 @@ jobs:
             --config judge/.quality/recheck.toml --quota-ledger /run/qf-review/review-quota.jsonl \
             --ledger /run/qf-review/recheck.jsonl --repo "$REPO" --pr "$PR" \
             --base "$BASE_SHA" --head "$HEAD_SHA" --figures-root input/figures --plan-json plan.json
+      # Runs after a FAIL or ERROR too, so every run proves the repo log matches the ledger.
       - name: verify the repo log
+        if: always()
         run: |
           set -eu
           exec python3 -I -B judge/.quality/recheck/recheck.py check-log \
