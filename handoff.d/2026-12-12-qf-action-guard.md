@@ -9,8 +9,8 @@ sheets from any session. Rules A1-A4, install, uninstall and the named residuals
   `--receive-pack`/`--exec`; `ssh`): 17 tests red on 92a73ae.
 - `scripts/action_guard_install.py uninstall` removes the entry and symlink, keeps other settings and the push-hosts file.
 - 7-day replay (`scripts/action_guard_bench.py`, with the push-hosts file): 19,155 calls, 8 denies, all intended
-  (4 A1 mentions of the publisher, 4 A3 curl uploads whose URL is a shell variable). The first build denied 259
+  (4 A1 mentions of the publisher, 4 A3 curl uploads whose URL is a shell variable); unchanged after the round-2 wrapper unpacking (19,199 calls). The first build denied 259
   ordinary commands with unbalanced quotes; fixed and pinned by tests.
 - Not done here: wiring into install.sh / `just doctor` self-heal (that installs it, so it waits for the manager's
   install decision); the anatomy-lab data-map residual line (anatomy-lab PR).
-- Limit: interpreter uploads/writes, globbed publisher names, `eval`, run-time URLs get past it. Listed in the runbook.
+- Limit: interpreter uploads/writes, globbed publisher names, run-time URLs and script files get past it (`sh -c`, `eval`, `xargs`, `find -exec` are unpacked). Listed in the runbook.

@@ -1125,11 +1125,13 @@ Bash command that `cd`s or `pushd`s into one or runs `git -C` on one.
 |---|---|---|
 | A1 | every session | any call naming `publish.mjs` (Anatomy's public-gallery publisher), even to read it |
 | A2 | lab sessions | artifact and claude.ai connector tools (Gmail, Drive, Docs, Calendar), WebFetch, WebSearch, RemoteTrigger, the off-machine delegate tools |
-| A3 | lab sessions, Bash | `gh`, `rclone`, `ssh`, `scp`, `sftp`, `ftp`, `nc`, `ncat`, `socat`, mail tools, `lp`, `lpr`, slicer CLIs; curl/wget uploads or non-GET methods unless every URL's host is in the push-hosts file; rsync to a remote host; `git push` to a URL, with `--mirror`, `--repo`, `--receive-pack` or `--exec`, or to a remote whose host isn't in the push-hosts file; `git remote add` / `set-url`; anything that points git somewhere else for a call: `git -c` / `--config-env` with a `remote.*`, `url.*`, `*insteadOf` or `core.sshCommand` key, a `git config` write to those keys, or a `GIT_CONFIG*` / `GIT_SSH*` variable |
+| A3 | lab sessions, Bash | `gh`, `rclone`, `ssh`, `scp`, `sftp`, `ftp`, `nc`, `ncat`, `socat`, mail tools, `lp`, `lpr`, slicer CLIs; curl/wget uploads or non-GET methods unless every URL's host is in the push-hosts file; rsync to a remote host; `git push` to a URL, with `--mirror`, `--repo`, `--receive-pack` or `--exec`, or to a remote whose host isn't in the push-hosts file; `git remote add` / `set-url`; anything that points git somewhere else for a call: `git -c` / `--config-env` with a `remote.*`, `url.*`, `include.*`, `includeIf.*`, `*insteadOf` or `core.sshCommand` key, a `git config` write to those keys, or a `GIT_CONFIG*` / `GIT_SSH*` variable; a shell reading commands from stdin (`… \| sh`, `bash <<EOF`) |
 | A4 | every session | Write/Edit, or a shell command other than a read-only one, that touches the folder named approved directly under a lab root |
 
 A malformed call, an unreadable roots file or an internal error denies. A command `shlex` can't parse
-(unbalanced quotes) is checked word by word instead of being denied.
+(unbalanced quotes) is checked word by word instead of being denied. Commands hidden in `sh`/`bash`/`dash`/`zsh`/
+`ksh -c` (also `-lc`, `-ec`), `eval`, `xargs` and `find -exec`/`-execdir`/`-ok` are unpacked and checked by every
+rule, four levels deep; deeper nesting is denied.
 
 ### Runbook
 
@@ -1173,7 +1175,7 @@ so don't read A1, A3 or A4 as complete. These all get past it (checked 2026-12-1
 - an upload from inside an interpreter, e.g. `python3 -c "...urlopen(url, data=...)"` (A3);
 - a write from inside an interpreter, e.g. `python3 -c "open('approved/x', 'w')..."` (A4);
 - the publisher under another spelling, e.g. `node ./pub*.mjs` (A1: the shell expands the glob after the hook ran);
-- `eval`, a URL or path built at run time, or a script file that does any of the above.
+- a URL or path built at run time (`$(…)`, variables), or a script file (`bash x.sh`) that does any of the above.
 
 The real controls for these are outside the model: invention figures can't be read at all (invention guard), and
 the approval service (3.5 step 1b) owns the action log. `ACTION_GUARD_ROOTS_FILE` and

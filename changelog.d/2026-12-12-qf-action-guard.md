@@ -7,6 +7,7 @@
   connector, web and off-machine delegate tools; A3 denies `gh`, uploads, print and slicer commands, and pushes
   or uploads to hosts not in `~/.config/uj-guards/action-guard-push-hosts`.
   A3 also denies `ssh` and anything that points a push elsewhere for one call (`git -c`/`--config-env` with
-  remote/url/insteadOf/sshCommand keys, `git config` writes to them, `GIT_CONFIG*`/`GIT_SSH*` variables).
+  remote/url/include/insteadOf/sshCommand keys, `git config` writes to them, `GIT_CONFIG*`/`GIT_SSH*` variables).
+  Commands inside `sh -c`, `eval`, `xargs` and `find -exec` are unpacked and checked; a shell reading stdin is denied.
 - `scripts/action_guard_install.py check|install|uninstall` and `scripts/action_guard_bench.py`. Not installed by
   this change.

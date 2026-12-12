@@ -35,7 +35,7 @@ WRAPPER_OPTIONS = {
 }
 ASSIGNMENT = re.compile(r"[a-zA-Z_]\w*=")
 # Git config keys that change where git sends data or which program carries it.
-REDIRECT_KEY = re.compile(r"(remote\.|url\.|core\.sshcommand$|.*insteadof$)")
+REDIRECT_KEY = re.compile(r"(remote\.|url\.|include\.|includeif\.|core\.sshcommand$|.*insteadof$)")
 READ_CONFIG = {"--get", "--get-all", "--get-regexp", "--get-urlmatch", "-l", "--list"}
 # Environment that does the same for one call: GIT_CONFIG_PARAMETERS/COUNT/KEY_n, GIT_SSH(_COMMAND).
 GIT_ENV = re.compile(r"GIT_(CONFIG|SSH)\w*=")
@@ -160,6 +160,78 @@ def rough_commands(command):
             yield words, words, name, args
         else:
             yield words, [], name, args
+
+
+SHELLS = {"sh", "bash", "dash", "zsh", "ksh", "mksh", "busybox"}
+MAX_NESTING = 4
+XARGS_VALUE_OPTIONS = set("-a -d -E -e -I -i -L -l -n -P -s".split()) | {
+    "--arg-file", "--delimiter", "--eof", "--replace", "--max-lines", "--max-args",
+    "--max-procs", "--max-chars", "--process-slot-var"}
+
+
+class NestingError(Exception):
+    """A command hides commands deeper than MAX_NESTING levels; the hook denies it."""
+
+
+def parse(command):
+    try:
+        return list(commands(command))
+    except ValueError:
+        return list(rough_commands(command))
+
+
+def inner_commands(name, args):
+    """Command strings or argv lists that a wrapper command runs: sh -c, eval, xargs, find -exec."""
+    if name in SHELLS:
+        if name == "busybox" and args and os.path.basename(args[0]) in SHELLS:
+            args = args[1:]
+        for i, arg in enumerate(args):
+            if arg == "--":
+                break
+            # -c, or combined short flags such as -lc / -ec; the command string is the next operand.
+            if re.fullmatch(r"-[a-zA-Z]*c[a-zA-Z]*", arg):
+                operands = [a for a in args[i + 1:] if not a.startswith("-")]
+                if operands:
+                    yield operands[0]
+                return
+    elif name == "eval" and args:
+        yield " ".join(args)
+    elif name == "xargs":
+        rest = iter(args)
+        for arg in rest:
+            if arg == "--":
+                yield list(rest)
+                return
+            if not arg.startswith("-"):
+                yield [arg, *rest]
+                return
+            if arg in XARGS_VALUE_OPTIONS:
+                next(rest, None)
+    elif name == "find":
+        argv = None
+        for arg in args:
+            if arg in {"-exec", "-execdir", "-ok", "-okdir"}:
+                argv = []
+            elif argv is not None and arg in {";", "+", "\\;"}:
+                yield argv
+                argv = None
+            elif argv is not None:
+                argv.append(arg)
+        if argv:
+            yield argv
+
+
+def expand(calls, depth=0):
+    """Yield each call, then the calls hidden inside it (sh -c, eval, xargs, find -exec)."""
+    for words, outputs, name, args in calls:
+        yield words, outputs, name, args
+        for inner in inner_commands(name, args):
+            if depth >= MAX_NESTING:
+                raise NestingError
+            if isinstance(inner, str):
+                yield from expand(parse(inner), depth + 1)
+            elif inner:
+                yield from expand([(inner, [], *unwrap(inner))], depth + 1)
 
 
 def uploads(name, args):
@@ -350,6 +422,10 @@ def git_denial(cwd, args):
 def outbound(cwd, name, args):
     if name in BLOCKED_COMMANDS:
         return name
+    # A shell with neither -c nor a script file reads its commands from stdin, where the hook can't see them.
+    if name in SHELLS and name != "busybox" and not any(not arg.startswith("-") for arg in args) \
+            and not any(re.fullmatch(r"-[a-zA-Z]*c[a-zA-Z]*", arg) for arg in args):
+        return f"{name} reading stdin"
     if name in {"curl", "wget"} and uploads(name, args) and not upload_allowed(args):
         return name
     if name == "rsync" and any(re.match(r"^(?:\[[^]]+\]|[^/:]+):", arg)
@@ -390,10 +466,10 @@ def decide(payload, roots):
         if not isinstance(command, str) or not command.strip():
             return malformed
         try:
-            calls = list(commands(command))
-        except ValueError:
-            calls = list(rough_commands(command))
-        values = (part for words, *_ in calls for word in words for part in pieces(word))
+            calls = list(expand(parse(command)))
+        except NestingError:
+            return blocked("A3", "shell nesting too deep")
+        values =(part for words, *_ in calls for word in words for part in pieces(word))
     else:
         if tool in {"Write", "Edit", "MultiEdit", "NotebookEdit"}:
             paths = [inputs[key] for key in ("file_path", "notebook_path") if key in inputs]
