@@ -264,7 +264,7 @@ def _init_git_repo(src: Path) -> None:
     subprocess.run(["git", "config", "user.name", "Test"], cwd=src, check=True)
 
 
-def test_invention_figures_are_skipped(workflow, tmp_path):
+def test_invention_marked_figures_fail_the_tripwire(workflow, tmp_path):
     if not Path("/bin/bash").is_file():
         pytest.skip("/bin/bash is unavailable")
     src = tmp_path / "src"
@@ -296,19 +296,57 @@ def test_invention_figures_are_skipped(workflow, tmp_path):
     subprocess.run(["git", "commit", "-q", "-m", "head"], cwd=src, check=True)
     head_sha = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=src, text=True).strip()
 
-    figures_step = next(s for s in workflow["jobs"]["figure"]["steps"] if s.get("name") == "figures")
-    env = {**os.environ, "BASE_SHA": base_sha, "HEAD_SHA": head_sha}
-    result = subprocess.run(
-        ["/bin/bash", "-c", figures_step["run"]],
-        cwd=tmp_path,
-        env=env,
-        text=True,
-        capture_output=True,
-        check=False,
-    )
+    result = _run_figures_step(workflow, tmp_path, base_sha, head_sha)
+    # Tripwire (3.5): fig2, fig4 and fig5 are marked at HEAD under figures/, so the whole PR fails.
+    # fig3 only mentions it in the body, which doesn't count. Names are never printed.
+    assert result.returncode != 0
+    assert "FAIL qf-figure: 3 figure(s) under figures/ marked invention: yes" in result.stderr
+    for name in ("fig2", "fig4", "fig5"):
+        assert name not in result.stdout + result.stderr
+    assert not (tmp_path / "figures.list").exists()
+
+
+def _commit(src: Path, files: dict, message: str) -> str:
+    for name, text in files.items():
+        path = src / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+    subprocess.run(["git", "add", "-A"], cwd=src, check=True)
+    subprocess.run(["git", "commit", "-q", "-m", message], cwd=src, check=True)
+    return subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=src, text=True).strip()
+
+
+def test_tripwire_fails_an_unchanged_marked_figure(workflow, tmp_path):
+    if not Path("/bin/bash").is_file():
+        pytest.skip("/bin/bash is unavailable")
+    src = tmp_path / "src"
+    _init_git_repo(src)
+    base_sha = _commit(src, {"figures/fig1/SOURCE.md": "---\ninvention: no\n---\n",
+                             "figures/secret/SOURCE.md": "---\ninvention: \"YES\"  # filed here by mistake\n---\n"},
+                       "base")
+    head_sha = _commit(src, {"figures/fig1/build.mjs": "// changed\n"}, "head")  # secret not touched
+    result = _run_figures_step(workflow, tmp_path, base_sha, head_sha)
+    assert result.returncode != 0
+    assert "FAIL qf-figure: 1 figure(s) under figures/ marked invention: yes" in result.stderr
+    assert "secret" not in result.stdout + result.stderr
+
+
+def test_tripwire_passes_once_the_figure_moves_to_inventions(workflow, tmp_path):
+    if not Path("/bin/bash").is_file():
+        pytest.skip("/bin/bash is unavailable")
+    src = tmp_path / "src"
+    _init_git_repo(src)
+    base_sha = _commit(src, {"figures/fig1/SOURCE.md": "---\ninvention: no\n---\n",
+                             "figures/fig3/SOURCE.md": "---\ninvention: no\n---\n\ninvention: yes\n",
+                             "figures/secret/SOURCE.md": "---\ninvention: yes\n---\n"}, "base")
+    (src / "inventions").mkdir()
+    subprocess.run(["git", "mv", "figures/secret", "inventions/secret"], cwd=src, check=True)
+    head_sha = _commit(src, {"figures/fig1/build.mjs": "// changed\n", "figures/fig3/build.mjs": "// changed\n"},
+                       "move the invention figure out of figures/")
+    result = _run_figures_step(workflow, tmp_path, base_sha, head_sha)
     assert result.returncode == 0, result.stderr
-    assert result.stdout.splitlines() == ["skip fig2: invention", "skip fig5: invention"]
-    assert (tmp_path / "figures.list").read_text(encoding="utf-8").splitlines() == ["fig1", "fig3", "fig4"]
+    assert result.stdout == ""
+    assert (tmp_path / "figures.list").read_text(encoding="utf-8").splitlines() == ["fig1", "fig3"]
 
 
 def test_invalid_figure_name_is_rejected(workflow, tmp_path):
@@ -930,9 +968,9 @@ def test_figure_moved_into_legacy_directory(workflow, tmp_path, invention):
 
     result = _run_figures_step(workflow, tmp_path, base_sha, head_sha)
     if invention == "yes":
-        assert result.returncode == 0, result.stderr
-        assert "FAIL" not in result.stdout + result.stderr
-        assert (tmp_path / "figures.list").read_text(encoding="utf-8") == ""
+        # The marked SOURCE.md is still under figures/ (now figures/legacy): the 3.5 tripwire fails it.
+        assert result.returncode == 1
+        assert "FAIL qf-figure: 1 figure(s) under figures/ marked invention: yes" in result.stderr
     else:
         assert result.returncode == 1
         assert "FAIL qf-figure: gated figure fig1 removed or moved in this PR" in result.stderr
