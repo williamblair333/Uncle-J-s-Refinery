@@ -36,6 +36,7 @@ def audit(tmp_path):
     config = tmp_path / "config"
     config.mkdir()
     (config / "qf-drift-vendored.txt").touch()
+    (config / "qf-drift-mirrors.txt").touch()
     requests = []
     rules = {
         repo: [dict(
@@ -455,3 +456,83 @@ def test_unreadable_governed_repo_is_an_audit_error(audit, monkeypatch, capsys):
     assert main() == 1
     assert capsys.readouterr().out.strip() == f"{target} main gate files unreadable: HTTP 403"
     assert "FAIL findings=0" in audit.log.read_text()
+
+
+@pytest.fixture
+def mirrors(audit, monkeypatch, capsys):
+    for key, value in audit.env.items():
+        monkeypatch.setenv(key, value)
+    monkeypatch.delenv("QF_DRIFT_REPOS", raising=False)
+    script = audit.root / "scripts/qf_drift_audit.py"
+    main = runpy.run_path(str(script))["main"]
+    api = {f"/api/v1/repos/bill/{repo}/branch_protections": rules
+           for repo, rules in audit.rules.items()}
+
+    def open_request(request, timeout):
+        assert request.get_method() == "GET"
+        assert request.get_header("Authorization") == f"token {TOKEN}"
+        url = urlsplit(request.full_url)
+        path = url.path + ("?" + url.query if url.query else "")
+        audit.requests.append(path)
+        response = api[path]
+        if isinstance(response, int):
+            raise HTTPError(request.full_url, response, TOKEN, {}, BytesIO(TOKEN.encode()))
+        return BytesIO(json.dumps(response).encode())
+
+    monkeypatch.setitem(main.__globals__, "build_opener", lambda _: SimpleNamespace(open=open_request))
+    monkeypatch.setattr(sys, "argv", [str(script), "--update-baseline"])
+    assert main() == 0
+    capsys.readouterr()
+    monkeypatch.setattr(sys, "argv", [str(script)])
+
+    def check(live, listed, config="team/project # enrolled"):
+        (audit.root / "config/qf-drift-mirrors.txt").write_text("# repos\n" + config)
+        base = "/api/v1/repos/team/project"
+        api[base + "/push_mirrors"] = live if isinstance(live, int) else [
+            {"remote_address": address} for address in live]
+        api[base + "/contents/.quality/mirrors.txt?ref=main"] = (
+            listed if isinstance(listed, int) else {"content": b64encode(listed.encode()).decode()})
+        code = main()
+        output = capsys.readouterr()
+        assert TOKEN not in output.out + output.err + audit.log.read_text()
+        return code, output.out.strip()
+
+    return check
+
+
+def test_equal_mirrors(mirrors):
+    assert mirrors(["github.com/x/y", "git.org/a/b"], "git.org/a/b\ngithub.com/x/y") == (0, "no drift")
+
+
+def test_mirror_normalization_and_comments(mirrors):
+    live = ["https://user:tok@GitHub.COM/X/Y.git/"]
+    assert mirrors(live, "\n # ignore\ngithub.com/X/Y # note\ngithub.com/X/Y\n") == (0, "no drift")
+    assert mirrors(live, "github.com/x/y") == (
+        1, "mirror drift team/project: live not in mirrors.txt: github.com/X/Y; listed but not live: github.com/x/y")
+
+
+@pytest.mark.parametrize("listed", ["", 404])
+def test_live_mirror_missing_from_file(audit, mirrors, listed):
+    assert mirrors(["https://user:tok@GitHub.com/x/y.git/"], listed) == (
+        1, "mirror drift team/project: live not in mirrors.txt: github.com/x/y; listed but not live: -")
+    assert "DRIFT findings=1" in audit.log.read_text()
+
+
+def test_listed_mirror_missing_from_live(mirrors):
+    assert mirrors([], "github.com/x/y") == (
+        1, "mirror drift team/project: live not in mirrors.txt: -; listed but not live: github.com/x/y")
+
+
+@pytest.mark.parametrize("code", [401, 403])
+def test_mirror_admin_read_error(audit, mirrors, code):
+    assert mirrors(code, "") == (1, "token lacks admin read for team/project")
+    assert "FAIL findings=0" in audit.log.read_text()
+
+
+def test_empty_mirror_config(audit, mirrors):
+    assert mirrors(403, "", config="") == (0, "no drift")
+    assert all(path.endswith("/branch_protections") for path in audit.requests)
+
+
+def test_mirror_invalid_address(mirrors):
+    assert mirrors(["private raw data"], "") == (1, "team/project push mirrors unreadable")
