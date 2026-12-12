@@ -1,6 +1,7 @@
 """Offline lint checks for the stage 3 figure evidence gate deployment templates."""
 
 import configparser
+import hashlib
 import os
 from pathlib import Path
 import re
@@ -186,6 +187,11 @@ def test_judge_comes_from_refinery_main_and_base_sha(workflow):
     fetch_code = non_comment_lines(
         next(s["run"] for s in workflow["jobs"]["figure"]["steps"] if s.get("name") == "fetch")
     )
+    assert "--depth" not in fetch_code
+    assert "merge-base --is-ancestor" in fetch_code
+    assert '"$GATE_COMMIT"' in fetch_code and 'archive "$GATE_COMMIT"' in fetch_code
+    assert "archive FETCH_HEAD" not in fetch_code
+    assert "sha256sum -c" in fetch_code
     assert "http://127.0.0.1:3000/bill/Uncle-J-s-Refinery.git" in fetch_code
     assert "docs/quality-framework/gates/evidence_gate.py" in fetch_code
     assert 'git archive "$BASE_SHA" scripts/check-figure.py scripts/check_figure_fc.py' in fetch_code
@@ -201,6 +207,54 @@ def test_judge_comes_from_refinery_main_and_base_sha(workflow):
     assert "python3 -I ../judge/evidence_gate.py" in build_code
     assert '--manifest "../manifests/$name.toml"' in build_code
     assert "scripts/check-figure.py" not in build_code
+
+
+def _fetch_step(workflow):
+    return next(s for s in workflow["jobs"]["figure"]["steps"] if s.get("name") == "fetch")
+
+
+def test_gate_pin_matches_a_real_refinery_commit(workflow):
+    env = _fetch_step(workflow)["env"]
+    commit, digest = env["GATE_COMMIT"], env["GATE_SHA256"]
+    assert re.fullmatch(r"[0-9a-f]{40}", commit)
+    assert re.fullmatch(r"[0-9a-f]{64}", digest)
+    try:
+        top = subprocess.run(
+            ["git", "rev-parse", "--show-toplevel"], cwd=DEPLOY, capture_output=True, text=True, check=False
+        )
+    except FileNotFoundError:
+        pytest.skip("git is unavailable")
+    if top.returncode != 0:
+        pytest.skip("test file is not inside a git checkout; cannot verify the gate pin")
+    repo = top.stdout.strip()
+
+    def git(*args):
+        return subprocess.run(["git", "-C", repo, *args], capture_output=True, check=False)
+
+    assert git("cat-file", "-e", f"{commit}^{{commit}}").returncode == 0, "pinned commit object missing"
+    assert git("merge-base", "--is-ancestor", commit, "HEAD").returncode == 0, "pin is not an ancestor of HEAD"
+    blob = git("show", f"{commit}:docs/quality-framework/gates/evidence_gate.py")
+    assert blob.returncode == 0, "evidence_gate.py missing at the pinned commit"
+    assert hashlib.sha256(blob.stdout).hexdigest() == digest
+
+
+def test_build_uses_base_scripts_and_justfile(workflow):
+    step = next(s for s in workflow["jobs"]["figure"]["steps"] if s.get("name") == "build+check")
+    assert "BASE_SHA" in step["env"]
+    code = non_comment_lines(step["run"])
+    rm_idx = code.index("rm -rf scripts justfile")
+    archive_idx = code.index('git archive "$BASE_SHA" justfile scripts')
+    assert "ERROR qf-figure: BASE scripts/justfile missing" in code
+    assert rm_idx < archive_idx < code.index("just cad")
+    assert archive_idx < code.index("mv .git ../src.git")
+    assert "run from BASE" in step["run"] or "run from BASE" in (DEPLOY / "qf-figure.yml").read_text(encoding="utf-8")
+
+
+def test_gate_call_passes_tracked_numerals(workflow):
+    code = non_comment_lines(
+        next(s["run"] for s in workflow["jobs"]["figure"]["steps"] if s.get("name") == "build+check")
+    )
+    assert '--tracked-numerals "../manifests/$name.numerals.json"' in code
 
 
 def _init_git_repo(src: Path) -> None:
@@ -896,11 +950,13 @@ def test_manifest_loop(workflow, tmp_path, base_contents, head_contents, expecte
     manifest = src / "figures" / "fig1" / "evidence.toml"
     manifest.parent.mkdir(parents=True)
     refs = {}
+    numerals = manifest.parent / "numerals.json"
     for ref, contents in (("BASE_SHA", base_contents), ("HEAD_SHA", head_contents)):
         if contents is not None:
             manifest.write_text(contents, encoding="utf-8")
         else:
             manifest.unlink(missing_ok=True)
+        numerals.write_text('{"1": "a"}\n', encoding="utf-8")
         subprocess.run(["git", "add", "."], cwd=src, check=True)
         subprocess.run(["git", "commit", "-q", "--allow-empty", "-m", ref], cwd=src, check=True)
         refs[ref] = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=src, text=True).strip()
@@ -908,6 +964,7 @@ def test_manifest_loop(workflow, tmp_path, base_contents, head_contents, expecte
     # Distinguish committed contents from the working copy.
     manifest.parent.mkdir(parents=True, exist_ok=True)
     manifest.write_text("value = 3\n", encoding="utf-8")
+    numerals.write_text('{"tampered": 1}\n', encoding="utf-8")
     build_code = _build_check_code(workflow)
     start = build_code.index('for name in "${FIGURES[@]}"; do\n')
     end = build_code.index("\ndone\n", start)
@@ -925,6 +982,7 @@ def test_manifest_loop(workflow, tmp_path, base_contents, head_contents, expecte
     if fail_message is None:
         assert result.returncode == 0, result.stdout + result.stderr
         assert output.read_text(encoding="utf-8") == expected
+        assert (manifests / "fig1.numerals.json").read_text(encoding="utf-8") == '{"1": "a"}\n'
     else:
         assert result.returncode == 1, result.stdout + result.stderr
         assert result.stdout.strip() == f"FAIL qf-figure: figures/fig1/evidence.toml {fail_message}"
@@ -975,3 +1033,55 @@ def test_build_check_guards_git_show_with_ls_tree(workflow):
 
     figures_code = next(s["run"] for s in workflow["jobs"]["figure"]["steps"] if s.get("name") == "figures")
     assert "FAIL qf-figure: new figure {name} has no SOURCE.md" in figures_code
+
+
+def _run_staging_loop(workflow, src: Path, refs: dict) -> subprocess.CompletedProcess:
+    build_code = _build_check_code(workflow)
+    start = build_code.index('for name in "${FIGURES[@]}"; do\n')
+    end = build_code.index("\ndone\n", start)
+    loop = build_code[start : end + len("\ndone\n")]
+    return subprocess.run(
+        ["/bin/bash", "-eu", "-c", "FIGURES=(x)\n" + loop],
+        cwd=src,
+        env={**os.environ, **refs},
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+
+
+@pytest.mark.parametrize("mode", ["absent", "present", "directory"])
+def test_numerals_json_is_required_and_staged_from_head(workflow, tmp_path, mode):
+    if not Path("/bin/bash").is_file():
+        pytest.skip("/bin/bash is unavailable")
+    src = tmp_path / "src"
+    _init_git_repo(src)
+    (tmp_path / "manifests").mkdir()
+    figure = src / "figures" / "x"
+    figure.mkdir(parents=True)
+    (figure / "evidence.toml").write_text("value = 1\n", encoding="utf-8")
+    if mode == "present":
+        (figure / "numerals.json").write_text('{"1": "a"}\n', encoding="utf-8")
+    elif mode == "directory":
+        (figure / "numerals.json").mkdir()
+        (figure / "numerals.json" / "inner").write_text("x\n", encoding="utf-8")
+    subprocess.run(["git", "add", "."], cwd=src, check=True)
+    subprocess.run(["git", "commit", "-q", "-m", "head"], cwd=src, check=True)
+    sha = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=src, text=True).strip()
+    # The working copy must not be what gets staged.
+    if mode == "present":
+        (figure / "numerals.json").write_text('{"tampered": 1}\n', encoding="utf-8")
+
+    result = _run_staging_loop(workflow, src, {"BASE_SHA": sha, "HEAD_SHA": sha})
+    output = tmp_path / "manifests" / "x.numerals.json"
+    if mode == "present":
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert output.read_text(encoding="utf-8") == '{"1": "a"}\n'
+    elif mode == "absent":
+        assert result.returncode == 1, result.stdout + result.stderr
+        assert result.stdout.strip() == "FAIL qf-figure: figures/x/numerals.json missing"
+        assert not output.exists()
+    else:
+        assert result.returncode == 1, result.stdout + result.stderr
+        assert result.stdout.strip() == "FAIL qf-figure: figures/x/numerals.json is not a regular file"
+        assert not output.exists()

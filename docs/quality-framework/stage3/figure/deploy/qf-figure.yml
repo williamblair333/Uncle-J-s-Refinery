@@ -1,7 +1,8 @@
 # TEMPLATE for the figure repo's .gitea/workflows/qf-figure.yml (QF Stage 3, figure evidence gate).
 # Copy it verbatim; .gitea/workflows/** is protected there.
-# The JUDGE (evidence_gate.py from Refinery main; check-figure.py and check_figure_fc.py from the PR's
-# BASE commit) never comes from the PR head.
+# The JUDGE (evidence_gate.py from a pinned Refinery commit (GATE_COMMIT, sha256-verified); check-figure.py and
+# check_figure_fc.py from the PR's BASE commit) never comes from the PR head.
+# scripts/ and justfile run from BASE: a script change takes effect one merge later.
 # Jobs run with --network none; the only way out is /run/qf-figure/gitea.sock (from qf-figure-bridge.service),
 # bridged locally to 127.0.0.1:3000. The daemon socket never enters a job.
 name: QF figure
@@ -34,6 +35,10 @@ jobs:
           BASE_REF: ${{ gitea.event.pull_request.base.ref }}
           BASE_SHA: ${{ gitea.event.pull_request.base.sha }}
           HEAD_SHA: ${{ gitea.event.pull_request.head.sha }}
+          # To bump the gate: set GATE_COMMIT to a commit on Refinery main, and GATE_SHA256 to the sha256 of
+          # docs/quality-framework/gates/evidence_gate.py at that commit. Bump only through a reviewed figure-repo PR.
+          GATE_COMMIT: 29c0f3d3bc27be196e37c4da1e35e7fe26a4e0da
+          GATE_SHA256: a555e800bb9b418cd9d1cb00d76f0e13fb7526bfe248b52905b2b67689ca899c
         run: |
           set -eu
           h="Authorization: token $TOKEN"
@@ -50,14 +55,17 @@ jobs:
           mkdir -p ../judge ../refinery
           git -C ../refinery init -q
           # Refinery is public on this Gitea: fetch it WITHOUT the job token (the token is the figure repo's).
-          git -C ../refinery fetch -q --depth=1 "http://127.0.0.1:3000/bill/Uncle-J-s-Refinery.git" main
-          git -C ../refinery archive FETCH_HEAD docs/quality-framework/gates/evidence_gate.py | tar -x --strip-components=3 -C ../judge
+          git -C ../refinery fetch -q "http://127.0.0.1:3000/bill/Uncle-J-s-Refinery.git" main
+          git -C ../refinery cat-file -e "$GATE_COMMIT^{commit}" || { echo "ERROR qf-figure: gate pin commit missing"; exit 2; }
+          git -C ../refinery merge-base --is-ancestor "$GATE_COMMIT" FETCH_HEAD || { echo "ERROR qf-figure: gate pin is not on Refinery main"; exit 2; }
+          git -C ../refinery archive "$GATE_COMMIT" docs/quality-framework/gates/evidence_gate.py | tar -x --strip-components=3 -C ../judge
           rm -rf ../refinery
           git archive "$BASE_SHA" scripts/check-figure.py scripts/check_figure_fc.py | tar -x --strip-components=1 -C ../judge
           test -f ../judge/evidence_gate.py || { echo "ERROR qf-figure: evidence_gate.py missing"; exit 2; }
           test -f ../judge/check-figure.py || { echo "ERROR qf-figure: check-figure.py missing at base"; exit 2; }
           test -f ../judge/check_figure_fc.py || { echo "ERROR qf-figure: check_figure_fc.py missing at base"; exit 2; }
           chown -R root:root ../judge && chmod -R a-w ../judge
+          printf '%s  %s\n' "$GATE_SHA256" ../judge/evidence_gate.py | sha256sum -c --quiet || { echo "ERROR qf-figure: gate sha256 differs from the pin"; exit 2; }
           sha256sum ../judge/evidence_gate.py | cut -c1-12
           kill "$(cat ../qf-bridge.pid)" 2>/dev/null || true
           rm -f ../qf-bridge.pid
@@ -261,6 +269,22 @@ jobs:
                 exit 2
               fi
             fi
+            numerals_entry="$(git ls-tree "$HEAD_SHA" -- "figures/$name/numerals.json")" || {
+              echo "ERROR qf-figure: git ls-tree failed"
+              exit 2
+            }
+            case "$numerals_entry" in
+              "100644 blob "*|"100755 blob "*) ;;
+              "")
+                echo "FAIL qf-figure: figures/$name/numerals.json missing"
+                exit 1
+                ;;
+              *)
+                echo "FAIL qf-figure: figures/$name/numerals.json is not a regular file"
+                exit 1
+                ;;
+            esac
+            git show "$HEAD_SHA:figures/$name/numerals.json" > "../manifests/$name.numerals.json"
           done
           chown -R root:root ../manifests
           chmod -R a-w ../manifests
@@ -271,6 +295,8 @@ jobs:
           anatomy_sha="$(git -C vendor/anatomy rev-parse HEAD)"
           test -n "$pin_sha"
           test "$anatomy_sha" = "$pin_sha"
+          rm -rf scripts justfile
+          ( set -o pipefail; git archive "$BASE_SHA" justfile scripts | tar -x ) || { echo "ERROR qf-figure: BASE scripts/justfile missing"; exit 2; }
           mv .git ../src.git
           chown -R root:root ../src.git
           chmod 0700 ../src.git
@@ -407,5 +433,5 @@ jobs:
               HOME=/nonexistent \
               TMPDIR=/tmp/qf-gate-tmp \
               PATH=/usr/local/bin:/usr/bin:/bin \
-              python3 -I ../judge/evidence_gate.py check --manifest "../manifests/$name.toml" --build-dir "out/$name" --stem "$name"
+              python3 -I ../judge/evidence_gate.py check --manifest "../manifests/$name.toml" --tracked-numerals "../manifests/$name.numerals.json" --build-dir "out/$name" --stem "$name"
           done
