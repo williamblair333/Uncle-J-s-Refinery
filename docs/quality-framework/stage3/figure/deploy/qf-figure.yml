@@ -3,6 +3,9 @@
 # The JUDGE (evidence_gate.py from a pinned Refinery commit (GATE_COMMIT, sha256-verified); check-figure.py and
 # check_figure_fc.py from the PR's BASE commit) never comes from the PR head.
 # scripts/ and justfile run from BASE: a script change takes effect one merge later.
+# Phase A runs PR code as builder. Root validates solids.json, then qfgate measures it with BASE tools in phase B.
+# checker checks the locked checkout. qfgate runs the pinned gate on the separate measurement directory.
+# Residual limit: a parser exploit in FreeCAD or Chrome running as qfgate could still forge that figure's outputs; it can't rewrite the root-owned gate or tooling.
 # Jobs run with --network none; the only way out is /run/qf-figure/gitea.sock (from qf-figure-bridge.service),
 # bridged locally to 127.0.0.1:3000. The daemon socket never enters a job.
 name: QF figure
@@ -209,6 +212,9 @@ jobs:
         env:
           BASE_SHA: ${{ gitea.event.pull_request.base.sha }}
           HEAD_SHA: ${{ gitea.event.pull_request.head.sha }}
+          # SHA256 of the figure repo's BASE scripts/to-cad.sh and scripts/patent.sh mirrored by phases A and B.
+          TOCAD_SHA256: 91d2a1f4725c82ec0bbf34be76858e6ea97490b83507f26fa39f4a60052cd904
+          PATENT_SH_SHA256: d2dd97f43d2bd3806577229f0cd238dc3a82565b493ede242c7d6db07e06ff0e
         run: |
           set -eu
           # Shared temp dirs the builder could plant files in (FreeCAD and Chrome use fixed paths there).
@@ -297,6 +303,32 @@ jobs:
           test "$anatomy_sha" = "$pin_sha"
           rm -rf scripts justfile
           ( set -o pipefail; git archive "$BASE_SHA" justfile scripts | tar -x ) || { echo "ERROR qf-figure: BASE scripts/justfile missing"; exit 2; }
+          mkdir ../tooling ../measure
+          ( set -o pipefail; git archive "$BASE_SHA" scripts justfile | tar -x -C ../tooling )
+          chown -R root:root ../tooling
+          chmod -R a-w ../tooling
+          if ! sha256sum -c --quiet <<EOF
+          $TOCAD_SHA256  ../tooling/scripts/to-cad.sh
+          $PATENT_SH_SHA256  ../tooling/scripts/patent.sh
+          EOF
+          then
+            echo "ERROR qf-figure: build wrappers changed; update the template's phase commands and hashes"
+            exit 2
+          fi
+          # Also check HEAD, so the PR that changes a wrapper fails, not the next unrelated PR after it merges.
+          for pair in "$TOCAD_SHA256 scripts/to-cad.sh" "$PATENT_SH_SHA256 scripts/patent.sh"; do
+            want="${pair%% *}"
+            path="${pair#* }"
+            got="$(git show "$HEAD_SHA:$path" 2>/dev/null | sha256sum | cut -d' ' -f1)"
+            if [ "$got" != "$want" ]; then
+              echo "ERROR qf-figure: build wrappers changed in this PR; update the Refinery template and re-copy first"
+              exit 2
+            fi
+          done
+          # Both clean environments use only system directories that builder cannot change.
+          for d in /usr/local/bin /usr/bin /bin; do
+            runuser -u builder -- test ! -w "$d"
+          done
           mv .git ../src.git
           chown -R root:root ../src.git
           chmod 0700 ../src.git
@@ -306,9 +338,10 @@ jobs:
             runuser -u builder -- env -i \
               HOME=/tmp/builder \
               PATH=/usr/local/bin:/usr/bin:/bin \
-              FREECAD_CMD="${FREECAD_CMD:-}" \
-              CHROME_PATH="${CHROME_PATH:-}" \
-              bash -c 'set -eu; just cad "figures/$1/build.mjs"; just patent "$1"' _ "$name"
+              bash -eu -c '
+                node scripts/export-solids.mjs "figures/$1/build.mjs" "out/$1/solids.json"
+                git -C vendor/anatomy checkout --quiet -- examples
+              ' _ "$name"
           done
           for ((round=1; round<=5; round++)); do
             rc=0
@@ -347,10 +380,108 @@ jobs:
             exit 2
           fi
           find . -name .git -prune -exec rm -rf {} +
+          workspace="$(cd .. && pwd -P)"
+          for name in "${FIGURES[@]}"; do
+            test -n "$name" || continue
+            dest="$workspace/measure/$name"
+            mkdir -m 0700 "$dest"
+            if ! python3 -I - "$name" "$dest" <<'PYTHON'
+          import json, stat, sys
+          from pathlib import Path
+
+          def reject_constant(value):
+              raise ValueError(value)
+
+          name, dest = sys.argv[1:]
+          source = Path("out") / name / "solids.json"
+          for parent in (source.parent.parent, source.parent):
+              if not stat.S_ISDIR(parent.lstat().st_mode):
+                  sys.exit(1)
+          info = source.lstat()
+          limit = 64 * 1024 * 1024
+          if not stat.S_ISREG(info.st_mode) or info.st_size > limit:
+              sys.exit(1)
+          with source.open("rb") as stream:
+              data = stream.read(limit + 1)
+          if len(data) > limit or not isinstance(json.loads(data, parse_constant=reject_constant), (list, dict)):
+              sys.exit(1)
+          (Path(dest) / "solids.json").write_bytes(data)
+          PYTHON
+            then
+              echo "FAIL qf-figure: solids.json invalid for $name"
+              exit 1
+            fi
+            chown root:root "$dest/solids.json"
+            chmod 0444 "$dest/solids.json"
+          done
           if [ -L out ] || { [ -e out ] && [ -n "$(find out -type l)" ]; }; then
             echo "FAIL qf-figure: symlink under out/"
             exit 1
           fi
+          # Phase B starts outside the checkout with private state for each figure.
+          rm -rf out
+          mkdir out
+          for name in "${FIGURES[@]}"; do
+            test -n "$name" || continue
+            dest="$workspace/measure/$name"
+            home="$(mktemp -d "$workspace/home.XXXXXXXX")"
+            tmp="$(mktemp -d "$workspace/tmp.XXXXXXXX")"
+            chown qfgate:qfgate "$dest" "$home" "$tmp"
+            runuser -u qfgate -- env -i \
+              HOME="$home" TMPDIR="$tmp" \
+              PATH=/usr/local/bin:/usr/bin:/bin \
+              FREECAD_CMD="${FREECAD_CMD:-}" CHROME_PATH="${CHROME_PATH:-}" \
+              bash -eu -s -- "$name" "$dest" "$workspace/tooling/scripts" <<'PHASE_B'
+          name=$1
+          dest=$2
+          scripts=$3
+          cd "$dest"
+          export SOLIDS_IN="$dest/solids.json"
+          CAD_OUT="$dest/$name" "$FREECAD_CMD" "$scripts/solids2cad.py"
+          mkdir -p "$dest/patent"
+          export PATENT_OUT="$dest/patent/$name" PATENT_SCRIPTS="$scripts"
+          "$FREECAD_CMD" -c "exec(open('$scripts/patent-sheet.py').read())"
+          test -f "$PATENT_OUT.html"
+          "$CHROME_PATH" --headless --disable-gpu --no-pdf-header-footer \
+            --print-to-pdf="$PATENT_OUT.pdf" "file://$PATENT_OUT.html" >/dev/null 2>&1
+          PHASE_B
+            for ((round=1; round<=5; round++)); do
+              rc=0
+              pkill -KILL -u qfgate || rc=$?
+              [ "$rc" -le 1 ] || exit "$rc"
+              rc=0
+              pkill -KILL -U qfgate || rc=$?
+              [ "$rc" -le 1 ] || exit "$rc"
+              sleep 0.2
+              rc=0
+              ps_out="$(mktemp)"
+              ps_err="$(mktemp)"
+              ps -L -u qfgate -U qfgate -o pid=,lwp=,stat=,comm= >"$ps_out" 2>"$ps_err" || rc=$?
+              stdout_bytes="$(wc -c <"$ps_out")"
+              stderr_bytes="$(wc -c <"$ps_err")"
+              threads="$(cat "$ps_out")"
+              rm -f "$ps_out" "$ps_err"
+              # ps exits 1 with empty output when the user has no processes.
+              if [ "$rc" -gt 1 ] || { [ "$rc" -eq 1 ] && { [ "$stdout_bytes" -ne 0 ] || [ "$stderr_bytes" -ne 0 ]; }; }; then
+                echo "ERROR qf-figure: ps failed for qfgate (rc=$rc)"
+                exit 2
+              fi
+              zombies="$(awk '$3 ~ /^Z/ { count++ } END { print count+0 }' <<< "$threads")"
+              survivors="$(awk 'NF >= 3 && $3 !~ /^Z/' <<< "$threads")"
+              [ -z "$survivors" ] && break
+            done
+            echo "note: $zombies qfgate zombie thread(s) left"
+            if [ -n "$survivors" ]; then
+              printf '%s\n' "$survivors"
+              echo "FAIL qf-figure: qfgate processes survived"
+              exit 2
+            fi
+            # Keep the checkout layout expected by the checker.
+            # The checker reads out/<name>/<name>.step, out/<name>/<name>-bodies/ and out/<name>/patent/.
+            mkdir -p "out/$name"
+            cp -R "$dest/." "out/$name/"
+            chmod -R go+rX "out/$name"
+          done
           chown -R root:root .
           rm -rf scripts
           git --git-dir=../src.git --work-tree=. checkout "$BASE_SHA" -- scripts
@@ -433,5 +564,5 @@ jobs:
               HOME=/nonexistent \
               TMPDIR=/tmp/qf-gate-tmp \
               PATH=/usr/local/bin:/usr/bin:/bin \
-              python3 -I ../judge/evidence_gate.py check --manifest "../manifests/$name.toml" --tracked-numerals "../manifests/$name.numerals.json" --build-dir "out/$name" --stem "$name"
+              python3 -I ../judge/evidence_gate.py check --manifest "../manifests/$name.toml" --tracked-numerals "../manifests/$name.numerals.json" --build-dir "../measure/$name" --stem "$name"
           done
