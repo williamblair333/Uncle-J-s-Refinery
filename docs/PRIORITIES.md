@@ -15,53 +15,64 @@ Last ranked: 2026-12-12 (William and Claude).
 - **Item done?** Move it to Done in ROADMAP or research-later, delete it here, and check
   whether the next item still deserves its place.
 
+## Standing goal: the engineering bar
+
+A Torvalds/Stallman-level reviewer should call every project "decent engineering". The rubric,
+decisions and order of work are in `docs/ENGINEERING-BAR.md`. Its first steps sit at #2 below.
+Every other item is held to that bar as it gets built.
+
 ## Ranked: work top-down
 
 1. **Measure offload today.** Re-run `just offload`. That gives the first real number since
-   the fixes (baseline: agy 22/65 ok). Takes an hour or so. Item 2 needs it as its baseline.
+   the fixes (baseline: agy 22/65 ok). Takes an hour or so. Item 3 needs it as its baseline.
    *(ROADMAP: Offload follow-ups.)*
-2. **Delegation sized to each model.** One capability card per model: context size read live,
-   speed, privacy, and accuracy measured by task type on a bench. A planner then cuts work to
-   fit the card. A piece that fails its check is split smaller or moved up the ladder
-   (Heretic, then agy or Codex, then Claude). Build the bench first. Fold in the
-   design skill's one useful rule: code with clean edges, so work can be cut small.
-   *(research-later: XP skill, design skill and delegation, third part only.)*
-3. **Local models using the Uncle J tools, Heretic first.** Give Heretic the retrieval stack
+2. **Engineering bar: calibrate the rubric, then XP as the daily loop.** First, have Codex
+   score the reference repos and three of ours, cold. Then send the cheap portfolio wins
+   (licences, READMEs, CI, `--help`) to each project's session. Then build the XP umbrella
+   skill from the `xp-pair` draft with its six fixes. XP sets the unit of work (a story with a
+   runnable acceptance test) that item 3 cuts to size.
+   *(docs/ENGINEERING-BAR.md; research-later: XP skill, design skill and delegation.)*
+3. **Delegation sized to each model.** One capability card per model: context size read live,
+   speed, privacy, and accuracy measured by task type on a bench. A planner then cuts XP
+   stories to fit the card. A piece that fails its check is split smaller or moved up the
+   ladder (Heretic, then agy or Codex, then Claude). Build the bench first.
+   *(research-later: XP skill, design skill and delegation, third part.)*
+4. **Local models using the Uncle J tools, Heretic first.** Give Heretic the retrieval stack
    so briefs don't have to carry everything. Then answer the long-context question: how far
    can its context stretch before quality drops, measured on recall, not on "it loads".
    *(research-later: Local LLMs using the tools; Heretic on the whole stack with 1M context.)*
-4. **Watched-run helper.** One script for commands William runs himself, so he never pastes
+5. **Watched-run helper.** One script for commands William runs himself, so he never pastes
    output and the session knows when the command ends and whether it failed. Also check
    whether the Gitea `.api-token` was meant to become read-only.
    *(research-later: One shared "watched run" helper.)*
-5. **Why Heretic can't see past chats.** Small. Find out whether its chat-history search is a
+6. **Why Heretic can't see past chats.** Small. Find out whether its chat-history search is a
    real tool reading the wrong store, or a made-up lookup. A made-up tool call is an
    accuracy problem, not only a missing feature. *(research-later.)*
-6. **Finish the SearXNG move to Autark.** The workstation's SearXNG is blocked by most
+7. **Finish the SearXNG move to Autark.** The workstation's SearXNG is blocked by most
    engines. The Autark instance is live; the chat page, its CA and one prompt line still
    point at the old one. *(ROADMAP: SearXNG is blocked from this IP.)*
-7. **Tool-catalog reminder, measured first.** Count in transcripts how often a session wrote
+8. **Tool-catalog reminder, measured first.** Count in transcripts how often a session wrote
    a new script when a catalog tool already did the job. Build the once-per-session
    reminder only if that count says so. *(ROADMAP: Search the tool catalog.)*
-8. **Hallucination watcher for the digest.** Its trigger has fired: the weekly digest exists.
+9. **Hallucination watcher for the digest.** Its trigger has fired: the weekly digest exists.
    Start with exact string checks and no model. Every number, name and URL in a summary must
    appear in the source. *(research-later.)*
-9. **GEPA on one hook.** Evolve one hook's wording on half the hook labels and score it on
-   the other half. Comes after item 7, which tells us which hooks earn their place.
+10. **GEPA on one hook.** Evolve one hook's wording on half the hook labels and score it on
+   the other half. Comes after item 8, which tells us which hooks earn their place.
    *(research-later: LLM-driven evolution, the non-game half.)*
-10. **Small guard and test fixes.** Use these as filler work, or hand them to a QF worker:
+11. **Small guard and test fixes.** Use these as filler work, or hand them to a QF worker:
     session-edit-guard's `/tmp` false positive, the dma64-only delete-guard test failure,
     surface-write-guard not seeing shell variables, and a search-count cap for agy web
     sweeps. *(ROADMAP, four items.)*
-11. **Skills across projects.** After the QF Stage 4 skill inventory decides which skills
+12. **Skills across projects.** After the QF Stage 4 skill inventory decides which skills
     survive. Prefer looking skills up on demand to loading every project's skills
     everywhere, because each loaded skill costs context in every session.
     *(ROADMAP: Projects reach each other's skills.)*
-12. **Better image models.** Rank it higher when a book project next needs images.
+13. **Better image models.** Rank it higher when a book project next needs images.
     *(research-later.)*
-13. **Thinking chain: meta-question rate.** The outcome metric that STANDARDS.md ranks #2.
+14. **Thinking chain: meta-question rate.** The outcome metric that STANDARDS.md ranks #2.
     *(ROADMAP: Thinking chain.)*
-14. **vectorfall and Manifold-Augmented Graph Embedding.** Judge them only against the
+15. **vectorfall and Manifold-Augmented Graph Embedding.** Judge them only against the
     recall bench numbers. Low priority. *(research-later.)*
 
 ## Waiting on a trigger
@@ -84,8 +95,6 @@ Last ranked: 2026-12-12 (William and Claude).
 
 These are parked by William ("later" or "stow"), or by this ranking:
 
-- XP and design skills. They overlap the superpowers skills; the one useful rule is folded
-  into item 2.
 - Circuit-board engine.
 - Jarvis track.
 - One front door to every project.
