@@ -48,7 +48,25 @@ def test_unit_matches_script():
         "User=qf-approver", "Group=qf-approver-clients",
         "RuntimeDirectoryMode=0750", "StateDirectoryMode=0700",
         "NoNewPrivileges=yes", "ProtectHome=yes",
+        # Group= is the clients group, so the token folder (root:qf-approver 0750) needs this.
+        "SupplementaryGroups=qf-approver",
     } <= set(lines)
+
+
+def test_exit_trap_removes_stage_on_explicit_exit():
+    text = SETUP.read_text()
+    traps = [line for line in text.splitlines() if line.startswith("trap ")]
+    assert len(traps) == 1 and traps[0].endswith(" EXIT"), traps  # no ERR trap: `exit 1` wouldn't fire it
+    with TemporaryDirectory() as tmp:
+        stage = Path(tmp) / ".qf-approver.stage"
+        stage.mkdir()
+        (stage / "service.py").write_text("x")
+        # The pin-mismatch path: stage made, then an explicit `exit 1`.
+        snippet = f'STAGE=""\n{traps[0]}\nSTAGE={shlex.quote(str(stage))}\nexit 1\n'
+        result = subprocess.run(["bash", "-c", snippet], capture_output=True, text=True)
+        assert result.returncode == 1
+        assert not stage.exists(), "stage folder left behind"
+        assert "=== DONE QF-APPROVER-SETUP rc=1 " in result.stdout
 
 
 def test_installed_layout_round_trip(tmp_path):

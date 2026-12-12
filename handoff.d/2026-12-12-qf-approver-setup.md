@@ -9,4 +9,8 @@
   (allow outbound to the Telegram API only) and re-pins.
 - Not run on any host: no root here. Checked: 4 new tests + 44 existing pass; pin test red with one pin
   character flipped; shellcheck clean; `systemd-analyze verify` has no finding for this unit.
+- Manager review r1 (14:17), both fixed with tests red on 08b0ed1: the unit runs with Group=qf-approver-clients,
+  and initgroups adds only groups that list the user as a member, so `SupplementaryGroups=qf-approver` is needed
+  for the token folder (proof checks the live process's Groups); the stage folder is removed by the single EXIT
+  trap, because an explicit `exit 1` never fired the old ERR trap.
 - Open shells pick up the qf-approver-clients group only after a new login.

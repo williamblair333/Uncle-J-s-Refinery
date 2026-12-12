@@ -1129,7 +1129,9 @@ To try the service by hand in a scratch folder, no sudo:
 - Live, after setup: the script ends `PROOF OK`. Each proof line by hand:
   `sudo -u bill test -w /var/lib/qf-approver/actions.log` fails; `sudo -u bill python3 -c "open('/var/lib/qf-approver/actions.log','ab')"`
   fails with PermissionError; `sudo -u bill ls /var/lib/qf-approver /etc/qf-approver` fails;
-  `sudo -u bill test -w /usr/local/lib/qf-approver/service.py` fails; `systemctl is-active qf-approver` says
+  `sudo -u bill test -w /usr/local/lib/qf-approver/service.py` fails; `sudo -u qf-approver test -x /etc/qf-approver`
+  succeeds; `grep Groups /proc/$(systemctl show -p MainPID --value qf-approver)/status` lists the qf-approver gid
+  (the unit's `SupplementaryGroups`, so the service can read the token folder); `systemctl is-active qf-approver` says
   `active`; `sudo -u qf-approver python3 /usr/local/lib/qf-approver/cli.py verify --log /var/lib/qf-approver/actions.log`
   prints `ok <n> lines`. The setup's test request is logged as figure `setup-proof`, wrapper `qf-approver-setup`.
 

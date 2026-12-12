@@ -25,7 +25,7 @@ LOG_DIR=/home/bill/.local/state/quality-framework
 LOG=$LOG_DIR/william-run.log
 # sha256 pins of the reviewed files (tests/test_qf_approver_setup.py fails when one changes without a re-pin).
 declare -A PIN=(
-  [deploy/qf-approver.service]=54ae77d0c589e200daa30d3d83a62a846f34837cf253dd41c688df4b697221a2
+  [deploy/qf-approver.service]=3cea1276ab906961996f9480e2061afbcb11a40ce7ad3734ce9dbe5080c98cf8
   [service.py]=bb58c8df1974f364113051eb4c051abb84e370ef4ef155efb370b8e2e2cbcac0
   [log.py]=d9023b6215c96fe151e9e396a24d679ebbe9596707d2d09d4c2bcce1f563d32c
   [cli.py]=1d166a8c3e64c3da5709c1f7fff4a86731ac3a330f507b1c6ca7d6b040727669
@@ -38,8 +38,11 @@ install -d -o bill -g bill -m 0700 "$LOG_DIR"
 [ -e "$LOG" ] || install -o bill -g bill -m 0600 /dev/null "$LOG"
 exec > >(tee -a "$LOG") 2>&1
 echo "=== QF-APPROVER-SETUP mode=$MODE $(date -Is)"
+# One EXIT trap does both jobs: it removes the root-owned stage folder on every exit path (an explicit `exit 1`
+# doesn't fire an ERR trap) and writes the DONE marker with the real exit code.
+STAGE=""
 # shellcheck disable=SC2154  # rc is set inside the trap string itself
-trap 'rc=$?; echo "=== DONE QF-APPROVER-SETUP rc=$rc $(date -Is)"' EXIT
+trap 'rc=$?; [ -z "$STAGE" ] || rm -rf "$STAGE"; echo "=== DONE QF-APPROVER-SETUP rc=$rc $(date -Is)"' EXIT
 
 if [ "$MODE" = --undo ]; then
   systemctl disable --now qf-approver.service 2>/dev/null || true
@@ -69,9 +72,9 @@ id "$CLIENT" >/dev/null
 [ ! -e "$UNIT_DST" ] || { echo "$UNIT_DST already exists; run --undo first"; exit 1; }
 ! getent passwd qf-approver >/dev/null || { echo "user qf-approver already exists; run --undo first"; exit 1; }
 # Hash root-owned copies, not the bill-writable checkout, so the bytes installed are the bytes checked.
-# The stage folder has a leading dot and no .service file in it, so systemd never loads anything from it.
+# The stage folder is outside every systemd unit path, so systemd never loads the staged unit; the EXIT trap
+# removes it.
 STAGE=$(mktemp -d /usr/local/lib/.qf-approver.XXXXXX)
-trap 'rm -rf "$STAGE"' ERR
 for f in "${!PIN[@]}"; do
   [ -f "$SRC/$f" ] || { echo "missing $SRC/$f (is the Refinery PR merged and main pulled?)"; exit 1; }
   install -o root -g root -m 0644 "$SRC/$f" "$STAGE/$(basename "$f")"
@@ -87,7 +90,7 @@ install -d -o root -g root -m 0755 "$LIB"
 install -o root -g root -m 0644 "$STAGE/service.py" "$STAGE/log.py" "$STAGE/cli.py" "$LIB/"
 install -d -o root -g qf-approver -m 0750 "$ETC"
 install -o root -g root -m 0644 "$STAGE/qf-approver.service" "$UNIT_DST"
-rm -rf "$STAGE"
+rm -rf "$STAGE"; STAGE=""
 systemctl daemon-reload
 systemctl enable --now qf-approver.service
 
@@ -111,6 +114,14 @@ expect_denied "$CLIENT" -x "$ETC"
 expect_denied "$CLIENT" -w "$LIB/service.py"
 expect_denied "$CLIENT" -w "$LIB"
 expect_allowed "$CLIENT" -w "$SOCK"
+expect_allowed qf-approver -x "$ETC"
+# The running service, not only the user, must hold the qf-approver group (SupplementaryGroups in the unit),
+# or it can't read the bot token folder.
+pid=$(systemctl show -p MainPID --value qf-approver.service)
+gid=$(getent group qf-approver | cut -d: -f3)
+if [ "${pid:-0}" != 0 ] && grep '^Groups:' "/proc/$pid/status" | tr -s ' \t' '\n' | grep -qx "$gid"; then
+  echo "ok: the service process holds group qf-approver ($gid)"
+else echo "BAD: the service process lacks group qf-approver"; fails=1; fi
 if id agent >/dev/null 2>&1; then expect_denied agent -w "$SOCK"; fi
 # The check William asked for: an actual open for append, not only access(2).
 if runuser -u "$CLIENT" -- /usr/bin/python3 -c "open('$ALOG', 'ab')" 2>/dev/null; then

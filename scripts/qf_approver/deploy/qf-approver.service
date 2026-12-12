@@ -12,6 +12,9 @@ Description=QF approval service (decides publish/send/spend/wipe/print; writes t
 [Service]
 User=qf-approver
 Group=qf-approver-clients
+# initgroups adds only groups that list the user as a member, so name its own group here: the bot token folder
+# /etc/qf-approver is root:qf-approver 0750 (bill can't read it, the service can).
+SupplementaryGroups=qf-approver
 UMask=0077
 RuntimeDirectory=qf-approver
 RuntimeDirectoryMode=0750
