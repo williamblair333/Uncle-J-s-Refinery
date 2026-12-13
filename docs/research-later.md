@@ -4,6 +4,17 @@ Topics William flagged to look into when there's room. Newest first. When one is
 move it to the bottom under **Done** with a one-line verdict and a link to the write-up.
 The order of work is in `docs/PRIORITIES.md`; rank a new topic there when you add it here.
 
+- **Telegram from the command line, as `just` recipes** (added 2026-12-13). Setting up the QF
+  approval bot took William several phone and terminal round trips: BotFather `/newbot`, pasting
+  the token in vim, `/start`, a long getUpdates one-liner he couldn't copy-paste over SSH and tmux.
+  Goal: just recipes (not built yet) for the routine parts, e.g. find a chat id for a bot,
+  send a test message, check a bot's token (getMe), list webhooks/updates, and rotate a token,
+  with tokens read from root- or user-only files and never put on a command line. Open question: can
+  bot creation itself skip the phone? BotFather only takes chat messages, but a user-account
+  client (MTProto, e.g. Telethon, logged in once as William) can send `/newbot` to BotFather
+  from the CLI. Weigh that against holding a full user-account session on disk. Covers the gateway
+  bot and the qf-approver bot (repo-wide). Related: the "watched run" helper below.
+
 - **Private download experiment** (added 2026-12-11). Parked. Research write-up and open
   questions are in the gitignored private folder (`review/`, see the 12-11 memory note).
   This repo is mirrored publicly, so details stay out of this file.
