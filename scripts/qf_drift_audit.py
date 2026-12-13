@@ -404,7 +404,9 @@ def check_approver():
             last = deque(stream, maxlen=1)
         if not last:
             return []
-        number, head, _ = last[0].decode("ascii").split()
+        number, head, *tags, _ = last[0].decode("ascii").split()
+        if len(tags) > 1 or (tags and not re.fullmatch("[0-9a-f]{12}", tags[0])):
+            raise ValueError
         seq = int(number)
         if seq < 0 or not re.fullmatch("[0-9a-f]{12}", head):
             raise ValueError
@@ -423,6 +425,9 @@ def check_approver():
         return ["approver unreachable"]
     except (ValueError, RecursionError):
         return ["approver log mismatch: invalid reply"]
+    live = reply.get("genesis12")
+    if tags and live is not None and tags[0] != live:
+        return ["approver chain restarted: anchors are from an older log"]
     if reply.get("ok") is not True:
         return [f"approver log mismatch: {reply.get('error', 'invalid reply')}"]
     return []

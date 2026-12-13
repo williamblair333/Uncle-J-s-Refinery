@@ -52,9 +52,15 @@ def validate_anchor(expect_head, min_seq):
         raise ValueError("invalid min_seq")
 
 
+class AnchorMismatch(ValueError):
+    def __init__(self, message, genesis):
+        super().__init__(message)
+        self.genesis12 = genesis[:12]
+
+
 def verify(path, expect_head=None, min_seq=None):
     validate_anchor(ZERO if expect_head is None else expect_head, 0 if min_seq is None else min_seq)
-    head = anchored = ZERO
+    head = anchored = genesis = ZERO
     counts = {}
     seq = 0
     with path.open("rb") as stream:
@@ -86,20 +92,22 @@ def verify(path, expect_head=None, min_seq=None):
             except ValueError as exc:
                 raise ValueError(f"bad seq {seq}: {exc}") from exc
             head = hashlib.sha256(raw).hexdigest()
+            if seq == 1:
+                genesis = head
             if seq == min_seq:
                 anchored = head
             decisions = counts.setdefault(row["action"], {})
             decision = row["decision"]
             decisions[decision] = decisions.get(decision, 0) + 1
     if min_seq is not None and seq < min_seq:
-        raise ValueError(f"log has {seq} rows, anchor says at least {min_seq}")
+        raise AnchorMismatch(f"log has {seq} rows, anchor says at least {min_seq}", genesis)
     # An anchor is "row N's hash was H" (the wrapper records it from its reply). The log may have grown
     # since, so with min_seq the hash is compared at that row; without it, at the last row.
     if min_seq == 0:
         anchored = ZERO
     if expect_head is not None and not (anchored if min_seq is not None else head).startswith(expect_head):
-        raise ValueError(f"head mismatch at seq {min_seq if min_seq is not None else seq}")
-    return {"last_seq": seq, "head_sha256": head, "counts": counts}
+        raise AnchorMismatch(f"head mismatch at seq {min_seq if min_seq is not None else seq}", genesis)
+    return {"last_seq": seq, "head_sha256": head, "genesis_sha256": genesis, "counts": counts}
 
 
 def private_opener(path, flags):
@@ -147,8 +155,14 @@ def append(path, request, decision, reason):
             "prev": prev,
         }
         raw = json.dumps(row, separators=(",", ":"), allow_nan=False).encode()
+        head = hashlib.sha256(raw).hexdigest()[:12]
+        genesis = head
+        if seq:
+            stream.seek(0)
+            genesis = hashlib.sha256(stream.readline()[:-1]).hexdigest()[:12]
+            stream.seek(0, os.SEEK_END)
         stream.write(raw + b"\n")
         stream.flush()
         os.fsync(stream.fileno())
     reply = {key: row[key] for key in ("decision", "seq", "nonce", "reason")}
-    return {**reply, "head12": hashlib.sha256(raw).hexdigest()[:12]}
+    return {**reply, "head12": head, "genesis12": genesis}

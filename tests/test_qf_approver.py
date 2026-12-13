@@ -96,7 +96,7 @@ def test_decisions(tmp_path, action, invention, decision):
             if key != "op":
                 assert row[key] == value
         head = hashlib.sha256(path.read_bytes()[:-1]).hexdigest()[:12]
-        assert reply == {"ok": True, "head12": head, **{k: row[k] for k in ("decision", "seq", "nonce", "reason")}}
+        assert reply == {"ok": True, "head12": head, "genesis12": head, **{k: row[k] for k in ("decision", "seq", "nonce", "reason")}}
 
 
 def test_channel(tmp_path):
@@ -166,6 +166,7 @@ def test_restart_summary(tmp_path):
         assert cli(path).returncode == 0
         assert json.loads(cli(path, "summary").stdout) == {
             "last_seq": 3,
+            "genesis_sha256": hashlib.sha256(path.read_bytes().splitlines()[0]).hexdigest(),
             "head_sha256": hashlib.sha256(path.read_bytes().splitlines()[-1]).hexdigest(),
             "counts": {"send": {"denied": 2}, "wipe": {"blocked": 1}},
         }
@@ -336,11 +337,11 @@ def test_verify_read_only(tmp_path):
         def verify(data):
             return call(server, json.dumps(data).encode() + b"\n")
 
-        assert verify(query) == dict(ok=True, seq=1, head12=head)
+        assert verify(query) == dict(ok=True, seq=1, head12=head, genesis12=head)
         assert verify(query | {"min_seq": 2}) == dict(
-            ok=False, error="log has 1 rows, anchor says at least 2")
+            ok=False, genesis12=head, error="log has 1 rows, anchor says at least 2")
         wrong = ("0" if head[0] != "0" else "1") + head[1:]
-        assert verify(query | {"expect_head": wrong}) == dict(ok=False, error="head mismatch at seq 1")
+        assert verify(query | {"expect_head": wrong}) == dict(ok=False, genesis12=head, error="head mismatch at seq 1")
         for change in (dict(min_seq=None), dict(min_seq=True), dict(min_seq=-1), dict(extra=1),
                        dict(expect_head="A" * 12), dict(expect_head="a" * 11), dict(expect_head="a" * 65)):
             result = verify(query | change)
@@ -379,6 +380,41 @@ def test_verify_client(tmp_path, monkeypatch):
             sock.makefile.return_value = io.BytesIO(json.dumps(reply).encode() + b"\n")
 
         sock.sendall.side_effect = respond
-        assert client.verify("0" * 12, 0, tmp_path / "s") == dict(ok=True, seq=0, head12="0" * 12)
+        assert client.verify("0" * 12, 0, tmp_path / "s") == dict(ok=True, seq=0, genesis12="0" * 12, head12="0" * 12)
         sock.settimeout.assert_called_once_with(60)
         assert server.path.read_bytes() == b""
+
+
+def test_chain_identity(tmp_path, monkeypatch):
+    from scripts import qf_drift_audit as drift
+
+    monkeypatch.setenv("HOME", str(tmp_path))
+    state = tmp_path / ".local/state/quality-framework"
+    monkeypatch.setenv("QF_DRIFT_STATE", str(state))
+    anchors = state / "approver-anchors.log"
+    with running(tmp_path) as server:
+        def verify(head, seq):
+            query = dict(op="verify", expect_head=head, min_seq=seq)
+            return call(server, json.dumps(query).encode() + b"\n")
+
+        monkeypatch.setattr(client, "verify", verify)
+        assert service.log.verify(server.path)["genesis_sha256"] == service.log.ZERO
+        first = call(server)
+        second = call(server)
+        digest = hashlib.sha256(server.path.read_bytes().splitlines()[0]).hexdigest()
+        assert service.log.verify(server.path)["genesis_sha256"] == digest
+        assert first["genesis12"] == second["genesis12"] == digest[:12]
+        anchors.parent.mkdir(parents=True)
+        anchors.write_text(f"1 {first['head12']} legacy\n")
+        assert drift.check_approver() == []
+        client.record_anchor(second)
+        assert anchors.read_text().splitlines()[-1].split()[:3] == ["2", second["head12"], digest[:12]]
+        assert drift.check_approver() == []
+        rows = server.path.read_bytes().splitlines(keepends=True)
+        server.path.write_bytes(rows[0] + rows[1].replace(b"fig-1", b"fig-2"))
+        assert drift.check_approver() == ["approver log mismatch: head mismatch at seq 2"]
+        server.path.write_bytes(b"")
+        call(server)
+        for _ in range(2):
+            assert drift.check_approver() == ["approver chain restarted: anchors are from an older log"]
+            call(server)

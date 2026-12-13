@@ -82,11 +82,14 @@ class Handler(socketserver.StreamRequestHandler):
             try:
                 with log.locked(path):
                     result = log.verify(path, request["expect_head"], request["min_seq"])
+            except log.AnchorMismatch as exc:
+                return {"ok": False, "error": str(exc), "genesis12": exc.genesis12}
             except ValueError as exc:
                 return {"ok": False, "error": str(exc)}
             except OSError:
                 return {"ok": False, "error": "log unreadable"}
-            return {"ok": True, "seq": result["last_seq"], "head12": result["head_sha256"][:12]}
+            return {"ok": True, "seq": result["last_seq"], "head12": result["head_sha256"][:12],
+                    "genesis12": result["genesis_sha256"][:12]}
         channel = self.server.channel
         if request["op"] == "show":
             code = request["code"]

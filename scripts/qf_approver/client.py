@@ -45,9 +45,14 @@ def record_anchor(reply):
     seq, head = reply["seq"], reply["head12"]
     if type(seq) is not int or seq < 0 or not isinstance(head, str) or not re.fullmatch("[0-9a-f]{12}", head):
         raise ValueError("invalid anchor")
+    # Older services supply only the head until William reinstalls.
+    genesis = reply.get("genesis12")
+    if genesis is not None and (not isinstance(genesis, str) or not re.fullmatch("[0-9a-f]{12}", genesis)):
+        raise ValueError("invalid genesis")
     path = Path.home() / ".local/state/quality-framework/approver-anchors.log"
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    line = f"{seq} {head} {datetime.now(UTC).isoformat()}\n".encode()
+    hashes = f"{head} {genesis}" if genesis else head
+    line = f"{seq} {hashes} {datetime.now(UTC).isoformat()}\n".encode()
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW, 0o600)
     try:
         os.fchmod(fd, 0o600)

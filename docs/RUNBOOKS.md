@@ -1169,15 +1169,18 @@ To try the service by hand in a scratch folder, no sudo:
 #### Check the latest action against an anchor
 
 After each logged decision, including a denial, qf-send and qf-spend append the sequence number,
-12-character SHA-256 prefix and UTC timestamp to `~/.local/state/quality-framework/approver-anchors.log`
+SHA-256 prefixes for the current row and row 1 (12 characters each), and UTC timestamp to `~/.local/state/quality-framework/approver-anchors.log`
 (mode 0600). A write failure warns on stderr and leaves the decision unchanged. The nightly drift audit
 checks the last anchor through the service. It skips a missing or empty file and reports a mismatch or
-unreachable service through the usual new-finding alerts.
+unreachable service through the usual new-finding alerts. Older lines lack the row 1 prefix and
+still verify against the anchored row. A changed row 1 raises a chain restart alert. Check for
+an unexpected rewrite before trusting the new log. Pause wrappers during reinstall so undo
+can archive the anchors alongside the action log in `/home/bill/qf-drop/stage3`.
 
 From the repository root, run this read-only check by hand. Look for `ok` set to true and the matching head.
 
 ```bash
-read -r seq head timestamp < <(tail -n 1 ~/.local/state/quality-framework/approver-anchors.log)
+read -r seq head remainder < <(tail -n 1 ~/.local/state/quality-framework/approver-anchors.log)
 sg qf-approver-clients -c "python3 -c 'import sys; from scripts.qf_approver import client; print(client.verify(sys.argv[1], int(sys.argv[2])))' $head $seq"
 ```
 

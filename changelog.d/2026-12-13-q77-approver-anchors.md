@@ -7,3 +7,4 @@
 - `client.py`: qf-send/qf-spend append `seq head12 ts` to `~/.local/state/quality-framework/approver-anchors.log` (0600) after
   every reply; a refusal prints its reason ("denied: not approved").
 - `scripts/qf_drift_audit.py`: checks the last anchor through the service nightly; a mismatch or an unreachable service is a finding.
+- r2 (manager review): `--undo` archives `approver-anchors.log` next to the archived action log (sha256-checked), and anchors carry `genesis12`; anchors from an older chain give one "approver chain restarted" finding instead of a false mismatch. `setup.sh --check-pins` for William's reinstall script.

@@ -114,3 +114,37 @@ def test_installed_layout_round_trip(tmp_path):
         finally:
             proc.terminate()
             proc.wait(timeout=5)
+
+
+def test_undo_archives_anchors(tmp_path, monkeypatch):
+    from scripts import qf_drift_audit as drift
+
+    monkeypatch.setenv("QF_DRIFT_STATE", str(tmp_path))
+    anchors = tmp_path / "approver-anchors.log"
+    anchors.write_text("1 aaaaaaaaaaaa aaaaaaaaaaaa now\n")
+    anchors.chmod(0o640)
+    before = anchors.stat()
+    archive = tmp_path / "stage3"
+    archive.mkdir()
+    undo = SETUP.read_text().split('if [ "$MODE" = --undo ]; then')[1].split('  rm -f "$ALOG"')[0]
+    # Exercise the archive step alone as the invoking user.
+    block = undo[undo.index('  anchors='):]
+    env = dict(LOG_DIR=str(tmp_path), BACKUP_DIR=str(archive), stamp="test", CLIENT="bill")
+    subprocess.run(["bash", "-euc", 'runuser() { shift 3; "$@"; }\n' + block], env=env, check=True)
+    saved = archive / "qf-approver-anchors.test.log"
+    assert saved.read_text() == "1 aaaaaaaaaaaa aaaaaaaaaaaa now\n"
+    assert (saved.stat().st_uid, saved.stat().st_mode) == (before.st_uid, before.st_mode)
+    assert not anchors.exists()
+    assert drift.check_approver() == []
+
+
+def test_preflight_checks_pins_before_undo(tmp_path):
+    for name in (*MODULES, UNIT):
+        target = tmp_path / name
+        target.parent.mkdir(exist_ok=True)
+        shutil.copyfile(SRC / name, target)
+    script = re.sub(r"^SRC=.*$", f"SRC={shlex.quote(str(tmp_path))}", SETUP.read_text(), flags=re.M)
+    command = ["bash", "-c", script, "setup", "--check-pins"]
+    subprocess.run(command, check=True)
+    (tmp_path / "log.py").write_text("changed")
+    assert subprocess.run(command).returncode != 0
