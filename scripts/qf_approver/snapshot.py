@@ -73,12 +73,17 @@ def checked_head(gitea, slug, auth, commit):
         if len(batch) < 50:
             break
         page += 1
-    runs = f"{gitea}/{slug}/actions/runs/"
+    def from_actions(url):
+        # Gitea Actions writes target_url relative ("/bill/anatomy-lab/actions/runs/2075/jobs/8030", seen on
+        # anatomy-lab PR #26, 2026-12-13); accept that or the absolute form, under this repo's runs only.
+        path = url[len(gitea):] if url.startswith(gitea + "/") else url
+        return path.startswith(f"/{slug}/actions/runs/") and ".." not in path.split("/")
+
     for context in CONTEXTS:
         mine = [s for s in statuses if isinstance(s, dict) and s.get("context") == context]
         newest = max(mine, key=lambda s: s.get("id") if isinstance(s.get("id"), int) else -1, default=None)
         if (newest is None or newest.get("status") != "success" or newest.get("creator")
-                or not str(newest.get("target_url") or "").startswith(runs)):
+                or not from_actions(str(newest.get("target_url") or ""))):
             raise Refused(f"gate PASS not from CI: {context}")
     return pr["number"], head
 
