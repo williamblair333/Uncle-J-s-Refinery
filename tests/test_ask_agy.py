@@ -1190,3 +1190,34 @@ def test_edits_job_writes_and_cleans_surface_clearance_json(tmp_path, monkeypatc
     out_unjailed = ask.ask("edit", agy_bin="/usr/bin/agy", cwd=str(tmp_path), edits=True)
     assert out_unjailed["ok"]
     assert seen["env_path"] is None
+
+
+@pytest.mark.parametrize("limit", [5, None])
+def test_tool_step_limit(tmp_path, limit):
+    import time
+
+    script = tmp_path / "agy"
+    script.write_text(f"""#!{sys.executable}
+import json, time
+def emit(**step):
+    print(json.dumps(dict(event="step_update", step_update=step)), flush=True)
+
+emit(step_type="text", text_delta="early findings")
+for i in range(30):
+    for state in ("RUNNING", "DONE"):
+        emit(step_type="tool", step_index=i, tool_name="read_file", state=state)
+    time.sleep(0.05)
+print({json.dumps(result("complete"))!r})
+""")
+    script.chmod(0o755)
+    start = time.monotonic()
+    out = ask.ask("p", agy_bin=str(script), cwd=str(tmp_path), max_tool_steps=limit)
+    if limit is None:
+        assert out["ok"] and out["response"] == "complete"
+        assert out["tools"] == {"read_file": 30}
+    else:
+        assert time.monotonic() - start < 1.5
+        assert not out["ok"]
+        assert out["error"] == "agy used more than 5 tool steps; stopped. Ask a narrower question."
+        assert out["partial_response"] == "early findings"
+        assert out["tools"] == {"read_file": 6}
