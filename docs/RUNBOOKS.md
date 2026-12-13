@@ -1166,11 +1166,39 @@ To try the service by hand in a scratch folder, no sudo:
 - Network: the unit allows AF_INET/AF_INET6 for the Telegram API, with no IP allow-list (the code is root-owned and
   pinned).
 
+#### Check the latest action against an anchor
+
+After each logged decision, including a denial, qf-send and qf-spend append the sequence number,
+SHA-256 prefixes for the current row and row 1 (12 characters each), and UTC timestamp to `~/.local/state/quality-framework/approver-anchors.log`
+(mode 0600). A write failure warns on stderr and leaves the decision unchanged. The nightly drift audit
+checks the last anchor through the service. It skips a missing or empty file and reports a mismatch or
+unreachable service through the usual new-finding alerts. Older lines lack the row 1 prefix and
+still verify against the anchored row. A changed row 1 raises a chain restart alert. Check for
+an unexpected rewrite before trusting the new log. Pause wrappers during reinstall so undo
+can archive the anchors alongside the action log in `/home/bill/qf-drop/stage3`.
+
+From the repository root, run this read-only check by hand. Look for `ok` set to true and the matching head.
+
+```bash
+read -r seq head remainder < <(tail -n 1 ~/.local/state/quality-framework/approver-anchors.log)
+sg qf-approver-clients -c "python3 -c 'import sys; from scripts.qf_approver import client; print(client.verify(sys.argv[1], int(sys.argv[2])))' $head $seq"
+```
+
+A compromised qf-approver or root can lie to verification. An attacker with access to both files can
+rewrite the log and anchors together. William's phone is the backstop. Each Telegram prompt ends with
+`log seq N head H` for the log **before** that request. An anchor means "row N's hash starts with H":
+the log may grow after it, and a later row doesn't make an older anchor fail. On a trusted machine with an
+independent copy of the log, set `seq` and `head` from the phone and `copy` to the copy's path:
+
+```bash
+python3 scripts/qf_approver/cli.py verify --log "$copy" --min-seq "$seq" --expect-head "$head"
+```
+
 #### Verify
 
 - `python3 -m pytest -q tests/test_qf_approver.py` passes.
 - `python3 scripts/qf_approver/cli.py verify --log /tmp/qa/state/actions.log` prints `ok <n> lines head <sha12>`;
-  an edited, deleted or reordered line makes it exit 1 and name the first bad seq.
+  this checks internal links. A valid-looking edit or deletion at the tail requires an independent anchor.
 - `python3 scripts/qf_approver/cli.py summary --log /tmp/qa/state/actions.log` prints the last seq, the chain head
   and counts per action and decision.
 - Modes: socket 0660, state folder 0700, log and lock 0600.

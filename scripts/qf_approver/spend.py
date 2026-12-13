@@ -29,6 +29,7 @@ def main(argv=None):
     except (OSError, ValueError, RecursionError) as exc:
         print(exc, file=sys.stderr)
         return 1
+    client.anchor_if_present(reply)
     if not client.approved(reply):
         print(client.failure(reply))
         return 1

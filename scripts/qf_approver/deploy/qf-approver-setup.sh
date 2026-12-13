@@ -7,7 +7,7 @@
 # /etc/qf-approver for the bot token and chat ID, installs and starts qf-approver.service, then prints the
 # proof: bill can't open the action log, list the state folder, edit the code or read the token folder, and a
 # test request round-trips through the socket. It changes nothing else.
-# Undo copies the action log to /home/bill/qf-drop/stage3 (checked by sha256) before it removes anything.
+# Undo archives the anchors and copies the action log to /home/bill/qf-drop/stage3 (checked by sha256) before it removes anything.
 # Output and the start/end markers go to /home/bill/.local/state/quality-framework/william-run.log.
 set -euo pipefail
 
@@ -26,14 +26,23 @@ LOG=$LOG_DIR/william-run.log
 # sha256 pins of the reviewed files (tests/test_qf_approver_setup.py fails when one changes without a re-pin).
 declare -A PIN=(
   [deploy/qf-approver.service]=5884c6ae0cb10bd7455201cc40bdb3edbd657854c90be7cfdace491864a122ff
-  [telegram.py]=71aa5d0644e587c7a5b694aa772aa9bd12f859cda43e7ab779602a8527141ad2
-  [service.py]=619454e09cb2e88464a0196946cd632c41f1cc67d096acdabc66a6316161b36e
-  [log.py]=d9023b6215c96fe151e9e396a24d679ebbe9596707d2d09d4c2bcce1f563d32c
-  [cli.py]=1d166a8c3e64c3da5709c1f7fff4a86731ac3a330f507b1c6ca7d6b040727669
+  [telegram.py]=17cff6b49775e6caa8553ff6a73985ef6a7851510a8e9faaf7727c9d2ee3c76f
+  [service.py]=9f6cc2497d36e3333173930e33b935ba4839a65d4ae49db1b10eab73cf1cb4ad
+  [log.py]=b0bc5f248b10edce4de03231ff6d75356a8200f42dbcc14e48346f9a724bce81
+  [cli.py]=00f38dc7996dc99f13db83520bbf2e72e3c2b75d374b33f372a8177e77611c23
 )
 
+# William can check the checkout before undo. Setup still verifies the staged bytes.
+if [ "$MODE" = --check-pins ]; then
+  cd "$SRC"
+  for f in "${!PIN[@]}"; do
+    printf '%s  %s\n' "${PIN[$f]}" "$f"
+  done | sha256sum --check
+  exit 0
+fi
+
 [ "$(id -u)" = 0 ] || { echo "run with sudo" >&2; exit 1; }
-case "$MODE" in setup|--undo) ;; *) echo "usage: $0 [--undo]" >&2; exit 1 ;; esac
+case "$MODE" in setup|--undo) ;; *) echo "usage: $0 [--undo|--check-pins]" >&2; exit 1 ;; esac
 
 install -d -o bill -g bill -m 0700 "$LOG_DIR"
 [ -e "$LOG" ] || install -o bill -g bill -m 0600 /dev/null "$LOG"
@@ -49,12 +58,26 @@ if [ "$MODE" = --undo ]; then
   systemctl disable --now qf-approver.service 2>/dev/null || true
   rm -f "$UNIT_DST"
   systemctl daemon-reload
+  stamp=$(date +%Y%m%dT%H%M%S.%N)
+  install -d -o bill -g bill -m 0700 "$BACKUP_DIR"
   if [ -f "$ALOG" ]; then
-    install -d -o bill -g bill -m 0700 "$BACKUP_DIR"
-    copy="$BACKUP_DIR/qf-approver-actions.$(date +%Y%m%dT%H%M%S).log"
+    copy="$BACKUP_DIR/qf-approver-actions.$stamp.log"
     install -o bill -g bill -m 0600 "$ALOG" "$copy"
     [ "$(sha256sum < "$ALOG")" = "$(sha256sum < "$copy")" ] || { echo "log copy differs; nothing removed"; exit 1; }
     echo "action log copied to $copy"
+  fi
+  anchors="$LOG_DIR/approver-anchors.log"
+  if [ -f "$anchors" ]; then
+    saved="$BACKUP_DIR/qf-approver-anchors.$stamp.log"
+    runuser -u "$CLIENT" -- bash -euc '
+      [ ! -L "$1" ] && [ ! -e "$2" ] || exit 1
+      cp -pT "$1" "$2"
+      original=$(sha256sum < "$1")
+      archived=$(sha256sum < "$2")
+      [ "$original" = "$archived" ] || { echo "anchor copy differs"; exit 1; }
+      rm -- "$1"
+    ' bash "$anchors" "$saved"
+    echo "anchors archived to $saved"
   fi
   rm -f "$ALOG" "$ALOG.lock" "$LIB/service.py" "$LIB/log.py" "$LIB/cli.py" "$LIB/telegram.py"
   for d in "$STATE" "$LIB" "$ETC"; do
