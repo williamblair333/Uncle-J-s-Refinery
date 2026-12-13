@@ -66,6 +66,19 @@ def test_changed_claude_file(snapshots):
     assert "~/.claude/hooks/example.sh changed" in result.stdout
 
 
+@pytest.mark.parametrize("second, expected", [
+    ('{"run":1}\n{"run":2}\n', 0),
+    ('{"run":9}\n{"run":2}\n', 1),
+], ids=["append", "rewrite"])
+def test_fail_closed_history(snapshots, second, expected):
+    path = "settings.json.fail-closed-history.jsonl"
+    result = helper(snapshots("first", files={path: '{"run":1}\n'}),
+                    snapshots("second", files={path: second}))
+    assert result.returncode == expected, result.stdout + result.stderr
+    if expected:
+        assert f"~/.claude/{path} changed" in result.stdout
+
+
 def test_volatile_paths(snapshots):
     first = snapshots("first", files={"settings.json.bak": "old", "logs/trace": "first",
                                       "CLAUDE.md.bak.20261205010000": "old policy"})

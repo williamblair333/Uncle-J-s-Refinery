@@ -15,6 +15,10 @@ def installer():
     return Path(os.environ.get("INSTALL_SH_UNDER_TEST", ROOT / "install.sh")).read_text()
 
 
+def test_jcodemunch_init_skips_client_registration(installer):
+    assert re.search(r'^\s*"\$\{EXE\[jcodemunch\]\}" init [^\n|]*--client none\b', installer, re.M)
+
+
 def test_post_merge_hook_enabled_for_non_interactive_install(installer):
     block = installer.split("# --- 6c. Wire git post-merge hook", 1)[1]
     block = block.split("# Pre-commit hook", 1)[0]

@@ -358,14 +358,13 @@ YML
 fi
 
 # --- 4. jcodemunch init (hooks + audit) -------------------------------------
-step "Running jcodemunch-mcp init --yes --hooks --audit"
+# Refinery registers servers itself. Auto-detection duplicates Codex's managed TOML table.
+step "Running jcodemunch-mcp init --yes --hooks --audit --client none"
 if [ -x "${EXE[jcodemunch]}" ]; then
-    "${EXE[jcodemunch]}" init --yes --hooks --audit 2>&1 | tee "$STACK_ROOT/.install-jcm-init.log" || \
+    "${EXE[jcodemunch]}" init --yes --hooks --audit --client none 2>&1 | tee "$STACK_ROOT/.install-jcm-init.log" || \
         warn "jcodemunch init returned non-zero (see .install-jcm-init.log)"
 fi
-# jcodemunch-mcp init always writes a local-scope `uvx jcodemunch-mcp` entry
-# which shadows the venv-pinned user-scope registration. Remove it unconditionally
-# so the correct venv binary is always what connects.
+# Remove stale Claude registrations from earlier installs that shadow the pinned binary.
 claude mcp remove jcodemunch -s local   >/dev/null 2>&1 || true
 claude mcp remove jcodemunch -s project >/dev/null 2>&1 || true
 

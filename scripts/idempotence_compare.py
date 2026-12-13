@@ -10,6 +10,10 @@ from pathlib import Path
 import sys
 
 
+# hooks_fail_closed.py appends an audit record on every --apply, including no-ops.
+APPEND_ONLY = {"settings.json.fail-closed-history.jsonl"}
+
+
 VOLATILE_DIRS = {
     "logs",         # Diagnostic logs accumulate across invocations.
     "cache",        # Downloaded and derived cache data.
@@ -61,6 +65,11 @@ def capture(claude, snapshot):
             if path.is_symlink():
                 files[relative.as_posix()] = f"symlink: {os.readlink(path)}"
             elif path.is_file():
+                if relative.as_posix() in APPEND_ONLY:
+                    data = path.read_bytes()
+                    (snapshot / relative).write_bytes(data)
+                    files[relative.as_posix()] = sha256(data).hexdigest()
+                    continue
                 with path.open("rb") as stream:
                     files[relative.as_posix()] = file_digest(stream, "sha256").hexdigest()
 
@@ -131,6 +140,9 @@ def compare(before, after):
     for path in sorted(old.keys() | new.keys()):
         if old.get(path) == new.get(path):
             continue
+        if path in APPEND_ONLY and (before / path).is_file() and (after / path).is_file():
+            if (after / path).read_bytes().startswith((before / path).read_bytes()):
+                continue
         if path == "settings.json" and old.get(path) and new.get(path):
             continue  # Report settings content below with a unified diff.
         action = "added" if path not in old else "removed" if path not in new else "changed"
