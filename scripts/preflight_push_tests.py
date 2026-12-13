@@ -249,7 +249,7 @@ def main(argv=None):
     head, clean = head_and_clean()
     stamp = stamp_path()
     if not full and stamp and head and clean and stamp.is_file() and stamp.read_text().strip() == head:
-        print(f"preflight push-tests: a --full run already passed on {head[:12]}; allowed")
+        print(f"preflight push-tests: a test run already passed on {head[:12]}; allowed")
         return 0
 
     base = find_base()
@@ -290,6 +290,10 @@ def main(argv=None):
             return 1
         stamp.write_text(head + "\n")
         print(f"passed; recorded for {head[:12]}: the next git push of this commit is allowed")
+    elif stamp and head and clean:
+        # q70: the git pre-push hook runs this again for the same push; the pass on this clean commit
+        # lets that second run end at once instead of repeating the tests.
+        stamp.write_text(head + "\n")
     return 0
 
 
