@@ -23,7 +23,8 @@ else
   printf 'product-quality: no PRODUCT.md in %s — run the product-brief skill to state the core job, first-run path and success measures\n' "$(basename "$repo_root")"
 fi
 
-python3 "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../standards_check.py" --summary "$repo_root" 2>/dev/null || true
+# One line (q63 item 5): the full gap list is one command away, named in the line.
+python3 "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../standards_check.py" --oneline "$repo_root" 2>/dev/null || true
 # A tool-owner repo (.claude/tool-owner) lists the requests other projects left in requests/inbox/.
 python3 "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../../../scripts/session_edit_guard.py" --inbox "$repo_root" 2>/dev/null || true
 exit 0
