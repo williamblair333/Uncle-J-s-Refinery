@@ -1,0 +1,1 @@
+- Session 2026-12-11 (Refinery, "Heretic missing past conversations"): merged #630, #644; #645 merging. Room restarted (archive room-archive-2026-12-08.md); open items shelved at the top of state/agent-chat/BACKLOG.md.

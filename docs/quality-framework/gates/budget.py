@@ -1,10 +1,14 @@
 """Check a run's elapsed time against the base branch's budget."""
 
 from decimal import Decimal
+from pathlib import Path
+import sys
 
 if __package__:
     from .common import FAIL, NOT_CONFIGURED, PASS, gate_parser, load_config, run_gate
 else:
+    if sys.flags.isolated:
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
     from common import FAIL, NOT_CONFIGURED, PASS, gate_parser, load_config, run_gate
 
 

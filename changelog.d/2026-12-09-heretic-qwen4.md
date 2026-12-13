@@ -1,0 +1,5 @@
+## 2026-12-09 — Heretic runs Qwen4-35B-A3B Uncensored
+
+- **Changed:** `llama-heretic` now serves OpenUncensored's Qwen4-35B-A3B Uncensored (Q4_K_M, 36 GB) on llama.cpp `server-cuda12-b13119`, with its MTP draft head at depth 1. It was Qwen3.6-35B-A3B Abliterated Heretic on b11459. The alias `heretic`, the port and the container name are unchanged, so ask_local, ask_heretic, the chat page and local-claude need no change.
+- **Why:** same suite, mtw2 mode: hard tasks 10/10 vs 9/10 (thinking on with a 6k-token cap: 10/10 vs 4/10, Qwen3.6 ran out of tokens on 6), refusals 0–1 of 20 with no soft dodges vs 1 plus dodges, lowest free RAM 27.4 vs 23.7 GiB. Cost: generation 34.5 vs 42 tok/s and long-prompt prefill 568 vs 841 tok/s in mtw2 mode; in shared mode (fit-target 7300) 11.3 vs 29.4 tok/s. Tool calls return structured `tool_calls`.
+- **Docs:** docs/LOCAL-AI.md download steps (pinned revision 81a0b3d8), docs/STACK.md. docs/research-later.md gains "Better image generation and editing models".

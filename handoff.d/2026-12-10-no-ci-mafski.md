@@ -1,0 +1,1 @@
+- 2026-12-10: bill/mafski added to config/gitea-no-ci-repos.txt (William), so mafski merges its own PRs through gitea_pr.py --no-ci.

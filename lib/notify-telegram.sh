@@ -11,7 +11,8 @@ _TG_PY=$(command -v python3)
 _tg_curl() {
   local m=$1; shift
   [[ "$TELEGRAM_BOT_TOKEN" =~ ^[0-9]+:[A-Za-z0-9_-]+$ ]] || return 22
-  printf 'url = "https://api.telegram.org/bot%s/%s"\n' "$TELEGRAM_BOT_TOKEN" "$m" | curl -K - "$@"
+  printf 'url = "https://api.telegram.org/bot%s/%s"\n' "$TELEGRAM_BOT_TOKEN" "$m" |
+    (unset TELEGRAM_BOT_TOKEN; exec curl -q -K - "$@")
 }
 
 # Send a message with inline keyboard buttons.
@@ -86,24 +87,24 @@ PYEOF
 # Send a plain text message (confirmations, errors).
 # Args: $1=message text
 _tg_send_text() {
-  local message=$1 tmppy tmppayload
-  tmppy=$(mktemp /tmp/tg_text_XXXXXX.py)
-  tmppayload=$(mktemp /tmp/tg_textpayload_XXXXXX.json)
+  local message=$1 tmppayload
+  tmppayload=$(mktemp /tmp/tg_textpayload_XXXXXX.json) || return 1
 
-  cat > "$tmppy" << 'PYEOF'
+  if ! env -u TELEGRAM_BOT_TOKEN "$_TG_PY" -I - \
+    "$TELEGRAM_CHAT_ID" "$tmppayload" "$message" <<'PYEOF'
 import json, sys
 with open(sys.argv[2], "w") as f:
     json.dump({"chat_id": sys.argv[1], "text": sys.argv[3], "parse_mode": "HTML"}, f)
 PYEOF
-
-  "$_TG_PY" "$tmppy" "$TELEGRAM_CHAT_ID" "$tmppayload" "$message" \
-    || { rm -f "$tmppy" "$tmppayload"; return 1; }
-  rm -f "$tmppy"
+  then
+    rm -f "$tmppayload"
+    return 1
+  fi
 
   # Report a failed send (HTTP error, network, bad token) so callers can tell;
   # each caller decides whether a failure is fatal.
   local rc=0
-  _tg_curl sendMessage -sf -X POST \
+  _tg_curl sendMessage --max-time 25 -sf -X POST \
     -H "Content-Type: application/json" \
     -d "@${tmppayload}" > /dev/null 2>&1 || rc=$?
   rm -f "$tmppayload"

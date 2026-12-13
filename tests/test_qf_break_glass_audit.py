@@ -12,18 +12,22 @@ from datetime import date, timedelta
 REPO = pathlib.Path(__file__).resolve().parents[1]
 SCRIPT = REPO / "scripts" / "qf-break-glass-audit.sh"
 KEY = "bill/spore#5"
+SEEN_KEY = json.dumps(["bill/spore", 5, "sha5", "break_glass_record"])
 FLAGGED = [{
     "repo": "bill/spore",
     "pr": 5,
     "merged_at": "2026-12-04T10:00:00Z",
     "merged_by": "bill",
-    "flags": ["break_glass_record"],
+    "head_sha": "sha5",
+    "findings": [{"kind": "break_glass_record", "message": "break_glass_record"}],
+    "acknowledged": [],
 }]
 
 
-def make(tmp_path, flagged=FLAGGED, audit_exit=0, alert_result="SENT"):
+def make(tmp_path, flagged=FLAGGED, audit_exit=0, alert_result="SENT", canary_flagged=()):
     audit = tmp_path / "audit.sh"
-    audit.write_text("""printf '%s\\0' "$@" > "$AUDIT_ARGV"
+    audit.write_text("""printf '%s\\0' "$@" > "$AUDIT_ARGV-$2"
+if [ "$2" = qf-canary ]; then AUDIT_JSON=$CANARY_JSON; fi
 while [ "$#" -gt 0 ]; do
     if [ "$1" = --json ]; then
         printf '%s\\n' "$AUDIT_JSON" > "${2:?missing JSON path}" || exit 98
@@ -47,6 +51,7 @@ printf '%s\\n' "$ALERT_RESULT"
         GITEA_TOKEN="dummy",
         AUDIT_ARGV=str(tmp_path / "audit-argv"),
         AUDIT_JSON=json.dumps(flagged),
+        CANARY_JSON=json.dumps(canary_flagged),
         AUDIT_EXIT=str(audit_exit),
         ALERT_LOG=str(tmp_path / "alerts"),
         ALERT_RESULT=alert_result,
@@ -79,7 +84,7 @@ def test_flagged_merge_alerts_and_is_marked_seen(tmp_path):
     assert r.returncode == 0, r.stdout + r.stderr
     message, = alerts(tmp_path)
     assert KEY in message and "break_glass_record" in message
-    assert KEY in seen(tmp_path)
+    assert SEEN_KEY in seen(tmp_path)
 
 
 def test_seen_merge_does_not_alert_again(tmp_path):
@@ -111,7 +116,7 @@ def test_failed_alert_leaves_merge_unseen_and_retries(tmp_path):
     r = run(tmp_path, env)
     assert r.returncode == 0, r.stdout + r.stderr
     assert alerts(tmp_path) == [message, message]
-    assert KEY in seen(tmp_path)
+    assert SEEN_KEY in seen(tmp_path)
 
 
 def test_seed_marks_merge_seen_without_alerting(tmp_path):
@@ -119,7 +124,7 @@ def test_seed_marks_merge_seen_without_alerting(tmp_path):
     r = run(tmp_path, env, "--seed")
     assert r.returncode == 0, r.stdout + r.stderr
     assert alerts(tmp_path) == []
-    assert KEY in seen(tmp_path)
+    assert SEEN_KEY in seen(tmp_path)
 
 
 def test_missing_gitea_token_alerts_failure(tmp_path):
@@ -134,7 +139,7 @@ def test_missing_gitea_token_alerts_failure(tmp_path):
     assert r.returncode == 1, r.stdout + r.stderr
     message, = alerts(tmp_path)
     assert "no Gitea token" in message
-    assert not (tmp_path / "audit-argv").exists()
+    assert not list(tmp_path.glob("audit-argv-*"))
 
 
 def test_bad_argument_exits_with_usage_error(tmp_path):
@@ -150,11 +155,104 @@ def test_audit_receives_lookback_date_and_default_repos(tmp_path):
     r = run(tmp_path, env)
     after = date.today()
     assert r.returncode == 0, r.stdout + r.stderr
-    argv = (tmp_path / "audit-argv").read_text().split("\0")[:-1]
+    argv = (tmp_path / "audit-argv-bill").read_text().split("\0")[:-1]
     assert argv[argv.index("--since") + 1] in {
         (today - timedelta(days=days)).isoformat() for today in (before, after)
     }
-    assert argv[argv.index("--repos") + 1] == "Uncle-J-s-Refinery,spore"
+    # bill's repos come from the shipped config (a test window may add one, e.g. AT7-B's qf-at7b-canary).
+    bill_line = next(line.split() for line in (REPO / "config/qf-audit-repos.txt").read_text().splitlines()
+                     if line.startswith("bill "))
+    assert argv[argv.index("--repos") + 1] == bill_line[1]
+    assert {"Uncle-J-s-Refinery", "spore"} <= set(bill_line[1].split(","))
+
+    canary = (tmp_path / "audit-argv-qf-canary").read_text().split("\0")[:-1]
+    assert canary[:6] == [
+        "--owner", "qf-canary", "--repos", "qf-restore-canary,qf-a2-canary-gates",
+        "--since", argv[argv.index("--since") + 1],
+    ]
+    assert canary[8:] == [
+        "--scoped-required", "qf-canary=qf-canary/qf-a2-canary-gates: QF gate / *",
+    ]
+
+
+def test_audit_reads_third_owner_from_repo_config(tmp_path):
+    config = tmp_path / "audit repos.txt"
+    defaults = (REPO / "config" / "qf-audit-repos.txt").read_text()
+    config.write_text(defaults + "\nagent-bot qf-at7b-canary")
+    env = make(tmp_path, flagged=[])
+    env["QF_AUDIT_REPOS_FILE"] = str(config)
+    env["QF_AUDIT_REPOS"] = "spore"
+
+    r = run(tmp_path, env)
+
+    assert r.returncode == 0, r.stdout + r.stderr
+    argv = (tmp_path / "audit-argv-agent-bot").read_text().split("\0")[:-1]
+    assert argv[:4] == ["--owner", "agent-bot", "--repos", "qf-at7b-canary"]
+    assert "--scoped-required" not in argv
+    bill = (tmp_path / "audit-argv-bill").read_text().split("\0")[:-1]
+    assert bill[bill.index("--repos") + 1] == "spore"
+
+
+def test_missing_repo_config_alerts_failure(tmp_path):
+    env = make(tmp_path, flagged=[])
+    env["QF_AUDIT_REPOS_FILE"] = str(tmp_path / "missing.txt")
+
+    r = run(tmp_path, env)
+
+    assert r.returncode == 1, r.stdout + r.stderr
+    message, = alerts(tmp_path)
+    assert "FAILED" in message and "can't read repo config" in message
+
+
+def test_comment_only_repo_config_alerts_failure(tmp_path):
+    config = tmp_path / "audit-repos.txt"
+    config.write_text("# No owners\n\n  # Indented comment\n")
+    env = make(tmp_path, flagged=[])
+    env["QF_AUDIT_REPOS_FILE"] = str(config)
+
+    r = run(tmp_path, env)
+
+    assert r.returncode == 1, r.stdout + r.stderr
+    message, = alerts(tmp_path)
+    assert "FAILED" in message and "no owners" in message
+
+
+def test_duplicate_owner_alerts_failure_before_any_audit(tmp_path):
+    # Each owner's results land in work/<owner>.json, so a second line for one owner would overwrite the first.
+    config = tmp_path / "audit-repos.txt"
+    config.write_text("bill Uncle-J-s-Refinery\nagent-bot qf-at7b-canary\nbill spore\n")
+    env = make(tmp_path, flagged=[])
+    env["QF_AUDIT_REPOS_FILE"] = str(config)
+
+    r = run(tmp_path, env)
+
+    assert r.returncode == 1, r.stdout + r.stderr
+    message, = alerts(tmp_path)
+    assert "FAILED" in message and "duplicate owner bill" in message and "line 3" in message
+    assert not (tmp_path / "audit-argv-bill").exists()
+
+
+def test_malformed_repo_config_alerts_failure(tmp_path):
+    config = tmp_path / "audit-repos.txt"
+    config.write_text("# Missing repo list\nagent-bot\n")
+    env = make(tmp_path, flagged=[])
+    env["QF_AUDIT_REPOS_FILE"] = str(config)
+
+    r = run(tmp_path, env)
+
+    assert r.returncode == 1, r.stdout + r.stderr
+    message, = alerts(tmp_path)
+    assert "FAILED" in message and "malformed repo config" in message and "line 2" in message
+
+
+def test_both_orgs_share_alert_and_seen_list(tmp_path):
+    canary_repo = "qf-canary/qf-a2-canary-gates"
+    env = make(tmp_path, canary_flagged=[{**FLAGGED[0], "repo": canary_repo}])
+    r = run(tmp_path, env)
+    assert r.returncode == 0, r.stdout + r.stderr
+    message, = alerts(tmp_path)
+    assert KEY in message and f"{canary_repo}#5" in message
+    assert seen(tmp_path) == [SEEN_KEY, json.dumps([canary_repo, 5, "sha5", "break_glass_record"])]
 
 
 def test_install_cron_adds_tagged_line_once_and_keeps_other_jobs(tmp_path):
@@ -180,3 +278,39 @@ if [ "$1" = -l ]; then cat {table}; elif [ "$1" = - ]; then cat > {table}; else 
     assert second.returncode == 0 and "already present" in second.stdout
     assert table.read_text().splitlines() == lines
     assert not (tmp_path / "alerts").exists()
+
+
+def test_seed_deduplicates_only_the_kinds_seen_and_does_not_write_acks(tmp_path):
+    env = make(tmp_path)
+    acks = tmp_path / "custom acks.jsonl"
+    env["QF_AUDIT_ACKS"] = str(acks)
+    assert run(tmp_path, env, "--seed").returncode == 0
+    argv = (tmp_path / "audit-argv-bill").read_text().split("\0")[:-1]
+    assert argv[-2:] == ["--acks", str(acks)]
+    assert seen(tmp_path) == [SEEN_KEY]
+    assert not acks.exists()
+    coverage = {"kind": "incomplete coverage", "message": "incomplete coverage: changed-file listing"}
+    env["AUDIT_JSON"] = json.dumps([
+        {**FLAGGED[0], "findings": [*FLAGGED[0]["findings"], coverage]},
+    ])
+    assert run(tmp_path, env).returncode == 0
+    message, = alerts(tmp_path)
+    assert coverage["message"] in message
+    assert "break_glass_record" not in message
+
+
+def test_acknowledged_findings_are_listed_without_alerting(tmp_path):
+    entry = {**FLAGGED[0], "acknowledged": FLAGGED[0]["findings"], "findings": []}
+    result = run(tmp_path, make(tmp_path, flagged=[entry]))
+    assert result.returncode == 0
+    assert f"{KEY} merged" in result.stdout and "acknowledged break_glass_record" in result.stdout
+    assert alerts(tmp_path) == []
+    assert seen(tmp_path) == []
+
+
+def test_legacy_seen_key_cannot_suppress_new_kinds(tmp_path):
+    state = tmp_path / "state"
+    state.mkdir()
+    (state / "break-glass-audit-seen.txt").write_text(KEY + "\n")
+    assert run(tmp_path, make(tmp_path)).returncode == 0
+    assert "break_glass_record" in alerts(tmp_path)[0]

@@ -1,0 +1,30 @@
+# QF Stage 2 review bridge: a SYSTEM unit that runs as ci-qfgate (same pattern as ci-docker-qfgate.service).
+# Not a ci-qfgate user unit: lingering ci-qfgate would start the stale user-level docker.service in its home,
+# a second rootless dockerd beside the system one. Install: README.md "Deploy on the host".
+# The review job container has --network none; its only way out is this socket, which forwards to Heretic
+# on 127.0.0.1:8090. max-children=2 matches Heretic's 2 slots. The dir /var/lib/ci-qfgate/qf-review is
+# ci-qfgate's own, mode 0700: the agent user and bill can't open the socket or touch the ledger; the job's
+# container root maps to ci-qfgate.
+[Unit]
+Description=QF review: unix socket -> Heretic (127.0.0.1:8090)
+After=network.target
+
+[Service]
+User=ci-qfgate
+Group=ci-qfgate
+UMask=0077
+ExecStartPre=/bin/rm -f /var/lib/ci-qfgate/qf-review/heretic.sock
+ExecStart=/usr/bin/socat UNIX-LISTEN:/var/lib/ci-qfgate/qf-review/heretic.sock,mode=0600,fork,max-children=2 TCP:127.0.0.1:8090
+Restart=always
+RestartSec=5
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/ci-qfgate/qf-review
+ProtectHome=yes
+PrivateTmp=yes
+RestrictAddressFamilies=AF_UNIX AF_INET
+IPAddressDeny=any
+IPAddressAllow=localhost
+
+[Install]
+WantedBy=multi-user.target

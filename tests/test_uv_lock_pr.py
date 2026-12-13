@@ -3,6 +3,7 @@
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
 from pathlib import Path
+import runpy
 import subprocess
 import sys
 from threading import Thread
@@ -344,3 +345,92 @@ def test_lock_pr_against_another_base_is_ignored(repo, gitea):
     dirty(root)
     assert run(root, "open") == f"OPENED {gitea['url']}"
     assert gitea["posts"][0][1]["base"] == "main"
+
+
+def test_open_targets_upstream_and_updates_only_its_fork_pr(repo, tmp_path, monkeypatch, capsys):
+    root, fork = repo
+    upstream = tmp_path / "base.git"
+    git(tmp_path, "clone", "--bare", str(fork), str(upstream))
+    advance_main(tmp_path, upstream)
+    fork_url = "https://git.example.test/agent-bot/repo.git"
+    git(root, "remote", "set-url", "origin", fork_url)
+    # Use the bare fork for transport while keeping the HTTP identity for the API.
+    git(root, "config", f"url.{fork}.insteadOf", fork_url)
+    git(root, "remote", "add", "upstream", str(upstream))
+    url = "http://example.test/fork-pr"
+    pulls = [{
+        "head": {"ref": "auto/uv-lock-other", "repo": {"full_name": "owner/repo"}},
+        "base": {"ref": "main"},
+        "html_url": "http://example.test/other-pr",
+    }]
+    posts = []
+
+    def api_request(api, token, endpoint, payload=None):
+        assert api == "https://api.example.test/api/v1/repos/base/repo"
+        assert token == TOKEN
+        if payload is None:
+            assert endpoint == "?state=open&limit=50"
+            return pulls
+        assert endpoint == ""
+        posts.append(payload)
+        owner, branch = payload["head"].split(":")
+        pulls.append({
+            "head": {"ref": branch, "repo": {"full_name": f"{owner}/repo"}},
+            "base": {"ref": payload["base"]},
+            "html_url": url,
+        })
+        return {"html_url": url}
+
+    cli = runpy.run_path(str(SCRIPT))["main"]
+    monkeypatch.setitem(cli.__globals__, "gitea_request", api_request)
+    monkeypatch.setenv("GITEA_API", "https://api.example.test/api/v1/repos/agent-bot/repo")
+    monkeypatch.setenv("GITEA_TOKEN", TOKEN)
+    upstream_args = ["--upstream-repo", "base/repo"]
+    monkeypatch.setattr(sys, "argv", [str(SCRIPT), "open", "--repo", str(root), *upstream_args])
+
+    dirty(root, b"fork upgrade\n")
+    assert cli() == 0
+    assert capsys.readouterr().out.strip() == f"OPENED {url}"
+    [payload] = posts
+    owner, branch = payload["head"].split(":")
+    assert owner == "agent-bot"
+    assert payload["base"] == "main"
+    assert git(fork, "rev-parse", f"{branch}^") == git(upstream, "rev-parse", "main")
+    assert git(upstream, "branch", "--list") == "* main"
+    assert git(fork, "show", f"{branch}:uv.lock") == "fork upgrade"
+
+    dirty(root, b"new fork upgrade\n")
+    assert cli() == 0
+    assert capsys.readouterr().out.strip() == f"UPDATED {url}"
+    assert len(posts) == 1
+    assert git(fork, "show", f"{branch}:uv.lock") == "new fork upgrade"
+
+
+def test_open_without_upstream_uses_existing_repo_and_plain_head(repo, monkeypatch):
+    root, origin = repo
+    base_api = "https://api.example.test/api/v1/repos/owner/repo"
+    posts = []
+
+    def api_request(api, token, endpoint, payload=None):
+        assert api == base_api
+        assert token == TOKEN
+        if payload is None:
+            assert endpoint == "?state=open&limit=50"
+            return []
+        assert endpoint == ""
+        posts.append(payload)
+        return {"html_url": "https://example.test/lock-pr"}
+
+    cli = runpy.run_path(str(SCRIPT))["main"]
+    monkeypatch.setitem(cli.__globals__, "gitea_request", api_request)
+    monkeypatch.setenv("GITEA_API", base_api)
+    monkeypatch.setenv("GITEA_TOKEN", TOKEN)
+    monkeypatch.setattr(sys, "argv", [str(SCRIPT), "open", "--repo", str(root)])
+
+    dirty(root)
+    assert cli() == 0
+    [payload] = posts
+    branch = payload["head"]
+    assert branch.startswith("auto/uv-lock-")
+    assert payload["base"] == "main"
+    assert git(origin, "show", f"{branch}:uv.lock") == "upgraded"

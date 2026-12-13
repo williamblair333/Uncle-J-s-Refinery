@@ -72,6 +72,26 @@ def test_fix_cause_advice(cmd, fix):
 def test_fix_cause_never_suggests_allowing_a_shell(cmd):
     # 11-30 (spore): the hint said add command(bash), which would let agy run any script.
     assert "to allow in" not in ask._compute_fix("RunCommand", cmd)
+
+
+def test_fix_cause_unwraps_prefixes():
+    hint = ask._compute_fix("run_command", 'nice -n 19 bats tests/x.bats -f "a b"')
+    assert "command(bats)" in hint and "command(nice)" not in hint
+    # bats runs any bash in the .bats file: point at a just recipe, never at the allow list (rhcsa-lab 12-11).
+    assert "runs any script" in hint and "to allow in" not in hint
+
+    assert "command(bats)" in ask._compute_fix("run_command", "timeout 60 nice -n 10 bats t.bats")
+
+    launcher_hint = ask._compute_fix("run_command", "nice -n 19 bash scripts/anki.sh x")
+    assert "runs any script" in launcher_hint and "just" in launcher_hint
+
+    assert "git push" in ask._compute_fix("run_command", "ionice -c3 nice -n 19 git push")
+    assert "command(bats)" in ask._compute_fix("run_command", "bats t.bats")
+    assert "command(bats)" in ask._compute_fix("run_command", "FOO=1 bats t.bats")
+    # A denied program behind a wrapper is still "denied on purpose", never "add to allow".
+    assert "denied on purpose" in ask._compute_fix("run_command", "nice -n 19 chmod 600 x")
+
+
 sync = load("sync_mcp", "features/antigravity/sync_mcp.py")
 rules_mod = load("install_rules", "features/antigravity/install_rules.py")
 
@@ -633,6 +653,22 @@ def test_policy_copy_follows_content_not_mtime(tmp_path):
     assert rules_mod.sync_policy(tmp_path / "missing.md", tmp_path / "x.md") is False   # no crash
 
 
+def test_render_policy_drops_claude_only_regions():
+    sample = (
+        "# Header\n\n"
+        "keep before\n\n"
+        "<!-- claude-only -->\n"
+        "secret claude section\n"
+        "line two\n"
+        "<!-- /claude-only -->\n\n"
+        "keep after\n"
+    )
+    rendered = rules_mod.render_policy(sample)
+    assert "secret claude section" not in rendered
+    assert "claude-only" not in rendered
+    assert rendered == "# Header\n\nkeep before\n\nkeep after\n"
+
+
 def test_install_rules_keeps_the_policy_next_to_its_target(tmp_path):
     target = tmp_path / "GEMINI.md"
     rules_mod.main(["--target", str(target)])
@@ -833,6 +869,22 @@ def test_print_timeout_preserves_streamed_partial_response(tmp_path):
     assert out["ok"] is False
     assert out["partial_response"] == "half a report"
     assert "Split the job into smaller prompts" in out["error"]
+
+
+def test_process_timeout_preserves_streamed_partial_response(tmp_path, monkeypatch):
+    script, _ = fake_agy(tmp_path, [])
+    event = {"event": "step_update", "step_update": {
+        "step_type": "text", "text_delta": "half a report\n"}}
+
+    def timeout(cmd, **kwargs):
+        output = json.dumps(event).encode() + b'\n{"event":'
+        raise subprocess.TimeoutExpired(cmd, kwargs["timeout"], output=output)
+
+    monkeypatch.setattr(ask.subprocess, "run", timeout)
+    out = ask.ask("p", agy_bin=str(script), cwd=str(tmp_path), timeout=600)
+    assert out["ok"] is False
+    assert out["error"] == "agy did not finish within 660s"
+    assert out["partial_response"] == "half a report"
 
 
 def test_print_timeout_omits_partial_response_when_no_text_was_captured(tmp_path):
@@ -1097,3 +1149,44 @@ def test_read_paths_skip_metadata_unfinished_and_keep_quoted(tmp_path):
              {"tool_name": "view_file", "state": "RUNNING", "tool_info": {"parameters": {"AbsolutePath": "/tmp/c.md"}}},
              cmd("cat '/tmp/review files/task.diff'")]
     assert ask._read_paths(steps, str(tmp_path)) == ["/tmp/review files/task.diff"]
+
+
+def test_edits_job_writes_and_cleans_surface_clearance_json(tmp_path, monkeypatch):
+    import stat as _stat
+    seen = {}
+
+    def fake_run(cmd, cwd=None, capture_output=True, text=False, timeout=None, env=None, stdin=None, **kw):
+        if env is None:  # git helper calls (snapshot) pass no env; only the agy launch does
+            empty = "" if text else b""
+            return subprocess.CompletedProcess(cmd, 0, stdout=empty, stderr=empty)
+        clear_path = env.get("AGY_SURFACE_CLEAR")
+        seen["env_path"] = clear_path
+        if clear_path:
+            p = Path(clear_path)
+            seen["mode"] = _stat.S_IMODE(p.stat().st_mode)
+            seen["payload"] = json.loads(p.read_text(encoding="utf-8"))
+        return subprocess.CompletedProcess(cmd, 0, stdout=json.dumps(result("ok")) + "\n", stderr="")
+
+    monkeypatch.setattr(ask.subprocess, "run", fake_run)
+    monkeypatch.setattr(ask.shutil, "which", lambda name, path=None: "/usr/bin/agy")
+    monkeypatch.setenv("AGY_SURFACE_CLEAR", "/tmp/caller-injected-clear.json")
+
+    out = ask.ask("edit", cwd=str(tmp_path), edits=True)
+    assert out["ok"]
+    assert seen["env_path"] is not None
+    assert seen["env_path"] != "/tmp/caller-injected-clear.json"
+    assert not Path(seen["env_path"]).exists()
+    assert seen["mode"] == 0o400
+    assert seen["payload"]["root"] == os.path.realpath(tmp_path)
+    assert seen["payload"]["status"] == "CALLER-CLEARED"
+    assert isinstance(seen["payload"]["ts"], int)
+
+    seen.clear()
+    out_ro = ask.ask("read", cwd=str(tmp_path), edits=False)
+    assert out_ro["ok"]
+    assert seen["env_path"] is None
+
+    seen.clear()
+    out_unjailed = ask.ask("edit", agy_bin="/usr/bin/agy", cwd=str(tmp_path), edits=True)
+    assert out_unjailed["ok"]
+    assert seen["env_path"] is None

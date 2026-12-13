@@ -1,0 +1,29 @@
+# QF Stage 3 figure bridge: a SYSTEM unit that runs as ci-qfgate (same pattern as ci-docker-qfgate.service).
+# Not a ci-qfgate user unit: lingering ci-qfgate would start the stale user-level docker.service in its home,
+# a second rootless dockerd beside the system one. Install: README.md "Deploy on the host".
+# Figure jobs have --network none; their only way out is this socket, which forwards to Gitea on
+# 127.0.0.1:3000 so only Gitea is reachable. The dir /var/lib/ci-qfgate/qf-figure is ci-qfgate's own,
+# mode 0700: the agent user and bill can't open the socket; the job's container root maps to ci-qfgate.
+[Unit]
+Description=QF figure: unix socket -> Gitea (127.0.0.1:3000)
+After=network.target
+
+[Service]
+User=ci-qfgate
+Group=ci-qfgate
+UMask=0077
+ExecStartPre=/bin/rm -f /var/lib/ci-qfgate/qf-figure/gitea.sock
+ExecStart=/usr/bin/socat UNIX-LISTEN:/var/lib/ci-qfgate/qf-figure/gitea.sock,mode=0600,fork,max-children=2 TCP:127.0.0.1:3000
+Restart=always
+RestartSec=5
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/ci-qfgate/qf-figure
+ProtectHome=yes
+PrivateTmp=yes
+RestrictAddressFamilies=AF_UNIX AF_INET
+IPAddressDeny=any
+IPAddressAllow=localhost
+
+[Install]
+WantedBy=multi-user.target

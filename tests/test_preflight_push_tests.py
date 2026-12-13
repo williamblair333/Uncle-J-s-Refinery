@@ -12,6 +12,7 @@ import pytest
 REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO / "scripts"))
 import preflight_gate as pg  # noqa: E402
+import preflight_push_tests as preflight  # noqa: E402
 
 SCRIPT = REPO / "scripts" / "preflight_push_tests.py"
 CONFIG = REPO / ".claude" / "preflight.toml"
@@ -129,6 +130,31 @@ def test_nonfragment_paths_select_referencing_tests(repo, name):
     result = run_check(repo)
     assert result.returncode == 0, result.stdout
     assert "1 files changed, 1 test files selected" in result.stdout
+
+
+@pytest.mark.parametrize("changed", [
+    "docs/RUNBOOKS.md", "README.md", "CLAUDE.md", "AGENTS.md", "bench/doc-claims-baseline.txt",
+])
+def test_doc_claims_sources_select_its_test(repo, monkeypatch, changed):
+    # f30: a RUNBOOKS-only change skipped test_doc_claims and CI went red (#688, 12-12).
+    (repo / "tests/test_doc_claims.py").write_text("def test_claims(): pass\n")
+    monkeypatch.chdir(repo)
+    assert Path("tests/test_doc_claims.py") in preflight.select_tests({Path(changed)})
+
+
+@pytest.mark.parametrize("changed", ["docs/sub/x.md", "changelog.d/2026-12-12-x.md", "notes.md"])
+def test_other_markdown_does_not_select_doc_claims(repo, monkeypatch, changed):
+    (repo / "tests/test_doc_claims.py").write_text("def test_claims(): pass\n")
+    monkeypatch.chdir(repo)
+    assert Path("tests/test_doc_claims.py") not in preflight.select_tests({Path(changed)})
+
+
+def test_doc_claims_mapping_matches_what_doc_claims_reads():
+    # If doc_claims starts reading other docs, this mapping must follow (pre-mortem f30).
+    source = (REPO / "scripts/doc_claims.py").read_text()
+    for name in ("README.md", "CLAUDE.md", "AGENTS.md"):
+        assert f'"{name}"' in source and name in preflight.DOC_CLAIMS_SOURCES
+    assert '(root / "docs").glob("*.md")' in source
 
 
 def test_conftest_change_selects_all(repo):
@@ -388,3 +414,114 @@ def test_bash_hook_checks_checkout_before_refresh_and_push(repo, bash_push_hook,
     assert run_full(wt).returncode == 1
     checked = bash_push_hook("git push -q", wt)
     assert "incoming test failed" in checked["permissionDecisionReason"]
+
+
+@pytest.fixture
+def clone(repo):
+    git(repo, "branch", "b")
+    git(repo, "switch", "-qc", "main")
+    git(repo, "commit", "--allow-empty", "-qm", "advance main")
+    git(repo, "switch", "-qc", "ahead")
+    git(repo, "commit", "--allow-empty", "-qm", "unmerged work")
+    git(repo, "switch", "-q", "main")
+    git(repo, "clone", "-q", ".", "checkout")
+    return repo / "checkout"
+
+
+@pytest.mark.parametrize("command", [
+    "git push origin --delete b",
+    "git push --quiet origin -d refs/heads/b",
+    "git push origin :b",
+    "git push -q origin :refs/heads/b",
+    "cd {clone} && git push origin --delete b",
+    "cd checkout; git push origin -d b",
+    "git -C checkout push origin -d b",
+])
+def test_merged_delete_skips_failing_worktree(clone, monkeypatch, command):
+    (clone / "widget.py").write_text("VALUE = 2\n")
+    monkeypatch.setenv("PREFLIGHT_COMMAND", command.format(clone=clone))
+    result = run_check(clone if command.startswith("git push") else clone.parent)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == (
+        "preflight push-tests: delete-only push of merged branches (b), no tests needed"
+    )
+    assert not (clone / ".git/preflight-push-tests.ok").exists()
+
+
+@pytest.mark.parametrize("name", ["ahead", "missing", "topic"])
+def test_delete_requires_every_branch_merged(clone, monkeypatch, name):
+    if name == "topic":
+        git(clone.parent, "branch", "-d", "topic")  # stale origin/topic in clone
+    if name == "ahead":
+        git(clone, "update-ref", "refs/remotes/origin/ahead", "HEAD")  # fetch must refresh it
+    monkeypatch.setenv("PREFLIGHT_COMMAND", f"git push origin --delete b {name}")
+    result = run_check(clone)
+    assert result.returncode == 1
+    assert f"refusing to delete {name}: not merged into origin/main" in result.stdout
+
+
+@pytest.mark.parametrize("command", [
+    "git push origin --delete main",
+    "git push origin :main",
+    "git push origin -d master",
+    "git push origin --delete b main",
+])
+def test_delete_of_a_trunk_is_refused(clone, monkeypatch, command):
+    # main is trivially "merged into main": the gate must still never wave its deletion through (#696 review).
+    monkeypatch.setenv("PREFLIGHT_COMMAND", command)
+    result = run_check(clone)
+    assert result.returncode == 1
+    assert "protected trunk or the default branch" in result.stdout
+
+
+def test_delete_of_the_remote_default_branch_is_refused(clone, monkeypatch):
+    git(clone.parent, "switch", "-q", "b")  # the remote's HEAD now names b, which is merged into main
+    monkeypatch.setenv("PREFLIGHT_COMMAND", "git push origin --delete b")
+    result = run_check(clone)
+    assert result.returncode == 1
+    assert "refusing to delete b: it's a protected trunk or the default branch" in result.stdout
+
+
+def test_delete_network_calls_get_more_than_five_seconds(clone, monkeypatch):
+    # A real fetch from Gitea took 10 s (12-12); the 5 s local timeout refused every delete in the live sweep.
+    seen = {}
+    real = preflight.subprocess.run
+
+    def spy(argv, *args, **kwargs):
+        if argv[:1] == ["git"] and len(argv) > 3 and argv[3] in ("fetch", "ls-remote"):
+            seen.setdefault(argv[3], []).append(kwargs.get("timeout"))
+        return real(argv, *args, **kwargs)
+
+    monkeypatch.setattr(preflight.subprocess, "run", spy)
+    monkeypatch.chdir(clone)
+    assert preflight.check_deletions(clone, "origin", ["b"]) == 0
+    assert seen["fetch"] and all(t >= 30 for t in seen["fetch"])
+    assert seen["ls-remote"] and all(t >= 20 for t in seen["ls-remote"])
+
+
+def test_delete_fetch_failure(clone, monkeypatch):
+    git(clone, "remote", "set-url", "origin", str(clone / "missing.git"))
+    monkeypatch.setenv("PREFLIGHT_COMMAND", "git push origin -d b")
+    result = run_check(clone)
+    assert result.returncode == 1
+    assert "missing.git" in result.stderr
+
+
+@pytest.mark.parametrize("command", [
+    None, "git push origin main", "git push origin :b main",
+    "git push origin --delete b; rm -rf x", "git push origin --delete $(echo b)",
+    "git push origin -d b\ngit push origin main", "git push origin -d $b",
+    "git push origin -d b*", "git push origin -d 'b'", "git push origin -d 'b",
+    "git push origin -d b --force", "git push origin -d", "git push origin :",
+])
+def test_other_pushes_select_tests(clone, monkeypatch, command):
+    if command is None:
+        monkeypatch.delenv("PREFLIGHT_COMMAND", raising=False)
+    else:
+        monkeypatch.setenv("PREFLIGHT_COMMAND", command)
+    assert "test files selected" in run_check(clone).stdout
+
+
+def test_full_ignores_delete_command(clone, monkeypatch):
+    monkeypatch.setenv("PREFLIGHT_COMMAND", "git push origin -d b")
+    assert "test files selected" in run_full(clone).stdout

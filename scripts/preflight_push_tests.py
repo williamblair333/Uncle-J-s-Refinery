@@ -4,6 +4,7 @@
 import math
 import os
 import re
+import shlex
 import subprocess
 import sys
 from pathlib import Path
@@ -14,10 +15,15 @@ GENERIC_NAMES = {
 }
 
 
-def git(*args):
+def git(*args, timeout=5):
     return subprocess.run(
-        ["git", *args], capture_output=True, stdin=subprocess.DEVNULL, timeout=5,
+        ["git", *args], capture_output=True, stdin=subprocess.DEVNULL, timeout=timeout,
     )
+
+
+# Network calls in the delete path. A real fetch from Gitea took 10 s on 12-12 (5 s refused every delete);
+# fetch + 2 ls-remote stay under the gate's 100 s timeout.
+NETWORK_TIMEOUT = {"fetch": 30, "ls-remote": 20}
 
 
 def find_base():
@@ -51,12 +57,26 @@ def changed_files(base):
     return changed
 
 
+# What scripts/doc_claims.py reads: these root docs plus docs/*.md, and its baseline. test_doc_claims checks every
+# doc, so it mentions none by name and plain reference matching never picked it (f30: #688 went red in CI).
+DOC_CLAIMS_SOURCES = ("README.md", "CLAUDE.md", "AGENTS.md")
+DOC_CLAIMS_BASELINE = Path("bench/doc-claims-baseline.txt")
+DOC_CLAIMS_TEST = Path("tests/test_doc_claims.py")
+
+
+def doc_claims_source(path):
+    return (path.as_posix() in DOC_CLAIMS_SOURCES or path == DOC_CLAIMS_BASELINE
+            or (path.parent == Path("docs") and path.suffix == ".md"))
+
+
 def select_tests(changed):
     tests = {path for path in Path("tests").glob("test_*.py") if path.is_file()}
     if Path("tests/conftest.py") in changed:
         return sorted(tests)
 
     selected = tests & changed
+    if DOC_CLAIMS_TEST in tests and any(doc_claims_source(path) for path in changed):
+        selected.add(DOC_CLAIMS_TEST)
     references = set()
     module_stems = set()
     for path in changed:
@@ -110,12 +130,115 @@ def venv_python():
     return None
 
 
+def delete_push(command):
+    """Recognize literal delete-only pushes. Reject shell syntax before shlex removes it."""
+    if not re.fullmatch(r"[a-zA-Z0-9_./:;& \t-]+", command):
+        return None
+    lexer = shlex.shlex(command, posix=True, punctuation_chars=";&")
+    lexer.whitespace_split = True
+    words = list(lexer)
+    cwd = Path(".")
+    directory = re.compile(r"[\w./][\w./-]*")
+    if len(words) >= 3 and words[0] == "cd" and words[2] in ("&&", ";"):
+        if not directory.fullmatch(words[1]):
+            return None
+        cwd = Path(words[1])
+        words = words[3:]
+    if words[:2] == ["git", "-C"] and len(words) >= 3:
+        if not directory.fullmatch(words[2]):
+            return None
+        cwd /= words[2]
+        words = ["git", *words[3:]]
+    if words[:2] != ["git", "push"]:
+        return None
+    args = words[2:]
+    quiet = args[0] if args and args[0] in ("--quiet", "-q") else None
+    if quiet:
+        args = args[1:]
+    if len(args) < 2 or not re.fullmatch(r"\w[\w.-]*", args[0]):
+        return None
+    remote, *refs = args
+    if refs[0] in ("--delete", "-d"):
+        refs = refs[1:]
+    elif quiet != "--quiet" and all(ref.startswith(":") for ref in refs):
+        refs = [ref[1:] for ref in refs]
+    else:
+        return None
+    names = [ref.removeprefix("refs/heads/") for ref in refs]
+    if not names:
+        return None
+    for name in names:
+        if not re.fullmatch(r"\w[\w./-]*", name) or name.startswith("refs/") or ".." in name:
+            return None
+        if any(not part or part.startswith(".") or part.endswith((".", ".lock"))
+               for part in name.split("/")):
+            return None
+    return cwd, remote, names
+
+
+def check_deletions(cwd, remote, names):
+    def run(*args):
+        result = git("-C", str(cwd), *args, timeout=NETWORK_TIMEOUT.get(args[0], 5))
+        if result.returncode and result.stderr:
+            print(os.fsdecode(result.stderr).strip(), file=sys.stderr)
+        return result
+
+    # Never wave through deleting a trunk: main is trivially "merged into main" (manager review of #696). Refuse the
+    # usual trunk names and whatever the remote says its default branch is.
+    protected = {"main", "master", "trunk", "production"}
+    head = run("ls-remote", "--symref", remote, "HEAD")
+    head.check_returncode()
+    for line in os.fsdecode(head.stdout).splitlines():
+        if line.startswith("ref: refs/heads/") and line.endswith("\tHEAD"):
+            protected.add(line.removeprefix("ref: refs/heads/").removesuffix("\tHEAD"))
+    for name in names:
+        if name in protected:
+            print(f"preflight push-tests: refusing to delete {name}: it's a protected trunk or the default branch")
+            return 1
+
+    run("fetch", "--quiet", remote).check_returncode()
+    # Fetch leaves stale tracking refs. Verify the advertised tips without pruning.
+    listing = run("ls-remote", "--heads", remote, "refs/heads/main",
+                  *(f"refs/heads/{name}" for name in names))
+    listing.check_returncode()
+    tips = {}
+    for line in os.fsdecode(listing.stdout).splitlines():
+        oid, ref = line.split()
+        tips[ref] = oid
+    if "refs/heads/main" not in tips:
+        print(f"preflight push-tests: missing {remote}/main", file=sys.stderr)
+        return 1
+    for name in ["main", *names]:
+        tip = tips.get(f"refs/heads/{name}")
+        if not tip:
+            print(f"preflight push-tests: refusing to delete {name}: not merged into {remote}/main")
+            return 1
+        tracked = run("rev-parse", "--verify", f"refs/remotes/{remote}/{name}")
+        tracked.check_returncode()
+        if os.fsdecode(tracked.stdout).strip() != tip:
+            print(f"preflight push-tests: stale tracking ref {remote}/{name}", file=sys.stderr)
+            return 1
+    for name in names:
+        result = run("merge-base", "--is-ancestor", f"refs/remotes/{remote}/{name}",
+                     f"refs/remotes/{remote}/main")
+        if result.returncode == 1:
+            print(f"preflight push-tests: refusing to delete {name}: not merged into {remote}/main")
+            return 1
+        result.check_returncode()
+    print(f"preflight push-tests: delete-only push of merged branches ({', '.join(names)}), no tests needed")
+    return 0
+
+
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
     full = argv == ["--full"]
     if argv and not full:
         print("usage: preflight_push_tests.py [--full]", file=sys.stderr)
         return 2
+    if not full and (command := os.environ.get("PREFLIGHT_COMMAND")):
+        deletion = delete_push(command)
+        if deletion:
+            return check_deletions(*deletion)
     # The hook sets cwd to the repo root, even when called from a subdirectory. Prefer the worktree's own .venv,
     # then the main repo's (worktrees usually have none, and system python3 may lack pytest).
     python = venv_python()

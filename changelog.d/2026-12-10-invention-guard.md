@@ -1,0 +1,2 @@
+- **Added:** Claude Code's invention guard blocks direct access to configured invention folders and recursive reads from their checkout or ancestor directories. The installer registers it for every tool call.
+- **Added:** A transcript replay benchmark reports guard denials by rule and measures hook subprocess latency.

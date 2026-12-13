@@ -180,6 +180,15 @@ if [[ -n "${AGY_SCRATCH:-}" ]]; then
     a+=(--bind "$scratch" "$scratch")
 fi
 
+# Headless edits=True surface-write clearance JSON, ro-bound into the jail's tmpfs /run.
+# Uncleared jobs get an empty ro-bound file at the same path so they cannot create one.
+if [[ -n "${AGY_SURFACE_CLEAR:-}" ]]; then
+    [[ -f "$AGY_SURFACE_CLEAR" && ! -L "$AGY_SURFACE_CLEAR" ]] || die "invalid AGY_SURFACE_CLEAR: $AGY_SURFACE_CLEAR"
+    a+=(--ro-bind "$AGY_SURFACE_CLEAR" /run/agy-surface-clear.json)
+else
+    a+=(--ro-bind "$ST/empty" /run/agy-surface-clear.json)
+fi
+
 # An agy somewhere other than ~/.local/bin (AGY_BIN).
 if [[ "$1" == /* && -e "$1" ]]; then
     a+=(--ro-bind "$(readlink -f "$1")" "$(readlink -f "$1")")

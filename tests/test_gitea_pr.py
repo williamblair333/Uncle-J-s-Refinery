@@ -42,6 +42,7 @@ class RecordedRequest:
 class FakeGiteaState:
     pr_responses: list[dict[str, Any]] = field(default_factory=list)
     status_responses: list[dict[str, Any]] = field(default_factory=list)
+    context_response: tuple[int, Any] = (503, None)
     contents_responses: dict[str, tuple[int, Any]] = field(default_factory=dict)
     branch_shas: dict[str, str] = field(default_factory=lambda: {"main": "base123"})
     branch_responses: dict[str, list[tuple[int, Any]]] = field(default_factory=dict)
@@ -137,6 +138,8 @@ class FakeGiteaServer:
                     if state.status_delays:
                         time.sleep(state.status_delays.pop(0))
                     self._send_json(200, state.next_status())
+                elif parsed.path == STATUS_PATH + "es":
+                    self._send_json(*state.context_response)
                 elif parsed.path.startswith("/api/v1/repos/o/r/branches/"):
                     ref = urllib.parse.unquote(parsed.path.removeprefix("/api/v1/repos/o/r/branches/"))
                     sha = state.branch_shas.get(ref)
@@ -307,6 +310,45 @@ def test_open_succeeds_and_prints_number() -> None:
     assert "99" in proc.stdout
 
 
+@pytest.mark.parametrize("duplicate", [False, True])
+def test_open_fork_head_is_resolved_on_origin_and_sent_to_upstream(tmp_path, duplicate, open_runbook):
+    clone, _ = _make_repo_with_branch(tmp_path, {"README.md": "guidance\n"})
+    upstream = tmp_path / "upstream.git"
+    _git(clone, "clone", "--bare", str(tmp_path / "origin.git"), str(upstream))
+    _git(clone, "remote", "add", "upstream", str(upstream))
+    _git(clone, "push", "origin", "feat/x")
+    _git(clone, "switch", "main")
+    _git(clone, "branch", "-D", "feat/x")
+
+    owner = "agent-bot" if duplicate else "other-owner"
+    pulls = [{"number": 7, "head": {"ref": "feat/x", "repo": {"full_name": f"{owner}/r"}}}]
+    proc, posts = open_runbook(clone, head="agent-bot:feat/x", open_pulls=pulls)
+
+    if duplicate:
+        assert proc.returncode == 1
+        assert "open PR already exists" in proc.stdout
+        assert not posts
+    else:
+        assert proc.returncode == 0, proc.stdout + proc.stderr
+        [post] = posts
+        assert post.path == "/api/v1/repos/o/r/pulls"
+        assert post.body["head"] == "agent-bot:feat/x"
+        assert post.body["base"] == "main"
+
+
+def test_open_fork_checks_install_files_in_pushed_head(tmp_path, open_runbook):
+    clone, _ = _make_repo_with_branch(tmp_path, {".claude/settings.json": "{}\n"})
+    _git(clone, "remote", "add", "upstream", str(tmp_path / "origin.git"))
+    _git(clone, "push", "origin", "feat/x")
+    _git(clone, "switch", "main")
+
+    proc, posts = open_runbook(clone, head="agent-bot:feat/x")
+
+    assert proc.returncode == 1
+    assert "no passing clean-machine gate" in proc.stdout
+    assert not posts
+
+
 def test_merge_success_pins_head_commit_id() -> None:
     state = FakeGiteaState(
         pr_responses=[{"number": 10, "state": "open", "mergeable": True, "head": {"sha": "deadbeef"}}],
@@ -381,7 +423,9 @@ def test_merge_no_ci_requires_listed_repo(no_ci_script: Path, allowlist: str | N
 def test_merge_no_ci_repo_allowlist_entries() -> None:
     config = SCRIPT_PATH.parent.parent / "config" / "gitea-no-ci-repos.txt"
     entries = {line.partition("#")[0].strip() for line in config.read_text(encoding="utf-8").splitlines()}
-    assert {"bill/autark", "bill/qf-voice"} <= entries
+    assert "bill/autark" in entries
+    # qf-voice has required QF review checks since 2026-12-10, so merges must wait for CI.
+    assert "bill/qf-voice" not in entries
 
 
 @pytest.mark.parametrize(
@@ -670,6 +714,55 @@ def test_merge_busy_reply(
     assert len(pr_reads) == 1 + sum(message is not None for message in messages)
 
 
+@pytest.mark.parametrize("ci_state", ["failure", "error", "warning"])
+def test_merge_when_ready_stops_before_next_pr_on_failed_ci(ci_state: str) -> None:
+    state = FakeGiteaState(
+        status_responses=[{"state": ci_state}, {"state": "success"}],
+        context_response=(200, [
+            {"context": "tests", "status": ci_state},
+            {"context": "lint", "status": "warning"},
+            {"context": "build", "status": "success"},
+            {"context": "build", "status": "failure"},
+        ]),
+    )
+    with FakeGiteaServer(state) as srv:
+        proc = run_cli(srv, "merge-when-ready", "1", "2", "--interval", "0", "--deadline", "60")
+    assert proc.returncode == 1
+    assert proc.stdout.strip() == f"PR #1: CI {ci_state}: tests, lint"
+    assert [(r.method, r.path) for r in state.requests] == [
+        ("GET", PR_PATH), ("GET", STATUS_PATH), ("GET", STATUS_PATH + "es"),
+    ]
+
+
+@pytest.mark.parametrize("ci_state", ["failure", "success"])
+def test_merge_when_ready_polls_pending_until_ci_finishes(ci_state: str) -> None:
+    state = FakeGiteaState(status_responses=[
+        {"state": "pending"},
+        {"state": ci_state, "statuses": [{"context": "build", "status": ci_state}]},
+        {"state": "success"},
+    ])
+    with FakeGiteaServer(state) as srv:
+        proc = run_cli(srv, "merge-when-ready", "1", "--interval", "0", "--deadline", "60")
+    assert sum(r.path == STATUS_PATH for r in state.requests) == 2
+    posts = [r.path for r in state.requests if r.method == "POST"]
+    if ci_state == "failure":
+        assert proc.returncode == 1
+        assert proc.stdout.strip() == "PR #1: CI failure: build"
+        assert posts == []
+    else:
+        assert proc.returncode == 0
+        assert posts == [MERGE_PATH]
+
+
+def test_merge_when_ready_reports_failure_even_when_contexts_unavailable() -> None:
+    state = FakeGiteaState(status_responses=[{"state": "failure"}, {"state": "success"}])
+    with FakeGiteaServer(state) as srv:
+        proc = run_cli(srv, "merge-when-ready", "1", "--interval", "0")
+    assert proc.returncode == 1
+    assert proc.stdout.strip() == "PR #1: CI failure"
+    assert not any(r.method == "POST" for r in state.requests)
+
+
 def test_merge_when_ready_polls_through_unmergeable_then_merges() -> None:
     state = FakeGiteaState(
         pr_responses=[
@@ -694,6 +787,16 @@ def test_wait_ci_deadline_0_exits_1() -> None:
         proc = run_cli(srv, "wait-ci", "sha999", "--deadline", "0")
     assert proc.returncode == 1
     assert "DEADLINE" in proc.stdout
+
+
+@pytest.mark.parametrize("ci_state, code", [("success", 0), ("failure", 1), ("error", 1), ("warning", 1)])
+def test_wait_ci_exit_code_matches_the_state(ci_state: str, code: int) -> None:
+    # f23 (2026-12-12): wait-ci printed "failure" and exited 0, so `wait-ci && merge` trusted a red CI.
+    state = FakeGiteaState(status_responses=[{"state": ci_state}])
+    with FakeGiteaServer(state) as srv:
+        proc = run_cli(srv, "wait-ci", "sha1", "--interval", "0", "--deadline", "5")
+    assert proc.stdout.splitlines()[0] == ci_state
+    assert proc.returncode == code
 
 
 def test_a_timeout_is_a_clean_error_not_a_traceback(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -738,7 +841,8 @@ def test_gate_refuses_install_sh_without_report(tmp_path: Path) -> None:
         f"refusing: this branch changes install, hook or settings files (install.sh) "
         f"and has no passing clean-machine gate for {head_sha[:7]}."
     ) in proc.stdout
-    assert "python3 features/product-quality/first_run_gate.py ." in proc.stdout
+    assert "Run: python3 features/product-quality/first_run_gate.py ., then open again." in proc.stdout
+    assert "just install-gate" not in proc.stdout
     assert not any(r.method == "POST" and r.path.endswith("/pulls") for r in state.requests)
 
 
@@ -878,6 +982,7 @@ def open_runbook(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[
     def open_pr(
         clone: Path, *, body_args: tuple[str, str] = ("--body", "Original body"),
         extra_env: dict[str, str] | None = None,
+        head: str = "feat/x", open_pulls: list[dict] | None = None,
     ) -> tuple[subprocess.CompletedProcess[str], list[RecordedRequest]]:
         posts = []
 
@@ -885,13 +990,13 @@ def open_runbook(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[
             if method == "POST" and path.endswith("/pulls"):
                 posts.append(RecordedRequest(method, path, f"token {token}", payload))
                 return 201, {"number": 42}, {}
-            if method == "GET" and "/compare/" in path:
+            if method == "GET" and "/compare/" in path and ":" not in head:
                 return 200, {"total_commits": 1}, {}
             if method == "GET" and path.endswith("/pulls?state=open"):
-                return 200, [], {}
+                return 200, open_pulls or [], {}
             pytest.fail(f"Unexpected request: {method} {path}")
 
-        argv = ["open", "--head", "feat/x", "--title", "T", *body_args]
+        argv = ["open", "--repo", "o/r", "--head", head, "--title", "T", *body_args]
         with monkeypatch.context() as patch:
             patch.chdir(clone)
             patch.setitem(main.__globals__, "api_request", api_request)

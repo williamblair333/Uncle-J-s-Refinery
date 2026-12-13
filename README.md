@@ -723,6 +723,18 @@ For upkeep, run `just` in this repo to list the commands. The common ones: `just
 - Traces show up in Langfuse within seconds of each turn.
 - Destructive commands are blocked before they run.
 
+### Context usage and session handoff
+
+Every reply opens with `context N%`; at 70% the session is told to wrap up and hand off.
+
+### Runbook
+
+- **Get inputs:** The Claude Code status line supplies context usage to `scripts/context_pct/statusline.py`, which saves it per session; the UserPromptSubmit hook `scripts/context_pct/prompt_hook.py` reads it; `scripts/context_pct/install_settings.py` (check / install / uninstall) writes both into `~/.claude/settings.json`. The prompt hook uses the latest reading for the same session. [Claude Code status line](https://code.claude.com/docs/en/statusline)
+- **Install:** From the main checkout (settings get this checkout's absolute paths; never a worktree), run `./install.sh` or `just doctor --fix --check context-pct`, then restart Claude Code. The installer adds the global prompt hook and appends `ctx N%` to any existing status line output.
+- **Configure:** Edit `config/context-pct.json` to change the 70% threshold, 600-second freshness limit, state directory, or handoff path. The state directory is relative to this checkout. Claude receives the handoff path as written.
+- **Verify:** Run `just doctor --check context-pct` to check registration. Once the status line has a reading, the next prompt asks Claude to start its reply with `context N%`. At or above the threshold, Claude is also asked to finish the current step, run `session-end-checklist`, write the handoff, and give William the restart line. Prompts with missing or stale readings receive no context instruction, including the first prompt in a new session. [Claude Code hooks reference](https://code.claude.com/docs/en/hooks#userpromptsubmit)
+- **Undo:** Run `python3 scripts/context_pct/install_settings.py uninstall` and restart Claude Code. This removes the prompt hook and restores the previous status-line command if one was configured.
+
 ### Per-project customization
 
 Put a `CLAUDE.md` in a repo's root to add to or override the global rules for that project. Put a `.claude/settings.local.json` there for project-only MCP servers, hooks or permissions.

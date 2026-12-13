@@ -1,0 +1,1 @@
+- Stack-alert approvals now run uv directly under the shared lock. Local upgrades sync inexactly by default. Operators can choose a checkout and opt into lockfile PRs.

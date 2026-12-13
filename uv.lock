@@ -667,8 +667,8 @@ wheels = [
 
 [[package]]
 name = "jcodemunch-mcp"
-version = "1.108.533"
-source = { git = "https://github.com/jgravelle/jcodemunch-mcp.git#42fde1355fc194f395f96aef2820008e19ee2a4d" }
+version = "1.108.535"
+source = { git = "https://github.com/jgravelle/jcodemunch-mcp.git#8ef85183c003172bee6bce3705b79893001cffce" }
 dependencies = [
     { name = "httpx" },
     { name = "mcp" },

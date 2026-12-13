@@ -1,0 +1,1 @@
+- `features/antigravity/README.md`: headless clearance described as root-scoped (no cwd check since #644); agy-scratch stays a surface.

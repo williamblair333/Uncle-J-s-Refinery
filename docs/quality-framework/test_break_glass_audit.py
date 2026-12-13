@@ -28,7 +28,7 @@ class BreakGlassAuditTests(unittest.TestCase):
         return {
             "number": number, "merged": True, "merged_at": self.merged_at,
             "merged_by": {"login": "merger"}, "base": {"ref": "main"},
-            "head": {"sha": f"sha{number}"}, **overrides,
+            "head": {"sha": f"sha{number}"}, "changed_files": 1, **overrides,
         }
 
     def api(self, path):
@@ -52,13 +52,19 @@ class BreakGlassAuditTests(unittest.TestCase):
                     ]
         if path == root + "/pulls?state=closed&limit=50&page=2":
             return [self.pr(6)]
+        if path == root + "/pulls?state=closed&limit=50&page=3":
+            return []
         for number in (1, 2, 3, 4, 6):
             if path == root + f"/pulls/{number}/files?limit=50&page=1":
                 return [{"filename": "uv.lock" if number == 1 else "ordinary.py"}]
+            if path == root + f"/pulls/{number}/files?limit=50&page=2":
+                return []
             if path == root + f"/commits/sha{number}/statuses?limit=50&page=1":
                 created_at = "2026-12-01T12:00:01Z" if number == 2 else self.merged_at
                 state_field = "status" if number == 4 else "state"
                 return [{"context": "ci/test", state_field: "success", "created_at": created_at}]
+            if path == root + f"/commits/sha{number}/statuses?limit=50&page=2":
+                return []
         self.fail(f"Unexpected API request {path}")
 
     def test_flags_separately_and_skips_clean_old_and_unmerged(self):
@@ -78,13 +84,157 @@ class BreakGlassAuditTests(unittest.TestCase):
             for record in records
         ] + ["4 flagged PR(s)"])
 
-    def status_flags(self, statuses, required=("ci/test",)):
+    def test_green_gate_on_changed_gate(self):
         endpoint = "/api/v1/repos/bill/spore"
-        responses = {f"{endpoint}/commits/sha1/statuses?limit=50&page=1": statuses}
+        finding = ("green gate on a PR that changed the gate "
+                   "(route B: the PR's own workflow judged it)")
+        workflow = ".gitea/workflows/qf-gate-b.yml"
+        context = "QF gate B / floor (pull_request)"
+        cases = (
+            (workflow, [("success", 0)], True),
+            (workflow, [("success", -1), ("failure", 0)], False),
+            ("src/x.py", [("success", 0)], False),
+            (".quality/gates/check.sh", [("success", 0)], True),
+            (workflow, [("success", 1)], False),
+            (workflow, [("success", 0), ("failure", 0)], "ambiguous"),
+        )
+        for path, statuses, expected in cases:
+            with self.subTest(path=path, statuses=statuses):
+                responses = {
+                    f"{endpoint}/branch_protections": [],
+                    f"{endpoint}/pulls?state=closed&limit=50&page=1": [self.pr(1, changed_files=2)],
+                    f"{endpoint}/pulls?state=closed&limit=50&page=2": [],
+                    f"{endpoint}/pulls/1/files?limit=50&page=1": [{"filename": "README.md"}],
+                    f"{endpoint}/pulls/1/files?limit=50&page=2": [{"filename": path}],
+                    f"{endpoint}/pulls/1/files?limit=50&page=3": [],
+                    f"{endpoint}/commits/sha1/statuses?limit=50&page=1": [
+                        {"context": context, "status": state, "updated_at": self.merged_at,
+                         "target_url": "https://gitea.example/actions/runs/5", "description": "Gate floor",
+                         "created_at": {-1: "2026-12-01T11:59:59Z", 0: self.merged_at,
+                                        1: "2026-12-01T12:00:01Z"}[offset]}
+                        for state, offset in statuses
+                    ],
+                    f"{endpoint}/commits/sha1/statuses?limit=50&page=2": [],
+                }
+                args = self.args.copy()
+                args[3] = "spore"
+                for contexts, matches in (
+                    ([], True), (["unrelated/*"], False), (["unrelated/*", "QF gate B / floor*"], True),
+                ):
+                    overrides = [part for glob in contexts for part in ("--gate-context", glob)]
+                    with redirect_stdout(StringIO()):
+                        self.assertEqual(break_glass_audit.main(args + overrides,
+                                                               api=responses.__getitem__), 0)
+                    entries = json.loads(self.output.read_text())
+                    label = "workflow changed" if path == workflow else "judge bundle changed"
+                    expected_flags = []
+                    if expected and matches:
+                        expected_flags = ([f"ambiguous_status: {context}"] if expected == "ambiguous"
+                                          else [f"{finding}: {label}: {path}"])
+                    self.assertEqual([flag for entry in entries for flag in entry["flags"]],
+                                     expected_flags)
+
+    def gate_change(self, files, *, changed_files=1, closed_total=None, extra_args=()):
+        endpoint = "/api/v1/repos/bill/spore"
+        responses = {
+            f"{endpoint}/branch_protections": [],
+            f"{endpoint}/pulls?state=closed&limit=50&page=1": [
+                self.pr(1, changed_files=changed_files),
+            ],
+            f"{endpoint}/pulls/1": {"changed_files": 1},
+            f"{endpoint}/pulls/1/files?limit=50&page=1": files,
+            f"{endpoint}/commits/sha1/statuses?limit=50&page=1": [
+                {"context": "custom / check", "status": "success", "created_at": self.merged_at,
+                 "updated_at": self.merged_at, "target_url": "https://gitea.example/actions/runs/9",
+                 "description": "Passed"},
+            ],
+        }
+        headers = {}
+
+        def api(path):
+            headers.clear()
+            if closed_total is not None and path == f"{endpoint}/pulls?state=closed&limit=50&page=1":
+                headers["x-total-count"] = str(closed_total)
+            return responses.get(path, []) if "page=2" in path else responses[path]
+
+        config = self.directory / "contexts.txt"
+        config.write_text("other/spore\tignored/*\nbill/spore\tunused/*\nbill/spore\tcustom / *\n")
+        args = self.args.copy()
+        args[3] = "spore"
+        with redirect_stdout(StringIO()):
+            code = break_glass_audit.main(
+                args + ["--gate-contexts-file", str(config), *extra_args],
+                api=api, response_headers=headers,
+            )
+        self.assertEqual(code, 0)
+        return json.loads(self.output.read_text())
+
+    def test_rename_evidence_uses_both_paths(self):
+        for previous, current, label, evidence in (
+            (".gitea/workflows/x.yml", "docs/x.yml", "workflow changed", ".gitea/workflows/x.yml"),
+            ("docs/check.sh", ".quality/gates/check.sh", "judge bundle changed", ".quality/gates/check.sh"),
+            (".gitea/CODEOWNERS", "docs/CODEOWNERS", "other .gitea path", ".gitea/CODEOWNERS"),
+        ):
+            with self.subTest(previous=previous, current=current):
+                entry, = self.gate_change([{"previous_filename": previous, "filename": current}])
+                finding, = entry["findings"]
+                self.assertEqual(finding["kind"], "green-gate-change")
+                self.assertIn(f"{label}: {evidence}", finding["message"])
+
+    def test_incomplete_file_and_closed_pr_coverage(self):
+        summary, entry = self.gate_change([{"filename": "docs/x.yml"}], changed_files=2, closed_total=3)
+        self.assertIsNone(summary["pr"])
+        self.assertEqual(summary["flags"], ["incomplete coverage: closed PR listing returned 1 of 3"])
+        self.assertEqual(entry["pr"], 1)
+        self.assertEqual(entry["flags"], ["incomplete coverage: changed-file listing returned 1 of 2"])
+
+    def test_file_count_falls_back_to_pr_details(self):
+        entry, = self.gate_change([], changed_files=None)
+        self.assertEqual(entry["flags"], ["incomplete coverage: changed-file listing returned 0 of 1"])
+
+    def test_explicit_ack_matches_repo_pr_head_and_kind(self):
+        acks = self.directory / "acks.jsonl"
+        key = {"repo": "bill/spore", "pr": 1, "head_sha": "sha1", "kind": "green-gate-change"}
+        files = [{"filename": ".quality/gates/check.sh"}]
+        for field, wrong in (("repo", "other/spore"), ("pr", 2), ("head_sha", "old"), ("kind", "raw_merge")):
+            with self.subTest(field=field):
+                acks.write_text(json.dumps({**key, field: wrong}) + "\n")
+                entry, = self.gate_change(files, extra_args=("--acks", str(acks)))
+                self.assertEqual(entry["acknowledged"], [])
+                self.assertEqual(entry["findings"][0]["kind"], "green-gate-change")
+        acks.write_text(json.dumps(key) + "\n")
+        entry, = self.gate_change(files, changed_files=2, extra_args=("--acks", str(acks)))
+        self.assertEqual([f["kind"] for f in entry["acknowledged"]], ["green-gate-change"])
+        self.assertEqual([f["kind"] for f in entry["findings"]], ["incomplete coverage"])
+
+    def test_approved_gate_change_requires_successful_break_glass_record_for_repo_and_pr(self):
+        log = self.directory / "break-glass.log"
+        record = {"repo": "bill/spore", "pr": 1, "head_sha": "logged-head",
+                  "merge_result": {"merged": True}}
+        files = [{"filename": ".quality/gates/check.sh"}]
+        for wrong in ({"repo": "other/spore"}, {"pr": 2}, {"merge_result": {"merged": False}}):
+            with self.subTest(wrong=wrong):
+                log.write_text(json.dumps({**record, **wrong}) + "\n")
+                entry, = self.gate_change(files)
+                self.assertEqual(entry["acknowledged"], [])
+        log.write_text(json.dumps(record) + "\n")
+        entry, = self.gate_change(files)
+        self.assertEqual(entry["flags"], [])
+        finding, = entry["acknowledged"]
+        self.assertEqual(finding["kind"], "approved-gate-change")
+        self.assertIn("judge bundle changed", finding["message"])
+
+    def status_flags(self, statuses, required=("ci/test",), scoped=(), page_size=10):
+        endpoint = "/api/v1/repos/bill/spore"
+        pages = [statuses[i:i + page_size] for i in range(0, len(statuses), page_size)]
+        responses = {
+            f"{endpoint}/commits/sha1/statuses?limit=50&page={page}": items
+            for page, items in enumerate([*pages, []], 1)
+        }
         return break_glass_audit.flags_for(
             responses.__getitem__, endpoint, self.pr(1),
             {"enable_status_check": True, "status_check_contexts": list(required)},
-            break_glass_audit.timestamp(self.merged_at), set(),
+            break_glass_audit.timestamp(self.merged_at), set(), scoped,
         )
 
     def test_missing_status_when_required_check_succeeds_after_merge(self):
@@ -118,6 +268,8 @@ class BreakGlassAuditTests(unittest.TestCase):
                 {"filename": ".gitea/workflows-backup/ci.yml"},
             ],
         }
+        for number in (1, 2):
+            responses[f"{endpoint}/pulls/{number}/files?limit=50&page=2"] = []
         rule = {"protected_file_patterns": ".gitea/workflows/**"}
         for number, expected in ((1, ["protected_file"]), (2, [])):
             with self.subTest(pr=number):
@@ -199,10 +351,100 @@ class BreakGlassAuditTests(unittest.TestCase):
         before_cutoff = "2026-12-06T23:59:59Z"
         pr = self.pr(12, merged_at=before_cutoff, merge_commit_sha="merge12")
         flags = break_glass_audit.flags_for(
-            Mock(side_effect=AssertionError("should not fetch commit before cutoff")),
+            Mock(return_value={"commit": {"message": "Unmarked historical merge"}}),
             endpoint, pr, {}, break_glass_audit.timestamp(before_cutoff), set(),
         )
         self.assertEqual(flags, [])
+
+    def canary_audit(self, *, owner="qf-canary", success_at=None, bootstrap=False):
+        self.merged_at = "2026-12-07T14:00:00Z"
+        repo = "qf-a2-canary-gates"
+        context = f"qf-canary/{repo}: QF gate / floor (pull_request)"
+        glob = f"qf-canary/{repo}: QF gate / *"
+        endpoint = f"/api/v1/repos/{owner}/{repo}"
+        statuses = [{"context": context, "state": "failure", "created_at": "2026-12-07T13:59:58Z"}]
+        if success_at:
+            statuses.append({"context": context, "state": "success", "created_at": success_at})
+        pr = self.pr(2, merge_commit_sha="merge2", changed_files=0)
+        responses = {
+            f"{endpoint}/branch_protections": [{"rule_name": "main", "status_check_contexts": []}],
+            f"{endpoint}/pulls?state=closed&limit=50&page=1": [pr],
+            f"{endpoint}/pulls?state=closed&limit=50&page=2": [],
+            f"{endpoint}/pulls/2/files?limit=50&page=1": [],
+            f"{endpoint}/git/commits/merge2": {
+                "commit": {"message": "Merged-by: gate_bootstrap.py\nReason: Fix the gate"
+                           if bootstrap else "Merged-by: gitea_pr.py"}
+            },
+        }
+        if owner == "qf-canary":
+            responses[f"{endpoint}/commits/sha2/statuses?limit=50&page=1"] = statuses
+            responses[f"{endpoint}/commits/sha2/statuses?limit=50&page=2"] = []
+        args = ["--owner", owner, "--repos", repo, "--since", "2026-12-07",
+                "--records", str(self.records), "--json", str(self.output),
+                "--scoped-required", f"qf-canary={glob}", "--scoped-required", "other-org=ignored/*"]
+        with redirect_stdout(StringIO()):
+            self.assertEqual(break_glass_audit.main(args, api=responses.__getitem__), 0)
+        return json.loads(self.output.read_text())
+
+    def test_scoped_glob_requires_success_by_merge_time(self):
+        for success_at in (None, "2026-12-07T13:59:59Z", "2026-12-07T14:00:01Z"):
+            with self.subTest(success_at=success_at):
+                flagged = self.canary_audit(success_at=success_at)
+                if success_at == "2026-12-07T13:59:59Z":
+                    self.assertEqual(flagged, [])
+                else:
+                    entry, = flagged
+                    self.assertEqual(entry["pr"], 2)
+                    self.assertEqual(entry["flags"], [
+                        "missing_status: qf-canary/qf-a2-canary-gates: QF gate / *",
+                    ])
+
+    def test_scoped_glob_uses_latest_status(self):
+        for earlier, later in (("success", "failure"), ("failure", "success")):
+            with self.subTest(later=later):
+                self.assertEqual(self.status_flags([
+                    {"context": "gate/floor", "state": earlier, "created_at": "2026-12-01T11:59:59Z"},
+                    {"context": "gate/floor", "state": later, "created_at": self.merged_at},
+                ], required=(), scoped=("gate/*",)), ["missing_status: gate/*"] if later == "failure" else [])
+
+    def test_scoped_glob_requires_each_matching_context(self):
+        self.assertEqual(self.status_flags([
+            {"context": "gate/floor", "state": "success", "created_at": self.merged_at},
+            {"context": "gate/lint", "state": "failure", "created_at": self.merged_at},
+        ], required=(), scoped=("gate/*",)), ["missing_status: gate/*"])
+
+    def test_scoped_glob_flags_conflicting_states_at_newest_timestamp(self):
+        self.assertEqual(self.status_flags([
+            {"context": "gate/floor", "state": "success", "created_at": self.merged_at},
+            {"context": "gate/floor", "state": "failure", "created_at": "2026-12-01T07:00:00-05:00"},
+        ], required=(), scoped=("gate/*",)), ["ambiguous_status: gate/floor"])
+
+    def test_status_pagination_continues_past_capped_pages(self):
+        statuses = [
+            {"context": f"other/{i}", "state": "success", "created_at": self.merged_at}
+            for i in range(20)
+        ]
+        statuses.append({"context": "gate/floor", "state": "success", "created_at": self.merged_at})
+        self.assertEqual(self.status_flags(statuses, required=(), scoped=("gate/*",)), [])
+
+    def test_scoped_glob_does_not_apply_to_other_owner(self):
+        self.assertEqual(self.canary_audit(owner="other-owner"), [])
+
+    def test_bootstrap_merge_marker_and_matching_record(self):
+        entry, = self.canary_audit(bootstrap=True)
+        self.assertIn("gate_bootstrap", entry["flags"])
+        self.assertNotIn("raw_merge", entry["flags"])
+        self.assertNotIn("break_glass_record", entry)
+        record = {
+            "kind": "gate-bootstrap", "owner": "qf-canary", "repo": "qf-a2-canary-gates",
+            "pr": 2, "head": "sha2", "merged": True, "rule_restored": True, "reason": "Fix the gate",
+        }
+        (self.directory / "break-glass.log").write_text(
+            json.dumps(record) + "\n" + json.dumps({**record, "head": "other-head"}) + "\n"
+        )
+        entry, = self.canary_audit(bootstrap=True)
+        self.assertIn("break_glass_record", entry["flags"])
+        self.assertEqual(entry["break_glass_record"], record)
 
 
 if __name__ == "__main__":

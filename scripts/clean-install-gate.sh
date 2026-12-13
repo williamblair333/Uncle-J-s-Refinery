@@ -29,6 +29,10 @@ if [[ "${1:-}" == "--inside" ]]; then
     # documented fallback for the pysqlite3 build; cron supplies `crontab`.
     apt-get install -y -qq python3 git curl ca-certificates jq cron build-essential \
         >/dev/null
+    # The uv cache is the host volume the previous run chowned back to the host user;
+    # git (inside uv's git cache) refuses a repo owned by another uid ("dubious
+    # ownership"), so every run after the first failed. Take it back for this run.
+    chown -R 0:0 /root/.cache/uv
     mkdir -p /root/Uncle-J-s-Refinery
     tar -xf /gate/src.tar -C /root/Uncle-J-s-Refinery
     cd /root/Uncle-J-s-Refinery

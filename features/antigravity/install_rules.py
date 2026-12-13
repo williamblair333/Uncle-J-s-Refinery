@@ -33,7 +33,8 @@ CAP = 24_000          # agy's per-rule character cap (rules.go, agy 1.5.15)
 
 
 def render_policy(text: str) -> str:
-    """CLAUDE.md as agy gets it: no HTML comments, no install note for ~/.claude."""
+    """CLAUDE.md as agy gets it: no claude-only regions, no HTML comments, no install note for ~/.claude."""
+    text = re.sub(r"^<!-- claude-only -->.*?^<!-- /claude-only -->\n?", "", text, flags=re.M | re.S)
     text = re.sub(r"<!--.*?-->", "", text, flags=re.S)
     text = re.sub(r"\n\*Install / verify.*?reverted\.\*\*?\*?\n", "\n", text, flags=re.S)
     return re.sub(r"\n{3,}", "\n\n", text).rstrip("\n") + "\n"

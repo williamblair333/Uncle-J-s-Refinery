@@ -1,5 +1,7 @@
 """Exercise the nightly drift audit against local Gitea, runner, and alert stubs."""
 
+from base64 import b64encode
+from io import BytesIO
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
@@ -12,6 +14,8 @@ import subprocess
 import sys
 from threading import Thread
 from types import SimpleNamespace
+from urllib.error import HTTPError
+from urllib.parse import urlsplit
 
 import pytest
 
@@ -29,6 +33,10 @@ def audit(tmp_path):
     for name in ("qf_drift_audit.py", "qf-drift-audit.sh"):
         shutil.copy(ROOT / "scripts" / name, scripts)
 
+    config = tmp_path / "config"
+    config.mkdir()
+    (config / "qf-drift-vendored.txt").touch()
+    (config / "qf-drift-mirrors.txt").touch()
     requests = []
     rules = {
         repo: [dict(
@@ -59,6 +67,7 @@ def audit(tmp_path):
     )
     log = tmp_path / "state" / "qf-drift-audit.log"
     baseline = state / "drift-baseline"
+    alerted = state / "alerted-findings.txt"
 
     def run(*args, wrapper=False):
         argv = ["bash", str(scripts / "qf-drift-audit.sh")] if wrapper else [
@@ -68,8 +77,8 @@ def audit(tmp_path):
             [*argv, *args], cwd=tmp_path, env=env, capture_output=True, text=True, timeout=10,
         )
         assert TOKEN not in result.stdout + result.stderr
-        for path in [log, alerts, *baseline.rglob("*.json"), baseline / "runners.txt"]:
-            if path.exists():
+        for path in [log, alerts, alerted, *baseline.rglob("*.json"), baseline / "runners.txt"]:
+            if path.is_file():
                 assert TOKEN not in path.read_text()
         return result
 
@@ -81,7 +90,7 @@ def audit(tmp_path):
     return SimpleNamespace(
         run=run, seed=seed, rules=rules, requests=requests, failures=failures,
         runners=runners, command=command, baseline=baseline, alerts=alerts, log=log,
-        env=env, root=tmp_path,
+        env=env, root=tmp_path, alerted=alerted,
     )
 
 
@@ -156,7 +165,7 @@ def test_rule_added_and_removed(audit, gitea):
     audit.rules["spore"][1] = {"rule_name": "develop"}
     result = audit.run()
     assert result.returncode == 1
-    assert result.stdout.splitlines() == ["spore develop: rule added", "spore release: rule removed"]
+    assert result.stdout.splitlines() == ["NEW: spore develop: rule added", "NEW: spore release: rule removed"]
 
 
 def test_set_reordering(audit, gitea):
@@ -189,7 +198,7 @@ def test_runner_added(audit, gitea):
         rows.write("2|new-runner|42|0|private-label\n")
     result = audit.run()
     assert result.returncode == 1
-    assert result.stdout == "runners: +1 -0 (names: new-runner)\n"
+    assert result.stdout == "NEW: runners: +1 -0 (names: new-runner)\n"
 
 
 def test_http_error(audit, gitea):
@@ -236,6 +245,104 @@ def test_wrapper_alerts_once_and_check_and_update_are_quiet(audit, gitea):
     assert audit.alerts.read_text() == message + "\0"
 
 
+def read_alerts(audit):
+    *messages, end = audit.alerts.read_text().split("\0")
+    assert end == ""
+    return messages
+
+
+def test_new_finding_alerts_once_then_persists(audit, gitea):
+    audit.seed()
+    audit.rules["spore"][0]["enable_status_check"] = False
+    assert audit.run(wrapper=True).returncode == 1
+    first, = read_alerts(audit)
+    assert first.startswith("QF drift audit: spore main: changed keys:")
+    assert "NEW: " not in first
+
+    assert audit.run(wrapper=True).returncode == 1
+    previous, second = read_alerts(audit)
+    assert previous == first
+    assert second.startswith("QF drift audit: DRIFT persists: 1 finding(s)")
+
+
+def test_only_the_new_finding_alerts(audit, gitea):
+    audit.seed()
+    audit.rules["spore"][0]["enable_status_check"] = False
+    assert audit.run(wrapper=True).returncode == 1
+    first, = read_alerts(audit)
+    assert first.startswith("QF drift audit: spore main: changed keys:")
+
+    with audit.runners.open("a") as rows:
+        rows.write("2|new-runner|42|0|private-label\n")
+    assert audit.run(wrapper=True).returncode == 1
+    previous, second = read_alerts(audit)
+    assert previous == first
+    assert second.startswith("QF drift audit: runners: +1")
+    assert "spore" not in second
+
+
+def test_resolved_then_recurring_alerts_again(audit, gitea):
+    audit.seed()
+    main = audit.rules["spore"][0]
+    main["enable_status_check"] = False
+    assert audit.run(wrapper=True).returncode == 1
+    first, = read_alerts(audit)
+    assert audit.alerted.is_file()
+
+    main["enable_status_check"] = True
+    assert audit.run(wrapper=True).returncode == 0
+    assert read_alerts(audit) == [first]
+    assert not audit.alerted.exists()
+
+    main["enable_status_check"] = False
+    result = audit.run(wrapper=True)
+    assert result.returncode == 1
+    assert result.stdout.startswith("NEW: spore main: changed keys:")
+    previous, recurring = read_alerts(audit)
+    assert previous == first
+    assert recurring.startswith("QF drift audit: spore main: changed keys:")
+
+
+def test_check_and_update_leave_state_alone(audit, gitea):
+    audit.seed()
+    audit.rules["spore"][0]["enable_status_check"] = False
+    result = audit.run("--check")
+    assert result.returncode == 1
+    assert "spore main: changed keys:" in result.stdout
+    assert "NEW: " not in result.stdout
+    assert not audit.alerted.exists()
+
+    audit.alerted.write_text("previous finding\n")
+    audit.seed()
+    assert audit.alerted.read_text() == "previous finding\n"
+
+
+def test_more_than_ten_new_findings_are_capped(audit, gitea):
+    audit.seed()
+    branches = [f"release-{i:02}" for i in range(12)]
+    audit.rules["spore"].extend({"rule_name": name} for name in branches)
+    result = audit.run(wrapper=True)
+    assert result.returncode == 1
+    assert result.stdout.splitlines() == [f"NEW: spore {name}: rule added" for name in branches]
+    messages = read_alerts(audit)
+    assert len(messages) == 11
+    for name, message in zip(branches[:10], messages):
+        assert message.startswith(f"QF drift audit: spore {name}: rule added")
+    assert messages[-1] == "QF drift audit: 2 more new findings… Log: state/qf-drift-audit.log"
+
+
+def test_state_unwritable_alerts_everything(audit, gitea):
+    audit.seed()
+    audit.rules["spore"][0]["enable_status_check"] = False
+    audit.alerted.mkdir()
+    result = audit.run()
+    assert result.returncode == 1
+    assert result.stdout.startswith("NEW: spore main")
+    assert result.stdout.splitlines()[-1] == (
+        "alerted-findings state could not be written; every finding counts as new"
+    )
+
+
 def test_wrapper_print_cron(audit):
     result = audit.run("--print-cron", wrapper=True)
     assert result.returncode == 0
@@ -278,7 +385,6 @@ def test_main_wins_over_master_and_missing_names_all_targets(audit, gitea):
 
 def test_config_file_selects_baseline_repos(audit, gitea):
     config = audit.root / "config"
-    config.mkdir()
     (config / "qf-drift-repos.txt").write_text("# locked repos\nspore\njigsaw # note\n")
     audit.env.pop("QF_DRIFT_REPOS", None)
     audit.rules["jigsaw"] = [dict(audit.rules["spore"][0])]
@@ -296,7 +402,6 @@ def test_config_file_selects_baseline_repos(audit, gitea):
 
 def test_env_repo_list_overrides_config_file(audit, gitea):
     config = audit.root / "config"
-    config.mkdir()
     (config / "qf-drift-repos.txt").write_text("jigsaw\n")
     audit.rules["jigsaw"] = [dict(audit.rules["spore"][0])]
     audit.env["QF_DRIFT_REPOS"] = f"{REFINERY},spore"
@@ -310,7 +415,6 @@ def test_env_repo_list_overrides_config_file(audit, gitea):
 
 def test_comments_only_config_falls_back_to_default_repos(audit, gitea):
     config = audit.root / "config"
-    config.mkdir()
     (config / "qf-drift-repos.txt").write_text("# locked repos\n  # no entries\n")
     audit.env.pop("QF_DRIFT_REPOS", None)
 
@@ -330,3 +434,204 @@ def test_real_config_lists_35_unique_valid_repos(monkeypatch):
     assert len(repos) == len(set(repos)) == 35  # the 34 forge-locked repos + mtw2-public
     assert all(re.fullmatch(r"[A-Za-z0-9_.-]+", repo) for repo in repos)
     assert {REFINERY, "spore", "jigsaw"} <= set(repos)
+
+
+@pytest.mark.parametrize(("vendor", "expected", "code"), [
+    ({"check.sh": b"reference", "lib/a.py": b"helper"}, "no drift", 0),
+    ({"check.sh": b"other", "lib/a.py": b"helper"}, "changed: check.sh", 1),
+    ({"check.sh": b"reference", "lib/a.py": b"helper", "extra": b""}, "added: extra", 1),
+    ({"check.sh": b"reference"}, "removed: lib/a.py", 1),
+    ({"check.sh": ("100644", b"reference"), "lib/a.py": b"helper"},
+     "changed: check.sh (mode 100755 -> 100644)", 1),
+    ({"check.sh": ("120000", b"reference"), "lib/a.py": b"helper"},
+     "changed: check.sh (mode 100755 -> 120000)", 1),
+    ({}, "not vendored yet", 0),
+    ({}, "removed: check.sh, lib/a.py", 1),
+])
+def test_vendored_gates(audit, monkeypatch, capsys, vendor, expected, code):
+    api = {
+        f"/api/v1/repos/bill/{repo}/branch_protections": rules
+        for repo, rules in audit.rules.items()
+    }
+
+    def open_request(request, timeout):
+        assert request.get_method() == "GET"
+        assert request.get_header("Authorization") == f"token {TOKEN}"
+        url = urlsplit(request.full_url)
+        path = url.path + ("?" + url.query if url.query else "")
+        return BytesIO(json.dumps(api[path]).encode())
+
+    for key, value in audit.env.items():
+        monkeypatch.setenv(key, value)
+    monkeypatch.delenv("QF_DRIFT_REPOS", raising=False)
+    script = audit.root / "scripts/qf_drift_audit.py"
+    main = runpy.run_path(str(script))["main"]
+    monkeypatch.setitem(main.__globals__, "build_opener", lambda _: SimpleNamespace(open=open_request))
+    monkeypatch.setattr(sys, "argv", [str(script), "--update-baseline"])
+    assert main() == 0
+    capsys.readouterr()
+    for repo, subpath, files in (
+        (f"bill/{REFINERY}", "docs/quality-framework/gates",
+         {"lib/a.py": b"helper", "check.sh": b"reference"}),
+        ("qf-canary/qf-restore-canary", "custom/gates", vendor),
+    ):
+        endpoint = f"/api/v1/repos/{repo}/git"
+        entries = []
+        for index, (path, content) in enumerate(files.items()):
+            sha = str(index)
+            mode = "100755" if path.endswith(".sh") else "100644"
+            if isinstance(content, tuple):
+                mode, content = content
+            entries.append({"path": f"{subpath}/{path}", "type": "blob", "sha": sha, "mode": mode})
+            api[f"{endpoint}/blobs/{sha}"] = {
+                "encoding": "base64", "content": b64encode(content).decode(),
+            }
+        tree_path = f"{endpoint}/trees/main?recursive=1"
+        if repo == f"bill/{REFINERY}":
+            api[tree_path] = {"tree": entries[:1], "truncated": True, "sha": "tree", "page": 1}
+            api[f"{tree_path}&page=2"] = {
+                "tree": entries[1:], "truncated": False, "sha": "tree", "page": 2,
+            }
+        else:
+            api[tree_path] = {"tree": entries, "truncated": False}
+    target = "qf-canary/qf-restore-canary=custom/gates"
+    if not vendor and code:
+        config = audit.root / "config"
+        (config / "qf-drift-vendored.txt").write_text(f"{target}\n")
+        monkeypatch.setattr(sys, "argv", [str(script)])
+    else:
+        monkeypatch.setattr(sys, "argv", [str(script), "--vendored", target])
+    assert main() == code
+    output = capsys.readouterr().out
+    assert expected in output
+    assert "reference" not in output and "other" not in output
+    if code:
+        assert "vendored gate mismatch" in output
+
+
+@pytest.mark.parametrize("unreadable", [False, True])
+def test_missing_or_unreadable_vendored_manifest_alerts(audit, unreadable):
+    manifest = audit.root / "config/qf-drift-vendored.txt"
+    manifest.unlink()
+    if unreadable:
+        manifest.mkdir()
+    result = audit.run(wrapper=True)
+    assert result.returncode == 1
+    assert "config/qf-drift-vendored.txt unreadable" in audit.alerts.read_text()
+    assert "FAIL findings=0" in audit.log.read_text()
+
+
+def test_unreadable_governed_repo_is_an_audit_error(audit, monkeypatch, capsys):
+    target = "qf-canary/qf-restore-canary"
+    (audit.root / "config/qf-drift-vendored.txt").write_text(target + "\n")
+    source = f"/api/v1/repos/bill/{REFINERY}/git"
+    api = {
+        **{f"/api/v1/repos/bill/{repo}/branch_protections": rules
+           for repo, rules in audit.rules.items()},
+        f"{source}/trees/main": {
+            "tree": [{"path": "docs/quality-framework/gates/check.sh", "type": "blob",
+                      "sha": "ref", "mode": "100755"}], "truncated": False,
+        },
+        f"{source}/blobs/ref": {"encoding": "base64", "content": "YQ=="},
+    }
+
+    def open_request(request, timeout):
+        path = urlsplit(request.full_url).path
+        if path == f"/api/v1/repos/{target}/git/trees/main":
+            raise HTTPError(request.full_url, 403, "Forbidden", {}, BytesIO())
+        return BytesIO(json.dumps(api[path]).encode())
+
+    for key, value in audit.env.items():
+        monkeypatch.setenv(key, value)
+    monkeypatch.delenv("QF_DRIFT_REPOS", raising=False)
+    script = audit.root / "scripts/qf_drift_audit.py"
+    main = runpy.run_path(str(script))["main"]
+    monkeypatch.setitem(main.__globals__, "build_opener", lambda _: SimpleNamespace(open=open_request))
+    monkeypatch.setattr(sys, "argv", [str(script), "--update-baseline"])
+    assert main() == 0
+    capsys.readouterr()
+
+    monkeypatch.setattr(sys, "argv", [str(script)])
+    assert main() == 1
+    assert capsys.readouterr().out.strip() == f"{target} main gate files unreadable: HTTP 403"
+    assert "FAIL findings=0" in audit.log.read_text()
+
+
+@pytest.fixture
+def mirrors(audit, monkeypatch, capsys):
+    for key, value in audit.env.items():
+        monkeypatch.setenv(key, value)
+    monkeypatch.delenv("QF_DRIFT_REPOS", raising=False)
+    script = audit.root / "scripts/qf_drift_audit.py"
+    main = runpy.run_path(str(script))["main"]
+    api = {f"/api/v1/repos/bill/{repo}/branch_protections": rules
+           for repo, rules in audit.rules.items()}
+
+    def open_request(request, timeout):
+        assert request.get_method() == "GET"
+        assert request.get_header("Authorization") == f"token {TOKEN}"
+        url = urlsplit(request.full_url)
+        path = url.path + ("?" + url.query if url.query else "")
+        audit.requests.append(path)
+        response = api[path]
+        if isinstance(response, int):
+            raise HTTPError(request.full_url, response, TOKEN, {}, BytesIO(TOKEN.encode()))
+        return BytesIO(json.dumps(response).encode())
+
+    monkeypatch.setitem(main.__globals__, "build_opener", lambda _: SimpleNamespace(open=open_request))
+    monkeypatch.setattr(sys, "argv", [str(script), "--update-baseline"])
+    assert main() == 0
+    capsys.readouterr()
+    monkeypatch.setattr(sys, "argv", [str(script)])
+
+    def check(live, listed, config="team/project # enrolled"):
+        (audit.root / "config/qf-drift-mirrors.txt").write_text("# repos\n" + config)
+        base = "/api/v1/repos/team/project"
+        api[base + "/push_mirrors"] = live if isinstance(live, int) else [
+            {"remote_address": address} for address in live]
+        api[base + "/contents/.quality/mirrors.txt?ref=main"] = (
+            listed if isinstance(listed, int) else {"content": b64encode(listed.encode()).decode()})
+        code = main()
+        output = capsys.readouterr()
+        assert TOKEN not in output.out + output.err + audit.log.read_text()
+        return code, output.out.strip()
+
+    return check
+
+
+def test_equal_mirrors(mirrors):
+    assert mirrors(["github.com/x/y", "git.org/a/b"], "git.org/a/b\ngithub.com/x/y") == (0, "no drift")
+
+
+def test_mirror_normalization_and_comments(mirrors):
+    live = ["https://user:tok@GitHub.COM/X/Y.git/"]
+    assert mirrors(live, "\n # ignore\ngithub.com/X/Y # note\ngithub.com/X/Y\n") == (0, "no drift")
+    assert mirrors(live, "github.com/x/y") == (
+        1, "NEW: mirror drift team/project: live not in mirrors.txt: github.com/X/Y; listed but not live: github.com/x/y")
+
+
+@pytest.mark.parametrize("listed", ["", 404])
+def test_live_mirror_missing_from_file(audit, mirrors, listed):
+    assert mirrors(["https://user:tok@GitHub.com/x/y.git/"], listed) == (
+        1, "NEW: mirror drift team/project: live not in mirrors.txt: github.com/x/y; listed but not live: -")
+    assert "DRIFT findings=1" in audit.log.read_text()
+
+
+def test_listed_mirror_missing_from_live(mirrors):
+    assert mirrors([], "github.com/x/y") == (
+        1, "NEW: mirror drift team/project: live not in mirrors.txt: -; listed but not live: github.com/x/y")
+
+
+@pytest.mark.parametrize("code", [401, 403])
+def test_mirror_admin_read_error(audit, mirrors, code):
+    assert mirrors(code, "") == (1, "token lacks admin read for team/project")
+    assert "FAIL findings=0" in audit.log.read_text()
+
+
+def test_empty_mirror_config(audit, mirrors):
+    assert mirrors(403, "", config="") == (0, "no drift")
+    assert all(path.endswith("/branch_protections") for path in audit.requests)
+
+
+def test_mirror_invalid_address(mirrors):
+    assert mirrors(["private raw data"], "") == (1, "team/project push mirrors unreadable")

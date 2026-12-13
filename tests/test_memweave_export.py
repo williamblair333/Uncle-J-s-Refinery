@@ -6,8 +6,11 @@ and drop the mechanical traffic (tool_use / tool_result / thinking) and injected
 system-reminders — that noise is what tanked the old mempalace mining to ~0 recall.
 """
 import json
+import subprocess
 import sys
 from pathlib import Path
+
+import pytest
 
 _REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(_REPO / "scripts" / "memweave"))
@@ -216,6 +219,294 @@ def _session(sid_dir, sid, cwds, text="the investigator saw decompiled output ")
     (sid_dir / f"{sid}.jsonl").write_text("\n".join(lines) + "\n")
 
 
+@pytest.fixture(autouse=True)
+def local_only_paths(tmp_path, monkeypatch):
+    root = tmp_path / "secret-lab"
+    second_root = tmp_path / "client.v2"
+    file_entry = tmp_path / "x.env"
+    worktrees = tmp_path / "worktrees"
+    root.mkdir()
+    file_entry.touch()
+    worktrees.mkdir()
+    policy = tmp_path / "local-only.txt"
+    policy.write_text(f"# Local-only paths\n\n{root}  # existing directory\n"
+                      f"{second_root}\n{file_entry}\n")
+    monkeypatch.setenv("MEMWEAVE_LOCAL_ONLY_FILE", str(policy))
+    monkeypatch.setenv("WORKTREES", str(worktrees))
+    return policy, root, second_root, file_entry, worktrees
+
+
+@pytest.fixture
+def project_exports(tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    monkeypatch.setenv("HOME", str(home))
+    projects = home / ".claude" / "projects"
+    for project in ("private", "shared"):
+        directory = projects / project
+        directory.mkdir(parents=True)
+        _session(directory, project, [tmp_path], text=f"{project} project conversation ")
+    exclude_file = tmp_path / "exclude.txt"
+    monkeypatch.setenv("MEMWEAVE_EXCLUDE_FILE", str(exclude_file))
+    return projects, tmp_path / "store", exclude_file
+
+
+def _run_export(out, *args):
+    return subprocess.run(
+        [sys.executable, str(_REPO / "scripts/memweave/export_transcripts.py"),
+         "--out", str(out), *args],
+        capture_output=True, text=True,
+    )
+
+
+def test_export_excludes_local_only_sessions(project_exports, local_only_paths):
+    projects, out, exclude_file = project_exports
+    _, root, second_root, file_entry, worktrees = local_only_paths
+    exclude_file.write_text("# Allow all projects\n")
+    project = projects / "shared"
+    _session(project, "cwd", [project, root / "notes"])
+    _session(project, "worktree-cwd", [worktrees / "secret-lab-feature"])
+    _session(project, "sibling-cwd", [root.with_name("secret-labx") / "foo"])
+    _session(project, "dotted", [second_root])
+    _session(project, "dotted-worktree", [worktrees / "client.v2-feature"])
+    _session(project, "file-entry", [file_entry])
+    (project / "garbage.jsonl").write_text("broken JSON\nmore broken JSON\n")
+
+    tool_calls = [
+        ("and", "Bash", {"command": f"cd {root}&&pwd"}),
+        ("semicolon", "Bash", {"command": f"cd {root}; pwd"}),
+        ("pipe", "Bash", {"command": f"ls {root}|head"}),
+        ("paren", "Bash", {"command": f"(cd {root})"}),
+        ("dash", "Bash", {"command": f"cd {root}-other"}),
+        ("dot", "Bash", {"command": f"cd {root}.v2"}),
+        ("bash", "Bash", {"command": f"cd {worktrees}/secret-lab-feature"}),
+        ("read", "Read", {"file_path": str(second_root / "notes.md")}),
+        ("nested", "Bash", {"args": [{"command": f"cd '{second_root}'"}]}),
+        ("sibling-tool", "Read", {"file_path": f"{second_root}x/foo"}),
+        ("file-tool", "Read", {"file_path": str(file_entry)}),
+    ]
+    for session, tool, inputs in tool_calls:
+        _session(project, session, [project])
+        with (project / f"{session}.jsonl").open("a") as transcript:
+            transcript.write(json.dumps({
+                "type": "assistant",
+                "message": {"role": "assistant", "content": [
+                    {"type": "tool_use", "name": tool, "input": inputs},
+                ]},
+            }) + "\n")
+
+    mem = out / "memory"
+    mem.mkdir(parents=True)
+    for session in ("cwd", "garbage"):
+        (mem / f"{session}.md").write_text("stale export")
+
+    result = _run_export(out, "--all-projects")
+    assert result.returncode == 0, result.stderr
+    assert "export_transcripts: excluded 12 local-only session(s) in shared" in result.stdout
+    assert {doc.stem for doc in mem.iterdir()} == {
+        "private", "shared", "dash", "dot", "sibling-cwd", "sibling-tool", "file-entry", "file-tool",
+    }
+
+
+def test_dangling_transcript_counts_failure_and_exports_valid(project_exports):
+    projects, out, exclude_file = project_exports
+    exclude_file.write_text("")
+    (projects / "shared" / "broken.jsonl").symlink_to("missing")
+
+    result = _run_export(out, "--project", "shared")
+    assert result.returncode == 1
+    assert "1 failed" in result.stdout
+    assert "broken.jsonl" in result.stderr
+    assert (out / "memory/shared.md").is_file()
+
+
+def test_deep_json_line_preserves_valid_turns(project_exports):
+    projects, out, exclude_file = project_exports
+    exclude_file.write_text("")
+    with (projects / "shared/shared.jsonl").open("a") as transcript:
+        transcript.write("[" * 10000 + '"cwd"\n')
+
+    result = _run_export(out, "--project", "shared")
+    assert result.returncode == 0, result.stderr
+    assert "shared project conversation" in (out / "memory/shared.md").read_text()
+
+
+@pytest.mark.parametrize("args", [("--all-projects",), ("--project", "shared")])
+@pytest.mark.parametrize("unreadable", [False, True], ids=["missing", "unreadable"])
+def test_export_refuses_without_readable_local_only_file(
+    project_exports, local_only_paths, args, unreadable,
+):
+    _, out, exclude_file = project_exports
+    policy, *_ = local_only_paths
+    exclude_file.write_text("# Allow all projects\n")
+    policy.unlink()
+    if unreadable:
+        policy.mkdir()
+
+    result = _run_export(out, *args)
+    assert result.returncode == 3
+    assert "refusing export: cannot read local-only file" in result.stderr
+    assert str(policy) in result.stderr
+    assert not out.exists()
+
+
+def test_export_all_projects_skips_listed_project(project_exports):
+    from export_transcripts import export_all_projects
+
+    projects, out, exclude_file = project_exports
+    exclude_file.write_text("# Project exclusions\n\n  private  # keep out of memory\n")
+
+    assert export_all_projects(projects_root=projects, out_workspace=out) == (1, 0, 0, 0, 1)
+    assert {doc.name for doc in (out / "memory").iterdir()} == {"shared.md"}
+
+
+def test_export_all_projects_removes_stale_docs_by_metadata(project_exports):
+    projects, out, exclude_file = project_exports
+    exclude_file.write_text("# Initially allow both projects\n")
+    first = _run_export(out, "--all-projects")
+    assert first.returncode == 0, first.stderr
+    mem = out / "memory"
+    stale = mem / "private.md"
+    assert "_project: private · date: " in stale.read_text(encoding="utf-8")
+    shared = (mem / "shared.md").read_bytes()
+    # A transcript can disappear before its exported document does.
+    (projects / "private" / "private.jsonl").unlink()
+    (projects / "private").rmdir()
+    exclude_file.write_text("private\n")
+
+    result = _run_export(out, "--all-projects")
+    assert result.returncode == 0, result.stderr
+    assert "removed 1 stale markdown file(s)" in result.stdout
+    assert not stale.exists()
+    assert (mem / "shared.md").read_bytes() == shared
+
+
+def test_export_project_refuses_listed_project(project_exports):
+    projects, out, exclude_file = project_exports
+    exclude_file.write_text("private\n")
+
+    result = _run_export(out, "--project", "private")
+    assert result.returncode == 3
+    assert "project 'private' is excluded" in result.stderr
+    assert not out.exists()
+
+    from export_transcripts import ProjectExclusionError, export_project
+
+    with pytest.raises(ProjectExclusionError, match="project 'private' is excluded"):
+        export_project("private", projects_root=projects, out_workspace=out)
+    assert not out.exists()
+
+
+ANATOMY_LAB = "-opt-proj-anatomy-lab"
+
+
+@pytest.fixture
+def anatomy_lab_exports(project_exports):
+    projects, out, exclude_file = project_exports
+    names = (f"{ANATOMY_LAB}-inventions", f"{ANATOMY_LAB}--claude-worktrees-x",
+             f"{ANATOMY_LAB}x")
+    for name in names:
+        directory = projects / name
+        directory.mkdir()
+        _session(directory, name, [projects], text=f"{name} project conversation ")
+    return projects, out, exclude_file, names
+
+
+def test_export_all_projects_skips_excluded_project_children(anatomy_lab_exports):
+    from export_transcripts import export_all_projects
+
+    projects, out, exclude_file, (subfolder, worktree, sibling) = anatomy_lab_exports
+    exclude_file.write_text(f"{ANATOMY_LAB}\n")
+
+    assert export_all_projects(projects_root=projects, out_workspace=out) == (3, 0, 0, 0, 3)
+    mem = out / "memory"
+    assert not (mem / f"{subfolder}.md").exists()
+    assert not (mem / f"{worktree}.md").exists()
+    assert (mem / f"{sibling}.md").is_file()
+
+
+def test_export_all_projects_purges_excluded_project_children(anatomy_lab_exports):
+    projects, out, exclude_file, (subfolder, worktree, sibling) = anatomy_lab_exports
+    exclude_file.write_text("# Initially allow all projects\n")
+    first = _run_export(out, "--all-projects")
+    assert first.returncode == 0, first.stderr
+    mem = out / "memory"
+    # Remove the sources so the purge can only identify these docs by metadata.
+    for name in (subfolder, worktree, sibling):
+        assert f"_project: {name} · date: " in (mem / f"{name}.md").read_text(encoding="utf-8")
+        (projects / name / f"{name}.jsonl").unlink()
+        (projects / name).rmdir()
+    exclude_file.write_text(f"{ANATOMY_LAB}\n")
+
+    result = _run_export(out, "--all-projects")
+    assert result.returncode == 0, result.stderr
+    assert "removed 2 stale markdown file(s)" in result.stdout
+    assert not (mem / f"{subfolder}.md").exists()
+    assert not (mem / f"{worktree}.md").exists()
+    assert (mem / f"{sibling}.md").is_file()
+
+
+def test_export_project_refuses_excluded_project_child(anatomy_lab_exports):
+    _, out, exclude_file, (subfolder, _, _) = anatomy_lab_exports
+    exclude_file.write_text(f"{ANATOMY_LAB}\n")
+
+    result = _run_export(out, f"--project={subfolder}")
+    assert result.returncode == 3, result.stderr
+    assert f"project {subfolder!r} is excluded" in result.stderr
+    assert not out.exists()
+
+
+def test_default_exclusions_cover_anatomy_lab_roots(monkeypatch):
+    from export_transcripts import load_excluded_projects
+
+    monkeypatch.delenv("MEMWEAVE_EXCLUDE_FILE", raising=False)
+    assert {ANATOMY_LAB, "-opt-proj-worktrees-anatomy-lab"} <= load_excluded_projects()
+
+
+@pytest.mark.parametrize(
+    ("name", "excluded", "expected"),
+    [
+        (ANATOMY_LAB, {ANATOMY_LAB}, True),
+        (f"{ANATOMY_LAB}-inventions", {ANATOMY_LAB}, True),
+        (f"{ANATOMY_LAB}x", {ANATOMY_LAB}, False),
+        (ANATOMY_LAB, set(), False),
+    ],
+    ids=["exact", "child", "bare-prefix", "empty"],
+)
+def test_is_excluded(name, excluded, expected):
+    from export_transcripts import is_excluded
+
+    assert is_excluded(name, excluded) is expected
+
+
+@pytest.mark.parametrize("unreadable", [False, True], ids=["missing", "unreadable"])
+def test_export_all_projects_refuses_without_readable_list(project_exports, unreadable):
+    projects, out, exclude_file = project_exports
+    if unreadable:
+        exclude_file.mkdir()
+
+    result = _run_export(out, "--all-projects")
+    assert result.returncode == 3
+    assert "cannot read project exclusion file" in result.stderr
+    assert str(exclude_file) in result.stderr
+    assert not out.exists()
+
+    from export_transcripts import ProjectExclusionError, export_all_projects
+
+    with pytest.raises(ProjectExclusionError, match="cannot read project exclusion file"):
+        export_all_projects(projects_root=projects, out_workspace=out)
+    assert not out.exists()
+
+
+def test_export_all_projects_allows_comments_only_list(project_exports):
+    from export_transcripts import export_all_projects
+
+    projects, out, exclude_file = project_exports
+    exclude_file.write_text("# No project exclusions\n\n")
+
+    assert export_all_projects(projects_root=projects, out_workspace=out) == (2, 0, 0, 0, 2)
+    assert {doc.name for doc in (out / "memory").iterdir()} == {"private.md", "shared.md"}
+
+
 def test_export_skips_clean_room_investigator_sessions(tmp_path):
     """Clean-room wall: a session that ran under a directory holding the
     investigator marker must never reach the shared store, and a doc exported
@@ -272,6 +563,27 @@ def test_export_skips_session_that_entered_investigator_dir_midway(tmp_path):
 
     assert written == 0 and failed == 0
     assert not (out / "memory" / "abababab-7777.md").exists()
+
+
+def _parse_policy_entries(path: Path) -> list[str]:
+    entries = []
+    for line in path.read_text(encoding="utf-8").splitlines():
+        entry = line.partition("#")[0].strip()
+        if entry:
+            entries.append(entry)
+    return entries
+
+
+def test_real_memweave_local_only_roots_non_empty():
+    roots = _parse_policy_entries(_REPO / "config" / "memweave-local-only-roots.txt")
+    assert len(roots) >= 1
+
+
+def test_real_memweave_local_only_roots_subset_of_delegate_local_only():
+    memweave_roots = _parse_policy_entries(_REPO / "config" / "memweave-local-only-roots.txt")
+    delegate_entries = set(_parse_policy_entries(_REPO / "config" / "delegate-local-only.txt"))
+    missing = [root for root in memweave_roots if root not in delegate_entries]
+    assert not missing, f"memweave-local-only-roots.txt entries missing from delegate-local-only.txt: {missing}"
 
 
 def test_export_round_trips_characters_cp1252_cannot_encode(tmp_path):

@@ -1,0 +1,7 @@
+# Claude sessions whose cwd is inside one of these are lab sessions for hooks/guardrails/action-guard.py.
+# One absolute glob per line; globs match one path component at a time.
+/opt/proj/anatomy-lab
+/opt/proj/worktrees/anatomy-lab*
+/opt/proj/worktrees/al-*
+# qf-send handoff copies (may hold invention figures); QF 3.5, manager 12-12
+/home/bill/qf-handoff

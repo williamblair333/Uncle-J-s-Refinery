@@ -1,0 +1,27 @@
+# Runner config for qf-review-voice, the runner that serves qf-voice's `qf-review` jobs (QF Stage 2, gates b/c).
+# Modelled on the gate B runner (qf-gate-spore). Jobs run on the rootless ci-qfgate daemon, which the runner reaches
+# through DOCKER_HOST in its own container (docker_host "-" below). INVARIANT: the daemon socket never enters a
+# job. Unlike gate B, whose base-commit judge starts an offline sandbox and so needs the socket. The only host path a job
+# gets is the qf-review dir (Heretic socket + quota ledger), mounted at /run/qf-review. test_deploy.py enforces it.
+log:
+  level: info
+runner:
+  capacity: 1
+  timeout: 1h
+  shutdown_timeout: 10m
+  fetch_timeout: 5s
+  fetch_interval: 2s
+  labels:
+    - "qf-review:docker://local/mx-runner:25"
+cache:
+  enabled: false
+container:
+  privileged: false
+  options: "-v /var/lib/ci-qfgate/qf-review:/run/qf-review"
+  force_pull: false
+  valid_volumes:
+    - "/var/lib/ci-qfgate/qf-review"
+  # "-": the runner finds the daemon from DOCKER_HOST in its own container (review-runner.sh sets it) and does NOT
+  # mount it into jobs. Any other value, "" included, IS mounted into job containers (Gitea runner docs; a probe on
+  # 2026-12-11, qf-voice run 1981, found /var/run/docker.sock inside a qf-review job). test_deploy.py enforces "-".
+  docker_host: "-"

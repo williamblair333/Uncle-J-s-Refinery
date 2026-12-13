@@ -34,6 +34,7 @@ from __future__ import annotations
 import json
 import os
 import sys
+import tempfile
 from datetime import datetime
 from pathlib import Path
 
@@ -45,14 +46,26 @@ LOG = Path(__file__).resolve().parent.parent / "state" / "hook-blocks.log"
 
 
 def checkout_root(path: str | Path) -> Path | None:
-    """Nearest ancestor holding .git (dir for a clone, file for a worktree), or None."""
+    """Nearest checkout with a Git repository marker, excluding system temp roots."""
     try:
         p = Path(path).expanduser().resolve()
+        temp_roots = {Path(root).resolve() for root in ("/", "/tmp", "/var/tmp", tempfile.gettempdir())}
     except OSError:
         return None
     for d in (p, *p.parents):
-        if (d / ".git").exists():
-            return d
+        if d in temp_roots:
+            continue
+        marker = d / ".git"
+        try:
+            if (marker / "HEAD").is_file():
+                return d
+            if marker.is_file():
+                with marker.open("rb") as gitfile:
+                    line = gitfile.readline()
+                if line.startswith(b"gitdir:") and line[len(b"gitdir:"):].strip():
+                    return d
+        except OSError:
+            continue
     return None
 
 

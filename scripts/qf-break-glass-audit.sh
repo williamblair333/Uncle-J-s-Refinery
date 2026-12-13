@@ -7,9 +7,9 @@
 # so this is a must-act alert under the QF alert rule.
 #
 # Each run looks back $QF_AUDIT_DAYS days (default 14), so a night the machine was off is covered by the next run. A
-# flagged merge is alerted once: its key (owner/repo#pr) goes into the seen-list only after qf-alert.sh prints SENT, so
-# an unsent alert is retried the next night. --seed marks every currently flagged merge as seen without alerting (used
-# once at install, for the break-glass merges William already knows about).
+# finding is alerted once per repo, PR, head SHA and kind. Its key goes into the seen-list after qf-alert.sh
+# prints SENT so an unsent alert is retried. --seed marks current findings as seen without alerting.
+# QF_AUDIT_ACKS overrides the audit acknowledgment file.
 #
 # The token comes from `git credential fill` (helper `store` on dma64) and reaches python only through GITEA_TOKEN in
 # the environment, never argv. An empty token is a FAIL with an alert, never a silent skip.
@@ -19,8 +19,7 @@
 set -uo pipefail
 
 ROOT="${QF_BREAK_GLASS_AUDIT_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
-OWNER=bill
-REPOS=${QF_AUDIT_REPOS:-Uncle-J-s-Refinery,spore}
+REPOS_FILE=${QF_AUDIT_REPOS_FILE:-$ROOT/config/qf-audit-repos.txt}
 DAYS=${QF_AUDIT_DAYS:-14}
 GITEA=${QF_AUDIT_GITEA:-http://10.0.0.100:3000}
 STATE=${QF_AUDIT_STATE:-$HOME/.local/state/quality-framework}
@@ -73,37 +72,100 @@ export GITEA_TOKEN GITEA_URL=$GITEA
 since=$(date -d "-$DAYS days" +%F)
 work=$(mktemp -d) || fail "mktemp failed"
 trap 'rm -rf "$work"' EXIT
-(cd / && $AUDIT --owner "$OWNER" --repos "$REPOS" --since "$since" --json "$work/flagged.json") > "$work/out.txt" 2>&1
-rc=$?
-if [ $rc -ne 0 ]; then
-  fail "exit $rc ($(tail -n1 "$work/out.txt" | cut -c1-200))"
-fi
+audit_owner() {
+  local owner=$1 repos=$2
+  shift 2
+  local acks=${QF_AUDIT_ACKS:-}
+  if [[ -n "$acks" ]]; then
+    [[ "$acks" = /* ]] || acks="$PWD/$acks"
+    set -- "$@" --acks "$acks"
+  fi
+  (cd / && $AUDIT --owner "$owner" --repos "$repos" --since "$since" \
+    --json "$work/$owner.json" "$@") > "$work/out.txt" 2>&1
+  local rc=$?
+  if [ "$rc" -ne 0 ]; then
+    fail "$owner exit $rc ($(tail -n1 "$work/out.txt" | cut -c1-200))"
+  fi
+}
+
+[[ -f "$REPOS_FILE" ]] && repo_config=$(cat -- "$REPOS_FILE") || fail "can't read repo config $REPOS_FILE"
+# Read and check the whole file before auditing anything. One line per owner: each owner's results land in
+# $work/<owner>.json, so a second line for an owner would overwrite the first one's.
+audit_owners=(); owner_repos=(); owner_globs=()
+declare -A owner_line=()
+line_number=0
+while read -r owner repos glob; do
+  ((line_number += 1))
+  [[ -z "$owner" || "$owner" = \#* ]] && continue
+  [[ -n "$repos" && "$owner" != */* && "$owner$repos$glob" != *\#* ]] ||
+    fail "malformed repo config $REPOS_FILE at line $line_number"
+  [[ -z "${owner_line[$owner]:-}" ]] ||
+    fail "duplicate owner $owner in repo config $REPOS_FILE at line $line_number (first at line ${owner_line[$owner]})"
+  owner_line[$owner]=$line_number
+  if [[ "$owner" = bill ]]; then
+    repos=${QF_AUDIT_REPOS:-$repos}
+  fi
+  audit_owners+=("$owner"); owner_repos+=("$repos"); owner_globs+=("$glob")
+done <<< "$repo_config"
+[[ ${#audit_owners[@]} -gt 0 ]] || fail "no owners in repo config $REPOS_FILE"
+for i in "${!audit_owners[@]}"; do
+  scoped=()
+  if [[ -n "${owner_globs[$i]}" ]]; then
+    scoped=(--scoped-required "${audit_owners[$i]}=${owner_globs[$i]}")
+  fi
+  audit_owner "${audit_owners[$i]}" "${owner_repos[$i]}" "${scoped[@]}"
+done
 
 # New keys and the alert text; the JSON and the seen-list go in as argv paths (no secrets in them).
-python3 -I - "$work/flagged.json" "$SEEN" "$work/new.txt" "$work/text.txt" <<'PY' || fail "couldn't read the audit's JSON"
+python3 -I - "$work" "$SEEN" "${audit_owners[@]}" <<'PYCODE' || fail "couldn't read the audit's JSON"
 import json, sys
-flagged, seen_path, new_path, text_path = sys.argv[1:]
-seen = set(open(seen_path, encoding="utf-8").read().split())
-new = [e for e in json.load(open(flagged, encoding="utf-8")) if f"{e['repo']}#{e['pr']}" not in seen]
-open(new_path, "w", encoding="utf-8").write("".join(f"{e['repo']}#{e['pr']}\n" for e in new))
-lines = [f"{e['repo']}#{e['pr']} merged {e['merged_at']} by {e['merged_by']}: {', '.join(e['flags'])}" for e in new]
-open(text_path, "w", encoding="utf-8").write(
-    f"QF break-glass audit: {len(new)} newly flagged merge(s), yours to review:\n" + "\n".join(lines))
-PY
+from pathlib import Path
+
+work, seen_path, *owners = sys.argv[1:]
+work = Path(work)
+flagged = []
+for audit_owner in owners:
+    flagged.extend(json.loads((work / f"{audit_owner}.json").read_text(encoding="utf-8")))
+seen = set(Path(seen_path).read_text(encoding="utf-8").splitlines())
+new_keys = set()
+lines = []
+for entry in flagged:
+    label = entry["repo"]
+    if entry["pr"] is not None:
+        label += f"#{entry['pr']} merged {entry['merged_at']} by {entry['merged_by']}"
+    for finding in entry["acknowledged"]:
+        print(f"{label}: acknowledged {finding['message']}")
+    messages = []
+    for finding in entry["findings"]:
+        key = json.dumps([entry["repo"], entry["pr"], entry["head_sha"], finding["kind"]])
+        if key not in seen:
+            new_keys.add(key)
+            messages.append(finding["message"])
+    if messages:
+        lines.append(f"{label}: {', '.join(messages)}")
+(work / "summary.txt").write_text(
+    f"{sum(bool(entry['findings']) for entry in flagged)} report(s) with findings", encoding="utf-8",
+)
+(work / "new.txt").write_text("".join(key + "\n" for key in sorted(new_keys)), encoding="utf-8")
+(work / "text.txt").write_text(
+    f"QF break-glass audit: {len(lines)} new report(s), yours to review:\n" + "\n".join(lines),
+    encoding="utf-8",
+)
+PYCODE
 
 count=$(wc -l < "$work/new.txt")
 if [ "$count" -eq 0 ]; then
-  echo "$(ts) OK no new flags ($(tail -n1 "$work/out.txt"))"
+  echo "$(ts) OK no new flags ($(cat "$work/summary.txt"))"
   exit 0
 fi
 if [ $SEED = 1 ]; then
-  cat "$work/new.txt" >> "$SEEN"
+  cat "$work/new.txt" >> "$SEEN" || fail "can't update $SEEN"
   echo "$(ts) SEEDED $count: $(tr '\n' ' ' < "$work/new.txt")"
   exit 0
 fi
 result=$($ALERT "$(cat "$work/text.txt")")
 if [ "$result" = SENT ]; then
-  cat "$work/new.txt" >> "$SEEN"
+  cat "$work/new.txt" >> "$SEEN" || fail "can't update $SEEN"
   echo "$(ts) ALERTED $count: $(tr '\n' ' ' < "$work/new.txt")"
   exit 0
 fi

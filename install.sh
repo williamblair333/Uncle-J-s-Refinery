@@ -513,6 +513,30 @@ else:
     print("    OK  MCP_TIMEOUT already 60000 in settings.json env block")
 PY
 
+# --- 5b2. Invention folder guard --------------------------------------------
+step "Installing invention-guard PreToolUse hook"
+# One helper for install and `refinery-doctor --fix --check invention-guard`, so they can't drift.
+# It never deletes a regular file at the link path or rewrites an unparseable settings.json:
+# those print blocked/unreadable and this step warns instead of aborting the installer.
+_ig_state=$(CLAUDE_HOME="$CLAUDE_DIR" python3 "$STACK_ROOT/scripts/invention_guard_install.py" install) || true
+if [ "$_ig_state" = installed ]; then
+    ok "invention-guard wired into settings.json"
+else
+    warn "invention-guard not installed (${_ig_state:-helper failed}) — see docs/RUNBOOKS.md, Invention guard"
+fi
+
+# --- 5b3. Action guard ------------------------------------------------------
+step "Installing action-guard PreToolUse hook"
+# One helper for install and `refinery-doctor --fix --check action-guard`, so they can't drift.
+# It never deletes a regular file at the link path or rewrites an unparseable settings.json:
+# those print blocked/unreadable and this step warns instead of aborting the installer.
+_ag_state=$(CLAUDE_HOME="$CLAUDE_DIR" python3 "$STACK_ROOT/scripts/action_guard_install.py" install) || true
+if [ "$_ag_state" = installed ]; then
+    ok "action-guard wired into settings.json"
+else
+    warn "action-guard not installed (${_ag_state:-helper failed}) — see docs/RUNBOOKS.md, Action guard"
+fi
+
 # --- 5c. Maintenance jobs ---------------------------------------------------
 # Windows has no cron daemon, so the block below registers nothing there and the
 # maintenance jobs simply never run — with no warning, because `install_cron`'s
@@ -627,7 +651,7 @@ if [ -f "$_DOCTOR" ]; then
         1) ok "routing policy updated → $_CLAUDE_DEST (Dreaming Notes preserved)" ;;
         *) warn "refinery-doctor exited $_doctor_rc — routing policy NOT updated" ;;
     esac
-    for _doctor_check in jcodemunch-sessionstart keybindings; do
+    for _doctor_check in jcodemunch-sessionstart keybindings context-pct; do
         _doctor_rc=0
         bash "$_DOCTOR" --fix --check "$_doctor_check" || _doctor_rc=$?
         case "$_doctor_rc" in

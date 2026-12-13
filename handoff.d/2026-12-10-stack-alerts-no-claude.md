@@ -1,0 +1,1 @@
+- Headless jobs step 4 removes Claude from the stack-alert poller. Busy lock retries keep consumed Telegram approvals in pending state. The Stack-alert upgrades runbook covers William's agent cron migration and rollback.

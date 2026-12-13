@@ -117,5 +117,57 @@
     "read_file(/opt/proj/gitea/stack.env)",
     "read_file(**/*.env)"
   ],
-  "ask": []
+  "ask": [],
+  "surfaces": {
+    "always_basenames": [
+      ".mcp.json",
+      "settings.local.json",
+      "justfile",
+      ".justfile"
+    ],
+    "always_extensions": [
+      ".service",
+      ".timer"
+    ],
+    "always_dirs": [
+      ".config/uj-guards"
+    ],
+    "test_module_exempt": {
+      "include_dirs": [
+        "tests",
+        "test"
+      ],
+      "exclude_dirs": [
+        "hooks",
+        "scripts",
+        "features"
+      ],
+      "basename_globs": [
+        "test_*.py",
+        "*_test.py"
+      ]
+    },
+    "extensions": [
+      ".sh",
+      ".py",
+      ".toml",
+      ".yml",
+      ".yaml",
+      ".cfg",
+      ".ini"
+    ],
+    "basenames": [
+      "settings.json",
+      "claude.md"
+    ],
+    "basename_prefixes": [
+      "dockerfile",
+      "crontab"
+    ],
+    "dirs": [
+      "scripts",
+      "hooks",
+      "features"
+    ]
+  }
 }

@@ -541,6 +541,16 @@ else
     fi
 fi
 
+# Bounded and checked (2026-12-07: a regex hang here ran for 17 minutes and the installer still said "complete").
+FAIL_CLOSED_RC=0
+timeout 60 python3 "$STACK_ROOT/scripts/hooks_fail_closed.py" --apply --settings "$CLAUDE_DIR/settings.json" || FAIL_CLOSED_RC=$?
+if [ "$FAIL_CLOSED_RC" -eq 0 ]; then
+    ok "PreToolUse guards configured to fail closed"
+else
+    warn "FAILED: hooks_fail_closed.py --apply exited $FAIL_CLOSED_RC (124 = timed out after 60 s)."
+    warn "The guards are NOT fail-closed. Check: python3 $STACK_ROOT/scripts/hooks_fail_closed.py --check"
+fi
+
 # ── jdocmunch-watch summaries-off drop-in ────────────────────────────────
 # Lives outside the repo in ~/.config/systemd/user/jdocmunch-watch.service.d/, so a
 # machine rebuild lost it with nothing to restore it (healthcheck only reported it).
@@ -636,3 +646,7 @@ Next:
 Documentation:
   docs/RELIABILITY.md — how each piece fits together and when to turn it off.
 EOF
+if [ "$FAIL_CLOSED_RC" -ne 0 ]; then
+    warn "install-reliability: INCOMPLETE: the fail-closed step failed (rc $FAIL_CLOSED_RC); see above."
+    exit 1
+fi

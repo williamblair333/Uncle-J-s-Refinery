@@ -1,0 +1,625 @@
+# TEMPLATE for the figure repo's .gitea/workflows/qf-figure.yml (QF Stage 3, figure evidence gate).
+# Copy it verbatim; .gitea/workflows/** is protected there.
+# The JUDGE (evidence_gate.py from a pinned Refinery commit (GATE_COMMIT, sha256-verified); check-figure.py and
+# check_figure_fc.py from the PR's BASE commit) never comes from the PR head.
+# scripts/ and justfile run from BASE: a script change takes effect one merge later.
+# Phase A runs PR code as builder. Root validates solids.json, then qfgate measures it with BASE tools in phase B.
+# checker checks the locked checkout. qfgate runs the pinned gate on the separate measurement directory.
+# Residual limit: a parser exploit in FreeCAD or Chrome running as qfgate could still forge that figure's outputs; it can't rewrite the root-owned gate or tooling.
+# FREECAD_CMD and CHROME_PATH come from the job image's ENV only; the build step refuses them if relative or builder-writable.
+# Jobs run with --network none; the only way out is /run/qf-figure/gitea.sock (from qf-figure-bridge.service),
+# bridged locally to 127.0.0.1:3000. The daemon socket never enters a job.
+name: QF figure
+on: [pull_request]
+jobs:
+  figure:
+    runs-on: qf-figure
+    timeout-minutes: 50
+    steps:
+      - name: bridge
+        run: |
+          set -eu
+          socat TCP-LISTEN:3000,bind=127.0.0.1,reuseaddr,fork UNIX-CONNECT:/run/qf-figure/gitea.sock &
+          echo "$!" > qf-bridge.pid
+          code=""
+          for _ in $(seq 1 50); do
+            if code="$(curl -sS --max-time 2 -o qf-version.json -w '%{http_code}' http://127.0.0.1:3000/api/v1/version 2>/dev/null)" && [ "$code" = "200" ]; then
+              echo "$code"
+              exit 0
+            fi
+            sleep 0.1
+          done
+          echo "ERROR qf-figure: bridge did not return HTTP 200 (got ${code:-none})"
+          exit 1
+      - name: fetch
+        env:
+          TOKEN: ${{ gitea.token }}
+          REPO: ${{ gitea.repository }}
+          PR: ${{ gitea.event.pull_request.number }}
+          BASE_REF: ${{ gitea.event.pull_request.base.ref }}
+          BASE_SHA: ${{ gitea.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ gitea.event.pull_request.head.sha }}
+          # To bump the gate: set GATE_COMMIT to a commit on Refinery main, and GATE_SHA256 to the sha256 of
+          # docs/quality-framework/gates/evidence_gate.py at that commit. Bump only through a reviewed figure-repo PR.
+          GATE_COMMIT: 29c0f3d3bc27be196e37c4da1e35e7fe26a4e0da
+          GATE_SHA256: a555e800bb9b418cd9d1cb00d76f0e13fb7526bfe248b52905b2b67689ca899c
+        run: |
+          set -eu
+          h="Authorization: token $TOKEN"
+          git init -q src && cd src
+          git -c http.extraHeader="$h" fetch -q "http://127.0.0.1:3000/$REPO.git" "refs/pull/$PR/head" "$BASE_REF"
+          git cat-file -e "$HEAD_SHA^{commit}" || { echo "ERROR qf-figure: HEAD_SHA commit missing"; exit 2; }
+          git cat-file -e "$BASE_SHA^{commit}" || { echo "ERROR qf-figure: BASE_SHA commit missing"; exit 2; }
+          git checkout -q "$HEAD_SHA"
+          head_tree="$(git ls-tree -r HEAD)"
+          if printf '%s\n' "$head_tree" | grep -q '^120000 '; then
+            echo "FAIL qf-figure: symlinks in the PR tree"
+            exit 1
+          fi
+          mkdir -p ../judge ../refinery
+          git -C ../refinery init -q
+          # Refinery is public on this Gitea: fetch it WITHOUT the job token (the token is the figure repo's).
+          git -C ../refinery fetch -q "http://127.0.0.1:3000/bill/Uncle-J-s-Refinery.git" main
+          git -C ../refinery cat-file -e "$GATE_COMMIT^{commit}" || { echo "ERROR qf-figure: gate pin commit missing"; exit 2; }
+          git -C ../refinery merge-base --is-ancestor "$GATE_COMMIT" FETCH_HEAD || { echo "ERROR qf-figure: gate pin is not on Refinery main"; exit 2; }
+          git -C ../refinery archive "$GATE_COMMIT" docs/quality-framework/gates/evidence_gate.py | tar -x --strip-components=3 -C ../judge
+          rm -rf ../refinery
+          git archive "$BASE_SHA" scripts/check-figure.py scripts/check_figure_fc.py | tar -x --strip-components=1 -C ../judge
+          test -f ../judge/evidence_gate.py || { echo "ERROR qf-figure: evidence_gate.py missing"; exit 2; }
+          test -f ../judge/check-figure.py || { echo "ERROR qf-figure: check-figure.py missing at base"; exit 2; }
+          test -f ../judge/check_figure_fc.py || { echo "ERROR qf-figure: check_figure_fc.py missing at base"; exit 2; }
+          chown -R root:root ../judge && chmod -R a-w ../judge
+          printf '%s  %s\n' "$GATE_SHA256" ../judge/evidence_gate.py | sha256sum -c --quiet || { echo "ERROR qf-figure: gate sha256 differs from the pin"; exit 2; }
+          sha256sum ../judge/evidence_gate.py | cut -c1-12
+          kill "$(cat ../qf-bridge.pid)" 2>/dev/null || true
+          rm -f ../qf-bridge.pid
+          for _ in $(seq 1 20); do
+            if ! curl -sS --max-time 1 -o /dev/null http://127.0.0.1:3000/api/v1/version 2>/dev/null; then
+              exit 0
+            fi
+            sleep 0.1
+          done
+          echo "ERROR qf-figure: bridge still answering on 127.0.0.1:3000 after kill"
+          exit 1
+      - name: figures
+        env:
+          BASE_SHA: ${{ gitea.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ gitea.event.pull_request.head.sha }}
+        run: |
+          set -eu
+          python3 -I -c '
+          import os, re, subprocess
+          from pathlib import Path
+
+          NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]*$")
+          PACKAGE_FILES = {
+              "package.json",
+              "package-lock.json",
+              "npm-shrinkwrap.json",
+              "pnpm-lock.yaml",
+              "yarn.lock",
+              "pyproject.toml",
+              "uv.lock",
+          }
+
+          def is_invention(text: str) -> bool:
+              lines = text.lstrip("\ufeff").splitlines()
+              if not lines or lines[0].strip() != "---":
+                  return False
+              end = None
+              for idx, line in enumerate(lines[1:], start=1):
+                  if line.strip() == "---":
+                      end = idx
+                      break
+              if end is None:
+                  return False
+              for line in lines[1:end]:
+                  m = re.match(r"^invention:\s*(.+?)\s*(?:#.*)?$", line, re.I)
+                  if m and m.group(1).strip().strip("\"\x27").lower() == "yes":
+                      return True
+              return False
+
+          base = os.environ["BASE_SHA"]
+          head = os.environ["HEAD_SHA"]
+          src = Path("src")
+          def ls_tree(ref, path, *options):
+              result = subprocess.run(
+                  ["git", "-C", str(src), "ls-tree", *options, ref, "--", path],
+                  capture_output=True,
+              )
+              if result.returncode != 0:
+                  raise SystemExit(f"ERROR qf-figure: git ls-tree failed for {ref}:{path}")
+              return result.stdout
+
+          def object_kind(ref, path):
+              entry = ls_tree(ref, path)
+              return tuple(entry.split(maxsplit=2)[:2]) if entry else None
+
+          REGULAR_BLOBS = {(b"100644", b"blob"), (b"100755", b"blob")}
+
+          def read_blob(ref, path):
+              return subprocess.check_output(
+                  ["git", "-C", str(src), "show", f"{ref}:{path}"], text=True
+              )
+
+          def source_is_invention(ref, path):
+              return is_invention(read_blob(ref, path))
+
+          raw_diff = subprocess.check_output(
+              ["git", "-C", str(src), "diff", "-z", "--no-renames", "--name-only", base, head]
+          )
+          diff = [p.decode("utf-8", errors="surrogateescape") for p in raw_diff.split(b"\0") if p]
+
+          rebuild_all = any(
+              p.startswith("scripts/")
+              or p.startswith(".gitea/workflows/")
+              or p in {"anatomy.pin", "justfile"}
+              or p in PACKAGE_FILES
+              for p in diff
+          )
+          figures_dir = src / "figures"
+          if rebuild_all:
+              candidates = sorted(d.name for d in figures_dir.iterdir() if d.is_dir()) if figures_dir.is_dir() else []
+          else:
+              names = {p.split("/", 2)[1] for p in diff if p.startswith("figures/") and len(p.split("/")) >= 3}
+              candidates = sorted(n for n in names if (figures_dir / n).is_dir())
+
+          for name in candidates:
+              if not NAME_RE.fullmatch(name):
+                  raise SystemExit(f"ERROR qf-figure: invalid figure name {name!r}")
+
+          # Tripwire (QF 3.5): invention figures live under inventions/, which the invention guard keeps
+          # every Claude session out of. One marked "invention: yes" under figures/ is readable by any session,
+          # so FAIL the whole PR while one is there, changed or not. Count only: never print its name.
+          marked = 0
+          for entry in ls_tree(head, "figures/", "-z").split(b"\0"):
+              if not entry:
+                  continue
+              metadata, path_bytes = entry.split(b"\t", 1)
+              if metadata.split()[1] != b"tree":
+                  continue
+              source = os.fsdecode(path_bytes) + "/SOURCE.md"
+              if object_kind(head, source) in REGULAR_BLOBS and source_is_invention(head, source):
+                  marked += 1
+          if marked:
+              raise SystemExit(
+                  f"FAIL qf-figure: {marked} figure(s) under figures/ marked invention: yes;"
+                  " invention figures live under inventions/ (names not printed)"
+              )
+
+          # Mirror backstop detects exposure after the fact. It cannot prevent it because
+          # the mirror copies every pushed ref before CI runs. Prevention requires the
+          # local pre-push hook (hooks/git/invention-prepush.py) and removing the mirror first.
+          def lists_mirror(ref):
+              path = ".quality/mirrors.txt"
+              if object_kind(ref, path) not in REGULAR_BLOBS:
+                  return False
+              return any(line.strip() and not line.lstrip().startswith("#")
+                         for line in read_blob(ref, path).splitlines())
+
+          mirrored = any((lists_mirror(base), lists_mirror(head)))
+          if mirrored and ls_tree(head, "inventions/", "--name-only", "-z"):
+              raise SystemExit(
+                  "FAIL qf-figure: inventions/ present while .quality/mirrors.txt lists a push mirror;"
+                  " remove the mirror first (names not printed)"
+              )
+
+          base_figures = {}
+          for entry in ls_tree(base, "figures/", "-z").split(b"\0"):
+              if not entry:
+                  continue
+              metadata, path_bytes = entry.split(b"\t", 1)
+              _, kind, _ = metadata.split()
+              if kind != b"tree":
+                  continue
+              path = os.fsdecode(path_bytes)
+              name = path.split("/", 1)[1]
+              source = f"{path}/SOURCE.md"
+              source_kind = object_kind(base, source)
+              if source_kind is None:
+                  base_figures[name] = None
+                  continue
+              if source_kind not in REGULAR_BLOBS:
+                  raise SystemExit(f"FAIL qf-figure: {source} is not a regular file at base")
+              invention = source_is_invention(base, source)
+              base_figures[name] = invention
+              if not invention:
+                  head_kind = object_kind(head, path)
+                  if head_kind is None or head_kind[1] != b"tree":
+                      raise SystemExit(f"FAIL qf-figure: gated figure {name} removed or moved in this PR")
+
+          selected = []
+          for name in candidates:
+              if name in base_figures:
+                  invention = base_figures[name]
+                  if invention is None:
+                      print(f"skip {name}: legacy (no SOURCE.md at base)")
+                      continue
+              else:
+                  source = f"figures/{name}/SOURCE.md"
+                  if object_kind(head, source) not in REGULAR_BLOBS:
+                      raise SystemExit(f"FAIL qf-figure: new figure {name} has no SOURCE.md")
+                  invention = source_is_invention(head, source)
+              if invention:  # backstop only: the tripwire above has already failed any marked figure at HEAD
+                  print(f"skip {name}: invention")
+              else:
+                  selected.append(name)
+
+          Path("figures.list").write_text("\n".join(selected) + ("\n" if selected else ""), encoding="utf-8")
+          '
+      - name: build+check
+        env:
+          BASE_SHA: ${{ gitea.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ gitea.event.pull_request.head.sha }}
+          # SHA256 of the figure repo's BASE scripts/to-cad.sh and scripts/patent.sh mirrored by phases A and B.
+          TOCAD_SHA256: 91d2a1f4725c82ec0bbf34be76858e6ea97490b83507f26fa39f4a60052cd904
+          PATENT_SH_SHA256: d2dd97f43d2bd3806577229f0cd238dc3a82565b493ede242c7d6db07e06ff0e
+        run: |
+          set -eu
+          # Shared temp dirs the builder could plant files in (FreeCAD and Chrome use fixed paths there).
+          QF_SHARED_TMP=""
+          for d in /tmp /var/tmp /dev/shm; do
+            if [ -d "$d" ]; then QF_SHARED_TMP="$QF_SHARED_TMP $d"; fi
+          done
+          # The builder-file cleanup below must never reach the checkout itself.
+          case "$(pwd -P)/" in
+            /tmp/*|/var/tmp/*|/dev/shm/*)
+              echo "FAIL qf-figure: job workspace is under a shared temp dir"
+              exit 2
+              ;;
+          esac
+          mapfile -t FIGURES < figures.list
+          [ "${#FIGURES[@]}" -gt 0 ] || exit 0
+          for u in checker qfgate; do
+            id -u "$u" >/dev/null 2>&1 || useradd --system --no-create-home --shell /usr/sbin/nologin "$u"
+          done
+          mkdir -p manifests /tmp/builder
+          chown root:root manifests
+          chown builder:builder /tmp/builder
+          cd src
+          for name in "${FIGURES[@]}"; do
+            test -n "$name" || continue
+            manifest="figures/$name/evidence.toml"
+            base_entry="$(git ls-tree "$BASE_SHA" -- "$manifest")" &&
+              head_entry="$(git ls-tree "$HEAD_SHA" -- "$manifest")" || {
+                echo "ERROR qf-figure: git ls-tree failed"
+                exit 2
+              }
+            for entry in "$base_entry" "$head_entry"; do
+              case "$entry" in
+                ""|"100644 blob "*|"100755 blob "*) ;;
+                *)
+                  echo "FAIL qf-figure: figures/$name/evidence.toml is not a regular file"
+                  exit 1
+                  ;;
+              esac
+            done
+            if [ -z "$base_entry" ] && [ -z "$head_entry" ]; then
+              echo "FAIL qf-figure: figures/$name/evidence.toml missing"
+              exit 1
+            elif [ -z "$head_entry" ]; then
+              echo "FAIL qf-figure: figures/$name/evidence.toml deleted in this PR"
+              exit 1
+            elif [ -z "$base_entry" ]; then
+              git show "$HEAD_SHA:figures/$name/evidence.toml" > "../manifests/$name.toml"
+            else
+              rc=0
+              git diff --quiet "$BASE_SHA" "$HEAD_SHA" -- "figures/$name/evidence.toml" || rc=$?
+              if [ "$rc" -eq 0 ]; then
+                git show "$BASE_SHA:figures/$name/evidence.toml" > "../manifests/$name.toml"
+              elif [ "$rc" -eq 1 ]; then
+                git show "$HEAD_SHA:figures/$name/evidence.toml" > "../manifests/$name.toml"
+              else
+                echo "ERROR qf-figure: git diff failed for figures/$name/evidence.toml (rc=$rc)"
+                exit 2
+              fi
+            fi
+            numerals_entry="$(git ls-tree "$HEAD_SHA" -- "figures/$name/numerals.json")" || {
+              echo "ERROR qf-figure: git ls-tree failed"
+              exit 2
+            }
+            case "$numerals_entry" in
+              "100644 blob "*|"100755 blob "*) ;;
+              "")
+                echo "FAIL qf-figure: figures/$name/numerals.json missing"
+                exit 1
+                ;;
+              *)
+                echo "FAIL qf-figure: figures/$name/numerals.json is not a regular file"
+                exit 1
+                ;;
+            esac
+            git show "$HEAD_SHA:figures/$name/numerals.json" > "../manifests/$name.numerals.json"
+          done
+          chown -R root:root ../manifests
+          chmod -R a-w ../manifests
+          rm -rf vendor/anatomy
+          mkdir -p vendor
+          cp -a "$QF_ANATOMY_DIR" vendor/anatomy
+          pin_sha="$(awk '!/^[[:space:]]*(#|$)/ {print $2; exit}' anatomy.pin)"
+          anatomy_sha="$(git -C vendor/anatomy rev-parse HEAD)"
+          test -n "$pin_sha"
+          test "$anatomy_sha" = "$pin_sha"
+          rm -rf scripts justfile
+          ( set -o pipefail; git archive "$BASE_SHA" justfile scripts | tar -x ) || { echo "ERROR qf-figure: BASE scripts/justfile missing"; exit 2; }
+          mkdir ../tooling ../measure
+          ( set -o pipefail; git archive "$BASE_SHA" scripts justfile | tar -x -C ../tooling )
+          chown -R root:root ../tooling
+          chmod -R a-w ../tooling
+          if ! sha256sum -c --quiet <<EOF
+          $TOCAD_SHA256  ../tooling/scripts/to-cad.sh
+          $PATENT_SH_SHA256  ../tooling/scripts/patent.sh
+          EOF
+          then
+            echo "ERROR qf-figure: build wrappers changed; update the template's phase commands and hashes"
+            exit 2
+          fi
+          # Also check HEAD, so the PR that changes a wrapper fails, not the next unrelated PR after it merges.
+          for pair in "$TOCAD_SHA256 scripts/to-cad.sh" "$PATENT_SH_SHA256 scripts/patent.sh"; do
+            want="${pair%% *}"
+            path="${pair#* }"
+            got="$(git show "$HEAD_SHA:$path" 2>/dev/null | sha256sum | cut -d' ' -f1)"
+            if [ "$got" != "$want" ]; then
+              echo "ERROR qf-figure: build wrappers changed in this PR; update the Refinery template and re-copy first"
+              exit 2
+            fi
+          done
+          # Both clean environments use only system directories that builder cannot change.
+          for d in /usr/local/bin /usr/bin /bin; do
+            runuser -u builder -- test ! -w "$d"
+          done
+          # FREECAD_CMD and CHROME_PATH come only from the job image's ENV (set when the qf-figure image is built),
+          # never from the PR.
+          # Phase B runs them as qfgate, so neither the binary nor any directory above it may be builder-writable.
+          for tool in "${FREECAD_CMD:-}" "${CHROME_PATH:-}"; do
+            case "$tool" in
+              /*) ;;
+              *) echo "ERROR qf-figure: FREECAD_CMD/CHROME_PATH must be absolute paths from the image"; exit 2 ;;
+            esac
+            test -x "$tool" || { echo "ERROR qf-figure: $tool is not executable"; exit 2; }
+            p="$tool"
+            while [ "$p" != "/" ]; do
+              if runuser -u builder -- test -w "$p"; then
+                echo "ERROR qf-figure: $p is writable by builder"
+                exit 2
+              fi
+              p="$(dirname "$p")"
+            done
+          done
+          mv .git ../src.git
+          chown -R root:root ../src.git
+          chmod 0700 ../src.git
+          chown -R builder:builder .
+          for name in "${FIGURES[@]}"; do
+            test -n "$name" || continue
+            runuser -u builder -- env -i \
+              HOME=/tmp/builder \
+              PATH=/usr/local/bin:/usr/bin:/bin \
+              bash -eu -c '
+                node scripts/export-solids.mjs "figures/$1/build.mjs" "out/$1/solids.json"
+                git -C vendor/anatomy checkout --quiet -- examples
+              ' _ "$name"
+          done
+          for ((round=1; round<=5; round++)); do
+            rc=0
+            pkill -KILL -u builder || rc=$?
+            [ "$rc" -le 1 ] || exit "$rc"
+            rc=0
+            pkill -KILL -U builder || rc=$?
+            [ "$rc" -le 1 ] || exit "$rc"
+            sleep 0.2
+            rc=0
+            ps_out="$(mktemp)"
+            ps_err="$(mktemp)"
+            ps -L -u builder -U builder -o pid=,lwp=,stat=,comm= >"$ps_out" 2>"$ps_err" || rc=$?
+            stdout_bytes="$(wc -c <"$ps_out")"
+            stderr_bytes="$(wc -c <"$ps_err")"
+            threads="$(cat "$ps_out")"
+            rm -f "$ps_out" "$ps_err"
+            # ps exits 1 with empty output when the user has no processes.
+            if [ "$rc" -gt 1 ] || { [ "$rc" -eq 1 ] && { [ "$stdout_bytes" -ne 0 ] || [ "$stderr_bytes" -ne 0 ]; }; }; then
+              echo "ERROR qf-figure: ps failed for builder (rc=$rc)"
+              exit 2
+            fi
+            zombies="$(awk '$3 ~ /^Z/ { count++ } END { print count+0 }' <<< "$threads")"
+            survivors="$(awk 'NF >= 3 && $3 !~ /^Z/' <<< "$threads")"
+            [ -z "$survivors" ] && break
+          done
+          echo "note: $zombies builder zombie thread(s) left"
+          if [ -n "$survivors" ]; then
+            printf '%s\n' "$survivors"
+            echo "FAIL qf-figure: builder processes survived"
+            exit 2
+          fi
+          find $QF_SHARED_TMP -xdev -depth -user builder -delete
+          if [ -n "$(find $QF_SHARED_TMP -xdev -user builder -print -quit)" ]; then
+            echo "FAIL qf-figure: builder files left in temp dirs"
+            exit 2
+          fi
+          find . -name .git -prune -exec rm -rf {} +
+          workspace="$(cd .. && pwd -P)"
+          for name in "${FIGURES[@]}"; do
+            test -n "$name" || continue
+            dest="$workspace/measure/$name"
+            mkdir -m 0700 "$dest"
+            if ! python3 -I - "$name" "$dest" <<'PYTHON'
+          import json, stat, sys
+          from pathlib import Path
+
+          def reject_constant(value):
+              raise ValueError(value)
+
+          name, dest = sys.argv[1:]
+          source = Path("out") / name / "solids.json"
+          for parent in (source.parent.parent, source.parent):
+              if not stat.S_ISDIR(parent.lstat().st_mode):
+                  sys.exit(1)
+          info = source.lstat()
+          limit = 64 * 1024 * 1024
+          if not stat.S_ISREG(info.st_mode) or info.st_size > limit:
+              sys.exit(1)
+          with source.open("rb") as stream:
+              data = stream.read(limit + 1)
+          if len(data) > limit or not isinstance(json.loads(data, parse_constant=reject_constant), (list, dict)):
+              sys.exit(1)
+          (Path(dest) / "solids.json").write_bytes(data)
+          PYTHON
+            then
+              echo "FAIL qf-figure: solids.json invalid for $name"
+              exit 1
+            fi
+            chown root:root "$dest/solids.json"
+            chmod 0444 "$dest/solids.json"
+          done
+          if [ -L out ] || { [ -e out ] && [ -n "$(find out -type l)" ]; }; then
+            echo "FAIL qf-figure: symlink under out/"
+            exit 1
+          fi
+          # Phase B starts outside the checkout with private state for each figure.
+          rm -rf out
+          mkdir out
+          for name in "${FIGURES[@]}"; do
+            test -n "$name" || continue
+            dest="$workspace/measure/$name"
+            home="$(mktemp -d "$workspace/home.XXXXXXXX")"
+            tmp="$(mktemp -d "$workspace/tmp.XXXXXXXX")"
+            chown qfgate:qfgate "$dest" "$home" "$tmp"
+            runuser -u qfgate -- env -i \
+              HOME="$home" TMPDIR="$tmp" \
+              PATH=/usr/local/bin:/usr/bin:/bin \
+              FREECAD_CMD="${FREECAD_CMD:-}" CHROME_PATH="${CHROME_PATH:-}" \
+              bash -eu -s -- "$name" "$dest" "$workspace/tooling/scripts" <<'PHASE_B'
+          name=$1
+          dest=$2
+          scripts=$3
+          cd "$dest"
+          export SOLIDS_IN="$dest/solids.json"
+          CAD_OUT="$dest/$name" "$FREECAD_CMD" "$scripts/solids2cad.py"
+          mkdir -p "$dest/patent"
+          export PATENT_OUT="$dest/patent/$name" PATENT_SCRIPTS="$scripts"
+          "$FREECAD_CMD" -c "exec(open('$scripts/patent-sheet.py').read())"
+          test -f "$PATENT_OUT.html"
+          "$CHROME_PATH" --headless --disable-gpu --no-pdf-header-footer \
+            --print-to-pdf="$PATENT_OUT.pdf" "file://$PATENT_OUT.html" >/dev/null 2>&1
+          PHASE_B
+            for ((round=1; round<=5; round++)); do
+              rc=0
+              pkill -KILL -u qfgate || rc=$?
+              [ "$rc" -le 1 ] || exit "$rc"
+              rc=0
+              pkill -KILL -U qfgate || rc=$?
+              [ "$rc" -le 1 ] || exit "$rc"
+              sleep 0.2
+              rc=0
+              ps_out="$(mktemp)"
+              ps_err="$(mktemp)"
+              ps -L -u qfgate -U qfgate -o pid=,lwp=,stat=,comm= >"$ps_out" 2>"$ps_err" || rc=$?
+              stdout_bytes="$(wc -c <"$ps_out")"
+              stderr_bytes="$(wc -c <"$ps_err")"
+              threads="$(cat "$ps_out")"
+              rm -f "$ps_out" "$ps_err"
+              # ps exits 1 with empty output when the user has no processes.
+              if [ "$rc" -gt 1 ] || { [ "$rc" -eq 1 ] && { [ "$stdout_bytes" -ne 0 ] || [ "$stderr_bytes" -ne 0 ]; }; }; then
+                echo "ERROR qf-figure: ps failed for qfgate (rc=$rc)"
+                exit 2
+              fi
+              zombies="$(awk '$3 ~ /^Z/ { count++ } END { print count+0 }' <<< "$threads")"
+              survivors="$(awk 'NF >= 3 && $3 !~ /^Z/' <<< "$threads")"
+              [ -z "$survivors" ] && break
+            done
+            echo "note: $zombies qfgate zombie thread(s) left"
+            if [ -n "$survivors" ]; then
+              printf '%s\n' "$survivors"
+              echo "FAIL qf-figure: qfgate processes survived"
+              exit 2
+            fi
+            # Keep the checkout layout expected by the checker.
+            # The checker reads out/<name>/<name>.step, out/<name>/<name>-bodies/ and out/<name>/patent/.
+            mkdir -p "out/$name"
+            cp -R "$dest/." "out/$name/"
+            chmod -R go+rX "out/$name"
+          done
+          chown -R root:root .
+          rm -rf scripts
+          git --git-dir=../src.git --work-tree=. checkout "$BASE_SHA" -- scripts
+          chmod -R a-w .
+          chmod -R a-w ../src.git
+          chmod -R go+rX ../src.git
+          rm -rf /tmp/qf-checker-home
+          mkdir -p /tmp/qf-checker-home/tmp
+          chown -R checker:checker /tmp/qf-checker-home
+          chmod 0700 /tmp/qf-checker-home
+          src_abs="$(pwd -P)"
+          gitdir_abs="$(cd ../src.git && pwd -P)"
+          if ! runuser -u checker -- env -i \
+            HOME=/tmp/qf-checker-home \
+            TMPDIR=/tmp/qf-checker-home/tmp \
+            PATH=/usr/local/bin:/usr/bin:/bin \
+            FREECAD_CMD="${FREECAD_CMD:-}" \
+            CHROME_PATH="${CHROME_PATH:-}" \
+            GIT_DIR="$gitdir_abs" \
+            GIT_WORK_TREE="$src_abs" \
+            GIT_CONFIG_COUNT=1 \
+            GIT_CONFIG_KEY_0=safe.directory \
+            GIT_CONFIG_VALUE_0="$gitdir_abs" git status --porcelain >/dev/null; then
+            echo "FAIL qf-figure: checker cannot read git metadata"
+            exit 2
+          fi
+          for name in "${FIGURES[@]}"; do
+            test -n "$name" || continue
+            runuser -u checker -- env -i \
+              HOME=/tmp/qf-checker-home \
+              TMPDIR=/tmp/qf-checker-home/tmp \
+              PATH=/usr/local/bin:/usr/bin:/bin \
+              FREECAD_CMD="${FREECAD_CMD:-}" \
+              CHROME_PATH="${CHROME_PATH:-}" \
+              GIT_DIR="$gitdir_abs" \
+              GIT_WORK_TREE="$src_abs" \
+              GIT_CONFIG_COUNT=1 \
+              GIT_CONFIG_KEY_0=safe.directory \
+              GIT_CONFIG_VALUE_0="$gitdir_abs" \
+              python3 -E -s ../judge/check-figure.py "$name" --root . --no-write
+          done
+          for ((round=1; round<=5; round++)); do
+            rc=0
+            pkill -KILL -u checker || rc=$?
+            [ "$rc" -le 1 ] || exit "$rc"
+            rc=0
+            pkill -KILL -U checker || rc=$?
+            [ "$rc" -le 1 ] || exit "$rc"
+            sleep 0.2
+            rc=0
+            ps_out="$(mktemp)"
+            ps_err="$(mktemp)"
+            ps -L -u checker -U checker -o pid=,lwp=,stat=,comm= >"$ps_out" 2>"$ps_err" || rc=$?
+            stdout_bytes="$(wc -c <"$ps_out")"
+            stderr_bytes="$(wc -c <"$ps_err")"
+            threads="$(cat "$ps_out")"
+            rm -f "$ps_out" "$ps_err"
+            # ps exits 1 with empty output when the user has no processes.
+            if [ "$rc" -gt 1 ] || { [ "$rc" -eq 1 ] && { [ "$stdout_bytes" -ne 0 ] || [ "$stderr_bytes" -ne 0 ]; }; }; then
+              echo "ERROR qf-figure: ps failed for checker (rc=$rc)"
+              exit 2
+            fi
+            zombies="$(awk '$3 ~ /^Z/ { count++ } END { print count+0 }' <<< "$threads")"
+            survivors="$(awk 'NF >= 3 && $3 !~ /^Z/' <<< "$threads")"
+            [ -z "$survivors" ] && break
+          done
+          echo "note: $zombies checker zombie thread(s) left"
+          if [ -n "$survivors" ]; then
+            printf '%s\n' "$survivors"
+            echo "FAIL qf-figure: checker processes survived"
+            exit 2
+          fi
+          rm -rf /tmp/qf-gate-tmp
+          mkdir -p /tmp/qf-gate-tmp
+          chown qfgate:qfgate /tmp/qf-gate-tmp
+          chmod 0700 /tmp/qf-gate-tmp
+          for name in "${FIGURES[@]}"; do
+            test -n "$name" || continue
+            runuser -u qfgate -- env -i \
+              HOME=/nonexistent \
+              TMPDIR=/tmp/qf-gate-tmp \
+              PATH=/usr/local/bin:/usr/bin:/bin \
+              python3 -I ../judge/evidence_gate.py check --manifest "../manifests/$name.toml" --tracked-numerals "../manifests/$name.numerals.json" --build-dir "../measure/$name" --stem "$name"
+          done

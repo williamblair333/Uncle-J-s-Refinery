@@ -1,0 +1,1 @@
+- 2026-12-10 QF: AT9 #52 fixed in the waivers gate (clear fail-closed reason for unreadable reviews). Spore needs a re-vendor of .quality/gates (break-glass) to pick it up. Fork-PR waiver approval itself is in BACKLOG "Review later" (fork-pr-waiver-approval).

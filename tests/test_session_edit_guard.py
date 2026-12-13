@@ -3,6 +3,7 @@ import io
 import json
 import os
 import sys
+import tempfile
 from pathlib import Path
 
 import pytest
@@ -44,6 +45,7 @@ def make_checkout(path: Path, is_worktree: bool = False) -> Path:
         git_target.write_text("gitdir: /fake/path/.git/worktrees/wt\n")
     else:
         git_target.mkdir(parents=True, exist_ok=True)
+        (git_target / "HEAD").write_text("ref: refs/heads/main\n")
     return path
 
 
@@ -404,6 +406,38 @@ def owner_repo(tmp_path):
 def _decide(cwd, target, env):
     return g.decide({"cwd": str(cwd), "tool_input": {"file_path": str(target)}},
                     env["sock_dir"], env["proc"], env["me"])
+
+
+def test_stray_git_dir_does_not_group_scratchpads(env):
+    temp_root = env["tmp_path"]
+    (temp_root / ".git").mkdir()
+    own_scratchpad = temp_root / "session-a" / "scratchpad"
+    other_scratchpad = temp_root / "session-b" / "scratchpad"
+    for scratchpad in (own_scratchpad, other_scratchpad):
+        scratchpad.mkdir(parents=True)
+    make_proc_entry(env["proc"], 20, cwd=other_scratchpad)
+    make_socket(env["sock_dir"], 20)
+
+    reason = _decide(env["own_checkout"], own_scratchpad / "notes.md", env)
+    assert reason is None, reason
+    assert g.checkout_root(own_scratchpad) is None
+    assert g.checkout_root(other_scratchpad) is None
+
+
+def test_real_checkout_below_stray_git_dir_is_detected(tmp_path):
+    (tmp_path / ".git").mkdir()
+    checkout = tmp_path / "checkout"
+    checkout.mkdir()
+    _git("init", "-q", cwd=checkout)
+
+    assert g.checkout_root(checkout / "file.py") == checkout.resolve()
+
+
+def test_system_temp_root_is_ignored_even_with_git_head(tmp_path, monkeypatch):
+    make_checkout(tmp_path)
+    monkeypatch.setattr(tempfile, "gettempdir", lambda: str(tmp_path))
+
+    assert g.checkout_root(tmp_path / "file.py") is None
 
 
 def test_tool_owner_denies_outside_session_in_main_checkout_without_live_owner(env, owner_repo):

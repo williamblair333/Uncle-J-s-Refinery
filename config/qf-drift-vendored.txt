@@ -1,0 +1,8 @@
+# Route B governed gate copies, one [OWNER/]REPO[=SUBPATH] per line.
+# The default subpath is .quality/gates. A missing governed copy is drift.
+# Each copy must be byte-identical to Refinery docs/quality-framework/gates; sync a stale one by break-glass PR.
+spore
+# Not listed, on purpose (f27, 2026-12-12; don't re-add):
+#   qf-canary/qf-restore-canary: its .quality/gates is an 8-line check.sh stub (commit aea09a34, 12-07) that tests the
+#     route B "judge comes from BASE" mechanism; it was never a copy of the Refinery gates, so it always mismatched.
+#   bill/qf-at7b-canary: the AT7 test repo, an older copy left as it was when AT7 finished.

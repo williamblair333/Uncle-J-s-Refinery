@@ -1,0 +1,7 @@
+# OWNER/REPO followed by a tab and a case-sensitive gate status glob.
+bill/Uncle-J-s-Refinery	QF gate B / *
+bill/spore	QF gate B / *
+qf-canary/qf-restore-canary	QF gate B / *
+qf-canary/qf-restore-canary	qf-canary/qf-restore-canary: QF gate B / *
+qf-canary/qf-a2-canary-gates	QF gate B / *
+qf-canary/qf-a2-canary-gates	qf-canary/qf-a2-canary-gates: QF gate / *

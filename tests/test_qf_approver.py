@@ -1,0 +1,279 @@
+import hashlib
+import io
+import json
+import os
+import re
+import socket
+import subprocess
+import sys
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
+from pathlib import Path
+from threading import Thread
+from unittest.mock import Mock
+
+import pytest
+
+from scripts.qf_approver import service
+
+REQUEST = dict(op="request", action="send", figure="fig-1", invention=True,
+               item_sha256="a" * 64, dest="gallery", cost_usd=0, wrapper="test")
+
+
+@contextmanager
+def running(root, cap=0):
+    with socket.socket(socket.AF_UNIX) as probe:
+        try:
+            probe.bind(str(root / "probe"))
+        except PermissionError:
+            pass
+        else:
+            (root / "probe").unlink()
+            with service.open_server(root / "s", root / "state", cap) as server:
+                thread = Thread(target=server.serve_forever, args=(0.01,))
+                thread.start()
+                try:
+                    yield server
+                finally:
+                    server.shutdown()
+                    thread.join()
+            return
+    with service.Server(str(root / "s"), service.Handler, bind_and_activate=False) as server:
+        server.path = service.prepare_log(root / "state")
+        server.cap = cap
+        yield server
+
+
+def call(server, raw=None, **changes):
+    # Exercise the real stream handler even where the sandbox forbids bind/send.
+    line = raw or json.dumps(REQUEST | changes).encode() + b"\n"
+    if Path(server.server_address).exists():
+        with socket.socket(socket.AF_UNIX) as client:
+            client.settimeout(5)
+            client.connect(server.server_address)
+            client.sendall(line)
+            with client.makefile("rb") as reader:
+                reply = reader.read()
+                assert reply.endswith(b"\n") and reply.count(b"\n") == 1
+                return json.loads(reply)
+    connection = Mock()
+    connection.makefile.return_value = io.BytesIO(line)
+    server.finish_request(connection, "")
+    connection.sendall.assert_called_once()
+    reply = bytes(connection.sendall.call_args.args[0])
+    assert reply.endswith(b"\n") and reply.count(b"\n") == 1
+    return json.loads(reply)
+
+
+def cli(path, command="verify"):
+    return subprocess.run(
+        [sys.executable, "-m", "scripts.qf_approver.cli", command, "--log", path],
+        capture_output=True, text=True, timeout=5,
+    )
+
+
+@pytest.mark.parametrize("action,invention,decision", [
+    ("publish", True, "blocked"), ("publish", False, "blocked"),
+    ("print", False, "blocked"), ("wipe", True, "blocked"),
+    ("send", True, "denied"), ("spend", False, "denied"),
+])
+def test_decisions(tmp_path, action, invention, decision):
+    with running(tmp_path) as server:
+        path = server.path
+        reply = call(server, action=action, invention=invention)
+        assert reply["ok"] and reply["decision"] == decision
+        assert reply["seq"] == 1 and re.fullmatch("[a-f0-9]{16}", reply["nonce"])
+        if decision == "denied":
+            assert reply["reason"] == "no approval channel yet"
+        if action == "print":
+            assert reply["reason"] == "printer parked"
+        row = json.loads(path.read_bytes())
+        assert list(row) == ("ts seq action figure invention dest cost_usd item_sha256 "
+                             "decision reason nonce wrapper prev").split()
+        assert row["prev"] == "0" * 64
+        assert re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", row["ts"])
+        for key, value in (REQUEST | dict(action=action, invention=invention)).items():
+            if key != "op":
+                assert row[key] == value
+        assert reply == {"ok": True, **{k: row[k] for k in ("decision", "seq", "nonce", "reason")}}
+
+
+def test_channel(tmp_path):
+    ask = Mock(return_value="approved")
+    with running(tmp_path, 2) as server:
+        server.channel = Mock(ask=ask)
+        path = server.path
+        assert call(server, action="spend", cost_usd=2.01)["decision"] == "denied"
+        ask.assert_not_called()
+        for action, cost in [("spend", 1), ("spend", 2), ("send", 3)]:
+            assert call(server, action=action, cost_usd=cost)["decision"] == "approved"
+            ask.assert_called_once_with(REQUEST | dict(action=action, cost_usd=cost))
+            ask.reset_mock()
+        assert [json.loads(line)["decision"] for line in path.read_bytes().splitlines()] == [
+            "denied", "approved", "approved", "approved"]
+
+
+@pytest.mark.parametrize("changes", [
+    {"extra": 1}, {"op": "other"}, {"figure": "A"}, {"figure": ".bad"},
+    {"figure": "a" * 65}, {"figure": "a\n"}, {"invention": 1}, {"dest": "mail"},
+    {"item_sha256": "z" * 64}, {"item_sha256": "a" * 63}, {"action": "delete"},
+    {"wrapper": None}, {"cost_usd": True}, {"cost_usd": -1}, {"cost_usd": "0"},
+    {"cost_usd": float("nan")}, {"cost_usd": float("inf")}, {"action": []},
+])
+def test_invalid(tmp_path, changes):
+    with running(tmp_path) as server:
+        path = server.path
+        reply = call(server, **changes)
+        assert reply["ok"] is False and reply["error"]
+        assert not path.read_bytes()
+
+
+def test_wire(tmp_path):
+    with running(tmp_path) as server:
+        path = server.path
+        for raw in [b"{}\n", b"bad\n", b"[]\n", b"x" * 65536 + b"\n",
+                    b'{"op":"request",' + json.dumps(REQUEST).encode()[1:] + b"\n"]:
+            assert not call(server, raw)["ok"]
+        assert not path.read_bytes()
+
+
+def test_parallel(tmp_path):
+    with running(tmp_path) as server, ThreadPoolExecutor(50) as pool:
+        path = server.path
+        assert path.parent.stat().st_mode & 0o777 == 0o700
+        replies = list(pool.map(lambda _: call(server), range(50)))
+        assert sorted(r["seq"] for r in replies) == list(range(1, 51))
+        assert len({r["nonce"] for r in replies}) == 50
+        head = "0" * 64
+        for i, line in enumerate(path.read_bytes().splitlines(), 1):
+            row = json.loads(line)
+            assert row["seq"] == i and row["prev"] == head
+            head = hashlib.sha256(line).hexdigest()
+        result = cli(path)
+        assert result.returncode == 0 and result.stdout == f"ok 50 lines head {head[:12]}\n"
+
+
+def test_restart_summary(tmp_path):
+    with running(tmp_path) as server:
+        call(server)
+        call(server, action="wipe")
+    with running(tmp_path) as server:
+        path = server.path
+        assert call(server)["seq"] == 3
+        assert cli(path).returncode == 0
+        assert json.loads(cli(path, "summary").stdout) == {
+            "last_seq": 3,
+            "head_sha256": hashlib.sha256(path.read_bytes().splitlines()[-1]).hexdigest(),
+            "counts": {"send": {"denied": 2}, "wipe": {"blocked": 1}},
+        }
+
+
+@pytest.mark.parametrize("damage,seq", [("edit", 3), ("delete", 2), ("swap", 2)])
+def test_damage(tmp_path, damage, seq):
+    with running(tmp_path) as server:
+        path = server.path
+        for _ in range(3):
+            call(server)
+    lines = path.read_bytes().splitlines(True)
+    if damage == "edit":
+        lines[1] = lines[1].replace(b"fig-1", b"fig-2")
+    elif damage == "delete":
+        del lines[1]
+    else:
+        lines[1], lines[2] = lines[2], lines[1]
+    path.write_bytes(b"".join(lines))
+    result = cli(path)
+    assert result.returncode == 1 and f"bad seq {seq}" in result.stdout
+    entry = [service.__file__] if damage == "edit" else ["-m", service.__name__]
+    result = subprocess.run(
+        [sys.executable, *entry, "--socket", tmp_path / "s", "--state-dir", path.parent],
+        capture_output=True, text=True, timeout=5,
+    )
+    assert result.returncode == 2 and f"bad seq {seq}" in result.stderr
+    assert not (tmp_path / "s").exists()
+
+
+def test_listener(tmp_path):
+    with running(tmp_path) as server:
+        address = tmp_path / "s"
+        if not address.exists():
+            pytest.skip("Unix socket bind prohibited by sandbox")
+        assert address.stat().st_mode & 0o777 == 0o660
+        assert call(server)["seq"] == 1
+    assert not address.exists()
+
+
+def test_channel_error(tmp_path):
+    with running(tmp_path) as server:
+        server.channel = Mock()
+        server.channel.ask.side_effect = RuntimeError("offline")
+        reply = call(server)
+        line, = server.path.read_bytes().splitlines()
+        row = json.loads(line)
+        assert reply["ok"] is True
+        assert reply["decision"] == row["decision"] == "denied"
+        assert reply["reason"] == row["reason"] == "approval channel error"
+
+
+@pytest.mark.parametrize("wrapper", ["", "/bad", "A", "free text", "a\n", "a" * 33])
+def test_wrapper(wrapper):
+    service.log.validate(REQUEST | {"wrapper": "0._-/" + "a" * 27})
+    with pytest.raises(ValueError, match="^invalid wrapper$"):
+        service.log.validate(REQUEST | {"wrapper": wrapper})
+
+
+def test_uppercase_hash():
+    with pytest.raises(ValueError, match="^invalid item_sha256$"):
+        service.log.validate(REQUEST | {"item_sha256": "A" * 64})
+
+
+def test_uppercase_stored_hash(tmp_path):
+    path = service.prepare_log(tmp_path)
+    service.log.append(path, REQUEST, "denied", "test")
+    path.write_bytes(path.read_bytes().replace(b"a" * 64, b"A" * 64))
+    with pytest.raises(ValueError, match="bad seq 1: invalid item_sha256"):
+        service.log.verify(path)
+
+
+def test_log_modes(tmp_path):
+    previous = os.umask(0o002)
+    try:
+        path = service.prepare_log(tmp_path)
+        assert path.stat().st_mode & 0o777 == 0o600
+        assert path.with_name("actions.log.lock").stat().st_mode & 0o777 == 0o600
+        path.chmod(0o640)
+        service.prepare_log(tmp_path)
+        assert path.stat().st_mode & 0o777 == 0o640
+    finally:
+        os.umask(previous)
+
+
+@pytest.mark.parametrize("fail", [False, True])
+def test_bind_umask(tmp_path, monkeypatch, fail):
+    address = tmp_path / "s"
+
+    def bind(server):
+        assert os.umask(0o117) == 0o117
+        if fail:
+            raise OSError("bind failed")
+        address.touch()
+
+    def chmod(path, mode):
+        assert os.umask(0o002) == 0o002
+        assert (path, mode) == (address, 0o660)
+
+    monkeypatch.setattr(service.Server, "server_bind", bind)
+    monkeypatch.setattr(service.Server, "server_activate", lambda self: None)
+    monkeypatch.setattr(os, "chmod", chmod)
+    previous = os.umask(0o002)
+    try:
+        if fail:
+            with pytest.raises(OSError, match="bind failed"):
+                with service.open_server(address, tmp_path):
+                    pytest.fail("unexpected bind success")
+        else:
+            with service.open_server(address, tmp_path):
+                pass
+        assert os.umask(0o002) == 0o002
+    finally:
+        os.umask(previous)

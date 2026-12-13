@@ -411,6 +411,22 @@ for update in updates:
         tg_send("ℹ️ <b>Security notice</b>: a message from your chat was blocked by the injection filter. Check your Telegram account if unexpected.")
         continue
 
+    work_spool = os.environ.get("TG_WORK_SPOOL_DIR")
+    if work_spool is not None:
+        routed_agent, prompt = route_message(text, AGENTS)
+        if routed_agent.get("prefix") == "/work":
+            try:
+                from work_spool import enqueue
+
+                job_id = enqueue(work_spool, from_chat, msg.get("message_id"), prompt)
+            except (ImportError, OSError, ValueError, RuntimeError) as error:
+                log(f"/work queue refused ({type(error).__name__})")
+                tg_send("⚠️ Could not queue /work. Check the gateway log.")
+            else:
+                log(f"Queued /work ({job_id})")
+                tg_send(f"Queued /work ({job_id})")
+            continue
+
     # Split message into lines; each non-blank line is tried as an independent
     # command. Leading backtick/slash chars (Telegram formatting artefacts) are
     # stripped per-line. Original `text` is passed to Claude only if no line

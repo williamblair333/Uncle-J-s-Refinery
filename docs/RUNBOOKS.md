@@ -14,6 +14,7 @@ For operators setting up, checking, or removing the Refinery’s quality-framewo
 - [State rotation](#state-rotation)
 - [Worktree cleanup](#worktree-cleanup)
 - [QF off switches](#qf-off-switches)
+- [Guard off switches](#guard-off-switches)
 - [Cron catch-up](#cron-catch-up)
 - [gitea_pr](#gitea_pr)
 - [Leak scan](#leak-scan)
@@ -21,6 +22,7 @@ For operators setting up, checking, or removing the Refinery’s quality-framewo
 - [Offline smoke](#offline-smoke)
 - [Recall bench](#recall-bench)
 - [Hook bench](#hook-bench)
+- [Stack-alert upgrades](#stack-alert-upgrades)
 - [Lock drift](#lock-drift)
 - [Doc claims](#doc-claims)
 - [Changelog and handoff fragments](#changelog-and-handoff-fragments)
@@ -28,6 +30,13 @@ For operators setting up, checking, or removing the Refinery’s quality-framewo
 - [Idempotence gate](#idempotence-gate)
 - [sudo-handoff-check Stop hook](#sudo-handoff-check-stop-hook)
 - [Memweave WAL](#memweave-wal)
+- [Telegram work spool](#telegram-work-spool)
+- [Invention guard](#invention-guard)
+- [RAM gate](#ram-gate)
+
+## RAM gate
+
+`RAM_GATE_FLOOR_GIB` sets the minimum available RAM after accounting for live leases and the new request (default 6 GiB). The gate reads `SwapTotal` and `SwapFree` from `/proc/meminfo`. When swap usage is strictly above `RAM_GATE_MAX_SWAP_PCT` (default 80%), the gate adds `RAM_GATE_SWAP_FULL_EXTRA_GIB` (default 6 GiB) to the floor to compensate for reduced swap capacity. With defaults, a request then needs to leave at least 12 GiB of available RAM. At or below the threshold, or when swap capacity is zero or missing, the base floor applies. Refusals under the raised floor report the remaining RAM and the swap percentage. Run `just ram-gate status` to see swap usage, the threshold, `effective_floor_gib`, `swap_full_extra_gib`, and active leases.
 
 ## Must-act alerts
 
@@ -35,7 +44,7 @@ The following callers send William a Telegram message through `scripts/qf-alert.
 
 | Caller | Trigger | Silence the job |
 | --- | --- | --- |
-| `scripts/qf-drift-audit.sh` | A normal audit finds branch protection or runner drift, or fails. Check and baseline-update modes suppress alerts. | Add `qf-drift-audit` to the off-switch file. |
+| `scripts/qf-drift-audit.sh` | A normal audit finds branch protection, runner, vendored gate or push mirror drift, or fails. Check and baseline-update modes suppress alerts. | Add `qf-drift-audit` to the off-switch file. |
 | `scripts/qf-break-glass-audit.sh` | Newly flagged merges with a protected file, missing successful status at merge time, or saved break-glass record. Audit failures also alert, including failures during seeding. | Add `qf-break-glass-audit` for normal runs. Avoid seeding while silenced. |
 | `scripts/qf_rate_limits.py` | L2: a backend’s trailing streak reaches five consecutive status errors. L4: zero events (blocked plus allowed) for a guard in the last seven days, when its median over the four weeks before is at least ten (the guard has gone silent). Pages are deduplicated by ISO week, limit and name after a successful send. Corrupt feeds also alert during normal runs. | Add `qf-rate-limits`. |
 | `scripts/qf_weekly_digest.py` | An explicitly requested summary send for a week without a sent marker, or a forced resend. The installed line writes reports only. | Add `qf-weekly-digest`, or omit the send options to keep reports. |
@@ -135,14 +144,36 @@ From an approved live state, run `bash scripts/qf-drift-audit.sh --update-baseli
 - `QF_DRIFT_GITEA` defaults to `http://10.0.0.100:3000` for API reads. The wrapper credential lookup uses the fixed host even if the API URL is overridden. `QF_DRIFT_OWNER` defaults to `bill`.
 - `QF_DRIFT_RUNNERS_CMD` defaults to the Docker command in the source, which queries the non-deleted action runners in the read-only database. An override is shell-split, runs without the token and supplies inventory as one row per line.
 - `QF_DRIFT_REPOS` defaults to reading `config/qf-drift-repos.txt`. An override is a comma-separated repo list. The file uses one bare repo name per line, strips inline comments after # and ignores blank lines. Empty or unreadable config falls back to Uncle-J-s-Refinery and spore.
+- List one owner/name per line in `config/qf-drift-mirrors.txt` to check push mirrors. The token needs admin read on each listed repo. An empty or comment-only list skips the check.
+- The audit compares live push mirrors with `.quality/mirrors.txt` on `main`. A missing file means no expected mirrors. Use one address per line. Blank lines and `#` comments (including trailing comments) are ignored. Only the host is lowercased. The comparison strips the scheme, credentials, trailing slash and `.git`.
+- **Drift is must-act (f27).** The plain run marks each finding that wasn't in the previous plain run with `NEW: `
+  and sends one alert per new finding (at most 10, then one "N more new findings" alert). If drift persists with
+  nothing new, it sends one "DRIFT persists: N finding(s)" alert every night until it's cleared. It remembers the
+  last run's findings in `~/.local/state/quality-framework/alerted-findings.txt` (the `QF_DRIFT_STATE` folder). An OK run deletes that file, so a finding
+  that comes back alerts again. `--check` and `--update-baseline` don't read or write it. If the file can't be
+  written, every finding counts as new. To clear a finding: tie it to the PR or decision that caused it (record that
+  in LOG.md), then fix the live setting, or, for protection and runner findings that were intended, run
+  `--update-baseline`. Vendored-gate and mirror findings aren't baselined; fix them at the source.
+- `config/qf-drift-vendored.txt` lists the governed route B gate copies (spore). The two canaries are named there in
+  a comment and left out on purpose: qf-restore-canary's gate is a stub by design, and qf-at7b-canary is a finished test.
+- **Re-vendoring gates into a consumer (spore):** take each file from Refinery main by blob id (`git update-index
+  --cacheinfo`, then `git checkout --`), so the bytes are identical, and compare the whole `git ls-tree` of the
+  gate folder afterwards. Route B judges a PR with the BASE copy of the consumer's gate folder, so a fix to a gate can't pass
+  its own PR when the old gate flags the files it judges. Vendor the gate fix alone first, and once it's on main,
+  vendor the rest (spore #60, then #59, 12-12). **Never create a waiver with the shared `bill` token:** a waiver
+  needs a review APPROVED by the `bill` account on the PR head, and agents share that token, so an agent approval
+  would be a forged William approval. A waiver also covers the whole check, not single lines.
+- To clear mirror drift, verify the intended destinations. Use break-glass to correct the protected `.quality/mirrors.txt` file or remove an unexpected mirror or add a missing one in Gitea. Rerun `--check`. Updating the baseline does not clear mirror drift.
 
 #### Verify
 
 Run `bash scripts/qf-drift-audit.sh --check`. A clean comparison prints `no drift` and exits 0. A baseline update prints `saved {path.relative_to(baseline)}` for each snapshot. Exit 1 is drift or failure. Exit 2 is usage. A normal run also returns 0 if switched off or the lock is held.
+`python3 -m pytest -q tests/test_qf_drift_audit.py` covers the new-finding alerts: one alert per new finding, the
+nightly persists alert, the 10-alert cap, recurrence after an OK run, and alert-all when the state can't be written.
 
 #### Undo
 
-Add `qf-drift-audit` to the off-switch file and run `crontab -l | grep -v '# qf-drift-audit' | crontab -`. Keep the approved drift-baseline directory to resume comparisons, or restore an earlier copy to undo a baseline update. Removing it requires seeding again. The cron log and drift-audit.lock can be removed with the job stopped and idle. The audit only reads live Gitea settings.
+Add `qf-drift-audit` to the off-switch file and run `crontab -l | grep -v '# qf-drift-audit' | crontab -`. Keep the approved drift-baseline directory to resume comparisons, or restore an earlier copy to undo a baseline update. Removing it requires seeding again. The cron log and drift-audit.lock can be removed with the job stopped and idle. Deleting `~/.local/state/quality-framework/alerted-findings.txt` only makes every current finding alert once more. The audit only reads live Gitea settings.
 
 ## Break-glass merge
 
@@ -179,6 +210,8 @@ Have Bash, Python 3, Git, flock, crontab and date with relative-day support. Pro
 #### Install
 
 Run `bash scripts/qf-break-glass-audit.sh --install-cron`. To mark existing flags as seen, run `bash scripts/qf-break-glass-audit.sh --seed` once. There is no print-cron option.
+
+The nightly audit repo list lives in `config/qf-audit-repos.txt`.
 
 ```cron
 40 5 * * * PATH=/usr/local/bin:/usr/bin:/bin bash <checkout>/scripts/qf-break-glass-audit.sh >> <checkout>/state/qf-break-glass-audit.log 2>&1 # qf-break-glass-audit
@@ -325,6 +358,67 @@ For a tag already set, run the corresponding normal command from its runbook. Fo
 
 Delete the relevant line to re-enable that job. Deleting the whole file re-enables every tag. The helper creates no files and the switches leave scheduled entries in place.
 
+## Guard off switches
+
+### Runbook
+
+#### Get inputs
+
+Use Claude Code 2.1.295 or newer. Run `scripts/hooks_fail_closed.py` from the checkout root with Python 3. It defaults to `~/.claude/settings.json`. Use `--settings PATH` for a different settings file.
+
+#### Install
+
+The reliability installer configures guards after wiring its hooks. The dcup guard is a port-registry check, not a safety guard, and stays fail-open. Run the helper to configure the guards already registered on a host.
+
+```sh
+python3 scripts/hooks_fail_closed.py --apply
+```
+
+Restart Claude Code to load the settings. If a guard can't start because of a syntax error or a missing interpreter, Claude Code blocks its tool calls. The off switch is the way to let those calls proceed while you repair the guard.
+
+#### Configure
+
+Replace `<guard>` with a guard name. The supported names are `surface-write-guard`, `pretool-guard`, `token-guard`, `credential-guard`, `edit-surface-guard`, `session-edit-guard`, `push-guard`, `delete-guard`, `publish-guard`, or `preflight-gate`.
+
+Turn a guard off from your shell.
+
+```sh
+mkdir -p ~/.config/uj-guards/disabled && touch ~/.config/uj-guards/disabled/<guard>
+```
+
+Remove the switch file to turn the guard back on.
+
+```sh
+rm ~/.config/uj-guards/disabled/<guard>
+```
+
+The switch takes effect on the next hook invocation. The wrapper starts with `[ -f "$HOME/.config/uj-guards/disabled/<guard>" ] && exit 0;` and bypasses the guard only for a regular file. Session start warns about each active switch and flags switch files modified since the previous check.
+
+**Known limits.** Hook-level checks can't stop an interpreter (Python, Node, or Perl) or a glob or variable path from creating a switch file. Session start detects the file on the next check.
+
+- The `uj-guards` text veto can block harmless reads that mention it as a fail-safe false positive.
+- The compare-and-swap leaves a small window between the hash check and the rename. It assumes one cooperating writer and uses no lock.
+- `UJ_GUARDS_SWITCH_DIR_TEST` is for tests only. Session start warns when it is set.
+- Coverage counts entries per guard name across all matchers.
+
+#### Verify
+
+```sh
+python3 scripts/hooks_fail_closed.py --check
+```
+
+The check prints the number of matching entries and fail-closed entries for each guard. It fails if a guard is missing, has fewer entries than the last apply recorded, or has an entry that needs an update.
+
+#### Undo
+
+Keep the `<settings>.fail-closed-history.jsonl` file next to the settings. Undo restores entries that still match what the helper wrote and reports entries it skips. A full undo archives the history with an `.undone` suffix.
+
+```sh
+python3 scripts/hooks_fail_closed.py --undo
+```
+
+Restart Claude Code to load the restored hook settings.
+
 ## Cron catch-up
 
 ### Runbook
@@ -388,9 +482,9 @@ python3 scripts/gitea_pr.py merge-when-ready "<pr>" "<pr>"
 | Subcommand | Inputs and defaults |
 | --- | --- |
 | `open` | Required `--head` and `--title`, and exactly one of `--body-file` (file path) or `--body` (text): they're mutually exclusive and one is required. `--base` defaults to `main`. |
-| `wait-ci` | Required SHA. `--interval` defaults to 30 seconds and `--deadline` to 2400 seconds. |
+| `wait-ci` | Required SHA. `--interval` defaults to 30 seconds and `--deadline` to 2400 seconds. It prints the final state and exits 0 only on `success`; `failure`, `error`, `warning` and `DEADLINE` exit 1, so `wait-ci && merge` is safe. |
 | `merge` | Required PR number. Allows a success or empty CI state. |
-| `merge-when-ready` | One or more PR numbers. Waits for a mergeable PR with successful CI. `--interval` defaults to 30 seconds and `--deadline` to 3600 seconds. |
+| `merge-when-ready` | One or more PR numbers. Waits for a mergeable PR with successful CI. `--interval` defaults to 30 seconds and `--deadline` to 3600 seconds. If a PR's CI is `failure`, `error` or `warning`, it prints `PR #N: CI <state>: <failed contexts>` and exits 1 at once, leaving that PR and any later ones unmerged (rerun the failed job, then run it again). |
 
 `merge` and `merge-when-ready` accept `--no-ci` for repositories listed in `config/gitea-no-ci-repos.txt`. The helper checks the PR base and head for workflows and requires zero head statuses.
 
@@ -554,6 +648,24 @@ Run `python3 scripts/hook_bench.py`. The text report begins `hook bench — last
 #### Undo
 
 Nothing installed; delete exported bundles, sample files or captured reports if you want. To undo an appended verdict, remove its entry from `bench/hook-labels.jsonl` or restore the earlier file. The temporary replay directory is cleaned up on completion. There is no cron or feature tag.
+
+## Stack-alert upgrades
+
+After Telegram approval, the poller validates each package name and requires a `git` source table for each package in `[tool.uv.sources]`. It refuses the entire upgrade if any package fails validation. It holds `<checkout>/state/uv-lock.lock` through the upgrade. If the lock stays busy for ten minutes, the poller reports it and keeps the approval for the next poll. If the approval cannot be saved, the poller sends a failure notice and stops the upgrade.
+
+- **STACK_ALERTS_WORK_DIR** selects the checkout to upgrade. It defaults to the Refinery checkout and must be an absolute path to an existing directory containing `pyproject.toml`. Both uv commands target that checkout explicitly.
+- **STACK_ALERTS_PR_MODE** defaults to 0, which locks and syncs locally with `uv sync --inexact`. Keep `--inexact` to retain langfuse and turbovecdb. Set it to 1 to lock and open or update the lockfile PR while leaving the venv alone.
+
+1. William moves the stack-alert poller cron to the agent account and sets STACK_ALERTS_PR_MODE to 1 in its environment. Set STACK_ALERTS_WORK_DIR if the agent uses a separate checkout.
+2. Approve an alert and verify that Telegram reports the lockfile PR result.
+
+For a local retry, use the by-hand command from the failure reply. Substitute the approved checkout and package names in this example, repeating `--upgrade-package` for each package.
+
+```bash
+cd "<checkout>" && uv lock --project . --upgrade-package "<package>" && uv sync --inexact --project .
+```
+
+Unset both environment variables to restore local upgrades in the default checkout. Use `git revert <commit>` to undo the implementation.
 
 ## Lock drift
 
@@ -758,3 +870,687 @@ To do this by hand, run `git fetch -q origin` and `git worktree list --porcelain
 #### Undo
 
 While the branch exists, recreate its worktree with `git worktree add <path> <branch>`. If `git branch -d` deleted the merged branch, restore it with `git branch <name> <sha>` using the recorded tip SHA, then recreate the worktree. For a detached worktree, use `git worktree add --detach <path> <sha>`.
+
+## Nightly maintenance in the agent clone
+
+### Runbook
+
+Use this procedure to move the 03:00 invocation of `scripts/auto-maintain.sh`
+to the agent account. The run opens PRs for documentation commits and for lock
+updates. Review and merge them through the normal PR workflow.
+
+#### Get inputs
+
+Have the absolute path to William's checkout, HTTP(S) Gitea URLs for the base
+repository and the agent-bot fork, and the agent's login and repository
+credentials. Give the agent read access to William's scripts and libraries.
+Use operating-system permissions to protect William's checkout from writes
+by the agent.
+
+pushes to Refinery main are refused for everyone by branch protection (enable_push off, no whitelist); merges are limited to bill; agent-bot has read-only access and works through its fork; these script checks are defense in depth.
+
+#### Install
+
+1. In a login shell as the agent, run `claude auth login` and complete the login.
+   Confirm the same account can run `claude -p` from a non-interactive shell.
+2. As the agent, fork the base repository in Gitea, then run
+   `git clone <agent-fork-url> <absolute-agent-clone>`. From the clone, run
+   `git remote add upstream <base-repo-url>`. Use a standalone clone outside
+   William's checkout. Configure Git commit identity and verify that the agent
+   can fetch from upstream and push automation branches to origin.
+3. In the clone, run `uv venv --copies` and `uv sync --inexact` to prepare its
+   environment. Keep virtual environment symlink targets within their respective
+   environments. Set scheduled job options
+   in the agent's environment. The clone's regular .env file accepts literal
+   assignments for `GITEA_TOKEN`, `GITEA_URL`, `GITEA_API`, `GITHUB_TOKEN`,
+   `TELEGRAM_BOT_TOKEN`, and `TELEGRAM_CHAT_ID`. The maintenance process can
+   also use the agent's Git credential helper. Use the agent's own Claude and
+   MCP configuration.
+
+#### Configure
+
+`AUTO_MAINTAIN_PR_ONLY` defaults to 0. Set it to 1 and set
+`AUTO_MAINTAIN_CLONE_DIR` to the absolute path of the agent clone to enable
+PR-only maintenance. Configure HTTP(S) fetch and push URLs for both remotes.
+The job refuses a dirty clone before fetching. It starts from `main` on the `upstream` remote
+on `<auto/maintain-YYYYMMDD>`, pushes work and lock branches to the fork, and
+opens PRs against the base repository with `<fork-owner>:<branch>` heads. It
+writes run state in the clone and uses the agent's home for Claude and MCP state.
+The usual index jobs refresh William's checkout after changes land. If the job
+cannot acquire the uv lock guard within 120 seconds, it alerts and exits before
+performing uv maintenance in either mode.
+
+After the by-hand check, remove William's 03:00 entry and install the following
+entry in the agent's crontab. Replace the angle-bracket placeholders with actual
+paths. Keep stderr in an agent-owned location so early refusals are visible.
+
+```cron
+AUTO_MAINTAIN_PR_ONLY=1
+AUTO_MAINTAIN_CLONE_DIR=<absolute-agent-clone>
+0 3 * * * bash <william-checkout>/scripts/auto-maintain.sh >> <agent-log> 2>&1
+```
+
+#### Verify
+
+From the agent's login shell, run the command by hand with the same settings.
+
+```bash
+export AUTO_MAINTAIN_PR_ONLY=1
+export AUTO_MAINTAIN_CLONE_DIR=<absolute-agent-clone>
+bash <william-checkout>/scripts/auto-maintain.sh
+```
+
+Check the clone's `state/auto-maintain.log`. When the run commits edits, confirm
+that the dated branch was pushed to the fork and has a PR targeting upstream
+main. Verify any lock update has its own upstream PR and William's checkout is
+unchanged. Branch violations stop the run and report recovery or a dirty
+clone. For a dirty clone, review and
+save the pending changes before retrying. If a same-day push is rejected,
+inspect the already-pushed branch and PR before retrying. The job preserves an
+existing dated branch if it has commits outside the fetched main history.
+
+#### Undo
+
+Remove the agent's 03:00 entry and unset both knobs. Restore William's previous
+03:00 entry to resume the original workflow. Close any unwanted open PRs and
+revert any merged changes through the repository's normal revert workflow.
+Revert the implementation commit if the PR-only option itself must be removed.
+
+## dream-pull
+
+Run as bill to copy the nightly dream Markdown from uj-notify into bill's dreaming output and Memweave memory. Held playbooks go to the local review queue as `held-<YYYY-MM-DD>T<HHMM>.md`. Bill needs read access to the artifacts and directory listing and traversal access to their source directories.
+
+Install with `bash scripts/dream-pull.sh --install-cron` as bill. This adds a separate 09:30 line to bill's crontab using the checkout's absolute path and a 300-second timeout. If the tagged line is already installed without the timeout, add `timeout 300` before `bash` in `crontab -e`.
+
+```cron
+30 9 * * * PATH=/usr/local/bin:/usr/bin:/bin timeout 300 bash /path/to/repo/scripts/dream-pull.sh # dream-pull
+```
+
+| Environment setting | Default |
+| --- | --- |
+| `DREAM_PULL_SRC_HOME` | `/var/lib/uj-notify` |
+| `DREAM_PULL_SRC_STATE` | `/var/lib/uj-notify/state` |
+| `DREAM_PULL_SRC_UID` | UID of the `uj-notify` account |
+| `DREAM_PULL_OUT_DIR` | `$HOME/.claude/dreaming-output` |
+| `DREAM_PULL_MEMWEAVE` | `$HOME/.uncle-j-memory/memory` |
+| `DREAM_PULL_PENDING` | `<repo>/state/dream-pending-review` |
+| `DREAM_PULL_MAX_BYTES` | `1048576` per file |
+| `DREAM_PULL_MAX_FILES` | `20` destination writes per run |
+| `DREAM_PULL_STALE_HOURS` | `26`, measured from local midnight on the newest accepted dream filename date |
+| `DREAM_PULL_ALERT` | `bash <repo>/scripts/qf-alert.sh` |
+
+Both source directories and their files must belong to the configured source UID. The pull fails if the default account cannot be resolved. Each source directory must be on the same device as its parent and contain at most 200 entries. Dream filenames may date back up to three local calendar days. Held filenames must carry a timestamp within the preceding 72 hours. Source files must be regular files with one hard link, valid UTF-8, no NUL bytes, and a modification time no more than five minutes in the future.
+
+Each run can write up to 8 MiB across all destinations. A dream written to both destinations counts twice toward the file and byte limits. Identical files use no copy budget. If an existing destination is more than two days old by modification time, the pull refuses a differing source and preserves the destination.
+
+Run `bash scripts/dream-pull.sh` by hand and check `state/dream-pull.log` for copy counts and refusal details. Refusals generate one summary alert per run. A refused source directory counts as one refusal. Alert commands have a 30-second timeout. A run that finds the log locked records a skip and exits 0. A missing or stale dream exits 1 and triggers a separate alert once per local calendar day. To pause copying, add a line containing `dream-pull` to `state/disabled-features`.
+
+To undo the installation, run `crontab -e` as bill and remove the line ending in `# dream-pull`.
+
+## Telegram work spool
+
+When `TG_WORK_SPOOL_DIR` is set, the Telegram poller queues sanitized `/work`
+prompts after the existing chat allow-list, age, and rate-limit checks. Telegram
+gets a queue ID. The agent user's timer claims at most one job per run, runs
+Claude in the agent's clone, scans and escapes the reply, and sends it through
+the notification backend to the job's chat. With the variable unset, the poller
+uses its existing inline route and the drainer exits immediately.
+
+| Setting | Where | Value |
+| --- | --- | --- |
+| `TG_WORK_SPOOL_DIR` | Poller and drainer | The same absolute, real spool directory. An empty value is invalid. |
+| `AGENT_WORK_CLONE` | Drainer | Absolute path to the agent's own Git clone, outside William's checkout. |
+| `PROJ_ROOT` | Drainer | Absolute path to William's checkout. Defaults to the wrapper's checkout. The agent clone must be separate from both. |
+| `WORK_SPOOL_WRITER_UID` | Drainer | Numeric UID of the poller. Defaults to the UID of `uj-notify` and fails closed if that user is unknown. |
+| `WORK_SPOOL_TIMEOUT` | Drainer | Positive whole seconds. Defaults to 1800. The Python wait adds a 15-second backstop. |
+| `WORK_SPOOL_MAX_AGE` | Drainer | Maximum queue age in positive whole seconds. Defaults to 3600. |
+| `CLAUDE_BIN` | Drainer | Optional executable override. Defaults to `claude` on the service's PATH. |
+| `TELEGRAM_BOT_TOKEN` | Drainer | Supply through the system unit's root-owned environment file. The destination comes from the job. |
+
+### Enable the handoff
+
+1. William creates the spool with mode `2770`, owner `uj-notify`, and group
+   `agent` using `sudo install -d -m 2770 -o uj-notify -g agent "<spool-dir>"`.
+   The setgid bit gives new files the directory's group. The drainer verifies
+   the spool and job owners. Use distinct poller and drainer accounts.
+2. Install `work-spool-drain.service` as a system unit. Use a root- or
+   bill-owned read-only checkout for the drainer. Keep its path, notification
+   libraries, and executable search path outside the agent's control. Point
+   `ExecStart` at the read-only checkout every time.
+
+   ```ini
+   [Service]
+   Type=oneshot
+   User=agent
+   ExecStart=<readonly-refinery>/scripts/work-spool-drain.sh
+   EnvironmentFile=<private-env-file>
+   TimeoutStartSec=35min
+   KillMode=control-group
+   ```
+
+   Set the drainer variables in the root-owned environment file with mode
+   `0600` and make Claude's subscription login available to the agent.
+   The system manager reads the file before starting the service as the
+   agent. Adjust `TimeoutStartSec` if you raise the job timeout, allowing
+   time for setup, the 15-second backstop, and the 30-second notification
+   limit. Systemd can clean up descendants that create their own session
+   because they remain in the service cgroup.
+
+   Install `work-spool-drain.timer` as a system timer with
+   `OnCalendar=minutely` under `[Timer]` and `WantedBy=timers.target` under
+   `[Install]`. Run `sudo systemctl daemon-reload` and
+   `sudo systemctl enable --now work-spool-drain.timer`.
+3. Once the gateway poller runs as `uj-notify`, set `TG_WORK_SPOOL_DIR` in its
+   cron environment. Send an authorized `/work` message and check for the queue
+   ID, reply, and an entry in `<spool-dir>/done/`. Use
+   `journalctl -u work-spool-drain.service` for drainer diagnostics.
+
+The drainer supplies Claude with an allowlisted environment. It uses the
+Telegram token for notification after Claude returns. Any token file readable
+by the agent is also readable by Claude. A root-owned file prevents direct
+file access, but the running drainer and its notification helpers still hold
+the token under the agent UID. Claude or a background descendant can attempt
+same-UID process inspection where host permissions allow it. Full token
+isolation requires sending notifications from a separate service identity.
+
+Each run retains the latest 50 agent-owned receipts in each of
+`<spool-dir>/done/` and `<spool-dir>/failed/`. Unexpected owners and
+invalid filenames are left in place and logged. The drainer unlinks each
+claimed writer-owned file before running Claude. It rejects stale jobs and
+records accepted IDs in mode-`0600` files under `<spool-dir>/seen/`.
+The ledger grows with accepted jobs and shares the agent UID with Claude.
+An interrupted run may leave a file in `<spool-dir>/processing/` or a seen
+ID without a receipt. Check the journal before requesting the work again.
+Claude may already have acted on the prompt.
+
+To undo, unset `TG_WORK_SPOOL_DIR` in the poller's cron environment. This
+restores inline execution under the poller's current account. Disable the
+agent timer separately if it should stop consuming jobs already queued.
+
+## QF approval service
+
+`scripts/qf_approver/` is the local service that decides publish, send, spend, wipe and print requests for
+anatomy-lab and writes each decision to a hash-chained action log (QF Stage 3, item 3.5, step 1b). The wrappers
+(`qf-send` and the rest, built later) ask it over a unix socket; the agent never writes the log. It executes nothing
+itself. `qf-approver-setup.sh` installs it as a system service. The human approval channel is a separate Telegram
+bot (`scripts/qf_approver/telegram.py`) that runs inside the service as the qf-approver user. It isn't the
+gateway's bot: it uses its own token, which bill can't read.
+
+| Request | Decision today |
+|---|---|
+| publish | `blocked` (no approval path) |
+| print | `blocked` (printer parked) |
+| wipe | `blocked` (approved sheets are never overwritten) |
+| send | asks William through the approval bot: `approved` only on his `/approve CODE` within 15 minutes; `denied` on `/deny`, on timeout, or when there's no channel or it isn't ready |
+| spend | over the cap (`--spend-cap-usd`, default 0): `denied` without asking; else as send |
+
+A request is one JSON line: `op` = `request`, `action`, `figure`, `invention`, `item_sha256` (lower-case hex),
+`dest` (patentengine, attorney, gallery or other), `cost_usd`, `wrapper` (a short name and version of the calling wrapper).
+Unknown keys or bad values get `{"ok": false}` and log nothing. The log holds only those fields, the decision, a
+reason, a nonce, a timestamp, `seq` and `prev` (sha256 of the previous line), never content. The service refuses
+to start if the existing log fails the chain check.
+
+### Runbook
+
+#### Get inputs
+
+Sudo on the host, and Refinery main pulled into `/opt/proj/Uncle-J-s-Refinery` with this code merged. The live
+layout: socket `/run/qf-approver/approver.sock` (folder qf-approver:qf-approver-clients 0750, socket 0660), log
+`/var/lib/qf-approver/actions.log` (folder 0700, qf-approver only), code `/usr/local/lib/qf-approver` (root-owned),
+bot folder `/etc/qf-approver` (root:qf-approver 0750) holding `bot-token` and `chat-id` (root:qf-approver 0640).
+For the bot: a Telegram account on William's phone; the bot itself is created in the Telegram app.
+
+#### Install
+
+The script is `scripts/qf_approver/deploy/qf-approver-setup.sh`; the unit it installs runs
+`/usr/local/lib/qf-approver/service.py` as qf-approver. On the host, William reads the script first, then runs:
+`sudo bash /opt/proj/Uncle-J-s-Refinery/scripts/qf_approver/deploy/qf-approver-setup.sh`.
+It stops before changing anything if `/usr/bin/python3` is older than 3.11, the unit or the user already exists,
+or any of the unit, `service.py`, `log.py`, `cli.py` or `scripts/qf_approver/telegram.py` differs from its sha256 pin in the script. The output goes to
+`~/.local/state/quality-framework/william-run.log` between `=== QF-APPROVER-SETUP` and `=== DONE ... rc=<n>`.
+By hand, the same steps are:
+
+1. `sudo groupadd --system qf-approver-clients`
+2. `sudo useradd --system --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin --user-group qf-approver`
+3. `sudo usermod -aG qf-approver-clients bill`
+4. `sudo install -d -o root -g root -m 0755 /usr/local/lib/qf-approver`, then
+   `sudo install -o root -g root -m 0644 scripts/qf_approver/{service,log,cli,telegram}.py /usr/local/lib/qf-approver/`
+   and compare `sha256sum` of each with the pins in the script.
+5. `sudo install -d -o root -g qf-approver -m 0750 /etc/qf-approver`
+6. `sudo install -o root -g root -m 0644 scripts/qf_approver/deploy/qf-approver.service /etc/systemd/system/`
+7. `sudo systemctl daemon-reload && sudo systemctl enable --now qf-approver.service`
+
+A change to any pinned file needs a new pin in the script (the test fails otherwise) and a re-install:
+`--undo`, then setup.
+
+Set up the approval bot (William's hands, after setup). There's no command-line way to create a Telegram bot: it's
+done in the Telegram app.
+
+1. In Telegram, open a chat with `@BotFather`, send `/newbot`, and pick a name and a username. BotFather replies
+   with the bot's token.
+2. Put the token in its file. Run `sudo install -o root -g qf-approver -m 0640 /dev/null /etc/qf-approver/bot-token`,
+   then `sudo vim /etc/qf-approver/bot-token` and paste the token as the only line.
+3. In Telegram, open a chat with the new bot and send it `/start`, so it can message you.
+4. Find your chat id. The service isn't polling yet (it needs both files), so this read doesn't clash with it:
+   `sudo -u qf-approver sh -c 'curl -s "https://api.telegram.org/bot$(cat /etc/qf-approver/bot-token)/getUpdates"' | python3 -c 'import sys, json; print({u["message"]["chat"]["id"] for u in json.load(sys.stdin)["result"] if "message" in u})'`
+   prints one number in braces. The token stays out of the command line and the shell history.
+5. Save the id: `sudo install -o root -g qf-approver -m 0640 /dev/null /etc/qf-approver/chat-id`, then
+   `sudo vim /etc/qf-approver/chat-id` and type the number as the only line.
+6. `sudo systemctl restart qf-approver`. The service skips any messages already waiting and then polls.
+
+To try the service by hand in a scratch folder, no sudo:
+
+1. Start it: `python3 scripts/qf_approver/service.py --socket /tmp/qa/s.sock --state-dir /tmp/qa/state &`
+2. Send a request: `printf '%s\n' '{"op":"request","action":"publish","figure":"memweave","invention":false,"item_sha256":"<64 lower-case hex>","dest":"other","cost_usd":0,"wrapper":"manual"}' | nc -U -q1 /tmp/qa/s.sock`
+   (or the Python socket client in `tests/test_qf_approver.py`).
+3. Stop it: `kill %1` (or the pid). The socket file is removed on exit.
+
+#### Configure
+
+- `--socket` and `--state-dir`: where it listens and where `actions.log` lives.
+- `--spend-cap-usd` (default 0): a spend above it is denied without asking. At 0 every non-zero spend is denied
+  and a $0 spend still goes to the approval channel.
+- `scripts/qf_approver/cli.py` takes `--log <path>` for `verify` and `summary`.
+- `--approval-dir` (the unit passes `/etc/qf-approver`): the folder with `bot-token` and `chat-id`. If either file
+  is missing, empty, unreadable or (for `chat-id`) not a number, the service runs with no channel and denies every
+  send and spend; the reason goes to the journal (`journalctl -u qf-approver`). Telegram being down at start doesn't
+  stop the service either: it retries, and denies with `approval channel error` until it's through.
+- The message: `send a3f09c21be47-7f2c1d -> attorney, $0.00. /approve a3f09c21be47-7f2c1d or /deny a3f09c21be47-7f2c1d`.
+  The code is the first 12 hex of the item's sha256 plus a random 6-hex nonce, so an old `/approve` never matches a
+  new request. The message never names the figure; the service refuses to send one that does.
+- Only William's private chat counts: the chat id and the sender id must both equal `chat-id`, and the reply must
+  arrive within 15 minutes of the request.
+- Before approving, look the item up locally: `python3 scripts/qf_approver/approve.py show a3f09c21be47-7f2c1d`
+  prints the figure, action, destination, cost and item sha256 (it asks the service over the socket; needs the
+  qf-approver-clients group, so a new login after setup).
+- Network: the unit allows AF_INET/AF_INET6 for the Telegram API, with no IP allow-list (the code is root-owned and
+  pinned).
+
+#### Verify
+
+- `python3 -m pytest -q tests/test_qf_approver.py` passes.
+- `python3 scripts/qf_approver/cli.py verify --log /tmp/qa/state/actions.log` prints `ok <n> lines head <sha12>`;
+  an edited, deleted or reordered line makes it exit 1 and name the first bad seq.
+- `python3 scripts/qf_approver/cli.py summary --log /tmp/qa/state/actions.log` prints the last seq, the chain head
+  and counts per action and decision.
+- Modes: socket 0660, state folder 0700, log and lock 0600.
+- `python3 -m pytest -q tests/test_qf_approver_setup.py` passes (pins match, unit and script agree, the installed
+  layout runs outside the package).
+- Live, after setup: the script ends `PROOF OK`. Each proof line by hand:
+  `sudo -u bill test -w /var/lib/qf-approver/actions.log` fails; `sudo -u bill python3 -c "open('/var/lib/qf-approver/actions.log','ab')"`
+  fails with PermissionError; `sudo -u bill ls /var/lib/qf-approver /etc/qf-approver` fails;
+  `sudo -u bill test -w /usr/local/lib/qf-approver/service.py` fails; `sudo -u qf-approver test -x /etc/qf-approver`
+  succeeds; `grep Groups /proc/$(systemctl show -p MainPID --value qf-approver)/status` lists the qf-approver gid
+  (the unit's `SupplementaryGroups`, so the service can read the token folder); `systemctl is-active qf-approver` says
+  `active`; `sudo -u qf-approver python3 /usr/local/lib/qf-approver/cli.py verify --log /var/lib/qf-approver/actions.log`
+  prints `ok <n> lines`. The setup's test request is logged as figure `setup-proof`, wrapper `qf-approver-setup`.
+
+#### Undo
+
+`sudo bash /opt/proj/Uncle-J-s-Refinery/scripts/qf_approver/deploy/qf-approver-setup.sh --undo`. It stops and
+disables the unit, removes it, copies `actions.log` to `~/qf-drop/stage3/qf-approver-actions.<time>.log` (stops
+without removing anything if the copy's sha256 differs), removes the log, lock and the four code files, removes
+the folders if empty (it lists and keeps any it didn't make), then deletes the `qf-approver` user and the
+`qf-approver-clients` group. It keeps `/etc/qf-approver/bot-token` and `chat-id`, so a re-install needs no new bot;
+setup gives them to the new qf-approver group. To retire the bot for good: `sudo rm /etc/qf-approver/bot-token
+/etc/qf-approver/chat-id && sudo rmdir /etc/qf-approver`, then send `/deletebot` to `@BotFather` in Telegram. To stop
+approvals without uninstalling, delete just those two files and `sudo systemctl restart qf-approver`: every send and
+spend is then denied. By hand: `sudo systemctl disable --now qf-approver`, `sudo rm /etc/systemd/system/qf-approver.service`,
+`sudo systemctl daemon-reload`, copy the log out with `sudo install -o bill -g bill -m 0600 /var/lib/qf-approver/actions.log ~/qf-drop/stage3/`,
+`sudo rm -r /var/lib/qf-approver /usr/local/lib/qf-approver`, `sudo rmdir /etc/qf-approver`, `sudo userdel qf-approver`,
+`sudo groupdel qf-approver-clients`. Check: `systemctl status qf-approver` says could not be found; `id qf-approver`
+says no such user.
+
+For the scratch run, stop the process and delete the scratch folder.
+
+## QF action wrappers
+
+`scripts/qf_approver/send.py` (qf-send) and `scripts/qf_approver/spend.py` (qf-spend) are the only way an
+anatomy-lab figure leaves the lab or money is committed (QF Stage 3, item 3.5). Each call makes exactly one request
+to the approval service (see "QF approval service") and waits up to 16 minutes for William's answer.
+
+- `qf-send FIGURE SHA12 DEST`: sends only `/opt/proj/anatomy-lab/approved/FIGURE/SHA12/` (the approved copy in the repo (`--repo`, default the current
+  folder)). Nothing else is ever sent: with no approved copy it prints `no approved copy` and asks nothing. It copies
+  the files into a staging folder first and hashes that copy, so what William approves is exactly what lands. If the
+  hash doesn't start with SHA12, it prints `approved copy changed` and asks nothing. On `approved` the copy moves in
+  one rename to `~/qf-handoff/DEST/FIGURE/SHA12/` (files 0444, folder 0555); otherwise nothing is left and it exits 1.
+- `qf-spend FIGURE USD WHAT`: records William's decision on a spend. It pays nothing; William pays by hand after
+  `approved`. Over the cap it's denied without asking.
+- `~/qf-handoff` may hold invention figures, so it's an invention-guard root and an action-guard root
+  (`config/invention-roots.txt`, `config/action-guard-roots.txt`): no Claude session can read it or send from it.
+  William opens handoff copies himself, outside Claude.
+
+### Runbook
+
+#### Get inputs
+
+The approval service installed and running (`/run/qf-approver/approver.sock`), the bot set up, a new login so
+`bill` is in qf-approver-clients, and an approved copy at `/opt/proj/anatomy-lab/approved/FIGURE/SHA12/`.
+
+#### Install
+
+Nothing to install: run `scripts/qf_approver/send.py` and `scripts/qf_approver/spend.py` from the Refinery checkout, e.g.
+`python3 /opt/proj/Uncle-J-s-Refinery/scripts/qf_approver/send.py memweave a3f09c21be47 attorney --repo /opt/proj/anatomy-lab`.
+The guard roots go live when the Refinery main checkout has this change.
+
+#### Configure
+
+- `--repo` (default: current folder), `--socket` (default `/run/qf-approver/approver.sock`).
+- qf-send `--handoff` (default `~/qf-handoff`); DEST is `patentengine` or `attorney`.
+- The invention flag comes from the figure's `SOURCE.md` under `/opt/proj/anatomy-lab/figures/FIGURE/` or
+  `/opt/proj/anatomy-lab/inventions/FIGURE/` (a line `invention: yes`).
+
+#### Verify
+
+- `python3 -m pytest -q tests/test_qf_wrappers.py tests/test_invention_guard.py tests/test_action_guard.py` passes.
+- Exit codes: 0 only on `approved`; 1 on denied, blocked, a service error, no approved copy or a changed copy;
+  2 on bad arguments.
+- Live proof rows (after setup): one send denied with `/deny`, one approved; one spend over the cap denied, one $0
+  spend approved. Each is a line in `/var/lib/qf-approver/actions.log`; check with
+  `sudo -u qf-approver python3 /usr/local/lib/qf-approver/cli.py summary --log /var/lib/qf-approver/actions.log`.
+
+#### Undo
+
+A denied or failed call leaves nothing. To withdraw an approved handoff, William deletes
+`~/qf-handoff/DEST/FIGURE/SHA12/` by hand (`chmod -R u+w` first; the files are read-only). The action-log line stays,
+as it should. To stop all sends, stop the service: `sudo systemctl stop qf-approver` (every call then fails).
+
+## QF approved snapshots
+
+`scripts/qf_approver/approve.py snapshot FIGURE` (code in `scripts/qf_approver/snapshot.py`) turns a checked figure
+into a sealed snapshot that qf-send can send (QF Stage 3, item 3.5). "Approved" means checked, not just copied:
+
+- The PR that last changed the figure on anatomy-lab main must be merged.
+- On that PR's head, the newest "QF figure / figure (pull_request)" and "QF recheck / recheck (pull_request)"
+  statuses must be `success` **and** made by Actions: an empty creator and a target_url pointing at one of the
+  repo's own Actions runs. A status POSTed with a user token carries that user as its creator (checked 12-12 on a canary),
+  and a token POST can set any target_url, so both are required.
+- The figure's folder on main must be the same tree as on that PR head (no edit after the check).
+
+It copies the figure's tracked files from main (`git archive`) into a new snapshot folder under
+`/opt/proj/anatomy-lab/approved/FIGURE/` and prints the folder name, SHA12, which is the first 12 hex of the same manifest hash qf-send
+checks. The folder is created with `mkdir`, so an existing one is never replaced ("already approved"). Files are
+written with O_EXCL and sealed 0444/0555. A failure part-way removes the folder this run made. Snapshots are
+invention-guard roots for every figure: no Claude session can read them; only qf-send does, as a program.
+A figure that changes after approval doesn't touch its old snapshot: sending the old SHA12 is still allowed, on
+purpose (it's the sealed copy William approved). Approving the new version makes a new SHA12.
+
+### Runbook
+
+#### Get inputs
+
+anatomy-lab cloned at `/opt/proj/anatomy-lab` with `origin` on Gitea, a Gitea token (`GITEA_TOKEN` or the git
+credential helper), and a merged figure PR with both QF statuses green.
+
+#### Install
+
+Nothing to install. Run `scripts/qf_approver/approve.py` from the Refinery checkout:
+`python3 /opt/proj/Uncle-J-s-Refinery/scripts/qf_approver/approve.py snapshot memweave`.
+
+#### Configure
+
+- `--repo` (default `/opt/proj/anatomy-lab`), `--remote` (default `origin`), `--gitea` (default
+  `http://10.0.0.100:3000`), `--slug` (default: the bill account's anatomy-lab repo, owner/name).
+- The required contexts are `CONTEXTS` in `scripts/qf_approver/snapshot.py`.
+
+#### Verify
+
+- `python3 -m pytest -q tests/test_qf_approve_snapshot.py tests/test_invention_guard.py tests/test_action_guard.py`
+  passes. The guard tests use the shipped config and real hook payloads: a Read of an approved snapshot is denied,
+  and running qf-send or `scripts/qf_approver/approve.py` snapshot from an anatomy-lab session is allowed.
+- Exit 0 prints SHA12. Exit 1 prints `refused: <reason>` and writes nothing. If every figure is refused with
+  "gate PASS not from CI", check whether a Gitea upgrade changed how Actions statuses show their creator.
+
+#### Undo
+
+William deletes a snapshot by hand: `chmod -R u+w` on the snapshot folder, then remove it. A snapshot already sent
+stays in `~/qf-handoff` and in the action log.
+
+## Invention guard
+
+`hooks/guardrails/invention-guard.py` keeps Claude out of anatomy-lab's invention folders (QF Stage 3, item 3.2b;
+William 2026-12-10: invention figures are local only). It runs before every tool call and denies any call whose
+path-bearing input reaches a folder listed in `config/invention-roots.txt`. `scripts/invention_guard_bench.py`
+replays real tool calls through it to count denies by rule and measure latency.
+
+### Runbook
+
+#### Get inputs
+
+- The protected folders: `config/invention-roots.txt`, one absolute path per line (a path segment may be a glob).
+- For the bench: Claude Code transcripts under `~/.claude/projects/*/*.jsonl`.
+
+#### Install
+
+`./install.sh` (section 5b2) and `just doctor --fix --check invention-guard` both run
+`scripts/invention_guard_install.py install`. It symlinks the hook to `~/.claude/hooks/guardrails/invention-guard.py`
+and adds one PreToolUse entry (matcher `*`, timeout 10 s) to `~/.claude/settings.json`. It is idempotent. It never
+deletes a regular file at the link path (it reports `blocked`) and leaves unreadable settings or settings with
+invalid hook structure untouched (it reports `unreadable`). Restart Claude Code to load the hook.
+
+By hand:
+
+1. Back up the settings: `cp -p ~/.claude/settings.json ~/.claude/settings.json.bak-invention-guard`
+2. Create the folder: `mkdir -p ~/.claude/hooks/guardrails`
+3. If `~/.claude/hooks/guardrails/invention-guard.py` exists and isn't a symlink, look at it and move it aside first.
+4. Link the hook: `ln -sfn "$PWD/hooks/guardrails/invention-guard.py" ~/.claude/hooks/guardrails/invention-guard.py`
+   (run from the stack checkout).
+5. Add the entry under `hooks.PreToolUse`: `{"matcher": "*", "hooks": [{"type": "command", "timeout": 10,
+   "command": "[ -f \"$HOME/.config/uj-guards/disabled/invention-guard\" ] && exit 0; python3
+   /home/<you>/.claude/hooks/guardrails/invention-guard.py"}]}` (the command is one line).
+6. Check: `python3 scripts/invention_guard_install.py check` prints `installed`.
+
+`just doctor` reports a missing symlink or entry as a migration, so a lost install heals with `--fix`.
+
+#### Configure
+
+Add or remove protected folders in `config/invention-roots.txt` and commit. A missing or unreadable file makes
+the hook deny any call that mentions anatomy-lab. A recursive search from a parent folder passes only when the
+command itself excludes inventions, e.g. `find /opt/proj -name x -not -path '*/inventions/*'` or
+`grep -r --exclude-dir=inventions x /opt/proj`.
+
+Two limits to know:
+
+- The `INVENTION_ROOTS_FILE` environment variable points the hook at another roots file. It exists for the tests.
+  Setting it when Claude Code starts weakens the guard no more than the off-switch file does: both need the
+  same access to William's session.
+- `UJ_GUARD_INSTALL_ALLOW_WORKTREE=1` exists only for tests in linked worktrees.
+  Setting it during a real install can point the global hook into a removable worktree.
+  Deleting that worktree then breaks Claude Code tool calls. Run the installer and doctor from the main checkout.
+- A dangling symlink makes `python3` exit 2, which Claude Code treats as a block. This denies every tool call
+  (fails closed) until the install is fixed or the hook is switched off. Claude Code treats a Python startup
+  failure that exits 1, such as a broken standard-library import, as allow. `just doctor` reports a dangling symlink.
+
+#### Verify
+
+- `python3 -m pytest -q tests/test_invention_guard.py tests/test_doctor_invention_guard.py` passes.
+- `just doctor --check invention-guard` prints `OK  invention-guard symlinked and in PreToolUse`.
+- `python3 scripts/invention_guard_bench.py --days 7` reports 0 denies for R1-R4 on ordinary work, and only
+  intended R5 denies (recursive searches without an exclusion); subprocess p95 stays under 50 ms.
+- Live: a Read of a file inside one of the protected folders is denied with a reason that starts `invention-guard R`.
+
+#### Undo
+
+Create the off-switch file named `invention-guard` in the guards' disabled folder (see
+[Guard off switches](#guard-off-switches)) to stop it at once, or remove the PreToolUse entry whose command ends in
+`guardrails/invention-guard.py` from `~/.claude/settings.json` and delete the symlink.
+
+## Action guard
+
+`hooks/guardrails/action-guard.py` stops Claude sessions working in anatomy-lab from publishing, sending,
+uploading or printing, and stops any session from overwriting an approved sheet (QF Stage 3, item 3.5). It runs
+before every tool call and is content-blind: it decides on the tool name, the working directory and paths,
+never on free text. `scripts/action_guard_bench.py` replays real tool calls through it and counts denies.
+
+A **lab session** is a call whose working directory is inside a root in `config/action-guard-roots.txt`, or a
+Bash command that `cd`s or `pushd`s into one or runs `git -C` on one.
+
+| Rule | Where | Denies |
+|---|---|---|
+| A1 | every session | any call naming `publish.mjs` (Anatomy's public-gallery publisher), even to read it |
+| A2 | lab sessions | artifact and claude.ai connector tools (Gmail, Drive, Docs, Calendar), WebFetch, WebSearch, RemoteTrigger, the off-machine delegate tools |
+| A3 | lab sessions, Bash | `gh`, `rclone`, `ssh`, `scp`, `sftp`, `ftp`, `nc`, `ncat`, `socat`, mail tools, `lp`, `lpr`, slicer CLIs; curl/wget uploads or non-GET methods unless every URL's host is in the push-hosts file; rsync to a remote host; `git push` to a URL, with `--mirror`, `--repo`, `--receive-pack` or `--exec`, or to a remote whose host isn't in the push-hosts file; `git remote add` / `set-url`; anything that points git somewhere else for a call: `git -c` / `--config-env` with a `remote.*`, `url.*`, `include.*`, `includeIf.*`, `*insteadOf` or `core.sshCommand` key, a `git config` write to those keys, or a `GIT_CONFIG*` / `GIT_SSH*` variable; a shell reading commands from stdin (`… \| sh`, `bash <<EOF`) |
+| A4 | every session | Write/Edit, or a shell command other than a read-only one, that touches the folder named approved directly under a lab root |
+
+A malformed call, an unreadable roots file or an internal error denies. A command `shlex` can't parse
+(unbalanced quotes) is checked word by word instead of being denied. Commands hidden in `sh`/`bash`/`dash`/`zsh`/
+`ksh -c` (also `-lc`, `-ec`), `eval`, `xargs` and `find -exec`/`-execdir`/`-ok` are unpacked and checked by every
+rule, four levels deep; deeper nesting is denied.
+
+### Runbook
+
+#### Get inputs
+
+- The lab roots: `config/action-guard-roots.txt`, one absolute path per line (a segment may be a glob).
+- The push hosts: `~/.config/uj-guards/action-guard-push-hosts`, one `host` or `host:port` per line (the Gitea
+  server). Not tracked: it names a host on the home network.
+
+#### Install
+
+`./install.sh` (section 5b3) and `just doctor --fix --check action-guard` both run
+`python3 scripts/action_guard_install.py install`. If the symlink or PreToolUse entry goes missing,
+`just doctor` reports a migration.
+
+The installer symlinks the hook to `~/.claude/hooks/guardrails/action-guard.py`,
+adds one PreToolUse entry (matcher `*`) to `~/.claude/settings.json`, and writes the push-hosts file from this
+checkout's `origin` URL if the file doesn't exist. It's idempotent, never deletes a regular file at the link path
+(`blocked`) and leaves unreadable settings alone (`unreadable`). Restart Claude Code to load the hook.
+
+By hand:
+
+1. Back up the settings: `cp -p ~/.claude/settings.json ~/.claude/settings.json.bak-action-guard`
+2. Create the folder: `mkdir -p ~/.claude/hooks/guardrails ~/.config/uj-guards`
+3. If `~/.claude/hooks/guardrails/action-guard.py` exists and isn't a symlink, look at it and move it aside first.
+4. Link the hook (from the stack checkout):
+   `ln -sfn "$PWD/hooks/guardrails/action-guard.py" ~/.claude/hooks/guardrails/action-guard.py`
+5. Write the push host, the `host:port` part of `git remote get-url origin`:
+   `git remote get-url origin | sed -E 's#^[a-z]+://([^@/]*@)?([^/]+).*#\2#' > ~/.config/uj-guards/action-guard-push-hosts`
+6. Add the entry under `hooks.PreToolUse`: `{"matcher": "*", "hooks": [{"type": "command", "timeout": 10,
+   "command": "[ -f \"$HOME/.config/uj-guards/disabled/action-guard\" ] && exit 0; python3
+   /home/<you>/.claude/hooks/guardrails/action-guard.py"}]}` (the command is one line).
+7. Check: `python3 scripts/action_guard_install.py check` prints `installed`.
+
+#### Configure
+
+Edit `config/action-guard-roots.txt` to change which folders count as the lab, and commit. Add a line to the
+push-hosts file to allow pushes and API uploads to another host. From a lab session, open PRs with
+`scripts/gitea_pr.py`. A curl whose URL comes from a shell variable is denied, because the hook can't see the
+value.
+
+Limits: the hook reads tool-call inputs only. It narrows the paths an agent takes by habit; it isn't a sandbox,
+so don't read A1, A3 or A4 as complete. These all get past it (checked 2026-12-12):
+
+- an upload from inside an interpreter, e.g. `python3 -c "...urlopen(url, data=...)"` (A3);
+- a write from inside an interpreter, e.g. `python3 -c "open('approved/x', 'w')..."` (A4);
+- the publisher under another spelling, e.g. `node ./pub*.mjs` (A1: the shell expands the glob after the hook ran);
+- a URL or path built at run time (`$(…)`, variables), or a script file (`bash x.sh`) that does any of the above.
+
+The real controls for these are outside the model: invention figures can't be read at all (invention guard), and
+the approval service (3.5 step 1b) owns the action log. `ACTION_GUARD_ROOTS_FILE` and
+`ACTION_GUARD_PUSH_HOSTS_FILE` exist for the tests.
+`UJ_GUARD_INSTALL_ALLOW_WORKTREE=1` exists only for tests in linked worktrees.
+Setting it during a real install can point the global hook into a removable worktree.
+Deleting that worktree then breaks Claude Code tool calls. Run the installer and doctor from the main checkout.
+
+#### Verify
+
+- `python3 -m pytest -q tests/test_action_guard.py tests/test_action_guard_install.py` passes.
+- `ACTION_GUARD_PUSH_HOSTS_FILE=<the push-hosts file> python3 scripts/action_guard_bench.py --days 7` shows no
+  `parse` denies and only intended A1/A3 denies (12-12: 19,035 calls, 7 denies: 3 A1 reads of the publisher,
+  4 A3 curl uploads to a URL held in a shell variable).
+- Live: from a lab session, `WebFetch` of any page is denied with a reason that starts `action-guard A2`.
+
+#### Undo
+
+To stop it at once, create the off-switch file named `action-guard` in the guards' disabled folder (see
+[Guard off switches](#guard-off-switches)).
+
+To remove it: `python3 scripts/action_guard_install.py uninstall` prints `removed`. It deletes every PreToolUse
+entry whose command contains `guardrails/action-guard.py` and the symlink, keeps the rest of `settings.json` and its
+mode, and leaves the push-hosts file. It refuses (`blocked`) if a regular file sits at the link path.
+
+By hand:
+
+1. Back up the settings: `cp -p ~/.claude/settings.json ~/.claude/settings.json.bak-action-guard-undo`
+2. In `~/.claude/settings.json`, delete the `hooks.PreToolUse` entry whose command ends in
+   `guardrails/action-guard.py` (delete its group too if that leaves the group empty).
+3. Delete the symlink: `rm ~/.claude/hooks/guardrails/action-guard.py`
+4. Check: `python3 scripts/action_guard_install.py check` prints `missing`. Restart Claude Code.
+
+## Repo hygiene check
+
+`just hygiene` runs `scripts/repo_hygiene.py`, which checks the hygiene rows of the engineering bar
+(`docs/ENGINEERING-BAR.md`) on local checkouts: licence or private notice, README, changelog, a build+test
+command, lint, CI with a test step, secret scanning and `--version`. It is offline and read-only: it reads
+files and runs `git ls-files`, nothing else.
+
+### Runbook
+
+**Get inputs:** local git checkouts, by default every direct child of `/opt/proj` whose `.git` is a folder
+(worktrees are skipped). No network, credentials or model are needed.
+
+**Install:** nothing to install. `scripts/repo_hygiene.py` is standard-library Python 3.11+ and the `hygiene`
+recipe in the justfile runs it.
+
+**Configure:** `--root` picks the folder to scan (default `/opt/proj`); `just hygiene PATH...` checks only the
+named repos; `--json` prints machine-readable results; `--strict` exits 1 if any check fails, for a CI or cron
+gate. What counts for each row lives in one function per row and in `tests/test_repo_hygiene.py`; change a
+rule's test first.
+
+**Verify:** `python3 -m pytest -q tests/test_repo_hygiene.py` passes; `just hygiene --version` prints
+`repo_hygiene 1.0`; `just hygiene /opt/proj/Uncle-J-s-Refinery` shows PASS for S1, S4, S5, S7, T8, B2 and B4;
+`just hygiene /no/such/path` prints `repo_hygiene: /no/such/path: not a git repository` and exits 2.
+
+**Undo:** it writes nothing, so a run needs no undo. To remove the tool, delete `scripts/repo_hygiene.py`,
+`tests/test_repo_hygiene.py` and the `hygiene` recipe in a PR.
+
+## Invention pre-push hook
+
+anatomy-lab has a Gitea push mirror that copies every pushed ref to an outside host on each push, before any CI
+runs. `hooks/git/invention-prepush.py` is a git pre-push hook that refuses the push while a mirror is listed in
+`.quality/mirrors.txt` and the push brings invention content: anything under the top-level `inventions/`, or a
+`SOURCE.md` with an `invention: yes` line, in the pushed tip or in any commit the remote doesn't have yet (QF f26).
+A mirror counts if the pushed commit's `mirrors.txt` lists one or the remote main's copy (as last fetched) does,
+so a branch can't switch it off by emptying the file. It prints the ref and the first path, never file contents.
+Any error refuses the push. The figure gate's mirror backstop catches what gets past it, after the fact.
+
+Residual: a push with `git push --no-verify`, or from a clone without the hook, isn't checked. The order that
+makes this safe: step 1 of any invention work is that the manager removes the push mirror and empties
+`mirrors.txt` by break-glass.
+
+### Runbook
+
+`scripts/invention_prepush_install.py` manages the hook.
+
+#### Get inputs
+
+The anatomy-lab checkout and any worktree of it (they share one hooks folder, the common git dir).
+
+#### Install
+
+`python3 scripts/invention_prepush_install.py install /opt/proj/anatomy-lab` symlinks
+`<common git dir>/hooks/pre-push` to this checkout's hook and prints `<path>: installed`. It changes nothing and
+prints `blocked` if another pre-push hook is already there, or `hookspath` if the repo sets `core.hooksPath`.
+
+By hand:
+
+1. `cd /opt/proj/anatomy-lab && git rev-parse --git-common-dir` (usually `.git`).
+2. Check nothing is there yet: `ls -l .git/hooks/pre-push` should say "No such file".
+3. `ln -s /opt/proj/Uncle-J-s-Refinery/hooks/git/invention-prepush.py .git/hooks/pre-push`
+
+#### Configure
+
+`.quality/mirrors.txt` in anatomy-lab, one push mirror per line; blank lines and `#` lines don't count. It's a
+protected path, so it changes only by break-glass. Empty it in the same break-glass that removes the mirror.
+
+#### Verify
+
+- `python3 -m pytest -q tests/test_invention_prepush.py` passes.
+- `python3 scripts/invention_prepush_install.py check /opt/proj/anatomy-lab` prints `installed`.
+- Live, with a mirror listed: a branch adding a file under `inventions/` is refused with `invention-prepush: push
+  refused` and the path; nothing reaches the remote.
+
+#### Undo
+
+`python3 scripts/invention_prepush_install.py uninstall /opt/proj/anatomy-lab` removes only our symlink. By hand:
+`rm /opt/proj/anatomy-lab/.git/hooks/pre-push` after checking with `ls -l` that it points at `invention-prepush.py`.

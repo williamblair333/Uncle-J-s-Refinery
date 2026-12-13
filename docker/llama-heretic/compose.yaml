@@ -1,5 +1,20 @@
 # llama-server for ask_local's openai backend (scripts/ask_local/server.py).
-# Qwen3.6-35B-A3B Abliterated Heretic, Q4_K_M. Start it with `just heretic up -d`.
+# Qwen4-35B-A3B Uncensored (OpenUncensored), Q4_K_M, since 2026-12-09. Start it with
+# `just heretic up -d`. The service keeps the name "heretic" (alias, container, scripts).
+# Picked over Qwen3.6-35B-A3B Abliterated Heretic by review/2026-12-09-qwen4-eval/ (mtw2 mode,
+# same suite): hard tasks 10/10 vs 9/10 (thinking on, 6k cap: 10/10 vs 4/10), refusals 0-1/20
+# with no soft dodges, gen 34.5 vs 42 tok/s, 20k-token prefill 568 vs 841 tok/s, lowest
+# MemAvailable 27.4 vs 23.7 GiB. The 36 GB file is ~56B params; llama.cpp's default lazy mmap
+# streams the 20.5B lookup table (per_layer_token_embd) from disk, so RAM use stays below 3.6's.
+# Shared mode is the cost: at fit-target 7300 it generates 11.3 tok/s vs 3.6's 29.4 (measured
+# back to back 2026-12-09, 4.2 GB on the GPU). mtw2 mode loses only ~15%.
+# MTP draft head (-md, --spec-type draft-mtp): depth 1 adds ~3-5% (96-98% accepted). Depth
+# >= 2 with -np >= 2 crashes on CUDA (llama.cpp #33673), and depth 2 with -np 1 was no faster.
+# Needs llama.cpp b12969+ (Qwen4 support, PR #33626). Rollback: the previous image tag
+# (server-cuda12-b11459) and model lines are in git history; the old model's download is in
+# git history of docs/LOCAL-AI.md.
+#
+# Measurements below this line are from Qwen3.6 on b11459 (kept for the reasoning):
 #
 # Loopback only, like Ollama.
 # GPU split: llama.cpp's auto-fit (no -ngl / --n-cpu-moe) with --fit-target 7300, so Heretic
@@ -22,16 +37,22 @@
 # mode (above). mtw2 mode stops Ollama + Klarheit's timers, so Heretic can take the GPU.
 services:
   llama-heretic:
-    image: ghcr.io/ggml-org/llama.cpp:server-cuda12-b11459
+    image: ghcr.io/ggml-org/llama.cpp:server-cuda12-b13119
     container_name: llama-heretic   # healthcheck.sh addresses it by name
     restart: unless-stopped
     ports:
       - "127.0.0.1:8090:8080"
     volumes:
-      - /opt/models/gguf/qwen3.6-35b-a3b-heretic:/models:ro
+      - /opt/models/gguf/qwen4-35b-a3b-uncensored:/models:ro
     command:
       - -m
-      - /models/Qwen3.6-35B-A3B-Abliterated-Heretic-Q4_K_M/Qwen3.6-35B-A3B-Abliterated-Heretic-Q4_K_M.gguf
+      - /models/Qwen4-35B-A3B-Uncensored-Q4_K_M.gguf
+      - -md
+      - /models/mtp-Qwen4-35B-A3B-Uncensored-Q4_K_M.gguf
+      - --spec-type
+      - draft-mtp
+      - --spec-draft-n-max
+      - "1"   # never >= 2 while -np can be 2 (llama.cpp #33673, CUDA crash)
       - --alias
       - heretic
       - --fit-target
@@ -45,7 +66,7 @@ services:
       - -ub
       - "2048"
       - --mmproj
-      - /models/mmproj-Qwen3.6-35B-A3B-Abliterated-Heretic.gguf
+      - /models/mmproj-Qwen4-35B-A3B-Uncensored-BF16.gguf
       - --no-mmproj-offload
       - --jinja
       - -fa

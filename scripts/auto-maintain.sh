@@ -6,14 +6,11 @@
 #   bash scripts/auto-maintain.sh            # full run
 #   bash scripts/auto-maintain.sh --dry-run  # print what would change, no writes
 #
-# Exits 0 always (cron must not fail loudly on transient GitHub API issues).
+# Legacy runs exit 0. Clone-only runs fail on isolation or publication errors.
 set -uo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJ_ROOT="${QF_AUTO_MAINTAIN_ROOT:-$(cd "$SCRIPT_DIR/.." && pwd)}"
-LOCKFILE="$PROJ_ROOT/uv.lock"
-ENV_FILE="$PROJ_ROOT/.env"
-LOG="$PROJ_ROOT/state/auto-maintain.log"
 CLAUDE_BIN="${CLAUDE_BIN:-$(command -v claude 2>/dev/null || echo 'claude')}"
 DRY_RUN=0
 # The workaround-scan Stop hook would force a follow-up reply, and that reply would push the
@@ -22,8 +19,6 @@ export WORKAROUND_SCAN=off
 export SELF_CHECK=off  # same reason: the self-check Stop hook forces a follow-up reply
 export ASK_GATE=off    # same reason: the ask-gate Stop hook forces a follow-up reply
 CAP_WARNINGS=()
-
-mkdir -p "$PROJ_ROOT/state"
 
 # Write to $LOG always; echo to the terminal ONLY when stdout is a tty.
 #
@@ -42,18 +37,389 @@ log() {
 }
 info() { log "INFO  $*"; }
 warn() { log "WARN  $*"; }
-feature_disabled() { grep -qxF "$1" "$PROJ_ROOT/state/disabled-features" 2>/dev/null; }
+feature_disabled() { grep -qxF "$1" "${RUN_ROOT:-$PROJ_ROOT}/state/disabled-features" 2>/dev/null; }
+
+clone_alert() {
+    local write_log=1
+    if [[ "$1" == --no-log ]]; then
+        write_log=0
+        shift
+    fi
+    local message="auto-maintain PR-only: $*"
+    printf '%s\n' "$message" >&2
+    [[ -n "${LOG:-}" && "$write_log" == 1 ]] && warn "$message"
+    if [[ -n "${TELEGRAM_BOT_TOKEN:-}" && -n "${TELEGRAM_CHAT_ID:-}" ]]; then
+        ( source "$PROJ_ROOT/lib/notify.sh" && notify_send_text "$message" ) >&2 || true
+    fi
+}
+
+clone_fail() {
+    clone_alert "$@"
+    exit 1
+}
+
+clone_git() { git -C "$RUN_ROOT" "$@"; }
+
+clear_clone_env() {
+    local git_var
+    for git_var in $git_env "${!GIT_CONFIG_KEY_@}" "${!GIT_CONFIG_VALUE_@}"; do
+        unset "$git_var"
+    done
+    unset UV_PROJECT UV_WORKING_DIR UV_CONFIG_FILE UV_PYTHON UV_PYTHON_INSTALL_DIR
+    unset UV_NO_CONFIG UV_NO_SYNC UV_NO_PROJECT UV_ENV_FILE VIRTUAL_ENV
+}
+
+load_clone_env() {
+    local env_path=$1 line key value
+    [[ ! -L "$env_path" ]] || clone_fail "clone .env must not be a symlink"
+    [[ -e "$env_path" ]] || return 0
+    [[ -f "$env_path" ]] || clone_fail "clone env file must be a regular file"
+    while IFS= read -r line || [[ -n "$line" ]]; do
+        line=${line%$'\r'}
+        line=${line#export }
+        key=${line%%=*}
+        [[ "$key" != "$line" ]] || continue
+        case "$key" in
+            GITEA_TOKEN|GITEA_URL|GITEA_API|GITHUB_TOKEN|TELEGRAM_BOT_TOKEN|TELEGRAM_CHAT_ID)
+                value=${line#*=}
+                case "$value" in
+                    \"*\") value=${value:1:-1} ;;
+                    \'*\') value=${value:1:-1} ;;
+                esac
+                export "$key=$value"
+                ;;
+        esac
+    done < "$env_path" || clone_fail "cannot read clone env file"
+}
+
+clone_check_paths() {
+    local path resolved
+    local paths=()
+    for path in .git state .venv .venv-memweave scripts uv.lock; do
+        path="$RUN_ROOT/$path"
+        [[ -e "$path" || -L "$path" ]] && paths+=("$path")
+    done
+    for path in auto-maintain.log uv-lock.lock uv-cache skill-drafts recall-history.jsonl; do
+        if ! resolved=$(realpath -m -- "$RUN_ROOT/state/$path") ||
+            [[ "$resolved" != "$RUN_ROOT/"* ]]; then
+            clone_fail --no-log "clone state destination escapes RUN_ROOT"
+        fi
+    done
+    [[ ${#paths[@]} -gt 0 ]] || return 0
+    if ! timeout 30 find -P "${paths[@]}" -type l -print0 |
+        while IFS= read -r -d '' path; do
+            resolved=$(realpath -m -- "$path") || exit 1
+            [[ "$resolved" == "$RUN_ROOT/"* || "$resolved" == "$RUN_ROOT" ]] || exit 1
+        done; then
+        clone_fail --no-log "clone symlink escapes RUN_ROOT or path scan failed"
+    fi
+}
+
+clone_check_git() {
+    local top git_dir common project_common metadata rc
+    clone_git config --get core.worktree >/dev/null 2>&1
+    rc=$?
+    [[ "$rc" == 1 ]] || clone_fail "clone core.worktree must be unset"
+    clone_git config --get-regexp '^url\..*\.(insteadof|pushinsteadof)$' >/dev/null 2>&1
+    rc=$?
+    [[ "$rc" == 1 ]] || clone_fail "clone URL rewrite config must be unset"
+
+    top=$(clone_git rev-parse --show-toplevel 2>/dev/null) ||
+        clone_fail "clone directory is not a git work tree"
+    [[ "$top" == "$RUN_ROOT" ]] || clone_fail "use the root of the clone work tree"
+    git_dir=$(clone_git rev-parse --absolute-git-dir) || clone_fail "cannot locate clone git directory"
+    common=$(clone_git rev-parse --path-format=absolute --git-common-dir) ||
+        clone_fail "cannot locate clone common git directory"
+    for metadata in "$git_dir" "$common"; do
+        metadata=$(realpath -e -- "$metadata") || clone_fail "cannot resolve clone git metadata"
+        [[ "$metadata" == "$RUN_ROOT/"* ]] || clone_fail "use a standalone clone with its own git metadata"
+    done
+    common=$(realpath -e -- "$common") || clone_fail "cannot resolve clone common git directory"
+    project_common=$(git -C "$PROJ_ROOT" rev-parse --path-format=absolute --git-common-dir) &&
+        project_common=$(realpath -e -- "$project_common") ||
+        clone_fail "cannot locate project common git directory"
+    [[ "$common" != "$project_common" ]] || clone_fail "clone shares git metadata with PROJ_ROOT"
+
+    clone_check_remote origin EXPECTED_FETCH EXPECTED_PUSH
+    clone_check_remote upstream UPSTREAM_FETCH UPSTREAM_PUSH
+}
+
+clone_check_remote() {
+    local remote=$1 fetch_key=$2 push_key=$3 fetch push
+    local http_url='^https?://[^/[:space:]]+(/[^[:space:]]*)?$'
+    fetch=$(clone_git remote get-url --all "$remote") ||
+        clone_fail "cannot read clone $remote fetch URL"
+    push=$(clone_git remote get-url --push --all "$remote") ||
+        clone_fail "cannot read clone $remote push URL"
+    [[ "$fetch" =~ $http_url && "$push" =~ $http_url ]] ||
+        clone_fail "clone $remote must use HTTP(S) for fetch and push"
+    if [[ -v "$fetch_key" ]]; then
+        [[ "$fetch" == "${!fetch_key}" && "$push" == "${!push_key}" ]] ||
+            clone_fail "clone $remote URL changed"
+    else
+        readonly "$fetch_key=$fetch" "$push_key=$push"
+    fi
+}
+
+remote_repo() {
+    local path=${1#*://}
+    path=${path#*/}
+    path=${path%/}
+    path=${path%.git}
+    [[ "$path" =~ ^[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+$ ]] || return 1
+    printf '%s\n' "$path"
+}
+
+run_claude() (
+    if [[ "$PR_ONLY" == 1 ]]; then
+        unset GITEA_TOKEN TELEGRAM_BOT_TOKEN GITHUB_TOKEN
+        export GIT_TERMINAL_PROMPT=0 GIT_ASKPASS=/bin/false
+        export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=credential.helper
+        export GIT_CONFIG_VALUE_0=
+        unset GIT_CONFIG_KEY_1 GIT_CONFIG_VALUE_1
+        exec 9>&-
+    fi
+    "$CLAUDE_BIN" -p "$1"
+)
+
+clone_runtime_digest() {
+    local env_dir link resolved
+    local environments=()
+    for env_dir in .venv .venv-memweave; do
+        [[ ! -L "$RUN_ROOT/$env_dir" ]] || return 1
+        [[ -e "$RUN_ROOT/$env_dir" ]] || continue
+        if ! timeout 30 find -P "$RUN_ROOT/$env_dir" -type l -print0 |
+            while IFS= read -r -d '' link; do
+                resolved=$(realpath -m -- "$link") || exit 1
+                [[ "$resolved" == "$RUN_ROOT/$env_dir/"* ]] || exit 1
+            done; then
+            return 1
+        fi
+        environments+=("$env_dir")
+    done
+    if [[ ${#environments[@]} == 0 ]]; then
+        printf '%s\n' absent
+        return
+    fi
+    # Hash runtime files and links. Every link target is already in the archive.
+    timeout 120 tar -C "$RUN_ROOT" --sort=name -cf - -- "${environments[@]}" |
+        sha256sum
+}
+
+clone_code_unchanged() {
+    local label=$1 extra flags digest
+    shift
+    [[ "${PR_ONLY:-0}" == 1 ]] || return 0
+    clone_post_gate
+    # Include committed, staged, unstaged, and ignored files that can affect imports.
+    if flags=$(clone_git ls-files -v -- "$@") &&
+        ! grep -q '^[a-zS] ' <<< "$flags" &&
+        clone_git diff --quiet --no-ext-diff "$START_SHA" HEAD -- "$@" &&
+        clone_git diff --quiet --no-ext-diff --cached "$START_SHA" -- "$@" &&
+        clone_git diff --quiet --no-ext-diff -- "$@" &&
+        extra=$(clone_git ls-files --others -- "$@") && [[ -z "$extra" ]] &&
+        [[ -n "${RUNTIME_DIGEST:-}" ]] &&
+        digest=$(clone_runtime_digest) && [[ "$digest" == "$RUNTIME_DIGEST" ]]; then
+        return 0
+    fi
+    clone_alert "$label skipped because clone code differs from START_SHA"
+    return 1
+}
+
+clone_post_gate() {
+    local branch main status
+    [[ "${PR_ONLY:-0}" == 1 ]] || return 0
+    clone_check_paths
+    clone_check_git
+    [[ "$DRY_RUN" == 0 ]] || return 0
+
+    branch=$(clone_git branch --show-current) || clone_fail "cannot read current branch"
+    main=$(clone_git rev-parse --verify -q refs/heads/main || true)
+    if [[ "$branch" == "$WORK_BRANCH" && "$main" == "$LOCAL_MAIN" ]] &&
+        clone_git merge-base --is-ancestor "$START_SHA" HEAD; then
+        return 0
+    fi
+
+    [[ "$UV_LOCK_ACQUIRED" == 1 ]] || clone_fail "clone refs changed while the uv.lock guard is unavailable"
+    status=$(clone_git status --porcelain --untracked-files=all) || clone_fail "post-gate violation; cannot read clone status"
+    [[ -z "$status" ]] || clone_fail "clone is dirty after post-gate violation; recovery skipped"
+    clone_alert "post-gate detected an unexpected branch, main ref, or HEAD history"
+    clone_git switch --no-guess "$WORK_BRANCH" || clone_fail "could not return to the work branch"
+    if [[ "$main" != "$LOCAL_MAIN" ]]; then
+        if [[ -n "$LOCAL_MAIN" ]]; then
+            clone_git update-ref refs/heads/main "$LOCAL_MAIN" "$main" ||
+                clone_fail "could not restore clone main"
+        else
+            clone_git update-ref -d refs/heads/main "$main" || clone_fail "could not remove clone main"
+        fi
+    fi
+    clone_fail "post-gate recovery completed in the clone; run stopped"
+}
+
+clear_internal_state() {
+    unset PR_ONLY RUN_ROOT STATE_DIR LOG LOCKFILE ENV_FILE UV_LOCK_ACQUIRED \
+        START_SHA WORK_BRANCH LOCAL_MAIN EXPECTED_FETCH EXPECTED_PUSH \
+        UPSTREAM_FETCH UPSTREAM_PUSH FORK_OWNER UPSTREAM_REPO RUNTIME_DIGEST \
+        GENERATED_LOCK LOCK_PR_FAILED main_refspec clone_status git_env \
+        fork_repo fork_push_repo upstream_repo upstream_owner \
+        fork_server push_server upstream_server current_lock head pr_out pr_rc \
+        untracked_skills \
+        pin_rc recall_root recall_script compare_rc lock_message
+}
+
+clone_directory() {
+    local clone_dir=${AUTO_MAINTAIN_CLONE_DIR:-} project_path
+    [[ "$clone_dir" == /* && -d "$clone_dir" ]] ||
+        clone_fail "AUTO_MAINTAIN_CLONE_DIR must be an absolute existing directory"
+    project_path=$(realpath -e -- "$PROJ_ROOT") || clone_fail "cannot resolve PROJ_ROOT"
+    clone_dir=$(realpath -e -- "$clone_dir") || clone_fail "cannot resolve clone directory"
+    case "$clone_dir/" in
+        "${project_path%/}/"*) clone_fail "clone must be outside PROJ_ROOT" ;;
+    esac
+    case "$project_path/" in
+        "${clone_dir%/}/"*) clone_fail "PROJ_ROOT must be outside the clone" ;;
+    esac
+    printf '%s\n' "$clone_dir"
+}
+
+load_clone_settings() {
+    local env_root
+    env_root=$(clone_directory) || exit 1
+    load_clone_env "$env_root/.env"
+}
+
+legacy_startup() {
+    local LOG="$PROJ_ROOT/state/auto-maintain.log"
+    mkdir -p "$PROJ_ROOT/state"
+    if [[ "$DRY_RUN" == 0 ]] && feature_disabled "uncle-j-auto-maintain"; then
+        printf 'switched off by state/disabled-features (%s)\n' "uncle-j-auto-maintain"
+        exit 0
+    fi
+    [[ "$DRY_RUN" == 1 ]] && info "DRY RUN — no changes will be made"
+}
 
 for arg in "$@"; do
     [[ "$arg" == "--dry-run" ]] && DRY_RUN=1
 done
-if [[ "$DRY_RUN" -eq 0 ]] && feature_disabled "uncle-j-auto-maintain"; then
-    printf 'switched off by state/disabled-features (%s)\n' "uncle-j-auto-maintain"
-    exit 0
-fi
-[[ "$DRY_RUN" -eq 1 ]] && info "DRY RUN — no changes will be made"
 
-[[ -f "$ENV_FILE" ]] && set -a && source "$ENV_FILE" && set +a
+clear_internal_state || exit 1
+case "${AUTO_MAINTAIN_PR_ONLY-0}" in
+    1)
+        load_clone_settings
+        PR_ONLY=${AUTO_MAINTAIN_PR_ONLY-0}
+        ;;
+    0)
+        readonly PROJ_ROOT
+        legacy_startup
+        [[ -f "$PROJ_ROOT/.env" ]] && set -a && source "$PROJ_ROOT/.env" && set +a
+        clear_internal_state || exit 1
+        PR_ONLY=0
+        ;;
+    *) clone_fail "AUTO_MAINTAIN_PR_ONLY must be exactly 0 or 1" ;;
+esac
+readonly PR_ONLY
+
+RUN_ROOT=$PROJ_ROOT
+if [[ "$PR_ONLY" == 1 ]]; then
+    RUN_ROOT=$(clone_directory) || exit 1
+    PROJ_ROOT=$(realpath -e -- "$PROJ_ROOT") || clone_fail "cannot resolve PROJ_ROOT"
+    readonly PROJ_ROOT
+
+    git_env=$(git rev-parse --local-env-vars) || clone_fail "cannot identify git environment overrides"
+    clear_clone_env
+    clone_check_paths
+    clone_check_git
+    fork_repo=$(remote_repo "$EXPECTED_FETCH") &&
+        fork_push_repo=$(remote_repo "$EXPECTED_PUSH") &&
+        upstream_repo=$(remote_repo "$UPSTREAM_FETCH") ||
+        clone_fail "origin and upstream URLs must identify an owner and repository"
+    FORK_OWNER=${fork_repo%/*}
+    UPSTREAM_REPO=$upstream_repo
+    upstream_owner=${UPSTREAM_REPO%/*}
+    [[ "$fork_repo" == "$fork_push_repo" && "${FORK_OWNER,,}" != "${upstream_owner,,}" ]] ||
+        clone_fail "origin fetch and push must use the fork under a different owner from upstream"
+    fork_server=${EXPECTED_FETCH#*://}
+    push_server=${EXPECTED_PUSH#*://}
+    upstream_server=${UPSTREAM_FETCH#*://}
+    fork_server=${fork_server%%/*}
+    push_server=${push_server%%/*}
+    upstream_server=${upstream_server%%/*}
+    [[ "${fork_server##*@}" == "${upstream_server##*@}" &&
+        "${push_server##*@}" == "${upstream_server##*@}" ]] ||
+        clone_fail "origin and upstream must use the same Gitea server"
+    readonly FORK_OWNER UPSTREAM_REPO fork_repo fork_push_repo upstream_repo
+    readonly upstream_owner fork_server push_server upstream_server git_env
+    cd "$RUN_ROOT" || clone_fail "cannot enter clone"
+    export PYTHONDONTWRITEBYTECODE=1
+fi
+
+LOCKFILE="$RUN_ROOT/uv.lock"
+ENV_FILE="$RUN_ROOT/.env"
+STATE_DIR="$RUN_ROOT/state"
+LOG="$STATE_DIR/auto-maintain.log"
+readonly RUN_ROOT STATE_DIR LOG LOCKFILE ENV_FILE
+if [[ "$PR_ONLY" == 1 ]]; then
+    readonly DRY_RUN
+    mkdir -p "$STATE_DIR" || clone_fail "cannot create clone state directory"
+    if [[ "$DRY_RUN" == 0 ]] && feature_disabled "uncle-j-auto-maintain"; then
+        printf 'switched off by state/disabled-features (%s)\n' "uncle-j-auto-maintain"
+        exit 0
+    fi
+    [[ "$DRY_RUN" == 1 ]] && info "DRY RUN — no changes will be made"
+    clear_clone_env
+    # Parent Git operations must not execute hooks or a filesystem monitor from the clone.
+    export GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=/dev/null
+    export GIT_CONFIG_KEY_1=core.fsmonitor GIT_CONFIG_VALUE_1=false
+fi
+
+# Keep the guard open until exit so the session hook cannot heal during an upgrade.
+if { exec 9>>"$STATE_DIR/uv-lock.lock"; } && flock -w 120 9; then
+    readonly UV_LOCK_ACQUIRED=1
+else
+    readonly UV_LOCK_ACQUIRED=0
+    if [[ "$PR_ONLY" == 1 ]]; then
+        clone_alert "uv.lock guard unavailable; skipping uv maintenance"
+    else
+        lock_message="uv.lock guard unavailable; skipping uv maintenance"
+        readonly lock_message
+        warn "$lock_message"
+        printf '%s\n' "$lock_message" >&2
+        if [[ -n "${TELEGRAM_BOT_TOKEN:-}" && -n "${TELEGRAM_CHAT_ID:-}" ]]; then
+            (source "$PROJ_ROOT/lib/notify.sh" && notify_send_text "$lock_message") >> "$LOG" 2>&1 || true
+        fi
+    fi
+fi
+
+if [[ "$PR_ONLY" == 1 ]]; then
+    export UV_PROJECT_ENVIRONMENT="$RUN_ROOT/.venv"
+    export UV_CACHE_DIR="$STATE_DIR/uv-cache"
+    if [[ "$UV_LOCK_ACQUIRED" == 1 ]]; then
+        clone_status=$(clone_git status --porcelain --untracked-files=all) || clone_fail "cannot read clone status"
+        readonly clone_status
+        [[ -z "$clone_status" ]] || clone_fail "clone is dirty"
+    fi
+    if [[ "$DRY_RUN" == 0 && "$UV_LOCK_ACQUIRED" == 0 ]]; then
+        # A checkout could replace the lockfile while another process is writing it.
+        LOCAL_MAIN=$(clone_git rev-parse --verify -q refs/heads/main || true)
+        START_SHA=$(clone_git rev-parse --verify HEAD) || clone_fail "cannot resolve clone HEAD"
+        WORK_BRANCH=$(clone_git branch --show-current) || clone_fail "cannot read current branch"
+        readonly START_SHA LOCAL_MAIN WORK_BRANCH
+    elif [[ "$DRY_RUN" == 0 ]]; then
+        LOCAL_MAIN=$(clone_git rev-parse --verify -q refs/heads/main || true)
+        readonly main_refspec='+refs/heads/main:refs/remotes/upstream/main'
+        clone_git fetch --refmap= upstream "$main_refspec" ||
+            clone_fail "could not fetch clone upstream/main"
+        START_SHA=$(clone_git rev-parse --verify 'refs/remotes/upstream/main^{commit}') ||
+            clone_fail "cannot resolve clone upstream/main"
+        WORK_BRANCH="auto/maintain-$(date +%Y%m%d)"
+        if clone_git show-ref --verify --quiet "refs/heads/$WORK_BRANCH"; then
+            clone_git merge-base --is-ancestor "refs/heads/$WORK_BRANCH" "$START_SHA" ||
+                clone_fail "work branch has commits outside START_SHA"
+        fi
+        readonly START_SHA LOCAL_MAIN WORK_BRANCH
+        clone_git switch -C "$WORK_BRANCH" "$START_SHA" || clone_fail "could not start the work branch"
+    fi
+fi
 
 # ── Thresholds ────────────────────────────────────────────────────────────────
 declare -A THRESHOLDS=(
@@ -172,8 +538,13 @@ except Exception:
 # strictly richer than the redirection it replaces.
 run_upgrade() {
     local out rc
-    out="$( (cd "$PROJ_ROOT" && uv lock $UPGRADE_FLAGS && uv sync --inexact) 2>&1 )"
+    local project_args=()
+    [[ "$PR_ONLY" == 1 ]] && project_args=(--project "$RUN_ROOT")
+    clone_post_gate
+    out="$( (cd "$RUN_ROOT" && uv lock "${project_args[@]}" $UPGRADE_FLAGS &&
+        clone_post_gate && uv sync --inexact "${project_args[@]}") 2>&1 )"
     rc=$?
+    clone_post_gate
     printf '%s\n' "$out" >> "$LOG"
     [[ "$rc" -eq 0 ]] && return 0
 
@@ -182,13 +553,16 @@ run_upgrade() {
     fi
 
     warn "uv cache entry unreadable (uv schema change?) — clearing cache, retrying once"
-    if ! (cd "$PROJ_ROOT" && uv cache clean) >> "$LOG" 2>&1; then
+    clone_post_gate
+    if ! (cd "$RUN_ROOT" && uv cache clean "${project_args[@]}") >> "$LOG" 2>&1; then
         warn "uv cache clean failed — not retrying"
         return "$rc"
     fi
 
-    out="$( (cd "$PROJ_ROOT" && uv lock $UPGRADE_FLAGS && uv sync --inexact) 2>&1 )"
+    out="$( (cd "$RUN_ROOT" && uv lock "${project_args[@]}" $UPGRADE_FLAGS &&
+        clone_post_gate && uv sync --inexact "${project_args[@]}") 2>&1 )"
     rc=$?
+    clone_post_gate
     printf '%s\n' "$out" >> "$LOG"
     if [[ "$rc" -eq 0 ]]; then
         info "Retry after cache clean succeeded."
@@ -204,12 +578,23 @@ info "=== Part A: Package freshness check ==="
 # starting while `uv lock` rewrites uv.lock runs heal, and heal must not compare or
 # restore a lock mid-upgrade; it takes this lock and skips while it is held. Our own
 # calls pass UV_LOCK_HELD=1 because this process already holds it.
-exec 9>>"$PROJ_ROOT/state/uv-lock.lock"
-flock -w 120 9 || warn "uv.lock guard busy for 120 s; continuing without it"
-LOCK_PR_ARGS=(--repo "$PROJ_ROOT")
+LOCK_PR_ARGS=(--repo "$RUN_ROOT")
 [[ "$DRY_RUN" -eq 1 ]] && LOCK_PR_ARGS+=(--dry-run)
-LOCK_HEAL_OUT=$(UV_LOCK_HELD=1 python3 "$PROJ_ROOT/scripts/uv-lock-pr.py" heal "${LOCK_PR_ARGS[@]}" 2>&1)
-info "uv.lock heal: $LOCK_HEAL_OUT"
+lock_pr() {
+    local action=$1
+    local args=("$action" "${LOCK_PR_ARGS[@]}")
+    if [[ "$PR_ONLY" == 1 ]]; then
+        args=("${LOCK_PR_ARGS[@]}" "$action")
+        [[ "$action" == open ]] && args+=(--upstream-repo "$UPSTREAM_REPO")
+    fi
+    UV_LOCK_HELD=1 python3 "$PROJ_ROOT/scripts/uv-lock-pr.py" "${args[@]}"
+}
+if [[ "$UV_LOCK_ACQUIRED" == 1 ]]; then
+    clone_post_gate
+    LOCK_HEAL_OUT=$(lock_pr heal 2>&1)
+    clone_post_gate
+    info "uv.lock heal: $LOCK_HEAL_OUT"
+fi
 PACKAGES_TO_UPGRADE=()
 
 for pkg in jcodemunch-mcp jdatamunch-mcp jdocmunch-mcp; do
@@ -230,10 +615,13 @@ for pkg in jcodemunch-mcp jdatamunch-mcp jdocmunch-mcp; do
 done
 
 UPGRADED=0
+GENERATED_LOCK=""
 UPGRADE_RANGES=""
 BREAKING_FLAGS=()
 declare -A OLD_SHAS
-if [[ "${#PACKAGES_TO_UPGRADE[@]}" -gt 0 ]]; then
+if [[ "$UV_LOCK_ACQUIRED" == 0 ]]; then
+    info "Package upgrades skipped because the uv.lock guard is unavailable."
+elif [[ "${#PACKAGES_TO_UPGRADE[@]}" -gt 0 ]]; then
     UPGRADE_FLAGS=""
     for pkg in "${PACKAGES_TO_UPGRADE[@]}"; do
         UPGRADE_FLAGS="$UPGRADE_FLAGS --upgrade-package $pkg"
@@ -246,11 +634,14 @@ if [[ "${#PACKAGES_TO_UPGRADE[@]}" -gt 0 ]]; then
 
     info "Upgrading: ${PACKAGES_TO_UPGRADE[*]}"
     if [[ "$DRY_RUN" -eq 1 ]]; then
-        info "DRY RUN: would run: cd $PROJ_ROOT && uv lock $UPGRADE_FLAGS && uv sync --inexact"
+        info "DRY RUN: would run: cd $RUN_ROOT && uv lock $UPGRADE_FLAGS && uv sync --inexact"
     else
         if run_upgrade; then
             info "Upgrade succeeded."
             UPGRADED=1
+            if [[ "$PR_ONLY" == 1 ]]; then
+                GENERATED_LOCK=$(clone_git hash-object uv.lock) || clone_fail "cannot identify upgraded uv.lock"
+            fi
         else
             warn "Upgrade FAILED — see $LOG for details"
         fi
@@ -259,9 +650,17 @@ else
     info "All packages within threshold. No upgrade needed."
 fi
 
+readonly GENERATED_LOCK
+
+if [[ "$PR_ONLY" == 1 ]]; then
+    clone_post_gate
+    RUNTIME_DIGEST=$(clone_runtime_digest) || RUNTIME_DIGEST=""
+    readonly RUNTIME_DIGEST
+fi
+
 # ── Part B: post-upgrade evaluation (all packages) ───────────────────────────
 info "=== Part B: Post-upgrade evaluation ==="
-JCODEMUNCH="$PROJ_ROOT/.venv/bin/jcodemunch-mcp"
+JCODEMUNCH="$RUN_ROOT/.venv/bin/jcodemunch-mcp"
 
 # Verdict handling lives in lib/ so tests can drive every branch. Sourced
 # FAIL-CLOSED on purpose: this script runs `set -uo pipefail` with no `set -e`,
@@ -336,7 +735,8 @@ elif [[ "$UPGRADED" -eq 1 || ( "$DRY_RUN" -eq 1 && "${#PACKAGES_TO_UPGRADE[@]}" 
         [[ -n "$breaking" ]] && BREAKING_FLAGS+=("$pkg")
 
         jcm_tools=""
-        if [[ "$pkg" == "jcodemunch-mcp" && -x "$JCODEMUNCH" ]]; then
+        if [[ "$pkg" == "jcodemunch-mcp" && -x "$JCODEMUNCH" ]] &&
+            clone_code_unchanged "jcodemunch tool list" scripts lib features ':(top,glob)*.py'; then
             jcm_tools=$("$JCODEMUNCH" claude-md --format append 2>/dev/null || true)
             [[ "$jcm_tools" == *"No new tools"* ]] && jcm_tools=""
         fi
@@ -348,7 +748,7 @@ elif [[ "$UPGRADED" -eq 1 || ( "$DRY_RUN" -eq 1 && "${#PACKAGES_TO_UPGRADE[@]}" 
             continue
         fi
 
-        EVAL_PROMPT="The $pkg package was just upgraded in $PROJ_ROOT (${old_sha}→${new_sha}).
+        EVAL_PROMPT="The $pkg package was just upgraded in $RUN_ROOT (${old_sha}→${new_sha}).
 
 Commit log (one subject line per commit):
 $commits
@@ -369,11 +769,11 @@ Your tasks — do all that apply, nothing else:
    'breaking'; the last real one read 'X stops riding every Y response'. Where the
    log is ambiguous, read the installed source rather than guessing from the
    subject — through jcodemunch, not the shell (grep-guard denies cat/grep/sed on
-   source under $PROJ_ROOT, .venv included): mcp__jcodemunch__resolve_repo(path=
-   \"$PROJ_ROOT\") for the repo id, then mcp__jcodemunch__index_dependency(repo=<id>,
+   source under $RUN_ROOT, .venv included): mcp__jcodemunch__resolve_repo(path=
+   \"$RUN_ROOT\") for the repo id, then mcp__jcodemunch__index_dependency(repo=<id>,
    package=\"${pkg//-/_}\") — the import name, not the distribution name — then
    search_symbols / search_text / get_symbol_source on the repo id it returns.
-2. If new tools or routing changes are needed: update $PROJ_ROOT/CLAUDE.md. Keep
+2. If new tools or routing changes are needed: update $RUN_ROOT/CLAUDE.md. Keep
    existing formatting and section structure. Do NOT edit ~/.claude/CLAUDE.md — on
    this host it does not exist; the repo copy is the only one, and install.sh is
    what propagates it where that path does exist. CLAUDE.md has a hard size cap
@@ -381,7 +781,7 @@ Your tasks — do all that apply, nothing else:
    '.venv/bin/python -m pytest -q tests/test_ask_agy.py -k fits'. If it fails,
    shorten your addition (or an older line it supersedes) until it passes.
 3. If a caller-visible change is present: append a brief entry under the TOPMOST
-   '## <date>' heading in $PROJ_ROOT/HANDOFF.md — that is the current session's
+   '## <date>' heading in $RUN_ROOT/HANDOFF.md — that is the current session's
    section. Do not search for a heading named 'What happened'; the only literal one
    is a legacy section thousands of lines down. Format exactly:
    '- **$pkg breaking change**: <one sentence — what changed and what callers must update>'.
@@ -424,15 +824,24 @@ Your tasks — do all that apply, nothing else:
         # required a change" a legitimate outcome, indistinguishable by diff
         # from a blocked one. Hence the verdict line, cross-checked against the
         # delta so `changed` cannot be claimed without evidence.
-        EVAL_OUT="$(mktemp "$PROJ_ROOT/state/eval-${pkg}-XXXXXX.txt")"
+        if [[ "$PR_ONLY" == 1 ]]; then
+            EVAL_PROMPT+="
+
+Stay on the current work branch and work only inside $RUN_ROOT.
+Leave uv.lock untouched. The parent job handles publishing both PRs."
+        fi
+
+        clone_post_gate
+        EVAL_OUT="$(mktemp "$RUN_ROOT/state/eval-${pkg}-XXXXXX.txt")"
         # The eval is the longest phase in the run (~2 min/package), so it is
         # the widest window for an interruption to orphan this file.
         trap 'rm -f "$EVAL_OUT"' EXIT
-        BASE_SHA="$(git -C "$PROJ_ROOT" rev-parse HEAD 2>/dev/null || echo unknown)"
+        BASE_SHA="$(git -C "$RUN_ROOT" rev-parse HEAD 2>/dev/null || echo unknown)"
 
         # cd in a subshell: roots the agent without moving this script's cwd.
-        ( cd "$PROJ_ROOT" && "$CLAUDE_BIN" -p "$EVAL_PROMPT" ) > "$EVAL_OUT" 2>&1
+        ( cd "$RUN_ROOT" && run_claude "$EVAL_PROMPT" ) > "$EVAL_OUT" 2>&1
         eval_rc=$?
+        clone_post_gate
         cat "$EVAL_OUT" >> "$LOG"
 
         verdict="$(extract_eval_verdict "$EVAL_OUT")"
@@ -442,9 +851,15 @@ Your tasks — do all that apply, nothing else:
         # auto-commits 'chk: HH:MM:SS' — forge a `changed` verdict.
         touched=""
         if [[ "$BASE_SHA" != "unknown" ]]; then
-            touched="$(git -C "$PROJ_ROOT" diff --name-only "$BASE_SHA"..HEAD -- CLAUDE.md HANDOFF.md 2>/dev/null)"
+            touched="$(git -C "$RUN_ROOT" diff --name-only "$BASE_SHA"..HEAD -- CLAUDE.md HANDOFF.md 2>/dev/null)"
         fi
-        touched+="$(git -C "$PROJ_ROOT" status --porcelain -- CLAUDE.md HANDOFF.md 2>/dev/null)"
+        if [[ "$PR_ONLY" == 1 ]]; then
+            touched+="$(clone_git status --porcelain --untracked-files=all -- \
+                CLAUDE.md HANDOFF.md 2>/dev/null)"
+        else
+            touched+="$(git -C "$RUN_ROOT" status --porcelain -- \
+                CLAUDE.md HANDOFF.md 2>/dev/null)"
+        fi
 
         # An unconditional line, so the ABSENCE of a classification line below is
         # bounded by a known-present neighbour. Without it, a classifier that
@@ -465,10 +880,13 @@ Your tasks — do all that apply, nothing else:
         # CLAUDE.md must fit agy's per-file cap with the rules block; syncs that append
         # notes pushed it over before (HANDOFF 2026-10-30). Checked here, not trusted to
         # the prompt. pytest exit 1 = over cap; anything else = the check couldn't run.
-        if [[ "$touched" == *CLAUDE.md* ]]; then
-            if [[ -x "$PROJ_ROOT/.venv/bin/python" ]]; then
-                ( cd "$PROJ_ROOT" && .venv/bin/python -m pytest -q tests/test_ask_agy.py -k fits ) >> "$LOG" 2>&1
+        if [[ "$touched" == *CLAUDE.md* ]] &&
+            clone_code_unchanged "CLAUDE.md cap check" scripts tests lib features \
+                pyproject.toml pytest.ini .pytest.ini setup.cfg tox.ini ':(top,glob)*.py'; then
+            if [[ -x "$RUN_ROOT/.venv/bin/python" ]]; then
+                ( cd "$RUN_ROOT" && .venv/bin/python -m pytest -q tests/test_ask_agy.py -k fits ) >> "$LOG" 2>&1
                 cap_rc=$?
+                clone_post_gate
                 if [[ "$cap_rc" -eq 1 ]]; then
                     warn "$pkg: CLAUDE.md is over agy's 24,000-byte cap after this sync — trim it"
                     CAP_WARNINGS+=("$pkg")
@@ -489,24 +907,51 @@ else
     info "No upgrade performed and no packages queued — post-upgrade evaluation skipped."
 fi
 
+clone_post_gate
+
 # ── Part C: draft untracked global-skills for Telegram approval ──────────────
 info "=== Part C: Untracked global-skills check ==="
 
-DRAFTS_DIR="$PROJ_ROOT/state/skill-drafts"
+DRAFTS_DIR="$RUN_ROOT/state/skill-drafts"
 mkdir -p "$DRAFTS_DIR"
 
-UNTRACKED=$(git -C "$PROJ_ROOT" status --porcelain 2>/dev/null \
-    | grep "^?? global-skills/" | sed 's/^?? //' | sed 's|/$||' || true)
+clone_untracked_skills() {
+    local skill_status
+    while IFS= read -r -d '' skill_status; do
+        [[ "$skill_status" == '?? global-skills/'*'/SKILL.md' ]] || continue
+        skill_status=${skill_status#'?? '}
+        printf '%s\0' "${skill_status%/SKILL.md}"
+    done < <(clone_git status --porcelain --untracked-files=all -z -- global-skills)
+}
 
+copy_clone_draft() {
+    local source=$1 destination=$2 resolved_skill resolved_draft
+    clone_post_gate
+    resolved_skill=$(realpath -e -- "$source") || clone_fail "cannot resolve skill draft source"
+    [[ "$resolved_skill" == "$RUN_ROOT/"* ]] || clone_fail "skill draft source escapes RUN_ROOT"
+    resolved_draft=$(realpath -m -- "$destination") || clone_fail "cannot resolve skill draft path"
+    [[ "$resolved_draft" == "$RUN_ROOT/"* ]] || clone_fail "skill draft path escapes RUN_ROOT"
+    cp --remove-destination -- "$source" "$destination" || clone_fail "cannot copy skill draft"
+}
+
+if [[ "$PR_ONLY" == 1 ]]; then
+    mapfile -d '' -t untracked_skills < <(clone_untracked_skills)
+else
+    UNTRACKED=$(git -C "$RUN_ROOT" status --porcelain 2>/dev/null \
+        | grep "^?? global-skills/" | sed 's/^?? //' | sed 's|/$||' || true)
+    mapfile -t untracked_skills < <(printf '%s' "$UNTRACKED")
+fi
+
+readonly untracked_skills
 SKILL_NAMES=()
 SKILL_DRAFT_IDS=()
 
-if [[ -z "$UNTRACKED" ]]; then
+if [[ "${#untracked_skills[@]}" == 0 ]]; then
     info "No untracked global-skills files."
 else
-    while IFS= read -r skill_dir; do
+    for skill_dir in "${untracked_skills[@]}"; do
         skill_name=$(basename "$skill_dir")
-        skill_md="$PROJ_ROOT/$skill_dir/SKILL.md"
+        skill_md="$RUN_ROOT/$skill_dir/SKILL.md"
         [[ ! -f "$skill_md" ]] && continue
         SKILL_NAMES+=("$skill_name")
 
@@ -518,10 +963,14 @@ else
         # Generate a 6-char hex ID from the skill name (stable, reproducible)
         SKILL_ID=$(printf '%s' "$skill_name" | md5sum | cut -c1-6)
         DRAFT_PATH="$DRAFTS_DIR/${SKILL_ID}-skill-draft.md"
-        cp "$skill_md" "$DRAFT_PATH"
+        if [[ "$PR_ONLY" == 1 ]]; then
+            copy_clone_draft "$skill_md" "$DRAFT_PATH"
+        else
+            cp "$skill_md" "$DRAFT_PATH"
+        fi
         SKILL_DRAFT_IDS+=("$SKILL_ID")
         info "Drafted: $skill_name → $DRAFT_PATH (id=$SKILL_ID)"
-    done <<< "$UNTRACKED"
+    done </dev/null
 
     if [[ "${#SKILL_NAMES[@]}" -gt 0 && "$DRY_RUN" -eq 0 ]]; then
         source "$PROJ_ROOT/lib/notify.sh" 2>/dev/null || true
@@ -541,10 +990,11 @@ info "=== Part D: Embedding canary ==="
 CANARY_FILE="$HOME/.code-index/embed_canary.json"
 MODEL_DIR="$HOME/.code-index/models/all-MiniLM-L6-v2"
 
-if [[ ! -d "$MODEL_DIR" ]]; then
+if [[ ! -d "$MODEL_DIR" ]] &&
+    clone_code_unchanged "Embedding model download" scripts lib features ':(top,glob)*.py'; then
     info "Embedding model not downloaded — downloading now..."
     if [[ "$DRY_RUN" -eq 0 ]]; then
-        "$PROJ_ROOT/.venv/bin/jcodemunch-mcp" download-model >> "$LOG" 2>&1 && \
+        "$RUN_ROOT/.venv/bin/jcodemunch-mcp" download-model >> "$LOG" 2>&1 && \
             info "Model downloaded." || warn "Model download failed (non-fatal)"
     else
         info "DRY RUN: would run jcodemunch-mcp download-model"
@@ -557,7 +1007,13 @@ if [[ ! -f "$CANARY_FILE" ]]; then
         info "DRY RUN: would pin embedding canary via claude -p"
     else
         PIN_PROMPT="Call the check_embedding_drift MCP tool with capture=true to pin the embedding canary baseline for the Uncle-J-s-Refinery repo. Do nothing else."
-        if "$CLAUDE_BIN" -p "$PIN_PROMPT" >> "$LOG" 2>&1; then
+        if [[ "$PR_ONLY" == 1 ]]; then
+            PIN_PROMPT+=" Stay on the current branch and use only the clone at $RUN_ROOT."
+        fi
+        run_claude "$PIN_PROMPT" >> "$LOG" 2>&1
+        readonly pin_rc=$?
+        clone_post_gate
+        if [[ "$pin_rc" == 0 ]]; then
             info "Embedding canary pinned."
         else
             warn "Canary pin failed (non-fatal — will retry on next auto-maintain run)"
@@ -568,16 +1024,33 @@ else
 fi
 
 # ── Part E: land uv.lock through a PR ─────────────────────────────────────────
+clone_post_gate
 info "=== Part E: uv.lock PR ==="
 LOCK_PR_NOTE=""
-if LOCK_PR_OUT=$(UV_LOCK_HELD=1 python3 "$PROJ_ROOT/scripts/uv-lock-pr.py" open "${LOCK_PR_ARGS[@]}" 2>&1); then
+LOCK_PR_FAILED=0
+if [[ "$UV_LOCK_ACQUIRED" == 0 ]]; then
+    LOCK_PR_OUT="uv.lock PR skipped because the guard is unavailable."
+elif LOCK_PR_OUT=$(lock_pr open 2>&1); then
+    clone_post_gate
+    # Leave a clean clone for the next run only if the published lock is
+    # still the job's unstaged upgrade.
+    if [[ "$PR_ONLY" == 1 && -n "$GENERATED_LOCK" ]]; then
+        current_lock=$(clone_git hash-object uv.lock) || clone_fail "cannot check upgraded uv.lock"
+        readonly current_lock
+        if [[ "$current_lock" == "$GENERATED_LOCK" ]] &&
+            clone_git diff --cached --quiet -- uv.lock; then
+            clone_git restore --worktree -- uv.lock || clone_fail "could not clear the published lock change"
+        fi
+    fi
     case "$LOCK_PR_OUT" in
         OPENED\ *|UPDATED\ *) LOCK_PR_NOTE="uv.lock PR: ${LOCK_PR_OUT#* }. " ;;
     esac
 else
+    LOCK_PR_FAILED=1
     warn "uv.lock PR failed — see auto-maintain.log"
     LOCK_PR_NOTE="⚠️ uv.lock PR failed — see auto-maintain.log. "
 fi
+readonly LOCK_PR_FAILED
 info "$LOCK_PR_OUT"
 
 # ── Re-index whatever this run committed ──────────────────────────────────────
@@ -597,7 +1070,9 @@ info "$LOCK_PR_OUT"
 # NOTE ON THE LOG LINES BELOW: both scripts also exit 0 when they SKIP on a held
 # lock, so exit status cannot distinguish "reindexed" from "skipped". These lines
 # therefore claim only that the step ran. The per-script logs are authoritative.
-if [[ "$DRY_RUN" -eq 1 ]]; then
+if [[ "${PR_ONLY:-0}" == 1 ]]; then
+    info "Clone run: checkout reindex deferred until changes land"
+elif [[ "$DRY_RUN" -eq 1 ]]; then
     info "DRY RUN: would re-index jcodemunch + jdocmunch"
 else
     if bash "$PROJ_ROOT/scripts/jcodemunch-reindex.sh" >> "$LOG" 2>&1; then
@@ -615,19 +1090,27 @@ fi
 # ── Post-upgrade recall bench ─────────────────────────────────────────────────
 if feature_disabled recall-bench; then
     info "Recall bench switched off by state/disabled-features (recall-bench)"
-elif [[ "$DRY_RUN" -eq 1 && "${#PACKAGES_TO_UPGRADE[@]}" -gt 0 ]]; then
-    info "DRY RUN: would run recall bench"
-elif [[ "$UPGRADED" -eq 1 ]]; then
+elif [[ "$DRY_RUN" -eq 1 ]]; then
+    if [[ "${#PACKAGES_TO_UPGRADE[@]}" -gt 0 && "${UV_LOCK_ACQUIRED:-1}" == 1 ]]; then
+        info "DRY RUN: would run recall bench"
+    fi
+elif [[ "$UPGRADED" -eq 1 ]] &&
+    clone_code_unchanged "Recall bench" scripts lib features ':(top,glob)*.py'; then
     recall_timeout=${RECALL_BENCH_TIMEOUT:-1800}
-    RECALL_OUTPUT=$(timeout "$recall_timeout" python3 "$PROJ_ROOT/scripts/recall_bench.py" run --record-history 2>&1)
+    recall_root="${RUN_ROOT:-$PROJ_ROOT}"
+    readonly recall_root recall_script="$recall_root/scripts/recall_bench.py"
+    RECALL_OUTPUT=$(timeout "$recall_timeout" python3 "$recall_script" run --record-history 2>&1)
     RECALL_RC=$?
+    clone_post_gate
     printf '%s\n' "$RECALL_OUTPUT" >> "$LOG"
     recall_recorded_pattern=$'(^|\n)history: recorded [0-9]{4}-[0-9]{2}-[0-9]{2}($|\n)'
     if [[ "$RECALL_RC" -eq 124 ]]; then
         warn "Recall bench timed out (run, limit $recall_timeout seconds)"
     elif [[ "$RECALL_RC" -le 1 && "$RECALL_OUTPUT" =~ $recall_recorded_pattern ]]; then
-        RECALL_SUMMARY=$(timeout "$recall_timeout" python3 "$PROJ_ROOT/scripts/recall_bench.py" compare 2>> "$LOG")
-        case $? in
+        RECALL_SUMMARY=$(timeout "$recall_timeout" python3 "$recall_script" compare 2>> "$LOG")
+        readonly compare_rc=$?
+        clone_post_gate
+        case "$compare_rc" in
             0) info "$RECALL_SUMMARY" ;;
             3)
                 warn "$RECALL_SUMMARY"
@@ -663,5 +1146,22 @@ if [[ -n "${TELEGRAM_BOT_TOKEN:-}" && -n "${TELEGRAM_CHAT_ID:-}" && "$DRY_RUN" -
     source "$PROJ_ROOT/lib/notify.sh" 2>/dev/null && notify_send_text "$SUMMARY" || true
 fi
 
+clone_post_gate
+if [[ "${PR_ONLY:-0}" == 1 && "$DRY_RUN" == 0 && "$UV_LOCK_ACQUIRED" == 1 ]]; then
+    head=$(clone_git rev-parse HEAD) || clone_fail "cannot read work branch HEAD"
+    readonly head
+    if [[ "$head" != "$START_SHA" ]]; then
+        clone_git push origin "HEAD:refs/heads/$WORK_BRANCH" || clone_fail "could not push work branch"
+        pr_out=$(python3 "$PROJ_ROOT/scripts/gitea_pr.py" open --repo "$UPSTREAM_REPO" \
+            --head "$FORK_OWNER:$WORK_BRANCH" --title "Nightly maintenance: $WORK_BRANCH" \
+            --body "Updates to maintenance guidance from the nightly package review." 2>&1)
+        readonly pr_rc=$? pr_out
+        info "$pr_out"
+        [[ "$pr_rc" -eq 0 ]] || clone_fail "could not open maintenance PR; see clone log"
+    fi
+    [[ "$LOCK_PR_FAILED" -eq 0 ]] || clone_fail "uv.lock PR failed; see clone log"
+fi
+
+clone_post_gate
 info "=== auto-maintain complete ==="
 exit 0

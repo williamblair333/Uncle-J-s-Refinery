@@ -208,12 +208,35 @@ def _get_pr(base_url: str, token: str, repo: str, pr: str) -> dict[str, Any]:
     return data
 
 
+def _get_combined_status(base_url: str, token: str, repo: str, sha: str) -> dict[str, Any]:
+    _, data, _ = api_request(base_url, token, "GET", f"/api/v1/repos/{repo}/commits/{sha}/status")
+    return data if isinstance(data, dict) else {}
+
+
 def _get_commit_status(base_url: str, token: str, repo: str, sha: str) -> str:
     """Fetch combined commit status state string."""
-    _, data, _ = api_request(base_url, token, "GET", f"/api/v1/repos/{repo}/commits/{sha}/status")
-    if not isinstance(data, dict):
-        return ""
-    return str(data.get("state") or "")
+    return str(_get_combined_status(base_url, token, repo, sha).get("state") or "")
+
+
+FAILED_CI_STATES = ("failure", "error", "warning")
+
+
+def _failed_contexts(reads: _WaitingReads, sha: str, statuses: Any) -> list[str]:
+    """Prefer the combined snapshot, falling back to newest-first commit history."""
+    if not statuses:
+        path = f"/api/v1/repos/{reads.repo}/commits/{sha}/statuses"
+        try:
+            _, statuses, _ = api_request(reads.base_url, reads.token, "GET", path)
+        except (GiteaAPIError, ValueError, OSError, http.client.HTTPException):
+            return []
+    if not isinstance(statuses, list):
+        return []
+    latest = {}
+    for entry in statuses:
+        context = entry.get("context") if isinstance(entry, dict) else None
+        if isinstance(context, str) and context:
+            latest.setdefault(context, entry.get("status") or entry.get("state"))
+    return [name for name, state in latest.items() if state in FAILED_CI_STATES]
 
 
 MERGE_MARKER = "Merged-by: gitea_pr.py"
@@ -300,7 +323,7 @@ def _match_gate_pattern(path: str, pattern: str) -> bool:
     return re.match("".join(regex_parts), path) is not None
 
 
-def _check_clean_machine_gate(base: str) -> tuple[bool, str]:
+def _check_clean_machine_gate(base: str, head: str = "HEAD") -> tuple[bool, str]:
     """Enforce clean-machine gate on PRs touching install/hook/settings files.
 
     Returns (allowed, body_suffix). Fails closed if git commands fail.
@@ -317,7 +340,7 @@ def _check_clean_machine_gate(base: str) -> tuple[bool, str]:
     repo_root = top_proc.stdout.strip()
 
     head_proc = subprocess.run(
-        ["git", "rev-parse", "HEAD"],
+        ["git", "rev-parse", head],
         cwd=repo_root,
         capture_output=True,
         text=True,
@@ -330,7 +353,7 @@ def _check_clean_machine_gate(base: str) -> tuple[bool, str]:
     short_sha = head_sha[:7]
 
     diff_proc = subprocess.run(
-        ["git", "diff", "--name-only", f"{base}...HEAD"],
+        ["git", "diff", "--name-only", f"{base}...{head_sha}"],
         cwd=repo_root,
         capture_output=True,
         text=True,
@@ -380,8 +403,7 @@ def _check_clean_machine_gate(base: str) -> tuple[bool, str]:
     print(
         f"refusing: this branch changes install, hook or settings files ({names_preview}) "
         f"and has no passing clean-machine gate for {short_sha}. "
-        f"Run: python3 features/product-quality/first_run_gate.py . (or just install-gate), "
-        f"then open again."
+        "Run: python3 features/product-quality/first_run_gate.py ., then open again."
     )
     return False, ""
 
@@ -959,14 +981,17 @@ def _check_runbook_gate(args: argparse.Namespace, base: str, head: str) -> tuple
     return False, ""
 
 
-def _fetch_branch(branch: str) -> str:
-    remote_ref = f"refs/remotes/origin/{branch}"
+def _fetch_branch(branch: str, remote: str = "origin", *, allow_cached: bool = True) -> str:
+    remote_ref = f"refs/remotes/{remote}/{branch}"
+    fetch_options = [] if allow_cached else ["--refmap="]
     try:
         _runbook_git(
-            "fetch", "origin", f"+refs/heads/{branch}:{remote_ref}",
-            failure=f"could not fetch origin {branch}",
+            "fetch", *fetch_options, remote, f"+refs/heads/{branch}:{remote_ref}",
+            failure=f"could not fetch {remote} {branch}",
         )
     except GiteaAPIError as exc:
+        if not allow_cached:
+            raise
         if not _local_commit(remote_ref):
             raise GiteaAPIError(f"{exc}. No local {remote_ref}") from exc
         print(f"warning: {exc}. Using local {remote_ref}", file=sys.stderr)
@@ -983,16 +1008,24 @@ def _local_commit(ref: str) -> str:
 def cmd_open(args: argparse.Namespace, base_url: str, repo: str, token: str) -> int:
     """Open a pull request after checking both gates, compare commits, and duplicates."""
     body_suffix = runbook_suffix = ""
+    head_owner, separator, branch = args.head.partition(":")
+    fork = bool(separator)
+    if fork and (not head_owner or not branch):
+        raise GiteaAPIError("cross-repo head must use owner:branch")
+    if not fork:
+        branch = args.head
+    base_remote = "upstream" if fork else "origin"
     try:
-        base = _fetch_branch(args.base)
+        base = _fetch_branch(args.base, base_remote, allow_cached=not fork)
     except GiteaAPIError as exc:
         reason = os.environ.get("GITEA_PR_NO_RUNBOOK", "").strip()
-        if not reason:
+        if fork or not reason:
             raise GiteaAPIError(f"refusing: {exc}") from exc
         base = f"refs/heads/{args.base}"
         print(f"warning: {exc}. Proceeding with GITEA_PR_NO_RUNBOOK", file=sys.stderr)
         runbook_suffix = f"\n\n> Runbook gate overridden: {reason}"
 
+    head = _fetch_branch(branch, allow_cached=False) if fork else "HEAD"
     if runbook_suffix and not _local_commit(base):
         # No base to diff against: the clean-machine gate can't run, so only its own override passes.
         if os.environ.get("GITEA_PR_GATE_OVERRIDE", "") != "1":
@@ -1005,26 +1038,29 @@ def cmd_open(args: argparse.Namespace, base_url: str, repo: str, token: str) -> 
             "\n\n> Opened with GITEA_PR_GATE_OVERRIDE=1: no local base, clean-machine gate not run."
         )
     else:
-        allowed, body_suffix = _check_clean_machine_gate(base)
+        allowed, body_suffix = _check_clean_machine_gate(base, head)
         if not allowed:
             return 1
     if not runbook_suffix:
-        head = _local_commit(f"refs/heads/{args.head}")
-        if not head:
-            head = _fetch_branch(args.head)
+        if not fork:
+            head = _local_commit(f"refs/heads/{branch}") or _fetch_branch(branch)
         allowed, runbook_suffix = _check_runbook_gate(args, base, head)
         if not allowed:
             return 1
 
-    base_q = urllib.parse.quote(args.base, safe="")
-    head_q = urllib.parse.quote(args.head, safe="")
-    _, compare_data, _ = api_request(
-        base_url,
-        token,
-        "GET",
-        f"/api/v1/repos/{repo}/compare/{base_q}...{head_q}",
-    )
-    total_commits = compare_data.get("total_commits") if isinstance(compare_data, dict) else None
+    if fork:
+        # Compare the fetched refs locally; Gitea versions differ in fork compare support.
+        total_commits = int(_runbook_git("rev-list", "--count", f"{base}..{head}").strip())
+    else:
+        base_q = urllib.parse.quote(args.base, safe="")
+        head_q = urllib.parse.quote(args.head, safe="")
+        _, compare_data, _ = api_request(
+            base_url,
+            token,
+            "GET",
+            f"/api/v1/repos/{repo}/compare/{base_q}...{head_q}",
+        )
+        total_commits = compare_data.get("total_commits") if isinstance(compare_data, dict) else None
     if not total_commits:
         print(f"no commits ahead of {args.base}: refusing an empty PR")
         return 1
@@ -1037,7 +1073,13 @@ def cmd_open(args: argparse.Namespace, base_url: str, repo: str, token: str) -> 
     )
     if isinstance(open_pulls, list):
         for pr in open_pulls:
-            if isinstance(pr, dict) and pr.get("head", {}).get("ref") == args.head:
+            if not isinstance(pr, dict):
+                continue
+            pr_head = pr.get("head") or {}
+            pr_repo = pr_head.get("repo") or {}
+            if fork and (pr_repo.get("full_name") or "").partition("/")[0].casefold() != head_owner.casefold():
+                continue
+            if pr_head.get("ref") == branch:
                 num = pr.get("number", "?")
                 print(f"open PR already exists for head {args.head} (#{num})")
                 return 1
@@ -1275,11 +1317,19 @@ def cmd_merge_when_ready(args: argparse.Namespace, base_url: str, repo: str, tok
 
                 sha = pr_data.get("head", {}).get("sha", "")
                 mergeable = pr_data.get("mergeable") is True
-                ci_state = reads.read(_get_commit_status, sha) if sha and not args.no_ci else ""
+                combined = reads.read(_get_combined_status, sha) if sha and not args.no_ci else {}
+                ci_state = str(combined.get("state") or "")
             except GiteaTransientError as exc:
                 retries += 1
                 print(f"transient: {exc}; retrying")
                 mergeable, ci_state, sha = False, "", ""
+
+            if ci_state in FAILED_CI_STATES:
+                failed = _failed_contexts(reads, sha, combined.get("statuses"))
+                detail = ": " + _redact(", ".join(failed)) if failed else ""
+                print(f"PR #{pr_str}: CI {ci_state}{detail}")
+                _note_retries(retries)
+                return 1
 
             if mergeable and (args.no_ci or ci_state == "success"):
                 if not sha:
@@ -1322,7 +1372,8 @@ def cmd_wait_ci(args: argparse.Namespace, base_url: str, repo: str, token: str) 
         if ci_state not in ("", "pending"):
             print(ci_state)
             _note_retries(retries)
-            return 0
+            # f23: only success exits 0, so `wait-ci && merge` never trusts a failure, error or warning.
+            return 0 if ci_state == "success" else 1
 
         now = time.monotonic()
         if now >= end_time:

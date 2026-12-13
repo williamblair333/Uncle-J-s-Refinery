@@ -88,5 +88,19 @@ export GITEA_TOKEN
 report=$(python3 -E -s "$ROOT/scripts/qf_drift_audit.py" "$@")
 rc=$?
 if [[ -n "$report" ]]; then show_report "$report"; fi
-if (( rc == 1 && $# == 0 )); then alert "$report"; fi
+# Nightly: one alert per NEW finding (at most 10, then a count); persistent drift or an error alerts once.
+if (( rc == 1 && $# == 0 )); then
+  new=$(grep '^NEW: ' <<<"$report" || true)
+  if [[ -n "$new" ]]; then
+    total=$(wc -l <<<"$new")
+    sent=0
+    while IFS= read -r line; do
+      if (( sent == 10 )); then alert "$((total - sent)) more new findings"; break; fi
+      alert "${line#NEW: }"
+      sent=$((sent + 1))
+    done <<<"$new"
+  else
+    alert "$report"
+  fi
+fi
 exit "$rc"

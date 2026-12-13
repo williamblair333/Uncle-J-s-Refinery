@@ -43,7 +43,7 @@ for a in "$@"; do [ "$prev" = --data-binary ] && cat "${{a#@}}" > {rec}/body; pr
 printf '{code}'
 """)
     curl.chmod(0o755)
-    env = dict(os.environ, QF_ALERT_ROOT=str(root), PATH=f"{bin_dir}:{os.environ['PATH']}")
+    env = dict(os.environ, QF_ALERT_ROOT=str(root), PATH=f"{bin_dir}:{os.environ['PATH']}", QF_ALERT_VOICE="0")
     return root, rec, env
 
 
@@ -62,23 +62,26 @@ def test_sends_and_logs_without_leaking_the_token(tmp_path):
     body = json.loads((rec / "body").read_text())
     assert body["chat_id"] == CHAT and body["text"] == "C6 needs you:\nbash x.sh"
     log = (root / "state" / "qf-alert.log").read_text()
-    assert "\tSENT\t200\tC6 needs you: bash x.sh\n" in log
+    assert log.endswith("\tSENT\t200\tC6 needs you: bash x.sh\tvoice=off\n")
+    assert r.stderr == ""
     for out in (r.stdout, r.stderr, log):
         assert TOKEN not in out and CHAT not in out
 
 
 def test_bash_x_does_not_trace_the_token(tmp_path):
-    _, _, env = make(tmp_path)
+    root, _, env = make(tmp_path)
     r = run(env, "hi", bash=("bash", "-x"))
     assert r.returncode == 0
     assert TOKEN not in r.stderr and TOKEN not in r.stdout
+    assert (root / "state" / "qf-alert.log").read_text().endswith("\tSENT\t200\thi\tvoice=off\n")
 
 
 def test_env_forms_export_crlf_and_last_wins(tmp_path):
     env_text = (f"TELEGRAM_CHAT_ID=111\r\nexport TELEGRAM_BOT_TOKEN='{TOKEN}'\r\n"
                 f"TELEGRAM_CHAT_ID={CHAT}\r\n")
-    _, rec, env = make(tmp_path, env_text=env_text)
+    root, rec, env = make(tmp_path, env_text=env_text)
     assert run(env, "hi").returncode == 0
+    assert (root / "state" / "qf-alert.log").read_text().endswith("\tSENT\t200\thi\tvoice=off\n")
     assert json.loads((rec / "body").read_text())["chat_id"] == CHAT
 
 
@@ -86,29 +89,31 @@ def test_http_error_is_fail_and_logged(tmp_path):
     root, _, env = make(tmp_path, code="401")
     r = run(env, "hello")
     assert r.returncode == 1 and r.stdout.startswith("FAIL")
-    assert "\tFAIL\t401\thello" in (root / "state" / "qf-alert.log").read_text()
+    assert (root / "state" / "qf-alert.log").read_text().endswith("\tFAIL\t401\thello\tvoice=off\n")
 
 
 def test_network_failure_reports_the_curl_code(tmp_path):
     root, _, env = make(tmp_path, curl_exit=7)
     r = run(env, "hello")
     assert r.returncode == 1 and "curl exit 7" in r.stdout
-    assert "\tFAIL\tcurl-7\thello" in (root / "state" / "qf-alert.log").read_text()
+    assert (root / "state" / "qf-alert.log").read_text().endswith("\tFAIL\tcurl-7\thello\tvoice=off\n")
 
 
 def test_missing_creds_fail_without_calling_curl(tmp_path):
-    _, rec, env = make(tmp_path, env_text="OTHER=1\n")
+    root, rec, env = make(tmp_path, env_text="OTHER=1\n")
     r = run(env, "hello")
     assert r.returncode == 1 and "missing" in r.stdout
+    assert (root / "state" / "qf-alert.log").read_text().endswith("\tFAIL\t-\thello\tvoice=off\n")
     assert not (rec / "argv").exists()
 
 
 @pytest.mark.parametrize("token_line", ['TELEGRAM_BOT_TOKEN=123:abc"\n', 'TELEGRAM_BOT_TOKEN=123:a b\n',
                                         'TELEGRAM_BOT_TOKEN=123:abc\nurl = "http://evil"\n'.replace("\n", "\\n", 1)])
 def test_malformed_token_refused(tmp_path, token_line):
-    _, rec, env = make(tmp_path, env_text=token_line + f"TELEGRAM_CHAT_ID={CHAT}\n")
+    root, rec, env = make(tmp_path, env_text=token_line + f"TELEGRAM_CHAT_ID={CHAT}\n")
     r = run(env, "hello")
     assert r.returncode == 1 and "format" in r.stdout
+    assert (root / "state" / "qf-alert.log").read_text().endswith("\tFAIL\t-\thello\tvoice=off\n")
     assert not (rec / "argv").exists()
 
 
@@ -121,14 +126,16 @@ def test_sent_stays_sent_when_the_log_is_unwritable(tmp_path):
     finally:
         state.chmod(0o755)
     assert r.returncode == 0 and r.stdout.strip() == "SENT"
+    assert r.stderr == ""
 
 
 def test_test_root_outside_tmp_is_refused(tmp_path):
-    _, rec, env = make(tmp_path)
+    root, rec, env = make(tmp_path)
     env["QF_ALERT_ROOT"] = "/opt"
     r = run(env, "hello")
     assert r.returncode == 1 and "for tests" in r.stdout
     assert not (rec / "argv").exists()
+    assert not (root / "state" / "qf-alert.log").exists()
 
 
 @pytest.mark.parametrize("args", [[], [""], ["a", "b"]])
@@ -138,9 +145,10 @@ def test_usage(tmp_path, args):
 
 
 def test_long_text_is_cut(tmp_path):
-    _, rec, env = make(tmp_path)
+    root, rec, env = make(tmp_path)
     assert run(env, "x" * 5000).returncode == 0
     assert len(json.loads((rec / "body").read_text())["text"]) == 4001
+    assert (root / "state" / "qf-alert.log").read_text().endswith("\tvoice=off\n")
 
 
 def voice_env(tmp_path, env):
@@ -153,6 +161,7 @@ def voice_env(tmp_path, env):
         (system_bin / name).symlink_to(shutil.which(name))
     env["PATH"] = f"{tmp_path / 'bin'}:{system_bin}"
     env["QF_ALERT_VOICE"] = "1"
+    env.pop("QF_ALERT_QUIET", None)
     env["QF_ALERT_HOUR"] = "12"   # midday: outside the default 22-07 quiet window, whatever the real clock says
 
 
@@ -166,14 +175,19 @@ def voice_env(tmp_path, env):
 ])
 def test_quiet_hours(tmp_path, quiet, hour, speaks):
     """No speech inside the quiet window; Telegram is sent either way."""
-    _, _, env = make(tmp_path)
+    root, _, env = make(tmp_path)
     voice_env(tmp_path, env)
     env["QF_ALERT_HOUR"] = hour
-    if quiet is not None:
+    if quiet is None:
+        env.pop("QF_ALERT_QUIET", None)
+    else:
         env["QF_ALERT_QUIET"] = quiet
     argv = voice_stub(tmp_path, "qf-voice")
     r = run(env, "night alert")
     assert r.returncode == 0 and r.stdout.strip() == "SENT"
+    assert r.stderr == ""
+    backend = "qf-voice" if speaks else "off"
+    assert (root / "state" / "qf-alert.log").read_text().endswith(f"\tvoice={backend}\n")
     if speaks:
         assert read_voice_argv(argv) == ["--", "night alert"]
     else:
@@ -189,14 +203,16 @@ def test_quiet_hours(tmp_path, quiet, hour, speaks):
 ])
 def test_quiet_hours_come_from_qf_voice_config(tmp_path, rc, word, speaks):
     """With QF_ALERT_QUIET and QF_ALERT_HOUR unset, qf-voice --quiet-now decides when its exit code and word agree."""
-    _, _, env = make(tmp_path)
+    root, _, env = make(tmp_path)
     voice_env(tmp_path, env)
     del env["QF_ALERT_HOUR"]
-    env.pop("QF_ALERT_QUIET", None)
     argv = voice_stub(tmp_path, "qf-voice", quiet_rc=rc, quiet_word=word)
     fake_date(tmp_path, "23")
     r = run(env, "config alert")
     assert r.returncode == 0 and r.stdout.strip() == "SENT"
+    assert r.stderr == ""
+    backend = "qf-voice" if speaks else "off"
+    assert (root / "state" / "qf-alert.log").read_text().endswith(f"\tvoice={backend}\n")
     if speaks:
         assert read_voice_argv(argv) == ["--", "config alert"]
     else:
@@ -205,7 +221,7 @@ def test_quiet_hours_come_from_qf_voice_config(tmp_path, rc, word, speaks):
 
 
 def test_qf_alert_quiet_overrides_qf_voice(tmp_path):
-    _, _, env = make(tmp_path)
+    root, _, env = make(tmp_path)
     voice_env(tmp_path, env)
     del env["QF_ALERT_HOUR"]  # without this the qf-voice probe is skipped anyway and the test proves nothing
     env["QF_ALERT_QUIET"] = "off"
@@ -213,6 +229,8 @@ def test_qf_alert_quiet_overrides_qf_voice(tmp_path):
     fake_date(tmp_path, "23")
     r = run(env, "override alert")
     assert r.returncode == 0
+    assert r.stderr == ""
+    assert (root / "state" / "qf-alert.log").read_text().endswith("\tvoice=qf-voice\n")
     assert read_voice_argv(argv) == ["--", "override alert"]
 
 
@@ -247,13 +265,15 @@ def read_voice_argv(argv):
 
 
 def test_qf_voice_gets_alert_without_telegram_credentials(tmp_path):
-    _, _, env = make(tmp_path)
+    root, _, env = make(tmp_path)
     voice_env(tmp_path, env)
     env.update(TELEGRAM_BOT_TOKEN=TOKEN, TELEGRAM_CHAT_ID=CHAT)
     argv = voice_stub(tmp_path, "qf-voice")
     text = "C6 needs you: bash x.sh"
     r = run(env, text)
     assert r.returncode == 0 and r.stdout == "SENT\n"
+    assert r.stderr == ""
+    assert (root / "state" / "qf-alert.log").read_text().endswith("\tvoice=qf-voice\n")
     assert read_voice_argv(argv) == ["--", text]
     environ = (tmp_path / "qf-voice.env").read_text()
     assert TOKEN not in environ and CHAT not in environ
@@ -262,17 +282,54 @@ def test_qf_voice_gets_alert_without_telegram_credentials(tmp_path):
 
 @pytest.mark.parametrize("text", ["hello", "x" * 301])
 def test_spd_say_fallback(tmp_path, text):
-    _, _, env = make(tmp_path)
+    root, _, env = make(tmp_path)
     voice_env(tmp_path, env)
     argv = voice_stub(tmp_path, "spd-say")
     r = run(env, text)
     assert r.returncode == 0 and r.stdout == "SENT\n"
+    assert r.stderr == ""
+    assert (root / "state" / "qf-alert.log").read_text().endswith("\tvoice=spd-say\n")
     assert read_voice_argv(argv) == ["--", text[:300]]
+
+
+def test_spd_say_fallback_preserves_merged_output(tmp_path):
+    root, _, env = make(tmp_path)
+    voice_env(tmp_path, env)
+    argv = voice_stub(tmp_path, "spd-say")
+    r = subprocess.run(
+        ["bash", str(SCRIPT), "hello"], env=env, stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT, text=True, timeout=30,
+    )
+    assert r.returncode == 0 and r.stdout == "SENT\n"
+    assert (root / "state" / "qf-alert.log").read_text().endswith("\tvoice=spd-say\n")
+    assert read_voice_argv(argv) == ["--", "hello"]
+
+
+def test_quiet_hours_with_only_spd_say(tmp_path):
+    root, _, env = make(tmp_path)
+    voice_env(tmp_path, env)
+    env["QF_ALERT_HOUR"] = "23"
+    argv = voice_stub(tmp_path, "spd-say")
+    r = run(env, "night alert")
+    assert r.returncode == 0 and r.stdout == "SENT\n"
+    assert r.stderr == ""
+    assert (root / "state" / "qf-alert.log").read_text().endswith("\tvoice=off\n")
+    time.sleep(0.5)
+    assert not argv.exists()
+
+
+def test_no_voice_backend_on_path(tmp_path):
+    root, _, env = make(tmp_path)
+    voice_env(tmp_path, env)
+    r = run(env, "hello")
+    assert r.returncode == 0 and r.stdout == "SENT\n"
+    assert r.stderr == ""
+    assert (root / "state" / "qf-alert.log").read_text().endswith("\tvoice=none\n")
 
 
 @pytest.mark.parametrize("setting", [None, "0"])
 def test_voice_disabled(tmp_path, setting):
-    _, _, env = make(tmp_path)
+    root, _, env = make(tmp_path)
     voice_env(tmp_path, env)
     if setting is None:
         env.pop("QF_ALERT_VOICE")
@@ -282,25 +339,30 @@ def test_voice_disabled(tmp_path, setting):
     fallback = voice_stub(tmp_path, "spd-say")
     r = run(env, "hello")
     assert r.returncode == 0 and r.stdout == "SENT\n"
+    assert r.stderr == ""
+    assert (root / "state" / "qf-alert.log").read_text().endswith("\tvoice=off\n")
     time.sleep(0.5)
     assert not primary.exists() and not fallback.exists()
 
 
 def test_voice_runs_when_telegram_credentials_are_missing(tmp_path):
-    _, _, env = make(tmp_path, env_text="")
+    root, _, env = make(tmp_path, env_text="")
     voice_env(tmp_path, env)
     argv = voice_stub(tmp_path, "qf-voice")
     r = run(env, "hello")
     assert r.returncode == 1 and r.stdout.startswith("FAIL")
+    assert (root / "state" / "qf-alert.log").read_text().endswith("\tFAIL\t-\thello\tvoice=qf-voice\n")
     assert read_voice_argv(argv) == ["--", "hello"]
 
 
 def test_voice_does_not_delay_alert(tmp_path):
-    _, _, env = make(tmp_path)
+    root, _, env = make(tmp_path)
     voice_env(tmp_path, env)
     argv = voice_stub(tmp_path, "qf-voice", slow=True)
     started = time.monotonic()
     r = run(env, "hello")
     assert time.monotonic() - started < 3
     assert r.returncode == 0 and r.stdout == "SENT\n"
+    assert r.stderr == ""
+    assert (root / "state" / "qf-alert.log").read_text().endswith("\tvoice=qf-voice\n")
     assert read_voice_argv(argv) == ["--", "hello"]

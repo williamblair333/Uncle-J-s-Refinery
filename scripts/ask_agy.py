@@ -74,20 +74,26 @@ def fatal_tool_error(err: dict) -> bool:
 def agy_env() -> dict:
     """agy's environment: the shims first on PATH, so habitual commands run sandboxed."""
     env = dict(os.environ)
+    env.pop("AGY_SURFACE_CLEAR", None)
     env["PATH"] = f"{SHIMS}{os.pathsep}{env.get('PATH', '')}"
     return env
 
 
-def scratch_dir(cwd: str = None) -> Path:
-    """The host folder a jailed job keeps throwaway files in: ~/.cache/agy-scratch/<repo name>-<hash>.
-    The hash of the repo's full path keeps two repos with the same name apart."""
+def _worktree_root(cwd: str = None) -> str:
+    """Realpath of the job's git worktree root (or cwd if not in a git repo)."""
     where = cwd or os.getcwd()
     try:
         top = subprocess.run(["git", "-C", where, "rev-parse", "--show-toplevel"],
                              capture_output=True, text=True, timeout=10).stdout.rstrip("\n")
     except (OSError, subprocess.TimeoutExpired):
         top = ""
-    top = top or os.path.realpath(where)
+    return os.path.realpath(top or where)
+
+
+def scratch_dir(cwd: str = None) -> Path:
+    """The host folder a jailed job keeps throwaway files in: ~/.cache/agy-scratch/<repo name>-<hash>.
+    The hash of the repo's full path keeps two repos with the same name apart."""
+    top = _worktree_root(cwd)
     tag = hashlib.sha256(top.encode()).hexdigest()[:8]
     return Path.home() / ".cache" / "agy-scratch" / f"{Path(top).name}-{tag}"
 
@@ -172,15 +178,69 @@ def _is_command_denied(cmd_spec: str, inp: str) -> bool:
 
 
 # Launchers that run whatever they are handed: allowing one makes the allow list meaningless.
-_LAUNCHERS = {"bash", "sh", "zsh", "dash", "ksh", "fish", "env", "eval", "exec", "source", "."}
+_LAUNCHERS = {"bash", "sh", "zsh", "dash", "ksh", "fish", "env", "eval", "exec", "source", ".",
+              "bats"}  # bats runs arbitrary bash from the .bats file
+
+
+# Wrapper prefixes that don't decide the real command: (value_opts, flag_opts, attached_prefixes, positional_args).
+_WRAPPERS = {
+    "nice": ({"-n", "--adjustment"}, set(), ("-n", "--adjustment="), 0),
+    "ionice": ({"-c", "-n", "--class", "--classdata"}, {"-t", "--ignore"}, ("-c", "-n", "--class=", "--classdata="), 0),
+    "timeout": (
+        {"-s", "-k", "--signal", "--kill-after"},
+        {"--foreground", "--preserve-status", "-v", "--verbose"},
+        ("-s", "-k", "--signal=", "--kill-after="),
+        1,
+    ),
+    "stdbuf": ({"-o", "-e", "-i", "--output", "--error", "--input"}, set(), ("-o", "-e", "-i", "--output=", "--error=", "--input="), 0),
+}
+_ENV_ASSIGN_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
+
+
+def _split_words(inp: str) -> list[str]:
+    try:
+        return shlex.split(inp)
+    except ValueError:  # unbalanced quotes: the plain split is still a fair guess
+        return inp.split()
 
 
 def _first_word(inp: str) -> str:
-    try:
-        words = shlex.split(inp)
-    except ValueError:  # unbalanced quotes: the plain split is still a fair guess
-        words = inp.split()
+    words = _split_words(inp)
     return words[0] if words else ""
+
+
+def _unwrap_command(inp: str) -> list[str]:
+    """Strip leading NAME=value assignments and priority/timeout/stdio wrappers."""
+    words = _split_words(inp)
+    i = 0
+    while i < len(words):
+        w = words[i]
+        if _ENV_ASSIGN_RE.match(w):
+            i += 1
+            continue
+        prog = os.path.basename(w)
+        spec = _WRAPPERS.get(prog)
+        if not spec:
+            break
+        value_opts, flag_opts, attached_prefixes, positional_args = spec
+        i += 1
+        while i < len(words):
+            opt = words[i]
+            if opt == "--":
+                i += 1
+                break
+            if opt in value_opts:
+                i += 2
+            elif (
+                opt in flag_opts
+                or opt.startswith(attached_prefixes)
+                or (prog == "nice" and len(opt) > 1 and opt[0] == "-" and opt[1:].isdigit())
+            ):
+                i += 1
+            else:
+                break
+        i += positional_args
+    return words[i:]
 
 
 def _compute_fix(tool: str | None, inp: str | None) -> str:
@@ -189,17 +249,17 @@ def _compute_fix(tool: str | None, inp: str | None) -> str:
 
     is_command = bool(tool and tool.lower() in ("run_command", "runcommand", "command", "bash", "sh"))
     if is_command and inp:
-        launcher = os.path.basename(_first_word(inp))
-        if launcher in _LAUNCHERS:
-            return (f"command({launcher}) runs any script, so it stays off the allow list; have the "
-                    "project add a just recipe for it and run `just <recipe>` (command(just) is allowed)")
-        words = inp.strip().split()
+        words = _unwrap_command(inp)
         if words:
+            launcher = os.path.basename(words[0])
+            if launcher in _LAUNCHERS:
+                return (f"command({launcher}) runs any script, so it stays off the allow list; have the "
+                        "project add a just recipe for it and run `just <recipe>` (command(just) is allowed)")
             if words[0] in ("git", "uv", "just") and len(words) >= 2:
                 cmd_spec = f"{words[0]} {words[1]}"
             else:
                 cmd_spec = words[0]
-            if _is_command_denied(cmd_spec, inp):
+            if _is_command_denied(cmd_spec, shlex.join(words)):
                 alt = _ALLOWED_ALTERNATIVES.get(cmd_spec)
                 if alt:
                     return f"command({cmd_spec}) is denied on purpose; use {alt}"
@@ -453,16 +513,40 @@ def _ask(prompt: str, agy_bin: str = None, cwd: str = None, edits: bool = False,
             return {"ok": False, "error": "agy_jail_unavailable",
                     "detail": f"needs bubblewrap and {JAIL}; refusing to run agy outside the jail"}
     cmd = capped(cmd)
-    if before_launch is not None and (refusal := before_launch()) is not None:
-        return refusal
+    clear_file: Path | None = None
+    process_timed_out = False
     try:
-        # stdin closed: under the delegate MCP server, inherited stdin is the JSON-RPC stream
-        proc = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, timeout=timeout + 60,
-                              env=env, stdin=subprocess.DEVNULL)
-    except FileNotFoundError:
-        return {"ok": False, "error": f"agy not found: {agy}"}
-    except subprocess.TimeoutExpired:
-        return {"ok": False, "error": f"agy did not finish within {timeout + 60}s"}
+        if edits and not agy_bin:
+            tf = tempfile.NamedTemporaryFile(
+                mode="w", encoding="utf-8", prefix="agy-surface-clear-", suffix=".json", delete=False
+            )
+            try:
+                json.dump({"ts": int(time.time()), "root": _worktree_root(cwd), "status": "CALLER-CLEARED"}, tf)
+                tf.close()
+                os.chmod(tf.name, 0o400)
+                clear_file = Path(tf.name)
+                env["AGY_SURFACE_CLEAR"] = str(clear_file)
+            except Exception:
+                tf.close()
+                Path(tf.name).unlink(missing_ok=True)
+                raise
+        if before_launch is not None and (refusal := before_launch()) is not None:
+            return refusal
+        try:
+            # stdin closed: under the delegate MCP server, inherited stdin is the JSON-RPC stream
+            proc = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, timeout=timeout + 60,
+                                  env=env, stdin=subprocess.DEVNULL)
+        except FileNotFoundError:
+            return {"ok": False, "error": f"agy not found: {agy}"}
+        except subprocess.TimeoutExpired as exc:
+            process_timed_out = True
+            # TimeoutExpired usually carries bytes even when subprocess.run uses text mode.
+            def _text(v):
+                return v.decode(errors="replace") if isinstance(v, bytes) else (v or "")
+            proc = subprocess.CompletedProcess(cmd, -1, _text(exc.stdout), _text(exc.stderr))
+    finally:
+        if clear_file is not None:
+            clear_file.unlink(missing_ok=True)
 
     tool_errors, tool_steps, final, error_steps = [], {}, None, []
     response_deltas = []
@@ -549,8 +633,9 @@ def _ask(prompt: str, agy_bin: str = None, cwd: str = None, edits: bool = False,
         recent = ([None] * len(denied) + steps)[len(steps):]
         out["denied"] = [describe_denied(a, s) for a, s in zip(denied, recent)]
         out["usage"] = final.get("usage")
-    if timed_out:
-        out["error"] = (f"agy hit its print timeout ({timeout}s); the response is partial. "
+    if process_timed_out or timed_out:
+        out["error"] = (f"agy did not finish within {timeout + 60}s" if process_timed_out else
+                        f"agy hit its print timeout ({timeout}s); the response is partial. "
                         "Split the job into smaller prompts.")
         if partial := out["response"] or "".join(response_deltas).strip():
             out["partial_response"] = partial
