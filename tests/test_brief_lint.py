@@ -188,3 +188,34 @@ def test_a_read_in_a_shell_or_unlabelled_fence_or_prose_is_still_flagged(tmp_pat
                   "```content\nquestion text\n```\nThen read /etc/modprobe.d."):
         problems = bl.lint(brief, str(tmp_path), rules)
         assert problems and "/etc/modprobe.d" in problems[0], brief
+
+
+# q64 (12-06): review briefs ask numbered QUESTIONS about commands; those name a command, they don't
+# ask agy to run it. A numbered or lettered STEP that says "Run ..." is still a request.
+@pytest.mark.parametrize("brief", [
+    "Review the diff.\n(2) If a script does run `git push origin x`, is the hook skipped?\n",
+    "Questions:\n1. Does the gate still fire when you run `curl -X POST x` in a chain?\n",
+    "A. What happens if someone would run: rm -rf build?\n",
+    "(b) Is it safe that the installer may run `git checkout main`?\n",
+])
+def test_numbered_questions_about_commands_are_not_run_requests(brief, tmp_path):
+    assert bl.run_requests(brief) == []
+    assert bl.lint(brief, str(tmp_path), RULES) == []
+
+
+@pytest.mark.parametrize("brief", [
+    "1. Run `curl -X POST x`.\n2. Report the output.\n",
+    "(2) Run: rm -rf build\n",
+    "A. run `git push origin x` and say what it prints\n",
+    "Run `curl x` and tell me: does it work?\n",
+    # manager review r1: a polite request phrased as a question is still a request
+    "Can you run `curl x` and tell me if it passes?\n",
+    "Could you please run `rm -rf build`?\n",
+    "Please run `git push origin x`?\n",
+    "Would you execute this: run `curl -X POST x`?\n",
+    "I'd like you to run `git checkout main`, ok?\n",
+    "2. Go ahead and run `rm -rf build`?\n",
+])
+def test_numbered_run_steps_are_still_requests(brief, tmp_path):
+    assert bl.run_requests(brief)
+    assert any("denied" in p for p in bl.lint(brief, str(tmp_path), RULES))
