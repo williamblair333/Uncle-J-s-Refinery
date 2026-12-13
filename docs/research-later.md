@@ -4,6 +4,20 @@ Topics William flagged to look into when there's room. Newest first. When one is
 move it to the bottom under **Done** with a one-line verdict and a link to the write-up.
 The order of work is in `docs/PRIORITIES.md`; rank a new topic there when you add it here.
 
+- **Telegram from the command line, as `just` recipes** (added 2026-12-13). Setting up the QF
+  approval bot took William several phone and terminal round trips: BotFather `/newbot`, pasting
+  the token in vim, `/start`, a long getUpdates one-liner he couldn't copy-paste over SSH and tmux.
+  Goal (William): ALL Telegram work from the CLI, through just recipes (none built yet). That
+  covers the whole bot lifecycle (create, rename, set description/commands/picture, rotate the
+  token, delete) and day-to-day upkeep (find a chat id, check a token with getMe, send a test
+  message, list updates and webhooks, list which bots exist and which service uses each). Tokens
+  stay in root- or user-only files, never on a command line. Lifecycle steps go through BotFather,
+  which only takes chat messages, so they need a user-account client (MTProto, e.g. Telethon,
+  logged in once as William) that talks to BotFather from the CLI. Weigh that against holding a
+  full user-account session on disk (where it lives, who can read it, how to revoke it). Covers
+  every bot we run: the gateway bot, the qf-approver bot, and any new one. Related: the
+  "watched run" helper below.
+
 - **Private download experiment** (added 2026-12-11). Parked. Research write-up and open
   questions are in the gitignored private folder (`review/`, see the 12-11 memory note).
   This repo is mirrored publicly, so details stay out of this file.
