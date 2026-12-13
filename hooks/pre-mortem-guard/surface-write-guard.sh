@@ -379,6 +379,13 @@ if [[ -r "${guard_path%/*}/../discipline/test-module.bash" ]]; then
   if [[ "$write_cwd" == /* && -d "$write_cwd" ]]; then
     scan_write_targets "$TARGET_SCAN"
     target_status=$?
+    # q74: the command links to a surface and the scan stopped before its end, so a
+    # write through that link may be in the part it couldn't read; or it makes a link
+    # the scan can't read (globs, $(...), odd options) and also writes: deny.
+    if (( (surface_link && ! scan_finished) ||
+          (link_unknown && (wrote || ! scan_finished)) )); then
+      target_status=4
+    fi
   fi
 fi
 [[ "$target_status" -eq 0 ]] && exit 0

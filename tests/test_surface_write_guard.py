@@ -449,6 +449,69 @@ def test_existing_symlink_out_of_tmp_still_blocked(tmp_path):
     assert blocked(res), "symlink out of /tmp was treated as scratch"
 
 
+# q74: a link made by the SAME command doesn't exist when the guard runs, so
+# realpath can't follow it, and a target without a surface extension (a.txt under
+# scripts/) slipped past the text patterns. The scan now maps each link the command
+# creates and resolves later write targets through it.
+SAME_COMMAND_LINK_BLOCK = [
+    ("dir-link-txt",       "ln -s /opt/proj/x/scripts /tmp/q74/l; echo y > /tmp/q74/l/a.txt"),
+    ("dir-link-and-cp",    "ln -s /opt/proj/x/scripts /tmp/q74/l && cp /etc/hostname /tmp/q74/l/a.txt"),
+    ("dir-link-var",       "S=/tmp/q74; ln -s /opt/proj/x/scripts $S/l; echo y > $S/l/a.txt"),
+    ("dir-link-sfn-tee",   "ln -sfn /opt/proj/x/hooks /tmp/q74/l; tee /tmp/q74/l/z.txt </dev/null"),
+    ("dir-link-cd-rel",    "cd /tmp && ln -s /opt/proj/x/scripts q74l && echo y > q74l/a.txt"),
+    ("file-link",          "ln -s /opt/proj/x/scripts/x.sh /tmp/q74/f; echo y > /tmp/q74/f"),
+    ("hard-link",          "ln /opt/proj/x/scripts/x.sh /tmp/q74/h; echo y >> /tmp/q74/h"),
+    ("relative-target",    "ln -s ../opt/proj/x/scripts /tmp/q74r; echo y > /tmp/q74r/a.txt"),
+    ("link-to-link",       "ln -s /opt/proj/x/features /tmp/q74/a; ln -s /tmp/q74/a /tmp/q74/b; echo y > /tmp/q74/b/n.txt"),
+    ("link-into-dir",      "ln -s /opt/proj/x/scripts /tmp/; echo y > /tmp/scripts/a.txt"),
+    ("long-options",       "ln --symbolic --force /opt/proj/x/scripts /tmp/q74/l; echo y > /tmp/q74/l/a.txt"),
+    ("pipe-tee",           "ln -s /opt/proj/x/scripts /tmp/q74/l; echo y | tee /tmp/q74/l/a.txt"),
+    ("target-dir-opt",     "ln -s -t /tmp/q74 /opt/proj/x/scripts; echo y > /tmp/q74/scripts/a.txt"),
+    # syntax the scan stops at must not hide the write that follows the link
+    ("unscanned-tail",     "ln -s /opt/proj/x/scripts /tmp/q74/l; echo y > /tmp/q74/l/a.txt </dev/null"),
+    ("unscanned-subshell", "ln -s /opt/proj/x/hooks /tmp/q74/l; (echo y > /tmp/q74/l/a.txt)"),
+    # an ln the scan can't read, followed by a write, can't be proven safe
+    ("glob-target",        "ln -s /opt/proj/x/scrip[t]s /tmp/q74/l; echo y > /tmp/q74/l/a.txt"),
+    ("unknown-option",     "ln -s --suffix=.b /opt/proj/x/scripts /tmp/q74/l; echo y > /tmp/q74/l/a.txt"),
+    # manager review r1: the ln command word in other spellings and wrappers
+    ("abs-ln",             "/usr/bin/ln -s /opt/proj/x/scripts /tmp/q74/l; echo y > /tmp/q74/l/a.txt"),
+    ("backslash-ln",       "\\ln -s /opt/proj/x/scripts /tmp/q74/l; echo y > /tmp/q74/l/a.txt"),
+    ("command-ln",         "command ln -s /opt/proj/x/scripts /tmp/q74/l; echo y > /tmp/q74/l/a.txt"),
+    ("env-ln",             "env ln -s /opt/proj/x/scripts /tmp/q74/l; echo y > /tmp/q74/l/a.txt"),
+    ("env-var-ln",         "env -i A=b ln -s /opt/proj/x/scripts /tmp/q74/l; echo y > /tmp/q74/l/a.txt"),
+    ("sudo-ln",            "sudo ln -s /opt/proj/x/scripts /tmp/q74/l; echo y > /tmp/q74/l/a.txt"),
+    ("sudo-u-ln",          "sudo -u bill ln -s /opt/proj/x/scripts /tmp/q74/l; echo y > /tmp/q74/l/a.txt"),
+    ("timeout-ln",         "timeout 5 ln -s /opt/proj/x/scripts /tmp/q74/l; echo y > /tmp/q74/l/a.txt"),
+    ("nice-nohup-ln",      "nice -n 5 nohup ln -s /opt/proj/x/scripts /tmp/q74/l; echo y > /tmp/q74/l/a.txt"),
+    ("xargs-ln",           "echo /opt/proj/x/scripts | xargs -I{} ln -s {} /tmp/q74/l; echo y > /tmp/q74/l/a.txt"),
+    ("find-exec-ln",       "find /opt/proj/x -name scripts -exec ln -s {} /tmp/q74/l \\; ; echo y > /tmp/q74/l/a.txt"),
+    ("bg-amp",             "ln -s /opt/proj/x/scripts /tmp/q74/l & echo y > /tmp/q74/l/a.txt"),
+    ("cp-rs",              "cp -rs /opt/proj/x/scripts /tmp/q74/d; echo y > /tmp/q74/d/x.sh.txt"),
+    ("cp-symbolic-link",   "cp --symbolic-link /opt/proj/x/scripts/a.sh /tmp/q74/f; echo y > /tmp/q74/f"),
+]
+
+
+@pytest.mark.parametrize("name,cmd", SAME_COMMAND_LINK_BLOCK,
+                         ids=[c[0] for c in SAME_COMMAND_LINK_BLOCK])
+def test_write_through_link_made_by_same_command_blocked(name, cmd, tmp_path):
+    res = run_guard(cmd, tmp_path)
+    assert blocked(res), f"{name}: write through a same-command link escaped.\ncmd={cmd}"
+
+
+SAME_COMMAND_LINK_ALLOW = [
+    ("link-within-tmp",   "ln -s /tmp/q74/a /tmp/q74/b; echo y > /tmp/q74/b/x.txt"),
+    ("link-only",         "ln -s /opt/proj/x/scripts /tmp/q74/l && ls /tmp/q74/l"),
+    ("link-then-other",   "ln -s /opt/proj/x/scripts /tmp/q74/l; echo y > /tmp/q74/other.txt"),
+]
+
+
+@pytest.mark.parametrize("name,cmd", SAME_COMMAND_LINK_ALLOW,
+                         ids=[c[0] for c in SAME_COMMAND_LINK_ALLOW])
+def test_scratch_links_still_allowed(name, cmd, tmp_path):
+    res = run_guard(cmd, tmp_path)
+    assert not blocked(res), f"{name}: scratch link work was blocked.\ncmd={cmd}"
+
+
 @pytest.mark.parametrize("name,cmd", ALLOW_CASES, ids=[c[0] for c in ALLOW_CASES])
 def test_ordinary_commands_are_allowed(name, cmd, tmp_path):
     res = run_guard(cmd, tmp_path)
