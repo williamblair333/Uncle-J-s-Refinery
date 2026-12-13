@@ -73,8 +73,162 @@ is_protected_basename() {
   return 1
 }
 
+# q74 (2026-12-13): a link made earlier in the SAME command doesn't exist when the
+# guard runs, so realpath can't follow it: `ln -s <repo>/scripts /tmp/l; echo y >
+# /tmp/l/a.txt` read as a scratch write. record_links (called for ln/link) maps each
+# link path it can parse to its target; a write target that falls under a mapped
+# link is classified again as the path it really reaches, and the stricter verdict
+# wins. The mapping can only ADD denies: a command with ln never scans as fully
+# allowed (ln leaves complete=0), so the legacy scan still decides the rest.
+# An ln it can't parse (expansions, globs, unknown options) sets link_unknown, and
+# the guard denies it when the command also writes. Not followed (residual): links
+# made by interpreters (python os.symlink) or cp -s; an ln the scan never reaches
+# because it stopped earlier (a $(...) operand) -- flagging every such command
+# denied 184 of 268 real ln commands in the A/B; and ln creating a link INSIDE a
+# surface dir (the link itself is not classified as a write).
+link_names=()
+link_targets=()
+# surface_link: the command links to a surface (or a dir holding one); scan_finished:
+# the scan read the whole command. The guard denies surface_link && ! scan_finished:
+# syntax the scan stops at (`<`, subshells) must not hide a write through the link.
+surface_link=0
+scan_finished=0
+link_unknown=0
+wrote=0
+
+# Record one link: $1 the link's path as written, $2 its resolved target.
+add_link() {
+  local entry=$1 parent
+  entry=${entry/#\~\//$write_home/}
+  [[ "$entry" == /* ]] || entry="$write_cwd/$entry"
+  parent=$(realpath -m -- "${entry%/*}/" 2>/dev/null) || return 0
+  link_names+=("${parent%/}/${entry##*/}")
+  link_targets+=("$2")
+  parent=$(realpath -m -s -- "$entry" 2>/dev/null) || return 0
+  link_names+=("$parent")
+  link_targets+=("$2")
+}
+
+# Parse `ln [opts] SRC... [DEST]` the way coreutils does and record each link.
+# Returns 1 for anything it can't read.
+# An ln the parser can't read sets link_unknown: its link may lead anywhere, so
+# the guard denies such a command when it also writes (or wasn't read to the end).
+record_links() {
+  parse_links "$@" || link_unknown=1
+  return 0
+}
+
+parse_links() {
+  local word symbolic=0 relative=0 no_target_dir=0 no_deref=0 options=1 dir="" dest src base link
+  local -a files=()
+  while (( $# )); do
+    word=$1
+    shift
+    if (( options )); then
+      case "$word" in
+        --) options=0; continue ;;
+        --symbolic) symbolic=1; continue ;;
+        --relative) relative=1; continue ;;
+        --no-target-directory) no_target_dir=1; continue ;;
+        --no-dereference) no_deref=1; continue ;;
+        --force|--interactive|--verbose|--backup|--logical|--physical) continue ;;
+        --target-directory=*) dir=${word#*=}; continue ;;
+        -t|--target-directory) (( $# )) || return 1; dir=$1; shift; continue ;;
+        --*) return 1 ;;
+        -?*)
+          [[ "$word" =~ ^-[sfnTvibLPr]+$ ]] || return 1
+          [[ "$word" == *s* ]] && symbolic=1
+          [[ "$word" == *r* ]] && relative=1
+          [[ "$word" == *T* ]] && no_target_dir=1
+          [[ "$word" == *n* ]] && no_deref=1
+          continue ;;
+      esac
+    fi
+    # $HOME is fixed for the hook's process; any other expansion is unreadable.
+    if [[ -n "$write_home" && "$word" =~ ^\$(HOME|\{HOME\})(/.*)?$ ]]; then
+      word="$write_home${BASH_REMATCH[2]}"
+    fi
+    [[ "$word" != *['$`*?[]{}']* && "$word" != *[[:cntrl:]]* && -n "$word" ]] || return 1
+    files+=("$word")
+  done
+  (( ${#files[@]} )) || return 1
+  if [[ -z "$dir" ]]; then
+    if (( ${#files[@]} == 1 )); then
+      dir=$write_cwd
+    else
+      dest=${files[-1]}
+      unset 'files[-1]'
+      dest=${dest/#\~\//$write_home/}
+      [[ "$dest" == /* ]] || dest="$write_cwd/$dest"
+      if (( ! no_target_dir )) &&
+         [[ "$dest" == */ || ( -d "$dest" && ! ( no_deref && -L "$dest" ) ) ]]; then
+        dir=$dest
+      else
+        (( ${#files[@]} == 1 )) || return 1
+        link=$dest
+      fi
+    fi
+  fi
+  for src in "${files[@]}"; do
+    src=${src/#\~\//$write_home/}
+    [[ -z "$dir" ]] || link="${dir%/}/${src##*/}"
+    link=${link/#\~\//$write_home/}
+    [[ "$link" == /* ]] || link="$write_cwd/$link"
+    base=$write_cwd
+    # A relative symlink target is read from the link's own directory.
+    (( symbolic && ! relative )) && base=${link%/*}
+    [[ "$src" == /* ]] || src="$base/$src"
+    src=$(realpath -m -- "$src" 2>/dev/null) || continue
+    classify_one_write_target "$src"
+    if [[ $? -eq 4 || -d "$src/hooks" || -d "$src/scripts" || -d "$src/features" ]]; then
+      surface_link=1
+    fi
+    add_link "$link" "$src"
+  done
+  return 0
+}
+
+# Print where a write target really lands after the links this command made;
+# return 1 when no recorded link applies.
+through_links() {
+  local entry=$1 path i hops=0 applied=0 hit
+  (( ${#link_names[@]} )) || return 1
+  entry=${entry/#\~\//$write_home/}
+  [[ "$entry" == /* ]] || entry="$write_cwd/$entry"
+  path=$(realpath -m -s -- "$entry" 2>/dev/null) || return 1
+  while (( hops++ < 8 )); do
+    hit=0
+    for i in "${!link_names[@]}"; do
+      case "$path" in
+        "${link_names[i]}"|"${link_names[i]}"/*)
+          path=$(realpath -m -s -- "${link_targets[i]}${path#"${link_names[i]}"}" 2>/dev/null) || return 1
+          applied=1; hit=1; break ;;
+      esac
+    done
+    (( hit )) || break
+  done
+  (( applied )) || return 1
+  REPLY=$path
+}
+
 # 0 allowed (test/scratch), 1 not a surface, 2 can't resolve, 4 a surface file.
+# Through a same-command link, the stricter of the two verdicts wins.
 classify_write_target() {
+  local state linked
+  classify_one_write_target "$1"
+  state=$?
+  through_links "$1" || return "$state"
+  linked=$REPLY
+  classify_one_write_target "$linked"
+  case "$?:$state" in
+    4:*|*:4) return 4 ;;
+    2:*|*:2) return 2 ;;
+    1:*|*:1) return 1 ;;
+  esac
+  return "$state"
+}
+
+classify_one_write_target() {
   local word=$1 path repo_dir repo_root entry parent
   if [[ "$word" == '~/'* ]]; then
     [[ -n "$write_home" ]] || return 2
@@ -166,6 +320,7 @@ finish_write_segment() {
     cd) ;;
     *) command_write_targets "${args[@]}" || complete=0 ;;
   esac
+  (( ${#targets[@]} )) && wrote=1
   for word in "${targets[@]}"; do
     [[ "$word" != *['$`*?[]{}']* && "$word" != *[[:cntrl:]]* && -n "$word" ]] || return 2
     classify_write_target "$word"
@@ -332,7 +487,7 @@ command_write_targets() {
           if [[ -n "$backup" ]]; then targets+=("$word$backup"); fi
         done
       fi ;;
-    ln|link) return 1 ;;
+    ln|link) record_links "$@"; return 1 ;;
     *) segment_writes_nothing "$command" "$@" ;;
   esac
 }
@@ -363,6 +518,12 @@ scan_write_targets() {
   local assignment_re="^([a-zA-Z_][a-zA-Z0-9_]*)=('[^']*'|\"[^\"]*\"|[^\"'[:space:];&|<>()]+)"
   local mktemp_re="^([a-zA-Z_][a-zA-Z0-9_]*)=\\\$\\(mktemp[[:blank:]]+-d[[:blank:]]+-p[[:blank:]]+${token_re:1}\\)"
   local assignment_end=$'^[ \t]*(;|&&|\n|$)'
+  link_names=()
+  link_targets=()
+  surface_link=0
+  scan_finished=0
+  link_unknown=0
+  wrote=0
   while [[ -n "$remaining" ]]; do
     case "$remaining" in
       $'\n'*|';'*|'&&'*|'|'*)
@@ -479,6 +640,7 @@ scan_write_targets() {
     finish_write_segment "" || return "$?"
     segments=$((segments + 1))
   fi
+  scan_finished=1
   if (( moved && segments > 1 )); then complete=0; fi
   (( allowed && other )) && return 2
   (( complete && allowed ))
