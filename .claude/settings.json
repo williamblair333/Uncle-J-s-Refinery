@@ -38,7 +38,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "[[ \"$(git rev-parse --show-toplevel 2>/dev/null)\" == \"/opt/proj/Uncle-J-s-Refinery\" ]] || exit 0; git add -u 2>/dev/null; git diff --cached --quiet && exit 0; git commit -m \"chk: $(date +%H:%M:%S)\" -q 2>/dev/null || true",
+            "command": "[[ -n \"$CLAUDE_PROJECT_DIR\" && -d \"$CLAUDE_PROJECT_DIR/.git\" && \"$(git rev-parse --show-toplevel 2>/dev/null)\" == \"$CLAUDE_PROJECT_DIR\" ]] || exit 0; git add -u 2>/dev/null; git diff --cached --quiet && exit 0; git commit -m \"chk: $(date +%H:%M:%S)\" -q 2>/dev/null || true",
             "statusMessage": "Checkpointing..."
           }
         ]
@@ -50,7 +50,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "[ -f /opt/proj/Uncle-J-s-Refinery/scripts/commit-doc-guard.sh ] || exit 0; bash /opt/proj/Uncle-J-s-Refinery/scripts/commit-doc-guard.sh",
+            "command": "[ -n \"$CLAUDE_PROJECT_DIR\" ] && [ -f \"$CLAUDE_PROJECT_DIR/scripts/commit-doc-guard.sh\" ] || exit 0; bash \"$CLAUDE_PROJECT_DIR/scripts/commit-doc-guard.sh\"",
             "statusMessage": "Checking docs are staged..."
           }
         ]
@@ -71,7 +71,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "[ -d /opt/proj/Uncle-J-s-Refinery ] || exit 0; bash /opt/proj/Uncle-J-s-Refinery/scripts/session-notify.sh  # uncle-j-session-notify",
+            "command": "[ -n \"$CLAUDE_PROJECT_DIR\" ] && [ -f \"$CLAUDE_PROJECT_DIR/scripts/session-notify.sh\" ] || exit 0; bash \"$CLAUDE_PROJECT_DIR/scripts/session-notify.sh\"  # uncle-j-session-notify",
             "async": true
           }
         ]
@@ -80,7 +80,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "[ -d /opt/proj/Uncle-J-s-Refinery ] || exit 0; bash /opt/proj/Uncle-J-s-Refinery/scripts/skill-suggest.sh  # uncle-j-auto-skill",
+            "command": "[ -n \"$CLAUDE_PROJECT_DIR\" ] && [ -f \"$CLAUDE_PROJECT_DIR/scripts/skill-suggest.sh\" ] || exit 0; bash \"$CLAUDE_PROJECT_DIR/scripts/skill-suggest.sh\"  # uncle-j-auto-skill",
             "async": true
           }
         ]
@@ -89,7 +89,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "[ -d /opt/proj/Uncle-J-s-Refinery ] || exit 0; bash /opt/proj/Uncle-J-s-Refinery/scripts/skill-link.sh unlink  # uncle-j-skill-manager-stop",
+            "command": "[ -n \"$CLAUDE_PROJECT_DIR\" ] && [ -f \"$CLAUDE_PROJECT_DIR/scripts/skill-link.sh\" ] || exit 0; bash \"$CLAUDE_PROJECT_DIR/scripts/skill-link.sh\" unlink  # uncle-j-skill-manager-stop",
             "async": true
           }
         ]
@@ -98,7 +98,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "[ -d /opt/proj/Uncle-J-s-Refinery ] || exit 0; bash /opt/proj/Uncle-J-s-Refinery/scripts/memweave/sync_memory.sh '' 15 >> /opt/proj/Uncle-J-s-Refinery/state/memweave-sync.log 2>&1  # uncle-j-memweave-sync",
+            "command": "[ -n \"$CLAUDE_PROJECT_DIR\" ] && [ -f \"$CLAUDE_PROJECT_DIR/scripts/memweave/sync_memory.sh\" ] || exit 0; bash \"$CLAUDE_PROJECT_DIR/scripts/memweave/sync_memory.sh\" '' 15 >> \"$CLAUDE_PROJECT_DIR/state/memweave-sync.log\" 2>&1  # uncle-j-memweave-sync",
             "async": true
           }
         ]
@@ -109,7 +109,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "[ -d /opt/proj/Uncle-J-s-Refinery ] || exit 0; bash /opt/proj/Uncle-J-s-Refinery/scripts/skill-link.sh link  # uncle-j-skill-manager-session"
+            "command": "[ -n \"$CLAUDE_PROJECT_DIR\" ] && [ -f \"$CLAUDE_PROJECT_DIR/scripts/skill-link.sh\" ] || exit 0; bash \"$CLAUDE_PROJECT_DIR/scripts/skill-link.sh\" link  # uncle-j-skill-manager-session"
           }
         ]
       },
@@ -117,7 +117,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "[ -d /opt/proj/Uncle-J-s-Refinery ] || exit 0; bash /opt/proj/Uncle-J-s-Refinery/scripts/review-check.sh 2>/dev/null || true",
+            "command": "[ -n \"$CLAUDE_PROJECT_DIR\" ] && [ -f \"$CLAUDE_PROJECT_DIR/scripts/review-check.sh\" ] || exit 0; bash \"$CLAUDE_PROJECT_DIR/scripts/review-check.sh\" 2>/dev/null || true",
             "timeout": 30,
             "statusMessage": "Checking _review/..."
           }
@@ -127,7 +127,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "[ -d /opt/proj/Uncle-J-s-Refinery ] || exit 0; bash /opt/proj/Uncle-J-s-Refinery/scripts/session-start-autofix.sh",
+            "command": "[ -n \"$CLAUDE_PROJECT_DIR\" ] && [ -f \"$CLAUDE_PROJECT_DIR/scripts/session-start-autofix.sh\" ] || exit 0; bash \"$CLAUDE_PROJECT_DIR/scripts/session-start-autofix.sh\"",
             "timeout": 60,
             "statusMessage": "Health check + auto-fix..."
           }

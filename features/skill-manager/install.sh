@@ -111,27 +111,43 @@ step "Symlinking project skills"
 _symlink_skills "$PROJECT_SKILLS" "skills"
 
 step "Registering SessionStart + Stop hooks in $SETTINGS"
-_remove_hooks  # idempotent
+SESSION_CMD="[ -n \"\$CLAUDE_PROJECT_DIR\" ] && [ -f \"\$CLAUDE_PROJECT_DIR/scripts/skill-link.sh\" ] || exit 0; bash \"\$CLAUDE_PROJECT_DIR/scripts/skill-link.sh\" link  # $MARKER_SESSION"
+STOP_CMD="[ -n \"\$CLAUDE_PROJECT_DIR\" ] && [ -f \"\$CLAUDE_PROJECT_DIR/scripts/skill-link.sh\" ] || exit 0; bash \"\$CLAUDE_PROJECT_DIR/scripts/skill-link.sh\" unlink  # $MARKER_STOP"
 
-SESSION_CMD="bash $PROJ_ROOT/scripts/skill-link.sh link  # $MARKER_SESSION"
-STOP_CMD="bash $PROJ_ROOT/scripts/skill-link.sh unlink  # $MARKER_STOP"
-
-python3 - "$SETTINGS" "$SESSION_CMD" "$STOP_CMD" << 'PYEOF'
+python3 - "$SETTINGS" "$MARKER_SESSION" "$SESSION_CMD" "$MARKER_STOP" "$STOP_CMD" << 'PYEOF'
 import sys, json
-path, session_cmd, stop_cmd = sys.argv[1], sys.argv[2], sys.argv[3]
+
+path, session_marker, session_cmd, stop_marker, stop_cmd = sys.argv[1:]
 with open(path) as f:
     cfg = json.load(f)
+
 hooks = cfg.setdefault("hooks", {})
-for event, cmd in [("SessionStart", session_cmd), ("Stop", stop_cmd)]:
-    # SessionStart must be blocking so skills are present before the first prompt.
-    # Stop unlink is fine async — sessions end regardless.
-    hook = {"type": "command", "command": cmd}
-    if event == "Stop":
-        hook["async"] = True
-    hooks.setdefault(event, []).append({"hooks": [hook]})
-with open(path, "w") as f:
-    json.dump(cfg, f, indent=2)
-    f.write("\n")
+changed = False
+for event, marker, command in [
+    ("SessionStart", session_marker, session_cmd),
+    ("Stop", stop_marker, stop_cmd),
+]:
+    groups = hooks.setdefault(event, [])
+    existing = next(
+        (hook for group in groups for hook in group.get("hooks", [])
+         if marker in hook.get("command", "")),
+        None,
+    )
+    if existing is None:
+        # SessionStart blocks so skills are present before the first prompt.
+        hook = {"type": "command", "command": command}
+        if event == "Stop":
+            hook["async"] = True
+        groups.append({"hooks": [hook]})
+        changed = True
+    elif existing["command"] != command:
+        existing["command"] = command
+        changed = True
+
+if changed:
+    with open(path, "w") as f:
+        json.dump(cfg, f, indent=2)
+        f.write("\n")
 PYEOF
 ok "Hooks registered"
 

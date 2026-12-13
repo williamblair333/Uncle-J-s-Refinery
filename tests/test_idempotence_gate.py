@@ -142,10 +142,10 @@ def test_gate_installers_exist():
         "features/cron-catchup/install.sh",
         "features/repo-scout/install.sh",
         "features/telegram-gateway/install.sh",
+        "features/auto-skill/install.sh",
+        "features/skill-manager/install.sh",
+        "features/telegram-notify/install.sh",
+        "features/gemini-integration/install.sh",
     }
-    # These rewrite tracked files with the host's absolute path; they come back once that's fixed.
-    for path in ("features/auto-skill/install.sh", "features/skill-manager/install.sh",
-                 "features/telegram-notify/install.sh", "features/gemini-integration/install.sh"):
-        assert path not in paths, path
     for path in paths + [name for _, name in commands]:
         assert (ROOT / path).is_file(), path
