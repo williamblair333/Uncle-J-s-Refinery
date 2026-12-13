@@ -1499,6 +1499,7 @@ def test_runbook_ignores_existing_script_schedule_mentions(tmp_path: Path, comma
     "PROTECTED = ('crontab.bak', 'crontab*')\n",
     "listing = crontab(\"-l\")\n",
     "current=$(crontab -l 2>/dev/null || true)\n",
+    "bin=\"$(command -v crontab 2>/dev/null || true)\"\n",
 ])
 def test_runbook_ignores_crontab_word_without_command(tmp_path: Path, content: str, open_runbook) -> None:
     clone, _ = _make_repo_with_branch(tmp_path, {"lib/guard.txt.in": content})
@@ -1515,6 +1516,14 @@ def test_runbook_ignores_crontab_word_without_command(tmp_path: Path, content: s
     "Run `crontab -e` and add the line.\n",
     "install: crontab ops/jobs.cron\n",
     "write = crontab(\"-\", expected)\n",
+    # manager review r1: wrappers and a path still name the crontab command
+    "/usr/bin/crontab /tmp/t\n",
+    "env crontab -\n",
+    "command crontab -\n",
+    "nohup crontab f\n",
+    "printf x | xargs crontab\n",
+    "sudo -u bill nice -n 5 /usr/bin/crontab -\n",
+    "timeout 5s env -i A=b crontab -\n",
 ])
 def test_runbook_still_flags_crontab_commands(tmp_path: Path, content: str, open_runbook) -> None:
     clone, _ = _make_repo_with_branch(tmp_path, {"lib/guard.txt.in": content})
