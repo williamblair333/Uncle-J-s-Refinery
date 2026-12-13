@@ -186,6 +186,25 @@ def test_requires_success_from_actions(demo, context, problem):
     assert context in refused(demo)
 
 
+def test_relative_actions_target_url_is_ci(demo):
+    """Gitea Actions writes target_url relative ("/o/r/actions/runs/7/jobs/8"), as on anatomy-lab PR #26."""
+    for s in demo.statuses:
+        s["target_url"] = "/o/r/actions/runs/7/jobs/8"
+    assert take(demo)
+
+
+@pytest.mark.parametrize("url", [
+    "/o/other/actions/runs/7", "/x/r/actions/runs/7", "o/r/actions/runs/7", "//evil/o/r/actions/runs/7",
+    "/o/r/actions/runs/../../x", "/o/r/actions/runs/%2e%2e/%2e%2e/x", "/o/other/x?/o/r/actions/runs/7",
+    "/o/other/x#/o/r/actions/runs/7", "http://evil.example/o/r/actions/runs/7", "{gitea}.evil/o/r/actions/runs/7",
+    "{gitea}/o/other/actions/runs/7", "{gitea}//o/r/actions/runs/7",
+])
+def test_target_url_not_this_repos_runs_refused(demo, url):
+    for s in demo.statuses:
+        s["target_url"] = url.replace("{gitea}", demo.gitea)
+    assert "not from CI" in refused(demo)
+
+
 @pytest.mark.parametrize("newest_first", [True, False])
 @pytest.mark.parametrize("newest", ["failure", "success"])
 def test_highest_id_wins(demo, newest, newest_first):
