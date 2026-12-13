@@ -13,9 +13,11 @@ def main():
     parser = argparse.ArgumentParser(prog="qf-actions")
     parser.add_argument("command", choices=("verify", "summary"))
     parser.add_argument("--log", type=Path, required=True)
+    parser.add_argument("--expect-head")
+    parser.add_argument("--min-seq", type=int)
     args = parser.parse_args()
     try:
-        result = verify(args.log)
+        result = verify(args.log, args.expect_head, args.min_seq)
     except (OSError, ValueError) as exc:
         print(exc)
         return 1

@@ -10,11 +10,11 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from pathlib import Path
 from threading import Thread
-from unittest.mock import Mock
+from unittest.mock import MagicMock, Mock
 
 import pytest
 
-from scripts.qf_approver import service
+from scripts.qf_approver import client, service, spend
 
 REQUEST = dict(op="request", action="send", figure="fig-1", invention=True,
                item_sha256="a" * 64, dest="gallery", cost_usd=0, wrapper="test")
@@ -65,9 +65,9 @@ def call(server, raw=None, **changes):
     return json.loads(reply)
 
 
-def cli(path, command="verify"):
+def cli(path, command="verify", *options):
     return subprocess.run(
-        [sys.executable, "-m", "scripts.qf_approver.cli", command, "--log", path],
+        [sys.executable, "-m", "scripts.qf_approver.cli", command, "--log", path, *options],
         capture_output=True, text=True, timeout=5,
     )
 
@@ -95,7 +95,8 @@ def test_decisions(tmp_path, action, invention, decision):
         for key, value in (REQUEST | dict(action=action, invention=invention)).items():
             if key != "op":
                 assert row[key] == value
-        assert reply == {"ok": True, **{k: row[k] for k in ("decision", "seq", "nonce", "reason")}}
+        head = hashlib.sha256(path.read_bytes()[:-1]).hexdigest()[:12]
+        assert reply == {"ok": True, "head12": head, **{k: row[k] for k in ("decision", "seq", "nonce", "reason")}}
 
 
 def test_channel(tmp_path):
@@ -106,8 +107,10 @@ def test_channel(tmp_path):
         assert call(server, action="spend", cost_usd=2.01)["decision"] == "denied"
         ask.assert_not_called()
         for action, cost in [("spend", 1), ("spend", 2), ("send", 3)]:
+            before = service.log.verify(path)
             assert call(server, action=action, cost_usd=cost)["decision"] == "approved"
-            ask.assert_called_once_with(REQUEST | dict(action=action, cost_usd=cost))
+            ask.assert_called_once_with(REQUEST | dict(action=action, cost_usd=cost),
+                                        before["last_seq"], before["head_sha256"][:12])
             ask.reset_mock()
         assert [json.loads(line)["decision"] for line in path.read_bytes().splitlines()] == [
             "denied", "approved", "approved", "approved"]
@@ -184,6 +187,8 @@ def test_damage(tmp_path, damage, seq):
     path.write_bytes(b"".join(lines))
     result = cli(path)
     assert result.returncode == 1 and f"bad seq {seq}" in result.stdout
+    if damage == "edit":
+        assert "seq 2 or 3 was changed" in result.stdout
     entry = [service.__file__] if damage == "edit" else ["-m", service.__name__]
     result = subprocess.run(
         [sys.executable, *entry, "--socket", tmp_path / "s", "--state-dir", path.parent],
@@ -277,3 +282,103 @@ def test_bind_umask(tmp_path, monkeypatch, fail):
         assert os.umask(0o002) == 0o002
     finally:
         os.umask(previous)
+
+
+def test_tail_edit(tmp_path):
+    path = service.prepare_log(tmp_path)
+    record = service.log.append(path, REQUEST, "denied", "test")
+    assert record["head12"] == hashlib.sha256(path.read_bytes()[:-1]).hexdigest()[:12]
+    path.write_bytes(path.read_bytes().replace(b"fig-1", b"fig-2"))
+    result = cli(path, "verify", "--expect-head", record["head12"])
+    assert result.returncode == 1 and "head mismatch" in result.stdout
+
+
+def test_anchor_holds_while_the_log_grows(tmp_path):
+    """An anchor names row N's hash; rows appended later (an anchor write that failed, another wrapper)
+    must not read as tampering, but an edit at or before row N must."""
+    path = service.prepare_log(tmp_path)
+    service.log.append(path, REQUEST, "denied", "one")
+    anchor = service.log.append(path, REQUEST, "denied", "two")
+    service.log.append(path, REQUEST, "denied", "three")
+    ok = cli(path, "verify", "--expect-head", anchor["head12"], "--min-seq", str(anchor["seq"]))
+    assert ok.returncode == 0, ok.stdout
+    lines = path.read_bytes().splitlines(keepends=True)
+    path.write_bytes(lines[0] + lines[1].replace(b'"two"', b'"tw0"') + lines[2])
+    bad = cli(path, "verify", "--expect-head", anchor["head12"], "--min-seq", str(anchor["seq"]))
+    assert bad.returncode == 1 and "seq 2 or 3 was changed" in bad.stdout
+
+
+def test_wrapper_failure_names_the_reason():
+    assert service_client_failure({"ok": True, "decision": "denied", "reason": "not approved"}) == \
+        "denied: not approved"
+    assert service_client_failure({"ok": True, "decision": "denied"}) == "denied"
+
+
+def service_client_failure(reply):
+    return client.failure(reply)
+
+
+def test_tail_delete(tmp_path):
+    path = service.prepare_log(tmp_path)
+    service.log.append(path, REQUEST, "denied", "test")
+    path.write_bytes(b"")
+    result = cli(path, "verify", "--min-seq", "1")
+    assert result.returncode == 1 and "log has 0 rows, anchor says at least 1" in result.stdout
+
+
+def test_verify_read_only(tmp_path):
+    with running(tmp_path) as server:
+        reply = call(server)
+        original = server.path.read_bytes()
+        head = reply["head12"]
+        query = dict(op="verify", expect_head=head, min_seq=1)
+
+        def verify(data):
+            return call(server, json.dumps(data).encode() + b"\n")
+
+        assert verify(query) == dict(ok=True, seq=1, head12=head)
+        assert verify(query | {"min_seq": 2}) == dict(
+            ok=False, error="log has 1 rows, anchor says at least 2")
+        wrong = ("0" if head[0] != "0" else "1") + head[1:]
+        assert verify(query | {"expect_head": wrong}) == dict(ok=False, error="head mismatch at seq 1")
+        for change in (dict(min_seq=None), dict(min_seq=True), dict(min_seq=-1), dict(extra=1),
+                       dict(expect_head="A" * 12), dict(expect_head="a" * 11), dict(expect_head="a" * 65)):
+            result = verify(query | change)
+            assert result == dict(ok=False, error=result["error"])
+            assert REQUEST["figure"] not in result["error"]
+        assert server.path.read_bytes() == original
+        server.path.write_bytes(original.replace(b'"seq":1', b'"seq":"private"'))
+        assert "private" not in str(verify(query))
+
+
+@pytest.mark.parametrize("decision,code", [("approved", 0), ("denied", 1)])
+def test_spend_anchor(tmp_path, monkeypatch, capsys, decision, code):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    reply = dict(ok=True, decision=decision, seq=3, head12="123456abcdef")
+    monkeypatch.setattr(client, "request", Mock(return_value=reply))
+    args = ["fig-1", "1", "paper"]
+    assert spend.main(args) == code
+    path = tmp_path / ".local/state/quality-framework/approver-anchors.log"
+    assert path.stat().st_mode & 0o777 == 0o600
+    assert path.parent.stat().st_mode & 0o777 == 0o700
+    assert path.read_text().startswith("3 123456abcdef ")
+    monkeypatch.setenv("HOME", str(path))
+    assert spend.main(args) == code
+    assert "warning" in capsys.readouterr().err.lower()
+
+
+def test_verify_client(tmp_path, monkeypatch):
+    with running(tmp_path) as server:
+        # Pass client bytes through the handler even when AF_UNIX bind is unavailable.
+        sock = MagicMock()
+        monkeypatch.setattr(client, "socket", Mock(socket=MagicMock()))
+        client.socket.socket.return_value.__enter__.return_value = sock
+
+        def respond(line):
+            reply = call(server, line)
+            sock.makefile.return_value = io.BytesIO(json.dumps(reply).encode() + b"\n")
+
+        sock.sendall.side_effect = respond
+        assert client.verify("0" * 12, 0, tmp_path / "s") == dict(ok=True, seq=0, head12="0" * 12)
+        sock.settimeout.assert_called_once_with(60)
+        assert server.path.read_bytes() == b""

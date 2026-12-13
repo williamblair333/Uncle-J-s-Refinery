@@ -24,7 +24,7 @@ class Channel:
     during = None
     calls = 0
 
-    def ask(self, request):
+    def ask(self, request, seq, head12):
         self.calls += 1
         if self.during:
             self.during()
@@ -32,7 +32,8 @@ class Channel:
 
 
 @pytest.fixture
-def layout(tmp_path):
+def layout(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
     source = tmp_path / "approved/x" / SHA
     handoff = tmp_path / "handoff"
     address = tmp_path / "s"
@@ -145,6 +146,9 @@ def test_denied(approved, channel):
     assert send.main(approved.send) == 1
     assert json.loads(approved.log.read_text())["decision"] == "denied"
     assert channel.calls == 1
+    anchors = approved.repo / ".local/state/quality-framework/approver-anchors.log"
+    head = hashlib.sha256(approved.log.read_bytes()[:-1]).hexdigest()[:12]
+    assert anchors.read_text().split()[:2] == ["1", head]
     clean(approved)
 
 

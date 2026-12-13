@@ -25,7 +25,7 @@ BLOCKED = {
 }
 
 
-def decide(request, cap, channel=None):
+def decide(request, cap, channel=None, seq=0, head12=log.ZERO[:12]):
     action = request["action"]
     if action in BLOCKED:
         return "blocked", BLOCKED[action]
@@ -34,7 +34,7 @@ def decide(request, cap, channel=None):
     if channel is None:
         return "denied", "no approval channel yet"
     try:
-        answer = channel.ask(request)
+        answer = channel.ask(request, seq, head12)
     except Exception:
         return "denied", "approval channel error"
     if answer == "approved":
@@ -49,6 +49,11 @@ def parse(line):
         data = json.loads(line.decode(), object_pairs_hook=log.unique_object)
     except (ValueError, RecursionError):
         raise ValueError("invalid JSON") from None
+    if isinstance(data, dict) and data.get("op") == "verify":
+        if set(data) != {"op", "expect_head", "min_seq"}:
+            raise ValueError("invalid verify fields")
+        log.validate_anchor(data["expect_head"], data["min_seq"])
+        return data
     if isinstance(data, dict) and data.get("op") == "show" and set(data) == {"op", "code"}:
         return data
     if not isinstance(data, dict) or set(data) != {"op", *log.FIELDS, "wrapper"}:
@@ -72,6 +77,16 @@ class Handler(socketserver.StreamRequestHandler):
         self.wfile.write(json.dumps(reply).encode() + b"\n")
 
     def respond(self, request):
+        path = self.server.path
+        if request["op"] == "verify":
+            try:
+                with log.locked(path):
+                    result = log.verify(path, request["expect_head"], request["min_seq"])
+            except ValueError as exc:
+                return {"ok": False, "error": str(exc)}
+            except OSError:
+                return {"ok": False, "error": "log unreadable"}
+            return {"ok": True, "seq": result["last_seq"], "head12": result["head_sha256"][:12]}
         channel = self.server.channel
         if request["op"] == "show":
             code = request["code"]
@@ -80,9 +95,12 @@ class Handler(socketserver.StreamRequestHandler):
                 if pending is not None:
                     return {"ok": True, "pending": {k: pending[k] for k in (*log.FIELDS, "wrapper")}}
             return {"ok": False, "error": "unknown code"}
-        decision, reason = decide(request, self.server.cap, channel)
         try:
-            record = log.append(self.server.path, request, decision, reason)
+            with log.locked(path), path.open("rb") as stream:
+                seq, head = log.tail(stream)
+            # Release the lock before waiting for a human decision.
+            decision, reason = decide(request, self.server.cap, channel, seq, head[:12])
+            record = log.append(path, request, decision, reason)
         except (OSError, ValueError) as exc:
             print(f"log append failed: {exc}", file=sys.stderr)
             return {"ok": False, "error": "log append failed"}

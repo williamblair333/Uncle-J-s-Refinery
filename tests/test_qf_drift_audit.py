@@ -635,3 +635,47 @@ def test_empty_mirror_config(audit, mirrors):
 
 def test_mirror_invalid_address(mirrors):
     assert mirrors(["private raw data"], "") == (1, "team/project push mirrors unreadable")
+
+
+def test_approver_anchors(tmp_path, monkeypatch):
+    from scripts import qf_drift_audit as drift
+    from scripts.qf_approver import client
+    from unittest.mock import Mock
+
+    monkeypatch.setenv("QF_DRIFT_STATE", str(tmp_path))
+    verify = Mock(return_value={"ok": False, "error": "head mismatch"})
+    monkeypatch.setattr(client, "verify", verify)
+    path = tmp_path / "approver-anchors.log"
+    assert drift.check_approver() == []
+    path.touch()
+    assert drift.check_approver() == []
+    verify.assert_not_called()
+    path.write_text("1 aaaaaaaaaaaa first\n2 123456abcdef last\n")
+    assert drift.check_approver() == ["approver log mismatch: head mismatch"]
+    verify.assert_called_once_with("123456abcdef", 2)
+    verify.side_effect = TimeoutError()
+    assert drift.check_approver() == ["approver unreachable"]
+
+
+def test_nightly_approver_alert(audit, monkeypatch, capsys):
+    from scripts import qf_drift_audit as drift
+    from scripts.qf_approver import client
+
+    for key, value in audit.env.items():
+        monkeypatch.setenv(key, value)
+    monkeypatch.setattr(drift, "LOG", audit.log)
+    monkeypatch.setattr(drift, "configured_vendored", lambda: {})
+    monkeypatch.setattr(drift, "configured_mirrors", lambda: [])
+    monkeypatch.setattr(drift, "configured_repos", lambda: ["spore"])
+    monkeypatch.setattr(drift, "live_rules", lambda repo, token: drift.parse_rules(audit.rules[repo]))
+    monkeypatch.setattr(sys, "argv", ["audit", "--update-baseline"])
+    assert drift.main() == 0
+    capsys.readouterr()
+    monkeypatch.setattr(sys, "argv", ["audit"])
+    (audit.alerted.parent / "approver-anchors.log").write_text("1 123456abcdef now\n")
+    monkeypatch.setattr(client, "verify", lambda head, seq: dict(ok=False, error="head mismatch"))
+    assert drift.main() == 1
+    assert capsys.readouterr().out == "NEW: approver log mismatch: head mismatch\n"
+    assert audit.alerted.read_text() == "approver log mismatch: head mismatch\n"
+    assert drift.main() == 1
+    assert capsys.readouterr().out.startswith("DRIFT persists:")

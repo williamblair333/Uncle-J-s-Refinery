@@ -26,10 +26,10 @@ LOG=$LOG_DIR/william-run.log
 # sha256 pins of the reviewed files (tests/test_qf_approver_setup.py fails when one changes without a re-pin).
 declare -A PIN=(
   [deploy/qf-approver.service]=5884c6ae0cb10bd7455201cc40bdb3edbd657854c90be7cfdace491864a122ff
-  [telegram.py]=71aa5d0644e587c7a5b694aa772aa9bd12f859cda43e7ab779602a8527141ad2
-  [service.py]=619454e09cb2e88464a0196946cd632c41f1cc67d096acdabc66a6316161b36e
-  [log.py]=d9023b6215c96fe151e9e396a24d679ebbe9596707d2d09d4c2bcce1f563d32c
-  [cli.py]=1d166a8c3e64c3da5709c1f7fff4a86731ac3a330f507b1c6ca7d6b040727669
+  [telegram.py]=17cff6b49775e6caa8553ff6a73985ef6a7851510a8e9faaf7727c9d2ee3c76f
+  [service.py]=e2567b64dabb247c7f1789e0ed442a4f84c4bc86cbefee0d91adfe8763098778
+  [log.py]=8e6c9511572a0bdcf7139673fefc63a3d08e397f789e7598c753df3ad8fd0761
+  [cli.py]=00f38dc7996dc99f13db83520bbf2e72e3c2b75d374b33f372a8177e77611c23
 )
 
 [ "$(id -u)" = 0 ] || { echo "run with sudo" >&2; exit 1; }

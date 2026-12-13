@@ -2,6 +2,7 @@
 
 import argparse
 from base64 import b64decode
+from collections import deque
 from datetime import datetime
 from hashlib import sha256
 from http.client import HTTPException
@@ -396,6 +397,37 @@ def state_dir():
     return Path(os.environ.get("QF_DRIFT_STATE") or Path.home() / ".local/state/quality-framework")
 
 
+def check_approver():
+    path = state_dir() / "approver-anchors.log"
+    try:
+        with path.open("rb") as stream:
+            last = deque(stream, maxlen=1)
+        if not last:
+            return []
+        number, head, _ = last[0].decode("ascii").split()
+        seq = int(number)
+        if seq < 0 or not re.fullmatch("[0-9a-f]{12}", head):
+            raise ValueError
+    except FileNotFoundError:
+        return []
+    except (OSError, ValueError):
+        return ["approver log mismatch: unreadable anchor"]
+
+    if __name__ != "__main__" or __package__:
+        from scripts.qf_approver import client
+    else:
+        from qf_approver import client
+    try:
+        reply = client.verify(head, seq)
+    except OSError:
+        return ["approver unreachable"]
+    except (ValueError, RecursionError):
+        return ["approver log mismatch: invalid reply"]
+    if reply.get("ok") is not True:
+        return [f"approver log mismatch: {reply.get('error', 'invalid reply')}"]
+    return []
+
+
 def mark_new(report, count, token):
     """Prefix findings not reported on the previous nightly run with "NEW: " and remember this run's set.
 
@@ -474,6 +506,7 @@ def audit(update, token, vendored=()):
                         if line.count("|") >= 2})
         findings.append(f"runners: +{len(added)} -{len(removed)} (names: {', '.join(names)})")
     gate_findings, info = compare_vendored(governed, vendored, token)
+    findings.extend(check_approver())
     findings.extend(gate_findings)
     findings.extend(compare_mirrors(configured_mirrors(), token))
     return findings + info, len(findings), len(added), len(removed)

@@ -45,8 +45,16 @@ def validate(data):
         raise ValueError("invalid cost_usd")
 
 
-def verify(path):
-    head = ZERO
+def validate_anchor(expect_head, min_seq):
+    if not isinstance(expect_head, str) or not re.fullmatch("[0-9a-f]{12,64}", expect_head):
+        raise ValueError("invalid expect_head")
+    if type(min_seq) is not int or min_seq < 0:
+        raise ValueError("invalid min_seq")
+
+
+def verify(path, expect_head=None, min_seq=None):
+    validate_anchor(ZERO if expect_head is None else expect_head, 0 if min_seq is None else min_seq)
+    head = anchored = ZERO
     counts = {}
     seq = 0
     with path.open("rb") as stream:
@@ -59,23 +67,38 @@ def verify(path):
                 if not isinstance(row, dict) or tuple(row) != ORDER:
                     raise ValueError("invalid record fields")
                 if type(row["seq"]) is not int or row["seq"] != seq:
-                    raise ValueError(f"expected {seq}, found {row['seq']}")
+                    raise ValueError(f"expected sequence number {seq}")
                 if row["prev"] != head:
-                    raise ValueError("prev hash mismatch")
+                    raise ValueError(f"prev hash mismatch: seq {seq - 1} or {seq} was changed")
                 validate(row)
-                datetime.strptime(row["ts"], TIME_FORMAT)
+                try:
+                    datetime.strptime(row["ts"], TIME_FORMAT)
+                except (TypeError, ValueError):
+                    raise ValueError("invalid timestamp") from None
                 if not re.fullmatch("[0-9a-f]{16}", row["nonce"]):
                     raise ValueError("invalid nonce")
                 if row["decision"] not in ("approved", "denied", "blocked"):
                     raise ValueError("invalid decision")
                 if not isinstance(row["reason"], str):
                     raise ValueError("invalid reason")
-            except (ValueError, TypeError, RecursionError) as exc:
+            except (UnicodeError, TypeError, RecursionError, json.JSONDecodeError) as exc:
+                raise ValueError(f"bad seq {seq}: invalid record") from exc
+            except ValueError as exc:
                 raise ValueError(f"bad seq {seq}: {exc}") from exc
             head = hashlib.sha256(raw).hexdigest()
+            if seq == min_seq:
+                anchored = head
             decisions = counts.setdefault(row["action"], {})
             decision = row["decision"]
             decisions[decision] = decisions.get(decision, 0) + 1
+    if min_seq is not None and seq < min_seq:
+        raise ValueError(f"log has {seq} rows, anchor says at least {min_seq}")
+    # An anchor is "row N's hash was H" (the wrapper records it from its reply). The log may have grown
+    # since, so with min_seq the hash is compared at that row; without it, at the last row.
+    if min_seq == 0:
+        anchored = ZERO
+    if expect_head is not None and not (anchored if min_seq is not None else head).startswith(expect_head):
+        raise ValueError(f"head mismatch at seq {min_seq if min_seq is not None else seq}")
     return {"last_seq": seq, "head_sha256": head, "counts": counts}
 
 
@@ -103,7 +126,10 @@ def tail(stream):
             raise ValueError("incomplete log tail")
         prefix, sep, raw = chunk[:-1].rpartition(b"\n")
         if sep or not start:
-            return json.loads(raw)["seq"], hashlib.sha256(raw).hexdigest()
+            row = json.loads(raw, object_pairs_hook=unique_object)
+            if not isinstance(row, dict) or type(row.get("seq")) is not int or row["seq"] < 1:
+                raise ValueError("invalid log tail sequence")
+            return row["seq"], hashlib.sha256(raw).hexdigest()
         size *= 2
 
 
@@ -120,7 +146,9 @@ def append(path, request, decision, reason):
             "wrapper": request["wrapper"],
             "prev": prev,
         }
-        stream.write(json.dumps(row, separators=(",", ":"), allow_nan=False).encode() + b"\n")
+        raw = json.dumps(row, separators=(",", ":"), allow_nan=False).encode()
+        stream.write(raw + b"\n")
         stream.flush()
         os.fsync(stream.fileno())
-    return {key: row[key] for key in ("decision", "seq", "nonce", "reason")}
+    reply = {key: row[key] for key in ("decision", "seq", "nonce", "reason")}
+    return {**reply, "head12": hashlib.sha256(raw).hexdigest()[:12]}

@@ -46,12 +46,13 @@ def test_replay(monkeypatch):
 
     def send(method, chat_id, text):
         assert REQUEST["figure"] not in text
+        assert text.endswith("\nlog seq 7 head 123456abcdef")
         codes.append(text.split()[1])
         channel.handle(update(codes[0]))
 
     monkeypatch.setattr(channel, "_post", send)
-    assert channel.ask(REQUEST) == "approved"
-    assert channel.ask(REQUEST) == "denied"
+    assert channel.ask(REQUEST, 7, "123456abcdef") == "approved"
+    assert channel.ask(REQUEST, 7, "123456abcdef") == "denied"
     assert codes == ["aaaaaaaaaaaa-111111", "aaaaaaaaaaaa-222222"]
     assert not channel.pending
 
@@ -154,7 +155,10 @@ def code_sent(bot):
     body = bot.sent.get(timeout=3)
     code = body["text"].split()[1]
     assert re.fullmatch("a{12}-[0-9a-f]{6}", code)
-    assert body == dict(chat_id=CHAT, text=f"send {code} -> gallery, $1.25. /approve {code} or /deny {code}")
+    before = service.log.verify(bot.log)
+    assert body == dict(chat_id=CHAT, text=(
+        f"send {code} -> gallery, $1.25. /approve {code} or /deny {code}\n"
+        f"log seq {before['last_seq']} head {before['head_sha256'][:12]}"))
     return code
 
 

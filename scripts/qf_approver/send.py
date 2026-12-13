@@ -93,6 +93,7 @@ def send(args):
             action="send", figure=args.figure, invention=client.invention(args.repo, args.figure),
             dest=args.dest, cost_usd=0, item_sha256=item, wrapper="qf-send/1",
         ), args.socket)
+        client.anchor_if_present(reply)
         if not client.approved(reply):
             raise ValueError(client.failure(reply))
         target = args.handoff / args.dest / args.figure / args.sha12

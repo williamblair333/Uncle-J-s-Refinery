@@ -82,12 +82,13 @@ class Channel:
             except Exception:
                 self._stop.wait(1)
 
-    def ask(self, request):
+    def ask(self, request, seq=0, head12="000000000000"):
         if not self.ready.is_set():
             raise OSError("approval channel not ready")
-        code =request["item_sha256"][:12] + "-" + secrets.token_hex(3)
+        code = request["item_sha256"][:12] + "-" + secrets.token_hex(3)
         text = (f'{request["action"]} {code} -> {request["dest"]}, '
-                f'${request["cost_usd"]:.2f}. /approve {code} or /deny {code}')
+                f'${request["cost_usd"]:.2f}. /approve {code} or /deny {code}\n'
+                f'log seq {seq} head {head12}')
         if request["figure"] in text:
             raise ValueError("figure in approval message")
         event = threading.Event()
