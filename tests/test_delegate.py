@@ -1393,3 +1393,20 @@ def test_cancelled_call_finishing_late_does_not_kill_server(monkeypatch):
     assert calls == ["slow", "fast"]
     assert not after.isError and "fast" in after.content[0].text
 
+
+
+@pytest.mark.parametrize("task", ["review", "code", None])
+def test_agy_tool_limit_review_only(tmp_path, monkeypatch, task):
+    options = {}
+
+    def fake(prompt, **kwargs):
+        options.update(kwargs)
+        return {"ok": True}
+
+    monkeypatch.setattr(d, "AGY_REVIEW_MAX_STEPS", 7)
+    out = d.run_agy("hi", cwd=str(tmp_path), model=d.AGY_MODEL, task=task, ask=fake)
+    assert out["ok"] and options
+    if task == "review":
+        assert options["max_tool_steps"] == 7
+    else:
+        assert "max_tool_steps" not in options

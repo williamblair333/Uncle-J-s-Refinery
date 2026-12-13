@@ -15,7 +15,8 @@ Backends, one tool each:
                (Heretic, the ask_local Ollama model) tried in order; it is skipped for
                edits=True or a prompt naming a path, since it cannot read files or run tools.
                DELEGATE_AGY_TIMEOUT defaults to 300 s; DELEGATE_AGY_REVIEW_TIMEOUT defaults
-               to 600 s for task="review". A timeout may include partial_response.
+               to 600 s for task="review". DELEGATE_AGY_REVIEW_MAX_STEPS defaults to 25.
+               A timeout or step limit may include partial_response.
 - ask_codex:   OpenAI Codex CLI (`codex exec --json --ephemeral`) on the ChatGPT login in
                ~/.codex, run inside the agy jail (features/antigravity/agy-jail) with Codex's
                own read-only or workspace-write sandbox nested in it. CODEX_BIN, DELEGATE_CODEX_MODEL
@@ -78,6 +79,7 @@ SERVER_BRANCH = _git_at_load("branch", "--show-current")
 
 AGY_MODEL = os.environ.get("DELEGATE_AGY_MODEL", "gemini-4-hydrogen-medium")
 AGY_TIMEOUT = int(os.environ.get("DELEGATE_AGY_TIMEOUT", "300"))
+AGY_REVIEW_MAX_STEPS = int(os.environ.get("DELEGATE_AGY_REVIEW_MAX_STEPS", "25"))
 AGY_REVIEW_TIMEOUT = int(os.environ.get("DELEGATE_AGY_REVIEW_TIMEOUT", "600"))
 # Claude Code aborts an MCP call that sends "no response or progress for 1800s" (two mtw2 edit jobs
 # lost that way on 2026-11-20). The agy tools ping progress every PING_S while agy runs; when the
@@ -683,6 +685,8 @@ def run_agy(prompt: str, cwd: str | None = None, model: str | None = None,
             continue
         started = time.time()
         kwargs = dict(cwd=cwd, edits=edits, timeout=_agy_timeout(timeout, task), model=m)
+        if task == "review" and AGY_REVIEW_MAX_STEPS is not None:
+            kwargs["max_tool_steps"] = AGY_REVIEW_MAX_STEPS
         if not pace_off and exhausted_starts > max_hops:
             out = _paced("agy quota fallback hop limit reached", _agy_pace_status()["next_start_ok_in"])
         elif pace_off:

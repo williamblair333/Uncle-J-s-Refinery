@@ -29,6 +29,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from pathlib import Path
 
@@ -453,8 +454,11 @@ def changed_since(saved: list[tuple[Path, Path | None]]) -> list[dict]:
 
 
 def ask(prompt: str, agy_bin: str = None, cwd: str = None, edits: bool = False,
-        timeout: int = 300, model: str = None, *, before_launch=None) -> dict:
+        timeout: int = 300, model: str = None, *, before_launch=None,
+        max_tool_steps: int | None = None) -> dict:
     launch_options = {"before_launch": before_launch} if before_launch is not None else {}
+    if max_tool_steps is not None:
+        launch_options["max_tool_steps"] = max_tool_steps
     if not edits:
         return _ask(prompt, agy_bin, cwd, edits, timeout, model, **launch_options)
     errors: list = []
@@ -483,8 +487,56 @@ def ask(prompt: str, agy_bin: str = None, cwd: str = None, edits: bool = False,
     return out
 
 
+def _run_capped(cmd, cwd, env, deadline, max_tool_steps):
+    lines, stderr, seen = [], [], set()
+    step_limit_hit = timed_out = False
+    with subprocess.Popen(cmd, cwd=cwd, env=env, text=True, stdin=subprocess.DEVNULL,
+                          stdout=subprocess.PIPE, stderr=subprocess.PIPE) as child:
+        def expire():
+            nonlocal timed_out
+            if child.poll() is None:
+                timed_out = True
+                child.kill()
+
+        # Drain stderr independently so a full pipe cannot stall stdout.
+        reader = threading.Thread(target=lambda: stderr.append(child.stderr.read()))
+        watchdog = threading.Timer(deadline, expire)
+        watchdog.start()
+        try:
+            reader.start()
+            for line in child.stdout:
+                lines.append(line)
+                if step_limit_hit:
+                    continue
+                try:
+                    step = json.loads(line).get("step_update") or {}
+                except json.JSONDecodeError:
+                    continue
+                if step.get("step_type") != "tool" or step.get("step_index") is None:
+                    continue
+                seen.add(step["step_index"])
+                if len(seen) > max_tool_steps:
+                    step_limit_hit = True
+                    child.terminate()
+                    try:
+                        child.wait(timeout=10)
+                    except subprocess.TimeoutExpired:
+                        child.kill()
+            child.wait()
+        finally:
+            watchdog.cancel()
+            watchdog.join()
+            if child.poll() is None:
+                child.kill()
+            if reader.ident is not None:
+                reader.join()
+    proc = subprocess.CompletedProcess(cmd, child.returncode, "".join(lines), "".join(stderr))
+    return proc, step_limit_hit, timed_out
+
+
 def _ask(prompt: str, agy_bin: str = None, cwd: str = None, edits: bool = False,
-         timeout: int = 300, model: str = None, *, before_launch=None) -> dict:
+         timeout: int = 300, model: str = None, *, before_launch=None,
+        max_tool_steps: int | None = None) -> dict:
     if cwd and not os.path.isdir(cwd):  # subprocess would raise FileNotFoundError, which reads as a missing agy
         return {"ok": False, "error": "cwd_missing", "detail": f"no such directory: {cwd}"}
     agy = agy_bin or os.environ.get("AGY_BIN") or "agy"
@@ -514,7 +566,7 @@ def _ask(prompt: str, agy_bin: str = None, cwd: str = None, edits: bool = False,
                     "detail": f"needs bubblewrap and {JAIL}; refusing to run agy outside the jail"}
     cmd = capped(cmd)
     clear_file: Path | None = None
-    process_timed_out = False
+    step_limit_hit = process_timed_out = False
     try:
         if edits and not agy_bin:
             tf = tempfile.NamedTemporaryFile(
@@ -533,9 +585,12 @@ def _ask(prompt: str, agy_bin: str = None, cwd: str = None, edits: bool = False,
         if before_launch is not None and (refusal := before_launch()) is not None:
             return refusal
         try:
-            # stdin closed: under the delegate MCP server, inherited stdin is the JSON-RPC stream
-            proc = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, timeout=timeout + 60,
-                                  env=env, stdin=subprocess.DEVNULL)
+            if max_tool_steps is not None:
+                proc, step_limit_hit, process_timed_out = _run_capped(cmd, cwd, env, timeout + 60, max_tool_steps)
+            else:
+                # stdin closed: under the delegate MCP server, inherited stdin is the JSON-RPC stream
+                proc = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, timeout=timeout + 60,
+                                      env=env, stdin=subprocess.DEVNULL)
         except FileNotFoundError:
             return {"ok": False, "error": f"agy not found: {agy}"}
         except subprocess.TimeoutExpired as exc:
@@ -633,8 +688,9 @@ def _ask(prompt: str, agy_bin: str = None, cwd: str = None, edits: bool = False,
         recent = ([None] * len(denied) + steps)[len(steps):]
         out["denied"] = [describe_denied(a, s) for a, s in zip(denied, recent)]
         out["usage"] = final.get("usage")
-    if process_timed_out or timed_out:
-        out["error"] = (f"agy did not finish within {timeout + 60}s" if process_timed_out else
+    if step_limit_hit or process_timed_out or timed_out:
+        out["error"] = (f"agy used more than {max_tool_steps} tool steps; stopped. Ask a narrower question."
+                        if step_limit_hit else f"agy did not finish within {timeout + 60}s" if process_timed_out else
                         f"agy hit its print timeout ({timeout}s); the response is partial. "
                         "Split the job into smaller prompts.")
         if partial := out["response"] or "".join(response_deltas).strip():
