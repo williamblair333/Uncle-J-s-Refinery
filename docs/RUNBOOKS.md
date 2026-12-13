@@ -1554,3 +1554,45 @@ protected path, so it changes only by break-glass. Empty it in the same break-gl
 
 `python3 scripts/invention_prepush_install.py uninstall /opt/proj/anatomy-lab` removes only our symlink. By hand:
 `rm /opt/proj/anatomy-lab/.git/hooks/pre-push` after checking with `ls -l` that it points at `invention-prepush.py`.
+
+## Git pre-push hook for push tests
+
+The Claude PreToolUse `push-runs-tests` gate never sees pushes from scripts.
+The Git pre-push hook `scripts/git_prepush_tests.py` runs `scripts/preflight_push_tests.py` for those pushes.
+
+Deletions and commits the remote already has need no tests.
+Any other pushed commit must be the checked-out `HEAD`.
+A pass on a clean `HEAD` leaves a stamp, `preflight-push-tests.ok`, in the Git directory (`git rev-parse --git-dir`).
+The second run for the same clean `HEAD` ends immediately.
+
+### Runbook
+
+#### Get inputs
+
+Start at the repo root. Check for an existing hook with `ls -l .git/hooks/pre-push`.
+
+#### Install
+
+`./install.sh` links the repo's `pre-push` hook to `scripts/git_prepush_tests.py`.
+It keeps any different pre-push hook and prints a warning.
+
+To install by hand, run this from the repo root, only if the `ls -l` above found no `pre-push` hook.
+
+`ln -sT "$PWD/scripts/git_prepush_tests.py" .git/hooks/pre-push`
+
+#### Configure
+
+No configuration is required. `PREFLIGHT_PUSH_BUDGET` sets the time limit for
+`scripts/preflight_push_tests.py` in seconds. The default is 90.
+
+#### Verify
+
+- `ls -l .git/hooks/pre-push` shows the symlink to `scripts/git_prepush_tests.py`.
+- If a selected test fails, the hook refuses the push and prints the tail of the pytest output to stderr.
+
+#### Undo
+
+Run `readlink .git/hooks/pre-push`. Run `rm .git/hooks/pre-push` only if the symlink points to
+`scripts/git_prepush_tests.py`.
+
+To bypass the hook for one push, run `git push --no-verify`. Say why in the PR.

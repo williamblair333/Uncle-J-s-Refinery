@@ -746,6 +746,21 @@ if [[ -d "$STACK_ROOT/.git" ]]; then
         "$STACK_ROOT/scripts/jscrub/precommit-scan.sh"
     ln -sfn "$_PRECOMMIT_SRC" "$_PRECOMMIT_DEST"
     ok "pre-commit hook installed (session-end docs gate + jscrub staged scan)"
+
+    # Pre-push hook (q70, always installed): runs the push tests for pushes made from
+    # scripts, which the Claude PreToolUse gate never sees. An existing different
+    # pre-push hook is kept, with a warning.
+    _PREPUSH_SRC="$STACK_ROOT/scripts/git_prepush_tests.py"
+    _PREPUSH_DEST="$STACK_ROOT/.git/hooks/pre-push"
+    if [[ "$_PREPUSH_DEST" -ef "$_PREPUSH_SRC" ]]; then
+        ok "pre-push hook already installed (push tests)"
+    elif [[ -e "$_PREPUSH_DEST" || -L "$_PREPUSH_DEST" ]]; then
+        warn "existing pre-push hook preserved: $_PREPUSH_DEST (push tests NOT wired; see docs/RUNBOOKS.md)"
+    elif chmod +x "$_PREPUSH_SRC" && ln -sT "$_PREPUSH_SRC" "$_PREPUSH_DEST"; then
+        ok "pre-push hook installed (push tests)"
+    else
+        warn "could not install pre-push hook: $_PREPUSH_DEST"
+    fi
 else
     ok "skipped post-merge hook (.git directory absent)"
 fi
