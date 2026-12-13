@@ -86,6 +86,8 @@ def _covered(words: list[str], prefixes: list[str]) -> str | None:
 # without asking agy to run it. A sentence ends at . ! ? followed by space, or at a line end.
 _ITEM = re.compile(r"\s*(?:\(?\d{1,3}[.)]|\(?[A-Za-z][.)]|[-*])\s+")
 _SENTENCE_END = re.compile(r"[.!?](?=\s|$)|\n")
+_REQUEST_FORM = re.compile(r"\b(?:(?:can|could|would|will)\s+you|please|I['’]?d\s+like\s+you\s+to|go\s+ahead\s+and)\b",
+                           re.I)
 
 
 def _question_about(prompt: str, start: int, end: int) -> bool:
@@ -98,6 +100,8 @@ def _question_about(prompt: str, start: int, end: int) -> bool:
     sentence = prompt[begin:stop.start()]
     if item := _ITEM.match(sentence):
         sentence = sentence[item.end():]
+    if _REQUEST_FORM.search(prompt[begin:end]):
+        return False  # "Can you run `x`?", "Please run `x`?": a polite request is still a request
     return not re.match(r"\s*[Rr]un\b", sentence)  # "Run `x` and tell me: does it work?" still asks
 
 

@@ -208,6 +208,13 @@ def test_numbered_questions_about_commands_are_not_run_requests(brief, tmp_path)
     "(2) Run: rm -rf build\n",
     "A. run `git push origin x` and say what it prints\n",
     "Run `curl x` and tell me: does it work?\n",
+    # manager review r1: a polite request phrased as a question is still a request
+    "Can you run `curl x` and tell me if it passes?\n",
+    "Could you please run `rm -rf build`?\n",
+    "Please run `git push origin x`?\n",
+    "Would you execute this: run `curl -X POST x`?\n",
+    "I'd like you to run `git checkout main`, ok?\n",
+    "2. Go ahead and run `rm -rf build`?\n",
 ])
 def test_numbered_run_steps_are_still_requests(brief, tmp_path):
     assert bl.run_requests(brief)
