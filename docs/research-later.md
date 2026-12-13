@@ -7,13 +7,16 @@ The order of work is in `docs/PRIORITIES.md`; rank a new topic there when you ad
 - **Telegram from the command line, as `just` recipes** (added 2026-12-13). Setting up the QF
   approval bot took William several phone and terminal round trips: BotFather `/newbot`, pasting
   the token in vim, `/start`, a long getUpdates one-liner he couldn't copy-paste over SSH and tmux.
-  Goal: just recipes (not built yet) for the routine parts, e.g. find a chat id for a bot,
-  send a test message, check a bot's token (getMe), list webhooks/updates, and rotate a token,
-  with tokens read from root- or user-only files and never put on a command line. Open question: can
-  bot creation itself skip the phone? BotFather only takes chat messages, but a user-account
-  client (MTProto, e.g. Telethon, logged in once as William) can send `/newbot` to BotFather
-  from the CLI. Weigh that against holding a full user-account session on disk. Covers the gateway
-  bot and the qf-approver bot (repo-wide). Related: the "watched run" helper below.
+  Goal (William): ALL Telegram work from the CLI, through just recipes (none built yet). That
+  covers the whole bot lifecycle (create, rename, set description/commands/picture, rotate the
+  token, delete) and day-to-day upkeep (find a chat id, check a token with getMe, send a test
+  message, list updates and webhooks, list which bots exist and which service uses each). Tokens
+  stay in root- or user-only files, never on a command line. Lifecycle steps go through BotFather,
+  which only takes chat messages, so they need a user-account client (MTProto, e.g. Telethon,
+  logged in once as William) that talks to BotFather from the CLI. Weigh that against holding a
+  full user-account session on disk (where it lives, who can read it, how to revoke it). Covers
+  every bot we run: the gateway bot, the qf-approver bot, and any new one. Related: the
+  "watched run" helper below.
 
 - **Private download experiment** (added 2026-12-11). Parked. Research write-up and open
   questions are in the gitignored private folder (`review/`, see the 12-11 memory note).

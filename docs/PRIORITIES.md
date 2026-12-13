@@ -44,9 +44,10 @@ still held to that bar as it gets built.
 5. **Watched-run helper.** One script for commands William runs himself, so he never pastes
    output and the session knows when the command ends and whether it failed. Also check
    whether the Gitea `.api-token` was meant to become read-only. Same goal, added 2026-12-13:
-   `just tg-...` recipes for Telegram bot chores (chat id, getMe, test send, token rotation),
-   so a bot setup never needs a long one-liner pasted over SSH; plus whether bot creation
-   can run from the CLI through a user-account client.
+   all Telegram work from the CLI as just recipes: create, maintain and delete bots, plus the
+   daily chores (chat id, token check, test send, token rotation), so nothing needs the phone or
+   a long one-liner pasted over SSH. Bot lifecycle needs a user-account client talking to
+   BotFather; weigh holding that session on disk.
    *(research-later: One shared "watched run" helper; Telegram from the command line.)*
 6. **Why Heretic can't see past chats.** Small. Find out whether its chat-history search is a
    real tool reading the wrong store, or a made-up lookup. A made-up tool call is an
