@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import re
+import shlex
 import sys
 from pathlib import Path
 
@@ -215,6 +216,22 @@ def summary(project: Path | str, top: int = 5) -> str:
     return "\n".join(lines)
 
 
+def oneline(project: Path | str, top: int = 3) -> str:
+    """The SessionStart form of summary(): one line, top gap ids, and the command for the full list.
+
+    q63 item 5: the multi-line summary cost ~1 KB in 88% of sessions (#564). The gap descriptions and the
+    mtw2 ordering rule (2026-11-01) stay one command away; the rule's ask stays in the line.
+    """
+    project_path = Path(project).resolve()
+    first, *rest = summary(project_path, top=top).splitlines() or [""]
+    ids = [ln.strip()[2:].split(" [", 1)[0] for ln in rest if ln.startswith("  - ")]
+    if not ids:
+        return first
+    command = f"python3 {shlex.quote(str(Path(__file__).resolve()))} --all {shlex.quote(str(project_path))}"
+    return (f"{first} · top gaps: {', '.join(ids)} · say which gap your next item moves"
+            f" · full list: {command}")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("project", nargs="?", default=".", help="project directory")
@@ -228,6 +245,9 @@ def main() -> int:
         action="store_true",
         help="print summary (default)",
     )
+    parser.add_argument("--all", action="store_true", help="summary listing every open gap, not the top 5")
+    parser.add_argument("--oneline", action="store_true",
+                        help="one line: counts, top 3 gap ids and the command for the full list (SessionStart)")
     args = parser.parse_args()
 
     project = Path(args.project).resolve()
@@ -243,8 +263,11 @@ def main() -> int:
                 print(p)
             return 1
         return 0
+    elif args.oneline:
+        print(oneline(project))
+        return 0
     else:
-        print(summary(project))
+        print(summary(project, top=None if args.all else 5))
         return 0
 
 

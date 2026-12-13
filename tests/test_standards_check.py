@@ -252,3 +252,38 @@ def test_repo_standards_md_parses_and_validates():
     # merged unnoticed; every session start then printed "cannot parse STANDARDS.md".
     data = sc.load(REPO)
     assert sc.validate(data, REPO) == []
+
+
+# q63 item 5: the SessionStart notice was ~1 KB in 88% of sessions (#564). It is now one line, with the
+# full list one command away, and that command is in the line itself.
+def test_oneline_is_one_line_with_top_three_and_the_full_list_command(tmp_path):
+    out = sc.oneline(project(tmp_path))
+    assert "\n" not in out
+    assert out.startswith("standards: 3 open of 4 (phase: early QA)")
+    assert "top gaps: bench-per-system, one-command-run, crash-capture" in out
+    assert "say which gap your next item moves" in out
+    command = out.split("full list: ", 1)[1]
+    listed = subprocess.run(command, shell=True, capture_output=True, text=True, timeout=30)
+    assert listed.returncode == 0, listed.stderr
+    assert "crash-capture [" in listed.stdout and "bench-per-system [" in listed.stdout
+
+
+def test_oneline_problems_and_missing_file_stay_one_line(tmp_path):
+    assert "\n" not in sc.oneline(project(tmp_path, files=()))
+    assert "false claim" in sc.oneline(project(tmp_path, files=()))
+    assert "\n" not in sc.oneline(tmp_path / "nowhere")
+
+
+def test_full_list_shows_every_gap(tmp_path):
+    out = sc.summary(project(tmp_path), top=None)
+    assert all(g in out for g in ("bench-per-system", "one-command-run", "crash-capture"))
+
+
+def test_session_start_hook_prints_one_standards_line(tmp_path):
+    hook = Path(__file__).resolve().parents[1] / "features/product-quality/hooks/product-md-check.sh"
+    p = project(tmp_path)
+    (p / "PRODUCT.md").write_text("x\n")
+    subprocess.run(["git", "init", "-q"], cwd=p, check=True)
+    out = subprocess.run(["bash", str(hook)], cwd=p, capture_output=True, text=True, timeout=60).stdout
+    standards = [ln for ln in out.splitlines() if ln.startswith("standards:") or ln.startswith("  ")]
+    assert len(standards) == 1, out
