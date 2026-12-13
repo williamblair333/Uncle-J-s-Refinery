@@ -434,7 +434,17 @@ RUNBOOK_SCHEDULE_MARKER = re.compile(
     r"(?<![\w-])--install-cron(?![\w-])",
     re.IGNORECASE,
 )
-RUNBOOK_CRONTAB = re.compile(r"\bcrontab\b", re.IGNORECASE)
+# q73: a crontab COMMAND (it installs or edits a schedule), not the bare word: a
+# `crontab*)` case pattern, a 'crontab.bak' name or prose ("edit the crontab") is no
+# schedule. Command position = line start, after shell/quote/list punctuation, or
+# after sudo; then end of line, a closing quote/bracket/separator, an argument, or a
+# call (a Python `crontab("-", table)` wrapper). `crontab -l` alone only reads.
+RUNBOOK_CRONTAB = re.compile(
+    r"""(?:^\s*|[;&|(`'"=\[,{:]\s*|\bsudo\s+(?:-\S+\s+)*)crontab
+        (?!\s+-l\b|\(\s*['"]-l['"]\s*\))
+        (?=\s*$|\s*['"`)\],;|&]|\s+[^\s#*?)]|\()""",
+    re.IGNORECASE | re.VERBOSE | re.MULTILINE,
+)
 RUNBOOK_CRON_LABEL = re.compile(r"(?<=\S)[ \t]+#[ \t]+uncle-j-[\w-]+[ \t]*$")
 RUNBOOK_CRON = re.compile(
     rf"(?<![\w*/,.@-])(?:{CRON_EXPRESSION}|"
