@@ -1491,6 +1491,47 @@ def test_runbook_ignores_existing_script_schedule_mentions(tmp_path: Path, comma
     assert len(posts) == 1
 
 
+# q73: the gate fired on any added line with the word "crontab" (#600: a `crontab*)`
+# case pattern in a guard). Only a crontab command invocation counts as a schedule.
+@pytest.mark.parametrize("content", [
+    'case "$b" in\n  crontab*) return 0 ;;\nesac\n',
+    "Never edit the crontab by hand; see the crontab section.\n",
+    "PROTECTED = ('crontab.bak', 'crontab*')\n",
+    "listing = crontab(\"-l\")\n",
+    "current=$(crontab -l 2>/dev/null || true)\n",
+    "bin=\"$(command -v crontab 2>/dev/null || true)\"\n",
+])
+def test_runbook_ignores_crontab_word_without_command(tmp_path: Path, content: str, open_runbook) -> None:
+    clone, _ = _make_repo_with_branch(tmp_path, {"lib/guard.txt.in": content})
+    proc, posts = open_runbook(clone)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert len(posts) == 1
+
+
+@pytest.mark.parametrize("content", [
+    "crontab -l | { cat; echo \"$line\"; } | crontab -\n",
+    "printf '%s\\n' \"$x\" | crontab -\n",
+    "sudo crontab -u bill /tmp/new\n",
+    "subprocess.run([\"crontab\", tmp], check=True)\n",
+    "Run `crontab -e` and add the line.\n",
+    "install: crontab ops/jobs.cron\n",
+    "write = crontab(\"-\", expected)\n",
+    # manager review r1: wrappers and a path still name the crontab command
+    "/usr/bin/crontab /tmp/t\n",
+    "env crontab -\n",
+    "command crontab -\n",
+    "nohup crontab f\n",
+    "printf x | xargs crontab\n",
+    "sudo -u bill nice -n 5 /usr/bin/crontab -\n",
+    "timeout 5s env -i A=b crontab -\n",
+])
+def test_runbook_still_flags_crontab_commands(tmp_path: Path, content: str, open_runbook) -> None:
+    clone, _ = _make_repo_with_branch(tmp_path, {"lib/guard.txt.in": content})
+    proc, posts = open_runbook(clone)
+    assert proc.returncode == 1 and "lib/guard.txt.in (schedule)" in proc.stdout, proc.stdout
+    assert not posts
+
+
 def test_runbook_recognizes_only_trailing_case_sensitive_cron_label(tmp_path: Path, open_runbook) -> None:
     clone, _ = _make_repo_with_branch(tmp_path, {"jobs": "entry '0 3 * * * tool # uncle-j-foo'\n"})
     proc, posts = open_runbook(clone)

@@ -434,7 +434,24 @@ RUNBOOK_SCHEDULE_MARKER = re.compile(
     r"(?<![\w-])--install-cron(?![\w-])",
     re.IGNORECASE,
 )
-RUNBOOK_CRONTAB = re.compile(r"\bcrontab\b", re.IGNORECASE)
+# q73: a crontab COMMAND (it installs or edits a schedule), not the bare word: a
+# `crontab*)` case pattern, a 'crontab.bak' name or prose ("edit the crontab") is no
+# schedule. Command position = line start or after shell/quote/list punctuation,
+# optionally behind wrappers (sudo, env, command, nohup, nice, timeout, xargs, stdbuf,
+# exec) and a path (/usr/bin/crontab); then end of line, a closing quote/bracket/separator, an argument, or a
+# call (a Python `crontab("-", table)` wrapper). `crontab -l` alone only reads.
+# A command wrapper and its options: `sudo -u x`, `env -i A=b`, `nice -n 5`, `timeout 5s`.
+CRONTAB_WRAPPER = (
+    r"(?:(?:sudo|env|command(?!\s+-[vV]\b)|exec|nohup|nice|timeout|xargs|stdbuf)"
+    r"(?:\s+(?:-\w(?:\s+[\w.@-]+)?|--?[\w-]+(?:=\S*)?|\w+=\S*|\d+[smhd]?))*\s+)"
+)
+RUNBOOK_CRONTAB = re.compile(
+    r"""(?:(?:^\s*|[;&|(`'"=\[,{:]\s*)(?:""" + CRONTAB_WRAPPER + r""")*|\b(?:""" + CRONTAB_WRAPPER + r""")+)
+        (?:(?:/[\w.-]+)*/)?crontab
+        (?!\s+-l\b|\(\s*['"]-l['"]\s*\))
+        (?=\s*$|\s*['"`)\],;|&]|\s+[^\s#*?)]|\()""",
+    re.IGNORECASE | re.VERBOSE | re.MULTILINE,
+)
 RUNBOOK_CRON_LABEL = re.compile(r"(?<=\S)[ \t]+#[ \t]+uncle-j-[\w-]+[ \t]*$")
 RUNBOOK_CRON = re.compile(
     rf"(?<![\w*/,.@-])(?:{CRON_EXPRESSION}|"
