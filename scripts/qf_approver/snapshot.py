@@ -77,7 +77,10 @@ def checked_head(gitea, slug, auth, commit):
         # Gitea Actions writes target_url relative ("/bill/anatomy-lab/actions/runs/2075/jobs/8030", seen on
         # anatomy-lab PR #26, 2026-12-13); accept that or the absolute form, under this repo's runs only.
         path = url[len(gitea):] if url.startswith(gitea + "/") else url
-        return path.startswith(f"/{slug}/actions/runs/") and ".." not in path.split("/")
+        # No `..`, no percent-escapes (an encoded `..`), and nothing ahead of the runs path (`?`/`#` tricks
+        # can't move it, since the prefix must come first).
+        return (path.startswith(f"/{slug}/actions/runs/") and ".." not in path.split("/")
+                and "%" not in path and "//" not in path)
 
     for context in CONTEXTS:
         mine = [s for s in statuses if isinstance(s, dict) and s.get("context") == context]

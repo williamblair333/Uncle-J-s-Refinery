@@ -193,11 +193,15 @@ def test_relative_actions_target_url_is_ci(demo):
     assert take(demo)
 
 
-@pytest.mark.parametrize("url", ["/o/other/actions/runs/7", "o/r/actions/runs/7", "//evil/o/r/actions/runs/7",
-                                 "/o/r/actions/runs/../../x"])
-def test_relative_target_url_other_repo_refused(demo, url):
+@pytest.mark.parametrize("url", [
+    "/o/other/actions/runs/7", "/x/r/actions/runs/7", "o/r/actions/runs/7", "//evil/o/r/actions/runs/7",
+    "/o/r/actions/runs/../../x", "/o/r/actions/runs/%2e%2e/%2e%2e/x", "/o/other/x?/o/r/actions/runs/7",
+    "/o/other/x#/o/r/actions/runs/7", "http://evil.example/o/r/actions/runs/7", "{gitea}.evil/o/r/actions/runs/7",
+    "{gitea}/o/other/actions/runs/7", "{gitea}//o/r/actions/runs/7",
+])
+def test_target_url_not_this_repos_runs_refused(demo, url):
     for s in demo.statuses:
-        s["target_url"] = url
+        s["target_url"] = url.replace("{gitea}", demo.gitea)
     assert "not from CI" in refused(demo)
 
 
