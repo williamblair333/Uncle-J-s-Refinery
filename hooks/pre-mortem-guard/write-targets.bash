@@ -369,6 +369,79 @@ check_context_parent() {
   return 2
 }
 
+# q74 r2 (manager review): an ln behind another spelling (/usr/bin/ln, \ln) or a
+# wrapper (command, env, sudo, timeout, nice, nohup, stdbuf, exec, builtin) is still
+# an ln. ln carried by xargs/find/parallel, and cp -s / --symbolic-link, make links
+# the parser can't map: they set link_unknown. Returns 0 when it handled a link
+# command (the caller then treats the command as unsupported, as before).
+link_word() {
+  REPLY=${1#\\}
+  REPLY=${REPLY##*/}
+}
+
+check_link_command() {
+  local word
+  while (( $# )); do
+    link_word "$1"
+    case "$REPLY" in
+      ln|link) shift; record_links "$@"; return 0 ;;
+      command|builtin|exec|nohup)
+        shift
+        while [[ "${1-}" == -* ]]; do shift; done ;;
+      env)
+        shift
+        while (( $# )) && [[ "$1" == -* || "$1" == *=* ]]; do
+          case "$1" in -u|-C|-S|--unset|--chdir|--split-string) shift ;; esac
+          (( $# )) && shift
+        done ;;
+      sudo)
+        shift
+        while [[ "${1-}" == -* ]]; do
+          case "$1" in -u|-g|-h|-p|-C|-D|-r|-t|-U|-T) shift ;; esac
+          (( $# )) && shift
+        done ;;
+      nice)
+        shift
+        case "${1-}" in
+          -n|--adjustment) shift; (( $# )) && shift ;;
+          -[0-9]*|-n?*|--adjustment=*) shift ;;
+        esac ;;
+      timeout)
+        shift
+        while [[ "${1-}" == -* ]]; do
+          case "$1" in -s|-k|--signal|--kill-after) shift ;; esac
+          (( $# )) && shift
+        done
+        (( $# )) && shift ;;
+      stdbuf)
+        shift
+        while [[ "${1-}" == -* ]]; do
+          case "$1" in -i|-o|-e) shift ;; esac
+          (( $# )) && shift
+        done ;;
+      xargs|parallel|find)
+        shift
+        for word; do
+          link_word "$word"
+          if [[ "$REPLY" == ln || "$REPLY" == link ]]; then link_unknown=1; return 0; fi
+        done
+        return 1 ;;
+      cp)
+        shift
+        for word; do
+          [[ "$word" == -- ]] && break
+          if [[ "$word" == --symbolic-link || "$word" =~ ^-[a-zA-Z]*s[a-zA-Z]*$ ]]; then
+            link_unknown=1
+            return 0
+          fi
+        done
+        return 1 ;;
+      *) return 1 ;;
+    esac
+  done
+  return 1
+}
+
 # Return 0 for an enumerated command, 1 for unsupported syntax. Append every
 # write operand, including the source names removed by mv.
 command_write_targets() {
@@ -376,6 +449,7 @@ command_write_targets() {
   local -a files=()
   local inplace=0 options=1
   [[ $# -gt 0 ]] || return 0
+  check_link_command "$@" && return 1
   shift
   case "$command" in
     :|true|false|echo|cat) return 0 ;;
@@ -487,7 +561,6 @@ command_write_targets() {
           if [[ -n "$backup" ]]; then targets+=("$word$backup"); fi
         done
       fi ;;
-    ln|link) record_links "$@"; return 1 ;;
     *) segment_writes_nothing "$command" "$@" ;;
   esac
 }
@@ -525,6 +598,14 @@ scan_write_targets() {
   link_unknown=0
   wrote=0
   while [[ -n "$remaining" ]]; do
+    # q74 r2: a background `&` ends the command before it (so an ln there is
+    # recorded), then the scan stops: what runs alongside it isn't ordered.
+    if [[ "$remaining" == '&'* && "$remaining" != '&&'* && "$remaining" != '&>'* ]]; then
+      if (( ${#args[@]} || ${#targets[@]} )); then
+        finish_write_segment '&' || return "$?"
+      fi
+      return 1
+    fi
     case "$remaining" in
       $'\n'*|';'*|'&&'*|'|'*)
         separator=${remaining:0:1}

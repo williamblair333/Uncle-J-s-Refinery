@@ -473,6 +473,21 @@ SAME_COMMAND_LINK_BLOCK = [
     # an ln the scan can't read, followed by a write, can't be proven safe
     ("glob-target",        "ln -s /opt/proj/x/scrip[t]s /tmp/q74/l; echo y > /tmp/q74/l/a.txt"),
     ("unknown-option",     "ln -s --suffix=.b /opt/proj/x/scripts /tmp/q74/l; echo y > /tmp/q74/l/a.txt"),
+    # manager review r1: the ln command word in other spellings and wrappers
+    ("abs-ln",             "/usr/bin/ln -s /opt/proj/x/scripts /tmp/q74/l; echo y > /tmp/q74/l/a.txt"),
+    ("backslash-ln",       "\\ln -s /opt/proj/x/scripts /tmp/q74/l; echo y > /tmp/q74/l/a.txt"),
+    ("command-ln",         "command ln -s /opt/proj/x/scripts /tmp/q74/l; echo y > /tmp/q74/l/a.txt"),
+    ("env-ln",             "env ln -s /opt/proj/x/scripts /tmp/q74/l; echo y > /tmp/q74/l/a.txt"),
+    ("env-var-ln",         "env -i A=b ln -s /opt/proj/x/scripts /tmp/q74/l; echo y > /tmp/q74/l/a.txt"),
+    ("sudo-ln",            "sudo ln -s /opt/proj/x/scripts /tmp/q74/l; echo y > /tmp/q74/l/a.txt"),
+    ("sudo-u-ln",          "sudo -u bill ln -s /opt/proj/x/scripts /tmp/q74/l; echo y > /tmp/q74/l/a.txt"),
+    ("timeout-ln",         "timeout 5 ln -s /opt/proj/x/scripts /tmp/q74/l; echo y > /tmp/q74/l/a.txt"),
+    ("nice-nohup-ln",      "nice -n 5 nohup ln -s /opt/proj/x/scripts /tmp/q74/l; echo y > /tmp/q74/l/a.txt"),
+    ("xargs-ln",           "echo /opt/proj/x/scripts | xargs -I{} ln -s {} /tmp/q74/l; echo y > /tmp/q74/l/a.txt"),
+    ("find-exec-ln",       "find /opt/proj/x -name scripts -exec ln -s {} /tmp/q74/l \\; ; echo y > /tmp/q74/l/a.txt"),
+    ("bg-amp",             "ln -s /opt/proj/x/scripts /tmp/q74/l & echo y > /tmp/q74/l/a.txt"),
+    ("cp-rs",              "cp -rs /opt/proj/x/scripts /tmp/q74/d; echo y > /tmp/q74/d/x.sh.txt"),
+    ("cp-symbolic-link",   "cp --symbolic-link /opt/proj/x/scripts/a.sh /tmp/q74/f; echo y > /tmp/q74/f"),
 ]
 
 
