@@ -81,11 +81,31 @@ def _covered(words: list[str], prefixes: list[str]) -> str | None:
     return None
 
 
+# q64 (12-06): review briefs ask numbered questions about commands ("(2) If a script does run `git push`,
+# is the hook skipped?"). A sentence that ends in "?" and doesn't start with "Run" names a command
+# without asking agy to run it. A sentence ends at . ! ? followed by space, or at a line end.
+_ITEM = re.compile(r"\s*(?:\(?\d{1,3}[.)]|\(?[A-Za-z][.)]|[-*])\s+")
+_SENTENCE_END = re.compile(r"[.!?](?=\s|$)|\n")
+
+
+def _question_about(prompt: str, start: int, end: int) -> bool:
+    begin = 0
+    for b in _SENTENCE_END.finditer(prompt, 0, start):
+        begin = b.end()
+    stop = _SENTENCE_END.search(prompt, end)
+    if not stop or prompt[stop.start()] != "?":
+        return False
+    sentence = prompt[begin:stop.start()]
+    if item := _ITEM.match(sentence):
+        sentence = sentence[item.end():]
+    return not re.match(r"\s*[Rr]un\b", sentence)  # "Run `x` and tell me: does it work?" still asks
+
+
 def run_requests(prompt: str) -> list[str]:
     found = []
     for rx in (_RUN, _RUN_TICK):
         for m in rx.finditer(prompt):
-            if not _negated(prompt, m.start()):
+            if not _negated(prompt, m.start()) and not _question_about(prompt, m.start(), m.start(1)):
                 found.append(m.group(1))
     return found
 
