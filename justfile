@@ -377,6 +377,12 @@ pr-merge-when-ready +prs:
 host-report *args:
     python3 scripts/host_report.py "$@"
 
+# dry run of the retirement checklist (docs/RETIREMENT.md) for one project; changes nothing
+# usage: just retire <project-dir> [--name N] [--no-forge]
+[positional-arguments]
+retire *args:
+    python3 scripts/retire_check.py --check "$@"
+
 # preview merged worktree cleanup (pass --apply to remove)
 [positional-arguments]
 worktree-cleanup *args:
