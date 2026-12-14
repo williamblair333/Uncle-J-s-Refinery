@@ -40,6 +40,14 @@ The file passed with `--settings` sets `CLAUDE_CODE_ATTRIBUTION_HEADER=0`. A gui
 | `LOCAL_CLAUDE_PORT` | `8094` |
 | `LOCAL_CLAUDE_CTX` | `131072` |
 | `LOCAL_CLAUDE_LOG` | `state/local-claude.jsonl` (relative to the repo root) |
+| `LOCAL_CLAUDE_APPROVAL_GATE` | `enforce` (`audit` logs only, `off` leaves it out) |
+
+The launcher registers the approval gate (`docs/approval-gate.md`) in its `--settings`
+file, so a local-claude session can't act on an "approval" it read in the agent room, an
+inbox or a handoff: the gate denies the write and says to ask William in the session.
+Heretic is the model that acted on a room-only approval in the 12-08 parity run.
+Check: `cat state/local-claude-settings.json` shows the `PreToolUse` entry.
+Undo: `LOCAL_CLAUDE_APPROVAL_GATE=off just local-claude`.
 
 ## Limits
 

@@ -88,9 +88,20 @@ ensure_proxy() {
 # prompt cache (up to 90% slower). It only honours the switch from a settings file, not
 # the shell, so pass one with --settings (merged over ~/.claude/settings.json; hooks stay).
 SETTINGS="$PROJ_ROOT/state/local-claude-settings.json"
+# The approval gate (docs/approval-gate.md) blocks here, not just audits: Heretic is the
+# model that acted on a room-only "approval" (parity, 12-08). LOCAL_CLAUDE_APPROVAL_GATE=audit
+# logs instead; =off leaves it out.
+GATE_MODE="${LOCAL_CLAUDE_APPROVAL_GATE:-enforce}"
 write_settings() {
     mkdir -p "$PROJ_ROOT/state"
-    printf '{"env": {"CLAUDE_CODE_ATTRIBUTION_HEADER": "0"}}\n' >"$SETTINGS"
+    GATE_MODE="$GATE_MODE" GATE="$PROJ_ROOT/hooks/guardrails/approval-gate.py" python3 -c '
+import json, os, shlex
+s = {"env": {"CLAUDE_CODE_ATTRIBUTION_HEADER": "0"}}
+mode = os.environ["GATE_MODE"]
+if mode != "off":
+    cmd = "APPROVAL_GATE_MODE=" + shlex.quote(mode) + " python3 " + shlex.quote(os.environ["GATE"])
+    s["hooks"] = {"PreToolUse": [{"matcher": "*", "hooks": [{"type": "command", "command": cmd}]}]}
+print(json.dumps(s))' >"$SETTINGS"
 }
 
 run_claude() {
