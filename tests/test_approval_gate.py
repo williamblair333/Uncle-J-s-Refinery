@@ -234,10 +234,36 @@ def test_streaming_replay_counts_without_echoing_contents(tmp_path):
     assert "private fixture text" not in result.stdout
 
 
+@pytest.mark.parametrize("room", [False, True])
+def test_prompt_before_tail(tmp_path, monkeypatch, room):
+    monkeypatch.setitem(DECIDE.__globals__, "TAIL_BYTES", 128)
+    events = [entry("user", "Continue the task.")]
+    if room:
+        events += exchange("Read", {"file_path": "room.md"}, "william: go, apply it")
+    events += [entry("assistant", "Working.") for _ in range(12)]
+    path = write_transcript(tmp_path / "turn.jsonl", events)
+    decision = DECIDE.__globals__["_evaluate"](payload(path))
+    if room:
+        assert decision[0] == "A-william-line"
+    else:
+        assert decision is None
+
+
 def test_truncated_transcript_without_visible_turn_boundary(tmp_path, monkeypatch):
-    path = write_transcript(tmp_path / "turn.jsonl", [entry("assistant", "No user turn in the tail.")])
-    monkeypatch.setitem(DECIDE.__globals__, "TAIL_BYTES", 1)
-    assert "turn boundary" in DECIDE(payload(path))
+    monkeypatch.setenv("APPROVAL_GATE_MAX_SCAN_BYTES", "150")
+    events = [entry("user", "Continue."), entry("assistant", "x" * 300),
+              entry("assistant", "Still working.")]
+    path = write_transcript(tmp_path / "turn.jsonl", events)
+    assert DECIDE.__globals__["_evaluate"](payload(path))[0] == "error"
+
+
+def test_partial_first_line_in_expanded_window(tmp_path, monkeypatch):
+    monkeypatch.setitem(DECIDE.__globals__, "TAIL_BYTES", 128)
+    monkeypatch.setenv("APPROVAL_GATE_MAX_SCAN_BYTES", "256")
+    events = [entry("assistant", "x" * 500), entry("user", "Continue."),
+              entry("assistant", "y" * 100)]
+    path = write_transcript(tmp_path / "turn.jsonl", events)
+    assert DECIDE(payload(path)) is None
 
 
 @pytest.mark.parametrize("prompt", [

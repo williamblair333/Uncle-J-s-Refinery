@@ -39,6 +39,12 @@ numbers (see Verify). To register it, add a PreToolUse entry to `~/.claude/setti
 
 ### Configure
 
+`APPROVAL_GATE_MAX_SCAN_BYTES` caps how far back the gate reads a transcript
+(default 64 MiB). For a mutation whose tail holds no human prompt, the gate
+doubles the window until it finds one, reaches the file start or hits the cap.
+Only past the cap does it report rule `error`. Invalid or non-positive values use
+the default.
+
 `APPROVAL_GATE_MODE` defaults to `audit`. Leave it unset for the first day. The hook
 allows every call and logs each would-be denial, including payload and transcript
 errors (rule `error`). A failed append produces a warning on stderr and allows the call.
