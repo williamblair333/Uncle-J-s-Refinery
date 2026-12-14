@@ -273,8 +273,13 @@ def test_internal_error_denies_instead_of_failing_open(monkeypatch, capsys):
 
 
 @pytest.mark.parametrize("tool", ["Read", "Bash"])
-def test_shipped_roots_deny_handoff(tool):
-    path = "/home/bill/qf-handoff/attorney/x/abc/sheet.html"
+@pytest.mark.parametrize("path", [
+    "/home/bill/qf-handoff/attorney/x/abc/sheet.html",
+    # q80 r2: setup --undo / --archive-handoff move copies here; the archive is guarded the same way.
+    "/home/bill/qf-handoff-archive/20261214T054159.1/attorney/x/abc/sheet.html",
+    "/home/bill/qf-handoff-archive/20261214T054159.1.sha256",
+])
+def test_shipped_roots_deny_handoff(tool, path):
     inputs = {"file_path": path} if tool == "Read" else {"command": f"cat {path}"}
     call = {"tool_name": tool, "tool_input": inputs, "cwd": "/"}
     deny, rule, _ = guard.decide(call, guard.load_roots(REAL_ROOTS))
