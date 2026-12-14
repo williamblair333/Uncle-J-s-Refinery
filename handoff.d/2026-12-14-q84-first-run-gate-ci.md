@@ -4,3 +4,5 @@
   the runner doesn't set CI and the guard needs another signal (e.g. GITEA_ACTIONS).
 - Residual: job image mx-25 != brief image; network=none isn't enforced in --here. STANDARDS clean-machine-gate
   can move once main's run is green.
+- r2 lesson (worker): the clean-machine job failed on the gate's own dependency. Test the gate itself with
+  its imports hidden, not only the project it checks.

@@ -24,7 +24,10 @@ import tempfile
 import time
 from pathlib import Path
 
-import yaml
+try:
+    import yaml
+except ImportError:  # a clean machine (the CI job image) may not have PyYAML: use the stdlib subset below
+    yaml = None
 
 DEFAULT_IMAGE = "debian:bookworm-slim"
 REPORT_DIR = ".first-run-gate"
@@ -39,6 +42,82 @@ def run(cmd: list[str], timeout: int = 900) -> subprocess.CompletedProcess:
     return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
 
 
+def _scalar(text: str):
+    text = text.strip()
+    if len(text) >= 2 and text[0] == text[-1] and text[0] in "'\"":
+        return text[1:-1]
+    if re.fullmatch(r"-?[0-9]+", text):
+        return int(text)
+    if text in ("true", "false"):
+        return text == "true"
+    if text in ("", "null", "~"):
+        return None
+    if text[0] in "[{&*!|>%@`":
+        raise ValueError(f"unsupported without PyYAML: {text[:40]!r}")
+    return text
+
+
+def _split_pair(text: str):
+    key, sep, value = text.partition(": ")
+    if not sep and text.endswith(":"):
+        key, sep, value = text[:-1], ":", ""
+    if not sep or not re.fullmatch(r"[A-Za-z_][\w-]*", key):
+        return None
+    return key, value
+
+
+def simple_yaml(block: str):
+    """The YAML a verify block uses, without PyYAML: nested mappings, lists of scalars, and list items that are
+    one-key mappings. Anything else (flow style, anchors, multi-line strings, quotes with ': ') raises
+    ValueError, so the gate says BLOCKED instead of guessing."""
+    lines = []
+    for raw in block.splitlines():
+        if not raw.strip() or raw.lstrip().startswith("#"):
+            continue
+        if "\t" in raw[: len(raw) - len(raw.lstrip())]:
+            raise ValueError("tab indentation")
+        if " #" in raw and raw.count('"') + raw.count("'") == 0:
+            raw = raw.split(" #", 1)[0].rstrip()
+        lines.append((len(raw) - len(raw.lstrip(" ")), raw.strip()))
+
+    def parse(i: int, indent: int):
+        if i >= len(lines) or lines[i][0] != indent:
+            raise ValueError(f"unexpected indentation near {lines[i][1][:40]!r}" if i < len(lines) else "empty")
+        if lines[i][1].startswith("- ") or lines[i][1] == "-":
+            out = []
+            while i < len(lines) and lines[i][0] == indent and lines[i][1].startswith("-"):
+                item = lines[i][1][1:].strip()
+                pair = _split_pair(item)
+                out.append({pair[0]: _scalar(pair[1])} if pair else _scalar(item))
+                i += 1
+                if i < len(lines) and lines[i][0] > indent:
+                    raise ValueError("nested list items are unsupported without PyYAML")
+            return out, i
+        out = {}
+        while i < len(lines) and lines[i][0] == indent:
+            pair = _split_pair(lines[i][1])
+            if pair is None:
+                raise ValueError(f"expected 'key: value' near {lines[i][1][:40]!r}")
+            key, value = pair
+            i += 1
+            if value.strip():
+                out[key] = _scalar(value)
+            elif i < len(lines) and lines[i][0] > indent:
+                out[key], i = parse(i, lines[i][0])
+            elif i < len(lines) and lines[i][0] == indent and lines[i][1].startswith("-"):
+                out[key], i = parse(i, indent)
+            else:
+                out[key] = None
+        return out, i
+
+    if not lines:
+        return None
+    data, end = parse(0, lines[0][0])
+    if end != len(lines):
+        raise ValueError(f"unexpected line {lines[end][1][:40]!r}")
+    return data
+
+
 def load_verify(project: Path) -> dict:
     product = project / "PRODUCT.md"
     if not product.exists():
@@ -46,8 +125,8 @@ def load_verify(project: Path) -> dict:
     text = product.read_text(encoding="utf-8", errors="replace")
     for block in re.findall(r"```ya?ml\n(.*?)```", text, re.S):
         try:
-            data = yaml.safe_load(block)
-        except yaml.YAMLError as exc:
+            data = yaml.safe_load(block) if yaml is not None else simple_yaml(block)
+        except (ValueError, *((yaml.YAMLError,) if yaml is not None else ())) as exc:
             raise GateError(f"PRODUCT.md yaml block does not parse: {exc}") from exc
         if isinstance(data, dict) and "verify" in data:
             return data["verify"] or {}
