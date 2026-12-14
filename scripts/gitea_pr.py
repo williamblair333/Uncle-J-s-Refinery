@@ -448,10 +448,11 @@ CRONTAB_WRAPPER = (
 RUNBOOK_CRONTAB = re.compile(
     r"""(?:(?:^\s*|[;&|(`'"=\[,{:]\s*)(?:""" + CRONTAB_WRAPPER + r""")*|\b(?:""" + CRONTAB_WRAPPER + r""")+)
         (?:(?:/[\w.-]+)*/)?crontab
-        (?!\s+-l\b|\(\s*['"]-l['"]\s*\))
+        (?!\s+-l\b|\(\s*['"]-l['"]\s*\)|['"]\s*,\s*['"]-l['"])
         (?=\s*$|\s*['"`)\],;|&]|\s+[^\s#*?)]|\()""",
     re.IGNORECASE | re.VERBOSE | re.MULTILINE,
 )
+PRINTF_RESIDUE = re.compile(r"(?:(?:[ \t]+%[-+ #0-9.]*[sqdi])+(?:\\n)?|\\n)['\"]?[ \t]*\\?[ \t]*$")
 RUNBOOK_CRON_LABEL = re.compile(r"(?<=\S)[ \t]+#[ \t]+uncle-j-[\w-]+[ \t]*$")
 RUNBOOK_CRON = re.compile(
     rf"(?<![\w*/,.@-])(?:{CRON_EXPRESSION}|"
@@ -717,6 +718,10 @@ def _runbook_triggers(
                 prefix = addition[:cron.start()].rstrip()
                 if prefix.endswith(("\"", "'")):
                     command = command.removesuffix(prefix[-1]).rstrip()
+                # q89: a cron line built with printf ends in format residue (`… 2>&1 %s\n' \`): drop the
+                # trailing specifiers, the `\n`, the closing quote and a line continuation, so the schedule
+                # command is what cron runs and a runbook can name it.
+                command = PRINTF_RESIDUE.sub("", command)
                 # A standalone cron line can use a bare command. Embedded
                 # expressions still need context to distinguish them from prose.
                 if (
