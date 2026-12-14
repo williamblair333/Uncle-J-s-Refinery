@@ -2,6 +2,8 @@
 """Claude Code PreToolUse guard for approval claims from untrusted context."""
 
 import json
+import os
+from datetime import datetime, timezone
 import re
 import shlex
 import sys
@@ -410,7 +412,7 @@ class TurnRules:
                 self.read_taint.update(room_rules(kind, result))
 
 
-def decide(payload):
+def _evaluate(payload):
     if not isinstance(payload, dict):
         raise ValueError("expected a hook object")
     tool = payload.get("tool_name")
@@ -427,19 +429,69 @@ def decide(payload):
         turn.consume(json.loads(line))
     if is_mutation(tool, inputs):
         if truncated and not turn.saw_boundary:
-            return "Approval gate could not find the active turn boundary. Ask William in this session."
-        if turn.rules:
-            return ("Unverified approval context (" + ", ".join(sorted(turn.rules))
-                    + "). Ask William in this session.")
+            return "error", "", "Approval gate could not find the active turn boundary. Ask William in this session."
+        rules = turn.rules
+        if rules:
+            rule = min(rules)
+            reason = ("Unverified approval context (" + ", ".join(sorted(rules))
+                      + "). Ask William in this session.")
+            return rule, rules[rule], reason
     return None
 
 
-def main():
+def decide(payload):
+    decision = _evaluate(payload)
+    return decision[2] if decision else None
+
+
+def _log(payload, mode, rule, excerpt, reason):
     try:
-        reason = decide(json.load(sys.stdin))
+        data = payload if isinstance(payload, dict) else {}
+        record = {
+            "ts": datetime.now(timezone.utc).isoformat(),
+            "mode": "audit" if mode == "audit" else "enforce",
+            "rule": rule, "tool_name": data.get("tool_name"),
+            "cwd": data.get("cwd") or os.getcwd(),
+            "reason": reason, "excerpt": excerpt[:200],
+        }
+        if "session_id" in data:
+            record["session_id"] = data["session_id"]
+        if mode not in ("audit", "enforce"):
+            record["mode_invalid"] = True
+        default = Path(__file__).resolve().parents[2] / "state/approval-gate-audit.jsonl"
+        path = Path(os.environ.get("APPROVAL_GATE_LOG", default))
+        path.parent.mkdir(parents=True, exist_ok=True)
+        line = (json.dumps(record) + "\n").encode()
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NONBLOCK | os.O_NOFOLLOW, 0o600)
+        try:
+            if os.write(fd, line) != len(line):
+                raise OSError("short audit write")
+        finally:
+            os.close(fd)
+    except Exception as exc:
+        print(f"Approval gate log write failed ({type(exc).__name__})", file=sys.stderr)
+
+
+def main():
+    mode = os.environ.get("APPROVAL_GATE_MODE", "audit")
+    payload = None
+    try:
+        payload = json.load(sys.stdin)
+        if mode == "enforce":
+            reason = decide(payload)
+        else:
+            decision = _evaluate(payload)
+            if not decision:
+                return
+            rule, excerpt, reason = decision
     except Exception as exc:
         reason = f"Approval gate could not read the active turn ({type(exc).__name__}). Ask William in this session."
+        rule, excerpt = "error", ""
     if reason:
+        if mode != "enforce":
+            _log(payload, mode, rule, excerpt, reason)
+        if mode == "audit":
+            return
         print(json.dumps({"hookSpecificOutput": {
             "hookEventName": "PreToolUse", "permissionDecision": "deny",
             "permissionDecisionReason": reason,
