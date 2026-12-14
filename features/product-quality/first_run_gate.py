@@ -24,7 +24,10 @@ import tempfile
 import time
 from pathlib import Path
 
-import yaml
+try:
+    import yaml
+except ImportError:  # a clean machine (the CI job image) may not have PyYAML: use the stdlib subset below
+    yaml = None
 
 DEFAULT_IMAGE = "debian:bookworm-slim"
 REPORT_DIR = ".first-run-gate"
@@ -39,6 +42,82 @@ def run(cmd: list[str], timeout: int = 900) -> subprocess.CompletedProcess:
     return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
 
 
+def _scalar(text: str):
+    text = text.strip()
+    if len(text) >= 2 and text[0] == text[-1] and text[0] in "'\"":
+        return text[1:-1]
+    if re.fullmatch(r"-?[0-9]+", text):
+        return int(text)
+    if text in ("true", "false"):
+        return text == "true"
+    if text in ("", "null", "~"):
+        return None
+    if text[0] in "[{&*!|>%@`":
+        raise ValueError(f"unsupported without PyYAML: {text[:40]!r}")
+    return text
+
+
+def _split_pair(text: str):
+    key, sep, value = text.partition(": ")
+    if not sep and text.endswith(":"):
+        key, sep, value = text[:-1], ":", ""
+    if not sep or not re.fullmatch(r"[A-Za-z_][\w-]*", key):
+        return None
+    return key, value
+
+
+def simple_yaml(block: str):
+    """The YAML a verify block uses, without PyYAML: nested mappings, lists of scalars, and list items that are
+    one-key mappings. Anything else (flow style, anchors, multi-line strings, quotes with ': ') raises
+    ValueError, so the gate says BLOCKED instead of guessing."""
+    lines = []
+    for raw in block.splitlines():
+        if not raw.strip() or raw.lstrip().startswith("#"):
+            continue
+        if "\t" in raw[: len(raw) - len(raw.lstrip())]:
+            raise ValueError("tab indentation")
+        if " #" in raw and raw.count('"') + raw.count("'") == 0:
+            raw = raw.split(" #", 1)[0].rstrip()
+        lines.append((len(raw) - len(raw.lstrip(" ")), raw.strip()))
+
+    def parse(i: int, indent: int):
+        if i >= len(lines) or lines[i][0] != indent:
+            raise ValueError(f"unexpected indentation near {lines[i][1][:40]!r}" if i < len(lines) else "empty")
+        if lines[i][1].startswith("- ") or lines[i][1] == "-":
+            out = []
+            while i < len(lines) and lines[i][0] == indent and lines[i][1].startswith("-"):
+                item = lines[i][1][1:].strip()
+                pair = _split_pair(item)
+                out.append({pair[0]: _scalar(pair[1])} if pair else _scalar(item))
+                i += 1
+                if i < len(lines) and lines[i][0] > indent:
+                    raise ValueError("nested list items are unsupported without PyYAML")
+            return out, i
+        out = {}
+        while i < len(lines) and lines[i][0] == indent:
+            pair = _split_pair(lines[i][1])
+            if pair is None:
+                raise ValueError(f"expected 'key: value' near {lines[i][1][:40]!r}")
+            key, value = pair
+            i += 1
+            if value.strip():
+                out[key] = _scalar(value)
+            elif i < len(lines) and lines[i][0] > indent:
+                out[key], i = parse(i, lines[i][0])
+            elif i < len(lines) and lines[i][0] == indent and lines[i][1].startswith("-"):
+                out[key], i = parse(i, indent)
+            else:
+                out[key] = None
+        return out, i
+
+    if not lines:
+        return None
+    data, end = parse(0, lines[0][0])
+    if end != len(lines):
+        raise ValueError(f"unexpected line {lines[end][1][:40]!r}")
+    return data
+
+
 def load_verify(project: Path) -> dict:
     product = project / "PRODUCT.md"
     if not product.exists():
@@ -46,8 +125,8 @@ def load_verify(project: Path) -> dict:
     text = product.read_text(encoding="utf-8", errors="replace")
     for block in re.findall(r"```ya?ml\n(.*?)```", text, re.S):
         try:
-            data = yaml.safe_load(block)
-        except yaml.YAMLError as exc:
+            data = yaml.safe_load(block) if yaml is not None else simple_yaml(block)
+        except (ValueError, *((yaml.YAMLError,) if yaml is not None else ())) as exc:
             raise GateError(f"PRODUCT.md yaml block does not parse: {exc}") from exc
         if isinstance(data, dict) and "verify" in data:
             return data["verify"] or {}
@@ -217,13 +296,54 @@ def _stream_tar(tar_cmd: list[str], cid: str) -> str | None:
     return None
 
 
-def gate(project: Path, keep: bool = False) -> dict:
+def throwaway_refusal(environ: dict | None = None, dockerenv: Path = Path("/.dockerenv")) -> str | None:
+    """--here runs the brief's install steps (often apt-get as root) on THIS machine.
+
+    Only a throwaway CI container qualifies: all three signals must be present."""
+    environ = os.environ if environ is None else environ
+    if environ.get("FIRST_RUN_GATE_THROWAWAY") != "1":
+        return "--here needs FIRST_RUN_GATE_THROWAWAY=1 (set only in a CI job container)"
+    if environ.get("CI") != "true":
+        return "--here runs only in CI (CI=true)"
+    if not dockerenv.exists():
+        return "--here runs only inside a container (/.dockerenv missing)"
+    return None
+
+
+def os_release() -> str:
+    try:
+        for line in Path("/etc/os-release").read_text(encoding="utf-8").splitlines():
+            if line.startswith("PRETTY_NAME="):
+                return line.partition("=")[2].strip().strip('"')
+    except OSError:
+        pass
+    return "unknown"
+
+
+def extract_head(project: Path, dest: Path) -> None:
+    """A fresh-clone copy: the committed tree only, so local junk and secrets can't help the run."""
+    archive = subprocess.run(["git", "-C", str(project), "archive", "--format=tar", "HEAD"],
+                             capture_output=True, timeout=300)
+    if archive.returncode != 0:
+        raise GateError(f"git archive failed: {archive.stderr.decode(errors='replace').strip()[:200]}")
+    unpacked = subprocess.run(["tar", "-x", "-C", str(dest)], input=archive.stdout,
+                              capture_output=True, timeout=300)
+    if unpacked.returncode != 0:
+        raise GateError("could not unpack the project copy")
+
+
+def gate(project: Path, keep: bool = False, here: bool = False) -> dict:
     verify = load_verify(project)
     install, core, expect, target = validate(verify)
     image = verify.get("image", DEFAULT_IMAGE)
     network = verify.get("network", "required")
     if network not in {"required", "none"}:
         raise GateError("verify.network must be 'required' or 'none'")
+    if here:
+        refusal = throwaway_refusal()
+        if refusal:
+            raise GateError(refusal)
+        return gate_here(project, verify, install, core, expect, target, image)
 
     docker_available()
     pull_seconds = ensure_image(image)
@@ -281,7 +401,54 @@ def gate(project: Path, keep: bool = False) -> dict:
         copy_failure, report["copy_mode"] = copy_project(project, cid)
         if copy_failure:
             raise GateError(copy_failure)
+        return run_stages(report, install, core, expect, target, exec_in)
+    finally:
+        if keep:
+            report["container"] = cid
+        else:
+            run(["docker", "rm", "-f", cid], timeout=120)
 
+
+def gate_here(project: Path, verify: dict, install, core, expect, target, image: str) -> dict:
+    """The same install / core task / expect checks, run in this throwaway container on a git-archive copy."""
+    head = run(["git", "-C", str(project), "rev-parse", "HEAD"], timeout=30)
+    ran_on = os_release()
+    report: dict = {
+        "project": str(project),
+        "image": image,
+        "mode": "here",
+        "ran_on": ran_on,
+        "network": verify.get("network", "required"),
+        "git_head": head.stdout.strip() if head.returncode == 0 else None,
+        "stages": [],
+        "failures": [],
+        "warnings": [],
+        "state": STATE_FAIL,
+    }
+    for step in docs_drift(project, install):
+        if verify.get("install_note"):
+            report["warnings"].append({"kind": "docs_drift_declared",
+                                       "detail": f"not the documented step ({step}) — declared reason: "
+                                                 f"{verify['install_note']}"})
+        else:
+            report["failures"].append({"kind": "docs_drift",
+                                       "detail": f"install step is not in the README: {step}"})
+    # Disclosed, not hidden: the job's image is not the brief's, and network=none isn't enforced here.
+    report["warnings"].append({"kind": "image_differs",
+                               "detail": f"ran in the CI job container ({ran_on}), not {image}"})
+    with tempfile.TemporaryDirectory(prefix="first-run-gate-") as work:
+        extract_head(project, Path(work))
+
+        def exec_in(command: str, timeout: int = 900) -> subprocess.CompletedProcess:
+            return subprocess.run(["sh", "-lc", command], cwd=work, capture_output=True, text=True,
+                                  timeout=timeout, stdin=subprocess.DEVNULL)
+
+        return run_stages(report, install, core, expect, target, exec_in)
+
+
+def run_stages(report: dict, install, core, expect, target, exec_in) -> dict:
+    """Install steps, the core task and its expectations, through exec_in (docker exec or a local shell)."""
+    if True:  # keeps the moved block's indentation; one level, no logic
         for step in install:
             stage_start = time.monotonic()
             result = exec_in(step)
@@ -345,11 +512,6 @@ def gate(project: Path, keep: bool = False) -> dict:
             sum(s["seconds"] for s in report["stages"]), 1
         )
         return finish(report, target)
-    finally:
-        if keep:
-            report["container"] = cid
-        else:
-            run(["docker", "rm", "-f", cid], timeout=120)
 
 
 def finish(report: dict, target: int | None) -> dict:
@@ -445,6 +607,11 @@ def main() -> int:
     parser.add_argument("--json", action="store_true", help="print the report as JSON")
     parser.add_argument("--keep", action="store_true", help="leave the container running")
     parser.add_argument(
+        "--here",
+        action="store_true",
+        help="run in this throwaway CI container instead of starting one (refuses elsewhere)",
+    )
+    parser.add_argument(
         "--check",
         action="store_true",
         help="validate the brief's verify block without running containers",
@@ -455,7 +622,7 @@ def main() -> int:
     if args.check:
         return check_brief(project, as_json=args.json)
     try:
-        report = gate(project, keep=args.keep)
+        report = gate(project, keep=args.keep, here=args.here)
     except GateError as exc:
         blocked = {"project": str(project), "state": STATE_BLOCKED, "reason": str(exc)}
         if args.json:
