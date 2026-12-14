@@ -24,6 +24,14 @@ ROOT = Path(__file__).resolve().parents[1]
 REFINERY = "Uncle-J-s-Refinery"
 TOKEN = "private-gitea-token-9f3"
 PATTERNS = ".gitea/workflows/**;.github/workflows/**;.quality/**"
+RISK_HEADER = ("| ID | Risk | Why accepted | Accepted by | Accepted | Review by | Source |\n"
+               "| --- | --- | --- | --- | --- | --- | --- |\n")
+
+
+def risk_table(*rows):
+    return "# Risk register\n\n" + RISK_HEADER + "".join(
+        f"| {rid} | private risk text | why | manager | {accepted} | {review} | LOG |\n"
+        for rid, accepted, review in rows)
 
 
 @pytest.fixture
@@ -60,6 +68,8 @@ def audit(tmp_path):
         'printf "%s\\0" "$1" >> "$ALERT_LOG"\n'
     )
     state = tmp_path / "audit-state"
+    (tmp_path / "review/quality-framework").mkdir(parents=True)
+    (tmp_path / "review/quality-framework/RISK-REGISTER.md").write_text(risk_table(("R1", "2026-01-01", "2099-01-01")))
     env = dict(
         PATH=os.environ["PATH"], HOME=str(tmp_path), GITEA_TOKEN=TOKEN,
         QF_DRIFT_STATE=str(state), QF_DRIFT_RUNNERS_CMD=shlex.join(["bash", str(command), str(runners)]),
@@ -136,6 +146,70 @@ def test_update_then_no_drift(audit, gitea):
     assert len(audit.requests) == 4
     assert len(audit.log.read_text().splitlines()) == 2
     assert "OK findings=0" in audit.log.read_text()
+
+
+def test_overdue_risk_review_is_drift(audit, gitea):
+    audit.seed()
+    (audit.root / "review/quality-framework/RISK-REGISTER.md").write_text(
+        risk_table(("R1", "2026-01-01", "2099-01-01"), ("R2", "2000-01-01", "2000-01-02")))
+    result = audit.run()
+    assert result.returncode == 1
+    assert "risk register: R2 review overdue since 2000-01-02" in result.stdout
+    assert "R1" not in result.stdout and "private risk text" not in result.stdout
+    assert "DRIFT findings=1" in audit.log.read_text()
+
+
+def test_missing_risk_register_is_drift(audit, gitea):
+    audit.seed()
+    (audit.root / "review/quality-framework/RISK-REGISTER.md").unlink()
+    result = audit.run()
+    assert result.returncode == 1 and "risk register missing" in result.stdout
+
+
+@pytest.mark.parametrize("text, finding", [
+    (risk_table(("R1", "2026-01-01", "2026-01-01")), "R1 review date is not after its accepted date"),
+    (risk_table(("R1", "2026-1-1", "2027-01-01")), "R1 has a date that isn't YYYY-MM-DD"),
+    (risk_table(("R1", "2026-01-01", "2027-01-01"), ("R1", "2026-01-01", "2027-01-01")),
+     "R1 has a bad or duplicate id"),
+    (risk_table(("X9", "2026-01-01", "2027-01-01")), "line 5 has a bad or duplicate id"),
+    (RISK_HEADER + "| R1 | text | | manager | 2026-01-01 | 2027-01-01 | LOG |\n",
+     "R1 needs 7 non-empty fields"),
+    (RISK_HEADER, "risk register is empty"),
+    ("no table here\n", "risk register has no table with the expected columns"),
+])
+def test_risk_register_bad_rows(tmp_path, text, finding):
+    from datetime import date
+    check = runpy.run_path(str(ROOT / "scripts/qf_drift_audit.py"))["check_risk_register"]
+    path = tmp_path / "RISK-REGISTER.md"
+    path.write_text(text)
+    findings = check(path, date(2026, 6, 1))
+    assert any(f.endswith(finding) for f in findings), findings
+    assert not any("private risk text" in f for f in findings)
+
+
+def test_risk_register_default_is_private(monkeypatch):
+    # The rows describe attack surface: review/ is gitignored, docs/ mirrors publicly.
+    monkeypatch.delenv("QF_DRIFT_RISK_REGISTER", raising=False)
+    path = runpy.run_path(str(ROOT / "scripts/qf_drift_audit.py"))["risk_register"]()
+    assert path == ROOT / "review/quality-framework/RISK-REGISTER.md"
+    assert "docs" not in path.relative_to(ROOT).parts
+    ignored = subprocess.run(["git", "-C", str(ROOT), "check-ignore", "--no-index", "-q",
+                              str(path.relative_to(ROOT))])
+    assert ignored.returncode == 0
+
+
+def test_public_format_doc_has_no_rows():
+    text = (ROOT / "docs/RISK-REGISTER.md").read_text()
+    assert not re.search(r"^\|\s*R[0-9]+\s*\|", text, re.M)
+
+
+def test_private_risk_register_parses_when_present():
+    from datetime import date
+    path = ROOT / "review/quality-framework/RISK-REGISTER.md"
+    if not path.is_file():
+        pytest.skip("no private register on this host")
+    check = runpy.run_path(str(ROOT / "scripts/qf_drift_audit.py"))["check_risk_register"]
+    assert check(path, date(2026, 12, 14)) == []
 
 
 def test_changed_keys_only_and_baseline_unchanged(audit, gitea):

@@ -163,6 +163,15 @@ From an approved live state, run `bash scripts/qf-drift-audit.sh --update-baseli
   vendor the rest (spore #60, then #59, 12-12). **Never create a waiver with the shared `bill` token:** a waiver
   needs a review APPROVED by the `bill` account on the PR head, and agents share that token, so an agent approval
   would be a forged William approval. A waiver also covers the whole check, not single lines.
+- **Risk register (q81).** The audit reads the private register `review/quality-framework/RISK-REGISTER.md`
+  in this checkout (`QF_DRIFT_RISK_REGISTER` overrides the path; the format is in `docs/RISK-REGISTER.md`). The
+  rows describe attack surface, so they stay in gitignored `review/`, never in the tracked tree. It reports a
+  row whose review date has passed (`risk register: R3 review overdue since …`), a row it can't read, and a
+  missing or empty register. "risk register missing" is expected on a host without `review/`.
+  Findings name the row id and dates, never the risk text. To clear an overdue row by hand: read its source
+  again, then either set a new "Review by" date (and add `reviewed YYYY-MM-DD` to "Why accepted") or delete
+  the row because the risk is fixed, and say which in LOG.md. Rerun `--check`. A baseline update doesn't
+  clear these.
 - To clear mirror drift, verify the intended destinations. Use break-glass to correct the protected `.quality/mirrors.txt` file or remove an unexpected mirror or add a missing one in Gitea. Rerun `--check`. Updating the baseline does not clear mirror drift.
 
 #### Verify

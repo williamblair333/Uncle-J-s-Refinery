@@ -535,6 +535,64 @@ def check_handoff():
     return findings
 
 
+def risk_register():
+    # Private: the rows describe attack surface. review/ is gitignored; docs/ mirrors publicly.
+    return Path(os.environ.get("QF_DRIFT_RISK_REGISTER")
+                or ROOT / "review/quality-framework/RISK-REGISTER.md")
+
+
+RISK_COLUMNS = ["ID", "Risk", "Why accepted", "Accepted by", "Accepted", "Review by", "Source"]
+
+
+def check_risk_register(path=None, today=None):
+    """Findings for the private risk register (format: docs/RISK-REGISTER.md): overdue reviews and bad rows.
+
+    Findings name row ids and dates only, never risk text."""
+    path = path or risk_register()
+    today = today or datetime.now().date()
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except FileNotFoundError:
+        return ["risk register missing"]
+    except (OSError, UnicodeDecodeError):
+        return ["risk register unreadable"]
+
+    findings, seen, header = [], set(), False
+    for number, line in enumerate(lines, 1):
+        if not line.startswith("|"):
+            continue
+        cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
+        if cells == RISK_COLUMNS:
+            header = True
+            continue
+        if not header or set("".join(cells)) <= set("-: "):
+            continue
+        rid = cells[0] if re.fullmatch(r"R[0-9]+", cells[0]) else f"line {number}"
+        if len(cells) != len(RISK_COLUMNS) or not all(cells):
+            findings.append(f"risk register: {rid} needs {len(RISK_COLUMNS)} non-empty fields")
+            continue
+        if rid.startswith("line ") or rid in seen:
+            findings.append(f"risk register: {rid} has a bad or duplicate id")
+            continue
+        seen.add(rid)
+        try:
+            if not all(re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", cells[i]) for i in (4, 5)):
+                raise ValueError
+            accepted, review = (datetime.strptime(cells[i], "%Y-%m-%d").date() for i in (4, 5))
+        except ValueError:
+            findings.append(f"risk register: {rid} has a date that isn't YYYY-MM-DD")
+            continue
+        if review <= accepted:
+            findings.append(f"risk register: {rid} review date is not after its accepted date")
+        elif review < today:
+            findings.append(f"risk register: {rid} review overdue since {review}")
+    if not header:
+        return ["risk register has no table with the expected columns"]
+    if not seen and not findings:
+        return ["risk register is empty"]
+    return findings
+
+
 def mark_new(report, count, token):
     """Prefix findings not reported on the previous nightly run with "NEW: " and remember this run's set.
 
@@ -615,6 +673,7 @@ def audit(update, token, vendored=()):
     gate_findings, info = compare_vendored(governed, vendored, token)
     findings.extend(check_approver())
     findings.extend(f for f in check_handoff() if f not in findings)
+    findings.extend(check_risk_register())
     findings.extend(gate_findings)
     findings.extend(compare_mirrors(configured_mirrors(), token))
     return findings + info, len(findings), len(added), len(removed)
