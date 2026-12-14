@@ -1067,7 +1067,8 @@ f6 run 2's `apply 2` installs them:
 - send, at 09:00:
   `UJ_SECRETS_FILE=<clone>/.env bash <runner>/scripts/stack-alerts-send.sh`
 - maintenance, at 03:00: first `bash <runner>/scripts/agent-runner-update.sh <runner>`
-  fast-forwards the runner to the base repo's main. It refuses a runner with
+  fast-forwards the runner to the base repo's main (by hand, as agent:
+  `bash scripts/agent-runner-update.sh ~/uj-runner` from the runner). It refuses a runner with
   changed tracked files and anything that isn't a fast-forward. Each failure
   writes one line to the cron log and sends one Telegram alert, and maintenance
   then runs on the old code. Then run
