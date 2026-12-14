@@ -173,6 +173,20 @@ From an approved live state, run `bash scripts/qf-drift-audit.sh --update-baseli
   again, then either set a new "Review by" date (and add `reviewed YYYY-MM-DD` to "Why accepted") or delete
   the row because the risk is fixed, and say which in LOG.md. Rerun `--check`. A baseline update doesn't
   clear these.
+- **Public mirror heads (q87).** For each repo in `config/qf-public-mirrors.txt` (owner/name), the audit reads
+  its Gitea push mirrors and runs an anonymous `git ls-remote --heads` on every github.com one (no credential
+  helper, no prompt). Any head other than `main`/`master` is a finding:
+  `public mirror github.com/<owner>/<repo> has N non-main head(s): …`. A mirror it can't read (private, or
+  GitHub down) is an info line, not drift. Check by hand:
+  `git -c credential.helper= ls-remote --heads https://github.com/<owner>/<repo>.git`.
+  Gitea's push mirror pushes every branch with `--mirror` and has no branch filter (Gitea issue #40239;
+  Forgejo has one), so the finding stays until one of these, William's choice:
+  1. delete merged branches on Gitea (the mirror deletes them on GitHub at its next sync), and turn on
+     "delete branch after merge"; open PR branches stay public while open;
+  2. remove the Gitea push mirror and push only `main` and tags from the host
+     (`git push <github-url> main 'refs/tags/*:refs/tags/*'`) with a credential from the host's git credential
+     helper, never a CI secret (head workflows can read CI secrets);
+  3. move the mirror to a Forgejo instance with a branch filter.
 - To clear mirror drift, verify the intended destinations. Use break-glass to correct the protected `.quality/mirrors.txt` file or remove an unexpected mirror or add a missing one in Gitea. Rerun `--check`. Updating the baseline does not clear mirror drift.
 
 #### Verify
