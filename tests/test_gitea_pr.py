@@ -1532,6 +1532,69 @@ def test_runbook_still_flags_crontab_commands(tmp_path: Path, content: str, open
     assert not posts
 
 
+# q89: argv-list `crontab -l` only reads (q85's retire_check.py tripped the schedule trigger).
+@pytest.mark.parametrize("content", [
+    'subprocess.run(["crontab", "-l"], capture_output=True, text=True)\n',
+    "subprocess.run(['crontab', '-l'])\n",
+])
+def test_runbook_ignores_argv_crontab_list(tmp_path: Path, content: str, open_runbook) -> None:
+    clone, _ = _make_repo_with_branch(tmp_path, {"lib/guard.txt.in": content})
+    proc, posts = open_runbook(clone)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert len(posts) == 1
+
+
+PRINTF_CRON_SCRIPT = (
+    "#!/usr/bin/env bash\n"
+    "cron_line() {\n"
+    "  printf '23 4 * * * cd %q && timeout 300 bash scripts/job.sh >> state/job.log 2>&1 %s\\n' \\\n"
+    "    \"$ROOT\" \"$MARKER\"\n"
+    "}\n"
+)
+
+
+def _gitea_pr_module():
+    import importlib.util
+    import sys
+    sys.path.insert(0, str(SCRIPT_PATH.parent))
+    spec = importlib.util.spec_from_file_location("gitea_pr_q89", SCRIPT_PATH)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_printf_cron_template_command_has_no_format_residue(tmp_path: Path) -> None:
+    gitea_pr = _gitea_pr_module()
+    command = "cd %q && timeout 300 bash scripts/job.sh >> state/job.log 2>&1 %s\\n' \\"
+    assert gitea_pr.PRINTF_RESIDUE.sub("", command) == \
+        "cd %q && timeout 300 bash scripts/job.sh >> state/job.log 2>&1"
+    # an ordinary cron command keeps its closing quote
+    assert gitea_pr.PRINTF_RESIDUE.sub("", "tool 'arg'") == "tool 'arg'"
+
+
+def test_printf_cron_template_runbook_can_name_it(tmp_path: Path) -> None:
+    # q87 part 2 (#733): the schedule command came out as "… 2>&1 %s\n' \", which no runbook can name.
+    runbook = COMPLETE_RUNBOOK.replace(
+        "Run it", "Run `scripts/job.sh`; cron runs `timeout 300 bash scripts/job.sh >> state/job.log 2>&1`")
+    clone, _ = _make_repo_with_branch(
+        tmp_path, {"scripts/job.sh": PRINTF_CRON_SCRIPT, "docs/RUNBOOKS.md": runbook})
+    proc, posts = _open_runbook_pr(clone)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert len(posts) == 1
+
+
+def test_real_runbook_sections_pass_without_override() -> None:
+    # q85 "Project retirement" and q87 "Public mirror push" sections need their `### Runbook` heading.
+    gitea_pr = _gitea_pr_module()
+    text = (SCRIPT_PATH.parent.parent / "docs/RUNBOOKS.md").read_text()
+    found = {}
+    for section_text, section in gitea_pr._runbook_sections(text):
+        for name in ("scripts/retire_check.py",):
+            if name in section_text and gitea_pr._names_commands(section_text, {name}):
+                found[name] = gitea_pr._runbook_problems(section)
+    assert found == {"scripts/retire_check.py": []}
+
+
 def test_runbook_recognizes_only_trailing_case_sensitive_cron_label(tmp_path: Path, open_runbook) -> None:
     clone, _ = _make_repo_with_branch(tmp_path, {"jobs": "entry '0 3 * * * tool # uncle-j-foo'\n"})
     proc, posts = open_runbook(clone)

@@ -1690,6 +1690,8 @@ To bypass the hook for one push, run `git push --no-verify`. Say why in the PR.
 `docs/RETIREMENT.md` is the checklist for retiring a project: crons, timers and units, tokens, HANDOFF, the
 memweave note and archiving the Gitea repo, with a by-hand command for each step and the undo.
 
+### Runbook
+
 #### Get inputs
 
 The project's checkout directory. For the Gitea check, a token from the Git credential helper (the same one
