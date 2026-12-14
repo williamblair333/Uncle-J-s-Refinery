@@ -4,6 +4,7 @@ import argparse
 from base64 import b64decode
 from collections import deque
 from datetime import datetime
+import hashlib
 from hashlib import sha256
 from http.client import HTTPException
 import json
@@ -11,6 +12,7 @@ import os
 from pathlib import Path, PurePosixPath
 import re
 import shlex
+import stat
 import subprocess
 import tempfile
 from urllib.error import HTTPError
@@ -433,6 +435,106 @@ def check_approver():
     return []
 
 
+def handoff_dir():
+    return Path(os.environ.get("QF_DRIFT_HANDOFF") or Path.home() / "qf-handoff")
+
+
+def _real_dirs(parent):
+    """(entry, problem) for each child of parent; a child that isn't a plain directory is a problem."""
+    for entry in sorted(parent.iterdir()):
+        mode = os.lstat(entry).st_mode
+        yield entry, None if stat.S_ISDIR(mode) else "not a plain directory"
+
+
+def _handoff_digest(copy):
+    """send.py's item digest of a sealed copy, or a problem string when the seal is broken."""
+    lines = []
+    for dirpath, dirnames, filenames in os.walk(copy):
+        here = Path(dirpath)
+        if stat.S_IMODE(os.lstat(here).st_mode) != 0o555:
+            return None, "not read-only"
+        for name in dirnames + filenames:
+            path = here / name
+            mode = os.lstat(path).st_mode
+            if stat.S_ISDIR(mode):
+                continue
+            if not stat.S_ISREG(mode):
+                return None, "has a link or special file"
+            if stat.S_IMODE(mode) != 0o444:
+                return None, "not read-only"
+            with path.open("rb") as stream:
+                lines.append(f"{path.relative_to(copy)}\0{hashlib.file_digest(stream, 'sha256').hexdigest()}\n")
+    if not lines:
+        return None, "empty"
+    return sha256("".join(sorted(lines)).encode()).hexdigest(), None
+
+
+def check_handoff():
+    """Each ~/qf-handoff/<dest>/<figure>/<sha12>/ must be sealed and match an APPROVED send in the log.
+
+    The directory name alone proves nothing: bill owns the copy, so an edit plus a re-digest plus a
+    rename gives a self-consistent dir (q78). Only the approval log, held by qf-approver, anchors it.
+    Findings name dest and sha12 only, never the figure.
+    """
+    root = handoff_dir()
+    if not root.is_dir():
+        return []
+    if __name__ != "__main__" or __package__:
+        from scripts.qf_approver import client
+    else:
+        from qf_approver import client
+    findings, reachable = [], True
+    try:
+        for dest, problem in _real_dirs(root):
+            if problem:
+                findings.append(f"handoff entry {problem}: {dest.name}")
+                continue
+            for figure, problem in _real_dirs(dest):
+                if problem:
+                    findings.append(f"handoff entry {problem}: {dest.name}/…")
+                    continue
+                for copy, problem in _real_dirs(figure):
+                    label = f"{dest.name}/…/{copy.name}"
+                    if problem or not re.fullmatch("[0-9a-f]{12}", copy.name):
+                        findings.append(f"handoff entry {problem or 'unexpected name'}: {label}")
+                        continue
+                    digest, problem = _handoff_digest(copy)
+                    if problem:
+                        findings.append(f"handoff copy {problem}: {label}")
+                        continue
+                    if not reachable:
+                        continue
+                    try:
+                        reply = client.item(copy.name)
+                    except OSError:
+                        findings.append("approver unreachable")
+                        reachable = False
+                        continue
+                    except (ValueError, RecursionError):
+                        findings.append("approver log mismatch: invalid reply")
+                        continue
+                    if reply.get("ok") is not True:
+                        error = reply.get("error", "invalid reply")
+                        if error == "invalid request fields":
+                            # The installed service rejects the op: it is older than q78.
+                            findings.append("approver service predates q78 (no item op); run qfreinstall")
+                            reachable = False
+                        elif error == "not found":
+                            findings.append(f"handoff dir not approved: {label}")
+                        else:
+                            findings.append(f"approver log mismatch: {error}")
+                        continue
+                    items = [i for i in reply.get("items", []) if isinstance(i, dict)
+                             and i.get("dest") == dest.name and i.get("figure") == figure.name]
+                    if not items:
+                        findings.append(f"handoff dir not approved: {label}")
+                    elif not any(i.get("item_sha256") == digest for i in items):
+                        findings.append(f"handoff copy changed: {label}")
+    except OSError:
+        findings.append("handoff dir unreadable")
+    return findings
+
+
 def mark_new(report, count, token):
     """Prefix findings not reported on the previous nightly run with "NEW: " and remember this run's set.
 
@@ -512,6 +614,7 @@ def audit(update, token, vendored=()):
         findings.append(f"runners: +{len(added)} -{len(removed)} (names: {', '.join(names)})")
     gate_findings, info = compare_vendored(governed, vendored, token)
     findings.extend(check_approver())
+    findings.extend(f for f in check_handoff() if f not in findings)
     findings.extend(gate_findings)
     findings.extend(compare_mirrors(configured_mirrors(), token))
     return findings + info, len(findings), len(added), len(removed)

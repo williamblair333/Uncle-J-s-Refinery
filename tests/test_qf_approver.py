@@ -418,3 +418,140 @@ def test_chain_identity(tmp_path, monkeypatch):
         for _ in range(2):
             assert drift.check_approver() == ["approver chain restarted: anchors are from an older log"]
             call(server)
+
+
+# q78: the sealed handoff copy is bill-owned (mode-only seal), so the audit anchors each copy to an
+# APPROVED send in the log through the read-only "item" op.
+def tree_digest(root):
+    lines = sorted(f"{p.relative_to(root)}\0{hashlib.sha256(p.read_bytes()).hexdigest()}\n"
+                   for p in root.rglob("*") if p.is_file())
+    return hashlib.sha256("".join(lines).encode()).hexdigest()
+
+
+def item_query(sha12):
+    return json.dumps({"op": "item", "sha12": sha12}).encode() + b"\n"
+
+
+def sealed(tmp_path, dest="attorney", figure="fig-1", body=b"figure bytes"):
+    from scripts.qf_approver import send
+
+    parent = tmp_path / "qf-handoff" / dest / figure
+    parent.mkdir(parents=True, exist_ok=True)
+    stage = parent / "stage"  # same parent as the target, as send() does
+    (stage / "sub").mkdir(parents=True)
+    (stage / "a.svg").write_bytes(body)
+    (stage / "sub" / "b.txt").write_bytes(b"notes")
+    item = tree_digest(stage)
+    target = parent / item[:12]
+    send.publish(stage, target)
+    return target, item
+
+
+def test_item_op(tmp_path):
+    with running(tmp_path) as server:
+        server.channel = Mock(ask=Mock(return_value="approved"))
+        call(server, item_sha256="b" * 64, dest="attorney")
+        call(server, action="spend", item_sha256="c" * 64)
+        server.channel = Mock(ask=Mock(return_value="denied"))
+        call(server, item_sha256="d" * 64)
+        assert call(server, item_query("b" * 12)) == {"ok": True, "items": [
+            {"item_sha256": "b" * 64, "dest": "attorney", "figure": "fig-1"}]}
+        for sha12 in ("c" * 12, "d" * 12, "e" * 12):  # a spend, a denied send, nothing
+            assert call(server, item_query(sha12)) == {"ok": False, "error": "not found"}
+        for raw in (b'{"op": "item"}\n', b'{"op": "item", "sha12": "B' + b"b" * 11 + b'"}\n',
+                    b'{"op": "item", "sha12": "bbb"}\n', b'{"op": "item", "sha12": 1}\n',
+                    json.dumps({"op": "item", "sha12": "b" * 12, "x": 1}).encode() + b"\n"):
+            assert call(server, raw) == {"ok": False, "error": "invalid item fields"}
+        before = server.path.read_bytes()
+        call(server, item_query("b" * 12))
+        assert server.path.read_bytes() == before  # read-only
+        rows = before.splitlines(keepends=True)
+        server.path.write_bytes(rows[0].replace(b"fig-1", b"fig-2") + b"".join(rows[1:]))
+        reply = call(server, item_query("b" * 12))
+        assert reply["ok"] is False and "seq" in reply["error"]  # a broken chain answers nothing
+
+
+def chmod_tree(path, writable):
+    for p in [path, *path.rglob("*")]:
+        if not p.is_symlink():
+            p.chmod((0o755 if p.is_dir() else 0o644) if writable else (0o555 if p.is_dir() else 0o444))
+
+
+def edit(copy):
+    chmod_tree(copy, True)
+    (copy / "a.svg").write_bytes(b"tampered")
+    chmod_tree(copy, False)
+
+
+def writable(copy):
+    (copy / "a.svg").chmod(0o644)
+
+
+def add_file(copy):
+    chmod_tree(copy, True)
+    (copy / "extra.txt").write_bytes(b"x")
+    chmod_tree(copy, False)
+
+
+def link(copy):
+    chmod_tree(copy, True)
+    (copy / "a.svg").unlink()
+    (copy / "a.svg").symlink_to(copy / "sub" / "b.txt")
+    chmod_tree(copy, False)
+
+
+def rename_attack(copy):
+    edit(copy)
+    return copy.rename(copy.parent / tree_digest(copy)[:12])
+
+
+@pytest.mark.parametrize("attack,finding", [
+    (None, None),
+    (edit, "handoff copy changed"),  # an approved sha12 whose content differs
+    (writable, "handoff copy not read-only"),
+    (add_file, "handoff copy changed"),
+    (link, "handoff copy has a link or special file"),
+    (rename_attack, "handoff dir not approved"),
+])
+def test_check_handoff(tmp_path, monkeypatch, attack, finding):
+    from scripts import qf_drift_audit as drift
+
+    monkeypatch.setenv("QF_DRIFT_HANDOFF", str(tmp_path / "qf-handoff"))
+    copy, item = sealed(tmp_path)
+    with running(tmp_path) as server:
+        server.channel = Mock(ask=Mock(return_value="approved"))
+        call(server, item_sha256=item, dest="attorney")
+        monkeypatch.setattr(client, "item", lambda sha12: call(server, item_query(sha12)))
+        if attack is not None:
+            copy = attack(copy) or copy
+        expected = [] if finding is None else [f"{finding}: attorney/…/{copy.name}"]
+        assert drift.check_handoff() == expected
+
+
+def test_check_handoff_anchors(tmp_path, monkeypatch):
+    from scripts import qf_drift_audit as drift
+
+    monkeypatch.setenv("QF_DRIFT_HANDOFF", str(tmp_path / "qf-handoff"))
+    denied, denied_item = sealed(tmp_path, figure="fig-1")
+    other, other_item = sealed(tmp_path, dest="patentengine", figure="fig-1", body=b"other")
+    with running(tmp_path) as server:
+        server.channel = Mock(ask=Mock(return_value="denied"))
+        call(server, item_sha256=denied_item, dest="attorney")
+        server.channel = Mock(ask=Mock(return_value="approved"))
+        call(server, item_sha256=other_item, dest="attorney")  # approved, but for another dest
+        monkeypatch.setattr(client, "item", lambda sha12: call(server, item_query(sha12)))
+        assert drift.check_handoff() == [f"handoff dir not approved: attorney/…/{denied.name}",
+                                         f"handoff dir not approved: patentengine/…/{other.name}"]
+
+    def gone(sha12):
+        raise ConnectionRefusedError
+
+    monkeypatch.setattr(client, "item", gone)
+    assert drift.check_handoff() == ["approver unreachable"]
+    # A service installed before q78 has no item op: that is a finding, never a pass.
+    monkeypatch.setattr(client, "item", lambda sha12: {"ok": False, "error": "invalid request fields"})
+    assert drift.check_handoff() == ["approver service predates q78 (no item op); run qfreinstall"]
+    (tmp_path / "qf-handoff" / "stray").write_text("x")
+    assert "handoff entry not a plain directory: stray" in drift.check_handoff()
+    monkeypatch.setenv("QF_DRIFT_HANDOFF", str(tmp_path / "missing"))
+    assert drift.check_handoff() == []

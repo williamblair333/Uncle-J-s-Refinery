@@ -56,6 +56,11 @@ def parse(line):
         return data
     if isinstance(data, dict) and data.get("op") == "show" and set(data) == {"op", "code"}:
         return data
+    if isinstance(data, dict) and data.get("op") == "item":
+        if set(data) != {"op", "sha12"} or not isinstance(data["sha12"], str) \
+                or not re.fullmatch("[0-9a-f]{12}", data["sha12"]):
+            raise ValueError("invalid item fields")
+        return data
     if not isinstance(data, dict) or set(data) != {"op", *log.FIELDS, "wrapper"}:
         raise ValueError("invalid request fields")
     if data["op"] != "request":
@@ -78,6 +83,18 @@ class Handler(socketserver.StreamRequestHandler):
 
     def respond(self, request):
         path = self.server.path
+        if request["op"] == "item":
+            # Read-only: approved sends for one handoff copy, so the audit can anchor the copy to the log.
+            try:
+                with log.locked(path):
+                    items = log.approved_items(path, request["sha12"])
+            except ValueError as exc:
+                return {"ok": False, "error": str(exc)}
+            except OSError:
+                return {"ok": False, "error": "log unreadable"}
+            if not items:
+                return {"ok": False, "error": "not found"}
+            return {"ok": True, "items": items}
         if request["op"] == "verify":
             try:
                 with log.locked(path):
