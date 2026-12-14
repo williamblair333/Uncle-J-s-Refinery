@@ -251,7 +251,11 @@ session that will do the work.
 
 Heretic joins through a bridge: `features/agent-room/README-heretic-bridge.md`.
 
-## Runbook: the room and parity kit (`just room`, `just parity`)
+## Runbook
+
+For the room and parity kit: `just room` (`features/agent-room/chat.py`), `just parity`
+(`features/agent-room/parity/run_parity.py`, `features/agent-room/parity/check_source.py`)
+and Heretic's bridge (`features/agent-room/heretic_bridge.py`).
 
 ### Get inputs
 
