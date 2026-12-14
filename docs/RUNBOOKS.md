@@ -1081,7 +1081,7 @@ run, so the two never write the clone at once. Because the clone has an
 03:00 run doesn't find a dirty clone. A lock that was already dirty is left alone.
 
 auto-maintain refuses a dirty clone before fetching. It starts from upstream
-`main` on `auto/maintain-YYYYMMDD`, pushes to the fork and opens PRs against the
+`main` on `<auto/maintain-YYYYMMDD>`, pushes to the fork and opens PRs against the
 base repository with `<fork-owner>:<branch>` heads. If it can't get the uv lock
 guard within 120 seconds, it alerts and skips uv maintenance.
 
