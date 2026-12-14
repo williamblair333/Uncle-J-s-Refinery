@@ -196,7 +196,9 @@ fi
 # This is a locator filter, not a truth filter. It holds playbooks that cite a
 # URL for human review; it cannot judge relevance. "URL-free" != "verified."
 step "Filtering synthesis for URL-bearing playbook entries"
-PENDING_DIR="$STATE_DIR/dream-pending-review"
+# DREAM_PENDING_DIR: on uj-notify the held playbooks go to an outbox bill's dream-pull can read, away from the
+# state dir that holds dreaming.env (QF f6). Unset = the state dir, as before.
+PENDING_DIR="${DREAM_PENDING_DIR:-$STATE_DIR/dream-pending-review}"
 HELD_COUNT=0
 TOTAL_PLAYBOOKS=0
 _ORIG_SYNTHESIS="$SYNTHESIS"

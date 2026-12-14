@@ -72,6 +72,19 @@ def test_dream_python_overrides_only_when_set(tmp_path: Path, monkeypatch, dream
         assert "Stack venv missing" not in res.stdout + res.stderr
 
 
+@pytest.mark.parametrize("override", [None, "/outbox/dream-pending-review"])
+def test_dream_pending_dir_default_and_override(override) -> None:
+    """QF f6: held playbooks can go to uj-notify's outbox; unset keeps the state dir. The assignment is taken
+    from dream.sh itself and evaluated, so the test follows the real line."""
+    line = next(l for l in DREAM_SH.read_text().splitlines() if l.startswith("PENDING_DIR="))
+    env = {"PATH": os.environ["PATH"], "STATE_DIR": "/state"}
+    if override:
+        env["DREAM_PENDING_DIR"] = override
+    out = subprocess.run(["bash", "-c", f'{line}\nprintf %s "$PENDING_DIR"'], env=env,
+                         capture_output=True, text=True, check=True).stdout
+    assert out == (override or "/state/dream-pending-review")
+
+
 def test_dream_sh_off_via_disabled_features(tmp_path: Path) -> None:
     fake_root = tmp_path / "stack"
     state = fake_root / "state"
