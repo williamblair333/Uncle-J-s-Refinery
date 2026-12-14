@@ -1830,3 +1830,64 @@ lines are named by line number or unit name, never quoted.
 
 The check writes nothing, so there is nothing to undo. To undo a retirement, follow the undo in
 `docs/RETIREMENT.md`.
+
+## QF review ledger counts (weekly digest feed)
+
+The Stage 2 review quota ledger (`/var/lib/ci-qfgate/qf-review/review-quota.jsonl`) sits in ci-qfgate's 0700 folder,
+so bill's processes can neither read it nor write to it. `scripts/qf_review_counts.py` runs hourly as ci-qfgate. It
+writes a counts-only summary that bill can read: calls per UTC day, gate and reviewer, plus the number of unreadable
+lines. The weekly digest's "Stage 2 review calls" row reads that summary. Until the summarizer is installed, the row
+says "feed not installed", never a zero. Gate runs come from Gitea commit statuses for the repos and contexts in
+`config/qf-gate-contexts.txt`.
+
+### Runbook
+
+#### Get inputs
+
+- Root on dma64, for William's QF sudo step.
+- The sha256 of `scripts/qf_review_counts.py` as merged on main. The sudo script pins it.
+- The ci-qfgate user and its ledger folder, which already exist from the Stage 2 review install.
+
+#### Install
+
+Run the reviewed sudo script from a root-owned copy:
+`sudo /root/qf-review-counts-sudo.sh check`, then `sudo /root/qf-review-counts-sudo.sh apply`.
+
+By hand, as root, the equivalent steps are:
+1. `install -d -m 0755 /usr/local/lib/qf`
+2. `git -C /opt/proj/Uncle-J-s-Refinery show origin/main:scripts/qf_review_counts.py > /tmp/c.py`, then compare
+   `sha256sum /tmp/c.py` with the pin and run `install -o root -g root -m 0755 /tmp/c.py /usr/local/lib/qf/qf_review_counts.py`.
+3. `install -d -o ci-qfgate -g ci-qfgate -m 0755 /var/lib/ci-qfgate/qf-review-counts`
+4. Write `/etc/systemd/system/qf-review-counts.service`:
+   - `Type=oneshot`, `User=ci-qfgate`;
+   - `ExecStart=/usr/bin/python3 -I -B /usr/local/lib/qf/qf_review_counts.py <ledger> <counts dir>/counts.json`;
+   - `NoNewPrivileges=yes`, `PrivateNetwork=yes`, `ProtectSystem=strict`, `ProtectHome=yes`;
+   - `ReadOnlyPaths=` the ledger folder, `ReadWritePaths=` the counts folder.
+5. Write `/etc/systemd/system/qf-review-counts.timer` with `OnCalendar=hourly`.
+6. `systemctl daemon-reload && systemctl enable --now qf-review-counts.timer && systemctl start qf-review-counts.service`
+
+#### Configure
+
+- `QF_REVIEW_COUNTS` moves the path the digest reads. The default is
+  `/var/lib/ci-qfgate/qf-review-counts/counts.json`.
+- `--days` sets how many days the summary keeps (default 35).
+- Gate runs: add `owner/repo<TAB>context pattern` lines to `config/qf-gate-contexts.txt`.
+- `QF_DIGEST_GITEA_URL` and `QF_DIGEST_GITEA_TOKEN` override the Gitea URL and token. Otherwise the URL comes from the
+  checkout's origin and the token from `git credential fill`.
+
+#### Verify
+
+- As bill: `python3 -c 'import json; print(json.load(open("/var/lib/ci-qfgate/qf-review-counts/counts.json"))["days"])'`
+  prints per-day counts and no repo, PR or head.
+- `cat /var/lib/ci-qfgate/qf-review/review-quota.jsonl` as bill must still fail with permission denied.
+- `python3 scripts/qf_weekly_digest.py --week <this week>` shows "Stage 2 review calls | N local, M cloud" and one
+  "Gate runs (owner/repo)" row per gated repo.
+
+#### Undo
+
+`sudo /root/qf-review-counts-sudo.sh rollback` lists what apply installed, then disables the timer and removes exactly
+those files.
+
+By hand: `systemctl disable --now qf-review-counts.timer`, then remove the two unit files, `/usr/local/lib/qf/qf_review_counts.py`
+and `/var/lib/ci-qfgate/qf-review-counts`, then run `systemctl daemon-reload`. The ledger is never touched. The digest
+goes back to "feed not installed".
