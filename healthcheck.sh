@@ -1696,6 +1696,9 @@ if isinstance(unpushed, int) and unpushed > 0:
     reasons.append(f"unpushed={unpushed}")
 if isinstance(dirty, int) and dirty > 0:
     reasons.append(f"dirty={dirty}")
+changed = d.get("config_drift") or []
+if changed:
+    reasons.append("config changed: " + ", ".join(map(str, changed)) if isinstance(changed, list) else "config_drift unreadable")
 try:
     ts = t_raw.replace("Z", "+00:00")
     dt = datetime.datetime.fromisoformat(ts)

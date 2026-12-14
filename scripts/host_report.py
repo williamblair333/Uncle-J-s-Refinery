@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import hashlib
 from datetime import datetime, timedelta, timezone
 from http.client import HTTPException
 import json
@@ -128,6 +129,93 @@ def collect_report(root: Path, do_fetch: bool = False) -> dict[str, object]:
     if fetch_status is not None:
         report["fetch"] = fetch_status
     return report
+
+
+MANAGED_LIST = "config/host-managed-config.txt"
+
+
+def managed_entries(root: Path) -> list[str] | None:
+    """Entries from config/host-managed-config.txt, or None when the list doesn't exist."""
+    try:
+        lines = (root / MANAGED_LIST).read_text(encoding="utf-8").splitlines()
+    except FileNotFoundError:
+        return None
+    entries = [line.partition("#")[0].strip() for line in lines]
+    return list(dict.fromkeys(entry for entry in entries if entry))
+
+
+def config_hash(entry: str) -> str:
+    """sha256 (first 12 hex) of one managed entry, or "missing" / "unreadable". Never raises."""
+    try:
+        if entry == "crontab":
+            listing = subprocess.run(["crontab", "-l"], capture_output=True, timeout=10,
+                                     stdin=subprocess.DEVNULL)
+            if listing.returncode == 1 and listing.stderr.startswith(b"no crontab for "):
+                return "missing"
+            if listing.returncode != 0:
+                return "unreadable"
+            data = listing.stdout
+        else:
+            data = Path(os.path.expanduser(entry)).read_bytes()
+    except FileNotFoundError:
+        return "missing"
+    except (OSError, subprocess.SubprocessError):
+        return "unreadable"
+    return hashlib.sha256(data).hexdigest()[:12]
+
+
+def config_baseline_path(root: Path, host: str) -> Path:
+    # Hashes stay local in gitignored state/, outside state/host-reports/ (healthcheck globs *.json there).
+    return root / "state" / "host-config-baseline" / f"{host}.json"
+
+
+def save_config_baseline(path: Path, hashes: dict[str, str]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    tmp_path: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(mode="w", dir=path.parent, prefix=".", suffix=".tmp",
+                                         delete=False, encoding="utf-8") as fh:
+            tmp_path = Path(fh.name)
+            json.dump(hashes, fh, indent=2, sort_keys=True)
+            fh.write("\n")
+        os.chmod(tmp_path, 0o600)
+        os.replace(tmp_path, path)
+    except BaseException:
+        if tmp_path is not None:
+            tmp_path.unlink(missing_ok=True)
+        raise
+
+
+def config_drift(root: Path, host: str, accept: bool = False, write: bool = True) -> dict[str, object] | None:
+    """Compare managed-config hashes with this host's baseline. The report gets names only, never hashes.
+
+    No baseline yet: the first run that may write saves one. --accept-config replaces it."""
+    entries = managed_entries(root)
+    if entries is None:
+        return None
+    hashes = {entry: config_hash(entry) for entry in entries}
+    path = config_baseline_path(root, host)
+    result: dict[str, object] = {"config_checked": len(hashes), "config_drift": []}
+    try:
+        baseline = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(baseline, dict):
+            raise ValueError("baseline is not an object")
+    except FileNotFoundError:
+        baseline = None
+    except (OSError, ValueError):
+        result["config_drift"] = ["(baseline unreadable)"]
+        baseline = {}
+    if accept or (baseline is None and write):
+        save_config_baseline(path, hashes)
+        result["config_baseline"] = "accepted" if accept else "created"
+        result["config_drift"] = []
+        return result
+    if baseline is None:
+        result["config_baseline"] = "none"
+        return result
+    if baseline:
+        result["config_drift"] = sorted(e for e, h in hashes.items() if baseline.get(e) != h)
+    return result
 
 
 def write_report_atomic(root: Path, host: str, payload: str) -> Path:
@@ -257,6 +345,11 @@ def report_reasons(data: dict[str, str], now: datetime) -> list[str]:
                 reasons.append(f"{field} {report[field]}")
         if now - timestamp > timedelta(days=7):
             reasons.append("report older than 7 days")
+        changed = report.get("config_drift") or []
+        if not isinstance(changed, list):
+            raise TypeError("config_drift is not a list")
+        if changed:
+            reasons.append(f"config changed: {', '.join(map(str, changed))}")
         return reasons
     except (KeyError, TypeError, ValueError):
         return ["invalid report"]
@@ -303,6 +396,8 @@ def main(argv: list[str] | None = None) -> int:
     modes.add_argument("--print-cron", action="store_true", help="Print the daily and reboot cron entries.")
     modes.add_argument("--install-cron", action="store_true", help="Install the daily and reboot cron entries.")
     modes.add_argument("--read-all", action="store_true", help="Summarize Gitea reports for config/hosts.txt.")
+    modes.add_argument("--accept-config", action="store_true",
+                       help="Accept this host's current managed-config hashes as its baseline, then report.")
     args = parser.parse_args(argv)
 
     env_root = os.environ.get("HOST_REPORT_ROOT")
@@ -348,6 +443,10 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"not a git repo: {root}", file=sys.stderr)
                 return 2
             report = collect_report(root, do_fetch=args.fetch)
+            drift = config_drift(root, str(report["host"]), accept=args.accept_config,
+                                 write=not args.print_only)
+            if drift is not None:
+                report.update(drift)
             payload = json.dumps(report, indent=2) + "\n"
             if not args.print_only:
                 write_report_atomic(root, str(report["host"]), payload)

@@ -1,0 +1,9 @@
+# Config the Refinery manages on every host. scripts/host_report.py hashes each entry nightly and
+# reports a change against this host's baseline (state/host-config-baseline/<host>.json, gitignored).
+# One entry per line: a path (~ expands to the running user's home) or the word "crontab" (crontab -l).
+# Only names from this list leave the host; the hashes stay in the local baseline.
+# After an intended change (install.sh, refinery-doctor --fix, a cron install):
+#   python3 scripts/host_report.py --accept-config
+~/.claude/CLAUDE.md
+~/.claude/settings.json
+crontab
