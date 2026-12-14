@@ -998,86 +998,119 @@ While the branch exists, recreate its worktree with `git worktree add <path> <br
 
 ### Runbook
 
-Use this procedure to move the 03:00 invocation of `scripts/auto-maintain.sh`
-to the agent account. The run opens PRs for documentation commits and for lock
-updates. Review and merge them through the normal PR workflow.
+Use this procedure to run three of William's jobs as the agent account: the
+03:00 `scripts/auto-maintain.sh`, the 09:00 `scripts/stack-alerts-send.sh` and
+the two-minute `scripts/stack-alerts-poll.sh`. As agent they only open PRs. One
+is for documentation commits, one for lock updates and one for an approved
+package upgrade. Review and merge them through the normal PR workflow.
 
-#### Get inputs
+agent never reads William's checkout. `/opt/proj` stays `0750 bill:bill`:
+granting traverse would expose every world-readable project under it. Instead
+agent has two checkouts of its own, both over HTTP(S):
 
-Have the absolute path to William's checkout, HTTP(S) Gitea URLs for the base
-repository and the agent-bot fork, and the agent's login and repository
-credentials. Give the agent read access to William's scripts and libraries.
-Use operating-system permissions to protect William's checkout from writes
-by the agent.
+- **The runner** (`/home/agent/uj-runner`) is a plain clone of the base
+  repository, detached at upstream `main`. All three jobs run from here, and the
+  poller's and sender's state lives in its `state/`. It needs no venv: the jobs
+  use the system `python3`, agent's `uv` and agent's `claude`. The 03:00 line
+  fast-forwards it to upstream `main` before maintenance runs.
+- **The work clone** (`/home/agent/Uncle-J-s-Refinery`) has origin set to the
+  agent-bot fork and upstream set to the base repository. Maintenance and the
+  poller write here: `AUTO_MAINTAIN_CLONE_DIR` and `STACK_ALERTS_WORK_DIR` both
+  name it. It has its own `.venv`, which auto-maintain uses explicitly
+  (`UV_PROJECT_ENVIRONMENT=<clone>/.venv`), and its `.env`.
+
+The two must be separate. auto-maintain refuses a clone that is also the code it
+runs from, and it switches the clone to a dated branch mid-run.
 
 pushes to Refinery main are refused for everyone by branch protection (enable_push off, no whitelist); merges are limited to bill; agent-bot has read-only access and works through its fork; these script checks are defense in depth.
 
+#### Get inputs
+
+- HTTP(S) Gitea URLs for the base repository and the agent-bot fork.
+- agent's Gitea credential (agent's `~/.git-credentials` entry for the Gitea host).
+- The Telegram keys from `/etc/uj-notify/secrets.env`.
+- A logged-in Claude for agent.
+
 #### Install
 
-1. In a login shell as the agent, run `claude auth login` and complete the login.
-   Confirm the same account can run `claude -p` from a non-interactive shell.
-2. As the agent, fork the base repository in Gitea, then run
-   `git clone <agent-fork-url> <absolute-agent-clone>`. From the clone, run
-   `git remote add upstream <base-repo-url>`. Use a standalone clone outside
-   William's checkout. Configure Git commit identity and verify that the agent
-   can fetch from upstream and push automation branches to origin.
-3. In the clone, run `uv venv --copies` and `uv sync --inexact` to prepare its
-   environment. Keep virtual environment symlink targets within their respective
-   environments. Set scheduled job options
-   in the agent's environment. The clone's regular .env file accepts literal
-   assignments for `GITEA_TOKEN`, `GITEA_URL`, `GITEA_API`, `GITHUB_TOKEN`,
-   `TELEGRAM_BOT_TOKEN`, and `TELEGRAM_CHAT_ID`. The maintenance process can
-   also use the agent's Git credential helper. Use the agent's own Claude and
-   MCP configuration.
+QF f6 run 2's `setup` does steps 2 to 5 as root, running each one as agent
+through `runuser`. Re-running it is safe. By hand:
+
+1. In a login shell as agent, run `claude auth login` and complete the login.
+   Confirm `claude -p` works from a non-interactive shell.
+2. Install a standalone uv for agent in `~/.local/bin`, using the official
+   installer with `UV_INSTALL_DIR=~/.local/bin` and `UV_NO_MODIFY_PATH=1`.
+   William's uv is a pipx venv link and can't be copied.
+3. Run `git clone <fork-url> ~/Uncle-J-s-Refinery`. In it, run
+   `git remote add upstream <base-url>`, `git fetch upstream main` and
+   `git checkout -B main upstream/main`.
+4. Run `git clone <base-url> ~/uj-runner` and
+   `git -C ~/uj-runner checkout --detach origin/main`.
+5. In the work clone, run `uv venv --copies` and then `uv sync --inexact`.
+   The venv's links must stay inside the clone. Write `~/Uncle-J-s-Refinery/.env`
+   (agent, 0600) with `GITEA_TOKEN`, `GITEA_URL`, `GITEA_API`,
+   `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID`. Copy the values; never echo
+   them.
+
+Token copies: the Telegram bot token now lives in `/etc/uj-notify/secrets.env`
+and agent's `.env`. The agent-bot token lives in agent's `~/.git-credentials`
+and agent's `.env`. A rotation updates both places, then re-runs `setup`.
 
 #### Configure
 
-`AUTO_MAINTAIN_PR_ONLY` defaults to 0. Set it to 1 and set
-`AUTO_MAINTAIN_CLONE_DIR` to the absolute path of the agent clone to enable
-PR-only maintenance. Configure HTTP(S) fetch and push URLs for both remotes.
-The job refuses a dirty clone before fetching. It starts from `main` on the `upstream` remote
-on `<auto/maintain-YYYYMMDD>`, pushes work and lock branches to the fork, and
-opens PRs against the base repository with `<fork-owner>:<branch>` heads. It
-writes run state in the clone and uses the agent's home for Claude and MCP state.
-The usual index jobs refresh William's checkout after changes land. If the job
-cannot acquire the uv lock guard within 120 seconds, it alerts and exits before
-performing uv maintenance in either mode.
+agent's crontab gets three lines. Each starts with `env -i`, agent's `HOME` and
+`PATH`, `CLAUDE_BIN=<agent>/.local/bin/claude` and `STACK_ALERTS_PR_MODE=1`.
+f6 run 2's `apply 2` installs them:
 
-After the by-hand check, remove William's 03:00 entry and install the following
-entry in the agent's crontab. Replace the angle-bracket placeholders with actual
-paths. Keep stderr in an agent-owned location so early refusals are visible.
+- poll, every two minutes:
+  `UJ_SECRETS_FILE=<clone>/.env STACK_ALERTS_WORK_DIR=<clone> bash <runner>/scripts/stack-alerts-poll.sh`
+- send, at 09:00:
+  `UJ_SECRETS_FILE=<clone>/.env bash <runner>/scripts/stack-alerts-send.sh`
+- maintenance, at 03:00: first `bash <runner>/scripts/agent-runner-update.sh <runner>`
+  fast-forwards the runner to the base repo's main (by hand, as agent:
+  `bash scripts/agent-runner-update.sh ~/uj-runner` from the runner). It refuses a runner with
+  changed tracked files and anything that isn't a fast-forward. Each failure
+  writes one line to the cron log and sends one Telegram alert, and maintenance
+  then runs on the old code. Then run
+  `AUTO_MAINTAIN_PR_ONLY=1 AUTO_MAINTAIN_CLONE_DIR=<clone> timeout 7200 bash <runner>/scripts/auto-maintain.sh`.
 
-```cron
-AUTO_MAINTAIN_PR_ONLY=1
-AUTO_MAINTAIN_CLONE_DIR=<absolute-agent-clone>
-0 3 * * * bash <william-checkout>/scripts/auto-maintain.sh >> <agent-log> 2>&1
-```
+Output goes to `<clone>/state/f6-{poll,send,am}-cron.log`.
+
+In PR mode the poller locks in the work clone under
+`<clone>/state/uv-lock.lock`, the same guard auto-maintain holds for its whole
+run, so the two never write the clone at once. Because the clone has an
+`upstream` remote, the poller opens the lock PR against the base repository
+(`uv-lock-pr.py --upstream-repo`). Afterwards it restores `uv.lock`, so the
+03:00 run doesn't find a dirty clone. A lock that was already dirty is left alone.
+
+auto-maintain refuses a dirty clone before fetching. It starts from upstream
+`main` on `<auto/maintain-YYYYMMDD>`, pushes to the fork and opens PRs against the
+base repository with `<fork-owner>:<branch>` heads. If it can't get the uv lock
+guard within 120 seconds, it alerts and skips uv maintenance.
+
+The sender runs from the runner, which has no Langfuse template, so agent's
+pitches leave out Langfuse images (BACKLOG q94).
 
 #### Verify
 
-From the agent's login shell, run the command by hand with the same settings.
-
-```bash
-export AUTO_MAINTAIN_PR_ONLY=1
-export AUTO_MAINTAIN_CLONE_DIR=<absolute-agent-clone>
-bash <william-checkout>/scripts/auto-maintain.sh
-```
-
-Check the clone's `state/auto-maintain.log`. When the run commits edits, confirm
-that the dated branch was pushed to the fork and has a PR targeting upstream
-main. Verify any lock update has its own upstream PR and William's checkout is
-unchanged. Branch violations stop the run and report recovery or a dirty
-clone. For a dirty clone, review and
-save the pending changes before retrying. If a same-day push is rejected,
-inspect the already-pushed branch and PR before retrying. The job preserves an
-existing dated branch if it has commits outside the fetched main history.
+- `sudo /root/stage1-exit-sudo-5.sh check` proves every piece above as root
+  without changing anything. It includes a dry poll run as agent from the runner.
+- The morning after `apply 2`, `check-run` confirms that each job ran as agent and
+  that William's job logs are quiet. It also reports the runner's HEAD against
+  upstream `main`.
+- By hand as agent:
+  `AUTO_MAINTAIN_PR_ONLY=1 AUTO_MAINTAIN_CLONE_DIR=~/Uncle-J-s-Refinery bash ~/uj-runner/scripts/auto-maintain.sh --dry-run`.
+  Then read `~/Uncle-J-s-Refinery/state/auto-maintain.log`.
 
 #### Undo
 
-Remove the agent's 03:00 entry and unset both knobs. Restore William's previous
-03:00 entry to resume the original workflow. Close any unwanted open PRs and
-revert any merged changes through the repository's normal revert workflow.
-Revert the implementation commit if the PR-only option itself must be removed.
+- `sudo /root/stage1-exit-sudo-5.sh rollback` restores both crontabs
+  byte-exact.
+- `rollback setup` lists, by path, what `setup` created: the two checkouts,
+  agent's uv and the `.env`. After the list is shown, it removes only those.
+  Anything that was there before `setup` stays.
+- Close any unwanted open PRs, and revert merged ones through the normal
+  revert workflow.
 
 ## dream-pull
 

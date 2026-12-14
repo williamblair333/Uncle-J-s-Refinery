@@ -49,6 +49,24 @@ sync_allowed() {
   [[ "$(stat -c %U -- "$1" 2>/dev/null)" == "$me" && "$(stat -c %U -- "$1/.venv" 2>/dev/null)" == "$me" ]]
 }
 
+# QF q93: a job clone's origin is a fork, so its uv.lock PR goes to the base repo its `upstream` remote names.
+# Prints owner/name, or nothing when there is no upstream remote; fails on an upstream URL it can't read.
+upstream_repo_of() {
+  local url path
+  url=$(git -C "$1" remote get-url upstream 2>/dev/null) || return 0
+  [[ "$url" == http://* || "$url" == https://* ]] || return 1
+  path=${url#*://}; path=${path#*/}; path=${path%/}; path=${path%.git}
+  [[ "$path" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || return 1
+  printf '%s\n' "$path"
+}
+
+# QF q93: is uv.lock in $1 tracked and identical to HEAD (index and work tree)? Only then may poll restore it.
+lock_clean() {
+  git -C "$1" ls-files --error-unmatch -- uv.lock >/dev/null 2>&1 &&
+    git -C "$1" diff --quiet HEAD -- uv.lock 2>/dev/null &&
+    git -C "$1" diff --cached --quiet -- uv.lock 2>/dev/null
+}
+
 save_approval() {
   local state_tmp
   state_tmp=$(mktemp "${STATE_FILE}.XXXXXX") || return 1
@@ -125,6 +143,8 @@ case "$reply" in
       result="Upgrade refused: STACK_ALERTS_PR_MODE must be 0 or 1."
     elif [[ "$pr_mode" == 0 ]] && ! sync_allowed "$work_dir"; then
       result="Upgrade refused: as $(id -un 2>/dev/null || echo '?') only the PR path is allowed here (STACK_ALERTS_PR_MODE=1)."
+    elif [[ "$pr_mode" == 1 ]] && ! upstream_repo=$(upstream_repo_of "$work_dir"); then
+      result="Upgrade refused: the upstream remote in $work_dir isn't an HTTP(S) owner/name URL."
     elif ! pkg_list=$(python3 - "$STATE_FILE" "$work_dir/pyproject.toml" <<'PYEOF'
 import json, re, sys, tomllib
 with open(sys.argv[1]) as state:
@@ -174,12 +194,16 @@ PYEOF
       step="uv lock guard"
       if mkdir -p -- "$guard_dir" && exec 9>>"$guard_dir/uv-lock.lock"; then
         if flock -E 75 -w 600 9; then
+          restore_lock=0
+          [[ "$pr_mode" == 1 ]] && lock_clean "$work_dir" && restore_lock=1
+          pr_args=(--repo "$work_dir")
+          [[ "$pr_mode" == 1 && -n "${upstream_repo-}" ]] && pr_args+=(--upstream-repo "$upstream_repo")
           if (cd -- "$work_dir" && "${lock_cmd[@]}" --project "$work_dir") \
               >> "$LOG_FILE" 2>&1 8>&- 9>&-; then
             if [[ "$pr_mode" == 1 ]]; then
               step="uv-lock-pr open"
               if pr_output=$(UV_LOCK_HELD=1 python3 "$PROJ_ROOT/scripts/uv-lock-pr.py" \
-                  --repo "$work_dir" open 2>>"$LOG_FILE" 8>&- 9>&-); then
+                  "${pr_args[@]}" open 2>>"$LOG_FILE" 8>&- 9>&-); then
                 result="🔧 Upgraded $pkg_list; ${pr_output%%$'\n'*}"
               else
                 rc=$?
@@ -198,6 +222,12 @@ PYEOF
             rc=$?
             step="uv lock"
           fi
+          # PR mode leaves the work dir as it found it: the PR carries the new lock, and a dirty clone would stop
+          # the 03:00 auto-maintain run. A lock that was already dirty is someone's work and stays.
+          if [[ "$restore_lock" == 1 ]] && ! git -C "$work_dir" restore --source=HEAD --staged --worktree -- uv.lock \
+              >> "$LOG_FILE" 2>&1 8>&- 9>&-; then
+            restore_note="Could not restore uv.lock in $work_dir; the clone is dirty."
+          fi
         else
           rc=$?
           if [[ "$rc" == 75 ]]; then
@@ -213,6 +243,7 @@ PYEOF
       if (( rc != 0 )); then
         result="Upgrade failed ($step, exit $rc) — run by hand: $manual"
       fi
+      [[ -z "${restore_note-}" ]] || result="$result"$'\n'"$restore_note"
     fi
 
     if ! rm -f -- "$STATE_FILE"; then

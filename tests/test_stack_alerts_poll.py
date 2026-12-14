@@ -52,6 +52,9 @@ with open(os.environ["POLL_CALLS"], "a") as output:
     uv = root / "bin" / "uv"
     uv.write_text(
         "#!/usr/bin/env python3\n" + recorder
+        # QF q93: a real `uv lock` rewrites uv.lock in the work dir; the restore tests need that write.
+        + 'if os.environ.get("UV_TEST_WRITE_LOCK") and sys.argv[1] == "lock":\n'
+        + '    open("uv.lock", "a").write("upgraded\\n")\n'
         + 'sys.exit(int(os.environ.get("UV_TEST_EXIT", "0")))\n'
     )
     uv.chmod(0o755)
@@ -74,7 +77,7 @@ with open(os.environ["POLL_CALLS"], "a") as output:
 
     for name in (
         "UJ_STATE_DIR", "UJ_SECRETS_FILE", "STACK_ALERTS_WORK_DIR",
-        "STACK_ALERTS_PR_MODE", "UV_LOCK_HELD", "CLAUDE_BIN",
+        "STACK_ALERTS_PR_MODE", "UV_LOCK_HELD", "CLAUDE_BIN", "UV_TEST_WRITE_LOCK",
     ):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("QF_STACK_ALERTS_POLL_ROOT", str(root))
@@ -288,3 +291,123 @@ def test_job_clone_without_venv_takes_only_the_pr_path(poll, tmp_path, monkeypat
     calls, message = run()
     assert [call[2][0] for call in calls] == ["lock", "--repo"]
     assert message == "🔧 Upgraded a b; OPENED example PR"
+
+
+def git_work_dir(path, upstream=None):
+    """A committed checkout with a tracked uv.lock, like agent's job clone (QF q93)."""
+    path.mkdir()
+    (path / "pyproject.toml").write_text(PROJECT)
+    (path / "uv.lock").write_text("locked\n")
+    (path / ".gitignore").write_text("state/\n")
+    env = {**os.environ, "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1"}
+    for args in (
+        ["init", "-q", "-b", "main"],
+        ["-c", "user.name=t", "-c", "user.email=t@t", "add", "-A"],
+        ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "init"],
+        ["remote", "add", "origin", "http://gitea.example/agent-bot/Uncle-J-s-Refinery.git"],
+    ):
+        subprocess.run(["git", "-C", str(path), *args], check=True, env=env)
+    if upstream:
+        subprocess.run(["git", "-C", str(path), "remote", "add", "upstream", upstream], check=True, env=env)
+    return path
+
+
+def git_status(path):
+    return subprocess.run(
+        ["git", "-C", str(path), "status", "--porcelain"], capture_output=True, text=True, check=True,
+    ).stdout
+
+
+@pytest.mark.parametrize("upstream, expected", [
+    (None, []),
+    ("http://gitea.example/bill/Uncle-J-s-Refinery.git", ["--upstream-repo", "bill/Uncle-J-s-Refinery"]),
+])
+def test_pr_mode_targets_the_upstream_remote_only_when_there_is_one(
+    poll, tmp_path, monkeypatch, upstream, expected,
+):
+    """QF q93: a fork clone's uv.lock PR goes to its upstream; a checkout without one keeps origin."""
+    _, _, run = poll
+    work_dir = git_work_dir(tmp_path / "clone", upstream)
+    monkeypatch.setenv("STACK_ALERTS_PR_MODE", "1")
+    monkeypatch.setenv("STACK_ALERTS_WORK_DIR", str(work_dir))
+    calls, message = run()
+    assert calls[1][2] == ["--repo", str(work_dir), *expected, "open"]
+    assert message == "🔧 Upgraded a b; OPENED example PR"
+
+
+@pytest.mark.parametrize("upstream", ["git@gitea.example:bill/Uncle-J-s-Refinery.git", "http://gitea.example/"])
+def test_pr_mode_refuses_an_unreadable_upstream(poll, tmp_path, monkeypatch, upstream):
+    _, pending, run = poll
+    work_dir = git_work_dir(tmp_path / "clone", upstream)
+    monkeypatch.setenv("STACK_ALERTS_PR_MODE", "1")
+    monkeypatch.setenv("STACK_ALERTS_WORK_DIR", str(work_dir))
+    calls, message = run()
+    assert calls == []
+    assert message.startswith("Upgrade refused: the upstream remote")
+    assert not pending.exists()
+
+
+@pytest.mark.parametrize("pr_exit", [0, 1])
+def test_pr_mode_restores_a_lock_that_was_clean(poll, tmp_path, monkeypatch, pr_exit):
+    """QF q93: poll's own `uv lock` write is undone, PR or not, so 03:00 auto-maintain doesn't find a dirty clone."""
+    root, _, run = poll
+    if pr_exit:
+        (root / "scripts" / "uv-lock-pr.py").write_text("import sys\nsys.exit(1)\n")
+    work_dir = git_work_dir(tmp_path / "clone", "http://gitea.example/bill/Uncle-J-s-Refinery.git")
+    monkeypatch.setenv("STACK_ALERTS_PR_MODE", "1")
+    monkeypatch.setenv("STACK_ALERTS_WORK_DIR", str(work_dir))
+    monkeypatch.setenv("UV_TEST_WRITE_LOCK", "1")
+    _, message = run()
+    assert git_status(work_dir) == ""
+    assert (work_dir / "uv.lock").read_text() == "locked\n"
+    assert ("Upgrade failed (uv-lock-pr open" in message) == bool(pr_exit)
+
+
+def test_pr_mode_keeps_a_lock_that_was_already_dirty(poll, tmp_path, monkeypatch):
+    work_dir = git_work_dir(tmp_path / "clone", "http://gitea.example/bill/Uncle-J-s-Refinery.git")
+    (work_dir / "uv.lock").write_text("someone's edit\n")
+    _, _, run = poll
+    monkeypatch.setenv("STACK_ALERTS_PR_MODE", "1")
+    monkeypatch.setenv("STACK_ALERTS_WORK_DIR", str(work_dir))
+    monkeypatch.setenv("UV_TEST_WRITE_LOCK", "1")
+    run()
+    assert (work_dir / "uv.lock").read_text() == "someone's edit\nupgraded\n"
+
+
+def test_pr_mode_keeps_a_staged_lock_change(poll, tmp_path, monkeypatch):
+    """A staged uv.lock edit with the work tree back at HEAD is still someone's work (codex review, q93)."""
+    work_dir = git_work_dir(tmp_path / "clone", "http://gitea.example/bill/Uncle-J-s-Refinery.git")
+    (work_dir / "uv.lock").write_text("staged edit\n")
+    subprocess.run(["git", "-C", str(work_dir), "add", "uv.lock"], check=True)
+    (work_dir / "uv.lock").write_text("locked\n")
+    _, _, run = poll
+    monkeypatch.setenv("STACK_ALERTS_PR_MODE", "1")
+    monkeypatch.setenv("STACK_ALERTS_WORK_DIR", str(work_dir))
+    run()
+    staged = subprocess.run(["git", "-C", str(work_dir), "show", ":uv.lock"], capture_output=True, text=True).stdout
+    assert staged == "staged edit\n"
+
+
+def test_pr_mode_waits_on_a_held_maintain_lock_and_leaves_the_clone_alone(poll, tmp_path, monkeypatch):
+    """auto-maintain holds <clone>/state/uv-lock.lock for its whole run; poll in PR mode must not touch the clone."""
+    root, pending, run = poll
+    work_dir = git_work_dir(tmp_path / "clone", "http://gitea.example/bill/Uncle-J-s-Refinery.git")
+    (work_dir / "state").mkdir()
+    flock = root / "bin" / "flock"
+    monkeypatch.setenv("REAL_FLOCK", shutil.which("flock"))
+    flock.write_text(
+        '#!/bin/bash\n[[ "$*" == "-E 75 -w 600 9" ]] && exec "$REAL_FLOCK" -E 75 -n 9\nexec "$REAL_FLOCK" "$@"\n'
+    )
+    flock.chmod(0o755)
+    monkeypatch.setenv("STACK_ALERTS_PR_MODE", "1")
+    monkeypatch.setenv("STACK_ALERTS_WORK_DIR", str(work_dir))
+    monkeypatch.setenv("UV_TEST_WRITE_LOCK", "1")
+    head = subprocess.run(["git", "-C", str(work_dir), "rev-parse", "HEAD"], capture_output=True, text=True).stdout
+    with (work_dir / "state" / "uv-lock.lock").open("a") as handle:
+        fcntl.flock(handle, fcntl.LOCK_EX)
+        calls, message = run()
+    assert calls == []
+    assert "busy" in message
+    assert git_status(work_dir) == ""
+    assert subprocess.run(["git", "-C", str(work_dir), "rev-parse", "HEAD"], capture_output=True, text=True).stdout == head
+    assert json.loads(pending.read_text())["approved"] is True
