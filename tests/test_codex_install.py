@@ -32,6 +32,31 @@ def configured(tmp_path):
     return home, source
 
 
+@pytest.mark.parametrize("value", [None, "", "codex home"])
+def test_codex_home(tmp_path, configured, value):
+    home, source = configured
+    env = {**os.environ, "HOME": str(tmp_path)}
+    env.pop("CODEX_HOME", None)
+    if value is not None:
+        env["CODEX_HOME"] = str(home) if value else ""
+    default = tmp_path / ".codex"
+    target = home if value else default
+    notice = f"codex-install: CODEX_HOME not set, using {default}"
+    for args in (["--source", str(source)], ["--uninstall"]):
+        result = subprocess.run(
+            ["bash", str(FEATURE / "install.sh"), *args],
+            env=env, check=True, capture_output=True, text=True,
+        )
+        assert result.stdout.splitlines().count(notice) == (0 if value else 1)
+        if args[0] == "--source":
+            for name in ("config.toml", "hooks.json", "AGENTS.md"):
+                assert (target / name).is_file()
+        else:
+            assert not (target / "AGENTS.md").exists()
+        if value:
+            assert not default.exists()
+
+
 def test_config_merge_and_idempotence(configured):
     home, source = configured
     config = home / "config.toml"

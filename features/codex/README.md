@@ -14,8 +14,10 @@ and the source file's checkout.
 
 ### Install
 
-Set `CODEX_HOME` explicitly to the intended Codex home. For a trial, create a
-temporary directory inside the worktree and use its absolute path.
+With `CODEX_HOME` unset or empty, install and uninstall use `$HOME/.codex`
+(Codex's own default) and print the directory they chose. Set `CODEX_HOME` to
+use another directory. For a trial, create a temporary directory inside the
+worktree and use its absolute path.
 
 ```sh
 export CODEX_HOME="$(mktemp -d "$PWD/.codex-parity.XXXXXX")"
