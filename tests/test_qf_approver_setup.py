@@ -116,6 +116,54 @@ def test_installed_layout_round_trip(tmp_path):
             proc.wait(timeout=5)
 
 
+def _archive_handoff_fn():
+    text = SETUP.read_text()
+    start = text.index("archive_handoff() {")
+    return text[start:text.index("\n}\n", start) + 3]
+
+
+def test_undo_archives_handoff_copies(tmp_path, monkeypatch):
+    """q80: after a reinstall the new chain has no approval rows for old copies; undo archives them with a manifest,
+    so the nightly check_handoff stays quiet instead of calling each one 'not approved'."""
+    from scripts import qf_drift_audit as drift
+
+    handoff = tmp_path / "qf-handoff"
+    copy = handoff / "attorney" / "fig-1" / "2e6a50835ad6"
+    (copy / "sub").mkdir(parents=True)
+    (copy / "a.svg").write_bytes(b"figure")
+    (copy / "sub" / "b.txt").write_bytes(b"notes")
+    for p in sorted(copy.rglob("*"), reverse=True):
+        p.chmod(0o555 if p.is_dir() else 0o444)
+    copy.chmod(0o555)
+    archive = tmp_path / "stage3"
+    archive.mkdir()
+    monkeypatch.setenv("QF_DRIFT_HANDOFF", str(handoff))
+    undo = SETUP.read_text().split('if [ "$MODE" = --undo ]; then')[1].split('  rm -f "$ALOG"')[0]
+    assert '  archive_handoff "$stamp"\n' in undo  # undo calls it, after the log and anchors are archived
+    env = dict(HANDOFF=str(handoff), BACKUP_DIR=str(archive), CLIENT="bill", PATH="/usr/bin:/bin")
+    script = 'runuser() { shift 3; "$@"; }\n' + _archive_handoff_fn() + 'archive_handoff test\n'
+    subprocess.run(["bash", "-euc", script], env=env, check=True)
+    moved = archive / "qf-handoff.test"
+    assert not handoff.exists()
+    assert (moved / "attorney/fig-1/2e6a50835ad6/a.svg").read_bytes() == b"figure"
+    manifest = (archive / "qf-handoff.test.sha256").read_text()
+    assert "./attorney/fig-1/2e6a50835ad6/sub/b.txt" in manifest and manifest.count("\n") == 2
+    assert drift.check_handoff() == []
+    # A second run finds nothing to do; an existing target refuses instead of nesting.
+    out = subprocess.run(["bash", "-euc", script], env=env, capture_output=True, text=True, check=True).stdout
+    assert "no handoff copies" in out
+    handoff.mkdir()
+    res = subprocess.run(["bash", "-euc", script], env=env, capture_output=True, text=True)
+    assert res.returncode != 0 and "target exists" in res.stdout + res.stderr
+
+
+def test_archive_handoff_mode_is_offered():
+    text = SETUP.read_text()
+    assert "setup|--undo|--archive-handoff)" in text
+    block = text.split('if [ "$MODE" = --archive-handoff ]; then')[1].split("\nfi\n")[0]
+    assert 'archive_handoff "$(date' in block and "exit 0" in block
+
+
 def test_undo_archives_anchors(tmp_path, monkeypatch):
     from scripts import qf_drift_audit as drift
 
@@ -130,7 +178,7 @@ def test_undo_archives_anchors(tmp_path, monkeypatch):
     # Exercise the archive step alone as the invoking user.
     block = undo[undo.index('  anchors='):]
     env = dict(LOG_DIR=str(tmp_path), BACKUP_DIR=str(archive), stamp="test", CLIENT="bill")
-    subprocess.run(["bash", "-euc", 'runuser() { shift 3; "$@"; }\n' + block], env=env, check=True)
+    subprocess.run(["bash", "-euc", 'runuser() { shift 3; "$@"; }\narchive_handoff() { :; }\n' + block], env=env, check=True)
     saved = archive / "qf-approver-anchors.test.log"
     assert saved.read_text() == "1 aaaaaaaaaaaa aaaaaaaaaaaa now\n"
     assert (saved.stat().st_uid, saved.stat().st_mode) == (before.st_uid, before.st_mode)
