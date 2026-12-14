@@ -41,7 +41,8 @@ fail() {
 }
 
 [[ "$RUNNER" == /* && -d "$RUNNER/.git" ]] || fail "not a checkout: ${RUNNER:-<none>}"
-[[ -z "$(g status --porcelain --untracked-files=no 2>/dev/null)" ]] || fail "tracked files changed in $RUNNER"
+status=$(g status --porcelain --untracked-files=no 2>/dev/null) || fail "cannot read git status of $RUNNER"
+[[ -z "$status" ]] || fail "tracked files changed in $RUNNER"
 g fetch -q origin main || fail "fetch of origin main failed"
 old=$(g rev-parse HEAD) || fail "cannot read HEAD"
 new=$(g rev-parse FETCH_HEAD) || fail "cannot read FETCH_HEAD"

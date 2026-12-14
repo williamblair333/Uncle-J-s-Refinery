@@ -63,7 +63,8 @@ upstream_repo_of() {
 # QF q93: is uv.lock in $1 tracked and identical to HEAD (index and work tree)? Only then may poll restore it.
 lock_clean() {
   git -C "$1" ls-files --error-unmatch -- uv.lock >/dev/null 2>&1 &&
-    git -C "$1" diff --quiet HEAD -- uv.lock 2>/dev/null
+    git -C "$1" diff --quiet HEAD -- uv.lock 2>/dev/null &&
+    git -C "$1" diff --cached --quiet -- uv.lock 2>/dev/null
 }
 
 save_approval() {

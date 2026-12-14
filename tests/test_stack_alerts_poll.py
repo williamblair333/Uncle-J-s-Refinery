@@ -374,6 +374,20 @@ def test_pr_mode_keeps_a_lock_that_was_already_dirty(poll, tmp_path, monkeypatch
     assert (work_dir / "uv.lock").read_text() == "someone's edit\nupgraded\n"
 
 
+def test_pr_mode_keeps_a_staged_lock_change(poll, tmp_path, monkeypatch):
+    """A staged uv.lock edit with the work tree back at HEAD is still someone's work (codex review, q93)."""
+    work_dir = git_work_dir(tmp_path / "clone", "http://gitea.example/bill/Uncle-J-s-Refinery.git")
+    (work_dir / "uv.lock").write_text("staged edit\n")
+    subprocess.run(["git", "-C", str(work_dir), "add", "uv.lock"], check=True)
+    (work_dir / "uv.lock").write_text("locked\n")
+    _, _, run = poll
+    monkeypatch.setenv("STACK_ALERTS_PR_MODE", "1")
+    monkeypatch.setenv("STACK_ALERTS_WORK_DIR", str(work_dir))
+    run()
+    staged = subprocess.run(["git", "-C", str(work_dir), "show", ":uv.lock"], capture_output=True, text=True).stdout
+    assert staged == "staged edit\n"
+
+
 def test_pr_mode_waits_on_a_held_maintain_lock_and_leaves_the_clone_alone(poll, tmp_path, monkeypatch):
     """auto-maintain holds <clone>/state/uv-lock.lock for its whole run; poll in PR mode must not touch the clone."""
     root, pending, run = poll

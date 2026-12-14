@@ -105,6 +105,18 @@ def test_unreachable_origin_alerts(repos, tmp_path):
     assert alerts.exists()
 
 
+def test_unreadable_status_is_refused_and_alerted(repos):
+    upstream, runner, alerts, stub = repos
+    old = git("rev-parse", "HEAD", cwd=runner)
+    commit(upstream, "b.txt", "two\n")
+    (runner / ".git" / "index").write_bytes(b"not an index")
+    result = run(runner, stub)
+    assert result.returncode == 1
+    assert "cannot read git status" in result.stderr
+    assert git("rev-parse", "HEAD", cwd=runner) == old
+    assert alerts.exists()
+
+
 def test_not_a_checkout(tmp_path, repos):
     _, _, alerts, stub = repos
     result = run(tmp_path / "nothing", stub)

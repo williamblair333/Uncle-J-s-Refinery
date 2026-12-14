@@ -12,3 +12,4 @@
   - which venv each job uses;
   - the token copy count;
   - setup and rollback.
+- Poll treats a staged `uv.lock` change as dirty too. agent-runner-update fails and alerts when it can't read git status.
