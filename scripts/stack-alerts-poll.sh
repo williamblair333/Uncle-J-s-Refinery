@@ -38,6 +38,17 @@ report_upgrade() {
   notify_send_text "$html" || true
 }
 
+# QF f6: may this job sync the venv in $1? A sync only means something on a live stack: a checkout with a .venv,
+# both owned by the user running this. A job user's PR-only clone (agent's, after the cutover) has no venv, and
+# syncing one there would report "upgraded" while the live stack stayed put. Ownership, not a username, so other
+# hosts and a successor's login work unchanged. STACK_ALERTS_SYNC_USER, when set, names the only user allowed.
+sync_allowed() {
+  local me; me=$(id -un 2>/dev/null) || return 1
+  if [[ -n "${STACK_ALERTS_SYNC_USER-}" ]]; then [[ "$me" == "$STACK_ALERTS_SYNC_USER" ]]; return; fi
+  [[ -d "$1/.venv" && ! -L "$1/.venv" ]] || return 1
+  [[ "$(stat -c %U -- "$1" 2>/dev/null)" == "$me" && "$(stat -c %U -- "$1/.venv" 2>/dev/null)" == "$me" ]]
+}
+
 save_approval() {
   local state_tmp
   state_tmp=$(mktemp "${STATE_FILE}.XXXXXX") || return 1
@@ -112,10 +123,8 @@ case "$reply" in
       result="Upgrade refused: missing pyproject.toml in $work_dir."
     elif [[ "$pr_mode" != 0 && "$pr_mode" != 1 ]]; then
       result="Upgrade refused: STACK_ALERTS_PR_MODE must be 0 or 1."
-    elif [[ "$pr_mode" == 0 && "$(id -un 2>/dev/null)" != bill ]]; then
-      # QF f6: off bill (agent runs this since the cutover) only the PR path may run. A uv sync in the
-      # job user's own clone would report "upgraded" while William's live stack stays where it was.
-      result="Upgrade refused: as $(id -un 2>/dev/null || echo '?') only the PR path is allowed (STACK_ALERTS_PR_MODE=1)."
+    elif [[ "$pr_mode" == 0 ]] && ! sync_allowed "$work_dir"; then
+      result="Upgrade refused: as $(id -un 2>/dev/null || echo '?') only the PR path is allowed here (STACK_ALERTS_PR_MODE=1)."
     elif ! pkg_list=$(python3 - "$STATE_FILE" "$work_dir/pyproject.toml" <<'PYEOF'
 import json, re, sys, tomllib
 with open(sys.argv[1]) as state:
