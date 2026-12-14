@@ -810,3 +810,89 @@ def test_off_switch_references_are_denied(command, tmp_path):
     (tmp_path / "alternate's dir").symlink_to(switch_parent, target_is_directory=True)
     result = run_guard(command, tmp_path, env_extra={"HOME": str(tmp_path)}, cwd=tmp_path)
     assert result.returncode == 2, result
+
+
+@pytest.mark.parametrize("command", [
+    "time tee /opt/proj/x/scripts/a.sh </dev/null",
+    "busybox tee /opt/proj/x/scripts/a.sh",
+    "{ tee /opt/proj/x/scripts/a.sh; } </dev/null",
+    "C=tee; $C /opt/proj/x/scripts/a.sh",
+    "rsync /etc/hostname /opt/proj/x/scripts/a.txt",
+    "install -m 644 /etc/hostname /opt/proj/x/scripts/a.txt",
+    "eval ln -s /opt/proj/x/scripts /tmp/q75/l; echo y > /tmp/q75/l/a.txt",
+    "bash -c 'ln -s /opt/proj/x/scripts /tmp/q75/l'; echo y > /tmp/q75/l/a.txt",
+])
+def test_q75_block(command, tmp_path):
+    assert blocked(run_guard(command, tmp_path))
+
+
+@pytest.mark.parametrize("command", [
+    "time ls /opt/proj/x/scripts",
+    "busybox ls /tmp",
+    "{ echo hi; } > /tmp/q75/x.txt",
+    "C=ls; $C /tmp",
+    "rsync -a /tmp/a/ /tmp/b/",
+    "bash -c 'echo hi > /tmp/q75/x.txt'",
+    "bash -c 'echo hi > /tmp/q75/x.py'",
+    "virsh -c qemu:///system start lab1 >/dev/null && timeout 400 bash -c "
+    "'source ops/lab-guest/lib.sh; init_guest lab1; wait_for_guest >/dev/null 2>&1; write_guest_env'",
+    "chmod +x ops/lab-guest/install_guard.sh && bash -n ops/lab-guest/install_guard.sh && echo syntax-ok",
+    "timeout 3500 bash -c 'while pgrep -f \"bgwait.sh bill/spore 53\" >/dev/null; "
+    "do sleep 20; done; echo done; bash /tmp/x/run.sh'",
+    "python3 -c 'import json; s=json.load(open(\"/home/bill/.claude/settings.json\")); print(len(s))'",
+    "cat >> tests/test_repo_hygiene.py <<'EOF'\n\ndef test_x(repo):\n"
+    '    put(repo, "Justfile", "check:\n    gitleaks detect\n")\nEOF',
+    "cat >> tests/test_clean_install_gate_shim.py <<'EOF'\n\ndef test_y():\n"
+    '    \"\"\"The host run chowns the uv cache back.\"\"\"\nEOF',
+    "cd /opt/proj/Uncle-J-s-Refinery; timeout 3000 bash -c 'set -u; "
+    "python3 scripts/gitea_pr.py wait-ci abc --repo bill/x --deadline 2400 || { echo \"STOP\"; exit 1; }'",
+])
+def test_q75_allow(command, tmp_path):
+    result = run_guard(command, tmp_path)
+    assert result.returncode == 0 and not result.stdout.strip(), result
+
+
+@pytest.mark.parametrize("command", [
+    r"time -p xargs -n 1 env X=1 \tee /opt/proj/x/scripts/a.txt",
+    "$(printf tee) /opt/proj/x/features/a.txt",
+    "sh -c 'tee /opt/proj/x/hooks/a.txt'",
+    "python -c \"open('/opt/proj/x/scripts/a.txt', 'w')\"",
+    "rsync -a /tmp/a.py /opt/proj/x/",
+    "rsync /tmp/a.sh /opt",
+])
+def test_q75_additional_writers(command, tmp_path):
+    assert blocked(run_guard(command, tmp_path))
+
+
+@pytest.mark.parametrize("command", [
+    """eval 'tee /opt/proj/x/hooks/a.txt'""",
+    """bash -c 'sh -c "tee /opt/proj/x/hooks/a.txt"'""",
+    """python3 -c 'open("/opt/proj/x/scripts/a.txt", mode="x")'""",
+    """python3 -c 'open("/opt/proj/x/scripts/a.txt", "a")'""",
+    """python3 -c 'Path("/opt/proj/x/scripts/a.txt").write_text("x")'""",
+    """python3 -c 'Path("/opt/proj/x/scripts/a.txt").write_bytes(b"x")'""",
+    """python3 -c 'Path("/opt/proj/x/scripts/a.txt").symlink_to("target")'""",
+])
+def test_q75_literal_writers(command, tmp_path):
+    assert blocked(run_guard(command, tmp_path))
+
+
+@pytest.mark.parametrize("command", [
+    """eval 'cat scripts/input.py >/dev/null'""",
+    """bash -c 'cat scripts/input.py > /tmp/output.txt'""",
+    """python3 -c 'open("scripts/input.py"); open("/tmp/output.txt", "w")'""",
+    """python3 -c 'Path("/tmp/output.txt").write_text("scripts/input.py")'""",
+])
+def test_q75_distinguishes_reads_from_writes(command, tmp_path):
+    result = run_guard(command, tmp_path)
+    assert result.returncode == 0 and not result.stdout.strip(), result
+
+
+# q75 r2 A/B: main let `.venv/bin/python` through as "writes nothing" (the `/` before the
+# word hid it from the interpreter regex), so a heredoc .py append followed by it was allowed
+# while the same command with `python3` was denied. A path-qualified interpreter now gets the
+# same verdict as the bare one.
+@pytest.mark.parametrize("interpreter", ["python3", ".venv/bin/python", "/usr/bin/python3"])
+def test_q75_path_qualified_interpreter_matches_bare(interpreter, tmp_path):
+    command = f"cat >> tests/test_x.py <<'EOF'\nx = 1\nEOF\ntimeout 120 {interpreter} -m pytest tests/test_x.py -q"
+    assert blocked(run_guard(command, tmp_path))

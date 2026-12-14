@@ -318,7 +318,9 @@ finish_write_segment() {
   local separator=$1 word state directory
   case "${args[0]-}" in
     cd) ;;
-    *) command_write_targets "${args[@]}" || complete=0 ;;
+    *)
+      command_write_targets "${args[@]}"
+      case $? in 4) return 4 ;; 0) ;; *) complete=0 ;; esac ;;
   esac
   (( ${#targets[@]} )) && wrote=1
   for word in "${targets[@]}"; do
@@ -374,84 +376,192 @@ check_context_parent() {
 # an ln. ln carried by xargs/find/parallel, and cp -s / --symbolic-link, make links
 # the parser can't map: they set link_unknown. Returns 0 when it handled a link
 # command (the caller then treats the command as unsupported, as before).
-link_word() {
-  REPLY=${1#\\}
-  REPLY=${REPLY##*/}
-}
-
-check_link_command() {
+# Return the command and its operands in the caller's normalized array.
+normalize_write_command() {
   local word
   while (( $# )); do
-    link_word "$1"
-    case "$REPLY" in
-      ln|link) shift; record_links "$@"; return 0 ;;
-      command|builtin|exec|nohup)
-        shift
+    word=${1#\\}
+    word=${word##*/}
+    shift
+    case "$word" in
+      busybox) ;;
+      command|builtin|exec|nohup|time)
         while [[ "${1-}" == -* ]]; do shift; done ;;
+      xargs)
+        via_xargs=1
+        while [[ "${1-}" == -* ]]; do
+          case "$1" in
+            --) shift; break ;;
+            -a|-d|-E|-I|-L|-n|-P|-s|--arg-file|--delimiter|--max-lines|--max-args|--max-procs|--max-chars) shift ;;
+          esac
+          (( $# )) && shift
+        done ;;
       env)
-        shift
         while (( $# )) && [[ "$1" == -* || "$1" == *=* ]]; do
           case "$1" in -u|-C|-S|--unset|--chdir|--split-string) shift ;; esac
           (( $# )) && shift
         done ;;
       sudo)
-        shift
         while [[ "${1-}" == -* ]]; do
           case "$1" in -u|-g|-h|-p|-C|-D|-r|-t|-U|-T) shift ;; esac
           (( $# )) && shift
         done ;;
       nice)
-        shift
         case "${1-}" in
           -n|--adjustment) shift; (( $# )) && shift ;;
           -[0-9]*|-n?*|--adjustment=*) shift ;;
         esac ;;
       timeout)
-        shift
         while [[ "${1-}" == -* ]]; do
           case "$1" in -s|-k|--signal|--kill-after) shift ;; esac
           (( $# )) && shift
         done
         (( $# )) && shift ;;
       stdbuf)
-        shift
         while [[ "${1-}" == -* ]]; do
           case "$1" in -i|-o|-e) shift ;; esac
           (( $# )) && shift
         done ;;
-      xargs|parallel|find)
-        shift
-        for word; do
-          link_word "$word"
-          if [[ "$REPLY" == ln || "$REPLY" == link ]]; then link_unknown=1; return 0; fi
-        done
-        return 1 ;;
-      cp)
-        shift
-        for word; do
-          [[ "$word" == -- ]] && break
-          if [[ "$word" == --symbolic-link || "$word" =~ ^-[a-zA-Z]*s[a-zA-Z]*$ ]]; then
-            link_unknown=1
-            return 0
-          fi
-        done
-        return 1 ;;
-      *) return 1 ;;
+      *) normalized=("$word" "$@"); return 0 ;;
     esac
   done
   return 1
 }
 
-# Return 0 for an enumerated command, 1 for unsupported syntax. Append every
-# write operand, including the source names removed by mv.
+check_link_command() {
+  local command=$1 word
+  shift
+  case "$command" in
+    ln|link)
+      if (( via_xargs )); then link_unknown=1; else record_links "$@"; fi
+      return 0 ;;
+    parallel|find)
+      for word; do
+        REPLY=${word#\\}; REPLY=${REPLY##*/}
+        if [[ "$REPLY" == ln || "$REPLY" == link ]]; then link_unknown=1; return 0; fi
+      done
+      return 1 ;;
+    cp)
+      for word; do
+        [[ "$word" == -- ]] && break
+        if [[ "$word" == --symbolic-link || "$word" =~ ^-[a-zA-Z]*s[a-zA-Z]*$ ]]; then
+          link_unknown=1
+          return 0
+        fi
+      done
+      return 1 ;;
+    *) return 1 ;;
+  esac
+}
+
+# Opaque commands fall back to the legacy scan unless they name a surface.
+opaque_write_status() {
+  local text="$*" path
+  local path_re='[[:alnum:]_./+@%~-]+'
+  while [[ "$text" =~ $path_re ]]; do
+    path=${BASH_REMATCH[0]}
+    text=${text#*"$path"}
+    case "/$path/" in
+      */hooks/*|*/scripts/*|*/features/*|*.sh/|*.py/)
+        # Preserve the normal scratch exemptions, including symlink resolution.
+        classify_write_target "$path" && continue
+        return 4 ;;
+    esac
+  done
+  return 1
+}
+
+# Parse code as data. Emit only literal destinations, NUL-separated.
+python_write_status() {
+  local path
+  while IFS= read -r -d '' path; do
+    classify_write_target "$path"
+    [[ $? == 4 ]] && return 4
+  done < <(python3 -I -S - "$1" <<'PYTHON'
+import ast
+import sys
+
+def name(node):
+    return getattr(node, "id", getattr(node, "attr", None))
+
+def argument(call, index, key):
+    if len(call.args) > index:
+        return call.args[index]
+    return next((k.value for k in call.keywords if k.arg == key), None)
+
+def literal(node):
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return node.value
+
+try:
+    tree = ast.parse(sys.argv[1])
+except (SyntaxError, ValueError, RecursionError):
+    sys.exit(0)
+
+for call in ast.walk(tree):
+    if not isinstance(call, ast.Call):
+        continue
+    method = name(call.func)
+    if method == "open":
+        mode = literal(argument(call, 1, "mode"))
+        if not mode or mode[0] not in "wax":
+            continue
+        target = argument(call, 0, "file")
+    elif method in ("write_text", "write_bytes", "symlink_to") and isinstance(call.func, ast.Attribute):
+        target = call.func.value
+    else:
+        continue
+    if isinstance(target, ast.Call) and name(target.func) == "Path" and len(target.args) == 1:
+        target = target.args[0]
+    path = literal(target)
+    if path and chr(0) not in path:
+        sys.stdout.buffer.write(path.encode() + bytes(1))
+PYTHON
+  )
+  return 1
+}
+
+# Share filesystem effects (especially ln) but isolate the nested parser state.
+inner_write_status() {
+  local write_cwd=$write_cwd scan_finished=0 stripped_heredoc=0
+  (( depth < 2 )) || return 1
+  scan_write_targets "$1" "$((depth + 1))"
+  [[ $? == 4 ]] && return 4
+  return 1
+}
+
 command_write_targets() {
-  local command=${1-} word dest="" source resolved script="" backup=""
+  local command word dest="" source resolved script="" backup=""
   local -a files=()
   local inplace=0 options=1
   [[ $# -gt 0 ]] || return 0
-  check_link_command "$@" && return 1
-  shift
+  local -a normalized=()
+  local via_xargs=0
+  normalize_write_command "$@" || return 1
+  command=${normalized[0]}
+  set -- "${normalized[@]:1}"
+  check_link_command "$command" "$@" && return 1
   case "$command" in
+    '$'*|'"$'*) opaque_write_status "$@"; return $? ;;
+    eval|bash|sh|python|python3)
+      if [[ "$command" != eval ]]; then
+        [[ "${1-}" == -*c* ]] || return 1
+        shift
+      elif (( $# > 1 )); then
+        # Multi-word eval ln still establishes a link for later segments.
+        check_link_command "$@"
+        return 1
+      fi
+      (( $# == 1 )) || return 1
+      case "${raw_args[-1]}" in
+        \'*|\"*) write_target_word "${raw_args[-1]}" || return 1 ;;
+        *) return 1 ;;
+      esac
+      case "$command" in
+        python*) python_write_status "$REPLY" ;;
+        *) inner_write_status "$REPLY" ;;
+      esac
+      return $? ;;
     :|true|false|echo|cat) return 0 ;;
     printf) [[ "${1-}" != -v && "${1-}" != -v?* ]] ;;
     touch)
@@ -480,11 +590,12 @@ command_write_targets() {
       for word; do
         case "$word" in of=*) targets+=("${word#of=}") ;; *=*) ;; *) return 1 ;; esac
       done ;;
-    cp|mv|install)
+    cp|mv|install|rsync)
       while (( $# )); do
         word=$1
         shift
         if (( options )); then
+          if [[ "$command" == rsync && "$word" == -?* && "$word" != -- ]]; then continue; fi
           case "$word" in
             --) options=0; continue ;;
             -f|-n|-v|-p) continue ;;
@@ -512,9 +623,12 @@ command_write_targets() {
       [[ ${#files[@]} -ge 1 ]] || return 1
       resolved=$(resolve_write_path "${dest/#\~\//$write_home/}") || return 1
       if [[ -d "$resolved" || "$dest" == */ ]]; then
-        for source in "${files[@]}"; do targets+=("${dest%/}/${source##*/}"); done
+        for source in "${files[@]}"; do
+          [[ "$command" == rsync ]] && source=${source%/}
+          targets+=("${dest%/}/${source##*/}")
+        done
       else
-        [[ ${#files[@]} -eq 1 ]] || return 1
+        [[ "$command" == rsync || ${#files[@]} -eq 1 ]] || return 1
         targets+=("$dest")
       fi
       if [[ "$command" == mv ]]; then
@@ -580,23 +694,25 @@ segment_writes_nothing() {
 
 # Return 3 when shell control flow makes the legacy context substitutions unsafe.
 scan_write_targets() {
-  local remaining=$1 raw REPLY op separator name value base
+  local remaining=$1 depth=${2:-0} raw REPLY op separator name value base
   local complete=1 allowed=0 other=0 moved=0 segments=0 changed_cwd=0
   local logical_cwd=$write_cwd in_chain=0 in_pipeline=0 after_or=0 conditional_context=0 context_lost=0
-  local -a args=() targets=() temporary_dirs=()
+  local -a args=() raw_args=() targets=() temporary_dirs=()
   local -A bindings=()
   local token_re="^('[^']*'|\"[^\"]*\"|[^\"'[:space:];&|<>()]+)"
-  local operator_re='^(&>>?|>>|>\||>&|>|<<-|<<|&&|\|\||[;|&])'
+  local operator_re='^(&>>?|>>|>\||>&|>|<<-|<<|<|&&|\|\||[;|&])'
   local boundary_re='^([[:space:];&|<>]|$)'
   local assignment_re="^([a-zA-Z_][a-zA-Z0-9_]*)=('[^']*'|\"[^\"]*\"|[^\"'[:space:];&|<>()]+)"
   local mktemp_re="^([a-zA-Z_][a-zA-Z0-9_]*)=\\\$\\(mktemp[[:blank:]]+-d[[:blank:]]+-p[[:blank:]]+${token_re:1}\\)"
   local assignment_end=$'^[ \t]*(;|&&|\n|$)'
-  link_names=()
-  link_targets=()
-  surface_link=0
-  scan_finished=0
-  link_unknown=0
-  wrote=0
+  if (( depth == 0 )); then
+    link_names=()
+    link_targets=()
+    surface_link=0
+    scan_finished=0
+    link_unknown=0
+    wrote=0
+  fi
   while [[ -n "$remaining" ]]; do
     # q74 r2: a background `&` ends the command before it (so an ln there is
     # recorded), then the scan stops: what runs alongside it isn't ordered.
@@ -632,12 +748,22 @@ scan_write_targets() {
             fi ;;
         esac
         args=()
+        raw_args=()
         targets=()
         remaining=${remaining:${#separator}}
         continue ;;
       [$' \t']*) remaining=${remaining:1}; continue ;;
     esac
     (( context_lost )) && return 3
+    if (( ! ${#args[@]} )); then
+      if [[ "$remaining" == '{'[[:space:]]* ]]; then
+        remaining=${remaining:1}
+        continue
+      fi
+      if [[ "$remaining" == '$('* || "$remaining" == '"$('* ]]; then
+        opaque_write_status "$remaining"; return $?
+      fi
+    fi
     if (( ${#args[@]} == 0 && ${#targets[@]} == 0 )) &&
        [[ "$remaining" =~ $mktemp_re || "$remaining" =~ $assignment_re ]]; then
       raw=${BASH_REMATCH[0]}
@@ -690,6 +816,7 @@ scan_write_targets() {
       fi
       [[ "$remaining" =~ $boundary_re ]] || return 1
       case "$op" in
+        '<') ;;
         '<<'|'<<-')
           [[ "$stripped_heredoc" == 1 && "${args[0]-}" == cat && "$raw" =~ ^(\'[a-zA-Z_][a-zA-Z0-9_]*\'|\"[a-zA-Z_][a-zA-Z0-9_]*\")$ ]] || return 1 ;;
         '>'*|'&>'*)
@@ -704,6 +831,7 @@ scan_write_targets() {
       [[ "$remaining" =~ $boundary_re ]] || return 1
       [[ "$raw" == \'* || ( "$raw" != *'`'* && "$raw" != *'$('* ) ]] || return 1
       if [[ "$raw" =~ ^[0-9]+$ && "$remaining" == '>'* ]]; then continue; fi
+      raw_args+=("$raw")
       if [[ "${args[0]-}" == cd || ${#args[@]} -eq 0 ]]; then
         if write_target_word "$raw"; then args+=("$REPLY"); else args+=("$raw"); complete=0; fi
       elif write_context_word "$raw"; then
