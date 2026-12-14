@@ -22,7 +22,9 @@ source "$REPO_ROOT/scripts/lib/uj_paths.sh"
 uj_paths "$STACK_ROOT"
 # Freeze the validated override before dreaming.env is sourced (it must not redirect it).
 readonly UJ_SECRETS_OVERRIDE="$UJ_SECRETS"
-VENV_PY="$STACK_ROOT/.venv/bin/python"
+# DREAM_PYTHON: an interpreter for clones without a venv (uj-notify's root-owned clone, QF f6). The inline
+# Python below imports only the stdlib, so a system python3 runs it the same. Unset = the stack venv, as before.
+VENV_PY="${DREAM_PYTHON:-$STACK_ROOT/.venv/bin/python}"
 MEMWEAVE_STORE="$HOME/.uncle-j-memory/memory"
 SKILL_FILE="$DREAM_DIR/skills/dream-synthesizer/SKILL.md"
 STATE_DIR="$UJ_STATE"
@@ -194,7 +196,9 @@ fi
 # This is a locator filter, not a truth filter. It holds playbooks that cite a
 # URL for human review; it cannot judge relevance. "URL-free" != "verified."
 step "Filtering synthesis for URL-bearing playbook entries"
-PENDING_DIR="$STATE_DIR/dream-pending-review"
+# DREAM_PENDING_DIR: on uj-notify the held playbooks go to an outbox bill's dream-pull can read, away from the
+# state dir that holds dreaming.env (QF f6). Unset = the state dir, as before.
+PENDING_DIR="${DREAM_PENDING_DIR:-$STATE_DIR/dream-pending-review}"
 HELD_COUNT=0
 TOTAL_PLAYBOOKS=0
 _ORIG_SYNTHESIS="$SYNTHESIS"

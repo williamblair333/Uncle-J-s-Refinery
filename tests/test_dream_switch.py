@@ -53,6 +53,38 @@ def test_dream_sh_off_via_dreaming_env(tmp_path: Path) -> None:
     assert SWITCHED_OFF_MSG in (state / "dreaming.log").read_text()
 
 
+@pytest.mark.parametrize("dream_python", [None, "/usr/bin/python3"])
+def test_dream_python_overrides_only_when_set(tmp_path: Path, monkeypatch, dream_python) -> None:
+    """QF f6: uj-notify's clone has no venv, so DREAM_PYTHON names the interpreter there. Unset, the venv is
+    still required."""
+    fake_root = tmp_path / "stack"
+    (fake_root / "state").mkdir(parents=True)
+    fake_bin = tmp_path / "bin"
+    _make_failing_bins(fake_bin)
+    monkeypatch.delenv("DREAM_PYTHON", raising=False)
+    if dream_python:
+        monkeypatch.setenv("DREAM_PYTHON", dream_python)
+    res = _run_dream_sh(fake_root, fake_bin)
+    if dream_python is None:
+        assert res.returncode == 1
+        assert "Stack venv missing" in res.stdout + res.stderr
+    else:
+        assert "Stack venv missing" not in res.stdout + res.stderr
+
+
+@pytest.mark.parametrize("override", [None, "/outbox/dream-pending-review"])
+def test_dream_pending_dir_default_and_override(override) -> None:
+    """QF f6: held playbooks can go to uj-notify's outbox; unset keeps the state dir. The assignment is taken
+    from dream.sh itself and evaluated, so the test follows the real line."""
+    line = next(l for l in DREAM_SH.read_text().splitlines() if l.startswith("PENDING_DIR="))
+    env = {"PATH": os.environ["PATH"], "STATE_DIR": "/state"}
+    if override:
+        env["DREAM_PENDING_DIR"] = override
+    out = subprocess.run(["bash", "-c", f'{line}\nprintf %s "$PENDING_DIR"'], env=env,
+                         capture_output=True, text=True, check=True).stdout
+    assert out == (override or "/state/dream-pending-review")
+
+
 def test_dream_sh_off_via_disabled_features(tmp_path: Path) -> None:
     fake_root = tmp_path / "stack"
     state = fake_root / "state"
