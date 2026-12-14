@@ -34,6 +34,25 @@ def test_an_outside_repo_claim_does_not_break_the_ignore_check(tmp_path):
     assert doc_claims.ignored_paths(root, ["../x", "state/a.log"]) >= {"state/a.log"}
 
 
+def test_a_symlinked_dir_claim_does_not_drop_the_other_ignores(tmp_path):
+    """A worktree with a linked .venv: git exits 128 ("beyond a symbolic link") for the whole batch. The other
+    ignored claims must stay ignored; the erroring claim itself stays a miss (never silently ignored)."""
+    root = _git_repo(tmp_path / "repo")
+    target = tmp_path / "real-venv" / "bin"
+    target.mkdir(parents=True)
+    (root / ".venv").symlink_to(tmp_path / "real-venv")
+    ignored = doc_claims.ignored_paths(root, [".venv/bin/python", "state/a.log", "config/x.env"])
+    assert {"state/a.log", "config/x.env"} <= ignored
+    assert ".venv/bin/python" not in ignored
+
+
+def test_a_lone_erroring_claim_is_a_miss(tmp_path):
+    root = _git_repo(tmp_path / "repo")
+    (tmp_path / "elsewhere").mkdir()
+    (root / "link").symlink_to(tmp_path / "elsewhere")
+    assert doc_claims.ignored_paths(root, ["link/file.txt"]) == set()
+
+
 def test_extract_paths():
     content = """
     `scripts/check.py` `README.md` `docs/guide/`
