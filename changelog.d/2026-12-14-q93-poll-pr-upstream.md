@@ -5,6 +5,8 @@
   An `upstream` that isn't an HTTP(S) owner/name URL refuses the upgrade.
 - In PR mode the poller restores `uv.lock` after its own `uv lock`, but only when the lock was tracked and clean
   beforehand. A dirty clone would stop the 03:00 PR-only auto-maintain run.
+- New `scripts/agent-runner-update.sh <runner>`: agent's 03:00 line fast-forwards its runner checkout to main.
+  It refuses changed tracked files and non-fast-forwards. Each failure logs and sends one Telegram alert.
 - RUNBOOKS "Nightly maintenance in the agent clone" now describes the f6 run 2 layout:
   - agent's runner checkout and work clone, with no access to William's checkout;
   - which venv each job uses;

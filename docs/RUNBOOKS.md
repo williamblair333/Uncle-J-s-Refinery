@@ -1066,9 +1066,11 @@ f6 run 2's `apply 2` installs them:
   `UJ_SECRETS_FILE=<clone>/.env STACK_ALERTS_WORK_DIR=<clone> bash <runner>/scripts/stack-alerts-poll.sh`
 - send, at 09:00:
   `UJ_SECRETS_FILE=<clone>/.env bash <runner>/scripts/stack-alerts-send.sh`
-- maintenance, at 03:00: fast-forward the runner first (ff-only, refused if
-  tracked files are dirty; a failure logs and sends one alert, then maintenance
-  runs on the old code). Then run
+- maintenance, at 03:00: first `bash <runner>/scripts/agent-runner-update.sh <runner>`
+  fast-forwards the runner to the base repo's main. It refuses a runner with
+  changed tracked files and anything that isn't a fast-forward. Each failure
+  writes one line to the cron log and sends one Telegram alert, and maintenance
+  then runs on the old code. Then run
   `AUTO_MAINTAIN_PR_ONLY=1 AUTO_MAINTAIN_CLONE_DIR=<clone> timeout 7200 bash <runner>/scripts/auto-maintain.sh`.
 
 Output goes to `<clone>/state/f6-{poll,send,am}-cron.log`.
