@@ -1,5 +1,5 @@
-# Gitea repos (owner/name, like qf-drift-mirrors.txt) whose GitHub push mirrors must show only main (QF q87).
-# scripts/qf_drift_audit.py reads each repo's push mirrors, runs an anonymous `git ls-remote --heads` on every
-# github.com one, and reports any head other than main/master. A private GitHub repo reads as unreadable (info).
-# Gitea's push mirror pushes every branch (--mirror) and has no branch filter; see RUNBOOKS "Drift audit".
-bill/Uncle-J-s-Refinery
+# Public mirror addresses (host/owner/repo) that must show only main (QF q87). The nightly drift audit runs an
+# anonymous `git ls-remote --heads` on each and reports any head other than main/master. Listed here directly,
+# not read from Gitea: scripts/public_mirror_push.sh replaced Gitea's push mirror (which pushed every branch),
+# and a stray head on GitHub must still be found with no Gitea mirror configured.
+github.com/williamblair333/Uncle-J-s-Refinery

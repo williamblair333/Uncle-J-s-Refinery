@@ -41,6 +41,13 @@ fi
 
 log "post-merge: pull landed, analyzing changes..."
 
+# Public mirror (QF q87): push only main and tags to GitHub, in the background so the hook never waits on
+# the network. Fast-forward only; it logs to state/public-mirror.log and alerts on a refusal.
+if [[ -f "$PROJ_ROOT/scripts/public_mirror_push.sh" ]]; then
+  ( timeout 300 bash "$PROJ_ROOT/scripts/public_mirror_push.sh" >> "$PROJ_ROOT/state/public-mirror.log" 2>&1 & )
+  log "post-merge: public mirror push started in the background (state/public-mirror.log)"
+fi
+
 # ------------------------------------------------------------------
 # Categorize changes into action items
 # ------------------------------------------------------------------

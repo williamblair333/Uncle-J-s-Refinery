@@ -8,6 +8,7 @@ For operators setting up, checking, or removing the Refinery’s quality-framewo
 - [qf-alert](#qf-alert)
 - [Weekly digest](#weekly-digest)
 - [Drift audit](#drift-audit)
+- [Public mirror push](#public-mirror-push)
 - [Break-glass merge](#break-glass-merge)
 - [Break-glass audit](#break-glass-audit)
 - [Rate limits](#rate-limits)
@@ -119,6 +120,64 @@ Run `python3 scripts/qf_weekly_digest.py`. It prints the absolute path to the we
 
 Add `qf-weekly-digest` to the off-switch file. Remove the entry with `crontab -l | grep -v '# qf-weekly-digest' | crontab -`. Delete the generated Markdown and cron log if you no longer need them. Keep `~/.local/state/quality-framework/digest-sent.txt` to preserve send deduplication. Delete .send.lock only with the job stopped and no send in progress.
 
+## Public mirror push
+
+`scripts/public_mirror_push.sh` pushes only `main` (Gitea's, from `origin/main` after a fetch) and tags to the
+public GitHub repo through the `github` remote. Fast-forward only: it never force-pushes, never deletes and never
+pushes another branch. If GitHub's main isn't an ancestor of Gitea's, it refuses, logs and alerts. It replaces
+Gitea's push mirror, which pushed every branch.
+
+#### Get inputs
+
+- The `github` remote in the main checkout (`git remote -v`), using ssh.
+- An ssh key on this host that GitHub accepts for that repo with write access (a deploy key with "Allow write
+  access", or the account key). On 2026-12-14 the host's key was refused (`Permission denied (publickey)`),
+  so this is the first step. It's William's: adding a key changes his GitHub account. Never a CI secret: PR
+  head workflows can read CI secrets.
+
+#### Install
+
+- After merge, the post-merge hook starts it in the background on every pull that lands in the main checkout.
+- The daily backstop: `bash scripts/public_mirror_push.sh --print-cron`, check the line, then
+  `bash scripts/public_mirror_push.sh --install-cron`.
+
+#### Configure
+
+- `PUBLIC_MIRROR_REMOTE` defaults to `github`; `PUBLIC_MIRROR_LOG` to `state/public-mirror.log`;
+  `PUBLIC_MIRROR_ALERT` to `bash scripts/qf-alert.sh`; `PUBLIC_MIRROR_ROOT` to the checkout.
+- Off switch: the line `public-mirror-push` in `state/disabled-features` stops the plain run.
+- ssh runs with `BatchMode=yes` and a 20 s connect timeout, so a missing key fails fast instead of prompting.
+
+#### Verify
+
+- `bash scripts/public_mirror_push.sh --check` prints `would push main …` or `main up to date` and pushes
+  nothing (no alert either). Exit 1 means a refusal or an unreachable remote; read `state/public-mirror.log`.
+- By hand: `git -c credential.helper= ls-remote --heads https://github.com/<owner>/<repo>.git` shows only the
+  main head. The nightly drift audit checks the same thing.
+
+#### Cutover (manager, once this PR has merged and the key works)
+
+1. Check the key: `bash scripts/public_mirror_push.sh --check` exits 0.
+2. Delete the Gitea push mirror: `GET /api/v1/repos/bill/Uncle-J-s-Refinery/push_mirrors` to read its
+   `remote_name`, then `DELETE /api/v1/repos/bill/Uncle-J-s-Refinery/push_mirrors/<remote_name>`. Confirm the
+   GET returns `[]`.
+3. Run the push once: `bash scripts/public_mirror_push.sh`; it should log `pushed main` or `main up to date`.
+4. List the stray heads and write the list to the run log before deleting anything:
+   `git ls-remote --heads github | awk '{print $2}' | sed 's#refs/heads/##' | grep -vx main > /tmp/stray-heads.txt`,
+   then `wc -l /tmp/stray-heads.txt` and copy the list into `review/run.log`. Gitea keeps every branch, so
+   nothing is lost.
+5. Delete them in batches of 20: `xargs -n 20 git push github --delete < /tmp/stray-heads.txt`.
+6. Confirm `git ls-remote --heads github` shows only the main head, and the next
+   `bash scripts/qf-drift-audit.sh --check` has no `public mirror … non-main head(s)` line.
+
+#### Undo
+
+Re-add the Gitea push mirror: repo Settings > Repository > Mirror Settings > Push Mirror, the GitHub https URL
+and a GitHub token, "sync when commits are pushed" on (or `POST /api/v1/repos/bill/Uncle-J-s-Refinery/push_mirrors`).
+Then turn off the script: add `public-mirror-push` to `state/disabled-features` and remove the cron line
+(`crontab -e`, the line ending `# qf-public-mirror-push`). Deleted GitHub heads come back at the mirror's next
+sync, because Gitea kept them.
+
 ## Drift audit
 
 ### Runbook
@@ -173,20 +232,16 @@ From an approved live state, run `bash scripts/qf-drift-audit.sh --update-baseli
   again, then either set a new "Review by" date (and add `reviewed YYYY-MM-DD` to "Why accepted") or delete
   the row because the risk is fixed, and say which in LOG.md. Rerun `--check`. A baseline update doesn't
   clear these.
-- **Public mirror heads (q87).** For each repo in `config/qf-public-mirrors.txt` (owner/name), the audit reads
-  its Gitea push mirrors and runs an anonymous `git ls-remote --heads` on every github.com one (no credential
-  helper, no prompt). Any head other than `main`/`master` is a finding:
+- **Public mirror heads (q87).** For each address in `config/qf-public-mirrors.txt` (host/owner/repo, listed
+  directly so the check works with no Gitea mirror), the audit runs an anonymous `git ls-remote --heads` (no
+  credential helper, no prompt). Since the cutover, `scripts/public_mirror_push.sh` pushes main and tags
+  (see "Public mirror push"). Any head other than `main`/`master` is a finding:
   `public mirror github.com/<owner>/<repo> has N non-main head(s): …`. A mirror it can't read (private, or
   GitHub down) is an info line, not drift. Check by hand:
   `git -c credential.helper= ls-remote --heads https://github.com/<owner>/<repo>.git`.
-  Gitea's push mirror pushes every branch with `--mirror` and has no branch filter (Gitea issue #40239;
-  Forgejo has one), so the finding stays until one of these, William's choice:
-  1. delete merged branches on Gitea (the mirror deletes them on GitHub at its next sync), and turn on
-     "delete branch after merge"; open PR branches stay public while open;
-  2. remove the Gitea push mirror and push only `main` and tags from the host
-     (`git push <github-url> main 'refs/tags/*:refs/tags/*'`) with a credential from the host's git credential
-     helper, never a CI secret (head workflows can read CI secrets);
-  3. move the mirror to a Forgejo instance with a branch filter.
+  Gitea's push mirror pushes every branch with `--mirror` and has no branch filter (Gitea issue #40239), so
+  the Refinery moved to `scripts/public_mirror_push.sh` (manager decision, 2026-12-14). To clear the finding,
+  run the cutover in "Public mirror push".
 - To clear mirror drift, verify the intended destinations. Use break-glass to correct the protected `.quality/mirrors.txt` file or remove an unexpected mirror or add a missing one in Gitea. Rerun `--check`. Updating the baseline does not clear mirror drift.
 
 #### Verify

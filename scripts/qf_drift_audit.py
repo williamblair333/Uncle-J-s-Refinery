@@ -386,17 +386,20 @@ def compare_mirrors(repos, token):
 
 
 def configured_public_mirrors():
-    """Repos whose GitHub push mirrors must list only main (q87). Missing file: check nothing."""
+    """Public mirror addresses (host/owner/repo) that must show only main (q87). Listed directly, not read
+    from Gitea's push_mirrors: after the cutover there is no Gitea mirror, and GitHub can still hold stray
+    heads. Missing file: check nothing."""
     try:
         lines = PUBLIC_MIRRORS_FILE.read_text(encoding="utf-8").splitlines()
     except FileNotFoundError:
         return []
     except OSError:
         raise AuditError("config/qf-public-mirrors.txt unreadable") from None
-    repos = [entry for line in lines if (entry := line.split("#", 1)[0].strip())]
-    if not all(re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repo) for repo in repos):
-        raise AuditError("config/qf-public-mirrors.txt unreadable")
-    return list(dict.fromkeys(repos))
+    try:
+        addresses = [mirror_address(entry) for line in lines if (entry := line.split("#", 1)[0].strip())]
+    except ValueError:
+        raise AuditError("config/qf-public-mirrors.txt unreadable") from None
+    return list(dict.fromkeys(addresses))
 
 
 def public_heads(address):
@@ -415,32 +418,24 @@ def public_heads(address):
             for line in result.stdout.splitlines() if "\t" in line]
 
 
-def check_public_heads(repos, token, heads=None):
-    """A Gitea push mirror pushes every branch (--mirror; no branch filter in Gitea). Flag any public head
-    that isn't main. Returns (findings, info); an unreadable mirror is info, not drift."""
+def check_public_heads(addresses, heads=None):
+    """Flag any head other than main on a listed public mirror (a Gitea push mirror pushes every branch;
+    scripts/public_mirror_push.sh pushes only main and tags). Returns (findings, info); a mirror that
+    can't be read (GitHub down) is info, not drift."""
     heads = heads or public_heads
     findings, info = [], []
-    for repo in repos:
-        try:
-            mirrors = gitea_json(repo, "push_mirrors", token, f"{repo} push mirrors unreadable")
-            addresses = sorted({mirror_address(item["remote_address"]) for item in mirrors})
-        except AuditError as error:
-            info.append(f"public heads not checked for {repo}: {error}")
+    for address in addresses:
+        if address.split("/", 1)[0] not in PUBLIC_HOSTS:
+            info.append(f"public heads not checked for {address}: not a known public host")
             continue
-        except (ValueError, TypeError, AttributeError, KeyError):
-            info.append(f"public heads not checked for {repo}: push mirrors unreadable")
+        names = heads(address)
+        if names is None:
+            info.append(f"public heads unreadable: {address}")
             continue
-        for address in addresses:
-            if address.split("/", 1)[0] not in PUBLIC_HOSTS:
-                continue
-            names = heads(address)
-            if names is None:
-                info.append(f"public heads unreadable: {address}")
-                continue
-            stray = sorted(set(names) - PUBLIC_HEADS_ALLOWED)
-            if stray:
-                shown = ", ".join(stray[:10]) + (f" (+{len(stray) - 10} more)" if len(stray) > 10 else "")
-                findings.append(f"public mirror {address} has {len(stray)} non-main head(s): {shown}")
+        stray = sorted(set(names) - PUBLIC_HEADS_ALLOWED)
+        if stray:
+            shown = ", ".join(stray[:10]) + (f" (+{len(stray) - 10} more)" if len(stray) > 10 else "")
+            findings.append(f"public mirror {address} has {len(stray)} non-main head(s): {shown}")
     return findings, info
 
 
@@ -738,7 +733,7 @@ def audit(update, token, vendored=()):
     findings.extend(check_risk_register())
     findings.extend(gate_findings)
     findings.extend(compare_mirrors(configured_mirrors(), token))
-    public_findings, public_info = check_public_heads(configured_public_mirrors(), token)
+    public_findings, public_info = check_public_heads(configured_public_mirrors())
     findings.extend(public_findings)
     info = list(info) + public_info
     return findings + info, len(findings), len(added), len(removed)

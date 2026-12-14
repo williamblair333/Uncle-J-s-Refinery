@@ -730,14 +730,11 @@ def test_mirror_invalid_address(mirrors):
     assert mirrors(["private raw data"], "") == (1, "team/project push mirrors unreadable")
 
 
-def _public(monkeypatch, mirrors_by_repo):
+def _public(monkeypatch, gitea_mirrors=()):
     from scripts import qf_drift_audit as drift
 
-    def gitea_json(repo, path, token, section):
-        assert path == "push_mirrors"
-        if repo not in mirrors_by_repo:
-            raise drift.GiteaHTTPError(section, 403)
-        return [{"remote_address": address} for address in mirrors_by_repo[repo]]
+    def gitea_json(repo, path, token, section):  # Gitea's mirror list must not matter any more
+        return [{"remote_address": address} for address in gitea_mirrors]
     monkeypatch.setattr(drift, "gitea_json", gitea_json)
     return drift
 
@@ -749,19 +746,32 @@ def _public(monkeypatch, mirrors_by_repo):
      "public mirror github.com/someone/proj has 2 non-main head(s): fix/x, qf/q81-risk-register"),
 ])
 def test_public_mirror_heads(monkeypatch, heads, finding):
-    drift = _public(monkeypatch, {"team/proj": ["https://github.com/someone/proj.git", "https://git.example/x/y"]})
+    drift = _public(monkeypatch)
     asked = []
-    findings, info = drift.check_public_heads(["team/proj"], TOKEN, heads=lambda a: asked.append(a) or heads)
+    findings, info = drift.check_public_heads(["github.com/someone/proj"],
+                                              heads=lambda a: asked.append(a) or heads)
     assert asked == ["github.com/someone/proj"]
     assert findings == ([finding] if finding else []) and info == []
 
 
-def test_public_heads_unreadable_or_no_admin_is_info_not_drift(monkeypatch):
-    drift = _public(monkeypatch, {"team/proj": ["https://github.com/someone/private"]})
-    findings, info = drift.check_public_heads(["team/proj", "team/other"], TOKEN, heads=lambda a: None)
+def test_stray_heads_found_with_no_gitea_mirror(monkeypatch, tmp_path):
+    # After the cutover Gitea has no push mirror; GitHub can still hold stray heads (manager, q87 part 2).
+    drift = _public(monkeypatch, gitea_mirrors=())
+    listed = tmp_path / "public.txt"
+    listed.write_text("# comment\nhttps://github.com/someone/proj.git\n")
+    monkeypatch.setattr(drift, "PUBLIC_MIRRORS_FILE", listed)
+    findings, _ = drift.check_public_heads(drift.configured_public_mirrors(),
+                                           heads=lambda a: ["main", "qf/old"])
+    assert findings == ["public mirror github.com/someone/proj has 1 non-main head(s): qf/old"]
+
+
+def test_public_heads_unreadable_or_unknown_host_is_info_not_drift(monkeypatch):
+    drift = _public(monkeypatch)
+    findings, info = drift.check_public_heads(["github.com/someone/private", "git.example/x/y"],
+                                              heads=lambda a: None)
     assert findings == []
     assert info == ["public heads unreadable: github.com/someone/private",
-                    "public heads not checked for team/other: team/other push mirrors unreadable: HTTP 403"]
+                    "public heads not checked for git.example/x/y: not a known public host"]
 
 
 def test_public_heads_is_anonymous(monkeypatch):
@@ -782,7 +792,8 @@ def test_public_heads_is_anonymous(monkeypatch):
 def test_shipped_public_mirror_list(monkeypatch):
     from scripts import qf_drift_audit as drift
     monkeypatch.setattr(drift, "PUBLIC_MIRRORS_FILE", ROOT / "config/qf-public-mirrors.txt")
-    assert drift.configured_public_mirrors() == ["bill/Uncle-J-s-Refinery"]
+    [address] = drift.configured_public_mirrors()
+    assert address.startswith("github.com/") and address.endswith("/Uncle-J-s-Refinery")
 
 
 @pytest.fixture(autouse=True)
