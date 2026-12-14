@@ -129,11 +129,14 @@ Gitea's push mirror, which pushed every branch.
 
 #### Get inputs
 
-- The `github` remote in the main checkout (`git remote -v`), using ssh.
-- An ssh key on this host that GitHub accepts for that repo with write access (a deploy key with "Allow write
-  access", or the account key). On 2026-12-14 the host's key was refused (`Permission denied (publickey)`),
-  so this is the first step. It's William's: adding a key changes his GitHub account. Never a CI secret: PR
-  head workflows can read CI secrets.
+- The public address, first entry of `config/qf-public-mirrors.txt` (host/owner/repo); the script pushes to
+  `https://<address>.git`. The `github` remote and global git config aren't used or changed.
+- gh logged in on this host with `repo` scope: `gh auth status`. The script passes
+  `-c credential.helper= -c 'credential.helper=!gh auth git-credential'` to each git command, so only these
+  commands use gh's token. The cron needs gh's config in `HOME` (`~/.config/gh`), which bill's crontab has.
+  On 2026-12-14 the host's ssh key was refused by GitHub, so ssh isn't used. Fallback: a write-enabled deploy
+  key, with `PUBLIC_MIRROR_URL` set to the ssh URL and `PUBLIC_MIRROR_CRED_HELPER` empty. Never a CI secret:
+  PR head workflows can read CI secrets.
 
 #### Install
 
@@ -144,31 +147,36 @@ Gitea's push mirror, which pushed every branch.
 
 #### Configure
 
-- `PUBLIC_MIRROR_REMOTE` defaults to `github`; `PUBLIC_MIRROR_LOG` to `state/public-mirror.log`;
-  `PUBLIC_MIRROR_ALERT` to `bash scripts/qf-alert.sh`; `PUBLIC_MIRROR_ROOT` to the checkout.
+- `PUBLIC_MIRROR_URL` overrides the URL built from the config; `PUBLIC_MIRROR_CRED_HELPER` the per-command
+  credential helper (default `!gh auth git-credential`); `PUBLIC_MIRROR_LOG` defaults to
+  `state/public-mirror.log`; `PUBLIC_MIRROR_ALERT` to `bash scripts/qf-alert.sh`; `PUBLIC_MIRROR_ROOT` to the
+  checkout.
 - Off switch: the line `public-mirror-push` in `state/disabled-features` stops the plain run.
-- ssh runs with `BatchMode=yes` and a 20 s connect timeout, so a missing key fails fast instead of prompting.
+- `GIT_TERMINAL_PROMPT=0`, so missing credentials fail fast instead of prompting.
 
 #### Verify
 
-- `bash scripts/public_mirror_push.sh --check` prints `would push main …` or `main up to date` and pushes
-  nothing (no alert either). Exit 1 means a refusal or an unreachable remote; read `state/public-mirror.log`.
+- `bash scripts/public_mirror_push.sh --check` proves push rights without pushing
+  (`gh api repos/<owner>/<repo> --jq .permissions.push` must say `true`; prints `push rights: yes`), then
+  prints `would push main …` or `main up to date`. It pushes nothing and sends no alert. Exit 1 means a refusal or an unreachable remote; read `state/public-mirror.log`.
 - By hand: `git -c credential.helper= ls-remote --heads https://github.com/<owner>/<repo>.git` shows only the
   main head. The nightly drift audit checks the same thing.
 
-#### Cutover (manager, once this PR has merged and the key works)
+#### Cutover (manager, once this PR has merged)
 
-1. Check the key: `bash scripts/public_mirror_push.sh --check` exits 0.
+1. Check auth: `bash scripts/public_mirror_push.sh --check` prints `push rights: yes` and exits 0.
 2. Delete the Gitea push mirror: `GET /api/v1/repos/bill/Uncle-J-s-Refinery/push_mirrors` to read its
    `remote_name`, then `DELETE /api/v1/repos/bill/Uncle-J-s-Refinery/push_mirrors/<remote_name>`. Confirm the
    GET returns `[]`.
 3. Run the push once: `bash scripts/public_mirror_push.sh`; it should log `pushed main` or `main up to date`.
-4. List the stray heads and write the list to the run log before deleting anything:
-   `git ls-remote --heads github | awk '{print $2}' | sed 's#refs/heads/##' | grep -vx main > /tmp/stray-heads.txt`,
+4. List the stray heads and write the list to the run log before deleting anything. With
+   `URL=https://github.com/<owner>/<repo>.git`:
+   `git ls-remote --heads "$URL" | awk '{print $2}' | sed 's#refs/heads/##' | grep -vx main > /tmp/stray-heads.txt`,
    then `wc -l /tmp/stray-heads.txt` and copy the list into `review/run.log`. Gitea keeps every branch, so
    nothing is lost.
-5. Delete them in batches of 20: `xargs -n 20 git push github --delete < /tmp/stray-heads.txt`.
-6. Confirm `git ls-remote --heads github` shows only the main head, and the next
+5. Delete them in batches of 20:
+   `xargs -n 20 git -c credential.helper= -c 'credential.helper=!gh auth git-credential' push "$URL" --delete < /tmp/stray-heads.txt`.
+6. Confirm `git ls-remote --heads "$URL"` shows only the main head, and the next
    `bash scripts/qf-drift-audit.sh --check` has no `public mirror … non-main head(s)` line.
 
 #### Undo

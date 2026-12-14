@@ -2,7 +2,9 @@
 # Push only main and tags to the public GitHub mirror (QF q87). Replaces Gitea's push mirror, which pushes
 # every branch (--mirror) and can't filter. Pushes Gitea's main (origin/main after a fetch), fast-forward only:
 # never --force, never a delete, never another branch. A GitHub main that isn't an ancestor of ours is
-# refused with a log line and an alert. Uses the host's ssh key for the `github` remote; never a CI secret.
+# refused with a log line and an alert. Pushes over HTTPS to the first address in config/qf-public-mirrors.txt
+# with gh as the credential helper for that one git command (`gh auth git-credential`): it needs bill's gh login
+# (~/.config/gh, repo scope). Global git config and the `github` remote are untouched. Never a CI secret.
 #
 # usage: public_mirror_push.sh [--check | --print-cron | --install-cron]
 #   (none)          fetch, then push main and tags if needed (post-merge hook and the daily cron run this)
@@ -14,12 +16,25 @@
 set -uo pipefail
 
 ROOT=${PUBLIC_MIRROR_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}
-REMOTE=${PUBLIC_MIRROR_REMOTE:-github}
 LOG=${PUBLIC_MIRROR_LOG:-$ROOT/state/public-mirror.log}
 TAG=public-mirror-push
 CRON_MARKER="# qf-public-mirror-push"
-export GIT_SSH_COMMAND=${GIT_SSH_COMMAND:-ssh -o BatchMode=yes -o ConnectTimeout=20}
 export GIT_TERMINAL_PROMPT=0
+# The address (host/owner/repo) lives in config; PUBLIC_MIRROR_URL overrides the whole URL (tests).
+if [[ -z "${PUBLIC_MIRROR_URL-}" ]]; then
+  address=$(sed -e 's/#.*//' -e 's/[[:space:]]//g' -e '/^$/d' "$ROOT/config/qf-public-mirrors.txt" 2>/dev/null | head -n 1)
+  address=${address#https://}; address=${address%.git}
+  PUBLIC_MIRROR_URL=${address:+https://$address.git}
+fi
+REMOTE=$PUBLIC_MIRROR_URL
+# Credentials for this command only: clear any configured helper, then ask gh.
+CRED=(-c credential.helper= -c "credential.helper=${PUBLIC_MIRROR_CRED_HELPER-!gh auth git-credential}")
+# --check proves push rights without pushing; PUBLIC_MIRROR_AUTH_CMD overrides it (tests).
+auth_ok() {
+  if [[ -n "${PUBLIC_MIRROR_AUTH_CMD-}" ]]; then bash -c "$PUBLIC_MIRROR_AUTH_CMD"; return; fi
+  local repo=${REMOTE#https://github.com/}; repo=${repo%.git}
+  [[ "$(timeout 30 gh api "repos/$repo" --jq .permissions.push 2>/dev/null)" == true ]]
+}
 
 mode=${1-}
 case "$mode" in
@@ -61,17 +76,18 @@ mkdir -p "$ROOT/state"
 exec 9> "$ROOT/state/public-mirror.lock"
 flock -n 9 || { log "another public mirror push is running; skipped"; exit 0; }
 
+[[ -n "$REMOTE" ]] || { log "FAIL no public mirror address in config/qf-public-mirrors.txt"; alert "no public mirror address configured"; exit 1; }
 git_ fetch -q --tags origin main || { log "FAIL fetch origin main"; alert "fetch from Gitea failed"; exit 1; }
 local_main=$(git_ rev-parse --verify -q refs/remotes/origin/main) || { log "FAIL no origin/main"; exit 1; }
-remote_list=$(git_ ls-remote --heads "$REMOTE" refs/heads/main) \
-  || { log "FAIL ls-remote $REMOTE"; alert "can't reach the $REMOTE remote"; exit 1; }
+remote_list=$(git_ "${CRED[@]}" ls-remote --heads "$REMOTE" refs/heads/main) \
+  || { log "FAIL ls-remote $REMOTE"; alert "can't reach the public mirror"; exit 1; }
 remote_main=${remote_list%%[[:space:]]*}
 
 push_main=1
 if [[ "$remote_main" == "$local_main" ]]; then
   push_main=0
 elif [[ -n "$remote_main" ]]; then
-  git_ cat-file -e "$remote_main^{commit}" 2>/dev/null || git_ fetch -q "$REMOTE" main 2>/dev/null || true
+  git_ cat-file -e "$remote_main^{commit}" 2>/dev/null || git_ "${CRED[@]}" fetch -q "$REMOTE" main 2>/dev/null || true
   if ! git_ merge-base --is-ancestor "$remote_main" "$local_main" 2>/dev/null; then
     log "REFUSED $REMOTE main ${remote_main:0:12} is not an ancestor of origin/main ${local_main:0:12}; no force push"
     alert "REFUSED: GitHub main ${remote_main:0:12} isn't an ancestor of Gitea main; check by hand"
@@ -80,18 +96,19 @@ elif [[ -n "$remote_main" ]]; then
 fi
 
 if [[ "$mode" == --check ]]; then
+  if auth_ok; then echo "push rights: yes"; else echo "push rights: NO (gh auth status; or a write deploy key)"; exit 1; fi
   if (( push_main )); then echo "would push main ${remote_main:0:12}..${local_main:0:12}"; else echo "main up to date"; fi
   echo "would push tags (fast-forward only)"; exit 0
 fi
 
 if (( push_main )); then
-  git_ push --porcelain "$REMOTE" "$local_main:refs/heads/main" >/dev/null \
+  git_ "${CRED[@]}" push --porcelain "$REMOTE" "$local_main:refs/heads/main" >/dev/null \
     || { log "FAIL push main ${local_main:0:12}"; alert "push of main failed"; exit 1; }
   log "pushed main ${remote_main:0:12}..${local_main:0:12}"
 else
   log "main up to date (${local_main:0:12})"
 fi
-if ! out=$(git_ push --porcelain "$REMOTE" 'refs/tags/*:refs/tags/*' 2>&1); then
+if ! out=$(git_ "${CRED[@]}" push --porcelain "$REMOTE" 'refs/tags/*:refs/tags/*' 2>&1); then
   log "FAIL tag push: $(grep -c '^!' <<< "$out") rejected"
   alert "a tag push was rejected (a tag differs on GitHub); check by hand"
   exit 1

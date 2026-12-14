@@ -39,11 +39,12 @@ def setup(tmp_path):
     alerts = tmp_path / "alerts"
     alert = tmp_path / "alert.sh"
     alert.write_text(f'printf "%s\\n" "$1" >> {alerts}\n')
-    env = {**os.environ, "PUBLIC_MIRROR_ROOT": str(host), "PUBLIC_MIRROR_ALERT": f"bash {alert}"}
+    env = {**os.environ, "PUBLIC_MIRROR_ROOT": str(host), "PUBLIC_MIRROR_ALERT": f"bash {alert}",
+           "PUBLIC_MIRROR_URL": str(github), "PUBLIC_MIRROR_CRED_HELPER": "", "PUBLIC_MIRROR_AUTH_CMD": "true"}
 
-    def run(*args):
-        return subprocess.run(["bash", str(host / "scripts/public_mirror_push.sh"), *args], env=env,
-                              capture_output=True, text=True, timeout=60)
+    def run(*args, **extra):
+        return subprocess.run(["bash", str(host / "scripts/public_mirror_push.sh"), *args],
+                              env={**env, **extra}, capture_output=True, text=True, timeout=60)
 
     def heads():
         return sorted(line.split("\t")[1] for line in
@@ -105,14 +106,41 @@ def test_off_switch(setup):
 
 
 def test_unreachable_github_fails_and_alerts(setup):
-    git(setup.host, "remote", "set-url", "github", str(setup.host.parent / "missing.git"))
-    result = setup.run()
+    result = setup.run(PUBLIC_MIRROR_URL=str(setup.host.parent / "missing.git"))
     assert result.returncode == 1 and "can't reach" in setup.alerts.read_text()
 
 
+def test_check_proves_push_rights(setup):
+    result = setup.run("--check", PUBLIC_MIRROR_AUTH_CMD="false")
+    assert result.returncode == 1 and "push rights: NO" in result.stdout
+    assert setup.heads() == []
+    ok = setup.run("--check")
+    assert ok.returncode == 0 and "push rights: yes" in ok.stdout
+
+
+def test_url_comes_from_config(setup):
+    (setup.host / "config").mkdir()
+    (setup.host / "config/qf-public-mirrors.txt").write_text(f"# public\n{setup.github}\n")
+    env_url = {k: v for k, v in os.environ.items()}
+    result = subprocess.run(["bash", str(setup.host / "scripts/public_mirror_push.sh")],
+                            env={**env_url, "PUBLIC_MIRROR_ROOT": str(setup.host),
+                                 "PUBLIC_MIRROR_CRED_HELPER": "", "PUBLIC_MIRROR_ALERT": "true"},
+                            capture_output=True, text=True, timeout=60)
+    # The config holds host/owner/repo; the script turns it into https://<address>.git, which a
+    # local path isn't, so the push fails: proof the configured address (not a remote) was used.
+    assert result.returncode == 1 and "FAIL ls-remote https://" in setup.log.read_text()
+
+
+def test_credentials_are_per_command_only():
+    import re
+    code = "\n".join(line for line in SCRIPT.read_text().splitlines() if not line.lstrip().startswith("#"))
+    assert not re.search(r"\bgit_?\b[^\n]*\bconfig\b", code) and "set-url" not in code
+    text = code
+    assert "credential.helper=" in text and "gh auth git-credential" in text
+
+
 def test_check_never_alerts(setup):
-    git(setup.host, "remote", "set-url", "github", str(setup.host.parent / "missing.git"))
-    assert setup.run("--check").returncode == 1
+    assert setup.run("--check", PUBLIC_MIRROR_URL=str(setup.host.parent / "missing.git")).returncode == 1
     assert not setup.alerts.exists()
 
 

@@ -6,3 +6,5 @@
 - The drift check reads public addresses from `config/qf-public-mirrors.txt` directly, so stray GitHub heads
   are still found once Gitea's push mirror is gone.
 - RUNBOOKS "Public mirror push": install, verify, the cutover steps, undo (re-add the Gitea push mirror).
+- r2 (manager): push over HTTPS with gh as a per-command credential helper (the host ssh key is refused by
+  GitHub); `--check` proves push rights via `gh api …/permissions.push`. Live --check: push rights yes.
