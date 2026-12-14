@@ -498,6 +498,30 @@ try:
 except (SyntaxError, ValueError, RecursionError):
     sys.exit(0)
 
+# q88: names bound once to a literal path (a str, Path("..."), or a `/` join of those) resolve to it.
+bound, rebound = {}, set()
+
+def resolve(node):
+    if isinstance(node, ast.Name):
+        return bound.get(node.id) if node.id not in rebound else None
+    if isinstance(node, ast.Call) and name(node.func) == "Path" and len(node.args) == 1:
+        return resolve(node.args[0])
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div):
+        left, right = resolve(node.left), resolve(node.right)
+        return f"{left.rstrip('/')}/{right}" if left is not None and right is not None else None
+    return literal(node)
+
+for node in ast.walk(tree):
+    if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
+        target = node.targets[0].id
+        if target in bound:
+            rebound.add(target)
+        bound[target] = resolve(node.value)
+
+def surfacey(text):
+    return text.endswith((".sh", ".py", ".bash")) or any(p in text for p in ("hooks/", "scripts/", "features/"))
+
+unresolved = False
 for call in ast.walk(tree):
     if not isinstance(call, ast.Call):
         continue
@@ -511,13 +535,64 @@ for call in ast.walk(tree):
         target = call.func.value
     else:
         continue
-    if isinstance(target, ast.Call) and name(target.func) == "Path" and len(target.args) == 1:
-        target = target.args[0]
-    path = literal(target)
-    if path and chr(0) not in path:
+    path = resolve(target) if target is not None else None
+    if path is None:
+        unresolved = True
+    elif chr(0) not in path:
         sys.stdout.buffer.write(path.encode() + bytes(1))
+
+# A write whose target can't be resolved (a function argument, a computed name): fail closed when the
+# program names a surface-looking path anywhere, by classifying those literals as the targets.
+if unresolved:
+    for node in ast.walk(tree):
+        text = literal(node)
+        if text and chr(0) not in text and surfacey(text):
+            sys.stdout.buffer.write(text.encode() + bytes(1))
 PYTHON
   )
+  return 1
+}
+
+# q88: python whose program comes from a heredoc on stdin. A header line runs a python interpreter
+# (bare or path-qualified, as q75) with no -c/-m and no script file before `-`, then `<<DELIM`; the body up
+# to DELIM is parsed by python_write_status. Returns 4 on a surface write, else 1. A python that runs a
+# script file reads the heredoc as data, so that form is skipped.
+PY_HEREDOC_RE="(^|[;&|(][[:space:]]*)([^[:space:];&|()<>]*/)?python[0-9.]*((([[:space:]]+[^[:space:]<>;&|]+)*))[[:space:]]*<<(-?)[[:space:]]*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)['\"]?[[:space:]]*$"
+python_heredoc_status() {
+  local line delim="" dash=0 body="" collecting=0 args word code=1
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    if (( collecting )); then
+      local cmp=$line
+      (( dash )) && cmp="${line#"${line%%[!$'\t']*}"}"
+      if [[ "$cmp" == "$delim" ]]; then
+        collecting=0
+        python_write_status "$body"
+        [[ $? == 4 ]] && return 4
+        body=""
+        continue
+      fi
+      body+="$line"$'\n'
+      continue
+    fi
+    [[ "$line" =~ $PY_HEREDOC_RE ]] || continue
+    args=${BASH_REMATCH[3]} delim=${BASH_REMATCH[8]} dash=0
+    [[ -n "${BASH_REMATCH[6]}" ]] && dash=1
+    code=0
+    for word in $args; do
+      case "$word" in
+        -) break ;;
+        -c*|-m*) code=1; break ;;
+        -*) ;;
+        *) code=1; break ;;   # a script file: the heredoc is its stdin data
+      esac
+    done
+    (( code == 0 )) && collecting=1
+  done <<< "$1"
+  # An unterminated body still runs (bash warns and uses what's there): scan it too.
+  if (( collecting )) && [[ -n "$body" ]]; then
+    python_write_status "$body"
+    [[ $? == 4 ]] && return 4
+  fi
   return 1
 }
 
