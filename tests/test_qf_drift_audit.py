@@ -125,16 +125,22 @@ def audit(tmp_path):
 
 @pytest.fixture
 def gitea(audit):
+    api = {}
+
     class Gitea(BaseHTTPRequestHandler):
         def log_message(self, *args):
             pass
 
         def handle_request(self):
             audit.requests.append((self.command, self.path, self.headers.get("Authorization")))
-            repo = self.path.split("/")[-2]
+            repo = self.path.split("/")[5]
+            base = f"/api/v1/repos/bill/{repo}"
+            api[base] = {"default_branch": "main"}
+            api.setdefault(base + "/git/trees/main?recursive=1&per_page=10000", {"tree": []})
+            api[base + "/branch_protections"] = audit.rules[repo]
             self.send_response(audit.failures.get(repo, 200))
             self.end_headers()
-            self.wfile.write(json.dumps(audit.rules[repo]).encode())
+            self.wfile.write(json.dumps(api[self.path]).encode())
 
         do_GET = do_POST = do_PUT = do_PATCH = do_DELETE = handle_request
 
@@ -149,8 +155,116 @@ def gitea(audit):
             thread.join()
     for method, path, authorization in audit.requests:
         assert method == "GET"
-        assert path in {f"/api/v1/repos/bill/{repo}/branch_protections" for repo in audit.rules}
+        assert path in api
         assert authorization == f"token {TOKEN}"
+
+
+MOUNT = b"jobs:\n  ci:\n    container:\n      volumes:\n        - act-toolcache:/opt/cache\n"
+
+
+@pytest.fixture
+def toolcache(monkeypatch):
+    from scripts import qf_drift_audit as drift
+
+    monkeypatch.setenv("QF_DRIFT_OWNER", "bill")
+    tree = {"tree": []}
+    blobs = {}
+    requests = []
+
+    def add(path, content):
+        sha = str(len(blobs))
+        tree["tree"].append({"type": "blob", "path": path, "sha": sha})
+        blobs[f"git/blobs/{sha}"] = {"content": b64encode(content).decode()}
+        return blobs[f"git/blobs/{sha}"]
+
+    def gitea_json(repo, path, token, section):
+        requests.append((repo, path))
+        if repo == "bill/x":
+            raise drift.AuditError("x unreadable")
+        assert repo == "bill/spore" and token == TOKEN
+        if path == "":
+            return {"default_branch": "trunk"}
+        if path.startswith("git/trees/"):
+            return tree
+        return blobs[path]
+
+    monkeypatch.setattr(drift, "gitea_json", gitea_json)
+    return SimpleNamespace(check=lambda repos, token: drift.check_toolcache(repos, token),
+                           add=add, tree=tree, requests=requests)
+
+
+def test_toolcache_default_branch(toolcache):
+    assert toolcache.check(["spore"], TOKEN) == []
+    assert toolcache.requests == [
+        ("bill/spore", ""), ("bill/spore", "git/trees/trunk?recursive=1&per_page=10000"),
+    ]
+
+
+@pytest.mark.parametrize("directory", [".gitea", ".github"])
+def test_toolcache_workflows(toolcache, directory):
+    path = f"{directory}/workflows/build.yml"
+    toolcache.add(path, MOUNT)
+    toolcache.add("README.md", b"act-toolcache")
+    toolcache.add(f"{directory}/workflows/test.yml", b"jobs: {}")
+    assert toolcache.check(["spore"], TOKEN) == [
+        f"toolcache: spore:{path} names act-toolcache (shared job cache; QF f11)"
+    ]
+
+
+def test_toolcache_truncated_tree(toolcache):
+    toolcache.tree["truncated"] = True
+    assert toolcache.check(["spore"], TOKEN) == [
+        "toolcache: spore tree truncated; workflows not fully checked"
+    ]
+
+
+def test_toolcache_pages_a_large_tree(toolcache, monkeypatch):
+    """Gitea pages a big recursive tree (the Refinery's is truncated on page 1); page 2 is read too."""
+    from scripts import qf_drift_audit as drift
+    first = toolcache.add(".gitea/workflows/a.yml", b"jobs: {}\n")
+    second = toolcache.add(".gitea/workflows/b.yml", b"volumes: [act-toolcache:/x]\n")
+    entries = list(toolcache.tree["tree"])
+    original = drift.gitea_json
+
+    def paged(repo, path, token, section):
+        if path.startswith("git/trees/"):
+            toolcache.requests.append((repo, path))
+            return ({"tree": entries[1:], "truncated": False} if path.endswith("&page=2")
+                    else {"tree": entries[:1], "truncated": True})
+        return original(repo, path, token, section)
+
+    monkeypatch.setattr(drift, "gitea_json", paged)
+    assert drift.check_toolcache(["spore"], TOKEN) == [
+        "toolcache: spore:.gitea/workflows/b.yml names act-toolcache (shared job cache; QF f11)"
+    ]
+    assert ("bill/spore", "git/trees/trunk?recursive=1&per_page=10000&page=2") in toolcache.requests
+    assert first and second
+
+
+def test_toolcache_continues_after_error(toolcache):
+    toolcache.add(".gitea/workflows/ci.yml", MOUNT)
+    assert toolcache.check(["x", "spore"], TOKEN) == [
+        "x unreadable",
+        "toolcache: spore:.gitea/workflows/ci.yml names act-toolcache (shared job cache; QF f11)",
+    ]
+
+
+def test_toolcache_bad_base64(toolcache):
+    blob = toolcache.add(".gitea/workflows/ci.yml", b"")
+    blob["content"] = "!!!!"
+    assert toolcache.check(["spore"], TOKEN) == ["toolcache: spore workflows unreadable"]
+
+
+def test_gitea_json_repo_url(monkeypatch):
+    from scripts import qf_drift_audit as drift
+
+    def open_request(request, timeout):
+        assert request.full_url == "https://gitea.test/api/v1/repos/team/spore"
+        return BytesIO(b"{}")
+
+    monkeypatch.setenv("QF_DRIFT_GITEA", "https://gitea.test/")
+    monkeypatch.setattr(drift, "build_opener", lambda _: SimpleNamespace(open=open_request))
+    assert drift.gitea_json("team/spore", "", TOKEN, "unreadable") == {}
 
 
 def test_update_then_no_drift(audit, gitea):
@@ -162,7 +276,7 @@ def test_update_then_no_drift(audit, gitea):
     audit.rules["spore"][0]["updated_at"] = "new"
     result = audit.run()
     assert result.returncode == 0 and "no drift" in result.stdout
-    assert len(audit.requests) == 4
+    assert len(audit.requests) == 8
     assert len(audit.log.read_text().splitlines()) == 2
     assert "OK findings=0" in audit.log.read_text()
 
@@ -559,6 +673,7 @@ def test_vendored_gates(audit, monkeypatch, capsys, vendor, expected, code):
     monkeypatch.delenv("QF_DRIFT_REPOS", raising=False)
     script = audit.root / "scripts/qf_drift_audit.py"
     main = runpy.run_path(str(script))["main"]
+    monkeypatch.setitem(main.__globals__, "check_toolcache", lambda repos, token: [])
     monkeypatch.setitem(main.__globals__, "build_opener", lambda _: SimpleNamespace(open=open_request))
     monkeypatch.setattr(sys, "argv", [str(script), "--update-baseline"])
     assert main() == 0
@@ -657,6 +772,7 @@ def mirrors(audit, monkeypatch, capsys):
     monkeypatch.delenv("QF_DRIFT_REPOS", raising=False)
     script = audit.root / "scripts/qf_drift_audit.py"
     main = runpy.run_path(str(script))["main"]
+    monkeypatch.setitem(main.__globals__, "check_toolcache", lambda repos, token: [])
     api = {f"/api/v1/repos/bill/{repo}/branch_protections": rules
            for repo, rules in audit.rules.items()}
 
@@ -823,9 +939,9 @@ def test_approver_anchors(tmp_path, monkeypatch):
     assert drift.check_approver() == ["approver unreachable"]
 
 
-def test_nightly_approver_alert(audit, monkeypatch, capsys):
+@pytest.fixture
+def nightly(audit, monkeypatch, capsys):
     from scripts import qf_drift_audit as drift
-    from scripts.qf_approver import client
 
     for key, value in audit.env.items():
         monkeypatch.setenv(key, value)
@@ -838,6 +954,25 @@ def test_nightly_approver_alert(audit, monkeypatch, capsys):
     assert drift.main() == 0
     capsys.readouterr()
     monkeypatch.setattr(sys, "argv", ["audit"])
+    return drift
+
+
+def test_audit_toolcache_configured_repos(nightly, monkeypatch):
+    from unittest.mock import Mock
+
+    check = Mock(return_value=["toolcache: spore workflows unreadable"])
+    monkeypatch.setattr(nightly, "check_toolcache", check, raising=False)
+    findings, count, _, _ = nightly.audit(False, TOKEN)
+    check.assert_called_once_with(["spore"], TOKEN)
+    assert count == 1
+    assert "toolcache: spore workflows unreadable" in findings
+
+
+def test_nightly_approver_alert(audit, nightly, monkeypatch, capsys):
+    from scripts.qf_approver import client
+
+    drift = nightly
+    monkeypatch.setattr(drift, "check_toolcache", lambda repos, token: [], raising=False)
     (audit.alerted.parent / "approver-anchors.log").write_text("1 123456abcdef now\n")
     monkeypatch.setattr(client, "verify", lambda head, seq: dict(ok=False, error="head mismatch"))
     assert drift.main() == 1
