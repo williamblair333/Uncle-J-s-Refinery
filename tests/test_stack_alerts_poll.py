@@ -61,6 +61,11 @@ with open(os.environ["POLL_CALLS"], "a") as output:
     claude = root / "bin" / "claude"
     claude.write_text('#!/bin/bash\ntouch "$POLL_CLAUDE_MARKER"\nexit 99\n')
     claude.chmod(0o755)
+    # The job user decides which upgrade path may run (QF f6); default to the live user, bill.
+    fake_id = root / "bin" / "id"
+    fake_id.write_text('#!/bin/bash\n[ "$1" = -un ] && { echo "${POLL_FAKE_USER:-bill}"; exit 0; }\nexec /usr/bin/id "$@"\n')
+    fake_id.chmod(0o755)
+    monkeypatch.delenv("POLL_FAKE_USER", raising=False)
 
     for name in (
         "UJ_STATE_DIR", "UJ_SECRETS_FILE", "STACK_ALERTS_WORK_DIR",
@@ -230,3 +235,25 @@ def test_uv_lock_failure_reports_manual_command(poll, monkeypatch):
         " &amp;&amp; uv sync --inexact --project ."
     )
     assert not pending.exists()
+
+
+@pytest.mark.parametrize("user", ["agent", "uj-notify"])
+def test_off_bill_only_the_pr_path_runs(poll, tmp_path, monkeypatch, user):
+    """QF f6: off bill a uv sync in the job user's own clone would say "upgraded" while William's live
+    stack stays put, so only the PR path may run there."""
+    root, pending, run = poll
+    monkeypatch.setenv("POLL_FAKE_USER", user)
+    calls, message = run()
+    assert calls == []
+    assert message == f"Upgrade refused: as {user} only the PR path is allowed (STACK_ALERTS_PR_MODE=1)."
+
+    work_dir = tmp_path / "agent clone"
+    work_dir.mkdir()
+    (work_dir / "pyproject.toml").write_text(PROJECT)
+    pending.write_text(json.dumps({"message_id": 42, "sent_at": "", "packages": ["a", "b"]}))
+    (root / "state" / "reply").write_text("approved")
+    monkeypatch.setenv("STACK_ALERTS_PR_MODE", "1")
+    monkeypatch.setenv("STACK_ALERTS_WORK_DIR", str(work_dir))
+    calls, message = run()
+    assert [call[2][0] for call in calls] == ["lock", "--repo"]
+    assert message == "🔧 Upgraded a b; OPENED example PR"

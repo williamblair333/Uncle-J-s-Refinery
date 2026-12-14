@@ -655,9 +655,16 @@ After Telegram approval, the poller validates each package name and requires a `
 
 - **STACK_ALERTS_WORK_DIR** selects the checkout to upgrade. It defaults to the Refinery checkout and must be an absolute path to an existing directory containing `pyproject.toml`. Both uv commands target that checkout explicitly.
 - **STACK_ALERTS_PR_MODE** defaults to 0, which locks and syncs locally with `uv sync --inexact`. Keep `--inexact` to retain langfuse and turbovecdb. Set it to 1 to lock and open or update the lockfile PR while leaving the venv alone.
+- **Off bill only the PR path runs.** Run as any other user (agent since the QF f6 cutover), STACK_ALERTS_PR_MODE=0 is refused with "Upgrade refused: as <user> only the PR path is allowed". A sync in the job user's own clone would report an upgrade while William's live stack stayed where it was. After the cutover an approval opens a PR; William's stack upgrades when that PR is merged and his checkout is pulled.
 
-1. William moves the stack-alert poller cron to the agent account and sets STACK_ALERTS_PR_MODE to 1 in its environment. Set STACK_ALERTS_WORK_DIR if the agent uses a separate checkout.
+1. QF f6 run 2 (a reviewed sudo script William runs, after agent's clone and agent-bot credentials are set up per "Nightly maintenance in the agent clone") moves the poller and the sender together to agent. They share the pending-alert state file, so they never run as two users. It sets STACK_ALERTS_PR_MODE=1 and STACK_ALERTS_WORK_DIR=agent's clone. `check-run` the next morning confirms the move; `rollback` restores the saved crontabs byte-exact.
 2. Approve an alert and verify that Telegram reports the lockfile PR result.
+
+By hand, without the script (as root):
+- Save the three crontabs: `crontab -l -u bill > /root/cron.bill`, and the same for agent and uj-notify.
+- Delete the `uncle-j-stack-alerts-poll` and `uncle-j-stack-alerts-send` lines and their markers with `crontab -e -u bill`.
+- Add them to `crontab -e -u agent` with agent's paths and `STACK_ALERTS_PR_MODE=1 STACK_ALERTS_WORK_DIR=<agent clone>`.
+- Undo: `crontab -u bill /root/cron.bill`, and the same for agent and uj-notify.
 
 For a local retry, use the by-hand command from the failure reply. Substitute the approved checkout and package names in this example, repeating `--upgrade-package` for each package.
 

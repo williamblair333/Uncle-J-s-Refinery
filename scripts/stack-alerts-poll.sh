@@ -112,6 +112,10 @@ case "$reply" in
       result="Upgrade refused: missing pyproject.toml in $work_dir."
     elif [[ "$pr_mode" != 0 && "$pr_mode" != 1 ]]; then
       result="Upgrade refused: STACK_ALERTS_PR_MODE must be 0 or 1."
+    elif [[ "$pr_mode" == 0 && "$(id -un 2>/dev/null)" != bill ]]; then
+      # QF f6: off bill (agent runs this since the cutover) only the PR path may run. A uv sync in the
+      # job user's own clone would report "upgraded" while William's live stack stays where it was.
+      result="Upgrade refused: as $(id -un 2>/dev/null || echo '?') only the PR path is allowed (STACK_ALERTS_PR_MODE=1)."
     elif ! pkg_list=$(python3 - "$STATE_FILE" "$work_dir/pyproject.toml" <<'PYEOF'
 import json, re, sys, tomllib
 with open(sys.argv[1]) as state:
