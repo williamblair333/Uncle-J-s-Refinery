@@ -27,8 +27,8 @@ LOG=$LOG_DIR/william-run.log
 declare -A PIN=(
   [deploy/qf-approver.service]=5884c6ae0cb10bd7455201cc40bdb3edbd657854c90be7cfdace491864a122ff
   [telegram.py]=17cff6b49775e6caa8553ff6a73985ef6a7851510a8e9faaf7727c9d2ee3c76f
-  [service.py]=9f6cc2497d36e3333173930e33b935ba4839a65d4ae49db1b10eab73cf1cb4ad
-  [log.py]=b0bc5f248b10edce4de03231ff6d75356a8200f42dbcc14e48346f9a724bce81
+  [service.py]=463961a109160ef9baa24730943439cf1f6b57f6a77556b0f4d3f83aba637273
+  [log.py]=3a826f7b5c222a1dcbb947fdaf579cda54e16d423d16e0d0d3afc1275ed09b37
   [cli.py]=00f38dc7996dc99f13db83520bbf2e72e3c2b75d374b33f372a8177e77611c23
 )
 

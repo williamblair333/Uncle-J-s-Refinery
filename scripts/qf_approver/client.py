@@ -25,6 +25,10 @@ def verify(expect_head, min_seq, socket_path=SOCKET, timeout=60):
     return _exchange(fields, socket_path, timeout)
 
 
+def item(sha12, socket_path=SOCKET, timeout=60):
+    return _exchange({"op": "item", "sha12": sha12}, socket_path, timeout)
+
+
 def _exchange(fields, socket_path, timeout):
     line = json.dumps(fields, allow_nan=False).encode() + b"\n"
     with socket.socket(socket.AF_UNIX) as sock:

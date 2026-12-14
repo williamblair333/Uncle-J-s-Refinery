@@ -110,6 +110,25 @@ def verify(path, expect_head=None, min_seq=None):
     return {"last_seq": seq, "head_sha256": head, "genesis_sha256": genesis, "counts": counts}
 
 
+def approved_items(path, sha12):
+    """Approved sends whose item_sha256 starts with sha12, read only after the whole chain verifies.
+
+    The caller holds locked(path), so these are the rows verify() just checked.
+    """
+    if not isinstance(sha12, str) or not re.fullmatch("[0-9a-f]{12}", sha12):
+        raise ValueError("invalid sha12")
+    verify(path)
+    items = []
+    with path.open("rb") as stream:
+        for line in stream:
+            row = json.loads(line)
+            item = row["item_sha256"]
+            if row["action"] == "send" and row["decision"] == "approved" and isinstance(item, str) \
+                    and item.startswith(sha12):
+                items.append({key: row[key] for key in ("item_sha256", "dest", "figure")})
+    return items
+
+
 def private_opener(path, flags):
     return os.open(path, flags | os.O_CREAT, 0o600)
 
