@@ -34,6 +34,25 @@ def risk_table(*rows):
         for rid, accepted, review in rows)
 
 
+@pytest.fixture(autouse=True)
+def risk_register_env(tmp_path_factory, monkeypatch):
+    # The real register is in gitignored review/, absent on a clean machine (CI): in-process audit
+    # tests get a valid one. The subprocess `audit` fixture builds its own env and register.
+    path = tmp_path_factory.mktemp("risk") / "RISK-REGISTER.md"
+    path.write_text(risk_table(("R1", "2026-01-01", "2099-01-01")))
+    monkeypatch.setenv("QF_DRIFT_RISK_REGISTER", str(path))
+    return path
+
+
+def test_unset_register_on_a_clean_checkout_is_missing(tmp_path, monkeypatch):
+    monkeypatch.delenv("QF_DRIFT_RISK_REGISTER")
+    scripts = tmp_path / "scripts"
+    scripts.mkdir()
+    shutil.copy(ROOT / "scripts/qf_drift_audit.py", scripts)
+    check = runpy.run_path(str(scripts / "qf_drift_audit.py"))["check_risk_register"]
+    assert check() == ["risk register missing"]
+
+
 @pytest.fixture
 def audit(tmp_path):
     scripts = tmp_path / "scripts"

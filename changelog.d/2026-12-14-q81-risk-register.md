@@ -5,3 +5,5 @@
 - `scripts/qf_drift_audit.py` `check_risk_register()`: reports overdue reviews, unreadable rows (fields, dates,
   duplicate ids, review not after accepted) and a missing or empty register. Findings carry ids and dates only.
 - RUNBOOKS "Drift audit": how to clear an overdue row by hand; "missing" is expected on a host without review/.
+- Audit tests get a tmp risk register by default (a clean CI checkout has no review/); one test keeps the
+  "risk register missing" path.
