@@ -550,7 +550,7 @@ def test_check_handoff_anchors(tmp_path, monkeypatch):
     assert drift.check_handoff() == ["approver unreachable"]
     # A service installed before q78 has no item op: that is a finding, never a pass.
     monkeypatch.setattr(client, "item", lambda sha12: {"ok": False, "error": "invalid request fields"})
-    assert drift.check_handoff() == ["approver log mismatch: invalid request fields"] * 2
+    assert drift.check_handoff() == ["approver service predates q78 (no item op); run qfreinstall"]
     (tmp_path / "qf-handoff" / "stray").write_text("x")
     assert "handoff entry not a plain directory: stray" in drift.check_handoff()
     monkeypatch.setenv("QF_DRIFT_HANDOFF", str(tmp_path / "missing"))

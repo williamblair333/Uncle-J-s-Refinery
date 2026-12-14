@@ -515,8 +515,14 @@ def check_handoff():
                         continue
                     if reply.get("ok") is not True:
                         error = reply.get("error", "invalid reply")
-                        findings.append(f"handoff dir not approved: {label}" if error == "not found"
-                                        else f"approver log mismatch: {error}")
+                        if error == "invalid request fields":
+                            # The installed service rejects the op: it is older than q78.
+                            findings.append("approver service predates q78 (no item op); run qfreinstall")
+                            reachable = False
+                        elif error == "not found":
+                            findings.append(f"handoff dir not approved: {label}")
+                        else:
+                            findings.append(f"approver log mismatch: {error}")
                         continue
                     items = [i for i in reply.get("items", []) if isinstance(i, dict)
                              and i.get("dest") == dest.name and i.get("figure") == figure.name]

@@ -7,4 +7,5 @@
 - `scripts/qf_drift_audit.py` `check_handoff`: every `~/qf-handoff/<dest>/<figure>/<sha12>/` must be sealed (dirs 0555,
   files 0444, no links or special files) and match an approved send for that dest and figure on the full 64-hex digest.
   Findings: `handoff copy changed|not read-only|has a link or special file`, `handoff dir not approved`, `approver
-  unreachable`. Findings name dest and sha12, never the figure.
+  unreachable`, and once `approver service predates q78 (no item op); run qfreinstall` while the installed service is
+  older. Findings name dest and sha12, never the figure.
