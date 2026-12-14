@@ -672,8 +672,11 @@ def test_merge_405_reread_merged_exits_0_already_merged() -> None:
         (["Please try again later"] * 4, {}, 1, 4, "STOP: Gitea still busy after 3 retries"),
         (["Please try again later"], {"head": {"sha": "new-sha"}}, 1, 1, "head changed"),
         (["Please try again later"], {"state": "closed"}, 1, 1, "closed without merging"),
+        # q90: a conflicted PR gets the same 405; it's a conflict, not a busy server (#732).
+        (["Please try again later"], {"mergeable": False}, 1, 1,
+         "STOP: conflict: PR #1 can't merge (mergeable=false); rebase onto origin/main"),
     ],
-    ids=["retries", "already-landed", "protected-files", "exhausted", "head-changed", "closed"],
+    ids=["retries", "already-landed", "protected-files", "exhausted", "head-changed", "closed", "conflict"],
 )
 @pytest.mark.parametrize("command", ["merge", "merge-when-ready"])
 def test_merge_busy_reply(
