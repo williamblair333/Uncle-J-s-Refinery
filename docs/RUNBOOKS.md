@@ -123,9 +123,11 @@ Add `qf-weekly-digest` to the off-switch file. Remove the entry with `crontab -l
 ## Public mirror push
 
 `scripts/public_mirror_push.sh` pushes only `main` (Gitea's, from `origin/main` after a fetch) and tags to the
-public GitHub repo through the `github` remote. Fast-forward only: it never force-pushes, never deletes and never
-pushes another branch. If GitHub's main isn't an ancestor of Gitea's, it refuses, logs and alerts. It replaces
-Gitea's push mirror, which pushed every branch.
+public GitHub repo over HTTPS, with gh as the credential for that command only. Fast-forward only: it never
+force-pushes, never deletes and never pushes another branch. If GitHub's main isn't an ancestor of Gitea's, it
+refuses, logs and alerts. It replaces Gitea's push mirror, which pushed every branch.
+
+### Runbook
 
 #### Get inputs
 
