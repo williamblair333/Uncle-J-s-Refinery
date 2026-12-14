@@ -45,4 +45,4 @@ Use the source that owns the current state:
 
 Report the checked status. For example, an upstream PR can merge while the memory hit still says “awaiting review.” Healthcheck 9e checks whether we are behind upstream, so compare the tracking claim itself with the live source even after a clean healthcheck. Correct the corresponding note in `~/.uncle-j-memory/memory/` with the verified status and date for nightly `sync_memory.sh` re-embedding, then continue the prior-art check.
 
-(Folded in from stale-pending-memory-guard on 2026-12-06; that skill stays until William approves removing it.)
+(Folded in from stale-pending-memory-guard on 2026-12-06; William approved removing it 12-06, removed 2026-12-14.)

@@ -70,7 +70,7 @@ Use this when shipped features, optional install steps or the file map have drif
 4. Limit the sync to three targeted edits: missing “What's in the box” rows, missing optional install steps and missing file-map entries. Keep accurate prose. If more sections need work, fix the three highest-priority gaps and report the rest.
 5. Re-read the changed sections for truncation or formatting breaks and cross-check that the feature table, install steps and file map agree.
 
-(Folded in from readme-sync on 2026-12-06; that skill stays until William approves removing it.)
+(Folded in from readme-sync on 2026-12-06; William approved removing it 12-06, removed 2026-12-14.)
 
 ## README as showcase
 

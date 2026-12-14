@@ -17,7 +17,7 @@ runs when you type `/name`.
 (AskUserQuestion, hooks, ~/.claude paths), so another agent can follow it with those steps
 adapted; `Refinery stack`: also needs this stack's MCP servers. Heuristic, from the text.
 
-Totals: 89 repo, 1 workflows.
+Totals: 82 repo, 1 workflows.
 
 
 ## In this repo (backed up)
@@ -26,7 +26,6 @@ Totals: 89 repo, 1 workflows.
 
 | Skill | What it does | Fires | Works in | Source |
 |---|---|---|---|---|
-| `agent-harness-backend-adoption-eval` | Evaluate a proposed library or backend as a replacement for an existing one. | auto | Refinery stack | repo |
 | `agent-harness-competitive-analysis` | Structured competitive analysis of an AI agent harness or framework — maps the product against direct/indirect competitors, produces a comparison table, and id… | auto | Refinery stack | repo |
 | `agent-incident-damage-audit` | After an agent session deleted or damaged something, assess the full blast radius, check whether the loss can be recovered, verify the session's own fix, and p… | auto | Claude Code | repo |
 | `alternatives-scan` | Use when the user asks you to look at, review, analyze or evaluate a tool, library, engine, model, app, service or a plan that commits to one; asks "is X good"… | auto | any agent | repo |
@@ -46,7 +45,6 @@ Totals: 89 repo, 1 workflows.
 | `first-run-gate` | Use before calling any project done, before opening a PR that changes runtime behavior, and when setup or install is suspected broken — "does this still work o… | auto | any agent | repo |
 | `fog-of-chess-engine-mode-implementation` | Implement a new engineMode variant end-to-end in Fog of Chess — types, UCI bridge, adapter, server polling, REST endpoint, and UI panel — following the validat… | auto | any agent | repo |
 | `freecad-parametric-toolkit-build` | Build a FreeCAD parametric CAD toolkit tier by tier — probe APIs first, implement modules, run tests with freecadcmd, fix stdout capture issues. | auto | any agent | repo |
-| `grill-me` | A relentless interview to sharpen a plan or design. | you | Claude Code | vendored: mattpocock/skills |
 | `grilling` | Grill the user relentlessly about a plan, decision, or idea. | auto | any agent | vendored: mattpocock/skills |
 | `gttp` | Use when the user proposes a specific material, product, hack, or design for a physical, home, or purchase problem and asks whether it works ("what if I…", "an… | auto | any agent | repo |
 | `handoff` | Compact the current conversation into a handoff document for another agent to pick up. | you | Claude Code | vendored: mattpocock/skills |
@@ -69,9 +67,7 @@ Totals: 89 repo, 1 workflows.
 | `per-task-review-cycle` | Implement → spec review → quality review → targeted fix → re-review cycle for multi-task subagent development. | auto | Claude Code | repo |
 | `pin-upstream-gpu-tool` | Add an upstream GPU tool (e.g. a trainer like ai-toolkit) to the stack as a pinned Docker service with a template config, wrapper script, just recipe and docs. | auto | Refinery stack | repo |
 | `platform-removal-cleanup` | Use when dropping support for a platform (OS, runtime, environment) and need to scrub all artifacts: scripts, binaries, docs, template placeholders, config com… | auto | any agent | repo |
-| `polling-bot-age-filter-fix` | Apply a stale-message age gate to a Python Telegram polling bot to prevent a message backlog from exhausting the hourly rate-limit budget. | auto | Refinery stack | repo |
 | `polling-bot-backlog-diagnosis` | Diagnose and fix message backlog and notification-spam issues in cron-based polling bots — covers per-run deduplication flags and stale-message age filters. | auto | Refinery stack | repo |
-| `polling-bot-offset-freeze-diagnosis` | Diagnose and fix a frozen getUpdates offset in a cron-based Telegram (or similar long-poll) bot caused by two pollers consuming the same bot token. | auto | Refinery stack | repo |
 | `post-audit-memory-capture` | After any adversarial/red-team analysis of a component, skill, or control mechanism, write two durable memory notes — design invariants + audit baseline, and c… | auto | Refinery stack | repo |
 | `post-upgrade-mcp-integration` | After any MCP stack upgrade, systematically discover new tools and integrate them into CLAUDE.md routing rules without being asked | auto | Refinery stack | repo |
 | `pre-mortem` | Adversarial failure analysis across 12 dimensions before any consequential action — hooks, scripts, crons, config changes, deployments, gh pr create, git push. | auto | Refinery stack | repo |
@@ -79,7 +75,6 @@ Totals: 89 repo, 1 workflows.
 | `product-brief` | Use when starting a new project, or when an existing project has no PRODUCT.md — before writing code, choosing a stack, or planning features. | auto | any agent | repo |
 | `product-focus-review` | Use when planning, scoping, or reviewing software someone else will use — a v1 plan, a feature request, a "just add these flags" ask, a launch checklist, a REA… | auto | any agent | repo |
 | `reading-screenshot-documents` | Use when a .odt/.docx/.pptx or PDF yields no text on extraction because its content is embedded screenshots, when recovering quiz or exam questions from LMS sc… | auto | any agent | repo |
-| `readme-sync` | Audit a README against actual repo contents, identify undocumented features, and make targeted edits to bring docs in sync with what's actually installed/shipp… | auto | Refinery stack | repo |
 | `red-team` | Use when performing offensive security work — vulnerability discovery, penetration testing, exploit development, adversarial review of controls or codebases, b… | auto | Claude Code | repo |
 | `referee` | Use when work you produced is about to be acted on and a second opinion from a different model provider would catch what you can't see in your own output — bef… | auto | any agent | repo |
 | `retro` | Conduct a retrospective on a coding session. | you | Claude Code | vendored: mattpocock/skills |
@@ -92,13 +87,11 @@ Totals: 89 repo, 1 workflows.
 | `smart-review` | Auto-classifying code review router — rules floor + shadow classifier → dispatches code-review (low/medium/high) or adversarial-review (critical). | auto | Refinery stack | repo |
 | `stack-not-at-head-remediation` | Remediate a HEALTHCHECK fail on stack-not-at-head — upgrade uv packages, re-index, pin embedding canary, run post-upgrade integration, update docs, commit, sna… | auto | Refinery stack | repo |
 | `stale-lock-diagnosis` | Diagnose and fix stale lock directories blocking background automation scripts (mine, index, sync jobs). | auto | Refinery stack | repo |
-| `stale-pending-memory-guard` | Before reporting any memory hit containing "pending/awaiting/needs/consider" as current fact, verify it against the actual source. | auto | Refinery stack | repo |
 | `stop-hook-dedup-guard` | Use when a Claude Code Stop hook sends a Telegram (or other) notification and the same message arrives duplicated at nearly the same timestamp. | auto | any agent | repo |
 | `teach` | Teach the user a new skill or concept, within this workspace. | you | any agent | vendored: mattpocock/skills |
 | `telegram-chat-history-persistence` | Design and implement context continuity for a Telegram → Claude gateway. | auto | Refinery stack | repo |
 | `telegram-gateway-security-audit` | Diagnose and harden a Telegram → Claude CLI gateway: fix update_id deduplication failures that spawn duplicate sessions, and inject a disclosure-restriction sy… | auto | Claude Code | repo |
 | `telegram-inline-button-promote` | Wire up a Telegram inline keyboard button in a polling bot — add button to outbound notification, subscribe to callback_query updates, answer the callback, and… | auto | Refinery stack | repo |
-| `terse-reply` | Edit the most recent draft reply to strip verbosity. | auto | any agent | repo |
 | `think-wider` | Use when planning the next stretch of work, writing or rewriting a STANDARDS.md (expert-bar calls it), stuck after two fixes that didn't hold, choosing between… | auto | Refinery stack | repo |
 | `timesfm-forecasting` | Performs zero-shot time-series forecasting with Google's TimesFM, including regular-grid CSV preparation, quantile forecasts, XReg covariates, and held-out eva… | auto | any agent | vendored: K-Dense-AI/scientific-agent-skills |
 | `to-questionnaire` | Turn a decision you can't fully answer into a questionnaire for someone else to fill in. | you | any agent | vendored: mattpocock/skills |

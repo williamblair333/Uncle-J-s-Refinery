@@ -72,7 +72,7 @@ For `state/telegram-gateway-ratelimit.json`, apply this recovery check before cl
 
 After editing the gateway, register `scripts/telegram-gateway-poll.sh` with jcodemunch's `register_edit` when available. Verify the next cron run logs stale skips and produces no “⏳ Running…” burst, then check that slots survive the full window.
 
-(Folded in from polling-bot-age-filter-fix on 2026-12-06; that skill stays until William approves removing it.)
+(Folded in from polling-bot-age-filter-fix on 2026-12-06; William approved removing it 12-06, removed 2026-12-14.)
 
 ## Verification steps
 
@@ -97,4 +97,4 @@ Restore one consumer per token by removing a duplicate job or using a shared `fl
 
 Write a failing single-consumer or offset-advance test before changing code. Run the pre-mortem skill before security-surface edits (`scripts/`, auth/control logic, third-party integration), including checks for TOCTOU, cascade and data integrity. When the work spans security-sensitive code, cron config and a one-time drain, split it into PRs by risk. Report any live checks that still require a human, such as confirming inbound delivery under the actual crontab environment after merge.
 
-(Folded in from polling-bot-offset-freeze-diagnosis on 2026-12-06; that skill stays until William approves removing it.)
+(Folded in from polling-bot-offset-freeze-diagnosis on 2026-12-06; William approved removing it 12-06, removed 2026-12-14.)

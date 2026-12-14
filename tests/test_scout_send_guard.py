@@ -5,7 +5,9 @@ import json
 import sys
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
+import pytest
+
+ROOT =Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -105,12 +107,18 @@ def _facts(desc, topics=()):
     return Facts(1, "o/r", "u", desc, 1, None, "", False, False, list(topics))
 
 
-def test_library_finds_get_the_library_eval_skill():
-    assert run.pick_eval_skill(_facts("Fast embedded vector database")) == run.LIBRARY_EVAL_SKILL
-    assert run.pick_eval_skill(_facts("x", ["cache", "sdk"])) == run.LIBRARY_EVAL_SKILL
-    assert run.pick_eval_skill(_facts("Autonomous coding agent framework")) == run.EVAL_SKILL
-    assert run.pick_eval_skill(_facts("agent memory library")) == run.EVAL_SKILL  # tie
-    assert run.LIBRARY_EVAL_SKILL.exists() and run.EVAL_SKILL.exists()
+@pytest.mark.parametrize("description,topics", [
+    ("Fast embedded vector database", []), ("x", ["cache", "sdk"]),
+    ("Autonomous coding agent framework", []), ("agent memory library", []),
+])
+def test_every_find_gets_the_folded_eval_skill(description, topics):
+    """Since the 12-06 fold the harness method lives in library-backend-adoption-eval: one skill for all finds."""
+    assert run.pick_eval_skill(_facts(description, topics)) == run.LIBRARY_EVAL_SKILL
+
+
+def test_eval_skill_path_exists():
+    """A deleted or renamed skill must fail here, not silently in the nightly scout (step_evaluate reads '' then)."""
+    assert run.EVAL_SKILL.is_file() and run.EVAL_SKILL.parent.name == "library-backend-adoption-eval"
 
 
 def test_evaluate_uses_the_library_method_for_a_library(tmp_path):
