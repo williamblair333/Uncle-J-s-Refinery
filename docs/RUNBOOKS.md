@@ -1665,10 +1665,20 @@ To bypass the hook for one push, run `git push --no-verify`. Say why in the PR.
 `docs/RETIREMENT.md` is the checklist for retiring a project: crons, timers and units, tokens, HANDOFF, the
 memweave note and archiving the Gitea repo, with a by-hand command for each step and the undo.
 
-#### Run
+#### Get inputs
 
-`just retire /opt/proj/<project>` runs `scripts/retire_check.py --check`, a read-only dry run. There is no
-apply mode. Options: `--name N` when the directory name isn't the project's name, `--no-forge` to skip Gitea.
+The project's checkout directory. For the Gitea check, a token from the Git credential helper (the same one
+`scripts/gitea_pr.py` uses); without it the repo step says `UNKNOWN`.
+
+#### Install
+
+Nothing to install: `just retire /opt/proj/<project>` runs `scripts/retire_check.py --check`, a read-only dry
+run. There is no apply mode.
+
+#### Configure
+
+- `--name` sets the project name used for matching when the directory name isn't the project's name.
+- `--no-forge` skips the Gitea archived check.
 
 #### Verify
 
