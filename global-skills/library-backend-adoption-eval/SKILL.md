@@ -46,4 +46,4 @@ When a new library emerges as a candidate to replace an existing backend. Especi
 - Use one clear stance. **Adopt now** gives the migration path and timeline. **Experiment first** gives a production-safe experiment. **Not yet** names the conditions that would justify an experiment. Keep libraries younger than 30 days out of load-bearing production.
 - After the recommendation is accepted or rejected, append `<library> eval <date>: <one-sentence decision + key reason>` to a note in `~/.uncle-j-memory/memory/`. The Stop hook and nightly `sync_memory.sh` make the decision searchable; session auto-ingestion captures the reasoning.
 
-(Folded in from agent-harness-backend-adoption-eval on 2026-12-06; that skill stays until William approves removing it.)
+(Folded in from agent-harness-backend-adoption-eval on 2026-12-06; William approved removing it 12-06, removed 2026-12-14.)

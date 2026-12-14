@@ -29,17 +29,10 @@ from qf_switch import is_off  # noqa: E402
 from scout import gh, judge, message, store  # noqa: E402
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-EVAL_SKILL = REPO_ROOT / "global-skills" / "agent-harness-backend-adoption-eval" / "SKILL.md"
+# One evaluation method since the 12-06 skill fold (#549, deletions approved by William): the harness skill's
+# steps live in library-backend-adoption-eval now, so every find, library or agent framework, uses it.
 LIBRARY_EVAL_SKILL = REPO_ROOT / "global-skills" / "library-backend-adoption-eval" / "SKILL.md"
-# Words in a find's gh description/topics marking it as a library or backend (a store,
-# index, cache, queue, SDK) rather than an agent harness or framework. Counted, not
-# matched once: "agent memory library" has one of each and stays with the harness method.
-_LIBRARY_WORDS = ("library", "libraries", "lib", "sdk", "database", "db", "vector",
-                  "index", "indexing", "cache", "caching", "queue", "storage", "store",
-                  "embedding", "embeddings", "backend", "parser", "client", "engine", "search")
-_HARNESS_WORDS = ("agent", "agents", "harness", "framework", "assistant", "copilot",
-                  "autonomous", "orchestration", "orchestrator", "workflow", "workflows",
-                  "multi-agent", "ide")
+EVAL_SKILL = LIBRARY_EVAL_SKILL
 SEND_UNCERTAIN = "uncertain"  # send() result: request went out, delivery unknown
 COVERED_RECHECK = datetime.timedelta(days=30)
 STATUS_RANK = {"blank": 0, "thin": 1, "covered": 2}
@@ -212,12 +205,9 @@ def _queued_ids(queue: list, pending) -> set:
 
 
 def pick_eval_skill(facts) -> Path:
-    """library-backend-adoption-eval for a library/backend find, else the harness method.
-    Decided from gh facts (description + topics), never from model output."""
-    words = re.findall(r"[a-z0-9-]+", f"{facts.description} {' '.join(facts.topics)}".lower())
-    lib = sum(w in _LIBRARY_WORDS for w in words)
-    harness = sum(w in _HARNESS_WORDS for w in words)
-    return LIBRARY_EVAL_SKILL if lib > harness else EVAL_SKILL
+    """The evaluation method for a find: one skill for every kind since the 12-06 fold. Kept as a function so a
+    later split is one change, and so the choice never depends on model output."""
+    return EVAL_SKILL
 
 
 def step_evaluate(paths, deps, inv, answers, queue):

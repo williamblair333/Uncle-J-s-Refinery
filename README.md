@@ -1067,14 +1067,12 @@ Uncle-J-s-Refinery/
 │   ├── orchestrator/
 │   ├── outcomes/
 │   ├── per-task-review-cycle/
-│   ├── polling-bot-age-filter-fix/
 │   ├── polling-bot-backlog-diagnosis/
 │   ├── post-upgrade-mcp-integration/
 │   ├── prior-art-check/
 │   ├── session-end-checklist/          ← checklist Claude walks at session end (required → consider → custom)
 │   ├── stack-not-at-head-remediation/
 │   ├── stale-lock-diagnosis/
-│   ├── stale-pending-memory-guard/
 │   ├── telegram-gateway-security-audit/
 │   ├── telegram-inline-button-promote/
 │   └── verify-handoff-claims/

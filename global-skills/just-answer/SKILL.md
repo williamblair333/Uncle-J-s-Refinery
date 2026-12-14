@@ -49,4 +49,4 @@ Return only the rewritten reply. Start with its first substantive point. Cut gre
 
 Keep every substantive finding, severity, count, line reference and fix snippet. Give each simple point one sentence and use bullets or code where they save prose. Drop attribution phrases whose distinction does not matter. Give the fix directly and use a diff or targeted replacement when it is sufficient. Keep the voice peer-to-peer.
 
-(Folded in from terse-reply on 2026-12-06; that skill stays until William approves removing it.)
+(Folded in from terse-reply on 2026-12-06; William approved removing it 12-06, removed 2026-12-14.)

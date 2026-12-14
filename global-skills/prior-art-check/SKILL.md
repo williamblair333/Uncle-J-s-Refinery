@@ -8,7 +8,7 @@ tags: [memweave, search, session-start, context, prior-work, cold-start]
 prerequisites:
   commands: []
   skills: []
-related_skills: [session-status-briefing, stale-pending-memory-guard]
+related_skills: [session-status-briefing, verify-handoff-claims]
 ---
 
 # Prior-art check
