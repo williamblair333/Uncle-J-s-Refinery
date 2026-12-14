@@ -877,6 +877,42 @@ def test_q75_literal_writers(command, tmp_path):
     assert blocked(run_guard(command, tmp_path))
 
 
+@pytest.mark.parametrize("header", [
+    "python3 - <<'PY'",
+    "python3 -I -S - arg <<PY",
+    "python3 <<'EOF'",
+    ".venv/bin/python - <<PY",
+    "/usr/bin/python3 - <<PY",
+])
+def test_q88_python_stdin_write(header, tmp_path):
+    end = header.split("<<")[1].strip("'")
+    # tests/test_*.py is exempt by design (test modules); scripts/ is a surface.
+    body = 'from pathlib import Path\nPath("scripts/a.py").write_text("x")'
+    assert blocked(run_guard(f"{header}\n{body}\n{end}", tmp_path))
+
+
+@pytest.mark.parametrize("code", [
+    'p = Path("scripts/a.py"); p.write_text(s)',
+    't = "scripts/a.py"; open(t, "w")',
+    'p = Path("scripts") / "a.py"; p.write_text(s)',
+    'p = Path("tests/test_x.py"); p.write_text(s); q = Path("hooks/x.sh"); q.write_text(s)',
+    'def save(p): p.write_text("scripts/a.py")',
+])
+def test_q88_python_indirect_write(code, tmp_path):
+    assert blocked(run_guard(f"python3 -c '{code}'", tmp_path))
+
+
+@pytest.mark.parametrize("body", [
+    'open("x.py").read(); open("/tmp/out.json", "w")',
+    'Path("/tmp/x.py").write_text("x")',
+    'ast.parse(Path("x.py").read_text())',
+    'def save(p): p.write_text("hello")',
+])
+def test_q88_python_stdin_allowed(body, tmp_path):
+    result = run_guard(f"python3 - <<'PY'\n{body}\nPY", tmp_path)
+    assert result.returncode == 0 and not result.stdout.strip(), result
+
+
 @pytest.mark.parametrize("command", [
     """eval 'cat scripts/input.py >/dev/null'""",
     """bash -c 'cat scripts/input.py > /tmp/output.txt'""",

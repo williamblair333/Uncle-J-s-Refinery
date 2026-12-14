@@ -379,6 +379,12 @@ if [[ -r "${guard_path%/*}/../discipline/test-module.bash" ]]; then
   if [[ "$write_cwd" == /* && -d "$write_cwd" ]]; then
     scan_write_targets "$TARGET_SCAN"
     target_status=$?
+    # q88: python reading its program from a heredoc on stdin (`python3 - <<'PY'`) is code, not data:
+    # parse it like `python3 -c` and deny a surface write the line scan can't see.
+    if (( target_status != 4 )); then
+      python_heredoc_status "$CMD"
+      [[ $? == 4 ]] && target_status=4
+    fi
     # q74: the command links to a surface and the scan stopped before its end, so a
     # write through that link may be in the part it couldn't read; or it makes a link
     # the scan can't read (globs, $(...), odd options) and also writes: deny.
