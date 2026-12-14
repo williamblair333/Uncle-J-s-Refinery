@@ -5,6 +5,7 @@ from collections import Counter, defaultdict
 from contextlib import contextmanager
 from datetime import date, datetime, time, timedelta
 import fcntl
+import fnmatch
 import gzip
 import json
 import math
@@ -15,6 +16,7 @@ import shlex
 import subprocess
 import sys
 import tempfile
+import urllib.request
 
 try:
     from qf_switch import is_off
@@ -34,7 +36,14 @@ META = re.compile(
     rf"{META_PREFIX}[0-9]+ in [0-9]+ sessions \([0-9]+\.[0-9]{{2}}/session\)"
     r"(?:; 4-week average [0-9]+\.[0-9]{2} — (?:up|down|flat))?\."
 )
-QUOTA = "review quota: not measurable yet (runner ledger pending), 40/week cap"
+# QF f7 (PLAN 4.4). The review quota ledger stays in ci-qfgate's 0700 folder; a ci-qfgate timer writes a counts-only
+# summary bill can read (scripts/qf_review_counts.py). Until the sudo step installs it, the row says so: never a zero.
+REVIEW_COUNTS = "/var/lib/ci-qfgate/qf-review-counts/counts.json"
+CLOUD_CAP = 40
+COUNTS_STALE = 2 * 86400
+# Gate runs: commit statuses from the Gitea API, for the repos and contexts in config/qf-gate-contexts.txt.
+GATE_CONTEXTS = "config/qf-gate-contexts.txt"
+GATE_STATES = ("success", "failure", "error", "pending")
 
 
 def iso_week(day):
@@ -247,6 +256,119 @@ def break_glass_records(directory, start, end, notes):
     return str(count)
 
 
+def review_calls(start, end, notes, now=None):
+    """Stage 2 reviewer calls this week, from the counts-only summary of the quota ledger."""
+    path = Path(os.environ.get("QF_REVIEW_COUNTS") or REVIEW_COUNTS)
+    try:
+        data = json.loads(path.read_text(encoding="ascii"))
+        days, generated = data["days"], data["generated"]
+        if data.get("schema") != 1 or not isinstance(days, dict) or type(generated) is not int:
+            raise ValueError
+    except FileNotFoundError:
+        notes.append("Review ledger feed not installed (the counts summarizer needs the QF sudo step).")
+        return "feed not installed"
+    except (OSError, ValueError, KeyError, TypeError, UnicodeDecodeError):
+        notes.append("Review ledger counts file unreadable.")
+        return NA
+    local = cloud = 0
+    for day, gates in days.items():
+        try:
+            stamp = datetime.strptime(day, "%Y-%m-%d").timestamp()
+            calls = [gates[g][r] for g in ("design", "adversarial") for r in ("local", "cloud")]
+            if any(type(n) is not int or n < 0 for n in calls):
+                raise ValueError
+        except (ValueError, KeyError, TypeError):
+            notes.append("Review ledger counts file unreadable.")
+            return NA
+        if start <= stamp < end:
+            local += calls[0] + calls[2]
+            cloud += calls[1] + calls[3]
+    if (now if now is not None else datetime.now().timestamp()) - generated > COUNTS_STALE:
+        notes.append("Review ledger counts are over 2 days old (is the summarizer timer running?).")
+    if data.get("unreadable_lines"):
+        notes.append(f"Review ledger has {data['unreadable_lines']} unreadable line(s).")
+    return f"{local} local, {cloud} cloud ({CLOUD_CAP}/week cloud cap)"
+
+
+def gitea_settings(root):
+    """(base URL, token) for the Gitea API, or None. Tests set QF_DIGEST_GITEA_URL / _TOKEN."""
+    base, token = os.environ.get("QF_DIGEST_GITEA_URL"), os.environ.get("QF_DIGEST_GITEA_TOKEN")
+    if base and token:
+        return base.rstrip("/"), token
+    try:
+        url = subprocess.run(["git", "-C", str(root), "config", "--get", "remote.origin.url"],
+                             capture_output=True, text=True, timeout=5).stdout.strip()
+        match = re.match(r"(https?)://(?:[^@/]+@)?([^/]+)/", url)
+        if not match:
+            return None
+        fill = subprocess.run(["git", "credential", "fill"], capture_output=True, text=True, timeout=10,
+                              input=f"protocol={match[1]}\nhost={match[2]}\n\n",
+                              env=dict(os.environ, GIT_TERMINAL_PROMPT="0"))
+        token = next((line[9:] for line in fill.stdout.splitlines() if line.startswith("password=")), "")
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return (f"{match[1]}://{match[2]}", token) if token else None
+
+
+def gitea_get(base, token, path):
+    request = urllib.request.Request(f"{base}/api/v1{path}", headers={"Authorization": f"token {token}"})
+    with urllib.request.urlopen(request, timeout=15) as response:
+        return json.load(response)
+
+
+def gate_contexts(root):
+    """{repo: [context patterns]} from config/qf-gate-contexts.txt, or None if the file is missing."""
+    try:
+        lines = (root / GATE_CONTEXTS).read_text(encoding="utf-8").splitlines()
+    except FileNotFoundError:
+        return None
+    out = {}
+    for line in lines:
+        line = line.split("#", 1)[0].rstrip()
+        if "\t" in line:
+            repo, pattern = (part.strip() for part in line.split("\t", 1))
+            if re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repo) and pattern:
+                out.setdefault(repo, []).append(pattern)
+    return out
+
+
+def parse_when(value):
+    return datetime.fromisoformat(value.replace("Z", "+00:00")).timestamp()
+
+
+def gate_runs(root, start, end, notes):
+    """One row per gated repo: the latest status of each gate context on each PR head updated this week."""
+    repos = gate_contexts(root)
+    if repos is None:
+        return [("Gate runs", f"not configured ({GATE_CONTEXTS} not found)")]
+    settings = gitea_settings(root)
+    if settings is None:
+        notes.append("Gate runs: no Gitea URL or token (git credential fill gave none).")
+        return [("Gate runs", NA)]
+    rows = []
+    for repo, patterns in sorted(repos.items()):
+        tally = Counter()
+        try:
+            pulls = gitea_get(*settings, f"/repos/{repo}/pulls?state=all&sort=recentupdate&limit=50")
+            heads = {pr["head"]["sha"] for pr in pulls if parse_when(pr["updated_at"]) >= start}
+            for sha in sorted(heads):
+                latest = {}
+                for status in gitea_get(*settings, f"/repos/{repo}/commits/{sha}/statuses?limit=50"):
+                    context, when = status["context"], parse_when(status["created_at"])
+                    if (start <= when < end and any(fnmatch.fnmatchcase(context, p) for p in patterns)
+                            and (context not in latest or when > latest[context][0])):
+                        latest[context] = (when, status["status"])
+                tally.update(state for _, state in latest.values())
+        except (OSError, ValueError, KeyError, TypeError) as error:
+            notes.append(f"Gate runs ({repo}): Gitea API failed ({type(error).__name__}).")
+            rows.append((f"Gate runs ({repo})", NA))
+            continue
+        total = sum(tally.values())
+        parts = ", ".join(f"{tally[s]} {s}" for s in GATE_STATES if tally[s])
+        rows.append((f"Gate runs ({repo})", f"{total} runs" + (f": {parts}" if parts else "")))
+    return rows
+
+
 def build_digest(root, home, monday, week, digest_path):
     stop = monday + timedelta(days=7)
     previous, start, end = (
@@ -292,7 +414,8 @@ def build_digest(root, home, monday, week, digest_path):
     rows.append(("Delegate totals", delegate))
     rows.extend((f"Delegate ({name})", delegate_counts(c[True], c[False]))
                 for name, c in sorted(backends.items()))
-    rows.append(("Stage 2", QUOTA))
+    rows.append(("Stage 2 review calls", review_calls(start, end, notes)))
+    rows.extend(gate_runs(root, start, end, notes))
 
     entries = hits = 0
     before = len(notes)
