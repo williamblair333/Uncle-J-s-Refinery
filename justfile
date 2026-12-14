@@ -7,6 +7,16 @@
 default:
     @just --list
 
+# agent room: just room talk | view | who | post <you> <to|all> --text "…" | wait <you> | pause | resume (features/agent-room/README.md)
+[positional-arguments]
+room *args:
+    python3 features/agent-room/chat.py "$@"
+
+# stand-in parity kit: just parity <claude|codex|agy|heretic> | --self-check | <client> --dry-run (docs/STAND-INS.md)
+[positional-arguments]
+parity *args:
+    python3 features/agent-room/parity/run_parity.py "$@"
+
 # install or repair the stack (idempotent)
 [positional-arguments]
 setup *args:
