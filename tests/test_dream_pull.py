@@ -433,3 +433,34 @@ def test_alert_has_timeout_and_logs_timeout_failure(pull, monkeypatch):
     assert run_inline(pull, monkeypatch) == 0
     assert calls == [(REFUSAL.format(1), 30)]
     assert "alert failed" in pull.log.read_text()
+
+
+def test_search_only_ancestors_still_pull(pull):
+    # f6 run 1: bill has only --x on /var/lib/uj-notify and its state/, r-x on the outbox.
+    (pull.dreams / DREAM).write_text("dream")
+    (pull.held / HELD).write_text("held")
+    source = pull.dreams.parents[1]
+    ancestors = [source, source / ".claude", source / "state"]
+    for path in ancestors:
+        path.chmod(0o111)
+    try:
+        pull.run()
+    finally:
+        for path in ancestors:
+            path.chmod(0o755)
+    assert (pull.out / DREAM).read_text() == "dream"
+    assert (pull.pending / HELD).read_text() == "held"
+    assert "copied=3" in pull.log.read_text()
+    assert not pull.alerts.exists()
+
+
+@pytest.mark.parametrize("link", ["ancestor", "source"])
+def test_symlinked_source_path_is_refused(pull, link):
+    (pull.dreams / DREAM).write_text("dream")
+    moved = pull.dreams.parent if link == "ancestor" else pull.dreams
+    real = pull.root / "elsewhere"
+    moved.rename(real)
+    moved.symlink_to(real)
+    pull.run(status=1)
+    assert not (pull.out / DREAM).exists()
+    assert "refused source directory" in pull.log.read_text()

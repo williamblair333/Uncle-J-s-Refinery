@@ -113,6 +113,10 @@ pending = Path(env.get("DREAM_PULL_PENDING", state / "dream-pending-review"))
 dream_name = re.compile(r"dream-[0-9]{4}-[0-9]{2}-[0-9]{2}\.md")
 held_name = re.compile(r"held-[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{4}\.md")
 dir_flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+# Ancestors are only walked through, never listed. bill has search (--x) but not read
+# on /var/lib/uj-notify and its state/ by design, and O_RDONLY needs read; O_PATH
+# needs only search. O_NOFOLLOW with O_DIRECTORY still refuses a symlinked component.
+ancestor_flags = os.O_PATH | os.O_DIRECTORY | os.O_NOFOLLOW
 file_flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
 max_entries = 200
 max_run_bytes = 8 * 1024 * 1024
@@ -121,10 +125,10 @@ max_run_bytes = 8 * 1024 * 1024
 def open_directory(path):
     # Pin each directory before looking up the next component.
     path = path.absolute()
-    fd = os.open(path.anchor, dir_flags)
+    fd = os.open(path.anchor, ancestor_flags)
     try:
         for part in path.parts[1:]:
-            child = os.open(part, dir_flags, dir_fd=fd)
+            child = os.open(part, ancestor_flags, dir_fd=fd)
             os.close(fd)
             fd = child
     except OSError:
