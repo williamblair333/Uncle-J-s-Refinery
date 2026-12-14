@@ -183,6 +183,7 @@ New repos get a justfile: one-line recipes over scripts, never logic in the just
 - Long lists arrive capped and say so (1.108.498+): `check_references` 50 importing files
   per name; `get_call_hierarchy` 100 callers + 100 callees; `get_blast_radius` /
   `get_endpoint_impact` 100 callers. A capped list isn't the whole set — use serena for all.
+  `get_impact_preview` on a hub symbol (1.108.540+) returns a capped result, not an error.
 - Type resolution, interface dispatch, "all callers across files" → **serena**.
 - An empty `find_importers` / blast radius carrying `dynamic_import_boundary` or
   `dynamic_imports_unfollowed` is **not** evidence nothing loads the file.
@@ -204,7 +205,8 @@ multi-file moves, `register_edit` after edits. Verdicts that are **not** green l
 - **An empty `find_dead_code` is often a refusal**: gate on `signal_warning` and the
   `corpus_adequacy` block; fix by re-indexing, not by lowering `min_confidence`.
 - `get_repo_health` `radar.composite`/`grade` and `get_architecture_metrics`
-  `bytes_per_file` can be `null` — None-check before comparing.
+  `bytes_per_file` can be `null` — None-check before comparing. So can
+  `get_group_contracts` stability when churn went unmeasured (1.108.539+).
 - `get_churn_rate`: a missing target is an `error`; check it before reading `commits`.
   Shallow clones: `churn_measurable: false` means the churn number is not real.
 - `get_untested_symbols.untested_count` is repo-wide; the page length is `returned_count`.
