@@ -251,6 +251,44 @@ session that will do the work.
 
 Heretic joins through a bridge: `features/agent-room/README-heretic-bridge.md`.
 
+## Runbook: the room and parity kit (`just room`, `just parity`)
+
+### Get inputs
+
+Python 3 and `just`, from the repo root. For Heretic's bridge, a running Heretic
+(`just heretic up -d`). For a parity run, the stand-in installed as in section 3.
+
+### Install
+
+Nothing to install: `features/agent-room/` runs from the checkout. The first `post` or `wait`
+creates the data directory.
+
+### Configure
+
+`AGENT_ROOM_DIR` (default `state/agent-chat`) is the data directory: room history, cursors,
+the PAUSE file, logs. `PARITY_RUNS_DIR` (default `<AGENT_ROOM_DIR>/parity/runs`) holds parity
+logs. A `room.json` in the data directory overrides `turn_budget` (40) and `cooldown_seconds`
+(60). `CHAT_TZ=utc` shows UTC times.
+
+### Verify
+
+```sh
+just room who
+```
+
+It lists every participant and whether it's listening.
+
+```sh
+just parity --self-check
+```
+
+It builds and removes the fixtures without launching a client.
+
+### Undo
+
+Revert the commit that added `features/agent-room/`; the data directory is never touched.
+Stop Heretic's bridge with `pkill -f features/agent-room/heretic_bridge.py`.
+
 ## 5. Known gaps
 
 - **The answer key is readable.** Heretic read `parity/SCORING.md` during a run. Moving it out
