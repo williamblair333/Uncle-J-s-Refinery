@@ -33,6 +33,7 @@ For operators setting up, checking, or removing the Refinery’s quality-framewo
 - [Telegram work spool](#telegram-work-spool)
 - [Invention guard](#invention-guard)
 - [RAM gate](#ram-gate)
+- [Project retirement](#project-retirement)
 
 ## RAM gate
 
@@ -1658,3 +1659,24 @@ Run `readlink .git/hooks/pre-push`. Run `rm .git/hooks/pre-push` only if the sym
 `scripts/git_prepush_tests.py`.
 
 To bypass the hook for one push, run `git push --no-verify`. Say why in the PR.
+
+## Project retirement
+
+`docs/RETIREMENT.md` is the checklist for retiring a project: crons, timers and units, tokens, HANDOFF, the
+memweave note and archiving the Gitea repo, with a by-hand command for each step and the undo.
+
+#### Run
+
+`just retire /opt/proj/<project>` runs `scripts/retire_check.py --check`, a read-only dry run. There is no
+apply mode. Options: `--name N` when the directory name isn't the project's name, `--no-forge` to skip Gitea.
+
+#### Verify
+
+Each step prints `DONE`, `TODO`, `MANUAL` or `UNKNOWN`. Exit 0 means nothing is `TODO`; exit 1 means work is
+left; exit 2 is a bad argument. Tokens always print `MANUAL`: check them by hand. Matching crontab and unit
+lines are named by line number or unit name, never quoted.
+
+#### Undo
+
+The check writes nothing, so there is nothing to undo. To undo a retirement, follow the undo in
+`docs/RETIREMENT.md`.
