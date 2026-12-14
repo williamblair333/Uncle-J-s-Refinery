@@ -167,6 +167,55 @@ def test_branch_named_main_something_is_not_a_push_to_main():
     assert _blocked("git push origin main") is True
 
 
+# ── QF q92: a branch whose name ENDS in "-main" is not main ───────────────
+# `qf/q91-prepush-origin-main` was blocked: the old rule took any non-word
+# character (`-` included) as a ref separator. Only `/` and a refspec's `:` split
+# a ref now, and the destination's last component must BE the protected name.
+
+Q92_ALLOW = [
+    "git push -u origin qf/q91-prepush-origin-main",
+    "git push origin HEAD:qf/q91-prepush-origin-main",
+    "git push --force-with-lease origin qf/q91-prepush-origin-main",
+    "git push origin --delete qf/q91-prepush-origin-main",
+    "git push --delete origin qf/q91-prepush-origin-main",
+    "git push origin -d fix/keep-main",
+    "git push origin :qf/x-main",
+    "git push origin release_main",
+]
+
+Q92_BLOCK = [
+    "git push origin main",
+    "git push origin MAIN",
+    "git push origin HEAD:main",
+    "git push origin HEAD:MAIN",
+    "git push origin +HEAD:refs/heads/main",
+    "git push origin feat/x:main",
+    "git push origin :main",                # deletes main
+    "git push origin --delete main",
+    "git push --delete origin master",
+    "git push origin -d production",
+    "git push origin refs/heads/main",
+    "git push -f origin main",
+]
+
+
+@pytest.mark.parametrize("cmd", Q92_ALLOW)
+def test_q92_branch_names_ending_in_main_are_allowed(cmd):
+    assert _blocked(cmd) is False, f"expected ALLOW: {cmd}"
+
+
+@pytest.mark.parametrize("cmd", Q92_BLOCK)
+def test_q92_real_pushes_to_main_stay_blocked(cmd):
+    assert _blocked(cmd) is True, f"expected BLOCK: {cmd}"
+
+
+def test_q92_bare_push_on_a_branch_ending_in_main_is_allowed(tmp_path):
+    """A bare `git push` pushes the current branch; `qf/x-origin-main` isn't main."""
+    repo = _repo(tmp_path / "r", "qf/q91-prepush-origin-main")
+    assert _blocked("git push", cwd=repo) is False
+    assert _blocked("git push", cwd=_repo(tmp_path / "m", "main")) is True
+
+
 # ── Degraded paths must fail CLOSED, never open ───────────────────────────
 
 def test_unparseable_quotes_fail_closed():
