@@ -730,6 +730,68 @@ def test_mirror_invalid_address(mirrors):
     assert mirrors(["private raw data"], "") == (1, "team/project push mirrors unreadable")
 
 
+def _public(monkeypatch, mirrors_by_repo):
+    from scripts import qf_drift_audit as drift
+
+    def gitea_json(repo, path, token, section):
+        assert path == "push_mirrors"
+        if repo not in mirrors_by_repo:
+            raise drift.GiteaHTTPError(section, 403)
+        return [{"remote_address": address} for address in mirrors_by_repo[repo]]
+    monkeypatch.setattr(drift, "gitea_json", gitea_json)
+    return drift
+
+
+@pytest.mark.parametrize("heads, finding", [
+    (["main"], None),
+    (["main", "master"], None),
+    (["main", "qf/q81-risk-register", "fix/x"],
+     "public mirror github.com/someone/proj has 2 non-main head(s): fix/x, qf/q81-risk-register"),
+])
+def test_public_mirror_heads(monkeypatch, heads, finding):
+    drift = _public(monkeypatch, {"team/proj": ["https://github.com/someone/proj.git", "https://git.example/x/y"]})
+    asked = []
+    findings, info = drift.check_public_heads(["team/proj"], TOKEN, heads=lambda a: asked.append(a) or heads)
+    assert asked == ["github.com/someone/proj"]
+    assert findings == ([finding] if finding else []) and info == []
+
+
+def test_public_heads_unreadable_or_no_admin_is_info_not_drift(monkeypatch):
+    drift = _public(monkeypatch, {"team/proj": ["https://github.com/someone/private"]})
+    findings, info = drift.check_public_heads(["team/proj", "team/other"], TOKEN, heads=lambda a: None)
+    assert findings == []
+    assert info == ["public heads unreadable: github.com/someone/private",
+                    "public heads not checked for team/other: team/other push mirrors unreadable: HTTP 403"]
+
+
+def test_public_heads_is_anonymous(monkeypatch):
+    from scripts import qf_drift_audit as drift
+    seen = {}
+
+    def fake_run(argv, **kwargs):
+        seen.update(argv=argv, env=kwargs["env"])
+        return subprocess.CompletedProcess(argv, 0, "abc\trefs/heads/main\ndef\trefs/heads/qf/x\n", "")
+    monkeypatch.setenv("GITEA_TOKEN", TOKEN)
+    monkeypatch.setattr(drift.subprocess, "run", fake_run)
+    assert drift.public_heads("github.com/someone/proj") == ["main", "qf/x"]
+    assert seen["argv"][:3] == ["git", "-c", "credential.helper="]
+    assert seen["argv"][-1] == "https://github.com/someone/proj.git"
+    assert seen["env"]["GIT_TERMINAL_PROMPT"] == "0" and "GITEA_TOKEN" not in seen["env"]
+
+
+def test_shipped_public_mirror_list(monkeypatch):
+    from scripts import qf_drift_audit as drift
+    monkeypatch.setattr(drift, "PUBLIC_MIRRORS_FILE", ROOT / "config/qf-public-mirrors.txt")
+    assert drift.configured_public_mirrors() == ["bill/Uncle-J-s-Refinery"]
+
+
+@pytest.fixture(autouse=True)
+def no_public_mirror_list(monkeypatch, tmp_path_factory):
+    # In-process audit tests must not reach the real Gitea/GitHub through the shipped list.
+    from scripts import qf_drift_audit as drift
+    monkeypatch.setattr(drift, "PUBLIC_MIRRORS_FILE", tmp_path_factory.mktemp("pm") / "absent.txt")
+
+
 def test_approver_anchors(tmp_path, monkeypatch):
     from scripts import qf_drift_audit as drift
     from scripts.qf_approver import client

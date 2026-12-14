@@ -304,6 +304,9 @@ def save_baseline(baseline, files, token):
 REPOS_FILE = ROOT / "config" / "qf-drift-repos.txt"
 MIRRORS_FILE = ROOT / "config" / "qf-drift-mirrors.txt"
 VENDORED_FILE = ROOT / "config" / "qf-drift-vendored.txt"
+PUBLIC_MIRRORS_FILE = ROOT / "config" / "qf-public-mirrors.txt"
+PUBLIC_HOSTS = {"github.com"}
+PUBLIC_HEADS_ALLOWED = {"main", "master"}
 
 
 def vendored_target(value):
@@ -380,6 +383,65 @@ def compare_mirrors(repos, token):
             extra = ", ".join(sorted(live - listed)) or "-"
             missing = ", ".join(sorted(listed - live)) or "-"
             yield f"mirror drift {repo}: live not in mirrors.txt: {extra}; listed but not live: {missing}"
+
+
+def configured_public_mirrors():
+    """Repos whose GitHub push mirrors must list only main (q87). Missing file: check nothing."""
+    try:
+        lines = PUBLIC_MIRRORS_FILE.read_text(encoding="utf-8").splitlines()
+    except FileNotFoundError:
+        return []
+    except OSError:
+        raise AuditError("config/qf-public-mirrors.txt unreadable") from None
+    repos = [entry for line in lines if (entry := line.split("#", 1)[0].strip())]
+    if not all(re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repo) for repo in repos):
+        raise AuditError("config/qf-public-mirrors.txt unreadable")
+    return list(dict.fromkeys(repos))
+
+
+def public_heads(address):
+    """Branch names a public mirror shows to anyone. Anonymous: no helper, no prompt. None if unreadable."""
+    env = {**os.environ, "GIT_TERMINAL_PROMPT": "0", "GIT_ASKPASS": "/bin/false", "SSH_ASKPASS": "/bin/false"}
+    env.pop("GITEA_TOKEN", None)
+    try:
+        result = subprocess.run(
+            ["git", "-c", "credential.helper=", "ls-remote", "--heads", f"https://{address}.git"],
+            capture_output=True, text=True, timeout=30, env=env, stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if result.returncode != 0:
+        return None
+    return [line.split("\t", 1)[1].removeprefix("refs/heads/")
+            for line in result.stdout.splitlines() if "\t" in line]
+
+
+def check_public_heads(repos, token, heads=None):
+    """A Gitea push mirror pushes every branch (--mirror; no branch filter in Gitea). Flag any public head
+    that isn't main. Returns (findings, info); an unreadable mirror is info, not drift."""
+    heads = heads or public_heads
+    findings, info = [], []
+    for repo in repos:
+        try:
+            mirrors = gitea_json(repo, "push_mirrors", token, f"{repo} push mirrors unreadable")
+            addresses = sorted({mirror_address(item["remote_address"]) for item in mirrors})
+        except AuditError as error:
+            info.append(f"public heads not checked for {repo}: {error}")
+            continue
+        except (ValueError, TypeError, AttributeError, KeyError):
+            info.append(f"public heads not checked for {repo}: push mirrors unreadable")
+            continue
+        for address in addresses:
+            if address.split("/", 1)[0] not in PUBLIC_HOSTS:
+                continue
+            names = heads(address)
+            if names is None:
+                info.append(f"public heads unreadable: {address}")
+                continue
+            stray = sorted(set(names) - PUBLIC_HEADS_ALLOWED)
+            if stray:
+                shown = ", ".join(stray[:10]) + (f" (+{len(stray) - 10} more)" if len(stray) > 10 else "")
+                findings.append(f"public mirror {address} has {len(stray)} non-main head(s): {shown}")
+    return findings, info
 
 
 def configured_repos():
@@ -676,6 +738,9 @@ def audit(update, token, vendored=()):
     findings.extend(check_risk_register())
     findings.extend(gate_findings)
     findings.extend(compare_mirrors(configured_mirrors(), token))
+    public_findings, public_info = check_public_heads(configured_public_mirrors(), token)
+    findings.extend(public_findings)
+    info = list(info) + public_info
     return findings + info, len(findings), len(added), len(removed)
 
 
