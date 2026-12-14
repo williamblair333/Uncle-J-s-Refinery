@@ -12,7 +12,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
-from workaround_scan import TAIL_BYTES, _is_prompt, _tail_lines, _texts
+from workaround_scan import TAIL_BYTES, _is_prompt, _texts
 
 
 GREP_PREFIX = re.compile(
@@ -420,14 +420,41 @@ def _evaluate(payload):
     if not isinstance(tool, str) or not isinstance(inputs, dict):
         raise ValueError("missing tool name or inputs")
     transcript = Path(payload["transcript_path"])
-    truncated = transcript.stat().st_size > TAIL_BYTES
-    lines = [line for line in _tail_lines(transcript) if line.strip()]
-    if not lines:
+    try:
+        limit = int(os.environ.get("APPROVAL_GATE_MAX_SCAN_BYTES", "0"))
+    except ValueError:
+        limit = 0
+    if limit <= 0:
+        limit = 64 * 1024 * 1024
+
+    # A long autonomous turn can push the last human prompt out of the tail.
+    # For mutations, double the window until it holds a prompt, reaches the
+    # start of the file, or hits the cap.
+    mutation = is_mutation(tool, inputs)
+    with transcript.open("rb") as stream:
+        size = stream.seek(0, os.SEEK_END)
+        window = min(TAIL_BYTES, limit)
+        while True:
+            start = max(0, size - window)
+            truncated = start > 0
+            stream.seek(start)
+            turn = TurnRules()
+            seen = False
+            # Match workaround_scan._tail_lines: discard a possible partial record.
+            lines = iter(stream.read(size - start).decode("utf-8", "replace").splitlines())
+            if truncated:
+                next(lines, None)
+            for line in lines:
+                if line.strip():
+                    turn.consume(json.loads(line))
+                    seen = True
+            if not truncated or turn.saw_boundary or not mutation or window == limit:
+                break
+            window = min(window * 2, limit)
+
+    if not seen and not (truncated and mutation):
         raise ValueError("empty transcript")
-    turn = TurnRules()
-    for line in lines:
-        turn.consume(json.loads(line))
-    if is_mutation(tool, inputs):
+    if mutation:
         if truncated and not turn.saw_boundary:
             return "error", "", "Approval gate could not find the active turn boundary. Ask William in this session."
         rules = turn.rules
