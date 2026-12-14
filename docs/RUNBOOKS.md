@@ -296,6 +296,11 @@ The fields expand to the absolute paths for `scripts/rotate_state.py` and `state
 - `--check` previews changes, `--print-cron` prints the line and `--install-cron` installs or updates it. All three default to false and are mutually exclusive.
 - `QF_ROT_ROOT` defaults to the checkout. `QF_ROT_HOME` defaults to the user’s home and resolves home-relative rules. `QF_ROT_CONFIG` defaults to `config/state-rotation.txt` under the selected root.
 - The config accepts `file|jsonl <path> <size> <keep>` or `dir <path> <days>d -`. Use one rule per line. Blank lines and comments starting at # are ignored. Paths are repo-relative, absolute or home-relative, and may use globs. Sizes are bytes with optional binary K or M suffix. Retention counts are integers. File rules gzip and truncate, JSONL rules rename and gzip, and directory rules delete old regular files directly inside the directory. Hook block and self-work feeds and their archives are protected.
+- **Every jsonl feed is decided (q83).** Each `state/<name>.jsonl` the code names is either a `jsonl` rule or a
+  comment line `# exempt <path>: <reason>` (never rotate, a window reader that reads only the live file, or not
+  reviewed yet). `tests/test_state_jsonl_coverage.py` fails on a new unlisted feed. To move a feed from exempt to
+  rotated: check that every reader reads the `.gz` archives (`offload_report.read_jsonl` does), then replace its
+  exempt line with a rule. To read a rotated feed by hand: `zcat state/<name>.jsonl.*.gz; cat state/<name>.jsonl`.
 
 #### Verify
 
