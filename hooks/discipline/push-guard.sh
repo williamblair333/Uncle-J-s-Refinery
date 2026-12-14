@@ -154,7 +154,20 @@ GIT_OPTS_WITH_VALUE = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "-
 # component. Tokenised equivalent of upstream's trailing character class:
 #   main, HEAD:main, refs/heads/main, +main, +main:main   -> match
 #   restore/main-reland-2026-08-14, main2, main:refs/...  -> no match
-REF = re.compile(r"(?:^|[^A-Za-z0-9_])(?:main|master|production)$", re.I)
+PROTECTED = {"main", "master", "production"}
+
+
+def protected_ref(token):
+    """QF q92: the token's DESTINATION is a protected branch. A refspec `src:dst`
+    is judged by dst (`:main` deletes main; `main:refs/heads/backup` doesn't touch
+    it). The last `/` component must BE the name: `refs/heads/main` and `+main` match,
+    `qf/q91-prepush-origin-main`, `restore/main-reland` and `main2` don't. Until
+    2026-12-14 any non-word character split a ref, so a branch ending in `-main` read
+    as main."""
+    t = token.lstrip("+")
+    if ":" in t:
+        t = t.rsplit(":", 1)[1]
+    return t.replace("\\", "/").rsplit("/", 1)[-1].lower() in PROTECTED
 SHELLS = {"sh", "bash", "zsh", "dash", "ksh", "ash", "mksh", "yash", "fish", "busybox"}
 INTERPRETERS = {"python", "python2", "python3", "perl", "ruby", "node", "php", "pwsh", "powershell"}
 INTERP_CODE_FLAGS = {"-c", "-e", "-E", "-r", "--eval", "-Command", "-command"}
@@ -424,7 +437,7 @@ def branch_protected(repo_dir):
     if r.returncode != 0:
         _BRANCH_CACHE[repo_dir] = False   # detached HEAD or not a repo: git refuses the push
     else:
-        _BRANCH_CACHE[repo_dir] = bool(REF.search(r.stdout.strip()))
+        _BRANCH_CACHE[repo_dir] = r.stdout.strip().lower() in PROTECTED
     return _BRANCH_CACHE[repo_dir]
 
 
@@ -463,7 +476,7 @@ def pushes_protected(words, cwd=None):
     tail = [False] * (len(words) + 1)
     for i in range(len(words) - 1, -1, -1):
         t = words[i]
-        tail[i] = tail[i + 1] or bool(REF.search(t) or REF.search(static(t)))
+        tail[i] = tail[i + 1] or protected_ref(t) or protected_ref(static(t))
     implicit_checked = False
     for j, w in enumerate(words):
         if not (base(w) == "git" or dynamic(w)):
