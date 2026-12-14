@@ -22,7 +22,9 @@ source "$REPO_ROOT/scripts/lib/uj_paths.sh"
 uj_paths "$STACK_ROOT"
 # Freeze the validated override before dreaming.env is sourced (it must not redirect it).
 readonly UJ_SECRETS_OVERRIDE="$UJ_SECRETS"
-VENV_PY="$STACK_ROOT/.venv/bin/python"
+# DREAM_PYTHON: an interpreter for clones without a venv (uj-notify's root-owned clone, QF f6). The inline
+# Python below imports only the stdlib, so a system python3 runs it the same. Unset = the stack venv, as before.
+VENV_PY="${DREAM_PYTHON:-$STACK_ROOT/.venv/bin/python}"
 MEMWEAVE_STORE="$HOME/.uncle-j-memory/memory"
 SKILL_FILE="$DREAM_DIR/skills/dream-synthesizer/SKILL.md"
 STATE_DIR="$UJ_STATE"

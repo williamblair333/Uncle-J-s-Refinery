@@ -53,6 +53,25 @@ def test_dream_sh_off_via_dreaming_env(tmp_path: Path) -> None:
     assert SWITCHED_OFF_MSG in (state / "dreaming.log").read_text()
 
 
+@pytest.mark.parametrize("dream_python", [None, "/usr/bin/python3"])
+def test_dream_python_overrides_only_when_set(tmp_path: Path, monkeypatch, dream_python) -> None:
+    """QF f6: uj-notify's clone has no venv, so DREAM_PYTHON names the interpreter there. Unset, the venv is
+    still required."""
+    fake_root = tmp_path / "stack"
+    (fake_root / "state").mkdir(parents=True)
+    fake_bin = tmp_path / "bin"
+    _make_failing_bins(fake_bin)
+    monkeypatch.delenv("DREAM_PYTHON", raising=False)
+    if dream_python:
+        monkeypatch.setenv("DREAM_PYTHON", dream_python)
+    res = _run_dream_sh(fake_root, fake_bin)
+    if dream_python is None:
+        assert res.returncode == 1
+        assert "Stack venv missing" in res.stdout + res.stderr
+    else:
+        assert "Stack venv missing" not in res.stdout + res.stderr
+
+
 def test_dream_sh_off_via_disabled_features(tmp_path: Path) -> None:
     fake_root = tmp_path / "stack"
     state = fake_root / "state"
