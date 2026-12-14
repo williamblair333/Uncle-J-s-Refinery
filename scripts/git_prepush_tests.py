@@ -47,7 +47,13 @@ def main(argv, stdin):
             # A tag of a tree or blob: nothing to test.
             continue
         commit = commit.stdout.strip()
-        new = git("rev-list", "--max-count=1", commit, "--not", f"--remotes={remote}")
+        # q91: a commit already on origin/main passed review and CI. Pushing it to another remote
+        # (scripts/public_mirror_push.sh pushes main to a bare GitHub URL, where `--remotes=<url>` matches no
+        # tracking ref) needs no re-test; on 12-14 the full preflight hit its time limit there and refused.
+        exclude = [f"--remotes={remote}"]
+        if git("rev-parse", "--verify", "-q", "refs/remotes/origin/main").returncode == 0:
+            exclude.append("refs/remotes/origin/main")
+        new = git("rev-list", "--max-count=1", commit, "--not", *exclude)
         if new.returncode:
             print(f"pre-push tests: git rev-list failed: {new.stderr.strip()}", file=sys.stderr)
             return 1

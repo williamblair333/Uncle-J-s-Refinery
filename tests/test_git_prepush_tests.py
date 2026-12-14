@@ -122,3 +122,24 @@ def test_branch_deletion_is_allowed(work):
     break_widget(work)
     push = git(work, "push", "origin", "--delete", "old", check=False)
     assert push.returncode == 0, push.stdout + push.stderr
+
+
+def test_origin_main_commit_pushed_to_a_url_needs_no_tests(work, tmp_path):
+    """q91: public_mirror_push.sh pushes origin/main to a bare URL; that commit passed review and CI."""
+    break_widget(work)   # failing tests, so a test run would refuse
+    git(work, "push", "-q", "--no-verify", "origin", "topic:main")
+    git(work, "fetch", "-q", "origin")
+    git(work, "switch", "-qc", "other", "HEAD~1")   # HEAD differs from origin/main too
+    mirror = tmp_path / "mirror.git"
+    git(tmp_path, "init", "-q", "--bare", str(mirror))
+    push = git(work, "push", str(mirror), "refs/remotes/origin/main:refs/heads/main", check=False)
+    assert push.returncode == 0, push.stdout + push.stderr
+    assert "widget broke" not in push.stderr
+
+
+def test_new_commit_pushed_to_a_url_still_runs_tests(work, tmp_path):
+    break_widget(work)
+    mirror = tmp_path / "mirror.git"
+    git(tmp_path, "init", "-q", "--bare", str(mirror))
+    push = git(work, "push", str(mirror), "topic:refs/heads/topic", check=False)
+    assert push.returncode != 0 and "widget broke" in push.stderr
