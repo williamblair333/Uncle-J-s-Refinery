@@ -119,8 +119,9 @@ def test_runner_config_isolation(runner):
         "valid_volumes must be exactly the qf-figure dir"
     )
     options = shlex.split(container.get("options", ""))
-    assert options == ["--network", "none", "-v", f"{HOST_DIR}:{JOB_DIR}:ro"], (
-        f"runner options must be exactly --network none -v {HOST_DIR}:{JOB_DIR}:ro"
+    # QF f11: plus a per-job tmpfs over /opt/hostedtoolcache, so jobs never share the act-toolcache volume.
+    assert options == ["--network", "none", "-v", f"{HOST_DIR}:{JOB_DIR}:ro", "--tmpfs", "/opt/hostedtoolcache:exec"], (
+        f"runner options must be exactly --network none -v {HOST_DIR}:{JOB_DIR}:ro --tmpfs /opt/hostedtoolcache:exec"
     )
     assert "network" not in container, "container.network must be unset"
     assert container.get("privileged") is False

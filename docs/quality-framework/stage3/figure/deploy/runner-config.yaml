@@ -16,7 +16,9 @@ cache:
   enabled: false
 container:
   privileged: false
-  options: "--network none -v /var/lib/ci-qfgate/qf-figure:/run/qf-figure:ro"
+  # QF f11: --tmpfs hides the act-toolcache volume act_runner v2.2.0 mounts into every job
+  # (run_context.go:220), which every job on the ci-qfgate daemon would otherwise share.
+  options: "--network none -v /var/lib/ci-qfgate/qf-figure:/run/qf-figure:ro --tmpfs /opt/hostedtoolcache:exec"
   force_pull: false
   valid_volumes:
     - "/var/lib/ci-qfgate/qf-figure"

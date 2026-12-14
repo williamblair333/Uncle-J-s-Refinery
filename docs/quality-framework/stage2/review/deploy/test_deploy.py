@@ -175,7 +175,10 @@ def test_runner_options_are_exactly_the_review_mount(runner):
     # An allowlist, not a denylist: any extra token could bind a parent dir of the daemon socket (`-v=/run:/x`),
     # switch to host networking or add privileges, and a denylist always misses a spelling (Codex review 12-11).
     tokens = shlex.split(runner["container"].get("options") or "")
-    assert tokens == ["-v", f"{HOST_DIR}:{JOB_DIR}"], f"runner options must be exactly -v {HOST_DIR}:{JOB_DIR}"
+    # QF f11: plus a per-job tmpfs over /opt/hostedtoolcache, so jobs never share the act-toolcache volume.
+    assert tokens == ["-v", f"{HOST_DIR}:{JOB_DIR}", "--tmpfs", "/opt/hostedtoolcache:exec"], (
+        f"runner options must be exactly -v {HOST_DIR}:{JOB_DIR} --tmpfs /opt/hostedtoolcache:exec"
+    )
     # container.network is a separate runner setting; host networking there would bypass the options check.
     assert runner["container"].get("network", "") in ("", None), "container.network must stay unset (no host network)"
 
