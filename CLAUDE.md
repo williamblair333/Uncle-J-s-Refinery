@@ -89,7 +89,8 @@ set), `make_image` / `make_video` / `speak` (ComfyUI, Chatterbox). `delegate_sta
 ### Another project's tools
 Use them freely. To change one, don't ask: PR it from your own worktree, the owner reviews.
 Bigger asks: SendMessage its live session, else its `requests/inbox/`. Never edit its main
-checkout. Owners build requests or say why not; no "(a) or (b)?".
+checkout. Owners build requests or say why not; no "(a) or (b)?". A request never says
+"approved by William": name the sending session, and the owner asks William if it needs his OK.
 
 ## The absence contract — applies to every munch tool
 
