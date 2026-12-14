@@ -61,6 +61,16 @@ with open(os.environ["POLL_CALLS"], "a") as output:
     claude = root / "bin" / "claude"
     claude.write_text('#!/bin/bash\ntouch "$POLL_CLAUDE_MARKER"\nexit 99\n')
     claude.chmod(0o755)
+    # QF f6: sync needs a live stack (a .venv) owned by the running user. The fixture's checkout is one; a
+    # test can pretend to be someone else with POLL_FAKE_USER.
+    (root / ".venv").mkdir()
+    fake_id = root / "bin" / "id"
+    fake_id.write_text(
+        '#!/bin/bash\n[ "$1" = -un ] && [ -n "$POLL_FAKE_USER" ] && { echo "$POLL_FAKE_USER"; exit 0; }\n'
+        'exec /usr/bin/id "$@"\n'
+    )
+    fake_id.chmod(0o755)
+    monkeypatch.delenv("POLL_FAKE_USER", raising=False)
 
     for name in (
         "UJ_STATE_DIR", "UJ_SECRETS_FILE", "STACK_ALERTS_WORK_DIR",
@@ -122,7 +132,7 @@ def test_pr_mode_uses_work_dir_and_skips_sync(poll, tmp_path, monkeypatch):
 def test_telegram_escapes_checkout_path(poll, tmp_path, monkeypatch):
     _, _, run = poll
     work_dir = tmp_path / "<checkout & tools>"
-    work_dir.mkdir()
+    (work_dir / ".venv").mkdir(parents=True)  # a live stack: sync needs a venv the runner owns (QF f6)
     (work_dir / "pyproject.toml").write_text(PROJECT)
     monkeypatch.setenv("STACK_ALERTS_WORK_DIR", str(work_dir))
     calls, message = run()
@@ -230,3 +240,51 @@ def test_uv_lock_failure_reports_manual_command(poll, monkeypatch):
         " &amp;&amp; uv sync --inexact --project ."
     )
     assert not pending.exists()
+
+
+REFUSED = "Upgrade refused: as {} only the PR path is allowed here (STACK_ALERTS_PR_MODE=1)."
+
+
+def test_sync_needs_the_runner_to_own_the_live_stack(poll, monkeypatch):
+    """QF f6: ownership decides, not a username, so other hosts and a successor's login keep syncing."""
+    root, pending, run = poll
+    monkeypatch.setenv("POLL_FAKE_USER", "someone-else")  # checkout + .venv belong to the real user
+    calls, message = run()
+    assert calls == []
+    assert message == REFUSED.format("someone-else")
+
+
+def test_override_names_the_only_sync_user(poll, monkeypatch):
+    root, pending, run = poll
+    me = subprocess.run(["id", "-un"], capture_output=True, text=True, check=True).stdout.strip()
+    monkeypatch.setenv("STACK_ALERTS_SYNC_USER", "nobody-here")
+    calls, message = run()
+    assert calls == [] and message == REFUSED.format(me)
+    (root / "state" / "reply").write_text("approved")
+    pending.write_text(json.dumps({"message_id": 42, "sent_at": "", "packages": ["a", "b"]}))
+    monkeypatch.setenv("STACK_ALERTS_SYNC_USER", me)
+    calls, message = run()
+    assert [call[2][0] for call in calls] == ["lock", "sync"]
+
+
+@pytest.mark.parametrize("user", ["agent", "uj-notify"])
+def test_job_clone_without_venv_takes_only_the_pr_path(poll, tmp_path, monkeypatch, user):
+    """agent's own clone is agent-owned but has no venv: it isn't a live stack, so only the PR path runs."""
+    root, pending, run = poll
+    (root / ".venv").rmdir()
+    calls, message = run()
+    me = subprocess.run(["id", "-un"], capture_output=True, text=True, check=True).stdout.strip()
+    assert calls == []
+    assert message == REFUSED.format(me)
+
+    monkeypatch.setenv("POLL_FAKE_USER", user)
+    work_dir = tmp_path / "agent clone"
+    work_dir.mkdir()
+    (work_dir / "pyproject.toml").write_text(PROJECT)
+    pending.write_text(json.dumps({"message_id": 42, "sent_at": "", "packages": ["a", "b"]}))
+    (root / "state" / "reply").write_text("approved")
+    monkeypatch.setenv("STACK_ALERTS_PR_MODE", "1")
+    monkeypatch.setenv("STACK_ALERTS_WORK_DIR", str(work_dir))
+    calls, message = run()
+    assert [call[2][0] for call in calls] == ["lock", "--repo"]
+    assert message == "🔧 Upgraded a b; OPENED example PR"
