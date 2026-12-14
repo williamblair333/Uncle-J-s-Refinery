@@ -139,7 +139,8 @@ Gitea's push mirror, which pushed every branch.
 
 - After merge, the post-merge hook starts it in the background on every pull that lands in the main checkout.
 - The daily backstop: `bash scripts/public_mirror_push.sh --print-cron`, check the line, then
-  `bash scripts/public_mirror_push.sh --install-cron`.
+  `bash scripts/public_mirror_push.sh --install-cron`. The line it installs:
+  `23 4 * * * cd <checkout> && timeout 300 bash scripts/public_mirror_push.sh >> state/public-mirror.log 2>&1 # qf-public-mirror-push`
 
 #### Configure
 
