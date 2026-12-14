@@ -86,7 +86,7 @@ def gitea_json(repo, path, token, section):
     base = (os.environ.get("QF_DRIFT_GITEA") or "http://10.0.0.100:3000").rstrip("/")
     owner, name = repo.split("/", 1)
     qualified = f"{quote(owner, safe='')}/{quote(name, safe='')}"
-    endpoint = f"{base}/api/v1/repos/{qualified}/{path}"
+    endpoint = f"{base}/api/v1/repos/{qualified}" + (f"/{path}" if path else "")
     try:
         req = Request(endpoint, headers={"Authorization": f"token {token}"}, method="GET")
         with build_opener(NoRedirect()).open(req, timeout=20) as response:
@@ -686,6 +686,46 @@ def mark_new(report, count, token):
     return lines + report[count:] + notes
 
 
+WORKFLOW_DIRS = (".gitea/workflows/", ".github/workflows/")
+TOOLCACHE = b"act-toolcache"
+
+
+def check_toolcache(repos, token):
+    """QF f11b: a workflow on a repo's default branch that names `act-toolcache` can mount the runner's shared job
+    cache itself (job-level container volumes are always allowed for it, act_runner v2.2.0 run_context.go:228-238),
+    bypassing the per-job tmpfs. One finding per file; an unreadable repo is one finding, never a silent pass."""
+    findings = []
+    for repo in repos:
+        full = f"{default_owner()}/{repo}"
+        section = f"toolcache: {repo} workflows unreadable"
+        try:
+            branch = gitea_json(full, "", token, section)["default_branch"]
+            entries, page = [], 1
+            while True:   # Gitea pages a large recursive tree; `truncated` means another page follows
+                path = f"git/trees/{quote(branch, safe='')}?recursive=1&per_page=10000"
+                tree = gitea_json(full, path if page == 1 else f"{path}&page={page}", token, section)
+                entries.extend(tree["tree"])
+                if not tree.get("truncated"):
+                    break
+                if page >= 50 or not tree["tree"]:
+                    findings.append(f"toolcache: {repo} tree truncated; workflows not fully checked")
+                    break
+                page += 1
+            for entry in entries:
+                path = entry["path"]
+                if entry["type"] != "blob" or not path.startswith(WORKFLOW_DIRS):
+                    continue
+                blob = gitea_json(full, f"git/blobs/{quote(entry['sha'], safe='')}", token, section)
+                content = b64decode("".join(blob["content"].split()), validate=True)
+                if TOOLCACHE in content:
+                    findings.append(f"toolcache: {repo}:{path} names act-toolcache (shared job cache; QF f11)")
+        except AuditError as error:
+            findings.append(str(error))
+        except (TypeError, ValueError, KeyError, AttributeError):
+            findings.append(section)
+    return findings
+
+
 def audit(update, token, vendored=()):
     if not token:
         raise AuditError("GITEA_TOKEN is required")
@@ -731,6 +771,7 @@ def audit(update, token, vendored=()):
     findings.extend(check_approver())
     findings.extend(f for f in check_handoff() if f not in findings)
     findings.extend(check_risk_register())
+    findings.extend(check_toolcache(repos, token))
     findings.extend(gate_findings)
     findings.extend(compare_mirrors(configured_mirrors(), token))
     public_findings, public_info = check_public_heads(configured_public_mirrors())
