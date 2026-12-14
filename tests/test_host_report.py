@@ -457,3 +457,100 @@ def test_push_checks_content_after_lost_reply(host_report, report_checkout, monk
     monkeypatch.setattr(host_report, "api_request", api)
     assert host_report.main(["--push"]) == (0 if stored_matches else 1)
     assert calls == ["GET", "POST", "GET"]
+
+
+def _managed(work: Path, home: Path, *entries: str) -> None:
+    (work / "config").mkdir(exist_ok=True)
+    (work / "config/host-managed-config.txt").write_text("# managed\n" + "".join(e + "\n" for e in entries))
+
+
+def _run_home(work: Path, home: Path, *args: str, path: str | None = None) -> dict:
+    env = os.environ.copy()
+    env.update(HOST_REPORT_ROOT=str(work), HOME=str(home))
+    if path:
+        env["PATH"] = path
+    res = subprocess.run([sys.executable, str(SCRIPT), *args], env=env, capture_output=True, text=True)
+    assert res.returncode == 0, res.stderr
+    return json.loads(res.stdout)
+
+
+def test_config_drift_baseline_change_and_accept(tmp_path: Path) -> None:
+    _, _, work = _init_origin_and_work(tmp_path)
+    home = tmp_path / "home"
+    (home / ".claude").mkdir(parents=True)
+    managed = home / ".claude/CLAUDE.md"
+    managed.write_text("v1\n")
+    _managed(work, home, "~/.claude/CLAUDE.md", "~/.claude/settings.json")
+
+    first = _run_home(work, home)
+    assert first["config_baseline"] == "created"
+    assert first["config_checked"] == 2 and first["config_drift"] == []
+    baseline = work / "state/host-config-baseline" / f"{socket.gethostname()}.json"
+    assert baseline.stat().st_mode & 0o777 == 0o600
+    assert json.loads(baseline.read_text())["~/.claude/settings.json"] == "missing"
+
+    assert _run_home(work, home)["config_drift"] == []
+    managed.write_text("v2\n")
+    changed = _run_home(work, home)
+    assert changed["config_drift"] == ["~/.claude/CLAUDE.md"]
+    assert _run_home(work, home, "--print")["config_drift"] == ["~/.claude/CLAUDE.md"]
+
+    accepted = _run_home(work, home, "--accept-config")
+    assert accepted["config_baseline"] == "accepted" and accepted["config_drift"] == []
+    assert _run_home(work, home)["config_drift"] == []
+
+
+def test_config_hashes_never_leave_the_host(tmp_path: Path) -> None:
+    _, _, work = _init_origin_and_work(tmp_path)
+    home = tmp_path / "home"
+    (home / ".claude").mkdir(parents=True)
+    (home / ".claude/CLAUDE.md").write_text("v1\n")
+    _managed(work, home, "~/.claude/CLAUDE.md")
+    report = _run_home(work, home)
+    digest = __import__("hashlib").sha256(b"v1\n").hexdigest()[:12]
+    saved = (work / "state/host-reports" / f"{socket.gethostname()}.json").read_text()
+    assert digest not in json.dumps(report) and digest not in saved
+    assert digest in (work / "state/host-config-baseline" / f"{socket.gethostname()}.json").read_text()
+
+
+def test_print_does_not_create_a_config_baseline(tmp_path: Path) -> None:
+    _, _, work = _init_origin_and_work(tmp_path)
+    _managed(work, tmp_path, "~/nothing")
+    report = _run_home(work, tmp_path, "--print")
+    assert report["config_baseline"] == "none"
+    assert not (work / "state").exists()
+
+
+def test_crontab_entry_changes_are_drift(tmp_path: Path, fake_crontab) -> None:
+    _, jobs = fake_crontab
+    _, _, work = _init_origin_and_work(tmp_path / "repo")
+    jobs.write_text("17 3 * * * job\n")
+    _managed(work, tmp_path, "crontab")
+    assert _run_home(work, tmp_path, path=os.environ["PATH"])["config_baseline"] == "created"
+    jobs.write_text("17 3 * * * job\n* * * * * added\n")
+    assert _run_home(work, tmp_path, path=os.environ["PATH"])["config_drift"] == ["crontab"]
+
+
+def test_unreadable_baseline_is_drift(tmp_path: Path) -> None:
+    _, _, work = _init_origin_and_work(tmp_path)
+    _managed(work, tmp_path, "~/nothing")
+    baseline = work / "state/host-config-baseline" / f"{socket.gethostname()}.json"
+    baseline.parent.mkdir(parents=True)
+    baseline.write_text("not json")
+    assert _run_home(work, tmp_path)["config_drift"] == ["(baseline unreadable)"]
+
+
+def test_read_all_reason_names_changed_config(host_report) -> None:
+    now = datetime.now(timezone.utc)
+    report = {"time": now.isoformat(), "behind": 0, "dirty": 0, "unpushed": 0,
+              "config_drift": ["crontab"]}
+    data = {"content": base64.b64encode(json.dumps(report).encode()).decode()}
+    assert host_report.report_reasons(data, now) == ["config changed: crontab"]
+
+
+def test_shipped_managed_list_has_no_hosts_or_addresses() -> None:
+    import re
+    entries = (REPO_ROOT / "config/host-managed-config.txt").read_text().splitlines()
+    entries = [e.partition("#")[0].strip() for e in entries if e.partition("#")[0].strip()]
+    assert entries and all(e == "crontab" or e.startswith("~/") for e in entries)
+    assert not any(re.search(r"[0-9]+\.[0-9]+\.[0-9]+", e) for e in entries)

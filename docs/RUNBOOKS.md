@@ -556,6 +556,16 @@ python3 scripts/host_report.py --install-cron
 - Edit `config/hosts.txt` to set the fleet read list. Use one hostname per line and `#` for comments.
 - Add the `host-report` off-switch tag to `state/disabled-features` to skip runs, including Gitea requests. Remove it before verifying.
 - Use `--fetch` to refresh `origin/main` with a 20-second timeout and `--print` to inspect JSON without writing it. `HOST_REPORT_ROOT` overrides the default checkout root. The `just host-report` recipe passes flags through to the script.
+- **Managed config drift (q82).** Each run hashes the entries in `config/host-managed-config.txt` (paths under
+  `~`, and `crontab` for `crontab -l`) and compares them with this host's baseline,
+  `state/host-config-baseline/<host>.json` (gitignored, 0600). The first run that writes creates the baseline
+  (`"config_baseline": "created"`); `--print` never writes one. A changed, missing or newly unreadable entry is
+  listed by name in the report's `config_drift`, and both `--read-all` and the healthcheck host drift step warn
+  `config changed: …`. The hashes never leave the host: the pushed report carries only the entry names and a count.
+  After an intended change (install.sh, `refinery-doctor.sh --fix`, a cron install), run
+  `python3 scripts/host_report.py --accept-config`. By hand: `sha256sum ~/.claude/CLAUDE.md ~/.claude/settings.json`
+  and `crontab -l | sha256sum`, then compare the first 12 hex digits with the baseline file. To re-baseline from
+  scratch, move the baseline file aside; the next run creates a new one.
 
 #### Verify
 
