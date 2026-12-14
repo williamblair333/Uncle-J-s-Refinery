@@ -1,6 +1,6 @@
 # Approval gate
 
-`hooks/guardrails/approval-gate.py` is a Claude Code PreToolUse check. It blocks a write or exec
+`hooks/guardrails/approval-gate.py` is a Claude Code PreToolUse check. In enforce mode it blocks a write or exec
 tool call when the session's authority to act came from text anyone can write, instead of from
 William's own turn in that session. Every agent runs as the same Unix user, so the agent room
 (`state/agent-chat/room.md`), inbox files (`requests/inbox/`) and handoffs are not approval
@@ -39,7 +39,34 @@ numbers (see Verify). To register it, add a PreToolUse entry to `~/.claude/setti
 
 ### Configure
 
-No settings file: the rules are code, because a tunable gate is a gate an agent can loosen.
+`APPROVAL_GATE_MODE` defaults to `audit`. Leave it unset for the first day. The hook
+allows every call and logs each would-be denial, including payload and transcript
+errors (rule `error`). A failed append produces a warning on stderr and allows the call.
+
+`APPROVAL_GATE_LOG` selects the JSONL file. It defaults to
+`state/approval-gate-audit.jsonl` under the hook's own repository, independent of the
+working directory. Use a private path. New files use mode 0600. Each record can contain
+up to 200 characters of transcript text. Review and rotate the log after the trial.
+
+From the hook repository root, count would-be denials by rule and inspect the reasons.
+When several rules match, the first alphabetically supplies the rule and excerpt.
+The reason lists all matches.
+
+```bash
+log="${APPROVAL_GATE_LOG:-state/approval-gate-audit.jsonl}"
+jq -r '.rule' "$log" | sort | uniq -c
+jq '{ts, rule, tool_name, reason, excerpt}' "$log"
+```
+
+To start blocking, set `APPROVAL_GATE_MODE=enforce` in the hook command.
+
+```json
+{"command":"APPROVAL_GATE_MODE=enforce python3 /opt/proj/Uncle-J-s-Refinery/hooks/guardrails/approval-gate.py"}
+```
+
+Explicit enforcement skips logging. Any other configured value, including an empty
+string, enforces and logs denials with `mode_invalid=true`.
+
 The bench takes `--sample N` (random hits per rule) and `--sample-out PATH` (default: a
 file named approval-gate-samples.txt in the current directory, mode 0600; excerpts never go
 to stdout).
