@@ -217,13 +217,54 @@ def _stream_tar(tar_cmd: list[str], cid: str) -> str | None:
     return None
 
 
-def gate(project: Path, keep: bool = False) -> dict:
+def throwaway_refusal(environ: dict | None = None, dockerenv: Path = Path("/.dockerenv")) -> str | None:
+    """--here runs the brief's install steps (often apt-get as root) on THIS machine.
+
+    Only a throwaway CI container qualifies: all three signals must be present."""
+    environ = os.environ if environ is None else environ
+    if environ.get("FIRST_RUN_GATE_THROWAWAY") != "1":
+        return "--here needs FIRST_RUN_GATE_THROWAWAY=1 (set only in a CI job container)"
+    if environ.get("CI") != "true":
+        return "--here runs only in CI (CI=true)"
+    if not dockerenv.exists():
+        return "--here runs only inside a container (/.dockerenv missing)"
+    return None
+
+
+def os_release() -> str:
+    try:
+        for line in Path("/etc/os-release").read_text(encoding="utf-8").splitlines():
+            if line.startswith("PRETTY_NAME="):
+                return line.partition("=")[2].strip().strip('"')
+    except OSError:
+        pass
+    return "unknown"
+
+
+def extract_head(project: Path, dest: Path) -> None:
+    """A fresh-clone copy: the committed tree only, so local junk and secrets can't help the run."""
+    archive = subprocess.run(["git", "-C", str(project), "archive", "--format=tar", "HEAD"],
+                             capture_output=True, timeout=300)
+    if archive.returncode != 0:
+        raise GateError(f"git archive failed: {archive.stderr.decode(errors='replace').strip()[:200]}")
+    unpacked = subprocess.run(["tar", "-x", "-C", str(dest)], input=archive.stdout,
+                              capture_output=True, timeout=300)
+    if unpacked.returncode != 0:
+        raise GateError("could not unpack the project copy")
+
+
+def gate(project: Path, keep: bool = False, here: bool = False) -> dict:
     verify = load_verify(project)
     install, core, expect, target = validate(verify)
     image = verify.get("image", DEFAULT_IMAGE)
     network = verify.get("network", "required")
     if network not in {"required", "none"}:
         raise GateError("verify.network must be 'required' or 'none'")
+    if here:
+        refusal = throwaway_refusal()
+        if refusal:
+            raise GateError(refusal)
+        return gate_here(project, verify, install, core, expect, target, image)
 
     docker_available()
     pull_seconds = ensure_image(image)
@@ -281,7 +322,54 @@ def gate(project: Path, keep: bool = False) -> dict:
         copy_failure, report["copy_mode"] = copy_project(project, cid)
         if copy_failure:
             raise GateError(copy_failure)
+        return run_stages(report, install, core, expect, target, exec_in)
+    finally:
+        if keep:
+            report["container"] = cid
+        else:
+            run(["docker", "rm", "-f", cid], timeout=120)
 
+
+def gate_here(project: Path, verify: dict, install, core, expect, target, image: str) -> dict:
+    """The same install / core task / expect checks, run in this throwaway container on a git-archive copy."""
+    head = run(["git", "-C", str(project), "rev-parse", "HEAD"], timeout=30)
+    ran_on = os_release()
+    report: dict = {
+        "project": str(project),
+        "image": image,
+        "mode": "here",
+        "ran_on": ran_on,
+        "network": verify.get("network", "required"),
+        "git_head": head.stdout.strip() if head.returncode == 0 else None,
+        "stages": [],
+        "failures": [],
+        "warnings": [],
+        "state": STATE_FAIL,
+    }
+    for step in docs_drift(project, install):
+        if verify.get("install_note"):
+            report["warnings"].append({"kind": "docs_drift_declared",
+                                       "detail": f"not the documented step ({step}) — declared reason: "
+                                                 f"{verify['install_note']}"})
+        else:
+            report["failures"].append({"kind": "docs_drift",
+                                       "detail": f"install step is not in the README: {step}"})
+    # Disclosed, not hidden: the job's image is not the brief's, and network=none isn't enforced here.
+    report["warnings"].append({"kind": "image_differs",
+                               "detail": f"ran in the CI job container ({ran_on}), not {image}"})
+    with tempfile.TemporaryDirectory(prefix="first-run-gate-") as work:
+        extract_head(project, Path(work))
+
+        def exec_in(command: str, timeout: int = 900) -> subprocess.CompletedProcess:
+            return subprocess.run(["sh", "-lc", command], cwd=work, capture_output=True, text=True,
+                                  timeout=timeout, stdin=subprocess.DEVNULL)
+
+        return run_stages(report, install, core, expect, target, exec_in)
+
+
+def run_stages(report: dict, install, core, expect, target, exec_in) -> dict:
+    """Install steps, the core task and its expectations, through exec_in (docker exec or a local shell)."""
+    if True:  # keeps the moved block's indentation; one level, no logic
         for step in install:
             stage_start = time.monotonic()
             result = exec_in(step)
@@ -345,11 +433,6 @@ def gate(project: Path, keep: bool = False) -> dict:
             sum(s["seconds"] for s in report["stages"]), 1
         )
         return finish(report, target)
-    finally:
-        if keep:
-            report["container"] = cid
-        else:
-            run(["docker", "rm", "-f", cid], timeout=120)
 
 
 def finish(report: dict, target: int | None) -> dict:
@@ -445,6 +528,11 @@ def main() -> int:
     parser.add_argument("--json", action="store_true", help="print the report as JSON")
     parser.add_argument("--keep", action="store_true", help="leave the container running")
     parser.add_argument(
+        "--here",
+        action="store_true",
+        help="run in this throwaway CI container instead of starting one (refuses elsewhere)",
+    )
+    parser.add_argument(
         "--check",
         action="store_true",
         help="validate the brief's verify block without running containers",
@@ -455,7 +543,7 @@ def main() -> int:
     if args.check:
         return check_brief(project, as_json=args.json)
     try:
-        report = gate(project, keep=args.keep)
+        report = gate(project, keep=args.keep, here=args.here)
     except GateError as exc:
         blocked = {"project": str(project), "state": STATE_BLOCKED, "reason": str(exc)}
         if args.json:

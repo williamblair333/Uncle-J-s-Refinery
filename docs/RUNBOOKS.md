@@ -495,6 +495,17 @@ All four accept `--repo`, defaulting to unset. It takes precedence over `GITEA_R
 
 For `open`, the clean-machine gate checks changes against the local origin base ref. If installer, hook or settings files match the source’s gate patterns, the helper requires `.first-run-gate/report.json` with JSON fields `state` equal to `pass` and `git_head` equal to the full current HEAD. Produce this report with `python3 features/product-quality/first_run_gate.py .` (the clean-install gate, `just install-gate`, does not write it). `GITEA_PR_GATE_OVERRIDE` defaults to empty. A value of 1 permits opening without the matching pass and records the override in the PR body. The helper refuses empty and duplicate PRs.
 
+**First-run gate in CI (q84).** The `first-run-gate` job in `.gitea/workflows/ci.yml` runs
+`python3 features/product-quality/first_run_gate.py --here --json .` on every PR and main push. Jobs can't reach a
+docker daemon, so `--here` treats the job's own fresh container as the clean machine: it extracts HEAD with
+`git archive` into a temp dir and runs PRODUCT.md's install steps, core task and expectations there. It refuses
+(exit 2, BLOCKED) unless `FIRST_RUN_GATE_THROWAWAY=1`, `CI=true` and `/.dockerenv` are all present, because the
+install steps run as root on the current machine. Never set those on a workstation. The report warns
+`image_differs`: the job image (mx-25) isn't the brief's image and already has python3, so this is weaker than
+the docker gate, which stays the local check. To run the docker gate by hand: `python3
+features/product-quality/first_run_gate.py .`. Undo: remove the job from `ci.yml` (a protected file, so by
+break-glass).
+
 The `open` runbook gate requires a Runbook section in the top-level README, a Markdown page under `docs/`, or a changed nested README. That section must name each new entry point, recipe, and scheduled command, or name the timer unit for an `OnCalendar=` schedule. Use a changed document for schedules with no identifiable command. Include Get inputs, Install, Configure, Verify, and Undo. Set `GITEA_PR_NO_RUNBOOK` to a reason to override this gate and record the reason in the PR body.
 
 **Known limits.** The cron parser does not inspect commands inside `$(...)` in arguments, and command matching can distinguish `"$HOME"/x` from `$HOME/x` when quoting differs. The gate cannot see a cron line that a script echoes into `/etc/cron.d` at run time. Shebang scripts outside `scripts/`, `bin/`, and `features/*/` (for example, under `tools/`) do not count as executable entry points. Escaped backticks combined with HTML comments can confuse the Markdown parser. For the companion push hook, `jq` can return junk with exit status 0, and an stdin payload of `{}` supplies no `tool_input` for the hook to inspect.

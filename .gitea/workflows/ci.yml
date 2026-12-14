@@ -55,6 +55,23 @@ jobs:
           find . -name '*.sh' ! -path './.venv/*' ! -path './_review/*' \
             | xargs shellcheck --severity=error --exclude=SC1091
 
+  # ── 1b. First-run gate on a fresh job container (QF q84) ─────────────────────
+  # Jobs can't reach a docker daemon (runner design B), so the gate can't start its own container
+  # here. --here runs PRODUCT.md's verify block (install, core task, expect) in this job's fresh
+  # container on a git-archive copy of HEAD. It refuses without FIRST_RUN_GATE_THROWAWAY=1, CI=true
+  # and /.dockerenv. Residual: the job image (mx-25) isn't the brief's image; the report says so.
+  first-run-gate:
+    name: First-run gate (fresh container)
+    runs-on: mx-25
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: first_run_gate.py --here
+        env:
+          FIRST_RUN_GATE_THROWAWAY: "1"
+        run: python3 features/product-quality/first_run_gate.py --here --json .
+
   # ── 2. Python package installation on a fresh Debian/Ubuntu image ──────────
   install-smoke:
     name: Package install smoke test
