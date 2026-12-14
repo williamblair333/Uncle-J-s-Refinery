@@ -119,12 +119,21 @@ def ignored_paths(root: Path, claims: list[str]) -> set[str]:
     claims = [c for c in claims if not posixpath.normpath(c).startswith("..")]
     if not claims:
         return set()
+    def run(batch):
+        return subprocess.run(["git", "-C", str(root), "check-ignore", "--no-index", "--stdin"],
+                              input="\n".join(batch), capture_output=True, text=True)
+
     try:
-        r = subprocess.run(["git", "-C", str(root), "check-ignore", "--no-index", "--stdin"], input="\n".join(claims),
-                           capture_output=True, text=True)
+        r = run(claims)
+        if r.returncode in (0, 1):
+            lines = r.stdout.splitlines()
+        else:
+            # One bad claim aborts the whole batch (e.g. "beyond a symbolic link" for a path through a symlinked
+            # .venv), which would drop every ignore. Ask per claim; a claim that still errors stays a miss.
+            lines = [line for c in claims if (rc := run([c])).returncode == 0 for line in rc.stdout.splitlines()]
     except FileNotFoundError:
         return set()
-    return {line.rstrip("/") for line in r.stdout.splitlines()} | {line for line in r.stdout.splitlines()}
+    return {line.rstrip("/") for line in lines} | set(lines)
 
 
 def path_exists(root: Path, doc: Path, claim: str, tracked: set[str], names: set[str]) -> bool:
