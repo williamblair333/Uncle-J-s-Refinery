@@ -1,0 +1,4 @@
+{
+  "turn_budget": 40,
+  "cooldown_seconds": {"default": 60, "agy": 60}
+}
