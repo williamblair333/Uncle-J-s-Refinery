@@ -12,8 +12,23 @@ CHAT = ROOT / "features/agent-room/chat.py"
 KIT = ROOT / "features/agent-room/parity"
 
 
+AS_ROOT = os.geteuid() == 0
+# chat.py refuses to run as root by design (SETTLED.md, 12-08 identity decision); CI runs as root.
+
+
+@pytest.mark.skipif(not AS_ROOT, reason="only meaningful as root")
+def test_refuses_root(tmp_path):
+    result = subprocess.run([sys.executable, "-B", str(CHAT), "post", "alice", "bob", "--text", "x"],
+                            cwd=tmp_path, env=dict(os.environ, AGENT_ROOM_DIR=str(tmp_path / "room")),
+                            capture_output=True, text=True, timeout=20)
+    assert result.returncode != 0 and "root" in result.stderr
+    assert not (tmp_path / "room" / "room.md").exists()
+
+
 @pytest.fixture
 def room(tmp_path):
+    if AS_ROOT:
+        pytest.skip("chat.py refuses root; covered by test_refuses_root")
     data = tmp_path / "room"
     env = dict(os.environ, AGENT_ROOM_DIR=str(data))
 
