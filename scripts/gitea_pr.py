@@ -287,6 +287,11 @@ def _attempt_merge(
             if pr_after.get("state") != "open":
                 print(f"STOP: PR #{pr} closed without merging after Gitea's busy reply")
                 return 1
+            # q90: Gitea gives the same "try again later" 405 for a conflicted PR. Retrying can't fix that,
+            # and "busy" sends the reader the wrong way (#732, a RUNBOOKS conflict, read as busy 3 times).
+            if pr_after.get("mergeable") is False:
+                print(f"STOP: conflict: PR #{pr} can't merge (mergeable=false); rebase onto origin/main")
+                return 1
             if (pr_after.get("head") or {}).get("sha") != sha:
                 print(f"STOP: PR #{pr} head changed after Gitea's busy reply")
                 return 1
