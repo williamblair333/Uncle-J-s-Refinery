@@ -1225,7 +1225,9 @@ python3 scripts/qf_approver/cli.py verify --log "$copy" --min-seq "$seq" --expec
 `sudo bash /opt/proj/Uncle-J-s-Refinery/scripts/qf_approver/deploy/qf-approver-setup.sh --undo`. It stops and
 disables the unit, removes it, copies `actions.log` to `~/qf-drop/stage3/qf-approver-actions.<time>.log` (stops
 without removing anything if the copy's sha256 differs), moves `~/qf-handoff` to
-`~/qf-drop/stage3/qf-handoff.<time>` (as bill) with a `.sha256` manifest that is checked after the move (q80: the new
+`~/qf-handoff-archive/<time>` (as bill, seal kept) with a `<time>.sha256` manifest beside it that is checked after the
+move. The archive is listed in `config/invention-roots.txt` and `config/action-guard-roots.txt`, so it is guarded like
+`~/qf-handoff`: never move copies to an unguarded path (q80: the new
 chain has no approval rows for old copies, so the nightly check would call each "not approved"), removes the log, lock and the four code files, removes
 the folders if empty (it lists and keeps any it didn't make), then deletes the `qf-approver` user and the
 `qf-approver-clients` group. It keeps `/etc/qf-approver/bot-token` and `chat-id`, so a re-install needs no new bot;
@@ -1236,9 +1238,10 @@ spend is then denied.
 
 To archive only the handoff copies (for example after a reinstall that ran before q80), pause qf-send, then:
 `sudo bash /opt/proj/Uncle-J-s-Refinery/scripts/qf_approver/deploy/qf-approver-setup.sh --archive-handoff`.
-By hand, as bill: `cd ~/qf-handoff && find . -type f -print0 | sort -z | xargs -0 -r sha256sum > ~/qf-drop/stage3/qf-handoff.<time>.sha256`,
-then `mv -T ~/qf-handoff ~/qf-drop/stage3/qf-handoff.<time>`, then `cd ~/qf-drop/stage3/qf-handoff.<time> && sha256sum -c ../qf-handoff.<time>.sha256`.
-To undo it: `mv -T ~/qf-drop/stage3/qf-handoff.<time> ~/qf-handoff`.
+By hand, as bill (William, not an agent: the guards block agents from both paths): `mkdir -p -m 0700 ~/qf-handoff-archive`,
+`cd ~/qf-handoff && find . -type f -print0 | sort -z | xargs -0 -r sha256sum > ~/qf-handoff-archive/<time>.sha256`,
+then `mv -T ~/qf-handoff ~/qf-handoff-archive/<time>`, then `cd ~/qf-handoff-archive/<time> && sha256sum -c ../<time>.sha256`.
+To undo it: `mv -T ~/qf-handoff-archive/<time> ~/qf-handoff`.
 
 By hand: `sudo systemctl disable --now qf-approver`, `sudo rm /etc/systemd/system/qf-approver.service`,
 `sudo systemctl daemon-reload`, copy the log out with `sudo install -o bill -g bill -m 0600 /var/lib/qf-approver/actions.log ~/qf-drop/stage3/`,

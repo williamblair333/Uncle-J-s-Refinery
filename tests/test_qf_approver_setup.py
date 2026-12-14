@@ -135,19 +135,21 @@ def test_undo_archives_handoff_copies(tmp_path, monkeypatch):
     for p in sorted(copy.rglob("*"), reverse=True):
         p.chmod(0o555 if p.is_dir() else 0o444)
     copy.chmod(0o555)
-    archive = tmp_path / "stage3"
-    archive.mkdir()
+    archive = tmp_path / "qf-handoff-archive"  # created by the function, 0700
     monkeypatch.setenv("QF_DRIFT_HANDOFF", str(handoff))
     undo = SETUP.read_text().split('if [ "$MODE" = --undo ]; then')[1].split('  rm -f "$ALOG"')[0]
     assert '  archive_handoff "$stamp"\n' in undo  # undo calls it, after the log and anchors are archived
-    env = dict(HANDOFF=str(handoff), BACKUP_DIR=str(archive), CLIENT="bill", PATH="/usr/bin:/bin")
+    env = dict(HANDOFF=str(handoff), HANDOFF_ARCHIVE=str(archive), CLIENT="bill", PATH="/usr/bin:/bin")
     script = 'runuser() { shift 3; "$@"; }\n' + _archive_handoff_fn() + 'archive_handoff test\n'
     subprocess.run(["bash", "-euc", script], env=env, check=True)
-    moved = archive / "qf-handoff.test"
-    assert not handoff.exists()
-    assert (moved / "attorney/fig-1/2e6a50835ad6/a.svg").read_bytes() == b"figure"
-    manifest = (archive / "qf-handoff.test.sha256").read_text()
+    moved = archive / "test"
+    assert not handoff.exists() and oct(archive.stat().st_mode & 0o777) == "0o700"
+    sealed = moved / "attorney/fig-1/2e6a50835ad6"
+    assert (sealed / "a.svg").read_bytes() == b"figure"
+    assert oct(sealed.stat().st_mode & 0o777) == "0o555" and oct((sealed / "a.svg").stat().st_mode & 0o777) == "0o444"
+    manifest = (archive / "test.sha256").read_text()  # beside the tree, not inside it
     assert "./attorney/fig-1/2e6a50835ad6/sub/b.txt" in manifest and manifest.count("\n") == 2
+    assert not list(moved.rglob("*.sha256"))
     assert drift.check_handoff() == []
     # A second run finds nothing to do; an existing target refuses instead of nesting.
     out = subprocess.run(["bash", "-euc", script], env=env, capture_output=True, text=True, check=True).stdout

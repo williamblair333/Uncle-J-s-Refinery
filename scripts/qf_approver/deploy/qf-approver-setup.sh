@@ -8,7 +8,7 @@
 # proof: bill can't open the action log, list the state folder, edit the code or read the token folder, and a
 # test request round-trips through the socket. It changes nothing else.
 # Undo archives the anchors and copies the action log to /home/bill/qf-drop/stage3 (checked by sha256) before it removes anything.
-# It also moves ~/qf-handoff there (q80): a new chain has no approval rows for old handoff copies, so the nightly
+# It also moves ~/qf-handoff to the guarded ~/qf-handoff-archive/<time> (q80): a new chain has no approval rows for old handoff copies, so the nightly
 # check_handoff would call each one "not approved". --archive-handoff does only that step (pause qf-send first).
 # Output and the start/end markers go to /home/bill/.local/state/quality-framework/william-run.log.
 set -euo pipefail
@@ -24,6 +24,9 @@ SOCK=/run/qf-approver/approver.sock
 CLIENT=bill
 BACKUP_DIR=/home/bill/qf-drop/stage3
 HANDOFF=/home/bill/qf-handoff
+# Guarded like HANDOFF (config/invention-roots.txt, config/action-guard-roots.txt): archived copies may hold
+# invention figures, so they never move to an unguarded path such as BACKUP_DIR (q80 r2).
+HANDOFF_ARCHIVE=/home/bill/qf-handoff-archive
 LOG_DIR=/home/bill/.local/state/quality-framework
 LOG=$LOG_DIR/william-run.log
 # sha256 pins of the reviewed files (tests/test_qf_approver_setup.py fails when one changes without a re-pin).
@@ -44,19 +47,22 @@ if [ "$MODE" = --check-pins ]; then
   exit 0
 fi
 
-# q80: move the sealed handoff copies into the archive with the action log they were approved in. Runs as bill (the
-# owner); a same-filesystem rename moves bytes nowhere. The manifest is written before and verified after the move.
+# q80: move the sealed handoff copies to the guarded archive, stamped like the action log they were approved in.
+# Runs as bill (the owner). A same-filesystem rename keeps the 0555/0444 seal; the manifest sits beside the tree,
+# written before and verified after the move.
 archive_handoff() {
   [ -e "$HANDOFF" ] || { echo "no handoff copies to archive"; return 0; }
   runuser -u "$CLIENT" -- bash -euc '
-    src=$1 dst=$2 manifest=$2.sha256
-    [ -d "$src" ] && [ ! -L "$src" ] && [ ! -e "$dst" ] && [ ! -e "$manifest" ] || { echo "handoff archive: bad source or target exists"; exit 1; }
+    src=$1 root=$2 dst=$2/$3 manifest=$2/$3.sha256
+    [ -d "$src" ] && [ ! -L "$src" ] || { echo "handoff archive: bad source"; exit 1; }
+    [ ! -L "$root" ] && { [ -d "$root" ] || mkdir -m 0700 -- "$root"; } || { echo "handoff archive: bad archive root"; exit 1; }
+    [ ! -e "$dst" ] && [ ! -e "$manifest" ] || { echo "handoff archive: target exists"; exit 1; }
     (cd "$src" && find . -type f -print0 | sort -z | xargs -0 -r sha256sum) > "$manifest"
     mv -T "$src" "$dst"
     (cd "$dst" && sha256sum --quiet -c "$manifest") || { echo "handoff archive differs after the move"; exit 1; }
     chmod 0400 "$manifest"
-  ' bash "$HANDOFF" "$BACKUP_DIR/qf-handoff.$1"
-  echo "handoff copies archived to $BACKUP_DIR/qf-handoff.$1 (manifest .sha256)"
+  ' bash "$HANDOFF" "$HANDOFF_ARCHIVE" "$1"
+  echo "handoff copies archived to $HANDOFF_ARCHIVE/$1 (manifest beside it; guarded like ~/qf-handoff)"
 }
 
 [ "$(id -u)" = 0 ] || { echo "run with sudo" >&2; exit 1; }

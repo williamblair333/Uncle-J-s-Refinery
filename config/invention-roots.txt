@@ -15,3 +15,5 @@
 /opt/proj/worktrees/al-*/approved
 # qf-send handoff copies (may hold invention figures); QF 3.5, manager 12-12
 /home/bill/qf-handoff
+# archived handoff copies (setup --undo / --archive-handoff); same content, same guard; QF q80 r2
+/home/bill/qf-handoff-archive
