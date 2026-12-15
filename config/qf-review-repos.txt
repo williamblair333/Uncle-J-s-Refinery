@@ -2,4 +2,4 @@
 # ("Stage 2 review calls"). Format: owner/repo<TAB>from=YYYY-MM-DD.
 # The from date is set when that repo's .quality/review/review.py is re-copied from
 # docs/quality-framework/stage2/review/review.py (BACKLOG q102); until then the row says "counts not started".
-bill/qf-voice	from=2099-01-01
+bill/qf-voice	from=2026-12-15
