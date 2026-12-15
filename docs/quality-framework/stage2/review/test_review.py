@@ -860,3 +860,53 @@ def test_r4_logging(job, quota_calls, reviewer, cloud_count):
 def test_r4_example_config():
     config = tomllib.loads((HERE / "review.example.toml").read_text())
     assert config["quota"] == dict(cloud_per_pr=3, cloud_per_week=40, local_per_head=3)
+
+
+# QF-COUNT: one allowlisted line on stderr per ledger entry, after the fsync (B route X, 2026-12-15).
+COUNT_RE = re.compile(r"QF-COUNT v1 gate=(design|adversarial) reviewer=(local|cloud)")
+
+
+def count_lines(err):
+    return [line for line in err.splitlines() if line.startswith("QF-COUNT")]
+
+
+def test_count_line_per_ledger_entry(job, capsys):
+    fenced = "```json\n" + json.dumps(content([finding()])) + "\n```"
+    with fake_server(job.socket, [reply("PASS"), reply(fenced)]):
+        review.main(job.command())
+    captured = capsys.readouterr()
+    assert captured.out.count("\n") == 1, "stdout stays the one-line verdict protocol"
+    assert count_lines(captured.err) == ["QF-COUNT v1 gate=adversarial reviewer=local"] * len(job.entries())
+    assert len(job.entries()) == 2
+
+
+def test_count_line_cloud_and_design(job, quota_calls, capsys):
+    configure_cloud_quota(job)
+    review.main(job.command("design", doc=True))
+    lines = count_lines(capsys.readouterr().err)
+    assert lines and lines == ["QF-COUNT v1 gate=design reviewer=cloud"] * len(job.entries())
+
+
+def test_no_count_line_when_quota_refuses(job, capsys):
+    job.configure("[quota]\nlocal_per_head = 1\n")
+    with fake_server(job.socket, [reply("bad")]):
+        review.main(job.command())
+    assert len(count_lines(capsys.readouterr().err)) == len(job.entries()) == 1
+
+
+def test_no_count_line_when_fsync_fails(job, capsys, monkeypatch):
+    def fail(fd):
+        raise OSError("disk full")
+    monkeypatch.setattr(review.os, "fsync", fail)
+    with fake_server(job.socket, [reply(content([]))]):
+        try:
+            review.main(job.command())
+        except OSError:
+            pass
+    assert count_lines(capsys.readouterr().err) == []
+
+
+def test_count_lines_are_constants():
+    assert set(review.COUNT_LINES) == {(g, r) for g in ("design", "adversarial") for r in ("local", "cloud")}
+    for (gate, reviewer), line in review.COUNT_LINES.items():
+        assert COUNT_RE.fullmatch(line) and line == f"QF-COUNT v1 gate={gate} reviewer={reviewer}"

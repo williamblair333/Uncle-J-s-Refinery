@@ -1,3 +1,4 @@
+from contextlib import contextmanager
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
@@ -33,8 +34,7 @@ def digest_env(sandbox):
     for key in ("QF_DIGEST_GITEA_URL", "QF_DIGEST_GITEA_TOKEN", "GIT_DIR",
                 "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT", "GIT_CONFIG"):
         env.pop(key, None)
-    env.update(QF_REVIEW_COUNTS=str(root / "state/review-counts.json"),
-               GIT_CEILING_DIRECTORIES=str(root.parent), GIT_CONFIG_GLOBAL=os.devnull,
+    env.update(GIT_CEILING_DIRECTORIES=str(root.parent), GIT_CONFIG_GLOBAL=os.devnull,
                GIT_CONFIG_NOSYSTEM="1", no_proxy="127.0.0.1")
     return env
 
@@ -153,7 +153,6 @@ def test_counts_privacy_and_atomic_output(populated):
         "| Delegate totals | 3 calls, 2 ok, 1 failed |",
         "| Delegate (agy) | 1 calls, 1 ok, 0 failed |",
         "| Delegate (codex) | 2 calls, 1 ok, 1 failed |",
-        "| Stage 2 review calls | feed not installed |",
         "| Gate runs | not configured (config/qf-gate-contexts.txt not found) |",
         "| Workaround scan | 2 lines, 5 hits |",
         "| Sequence flags (rolling 7 days) | 3 |",
@@ -225,8 +224,6 @@ def test_missing_feeds(sandbox):
     result = run_digest(sandbox)
     assert result.returncode == 0, result.stderr
     markdown = (out / "latest.md").read_text()
-    assert "| Stage 2 review calls | feed not installed |" in markdown
-    assert "Review ledger feed not installed (the counts summarizer needs the QF sudo step)." in markdown
     # The review and gate rows use distinct wording, so neither changes these totals.
     assert markdown.count("N/A (no data)") == 8
     assert markdown.count("missing.") == 7
@@ -314,52 +311,243 @@ def digest_markdown(sandbox, env=None):
     return (sandbox[2] / "latest.md").read_text(encoding="utf-8")
 
 
-def review_day(local, cloud):
-    return {"design": {"local": local, "cloud": cloud},
-            "adversarial": {"local": 2, "cloud": 1}}
+REVIEW_EXEC = "exec python3 -I -B in/.quality/review/review.py --gate"
 
 
-def write_counts(sandbox, **changes):
-    data = dict(schema=1, generated=int(datetime.now().timestamp()), days_covered=35,
-                unreadable_lines=0, days={"2026-11-24": review_day(1, 2)})
-    data.update(changes)
-    Path(digest_env(sandbox)["QF_REVIEW_COUNTS"]).write_text(json.dumps(data), encoding="ascii")
+def configure_review_repos(sandbox, repos):
+    config = sandbox[0] / "config"
+    config.mkdir(exist_ok=True)
+    (config / "qf-review-repos.txt").write_text(
+        "# Review repositories\n"
+        + "".join(f"{repo}\tfrom={from_date}\n" for repo, from_date in repos.items()),
+        encoding="utf-8",
+    )
 
 
-def test_review_calls_week_boundaries(sandbox):
-    write_counts(sandbox, days={
-        "2026-11-22": review_day(100, 100),
-        "2026-11-23": review_day(1, 2),
-        "2026-11-29": review_day(3, 5),
-        "2026-11-30": review_day(100, 100),
-    })
+def gitea_ts(day):
+    return datetime(2026, 11, day, 12).astimezone().isoformat()
+
+
+def review_status(context, day, job_id, *, repo="o/r", state="success"):
+    return {
+        "context": context,
+        "status": state,
+        "created_at": gitea_ts(day),
+        "target_url": f"https://gitea.example/{repo}/actions/runs/1/jobs/{job_id}",
+    }
+
+
+def job_step(script_lines, output_lines):
+    ts = "2026-11-26T12:00:00.0000000Z "
+    lines = ["::group::Run set -eu", *script_lines, "::endgroup::", *output_lines]
+    return "".join(f"{ts}{line}\n" for line in lines)
+
+
+@contextmanager
+def gitea_server(routes):
+    requests = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, format, *args):
+            pass
+
+        def do_GET(self):
+            path = self.path.partition("?")[0]
+            requests.append(path)
+            if self.headers.get("Authorization") != "token T":
+                self.send_error(401)
+            elif path not in routes:
+                self.send_error(404)
+            else:
+                body = routes[path]
+                if isinstance(body, int):
+                    self.send_error(body)
+                elif isinstance(body, (bytes, str)):
+                    self.send_response(200)
+                    self.send_header("Content-Type", "text/plain; charset=utf-8")
+                    self.end_headers()
+                    self.wfile.write(body.encode("utf-8") if isinstance(body, str) else body)
+                else:
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.end_headers()
+                    self.wfile.write(json.dumps(body).encode("utf-8"))
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
+        thread = Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05})
+        thread.start()
+        try:
+            yield {"QF_DIGEST_GITEA_URL": f"http://127.0.0.1:{server.server_port}",
+                   "QF_DIGEST_GITEA_TOKEN": "T"}, requests
+        finally:
+            server.shutdown()
+            thread.join()
+
+
+def test_review_calls_counted_and_deduped(sandbox):
+    configure_review_repos(sandbox, {"o/r": "2026-11-01"})
+    routes = {
+        "/api/v1/repos/o/r/pulls": [
+            {"head": {"sha": "abc"}, "updated_at": gitea_ts(26)},
+            {"head": {"sha": "def"}, "updated_at": gitea_ts(27)},
+        ],
+        "/api/v1/repos/o/r/commits/abc/statuses": [
+            review_status("QF review / design", 26, 11),
+            review_status("QF review / adversarial", 26, 11),
+        ],
+        "/api/v1/repos/o/r/commits/def/statuses": [
+            review_status("QF review / adversarial", 27, 12),
+        ],
+        "/api/v1/repos/o/r/actions/jobs/11/logs": job_step(
+            [REVIEW_EXEC],
+            [
+                "QF-COUNT v1 gate=design reviewer=local",
+                "QF-COUNT v1 gate=design reviewer=local",
+                "QF-COUNT v1 gate=adversarial reviewer=cloud",
+            ],
+        ),
+        "/api/v1/repos/o/r/actions/jobs/12/logs": job_step(
+            [REVIEW_EXEC],
+            ["QF-COUNT v1 gate=adversarial reviewer=local"],
+        ),
+    }
+    with gitea_server(routes) as (env, requests):
+        markdown = digest_markdown(sandbox, env)
+    assert "| Stage 2 review calls | 3 local, 1 cloud (counts from 2026-11-01; 40/week cloud cap) |" in markdown
+    assert requests.count("/api/v1/repos/o/r/actions/jobs/11/logs") == 1
+
+
+def test_review_calls_ignores_non_review_step_and_near_misses(sandbox):
+    configure_review_repos(sandbox, {"o/r": "2026-11-01"})
+    log = (
+        job_step(["echo setup"], ["QF-COUNT v1 gate=design reviewer=local"])
+        + job_step(
+            [REVIEW_EXEC],
+            [
+                "QF-COUNT v1 gate=design reviewer=local",
+                "QF-COUNT v1 gate=design reviewer=local extra",
+                "QF-COUNT v2 gate=design reviewer=local",
+                "QF-COUNT v1 gate=x reviewer=local",
+                "QF-COUNT v1  gate=design reviewer=local",
+            ],
+        )
+    )
+    routes = {
+        "/api/v1/repos/o/r/pulls": [{"head": {"sha": "abc"}, "updated_at": gitea_ts(26)}],
+        "/api/v1/repos/o/r/commits/abc/statuses": [review_status("QF review / design", 26, 21)],
+        "/api/v1/repos/o/r/actions/jobs/21/logs": log,
+    }
+    with gitea_server(routes) as (env, _):
+        markdown = digest_markdown(sandbox, env)
+    assert "| Stage 2 review calls | 1 local, 0 cloud (counts from 2026-11-01; 40/week cloud cap) |" in markdown
+
+
+def test_review_calls_skips_statuses_outside_week_or_before_from_date(sandbox):
+    configure_review_repos(sandbox, {"o/r": "2026-11-26"})
+    routes = {
+        "/api/v1/repos/o/r/pulls": [{"head": {"sha": "abc"}, "updated_at": gitea_ts(27)}],
+        "/api/v1/repos/o/r/commits/abc/statuses": [
+            review_status("QF review / early-week", 22, 31),
+            review_status("QF review / before-from", 25, 32),
+            review_status("QF review / late-week", 30, 33),
+            review_status("QF review / valid", 26, 34),
+        ],
+        "/api/v1/repos/o/r/actions/jobs/34/logs": job_step(
+            [REVIEW_EXEC],
+            ["QF-COUNT v1 gate=design reviewer=local"],
+        ),
+    }
+    with gitea_server(routes) as (env, requests):
+        markdown = digest_markdown(sandbox, env)
+    assert "| Stage 2 review calls | 1 local, 0 cloud (counts from 2026-11-26; 40/week cloud cap) |" in markdown
+    for skipped_id in (31, 32, 33):
+        assert f"/api/v1/repos/o/r/actions/jobs/{skipped_id}/logs" not in requests
+
+
+def test_review_calls_from_date_after_week(sandbox):
+    configure_review_repos(sandbox, {"o/r": "2026-12-01"})
+    with gitea_server({}) as (env, requests):
+        markdown = digest_markdown(sandbox, env)
+    assert "| Stage 2 review calls | counts not started |" in markdown
+    assert requests == []
+
+
+def test_review_calls_log_http_500(sandbox):
+    configure_review_repos(sandbox, {"o/r": "2026-11-01"})
+    routes = {
+        "/api/v1/repos/o/r/pulls": [{"head": {"sha": "abc"}, "updated_at": gitea_ts(26)}],
+        "/api/v1/repos/o/r/commits/abc/statuses": [review_status("QF review / design", 26, 41)],
+        "/api/v1/repos/o/r/actions/jobs/41/logs": 500,
+    }
+    with gitea_server(routes) as (env, _):
+        markdown = digest_markdown(sandbox, env)
+    assert "| Stage 2 review calls | counts unavailable |" in markdown
+    assert "Stage 2 review calls (o/r): Gitea API failed" in markdown
+
+
+def test_review_calls_log_over_4_mib(sandbox):
+    configure_review_repos(sandbox, {"o/r": "2026-11-01"})
+    oversized = b"2026-11-26T12:00:00.0000000Z " + b"x" * (4 * 1024 * 1024 + 1)
+    routes = {
+        "/api/v1/repos/o/r/pulls": [{"head": {"sha": "abc"}, "updated_at": gitea_ts(26)}],
+        "/api/v1/repos/o/r/commits/abc/statuses": [review_status("QF review / design", 26, 51)],
+        "/api/v1/repos/o/r/actions/jobs/51/logs": oversized,
+    }
+    with gitea_server(routes) as (env, _):
+        markdown = digest_markdown(sandbox, env)
+    assert "| Stage 2 review calls | counts unavailable |" in markdown
+    assert "log over 4 MiB" in markdown
+
+
+def test_review_calls_over_200_jobs(sandbox):
+    configure_review_repos(sandbox, {"o/r": "2026-11-01"})
+    statuses = [review_status("QF review / design", 26, jid) for jid in range(1, 202)]
+    routes = {
+        "/api/v1/repos/o/r/pulls": [{"head": {"sha": "abc"}, "updated_at": gitea_ts(26)}],
+        "/api/v1/repos/o/r/commits/abc/statuses": statuses,
+    }
+    for jid in range(1, 202):
+        routes[f"/api/v1/repos/o/r/actions/jobs/{jid}/logs"] = job_step([REVIEW_EXEC], [])
+    with gitea_server(routes) as (env, _):
+        markdown = digest_markdown(sandbox, env)
+    assert "| Stage 2 review calls | counts unavailable (over 200 jobs) |" in markdown
+
+
+def test_review_calls_missing_review_step_keeps_other_counts(sandbox):
+    configure_review_repos(sandbox, {"o/r": "2026-11-01"})
+    routes = {
+        "/api/v1/repos/o/r/pulls": [{"head": {"sha": "abc"}, "updated_at": gitea_ts(26)}],
+        "/api/v1/repos/o/r/commits/abc/statuses": [
+            review_status("QF review / design", 26, 61),
+            review_status("QF review / adversarial", 26, 62),
+        ],
+        "/api/v1/repos/o/r/actions/jobs/61/logs": job_step(
+            [REVIEW_EXEC],
+            ["QF-COUNT v1 gate=design reviewer=local"],
+        ),
+        "/api/v1/repos/o/r/actions/jobs/62/logs": job_step(["echo no review"], ["done"]),
+    }
+    with gitea_server(routes) as (env, _):
+        markdown = digest_markdown(sandbox, env)
+    assert "| Stage 2 review calls | 1 local, 0 cloud (counts from 2026-11-01; 40/week cloud cap) |" in markdown
+    assert "review step not found in job" in markdown
+
+
+def test_review_calls_not_configured(sandbox):
     markdown = digest_markdown(sandbox)
-    assert "| Stage 2 review calls | 8 local, 9 cloud (40/week cloud cap) |" in markdown
-    assert "over 2 days old" not in markdown
+    assert "| Stage 2 review calls | not configured (config/qf-review-repos.txt not found) |" in markdown
 
 
-@pytest.mark.parametrize("problem", ["corrupt", "schema", "negative"])
-def test_review_calls_unreadable(sandbox, problem):
-    if problem == "corrupt":
-        Path(digest_env(sandbox)["QF_REVIEW_COUNTS"]).write_text("{", encoding="ascii")
-    elif problem == "schema":
-        write_counts(sandbox, schema=2)
-    else:
-        write_counts(sandbox, days={"2026-11-24": review_day(-1, 2)})
-    markdown = digest_markdown(sandbox)
-    assert "| Stage 2 review calls | N/A (no data) |" in markdown
-    assert "Review ledger counts file unreadable." in markdown
-
-
-@pytest.mark.parametrize(("changes", "note"), [
-    ({"generated": 946684800}, "Review ledger counts are over 2 days old"),
-    ({"unreadable_lines": 3}, "Review ledger has 3 unreadable line(s)."),
-])
-def test_review_calls_warnings_preserve_counts(sandbox, changes, note):
-    write_counts(sandbox, **changes)
-    markdown = digest_markdown(sandbox)
-    assert "| Stage 2 review calls | 3 local, 3 cloud (40/week cloud cap) |" in markdown
-    assert note in markdown
+def test_review_calls_never_shows_zero_local_on_repo_error(sandbox):
+    configure_review_repos(sandbox, {"o/r": "2026-11-01", "o/broken": "2026-11-01"})
+    routes = {
+        "/api/v1/repos/o/r/pulls": [],
+        "/api/v1/repos/o/broken/pulls": 500,
+    }
+    with gitea_server(routes) as (env, _):
+        markdown = digest_markdown(sandbox, env)
+    assert "| Stage 2 review calls | 0 local" not in markdown
+    assert "| Stage 2 review calls | counts unavailable |" in markdown
 
 
 def configure_gates(sandbox, *repos):
