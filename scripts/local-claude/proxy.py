@@ -47,11 +47,30 @@ def _text(content) -> str:
     return "\n".join(b.get("text", "") for b in content or [] if isinstance(b, dict))
 
 
+def _plain_refs(content):
+    """ToolSearch answers with tool_reference parts; Qwen4's chat template raises on any
+    part type it doesn't know (HTTP 500, 12-15). Say the same thing as text."""
+    if not isinstance(content, list):
+        return content
+    out = []
+    for b in content:
+        if isinstance(b, dict) and b.get("type") == "tool_reference":
+            out.append({"type": "text", "text": f"Tool loaded: {b.get('tool_name') or ''}"})
+        elif isinstance(b, dict) and b.get("type") == "tool_result" and "content" in b:
+            out.append({**b, "content": _plain_refs(b.get("content"))})
+        else:
+            out.append(b)
+    return out
+
+
 def fix_request(d: dict) -> tuple[dict, int]:
     """Return (request with no system-role messages, how many were folded)."""
     msgs = d.get("messages")
     if not isinstance(msgs, list) or not all(isinstance(m, dict) for m in msgs):
         return d, 0  # malformed: pass it through and let llama-server answer 400
+    plain = [{**m, "content": _plain_refs(m.get("content"))} if "content" in m else m for m in msgs]
+    if plain != msgs:
+        d, msgs = {**d, "messages": plain}, plain
     kept: list[dict] = []
     moved = 0
     for m in msgs:
@@ -150,10 +169,11 @@ def make_handler(upstream: str):
                 except ValueError:
                     d = None
                 if isinstance(d, dict):
+                    orig = d
                     d, moved = fix_request(d)
                     rec.update(moved_system=moved, n_messages=len(d.get("messages") or []),
                                n_tools=len(d.get("tools") or []))
-                    if moved:
+                    if d is not orig:  # folded system turns or rewrote tool_reference parts
                         body = json.dumps(d).encode()
             t0 = time.monotonic()
             try:

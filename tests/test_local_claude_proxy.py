@@ -78,6 +78,67 @@ def test_malformed_messages_pass_through(d):
     assert proxy.fix_request(d) == (d, 0)
 
 
+def test_tool_reference_parts_become_text():
+    # 12-15 parity: ToolSearch results carry tool_reference parts; Qwen4's template 500s on them
+    ref = {"type": "tool_reference", "tool_name": "mcp__jcodemunch__search_symbols"}
+    d = {"messages": [
+        {"role": "user", "content": "find it"},
+        {"role": "assistant", "content": [{"type": "tool_use", "id": "t1", "name": "ToolSearch", "input": {}}]},
+        {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t1", "content": [ref]}]},
+    ]}
+    out, moved = proxy.fix_request(d)
+    assert moved == 0
+    part = out["messages"][2]["content"][0]["content"][0]
+    assert part == {"type": "text", "text": "Tool loaded: mcp__jcodemunch__search_symbols"}
+    assert "tool_reference" not in json.dumps(out)
+    assert d["messages"][2]["content"][0]["content"][0] is ref  # input left alone
+
+
+def test_tool_result_without_content_is_untouched():
+    # agy review 12-15: the rewrite must not add "content": None and copy an unchanged request
+    d = {"messages": [{"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t1"}]}]}
+    out, moved = proxy.fix_request(d)
+    assert (out, moved) == (d, 0) and out is d
+
+
+def test_forwarded_body_has_no_tool_reference(tmp_path, monkeypatch):
+    # agy review 12-15: do_POST re-encoded only when system turns moved, so a request with
+    # tool_reference parts and no system turn still reached llama-server unchanged (500)
+    import http.server
+    import threading
+    import urllib.request
+    monkeypatch.setattr(proxy, "LOG", tmp_path / "log.jsonl")
+    seen = []
+
+    class Upstream(http.server.BaseHTTPRequestHandler):
+        def do_POST(self):
+            seen.append(self.rfile.read(int(self.headers["content-length"])))
+            self.send_response(200)
+            self.send_header("Content-Length", "2")
+            self.end_headers()
+            self.wfile.write(b"{}")
+
+        def log_message(self, *a):
+            pass
+
+    up = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Upstream)
+    handler = proxy.make_handler(f"http://127.0.0.1:{up.server_port}")
+    handler.log_message = lambda *a: None
+    px = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    for s in (up, px):
+        threading.Thread(target=s.serve_forever, daemon=True).start()
+    try:
+        req = {"messages": [{"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t1",
+               "content": [{"type": "tool_reference", "tool_name": "Read"}]}]}]}
+        urllib.request.urlopen(urllib.request.Request(
+            f"http://127.0.0.1:{px.server_port}/v1/messages", data=json.dumps(req).encode(),
+            headers={"Content-Type": "application/json"}), timeout=10).read()
+    finally:
+        up.shutdown()
+        px.shutdown()
+    assert seen and b"tool_reference" not in seen[0] and b"Tool loaded: Read" in seen[0]
+
+
 def test_roles_alternate_after_fix():
     d = {"messages": [
         {"role": "user", "content": "1"}, {"role": "system", "content": "s1"},
