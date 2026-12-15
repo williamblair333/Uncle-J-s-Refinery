@@ -36,11 +36,17 @@ META = re.compile(
     rf"{META_PREFIX}[0-9]+ in [0-9]+ sessions \([0-9]+\.[0-9]{{2}}/session\)"
     r"(?:; 4-week average [0-9]+\.[0-9]{2} — (?:up|down|flat))?\."
 )
-# QF f7 (PLAN 4.4). The review quota ledger stays in ci-qfgate's 0700 folder; a ci-qfgate timer writes a counts-only
-# summary bill can read (scripts/qf_review_counts.py). Until the sudo step installs it, the row says so: never a zero.
-REVIEW_COUNTS = "/var/lib/ci-qfgate/qf-review-counts/counts.json"
+# QF f7 (PLAN 4.4). The review quota ledger stays in ci-qfgate's 0700 folder and is never read here. The row counts
+# the QF-COUNT lines review.py prints into the gate job log; on any error it says "counts unavailable", never a zero.
 CLOUD_CAP = 40
-COUNTS_STALE = 2 * 86400
+# Stage 2 review calls come from the QF-COUNT lines review.py prints into the gate job log (never the ledger).
+REVIEW_REPOS = "config/qf-review-repos.txt"
+MAX_REVIEW_JOBS = 200
+MAX_LOG_BYTES = 4 * 1024 * 1024
+REVIEW_EXEC = "exec python3 -I -B in/.quality/review/review.py --gate"
+COUNT_LINE = re.compile(r"QF-COUNT v1 gate=(design|adversarial) reviewer=(local|cloud)")
+JOB_URL = re.compile(r"/actions/runs/\d+/jobs/(\d+)$")
+LOG_PREFIX = re.compile(r"^\d{4}-\d{2}-\d{2}T[0-9:.]+Z ")
 # Gate runs: commit statuses from the Gitea API, for the repos and contexts in config/qf-gate-contexts.txt.
 GATE_CONTEXTS = "config/qf-gate-contexts.txt"
 GATE_STATES = ("success", "failure", "error", "pending")
@@ -256,38 +262,96 @@ def break_glass_records(directory, start, end, notes):
     return str(count)
 
 
-def review_calls(start, end, notes, now=None):
-    """Stage 2 reviewer calls this week, from the counts-only summary of the quota ledger."""
-    path = Path(os.environ.get("QF_REVIEW_COUNTS") or REVIEW_COUNTS)
+def review_repos(root):
+    """{repo: from-date (epoch)} from config/qf-review-repos.txt, or None if the file is missing."""
     try:
-        data = json.loads(path.read_text(encoding="ascii"))
-        days, generated = data["days"], data["generated"]
-        if data.get("schema") != 1 or not isinstance(days, dict) or type(generated) is not int:
-            raise ValueError
+        lines = (root / REVIEW_REPOS).read_text(encoding="utf-8").splitlines()
     except FileNotFoundError:
-        notes.append("Review ledger feed not installed (the counts summarizer needs the QF sudo step).")
-        return "feed not installed"
-    except (OSError, ValueError, KeyError, TypeError, UnicodeDecodeError):
-        notes.append("Review ledger counts file unreadable.")
-        return NA
-    local = cloud = 0
-    for day, gates in days.items():
+        return None
+    out = {}
+    for line in lines:
+        line = line.split("#", 1)[0].strip()
+        match = re.fullmatch(r"([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)\s+from=(\d{4}-\d{2}-\d{2})", line)
+        if match:
+            out[match[1]] = datetime.strptime(match[2], "%Y-%m-%d").timestamp()
+    return out
+
+
+def gitea_text(base, token, path, limit):
+    """GET a text body, at most `limit` bytes; a larger body raises ValueError."""
+    request = urllib.request.Request(f"{base}/api/v1{path}", headers={"Authorization": f"token {token}"})
+    with urllib.request.urlopen(request, timeout=15) as response:
+        body = response.read(limit + 1)
+    if len(body) > limit:
+        raise ValueError(f"log over {limit // (1024 * 1024)} MiB")
+    return body.decode("utf-8", "replace")
+
+
+def count_review_log(text):
+    """(Counter of (gate, reviewer), review step found?) for one job log. Only output lines of a step whose
+    script runs review.py count, and only exact QF-COUNT lines; a forged echo elsewhere is ignored."""
+    tally, found = Counter(), False
+    in_script = review_step = False
+    for raw in text.splitlines():
+        line = LOG_PREFIX.sub("", raw, count=1)
+        if line.startswith("::group::"):
+            in_script, review_step = True, False
+        elif line.startswith("::endgroup::"):
+            in_script = False
+        elif in_script:
+            if REVIEW_EXEC in line:
+                review_step = found = True
+        elif review_step and (match := COUNT_LINE.fullmatch(line)):
+            tally[(match[1], match[2])] += 1
+    return tally, found
+
+
+def review_calls(root, start, end, notes):
+    """Stage 2 reviewer calls this week, from QF-COUNT lines in the QF review gate job logs."""
+    repos = review_repos(root)
+    if repos is None:
+        return f"not configured ({REVIEW_REPOS} not found)"
+    started = {repo: since for repo, since in repos.items() if since < end}
+    if not started:
+        return "counts not started"
+    settings = gitea_settings(root)
+    if settings is None:
+        notes.append("Stage 2 review calls: no Gitea URL or token (git credential fill gave none).")
+        return "counts unavailable"
+    jobs = []
+    for repo, since in sorted(started.items()):
+        low, ids = max(start, since), set()
         try:
-            stamp = datetime.strptime(day, "%Y-%m-%d").timestamp()
-            calls = [gates[g][r] for g in ("design", "adversarial") for r in ("local", "cloud")]
-            if any(type(n) is not int or n < 0 for n in calls):
-                raise ValueError
-        except (ValueError, KeyError, TypeError):
-            notes.append("Review ledger counts file unreadable.")
-            return NA
-        if start <= stamp < end:
-            local += calls[0] + calls[2]
-            cloud += calls[1] + calls[3]
-    if (now if now is not None else datetime.now().timestamp()) - generated > COUNTS_STALE:
-        notes.append("Review ledger counts are over 2 days old (is the summarizer timer running?).")
-    if data.get("unreadable_lines"):
-        notes.append(f"Review ledger has {data['unreadable_lines']} unreadable line(s).")
-    return f"{local} local, {cloud} cloud ({CLOUD_CAP}/week cloud cap)"
+            pulls = gitea_get(*settings, f"/repos/{repo}/pulls?state=all&sort=recentupdate&limit=50")
+            for sha in sorted({pr["head"]["sha"] for pr in pulls if parse_when(pr["updated_at"]) >= low}):
+                for status in gitea_get(*settings, f"/repos/{repo}/commits/{sha}/statuses?limit=50"):
+                    match = JOB_URL.search(status.get("target_url") or "")
+                    if (match and fnmatch.fnmatchcase(status["context"], "QF review / *")
+                            and low <= parse_when(status["created_at"]) < end):
+                        ids.add(int(match[1]))
+        except (OSError, ValueError, KeyError, TypeError) as error:
+            notes.append(f"Stage 2 review calls ({repo}): Gitea API failed ({type(error).__name__}).")
+            return "counts unavailable"
+        jobs += [(repo, job) for job in sorted(ids)]
+    if len(jobs) > MAX_REVIEW_JOBS:
+        notes.append(f"Stage 2 review calls: {len(jobs)} gate jobs this week, over the {MAX_REVIEW_JOBS} cap.")
+        return f"counts unavailable (over {MAX_REVIEW_JOBS} jobs)"
+    tally = Counter()
+    for repo, job in jobs:
+        try:
+            counted, found = count_review_log(gitea_text(*settings, f"/repos/{repo}/actions/jobs/{job}/logs",
+                                                         MAX_LOG_BYTES))
+        except (OSError, ValueError, UnicodeError) as error:
+            detail = str(error) if isinstance(error, ValueError) else type(error).__name__
+            notes.append(f"Stage 2 review calls ({repo}): Gitea API failed ({detail}).")
+            return "counts unavailable"
+        if not found:
+            notes.append(f"Stage 2 review calls ({repo}): review step not found in job {job} (log format changed?).")
+        tally.update(counted)
+    local = tally[("design", "local")] + tally[("adversarial", "local")]
+    cloud = tally[("design", "cloud")] + tally[("adversarial", "cloud")]
+    since = datetime.fromtimestamp(min(started.values())).strftime("%Y-%m-%d")
+    return f"{local} local, {cloud} cloud (counts from {since}; {CLOUD_CAP}/week cloud cap)"
 
 
 def gitea_settings(root):
@@ -414,7 +478,7 @@ def build_digest(root, home, monday, week, digest_path):
     rows.append(("Delegate totals", delegate))
     rows.extend((f"Delegate ({name})", delegate_counts(c[True], c[False]))
                 for name, c in sorted(backends.items()))
-    rows.append(("Stage 2 review calls", review_calls(start, end, notes)))
+    rows.append(("Stage 2 review calls", review_calls(root, start, end, notes)))
     rows.extend(gate_runs(root, start, end, notes))
 
     entries = hits = 0

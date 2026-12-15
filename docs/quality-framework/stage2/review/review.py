@@ -12,11 +12,19 @@ from secrets import token_hex
 import socket
 import tempfile
 from threading import Timer
+import sys
 import time
 import tomllib
 from urllib.parse import urlsplit
 
 
+# The only lines the weekly digest counts (scripts/qf_weekly_digest.py). Constants: nothing is interpolated.
+COUNT_LINES = {
+    ("design", "local"): "QF-COUNT v1 gate=design reviewer=local",
+    ("design", "cloud"): "QF-COUNT v1 gate=design reviewer=cloud",
+    ("adversarial", "local"): "QF-COUNT v1 gate=adversarial reviewer=local",
+    ("adversarial", "cloud"): "QF-COUNT v1 gate=adversarial reviewer=cloud",
+}
 ROLES = ("user", "maintainer", "iteration_cost", "security", "successor")
 SECTIONS = ("goal", "components", "failure_modes", "controls", "test_plan", "retirement")
 SEVERITIES = ("critical", "high", "medium", "low", "info")
@@ -477,6 +485,12 @@ def reserve_attempt(path, result, attempt, cloud_per_pr, cloud_per_week, local_p
         ledger.write(separator + json.dumps(entry).encode("ascii") + b"\n")
         ledger.flush()
         os.fsync(ledger.fileno())
+        # One counts-only line per ledger entry, for the weekly digest (it reads the job log, never the ledger).
+        # A constant, never built from the result, so no repo/PR/head/model can reach the log. stderr, because
+        # stdout is the one-line verdict protocol.
+        line = COUNT_LINES.get((result["gate"], result["reviewer"]))
+        if line:
+            print(line, file=sys.stderr, flush=True)
         return all_head + 1, cloud_pr + int(is_cloud)
 
 

@@ -1834,60 +1834,52 @@ The check writes nothing, so there is nothing to undo. To undo a retirement, fol
 ## QF review ledger counts (weekly digest feed)
 
 The Stage 2 review quota ledger (`/var/lib/ci-qfgate/qf-review/review-quota.jsonl`) sits in ci-qfgate's 0700 folder,
-so bill's processes can neither read it nor write to it. `scripts/qf_review_counts.py` runs hourly as ci-qfgate. It
-writes a counts-only summary that bill can read: calls per UTC day, gate and reviewer, plus the number of unreadable
-lines. The weekly digest's "Stage 2 review calls" row reads that summary. Until the summarizer is installed, the row
-says "feed not installed", never a zero. Gate runs come from Gitea commit statuses for the repos and contexts in
-`config/qf-gate-contexts.txt`.
+so bill's processes can neither read it nor write to it. Nothing reads it for the digest. Instead, each time
+`review.py` appends a ledger entry and the fsync succeeds, it prints one line to stderr, which lands in the gate job's
+log: `QF-COUNT v1 gate=<design|adversarial> reviewer=<local|cloud>`. The line is one of four constants, so no repo, PR,
+head or model ever reaches the log. The weekly digest's "Stage 2 review calls" row lists the QF review gate jobs of the
+week through the Gitea API with bill's token. It reads each job's log (at most 200 jobs and 4 MiB a log) and counts a
+line only if it's in the output of the step that runs `review.py` and matches the grammar exactly.
+
+- If an API call fails, or a cap is hit, the row says "counts unavailable" with a note. It never shows a zero.
+- A repo starts counting only after its `.quality/review/review.py` is re-copied from
+  `docs/quality-framework/stage2/review/review.py`. Its start date sits in `config/qf-review-repos.txt`, and the row says
+  "counts from <date>". Before any repo starts, it says "counts not started".
+
+Integrity is advisory. A compromised ci-qfgate account, or an edit to a repo's base-branch judge or workflow (both
+protected paths), could skew the counts. The ledger's confidentiality doesn't depend on any of this. Gate runs come from
+Gitea commit statuses for the repos and contexts in `config/qf-gate-contexts.txt`.
 
 ### Runbook
 
 #### Get inputs
 
-- Root on dma64, for William's QF sudo step.
-- The sha256 of `scripts/qf_review_counts.py` as merged on main. The sudo script pins it.
-- The ci-qfgate user and its ledger folder, which already exist from the Stage 2 review install.
+- The gated repo, and its `.quality/review/review.py` re-copied from the template. `.quality/**` is protected, so
+  the copy lands by break-glass.
+- No root, sudo, unit or timer is involved.
 
 #### Install
 
-Run the reviewed sudo script from a root-owned copy:
-`sudo /root/qf-review-counts-sudo.sh check`, then `sudo /root/qf-review-counts-sudo.sh apply`.
-
-By hand, as root, the equivalent steps are:
-1. `install -d -m 0755 /usr/local/lib/qf`
-2. `git -C /opt/proj/Uncle-J-s-Refinery show origin/main:scripts/qf_review_counts.py > /tmp/c.py`, then compare
-   `sha256sum /tmp/c.py` with the pin and run `install -o root -g root -m 0755 /tmp/c.py /usr/local/lib/qf/qf_review_counts.py`.
-3. `install -d -o ci-qfgate -g ci-qfgate -m 0755 /var/lib/ci-qfgate/qf-review-counts`
-4. Write `/etc/systemd/system/qf-review-counts.service`:
-   - `Type=oneshot`, `User=ci-qfgate`;
-   - `ExecStart=/usr/bin/python3 -I -B /usr/local/lib/qf/qf_review_counts.py <ledger> <counts dir>/counts.json`;
-   - `NoNewPrivileges=yes`, `PrivateNetwork=yes`, `ProtectSystem=strict`, `ProtectHome=yes`;
-   - `ReadOnlyPaths=` the ledger folder, `ReadWritePaths=` the counts folder.
-5. Write `/etc/systemd/system/qf-review-counts.timer` with `OnCalendar=hourly`.
-6. `systemctl daemon-reload && systemctl enable --now qf-review-counts.timer && systemctl start qf-review-counts.service`
+1. Re-copy the judge: `cp docs/quality-framework/stage2/review/review.py <repo>/.quality/review/review.py` in a PR to
+   that repo, merged by break-glass.
+2. In this repo, set that repo's line in `config/qf-review-repos.txt` to `owner/repo<TAB>from=<merge date>`.
 
 #### Configure
 
-- `QF_REVIEW_COUNTS` moves the path the digest reads. The default is
-  `/var/lib/ci-qfgate/qf-review-counts/counts.json`.
-- `--days` sets how many days the summary keeps (default 35).
+- `config/qf-review-repos.txt`: one `owner/repo<TAB>from=YYYY-MM-DD` line per gated repo.
 - Gate runs: add `owner/repo<TAB>context pattern` lines to `config/qf-gate-contexts.txt`.
 - `QF_DIGEST_GITEA_URL` and `QF_DIGEST_GITEA_TOKEN` override the Gitea URL and token. Otherwise the URL comes from the
   checkout's origin and the token from `git credential fill`.
 
 #### Verify
 
-- As bill: `python3 -c 'import json; print(json.load(open("/var/lib/ci-qfgate/qf-review-counts/counts.json"))["days"])'`
-  prints per-day counts and no repo, PR or head.
+- A gate job log shows the line. CLI: `curl -s -H "Authorization: token <token>" <gitea>/api/v1/repos/<owner/repo>/actions/jobs/<id>/logs | grep QF-COUNT`.
+  Browser: open the job in the repo's Actions tab and expand the review step. There's one line per reviewer call.
 - `cat /var/lib/ci-qfgate/qf-review/review-quota.jsonl` as bill must still fail with permission denied.
-- `python3 scripts/qf_weekly_digest.py --week <this week>` shows "Stage 2 review calls | N local, M cloud" and one
-  "Gate runs (owner/repo)" row per gated repo.
+- `python3 scripts/qf_weekly_digest.py --week <this week>` shows "Stage 2 review calls | N local, M cloud (counts from
+  <date>; …)" and one "Gate runs (owner/repo)" row per gated repo.
 
 #### Undo
 
-`sudo /root/qf-review-counts-sudo.sh rollback` lists what apply installed, then disables the timer and removes exactly
-those files.
-
-By hand: `systemctl disable --now qf-review-counts.timer`, then remove the two unit files, `/usr/local/lib/qf/qf_review_counts.py`
-and `/var/lib/ci-qfgate/qf-review-counts`, then run `systemctl daemon-reload`. The ledger is never touched. The digest
-goes back to "feed not installed".
+Revert the PR that added the print, or delete the repo's line in `config/qf-review-repos.txt`. The row then goes back
+to "counts not started". The ledger is never touched.
