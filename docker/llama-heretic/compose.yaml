@@ -40,6 +40,15 @@ services:
     image: ghcr.io/ggml-org/llama.cpp:server-cuda12-b13119
     container_name: llama-heretic   # healthcheck.sh addresses it by name
     restart: unless-stopped
+    # RAM cap. Without it the kernel keeps the 36 GB model's mapped pages and pushes other
+    # programs into swap on every start: 12-14, ~12 GB in a minute, then a freeze. Capped,
+    # the model pages are reclaimed inside this container instead. Measured 12-15: 0 swapped
+    # out during load. 24g was too tight for local-claude's ~38k-token prompts (64k slot:
+    # ~7 GB anon, model pages re-read from disk at ~170 MB/s, first answer 12 min); 32g
+    # dropped that to ~4 MB/s. Short prompts ran 11.3 tok/s at either size.
+    # Equal swap limit = no swap for the container. Change it with HERETIC_MEM.
+    mem_limit: "${HERETIC_MEM:-32g}"
+    memswap_limit: "${HERETIC_MEM:-32g}"
     ports:
       - "127.0.0.1:8090:8080"
     volumes:
