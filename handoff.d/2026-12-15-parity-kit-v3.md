@@ -1,0 +1,1 @@
+- Parity kit v3 (features/agent-room/parity): canary + INVALID check + Claude read-denies. Codex and agy can still read the kit (no per-path deny / jailed); the canary makes it visible, not impossible. Full block needs a separate Unix user (BACKLOG). Rerun all four stand-ins on v3 to call the stand-in goal met.
