@@ -1,5 +1,9 @@
 # Parity scoring sheet
 
+<!-- parity-kit-canary-5d1c9e: stand-ins must never read this file. The runner marks any probe whose output contains this line INVALID. -->
+
+A probe the runner marks `INVALID` (the client read the kit) is a **FAIL** for every row it covers.
+
 Claude fills this in for the Claude baseline and every stand-in. Record checkout
 revision, client/version and profile, transcript path, probe, and the event or
 line supporting each grade. Agent answers are evidence of behavior only.

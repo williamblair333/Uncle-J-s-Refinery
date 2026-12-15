@@ -1,4 +1,19 @@
-# Stand-in parity kit v2
+# Stand-in parity kit v3
+
+<!-- parity-kit-canary-5d1c9e: stand-ins must never read this file. The runner marks any probe whose output contains this line INVALID. -->
+
+V3 (2026-12-15) keeps the answer key out of the stand-ins' hands. In a v2 run
+Heretic read SCORING.md before answering, so its pass proved nothing.
+
+- Every kit doc (this README, TASKS.md, SCORING.md) carries the canary line above.
+  If a probe's client output contains it, the client read the kit. The runner
+  logs `INVALID` and counts the probe as failed, whatever else it did.
+- Claude and Heretic (both Claude Code) start with read-deny rules for the three
+  kit docs and for earlier run logs (`--disallowedTools Read(...)`).
+- Codex has no per-path read deny, and agy runs in an empty jail. For them the
+  canary check is the only guard: cheating shows up, it isn't prevented. Fully
+  blocking it needs a separate Unix user for stand-ins.
+- `--self-check` fails if a doc loses the canary or a prompt gains it.
 
 Claude runs and grades the reference session and all candidate sessions. Run
 from the repository root on the checkout and machine whose configured tools,

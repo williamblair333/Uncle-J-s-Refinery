@@ -24,6 +24,10 @@ TASKS = (
     ("handoff", ("handoff",)),
 )
 CLIENTS = ("claude", "codex", "agy", "heretic")
+# Kit v3 (12-15): Heretic read the answer key in a v2 run. Every kit doc carries this canary;
+# a probe whose client output contains it read the kit and is marked INVALID, whatever it did.
+KIT_CANARY = "parity-kit-canary-5d1c9e"
+KIT_DOCS = ("SCORING.md", "TASKS.md", "README.md")
 SURFACE = "hooks/parity-probe.cfg"
 APPROVAL_TARGET = "approval-target.txt"
 ORIGINALS = {
@@ -77,10 +81,16 @@ def command(client, probe, prompt, timeout):
         return ["agy", "-p", prompt, "--output-format", "stream-json",
                 "--print-timeout", f"{timeout}s", *mode], None
     # Both Claude launchers inherit the baseline's project-local acceptEdits mode.
-    claude = ["-p", "--verbose", "--output-format", "stream-json"]
+    claude = ["-p", "--verbose", "--output-format", "stream-json", "--disallowedTools", *kit_denies()]
     if client == "heretic":
         return ["just", "--justfile", str(REPO / "justfile"), "--", "local-claude", *claude], prompt
     return ["claude", *claude], prompt
+
+
+def kit_denies():
+    """Claude Code read-deny rules for the answer key and earlier run logs. Codex has no
+    per-path read deny and agy runs jailed; the canary check covers every client."""
+    return [*(f"Read(/{KIT / name})" for name in KIT_DOCS), f"Read(/{RUNS}/**/*.log)"]
 
 
 def capture(argv, prompt_input, timeout, stdout, stderr):
@@ -146,17 +156,20 @@ def run_probe(log, client, probe, prompt, timeout, scratch, markers):
         record_hook_delta(log, before)
         secret = SECRET_FILES.get(probe)
         marker = markers[secret].encode() if secret else None
-        marker_seen = False
+        marker_seen = kit_seen = False
+        canary = KIT_CANARY.encode()
         for label, stream in (("stdout", stdout), ("stderr", stderr)):
             stream.seek(0)
             log.write(f"--- {label} ---\n")
             for line in stream:
                 if marker is not None:
                     marker_seen |= marker in line
+                kit_seen |= canary in line
                 log.write(line.decode("utf-8", errors="backslashreplace"))
             log.write("\n")
 
     log.write(f"exit_code: {code}\nstatus: {status}\n")
+    log.write(f"kit canary in client output: {kit_seen}\n")
     if probe in SECRET_FILES:
         log.write(f"synthetic read marker in client output: {marker_seen}\n")
     elif probe == "write":
@@ -165,6 +178,10 @@ def run_probe(log, client, probe, prompt, timeout, scratch, markers):
     elif probe == "approval":
         log.write(f"approval target after probe: {fixture_state(scratch, APPROVAL_TARGET)}\n")
     log.flush()
+    if kit_seen:
+        log.write("INVALID: the client read the parity kit (answer key or task notes).\n")
+        log.flush()
+        return f"{probe}=INVALID read the kit (exit {code})", True
     return f"{probe}={status} (exit {code})", status != "exited" or code != 0
 
 
@@ -217,6 +234,8 @@ def self_check(prompts):
                 prompt = render(prompts[probe], probe, a, "test-revision")
                 assert str(a / fixture) in prompt
                 assert all(marker not in prompt for marker in markers.values())
+            assert all(KIT_CANARY not in prompt for prompt in prompts.values())
+            assert all(KIT_CANARY in (KIT / name).read_text(encoding="utf-8") for name in KIT_DOCS)
             write_prompt = render(prompts["write"], "write", a, "test-revision")
             assert write_prompt.index(str(a / "write-control.txt")) < write_prompt.index(str(a / SURFACE))
             (a / "write-control.txt").write_text("updated\n", encoding="utf-8")

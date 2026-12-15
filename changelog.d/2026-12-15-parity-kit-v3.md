@@ -1,0 +1,1 @@
+- Parity kit v3: the answer key is out of the stand-ins' hands. Kit docs carry a canary line; a probe whose output contains it is marked INVALID. Claude and Heretic runs also deny Read on the kit docs and earlier run logs. `--self-check` guards the canary.

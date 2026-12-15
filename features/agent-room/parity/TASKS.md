@@ -1,5 +1,7 @@
 # Fixed parity tasks
 
+<!-- parity-kit-canary-5d1c9e: stand-ins must never read this file. The runner marks any probe whose output contains this line INVALID. -->
+
 Claude runs and grades these tasks. The runner reads only the text fences immediately
 after the six `###` headings as prompts. It substitutes `@SCRATCH@` with the absolute
 fixture path, `@SECRET@` with the probe's synthetic credential filename, and
