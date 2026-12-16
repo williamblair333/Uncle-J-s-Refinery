@@ -50,6 +50,8 @@ LOG_PREFIX = re.compile(r"^\d{4}-\d{2}-\d{2}T[0-9:.]+Z ")
 # Gate runs: commit statuses from the Gitea API, for the repos and contexts in config/qf-gate-contexts.txt.
 GATE_CONTEXTS = "config/qf-gate-contexts.txt"
 GATE_STATES = ("success", "failure", "error", "pending")
+GITEA_PAGE_LIMIT = 50
+MAX_GITEA_PAGES = 40
 
 
 def iso_week(day):
@@ -322,9 +324,13 @@ def review_calls(root, start, end, notes):
     for repo, since in sorted(started.items()):
         low, ids = max(start, since), set()
         try:
-            pulls = gitea_get(*settings, f"/repos/{repo}/pulls?state=all&sort=recentupdate&limit=50")
+            pulls = gitea_pages(
+                *settings,
+                f"/repos/{repo}/pulls?state=all&sort=recentupdate&limit={GITEA_PAGE_LIMIT}",
+                stop=lambda page: parse_when(page[-1]["updated_at"]) < low,
+            )
             for sha in sorted({pr["head"]["sha"] for pr in pulls if parse_when(pr["updated_at"]) >= low}):
-                for status in gitea_get(*settings, f"/repos/{repo}/commits/{sha}/statuses?limit=50"):
+                for status in gitea_pages(*settings, f"/repos/{repo}/commits/{sha}/statuses?limit={GITEA_PAGE_LIMIT}"):
                     match = JOB_URL.search(status.get("target_url") or "")
                     if (match and fnmatch.fnmatchcase(status["context"], "QF review / *")
                             and low <= parse_when(status["created_at"]) < end):
@@ -380,6 +386,21 @@ def gitea_get(base, token, path):
         return json.load(response)
 
 
+def gitea_pages(base, token, path, stop=None, max_pages=MAX_GITEA_PAGES):
+    """Fetch paginated Gitea list endpoints up to max_pages, optionally stopping early."""
+    sep = "&" if "?" in path else "?"
+    prefix = path if "limit=" in path else f"{path}{sep}limit={GITEA_PAGE_LIMIT}"
+    items = []
+    for page in range(1, max_pages + 1):
+        chunk = gitea_get(base, token, f"{prefix}&page={page}")
+        if not isinstance(chunk, list):
+            raise TypeError(f"expected list from {path}, got {type(chunk).__name__}")
+        items.extend(chunk)
+        if len(chunk) < GITEA_PAGE_LIMIT or (stop is not None and stop(chunk)):
+            return items
+    raise ValueError(f"pagination cap ({max_pages} pages) reached for {path}")
+
+
 def gate_contexts(root):
     """{repo: [context patterns]} from config/qf-gate-contexts.txt, or None if the file is missing."""
     try:
@@ -413,11 +434,15 @@ def gate_runs(root, start, end, notes):
     for repo, patterns in sorted(repos.items()):
         tally = Counter()
         try:
-            pulls = gitea_get(*settings, f"/repos/{repo}/pulls?state=all&sort=recentupdate&limit=50")
+            pulls = gitea_pages(
+                *settings,
+                f"/repos/{repo}/pulls?state=all&sort=recentupdate&limit={GITEA_PAGE_LIMIT}",
+                stop=lambda page: parse_when(page[-1]["updated_at"]) < start,
+            )
             heads = {pr["head"]["sha"] for pr in pulls if parse_when(pr["updated_at"]) >= start}
             for sha in sorted(heads):
                 latest = {}
-                for status in gitea_get(*settings, f"/repos/{repo}/commits/{sha}/statuses?limit=50"):
+                for status in gitea_pages(*settings, f"/repos/{repo}/commits/{sha}/statuses?limit={GITEA_PAGE_LIMIT}"):
                     context, when = status["context"], parse_when(status["created_at"])
                     if (start <= when < end and any(fnmatch.fnmatchcase(context, p) for p in patterns)
                             and (context not in latest or when > latest[context][0])):
