@@ -1,0 +1,6 @@
+# What may call spd-say/espeak/festival/paplay/aplay/pw-play directly (scripts/speech_guard.py).
+# Everything else speaks through `qf-voice [--id X] -- TEXT` or scripts/qf-alert.sh, so the voice is set once in
+# ~/.config/qf-voice/config.toml. One entry per line: a repo name (whole repo) or repo:path. # comments.
+# Add an entry only for a program that IS a speaker or its last-resort fallback, and say why here.
+qf-voice                                # the speaker: plays its own audio and falls back to spd-say
+Uncle-J-s-Refinery:scripts/qf-alert.sh  # spd-say only when qf-voice and its fallback clip are both missing

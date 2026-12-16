@@ -513,6 +513,28 @@ check_keybindings() {
     esac
 }
 
+# Projects speak to William through qf-voice (or scripts/qf-alert.sh), so the voice is set once in
+# ~/.config/qf-voice/config.toml. Report-only: a direct spd-say/espeak call is moved by hand or allowlisted.
+check_speech_guard() {
+    step "speech-guard — projects speak via qf-voice / qf-alert.sh, not spd-say/espeak directly"
+    local out rc=0 line
+    out=$(python3 "$SCRIPT_DIR/speech_guard.py" 2>&1) || rc=$?
+    case "$rc" in
+        0)
+            while IFS= read -r line; do
+                case "$line" in OK*) ok "${line#OK }" ;; *) info "$line" ;; esac
+            done <<< "$out"
+            ;;
+        1)
+            migration "direct speech calls found (the voice must come from qf-voice's config)"
+            while IFS= read -r line; do suggest "$line"; done <<< "$out"
+            record_migration "speech-guard"
+            info "report-only: call \`qf-voice [--id X] -- TEXT\` or scripts/qf-alert.sh, or allowlist in config/speech-guard-allow.txt"
+            ;;
+        *) info "speech guard couldn't run (rc $rc): ${out:-no output}" ;;
+    esac
+}
+
 # ── run ──────────────────────────────────────────────────────────────────────
 
 run_check embed-model
@@ -527,6 +549,7 @@ run_check invention-guard
 run_check action-guard
 run_check env-placeholders
 run_check keybindings
+run_check speech-guard
 
 # ── summary ──────────────────────────────────────────────────────────────────
 
