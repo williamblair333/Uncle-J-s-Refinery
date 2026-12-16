@@ -5,3 +5,4 @@
 /opt/proj/Uncle-J-s-Refinery
 /opt/proj/autark
 /opt/proj/write_well
+/opt/proj/partikus
