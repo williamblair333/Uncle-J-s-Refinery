@@ -32,6 +32,9 @@ def _no_live_ram_gate(monkeypatch, tmp_path):
     monkeypatch.setenv("RAM_GATE_OFF", "1")
     monkeypatch.setattr(cj.render_gpu, "STATE", tmp_path / "gpu-state")
     monkeypatch.setattr(cj.render_gpu, "docker", lambda *args: "")
+    # Don't read live /proc: a `just local-claude` session on the host would refuse every lease.
+    # The refusal itself is tested in test_render_gpu_local_claude.py.
+    monkeypatch.setattr(cj.render_gpu, "local_claude_active", lambda *a, **k: False)
 
 
 # ── comfy.sh ──────────────────────────────────────────────────────────────
@@ -415,6 +418,7 @@ import render_gpu as gpu
 gpu.STATE = Path(sys.argv[1])
 gpu.running = lambda name: True
 gpu.docker = lambda *args: None
+gpu.local_claude_active = lambda *a, **k: False
 with gpu.lease():
     (gpu.STATE / gpu.COMFY_PENDING).touch()
     os._exit(17)
