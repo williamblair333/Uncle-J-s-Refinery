@@ -928,6 +928,10 @@ def codex_logged_in() -> bool:
     return (Path.home() / ".codex" / "auth.json").is_file()
 
 
+CODEX_EDITS_NOTE = ("[ask_codex edits job] Your caller has done the pre-mortem for this job. Edit protected "
+                    "files with the apply_patch tool only; the guard checks the clearance.")
+
+
 def _write_surface_clearance(cwd: str) -> Path:
     """A per-job CALLER-CLEARED file scoped to cwd's worktree, the same shape ask_agy writes."""
     fd, name = tempfile.mkstemp(prefix="codex-surface-clear-", suffix=".json")
@@ -1087,6 +1091,9 @@ def run_codex(prompt: str, cwd: str | None = None, model: str | None = None,
         # this file at /run/agy-surface-clear.json and the Codex guard honours it for apply_patch.
         clear_file = _write_surface_clearance(cwd)
         env["AGY_SURFACE_CLEAR"] = str(clear_file)
+        # Codex's AGENTS.md sends it to the pre-mortem skill before a surface edit; this line,
+        # added by the server and not the prompt author, tells it the job is caller-cleared.
+        prompt = f"{CODEX_EDITS_NOTE}\n\n{prompt}"
     started = time.time()
     t = timeout or CODEX_TIMEOUT
     try:

@@ -1,0 +1,1 @@
+- Codex installer: `just codex-install` stops at "Refinery MCP markers enclose unrelated configuration" because Codex writes its own `[hooks.state]` tables inside the managed block of ~/.codex/config.toml. The guard and AGENTS.md copy before that step. Fix the installer to move foreign tables out of the block.

@@ -1,0 +1,1 @@
+- ask_codex edits jobs now start with a server-written `[ask_codex edits job]` line, and Codex's AGENTS.md tells it that such a job is caller-cleared: use apply_patch, skip the pre-mortem skill. Proven end to end: Codex patched scripts/ram_gate.py in a probe worktree.
