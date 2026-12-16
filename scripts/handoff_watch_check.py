@@ -82,10 +82,23 @@ def _entries(transcript: Path) -> list[dict]:
     return out
 
 
+# Background-task and Monitor events reach the transcript as user-type entries. They aren't William
+# talking, so a watch armed before one of them still counts (q119, 12-16 13:24 false positive).
+_NOTIFICATION_PREFIXES = ("<task-notification", "[SYSTEM NOTIFICATION")
+
+
+def _is_williams_message(entry: dict) -> bool:
+    from workaround_scan import _is_prompt, _texts
+    if not _is_prompt(entry):
+        return False
+    texts = _texts((entry.get("message") or {}).get("content"))
+    first = next((t for t in texts if t.strip()), "")
+    return not first.lstrip().startswith(_NOTIFICATION_PREFIXES)
+
+
 def _watch_armed(entries: list[dict]) -> bool:
     """A Monitor or background Bash naming the log, started after William's last message."""
-    from workaround_scan import _is_prompt
-    last = max((i for i, e in enumerate(entries) if _is_prompt(e)), default=-1)
+    last = max((i for i, e in enumerate(entries) if _is_williams_message(e)), default=-1)
     for entry in entries[last + 1:]:
         if entry.get("type") != "assistant":
             continue
