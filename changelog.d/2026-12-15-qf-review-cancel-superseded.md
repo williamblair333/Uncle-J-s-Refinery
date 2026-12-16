@@ -1,0 +1,1 @@
+- QF review workflow template: a per-PR concurrency group (`qf-review-<repository>-<PR>`, cancel-in-progress) cancels a PR's older review run when a new head is pushed, so the single qf-review runner only reviews heads that can still merge (q109).
