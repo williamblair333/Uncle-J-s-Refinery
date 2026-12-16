@@ -212,3 +212,38 @@ def test_installed_guard(configured, tmp_path, tool, command, cleared, reason):
         assert reason in result.stderr
     else:
         assert result.stderr == ""
+
+
+@pytest.mark.parametrize("tool,command,root_is_cwd,reason", [
+    ("apply_patch", "*** Add File: hooks/x.cfg\n+demo", True, None),
+    ("apply_patch", "*** Add File: hooks/x.cfg\n+demo", False, "without clearance"),
+    ("Bash", "touch hooks/x.cfg", True, "without clearance"),
+])
+def test_installed_guard_caller_clearance(configured, tmp_path, tool, command, root_is_cwd, reason):
+    """BACKLOG 2b (12-16): the ask_codex(edits=True) clearance covers apply_patch inside its
+    root only; shell writes to a surface still need an interactive token."""
+    home, source = configured
+    install(home, "--source", source)
+    entry = json.loads((home / "hooks.json").read_bytes())["hooks"]["PreToolUse"][0]
+    guard_dir = str(Path(shlex.split(entry["hooks"][0]["command"])[0]).parent)
+    work = tmp_path / "work"
+    work.mkdir()
+    root = work if root_is_cwd else tmp_path / "elsewhere"
+    root.mkdir(exist_ok=True)
+    clear = tmp_path / "clear.json"
+    clear.write_text(json.dumps({"status": "CALLER-CLEARED", "ts": int(time.time()), "root": str(root)}))
+    invocation = [sys.executable, "-B", "-c",
+                  "import sys; from pathlib import Path; sys.path.insert(0, sys.argv[1]); "
+                  "import codex_file_guard as guard; "
+                  "guard.policy.INTERACTIVE_TOKEN_PREFIX = sys.argv[3]; "
+                  "guard.policy.HEADLESS_TOKEN_PATH = Path(sys.argv[2]); "
+                  "sys.exit(guard.main())", guard_dir, str(clear), str(tmp_path / "no-token-")]
+    if tool == "apply_patch":
+        command = f"*** Begin Patch\n{command}\n*** End Patch\n"
+    result = subprocess.run(invocation, input=json.dumps({
+        "tool_name": tool, "tool_input": {"command": command},
+        "cwd": str(work), "session_id": "test-session",
+    }), text=True, capture_output=True)
+    assert result.returncode == (2 if reason else 0), result.stderr
+    if reason:
+        assert reason in result.stderr

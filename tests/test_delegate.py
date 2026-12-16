@@ -1410,3 +1410,33 @@ def test_agy_tool_limit_review_only(tmp_path, monkeypatch, task):
         assert options["max_tool_steps"] == 7
     else:
         assert "max_tool_steps" not in options
+
+
+def test_codex_edits_job_gets_its_own_surface_clearance_and_cleans_it(tmp_path, codex, monkeypatch):
+    """BACKLOG 2b (12-16): ask_codex(edits=True) clears surfaces the way ask_agy does."""
+    import time
+    from pathlib import Path
+    monkeypatch.setenv("AGY_SURFACE_CLEAR", "/tmp/caller-injected-clear.json")
+    monkeypatch.setattr(d.ask_agy, "snapshot_uncommitted", lambda cwd, dest, errors: [])
+    seen = {}
+
+    def run(cmd, **kw):
+        path = kw["env"].get("AGY_SURFACE_CLEAR")
+        seen["path"] = path
+        seen["data"] = json.loads(Path(path).read_text())
+        seen["mode"] = Path(path).stat().st_mode & 0o777
+        return Proc(CODEX_OK)
+
+    out = d.run_codex("edit", cwd=str(tmp_path), edits=True, run=run)
+    assert out["ok"]
+    assert seen["path"] != "/tmp/caller-injected-clear.json"
+    assert seen["data"]["status"] == "CALLER-CLEARED" and seen["mode"] == 0o400
+    assert seen["data"]["root"] and abs(seen["data"]["ts"] - time.time()) < 60
+    assert not Path(seen["path"]).exists()
+
+
+def test_codex_read_only_job_gets_no_clearance(tmp_path, codex, monkeypatch):
+    calls, runner = codex
+    monkeypatch.setenv("AGY_SURFACE_CLEAR", "/tmp/caller-injected-clear.json")
+    d.run_codex("look", cwd=str(tmp_path), run=runner(Proc(CODEX_OK)))
+    assert "AGY_SURFACE_CLEAR" not in calls[0][1]["env"]

@@ -209,14 +209,32 @@ def evaluate(payload):
     paths = PATCH_PATH.findall(command.replace("\r\n", "\n"))
     if not paths:
         return "Fail-closed: apply_patch contains no file paths"
+    # apply_patch also accepts the caller's clearance (12-16, BACKLOG 2b): ask_codex(edits=True)
+    # writes it per job and the jail ro-binds it at /run, where neither jailed nor host Codex can
+    # write. Claude grants it by asking for edits, as with ask_agy. Shell writes stay interactive-only.
     for path in paths:
         reason = policy._check_path(
             "edit_file", path.strip(), cwd, rules, protected, surfaces, session,
             interactive_only=True,
         )
+        if reason and reason.startswith(SURFACE_DENIAL) and _caller_cleared(path.strip(), cwd):
+            continue
         if reason:
             return reason
     return None
+
+
+SURFACE_DENIAL = "Blocked write to surface "
+
+
+def _caller_cleared(path, cwd):
+    """True when the job's caller clearance covers every form of path (its root is the scope)."""
+    try:
+        candidates = policy._candidate_paths(path, cwd, require_cwd_for_relative=True)
+    except ValueError:
+        return False
+    now = time.time()
+    return bool(candidates) and all(policy._headless_clearance_miss(c, now) is None for c in candidates)
 
 
 def main():
