@@ -30,6 +30,19 @@ or wired while the doctor said OK; this check closes that (q116).
 - By hand: `ls -l ~/.claude/hooks/discipline/<hook>` shows a link into this checkout, and
   `grep -c 'hooks/discipline/<hook>' ~/.claude/settings.json` prints 1 or more.
 - Browser: none; these are local files.
+- After an installer change (re-run on a live host must change nothing). Before:
+
+  ```bash
+  mkdir -p /tmp/hooks-check && cp ~/.claude/settings.json /tmp/hooks-check/settings.before.json && (cd ~/.claude/hooks/discipline && for f in *; do printf '%s -> %s\n' "$f" "$(readlink "$f")"; done) > /tmp/hooks-check/links.before
+  ```
+
+  Run `bash install-reliability.sh`, then after:
+
+  ```bash
+  (cd ~/.claude/hooks/discipline && for f in *; do printf '%s -> %s\n' "$f" "$(readlink "$f")"; done) > /tmp/hooks-check/links.after && cmp /tmp/hooks-check/settings.before.json ~/.claude/settings.json && cmp /tmp/hooks-check/links.before /tmp/hooks-check/links.after && jq -e '[.hooks.PreToolUse[]?.hooks[]?.command, .hooks.Stop[]?.hooks[]?.command] | group_by(.) | map(select(length > 1)) | length == 0' ~/.claude/settings.json && bash scripts/refinery-doctor.sh --check discipline-hooks
+  ```
+
+  Pass: both `cmp` silent, jq prints `true`, the doctor prints `OK`. Exit 0 overall.
 
 ### Undo
 - One hook: delete its entry from `~/.claude/settings.json` (keep a copy first: `cp ~/.claude/settings.json
