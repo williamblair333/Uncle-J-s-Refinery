@@ -24,7 +24,8 @@ import time
 DEFAULT_PLAN = Path(__file__).resolve().parents[1] / "review/quality-framework/FINISH-PLAN.md"
 STALE_HOURS = 24
 DAY_RE = re.compile(r"^(?:(\d{4})-)?(\d{2})-(\d{2})$")
-DONE_RE = re.compile(r"\bDONE\b|✅|✓|~~|\[x\]", re.IGNORECASE)
+# Upper-case DONE only, so step text like "once MC is done" is not a mark; "NOT DONE" is not done.
+DONE_RE = re.compile(r"(?<!NOT )\bDONE\b|✅|✓|~~|\[[xX]\]")
 
 
 def _row_date(cell: str, today: dt.date) -> dt.date | None:
@@ -32,12 +33,19 @@ def _row_date(cell: str, today: dt.date) -> dt.date | None:
     if not m:
         return None
     year, month, day = m.group(1), int(m.group(2)), int(m.group(3))
-    try:
-        if year:
+    if year:
+        try:
             return dt.date(int(year), month, day)
-        # No year: take the year that puts the day closest to today (on 12-30, 01-02 is next year).
-        options = [dt.date(today.year + d, month, day) for d in (-1, 0, 1)]
-    except ValueError:
+        except ValueError:
+            return None
+    # No year: take the year that puts the day closest to today (on 12-30, 01-02 is next year).
+    options = []
+    for y in (today.year - 1, today.year, today.year + 1):
+        try:
+            options.append(dt.date(y, month, day))
+        except ValueError:  # 02-29 outside a leap year
+            pass
+    if not options:
         return None
     return min(options, key=lambda d: abs((d - today).days))
 
@@ -46,7 +54,7 @@ def parse_rows(text: str, today: dt.date) -> list[tuple[dt.date, str, bool]]:
     rows = []
     for line in text.splitlines():
         s = line.strip()
-        if not s.startswith("|"):
+        if "|" not in s:
             continue
         cells = [c.strip() for c in s.strip("|").split("|")]
         day = _row_date(cells[0], today)
@@ -74,11 +82,12 @@ def check(plan: Path, today: dt.date, now: float) -> tuple[list[str], bool]:
     for day, step in todays:
         lines.append(f"QF FINISH-PLAN TODAY (William): {day:%m-%d} {step}")
     if not todays:
-        future = sorted((d, s) for d, s, done in rows if d > today and not done)
+        # sorted() is stable: rows on the same day keep the plan's order.
+        future = sorted(((d, s) for d, s, done in rows if d > today and not done), key=lambda r: r[0])
         if future:
             lines.append(f"QF FINISH-PLAN NEXT: {future[0][0]:%m-%d} {future[0][1]} (no William step today)")
         else:
-            lines.append("QF FINISH-PLAN: no undone dated rows; rewrite the plan for the next stage")
+            lines.append("QF FINISH-PLAN: no undone rows dated today or later; add the next dated steps")
     return lines, bad
 
 
@@ -90,7 +99,10 @@ def main(argv: list[str] | None = None) -> int:
     a = ap.parse_args(argv)
     if a.hook and not a.plan.parent.is_dir():
         return 0
-    lines, bad = check(a.plan, a.today or dt.date.today(), time.time())
+    try:
+        lines, bad = check(a.plan, a.today or dt.date.today(), time.time())
+    except OSError as e:  # a directory, unreadable file or vanished path: report, never break a hook
+        lines, bad = [f"QF FINISH-PLAN UNREADABLE: {a.plan} ({e.__class__.__name__})"], True
     print("\n".join(lines))
     return 0 if a.hook else int(bad)
 

@@ -98,6 +98,54 @@ def test_year_wrap_january_row_is_future_in_december(tmp_path):
     assert "NEXT" in r.stdout and "01-02" in r.stdout
 
 
+def _plan(tmp_path, body):
+    p = tmp_path / "FINISH-PLAN.md"
+    p.write_text("| day | step | unblocks |\n|---|---|---|\n" + body)
+    return p
+
+
+def test_leap_day_row_is_parsed(tmp_path):
+    r = run(_plan(tmp_path, "| 02-29 | L1: leap step | L |\n"), today="2024-03-01")
+    assert "OVERDUE" in r.stdout and "L1" in r.stdout
+    assert r.returncode == 1
+
+
+def test_not_done_is_not_done(tmp_path):
+    r = run(_plan(tmp_path, "| 12-16 | R1: review | NOT DONE |\n"))
+    assert "OVERDUE" in r.stdout and r.returncode == 1
+
+
+def test_lowercase_done_in_step_text_is_not_a_mark(tmp_path):
+    r = run(_plan(tmp_path, "| 12-16 | R2: run once MC is done | X |\n"))
+    assert "OVERDUE" in r.stdout
+
+
+def test_table_without_leading_pipes(tmp_path):
+    p = tmp_path / "FINISH-PLAN.md"
+    p.write_text("day | step\n--- | ---\n12-16 | R3: no-pipe row\n")
+    r = run(p)
+    assert "OVERDUE" in r.stdout and "R3" in r.stdout
+
+
+def test_same_day_next_keeps_plan_order(tmp_path):
+    r = run(_plan(tmp_path, "| 12-18 | Z review | Z |\n| 12-18 | A approval | A |\n"))
+    nxt = [l for l in r.stdout.splitlines() if "NEXT" in l]
+    assert nxt and "Z review" in nxt[0]
+
+
+def test_only_overdue_rows_no_contradiction(tmp_path):
+    r = run(_plan(tmp_path, "| 12-16 | R4: late | X |\n"))
+    assert "OVERDUE" in r.stdout
+    assert "no undone dated rows" not in r.stdout
+
+
+def test_hook_mode_survives_unreadable_plan(tmp_path):
+    r = subprocess.run([sys.executable, str(SCRIPT), "--hook", "--plan", str(tmp_path)],
+                       capture_output=True, text=True, timeout=30)
+    assert r.returncode == 0
+    assert "QF FINISH-PLAN" in r.stdout
+
+
 def test_hook_mode_silent_when_qf_dir_absent(tmp_path):
     r = run(tmp_path / "nope" / "FINISH-PLAN.md", extra=("--hook",))
     assert r.returncode == 0
