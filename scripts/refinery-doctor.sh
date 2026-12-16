@@ -535,6 +535,74 @@ check_speech_guard() {
     esac
 }
 
+# Every hooks/discipline/*.sh (minus config/discipline-hooks-unwired.txt) must be linked into
+# ~/.claude/hooks/discipline and named in settings.json. 12-16: handoff-watch-check.sh was merged but never
+# linked or wired, and doctor said OK (q116). --fix runs the installer's own code, install-discipline-hooks.sh.
+# Where the installer wires each hook: "<hook> <Event>" for every `.hooks.<Event> += [` block naming it.
+_discipline_events() {
+    awk 'match($0, /\.hooks\.[A-Za-z]+ \+=/) { ev = substr($0, RSTART + 7, RLENGTH - 10) }
+         match($0, /hooks\/discipline\/[A-Za-z0-9_.-]+\.sh/) { print substr($0, RSTART + 17, RLENGTH - 17), ev }' \
+        "$1" | sort -u
+}
+
+_discipline_gaps() {
+    local hooks_dir="$1" claude="$2" unwired_file="$3" installer="$4" skip map f name ev events
+    skip=$(sed 's/#.*//' "$unwired_file" 2>/dev/null | awk 'NF { print $1 }')
+    map=$(_discipline_events "$installer")
+    for f in "$hooks_dir"/*.sh; do
+        [[ -f "$f" ]] || continue
+        name=$(basename "$f")
+        grep -qxF -- "$name" <<< "$skip" && continue
+        [[ -e "$claude/hooks/discipline/$name" ]] || printf '%s: not linked\n' "$name"
+        events=$(awk -v n="$name" '$1 == n { print $2 }' <<< "$map")
+        if [[ -z "$events" ]]; then   # the installer has no block for it: wired anywhere is all we can check
+            grep -qF -- "hooks/discipline/$name" "$claude/settings.json" 2>/dev/null || printf '%s: not wired\n' "$name"
+            continue
+        fi
+        # Codex r1 on #766: a raw grep passed a guard wired under the wrong event. Check each expected event.
+        for ev in $events; do
+            jq -e --arg ev "$ev" --arg n "hooks/discipline/$name" \
+                '[.hooks[$ev][]?.hooks[]?.command // ""] | any(contains($n))' "$claude/settings.json" >/dev/null 2>&1 \
+                || printf '%s: not wired under %s\n' "$name" "$ev"
+        done
+    done
+}
+
+check_discipline_hooks() {
+    step "discipline-hooks — every hooks/discipline/*.sh linked into ~/.claude/hooks/discipline and wired"
+    local repo hooks_dir claude unwired_file installer gaps line out rc=0
+    repo="$(cd "$SCRIPT_DIR/.." && pwd)"
+    hooks_dir="${DISCIPLINE_HOOKS_DIR:-$repo/hooks/discipline}"
+    claude="${CLAUDE_HOME:-$HOME/.claude}"
+    unwired_file="$repo/config/discipline-hooks-unwired.txt"
+    installer="$repo/scripts/install-discipline-hooks.sh"
+    gaps=$(_discipline_gaps "$hooks_dir" "$claude" "$unwired_file" "$installer")
+    if [[ -z "$gaps" ]]; then
+        ok "all discipline hooks linked and wired (intentionally unwired: config/discipline-hooks-unwired.txt)"
+        return
+    fi
+    migration "$(grep -c . <<< "$gaps") discipline hook gap(s)"
+    while IFS= read -r line; do suggest "$line"; done <<< "$gaps"
+    record_migration "discipline-hooks"
+    if [[ "$FIX_MODE" != true ]]; then
+        suggest "run: $0 --fix --check discipline-hooks   # or: bash $repo/scripts/install-discipline-hooks.sh"
+        return
+    fi
+    out=$(bash "$installer" 2>&1) || rc=$?
+    if [[ "$rc" -ne 0 ]]; then   # Codex r1 on #766: never FIXED after a failed installer (e.g. fail-closed step)
+        printf '    FAILED  install-discipline-hooks.sh exited %s: %s\n' "$rc" "$(tail -n 3 <<< "$out" | tr '\n' ' ')" >&2
+        return
+    fi
+    gaps=$(_discipline_gaps "$hooks_dir" "$claude" "$unwired_file" "$installer")
+    if [[ -z "$gaps" ]]; then
+        fixed "linked and wired by scripts/install-discipline-hooks.sh"
+        return
+    fi
+    while IFS= read -r line; do
+        info "$line — install-discipline-hooks.sh does not wire it: add its block there, or list it in config/discipline-hooks-unwired.txt with the reason"
+    done <<< "$gaps"
+}
+
 # ── run ──────────────────────────────────────────────────────────────────────
 
 run_check embed-model
@@ -550,6 +618,7 @@ run_check action-guard
 run_check env-placeholders
 run_check keybindings
 run_check speech-guard
+run_check discipline-hooks
 
 # ── summary ──────────────────────────────────────────────────────────────────
 

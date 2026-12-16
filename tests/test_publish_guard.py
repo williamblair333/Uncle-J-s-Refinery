@@ -164,8 +164,9 @@ def test_judge_crash_falls_back_to_regex(lab, tmp_path):
 
 
 def test_install_wiring_is_idempotent(tmp_path):
-    """install-reliability.sh's publish-guard block adds one entry, and a second run adds none."""
-    text = (REPO / "install-reliability.sh").read_text(encoding="utf-8")
+    """The installer's publish-guard block adds one entry, and a second run adds none.
+    The block lives in scripts/install-discipline-hooks.sh, which install-reliability.sh sources (q116)."""
+    text = (REPO / "scripts/install-discipline-hooks.sh").read_text(encoding="utf-8")
     start = text.index("_pubguard_already=$(")
     end = text.index("\n", text.index('ok "publish-guard PreToolUse hook already wired')) + 1
     block = text[start:end] + "        fi\n"

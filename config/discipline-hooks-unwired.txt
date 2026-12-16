@@ -1,0 +1,5 @@
+# hooks/discipline/*.sh that scripts/install-discipline-hooks.sh deliberately does not wire into settings.json.
+# `just doctor` (check discipline-hooks) skips these; every other hook there must be linked and wired.
+# One per line: the file name, then # and the reason. tests/test_doctor_discipline_hooks.py checks each entry.
+chance-check.sh         # failed its bench (2 of 3 flags real); bench only, not wired (HANDOFF 2026-12, CHANGELOG)
+pipe-to-shell-guard.sh  # wired by scripts/repoint-pipe-guard.sh, not by the discipline installer
