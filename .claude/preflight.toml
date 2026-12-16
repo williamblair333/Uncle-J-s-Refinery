@@ -1,7 +1,10 @@
 [[gate]]
 id = "push-runs-tests"
-# Match at command boundaries, including common wrappers and git -C.
-match = '(?:^|(?<=[;\n&|(]))\s*(?:(?:env|command|[A-Za-z_]\w*=(?:"[^"]*"|\x27[^\x27]*\x27|[^\s;&|()]*))[ \t]+)*git\s+(?:-C\s+(?:"[^"]*"|\x27[^\x27]*\x27|[^\s;&|()]+)\s+)*push(?=$|[\s;&|()])(?!(?:[ \t]+[^\s;&|()]+)*?[ \t]+--help(?=$|[\s;&|()]))'
+# Match at command boundaries, including common wrappers (env, command, exec, nohup, time, timeout N, VAR=x) and
+# any git global options before the subcommand (-C X, -c k=v, --opt, --opt=X, --opt X, -p), and `push` written as
+# "push", 'push' or \push (q121). `push ... --help` is not a push; a `#` word starts a comment, so `# --help` after
+# a push doesn't excuse it. Not covered: git aliases for push (no regex can see them) and `bash -c "git push"`.
+match = '(?:^|(?<=[;\n&|(]))\s*(?:(?:env|command|exec|nohup|time|timeout[ \t]+[\d.]+[smhd]?|[A-Za-z_]\w*=(?:"[^"]*"|\x27[^\x27]*\x27|[^\s;&|()]*))[ \t]+)*git(?:\s+(?:-[Cc][ \t]+(?:"[^"]*"|\x27[^\x27]*\x27|[^\s;&|()]+)|--[A-Za-z][\w-]*(?:=(?:"[^"]*"|\x27[^\x27]*\x27|[^\s;&|()]+)|[ \t]+(?:"[^"]*"|\x27[^\x27]*\x27|[^\s;&|()]+))?|-[A-Za-z]))*\s+(?:\\?push|"push"|\x27push\x27)(?=$|[\s;&|()])(?!(?:[ \t]+[^\s;&|()#][^\s;&|()]*)*?[ \t]+--help(?=$|[\s;&|()]))'
 # PreToolUse sees the checkout before this Bash call runs. Only permit a literal directory
 # change before pushing so an earlier command cannot change what the gate checked.
 allowed_prefix = '\s*(?:(?:cd|pushd)[ \t]+(?:--[ \t]+)?(?:"[^"$`\\]*"|\x27[^\x27]*\x27|[\w./~-]+)[ \t]*(?:&&|;|\n)\s*)?'

@@ -217,6 +217,8 @@ def deny(reason: str, session: str, what: str) -> None:
 _DIRECTORY = r"""(?:"([^"]+)"|'([^']+)'|([^\s;&|()'"]+))"""
 _CD = re.compile(r"(?:^|[;\n&|(])\s*(?:cd|pushd)[ \t]+(?:--[ \t]+)?" + _DIRECTORY)
 _DASH_C = re.compile(r"(?:^|\s)-C[ \t]+" + _DIRECTORY)
+_CHAIN_C = re.compile(r"[ \t]+-C[ \t]+" + _DIRECTORY)
+_CHAIN_OTHER = re.compile(r"""[ \t]+(?:-c[ \t]+(?:"[^"]*"|'[^']*'|[^\s;&|()]+)|--[A-Za-z][\w-]*(?:=\S+)?|-[A-Za-z])""")
 
 
 def command_dirs(command: str, cwd: str) -> list[str]:
@@ -227,6 +229,22 @@ def command_dirs(command: str, cwd: str) -> list[str]:
         for m in rx.finditer(command):
             p = m.group(1) or m.group(2) or os.path.expanduser(m.group(3))
             dirs.append(p if os.path.isabs(p) else os.path.join(cwd, p))
+    # q121: git applies several -C options in order (`git -C /base/a -C ../g` lands in /base/g), so each
+    # git invocation's -C chain is also resolved step by step. Other global options between them are skipped.
+    for g in re.finditer(r"\bgit\b", command):
+        pos, base = g.end(), cwd
+        while True:
+            m = _CHAIN_C.match(command, pos)
+            if m is not None:
+                p = m.group(1) or m.group(2) or os.path.expanduser(m.group(3))
+                base = p if os.path.isabs(p) else os.path.join(base, p)
+                dirs.append(base)
+                pos = m.end()
+                continue
+            m = _CHAIN_OTHER.match(command, pos)
+            if m is None:
+                break
+            pos = m.end()
     return dirs
 
 
