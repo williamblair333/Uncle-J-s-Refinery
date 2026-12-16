@@ -145,14 +145,21 @@ def search(query: str, limit: int = 10, run=None) -> list:
 
 
 def latest_release(full_name: str, run=_gh):
-    """published_at of the latest release, or None (no releases, or gh failed)."""
+    """published_at of the latest release; "" when the repo has none (HTTP 404); None when gh failed.
+
+    The caller retries a None on its next run and treats "" as a checked answer (q114).
+    """
     rc, out = run(["api", f"repos/{full_name}/releases/latest"])
-    if rc != 0:
-        return None
     try:
-        return json.loads(out).get("published_at") or None
-    except (ValueError, AttributeError):
+        body = json.loads(out)
+    except ValueError:
         return None
+    if not isinstance(body, dict):
+        return None
+    if rc != 0:
+        # gh api prints the error body on stdout: {"message": "Not Found", "status": "404"}.
+        return "" if str(body.get("status")) == "404" else None
+    return body.get("published_at") or ""
 
 
 def readme(full_name: str, run=_gh) -> str:

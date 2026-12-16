@@ -1,0 +1,1 @@
+- 2026-12-16 QF q114: scout watchlist stamps `watch_checked` only after a successful `latest_release` (None = gh failed, retried next run; "" = no releases, stamped). BACKLOG q114 can be ticked once merged.

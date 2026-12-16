@@ -87,6 +87,16 @@ def test_latest_release_date_and_none():
     assert gh.latest_release("a/b", run=_runner(1, "")) is None
 
 
+def test_latest_release_404_means_no_releases_not_failure():
+    # q114: gh api prints the 404 body on stdout (checked with real gh 12-16). "No releases" is an answer
+    # (""), a failed call (rate limit, network, 5xx) is None so the caller retries instead of waiting a week.
+    not_found = {"message": "Not Found", "status": "404"}
+    assert gh.latest_release("a/b", run=_runner(1, not_found)) == ""
+    assert gh.latest_release("a/b", run=_runner(1, {"message": "API rate limit exceeded", "status": "403"})) is None
+    assert gh.latest_release("a/b", run=_runner(1, "not json")) is None
+    assert gh.latest_release("a/b", run=_runner(0, {"draft": False})) == ""
+
+
 def test_search_failure_is_empty():
     assert gh.search("x", run=_runner(1, "")) == []
 

@@ -282,8 +282,10 @@ def step_watchlist(paths, deps, inv, answers, queue, pending):
         last = e.get("watch_checked")
         if last and deps.now - store._parse_ts(last) < WATCH_EVERY:
             continue
-        e["watch_checked"] = _ts(deps.now)
         released = deps.latest_release(e.get("full_name", ""))
+        if released is None:
+            continue  # gh failed (rate limit, network): unstamped, so the next run retries (q114)
+        e["watch_checked"] = _ts(deps.now)
         if not released or released <= e.get("answered_at", ""):
             continue
         facts = deps.facts(e["full_name"])

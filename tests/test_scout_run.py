@@ -228,6 +228,38 @@ def test_watchlist_skips_when_no_new_release_and_checks_weekly(tmp_path):
     assert fake.sent == [] and calls == ["o/r5"]
 
 
+def test_watchlist_failed_release_lookup_retries_next_run(tmp_path):
+    # q114: a failed lookup (None) must not stamp watch_checked, or the repo is skipped for 7 days.
+    paths = setup(tmp_path)
+    store.save_answers(paths.answers, {"finds": {"5": {
+        "full_name": "o/r5", "rung": 1, "answer": "maybe",
+        "answered_at": "2026-10-01T00:00:00Z"}}})
+    calls = []
+    fake = Fake(repos=[F(5)])
+    deps = fake.deps()
+    deps.latest_release = lambda name: calls.append(name) or None
+    run.run_once(paths, deps, "INV")
+    assert "watch_checked" not in store.load_answers(paths.answers)["finds"]["5"]
+    run.run_once(paths, deps, "INV")
+    assert calls == ["o/r5", "o/r5"]
+
+
+def test_watchlist_no_releases_is_checked_weekly(tmp_path):
+    # "" = the repo has no releases: a real answer, stamped, not re-asked until next week.
+    paths = setup(tmp_path)
+    store.save_answers(paths.answers, {"finds": {"5": {
+        "full_name": "o/r5", "rung": 1, "answer": "maybe",
+        "answered_at": "2026-10-01T00:00:00Z"}}})
+    calls = []
+    fake = Fake(repos=[F(5)])
+    deps = fake.deps()
+    deps.latest_release = lambda name: calls.append(name) or ""
+    run.run_once(paths, deps, "INV")
+    run.run_once(paths, deps, "INV")
+    assert fake.sent == [] and calls == ["o/r5"]
+    assert store.load_answers(paths.answers)["finds"]["5"]["watch_checked"]
+
+
 def test_handoff_marks_model_text_untrusted_and_strips_commands(tmp_path):
     # Review I3: the hand-off is read by a session with tools.
     paths = setup(tmp_path)
