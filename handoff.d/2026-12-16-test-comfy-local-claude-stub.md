@@ -1,0 +1,1 @@
+- `tests/test_comfy.py` stubs `render_gpu.local_claude_active()` (autouse fixture + the child-process lock test). Wider sweep for tests reading live host state: QF BACKLOG q115.

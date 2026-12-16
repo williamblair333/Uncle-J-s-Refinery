@@ -1,0 +1,1 @@
+- Tests: `tests/test_comfy.py` no longer fails on a host running `just local-claude`; it stubs `render_gpu.local_claude_active()` instead of scanning live process environments.
