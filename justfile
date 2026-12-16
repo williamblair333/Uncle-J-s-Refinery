@@ -219,6 +219,10 @@ scout *args:
 scout-status:
     python3 scripts/scout/run.py status
 
+# repo scout on the agent account: update branch scout-auto, run scout, push it as the scout AGit PR
+scout-cycle:
+    python3 scripts/scout/publish.py cycle
+
 # offline copies of both venvs + their Pythons: just wheelhouse build|verify|restore <venv> <dest>|cron
 [positional-arguments]
 wheelhouse *args:

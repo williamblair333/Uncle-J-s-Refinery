@@ -33,6 +33,7 @@ For operators setting up, checking, or removing the Refinery’s quality-framewo
 - [handoff-watch-check Stop hook](#handoff-watch-check-stop-hook)
 - [Memweave WAL](#memweave-wal)
 - [Telegram work spool](#telegram-work-spool)
+- [Repo scout on the agent account](#repo-scout-on-the-agent-account)
 - [Invention guard](#invention-guard)
 - [RAM gate](#ram-gate)
 - [Project retirement](#project-retirement)
@@ -1187,6 +1188,50 @@ Each run can write up to 8 MiB across all destinations. A dream written to both 
 Run `bash scripts/dream-pull.sh` by hand and check `state/dream-pull.log` for copy counts and refusal details. Refusals generate one summary alert per run. A refused source directory counts as one refusal. Alert commands have a 30-second timeout. A run that finds the log locked records a skip and exits 0. A missing or stale dream exits 1 and triggers a separate alert once per local calendar day. To pause copying, add a line containing `dream-pull` to `state/disabled-features`.
 
 To undo the installation, run `crontab -e` as bill and remove the line ending in `# dream-pull`.
+
+## Repo scout on the agent account
+
+### Runbook
+
+On the agent account the repo scout doesn't write into a shared checkout. It works in its own clone on a branch, `scout-auto`, and sends its finds and answers to main through one pull request. The PR is opened by agent-bot with an AGit push, the same way as the tier PRs. `scripts/scout/publish.py cycle` does the three steps:
+
+1. **Prepare.** Fetch `origin/main` and check out `scout-auto`. A new branch, or one whose tip is already in main (its PR was merged), starts again from `origin/main`. Otherwise the branch is rebased onto `origin/main`, so finds and answers not merged yet carry over. A rebase conflict is aborted and the cycle stops before scout runs.
+2. **Run scout** (`scripts/scout/run.py run`), which writes `scout/answers.json` and its find and handoff pages.
+3. **Publish.** Every changed path must be `scout/answers.json`, `scout/finds/<slug>.md` or `scout/handoffs/<slug>.md`. Anything else stops the cycle without pushing. The changes are committed, and the branch is pushed with `git push origin HEAD:refs/for/main -o topic=scout-auto -o title=... -o description=... -o force-push=true`. Every cycle updates the same PR until William merges it.
+
+Before the push, the cycle checks the whole outgoing range again: every file that differs from `origin/main` must be on the allowlist and be a plain file (mode 100644, no symlink, no deletion). Git runs with no repo hooks (`core.hooksPath=/dev/null`) and no fsmonitor.
+
+**Threat model.** The agent account runs main's code by design, like auto-maintain. Main is protected, and a compromised main is out of scope. The cycle keeps scout's inputs (GitHub data, model output) from reaching anything but scout's own files. Accepted: a rebase can drop a scout commit whose change main already has; `answers.json` rebuilds on the next run. **Not yet proven:** that `-o force-push=true` updates an existing AGit PR in place (qf-canary #21 proved only a first AGit push). The go-live root script proves it first: its check mode, run as agent, pushes one commit to a qf-canary topic, then a rewritten commit to the same topic with `-o force-push=true`. It passes only if exactly one open PR has that topic and its head is the second commit. Then it closes that PR unmerged. If the check fails, the script refuses to swap the cron line. (Claude sessions can't run this check: the push guard reads an AGit push as a push to main, BACKLOG q118.)
+
+#### Get inputs
+
+- The agent account, with agent-bot's Gitea credential in its git credential store (the same one #2 and #4 use).
+- A **dedicated** clone of the Refinery for scout. Never point the cycle at agent's shared work clone: the cycle leaves it on `scout-auto`, which would break the jobs that expect `main`.
+- The Telegram and GitHub settings scout already reads (`TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` from the environment or `<clone>/.env`; `gh` on PATH).
+- Telegram taps: scout reads `<clone>/state/scout-callbacks.jsonl` unless `UJ_STATE_DIR` is set. The gateway writes that file under its own checkout, so the move to agent comes after the gateway runs as agent and writes into this clone's `state/` (or is pointed at it).
+
+#### Install
+
+By hand, as agent:
+
+1. `git clone http://<gitea>/bill/Uncle-J-s-Refinery.git ~/scout-clone`
+2. `cd ~/scout-clone && just scout-cycle` once, and check that it prints `publish: pushed` or `publish: nothing`.
+3. Add one cron line for agent: `15 4 * * * cd $HOME/scout-clone && PATH=/usr/local/bin:/usr/bin:/bin python3 scripts/scout/publish.py cycle >> $HOME/scout-clone/state/scout.log 2>&1`.
+4. Remove bill's `uncle-j-repo-scout` line, so only one account runs scout.
+
+The root script that does steps 3 and 4 for William comes later. It runs after the gateway moves, and its check mode includes the qf-canary AGit double-push proof above.
+
+#### Configure
+
+`publish.py cycle --repo <dir>` picks the clone; the default is the clone the script runs from. The kill switch is scout's own `uncle-j-repo-scout` tag in `disabled-features`: a switched-off cycle exits 0 without touching git. Only one cycle runs at a time (a lock in the clone's git directory); a second exits 1 and logs `publish: another cycle is running; skipped`. Failures are logged to `scout.log` with a `publish:` prefix, and the cycle exits 1.
+
+#### Verify
+
+`python3 -m pytest tests/test_scout_publish.py` runs the cycle against a local bare repo. On the real clone: `git -C ~/scout-clone log --oneline origin/main..scout-auto` lists the commits waiting in the scout PR, and Gitea shows one open PR from agent-bot with topic `scout-auto`.
+
+#### Undo
+
+Put `uncle-j-repo-scout` in `disabled-features`, or remove agent's cron line, and restore bill's line from `features/repo-scout/install.sh`. Close the scout PR in Gitea if it's open. Run `git -C ~/scout-clone checkout main` to leave the branch; delete `~/scout-clone` when it's no longer wanted.
 
 ## Telegram work spool
 
