@@ -1201,7 +1201,7 @@ On the agent account the repo scout doesn't write into a shared checkout. It wor
 
 Before the push, the cycle checks the whole outgoing range again: every file that differs from `origin/main` must be on the allowlist and be a plain file (mode 100644, no symlink, no deletion). Git runs with no repo hooks (`core.hooksPath=/dev/null`) and no fsmonitor.
 
-**Threat model.** The agent account runs main's code by design, like auto-maintain. Main is protected, and a compromised main is out of scope. The cycle keeps scout's inputs (GitHub data, model output) from reaching anything but scout's own files. Accepted: a rebase can drop a scout commit whose change main already has; `answers.json` rebuilds on the next run. **Not yet proven:** that `-o force-push=true` updates an existing AGit PR in place (qf-canary #21 proved only a first AGit push). Prove it on qf-canary before this goes live.
+**Threat model.** The agent account runs main's code by design, like auto-maintain. Main is protected, and a compromised main is out of scope. The cycle keeps scout's inputs (GitHub data, model output) from reaching anything but scout's own files. Accepted: a rebase can drop a scout commit whose change main already has; `answers.json` rebuilds on the next run. **Not yet proven:** that `-o force-push=true` updates an existing AGit PR in place (qf-canary #21 proved only a first AGit push). The go-live root script proves it first: its check mode, run as agent, pushes one commit to a qf-canary topic, then a rewritten commit to the same topic with `-o force-push=true`. It passes only if exactly one open PR has that topic and its head is the second commit. Then it closes that PR unmerged. If the check fails, the script refuses to swap the cron line. (Claude sessions can't run this check: the push guard reads an AGit push as a push to main, BACKLOG q118.)
 
 #### Get inputs
 
@@ -1219,7 +1219,7 @@ By hand, as agent:
 3. Add one cron line for agent: `15 4 * * * cd $HOME/scout-clone && PATH=/usr/local/bin:/usr/bin:/bin python3 scripts/scout/publish.py cycle >> $HOME/scout-clone/state/scout.log 2>&1`.
 4. Remove bill's `uncle-j-repo-scout` line, so only one account runs scout.
 
-The root script that does steps 3 and 4 for William comes later. It runs after the gateway moves.
+The root script that does steps 3 and 4 for William comes later. It runs after the gateway moves, and its check mode includes the qf-canary AGit double-push proof above.
 
 #### Configure
 

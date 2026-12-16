@@ -20,7 +20,8 @@ main is out of scope (this code can't defend against its own replacement). The c
 scout's inputs (GitHub data, model output) reaching anything but scout's own files. Accepted: a rebase
 can drop a scout commit whose change main already has (cherry-pick); answers.json rebuilds on the next
 run. Not yet proven: that `-o force-push=true` updates an existing AGit PR in place (qf-canary #21
-proved only a first AGit push); prove it on qf-canary before this goes live.
+proved only a first AGit push); the go-live root script's check mode proves it on qf-canary
+(a double push on one topic must leave one PR with the second head) and refuses to go live otherwise.
 
 Usage: publish.py cycle [--repo DIR]   (also: prepare, publish)
 """
