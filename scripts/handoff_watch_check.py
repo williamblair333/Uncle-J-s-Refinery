@@ -96,21 +96,65 @@ def _is_williams_message(entry: dict) -> bool:
     return not first.lstrip().startswith(_NOTIFICATION_PREFIXES)
 
 
+# q122: how a watch's task id reaches the transcript, and how its end does.
+_STARTED_ID = re.compile(r"Monitor started \(task ([A-Za-z0-9_-]+)|running in background with ID: ([A-Za-z0-9_-]+)")
+# One segment per notification: its id, then everything up to the next id, so two notifications in one entry
+# never lend each other an end marker.
+_NOTICE = re.compile(r"<task-id>([A-Za-z0-9_-]+)</task-id>(.*?)(?=<task-id>|\Z)", re.DOTALL)
+_ENDED = re.compile(r"<status>(?:completed|failed|killed|stopped|cancelled|canceled|timed[_ ]?out)</status>"
+                    r"|\[Monitor expired|Monitor stopped")
+
+
+def _content_text(content) -> str:
+    if isinstance(content, str):
+        return content
+    parts = []
+    for block in content or []:
+        if isinstance(block, dict):
+            inner = block.get("text") if block.get("type") == "text" else block.get("content")
+            parts.append(_content_text(inner) if inner is not None else "")
+    return "\n".join(parts)
+
+
 def _watch_armed(entries: list[dict]) -> bool:
-    """A Monitor or background Bash naming the log, started after William's last message."""
+    """A live Monitor or background Bash naming the log, started after William's last message.
+
+    Live (q122, 12-16 15:4x): no later notification ends its task (Monitor expired, a <status> of completed/failed/
+    killed/stopped, or a TaskStop on its id). A watch whose task id can't be read still counts, as before."""
     last = max((i for i, e in enumerate(entries) if _is_williams_message(e)), default=-1)
+    watches: list[dict] = []
+    ended: set[str] = set()
     for entry in entries[last + 1:]:
-        if entry.get("type") != "assistant":
+        content = (entry.get("message") or {}).get("content")
+        if entry.get("type") == "assistant":
+            for block in content or []:
+                if not isinstance(block, dict) or block.get("type") != "tool_use":
+                    continue
+                inp = block.get("input") or {}
+                if block.get("name") == "TaskStop":
+                    ended.add(str(inp.get("task_id") or inp.get("shell_id") or ""))
+                    continue
+                watch = block.get("name") == "Monitor" or (
+                    block.get("name") == "Bash" and inp.get("run_in_background") is True)
+                if watch and LOG_NAME in json.dumps(inp):
+                    watches.append({"use": block.get("id"), "task": None})
             continue
-        for block in (entry.get("message") or {}).get("content") or []:
-            if not isinstance(block, dict) or block.get("type") != "tool_use":
-                continue
-            inp = block.get("input") or {}
-            watch = block.get("name") == "Monitor" or (
-                block.get("name") == "Bash" and inp.get("run_in_background") is True)
-            if watch and LOG_NAME in json.dumps(inp):
-                return True
-    return False
+        if entry.get("type") == "user":
+            for block in content if isinstance(content, list) else []:
+                if isinstance(block, dict) and block.get("type") == "tool_result":
+                    found = _STARTED_ID.search(_content_text(block.get("content")))
+                    pending = [w for w in watches if w["use"] == block.get("tool_use_id") and w["task"] is None]
+                    if found and pending:
+                        pending[-1]["task"] = found.group(1) or found.group(2)
+        # Notifications reach the real transcript as queue-operation (content) and attachment (prompt) entries,
+        # not only as user messages (12-16 transcript); read all three.
+        attachment = entry.get("attachment") if isinstance(entry.get("attachment"), dict) else {}
+        text = "\n".join(t for t in (_content_text(content), _content_text(entry.get("content")),
+                                     _content_text(attachment.get("prompt"))) if t)
+        for task, body in _NOTICE.findall(text):
+            if _ENDED.search(body):
+                ended.add(task)
+    return any(w["task"] is None or w["task"] not in ended for w in watches)
 
 
 def _last_assistant(entries: list[dict]) -> str:

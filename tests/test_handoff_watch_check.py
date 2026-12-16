@@ -85,6 +85,80 @@ def test_background_bash_after_prompt_passes(checker, tmp_path):
     assert checker.decide(hook(tmp_path, [prompt(), BG_BASH, tool_result()], HANDOFF)) is None
 
 
+# q122: a watch counts only while it is live. Shapes as they reach the transcript (12-16 15:4x, ~/qfspore1).
+def started(text):
+    return {"type": "user", "message": {"role": "user", "content": [
+        {"type": "tool_result", "tool_use_id": "t", "content": text}]}}
+
+
+MONITOR_STARTED = started("Monitor started (task bf8nwuyhl, expires in 30m unless the source ends first; ...)")
+BG_STARTED = started("Command running in background with ID: b35ckvnky. Output is being written to: /tmp/x")
+
+
+def notice(task, body):
+    return {"type": "user", "message": {"role": "user", "content":
+            f"<task-notification>\n<task-id>{task}</task-id>\n{body}\n</task-notification>"}}
+
+
+@pytest.mark.parametrize("watch, start, end", [
+    (MONITOR, MONITOR_STARTED, notice("bf8nwuyhl", "<summary>Monitor event: \"run log\"</summary>\n"
+                                      "<event>[Monitor expired after 30m with 8 events delivered. Re-arm it if "
+                                      "you still need the watch.]</event>")),
+    (BG_BASH, BG_STARTED, notice("b35ckvnky", "<status>completed</status>\n<summary>Background command done</summary>")),
+    (BG_BASH, BG_STARTED, notice("b35ckvnky", "<status>failed</status>")),
+    (MONITOR, MONITOR_STARTED, notice("bf8nwuyhl", "<status>killed</status>")),
+    (MONITOR, MONITOR_STARTED, tool_use("TaskStop", task_id="bf8nwuyhl")),
+])
+def test_a_watch_that_has_ended_no_longer_counts(checker, tmp_path, watch, start, end):
+    run_file(tmp_path)
+    out = checker.decide(hook(tmp_path, [prompt(), watch, start, end], HANDOFF))
+    assert out is not None and out["decision"] == "block"
+
+
+EXPIRY = ("<task-notification>\n<task-id>bf8nwuyhl</task-id>\n<summary>Monitor event: \"run log\"</summary>\n"
+          "<event>[Monitor expired after 30m with 9 events delivered. Re-arm it if you still need the watch.]</event>\n"
+          "</task-notification>")
+
+
+@pytest.mark.parametrize("end", [
+    # The shapes this session's real transcript holds for a notification (12-16), not a user message.
+    {"type": "queue-operation", "operation": "enqueue", "content": EXPIRY},
+    {"type": "attachment", "attachment": {"type": "queued_command", "prompt": EXPIRY}},
+])
+def test_expiry_in_real_transcript_shapes_ends_the_watch(checker, tmp_path, end):
+    run_file(tmp_path)
+    out = checker.decide(hook(tmp_path, [prompt(), MONITOR, MONITOR_STARTED, end], HANDOFF))
+    assert out is not None and out["decision"] == "block"
+
+
+def test_one_entry_with_two_notifications_pairs_each_id_with_its_own_text(checker, tmp_path):
+    run_file(tmp_path)
+    both = {"type": "queue-operation", "content": "<task-notification>\n<task-id>bf8nwuyhl</task-id>\n"
+            "<event>=== START QFX</event>\n</task-notification>\n<task-notification>\n<task-id>zzz999</task-id>\n"
+            "<status>completed</status>\n</task-notification>"}
+    assert checker.decide(hook(tmp_path, [prompt(), MONITOR, MONITOR_STARTED, both], HANDOFF)) is None
+
+
+def test_a_monitor_event_keeps_the_watch_live(checker, tmp_path):
+    run_file(tmp_path)
+    event = notice("bf8nwuyhl", "<summary>Monitor event: \"run log\"</summary>\n<event>=== START QFX</event>")
+    assert checker.decide(hook(tmp_path, [prompt(), MONITOR, MONITOR_STARTED, event], HANDOFF)) is None
+
+
+def test_another_tasks_end_does_not_kill_this_watch(checker, tmp_path):
+    run_file(tmp_path)
+    other = notice("zzz999", "<status>completed</status>")
+    assert checker.decide(hook(tmp_path, [prompt(), MONITOR, MONITOR_STARTED, other], HANDOFF)) is None
+
+
+def test_rearmed_after_expiry_passes(checker, tmp_path):
+    run_file(tmp_path)
+    expired = notice("bf8nwuyhl", "<event>[Monitor expired after 30m with 0 events delivered.]</event>")
+    again = started("Monitor started (task c0ffee123, expires in 30m)")
+    entries = [prompt(), MONITOR, MONITOR_STARTED, expired, MONITOR, again]
+    assert checker.decide(hook(tmp_path, entries, HANDOFF)) is None
+
+
 def test_foreground_bash_is_not_a_watch(checker, tmp_path):
     run_file(tmp_path)
     assert checker.decide(hook(tmp_path, [prompt(), FG_BASH, tool_result()], HANDOFF))
