@@ -92,6 +92,20 @@ load_clone_env() {
     done < "$env_path" || clone_fail "cannot read clone env file"
 }
 
+# A real `uv venv --python /usr/bin/python3` links bin/python to the system interpreter (bin/python3 and
+# bin/python3.N point at python). Those links, and only those, may resolve outside RUN_ROOT: directly inside a venv's
+# bin/, named python, python3 or python3.N, resolving to a root-owned regular file /usr/bin/python3.N. f6 run 2
+# builds agent's clone venv this way, so without this the clone run stops at startup.
+venv_interpreter_link_ok() {
+    local link=$1 resolved=$2 name owner
+    [[ "${link%/*}" == "$RUN_ROOT/.venv/bin" || "${link%/*}" == "$RUN_ROOT/.venv-memweave/bin" ]] || return 1
+    name=${link##*/}
+    [[ "$name" == python || "$name" == python3 || "$name" =~ ^python3\.[0-9]+$ ]] || return 1
+    [[ "$resolved" =~ ^/usr/bin/python3\.[0-9]+$ && -f "$resolved" && ! -L "$resolved" ]] || return 1
+    owner=$(stat -c %u -- "$resolved") || return 1
+    [[ "$owner" == 0 ]]
+}
+
 clone_check_paths() {
     local path resolved
     local paths=()
@@ -109,7 +123,8 @@ clone_check_paths() {
     if ! timeout 30 find -P "${paths[@]}" -type l -print0 |
         while IFS= read -r -d '' path; do
             resolved=$(realpath -m -- "$path") || exit 1
-            [[ "$resolved" == "$RUN_ROOT/"* || "$resolved" == "$RUN_ROOT" ]] || exit 1
+            [[ "$resolved" == "$RUN_ROOT/"* || "$resolved" == "$RUN_ROOT" ]] ||
+                venv_interpreter_link_ok "$path" "$resolved" || exit 1
         done; then
         clone_fail --no-log "clone symlink escapes RUN_ROOT or path scan failed"
     fi
@@ -191,7 +206,8 @@ clone_runtime_digest() {
         if ! timeout 30 find -P "$RUN_ROOT/$env_dir" -type l -print0 |
             while IFS= read -r -d '' link; do
                 resolved=$(realpath -m -- "$link") || exit 1
-                [[ "$resolved" == "$RUN_ROOT/$env_dir/"* ]] || exit 1
+                [[ "$resolved" == "$RUN_ROOT/$env_dir/"* ]] ||
+                    venv_interpreter_link_ok "$link" "$resolved" || exit 1
             done; then
             return 1
         fi
@@ -201,7 +217,7 @@ clone_runtime_digest() {
         printf '%s\n' absent
         return
     fi
-    # Hash runtime files and links. Every link target is already in the archive.
+    # Hash runtime files and links. Every link target is in the archive, except an allowed system interpreter.
     timeout 120 tar -C "$RUN_ROOT" --sort=name -cf - -- "${environments[@]}" |
         sha256sum
 }
