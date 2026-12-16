@@ -132,6 +132,16 @@
             "statusMessage": "Health check + auto-fix..."
           }
         ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ -n \"$CLAUDE_PROJECT_DIR\" ] && [ -f \"$CLAUDE_PROJECT_DIR/scripts/qf_finish_check.py\" ] || exit 0; python3 \"$CLAUDE_PROJECT_DIR/scripts/qf_finish_check.py\" --hook --plan \"$CLAUDE_PROJECT_DIR/review/quality-framework/FINISH-PLAN.md\" 2>/dev/null || true",
+            "timeout": 10,
+            "statusMessage": "QF finish plan..."
+          }
+        ]
       }
     ]
   },
