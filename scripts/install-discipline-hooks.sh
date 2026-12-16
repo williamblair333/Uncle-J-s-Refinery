@@ -34,12 +34,13 @@ else
         ok "discipline hook linked: $hook_name"
     done
 
-    # Wire PreToolUse hooks if not already present
+    # Wire PreToolUse hooks if not already present. Every temp file is made beside settings.json, so each `mv`
+    # is a same-filesystem rename: an interrupted run leaves the old or the new file, never a truncated one.
     _settings="$CLAUDE_DIR/settings.json"
     if [ -f "$_settings" ]; then
         # Each of the first three is checked on its own (q116: this block used to skip all three once ANY
         # discipline hook was wired, so a host that lost one of them never got it back).
-        _tmp=$(mktemp)
+        _tmp=$(mktemp "$(dirname "$_settings")/.settings.json.XXXXXX")
         jq '
           def wired(n): [.hooks.PreToolUse[]?.hooks[]?.command // ""] | any(contains(n));
           (if wired("edit-surface-guard") then . else .hooks.PreToolUse += [
@@ -63,7 +64,7 @@ else
         # 2 means "block") must fail open and loud, never lock every tool out of a session.
         _cred_already=$(jq '[.hooks.PreToolUse[]?.hooks[]?.command // ""] | map(select(contains("credential-guard"))) | length' "$_settings" 2>/dev/null || echo 0)
         if [ "$_cred_already" -eq 0 ]; then
-            _tmp=$(mktemp)
+            _tmp=$(mktemp "$(dirname "$_settings")/.settings.json.XXXXXX")
             jq '
               .hooks.PreToolUse += [
                 {"matcher":"*","hooks":[{"type":"command","command":"bash ~/.claude/hooks/discipline/credential-guard.sh || exit 1","timeout":10}]}
@@ -81,7 +82,7 @@ else
         # is logged and the session told to report it) and UserPromptSubmit (--recovered: tell a
         # session once when a backend that failed it works again). `|| exit 0`: it never blocks.
         # Each event is checked on its own, so a half-wired host gets the missing half, not a duplicate.
-        _tmp=$(mktemp)
+        _tmp=$(mktemp "$(dirname "$_settings")/.settings.json.XXXXXX")
         jq '
           def has_dt(ev): [.hooks[ev][]?.hooks[]?.command // ""] | any(contains("delegate-trouble"));
           (if has_dt("PostToolUse") then . else .hooks.PostToolUse += [
@@ -100,7 +101,7 @@ else
         # `|| exit 1` keeps a broken script (bash exit 2 = block) from denying every subagent.
         _offload_already=$(jq '[.hooks.PreToolUse[]?.hooks[]?.command // ""] | map(select(contains("offload-check"))) | length' "$_settings" 2>/dev/null || echo 0)
         if [ "$_offload_already" -eq 0 ]; then
-            _tmp=$(mktemp)
+            _tmp=$(mktemp "$(dirname "$_settings")/.settings.json.XXXXXX")
             jq '
               .hooks.PreToolUse += [
                 {"matcher":"Agent","hooks":[{"type":"command","command":"bash ~/.claude/hooks/discipline/offload-check.sh || exit 1","timeout":10}]}
@@ -119,7 +120,7 @@ else
         # the wrapper fails open itself: anything but a clean exit 2 from the judge passes.
         _stall_already=$(jq '[.hooks.PreToolUse[]?.hooks[]?.command // ""] | map(select(contains("stall-guard"))) | length' "$_settings" 2>/dev/null || echo 0)
         if [ "$_stall_already" -eq 0 ]; then
-            _tmp=$(mktemp)
+            _tmp=$(mktemp "$(dirname "$_settings")/.settings.json.XXXXXX")
             jq '
               .hooks.PreToolUse += [
                 {"matcher":"Bash","hooks":[{"type":"command","command":"bash ~/.claude/hooks/discipline/stall-guard.sh","timeout":10}]}
@@ -137,7 +138,7 @@ else
         # and fails open itself. 15 s: it may ask `virsh dominfo` (5 s cap) for a domain's size.
         _ramgate_already=$(jq '[.hooks.PreToolUse[]?.hooks[]?.command // ""] | map(select(contains("ram-gate"))) | length' "$_settings" 2>/dev/null || echo 0)
         if [ "$_ramgate_already" -eq 0 ]; then
-            _tmp=$(mktemp)
+            _tmp=$(mktemp "$(dirname "$_settings")/.settings.json.XXXXXX")
             jq '
               .hooks.PreToolUse += [
                 {"matcher":"Bash","hooks":[{"type":"command","command":"bash ~/.claude/hooks/discipline/ram-gate.sh","timeout":15}]}
@@ -158,7 +159,7 @@ else
         # `just vm-destroy` deleted the RHEL ISO attached to a lab VM.
         _delguard_already=$(jq '[.hooks.PreToolUse[]?.hooks[]?.command // ""] | map(select(contains("delete-guard"))) | length' "$_settings" 2>/dev/null || echo 0)
         if [ "$_delguard_already" -eq 0 ]; then
-            _tmp=$(mktemp)
+            _tmp=$(mktemp "$(dirname "$_settings")/.settings.json.XXXXXX")
             jq '
               .hooks.PreToolUse += [
                 {"matcher":"Bash","hooks":[{"type":"command","command":"bash ~/.claude/hooks/discipline/delete-guard.sh","timeout":15}]}
@@ -179,7 +180,7 @@ else
         # Added 2026-12-05 (QF Stage 3).
         _pubguard_already=$(jq '[.hooks.PreToolUse[]?.hooks[]?.command // ""] | map(select(contains("publish-guard"))) | length' "$_settings" 2>/dev/null || echo 0)
         if [ "$_pubguard_already" -eq 0 ]; then
-            _tmp=$(mktemp)
+            _tmp=$(mktemp "$(dirname "$_settings")/.settings.json.XXXXXX")
             jq '
               .hooks.PreToolUse += [
                 {"matcher":"Bash|mcp__claude-artifacts__.*|mcp__claude_ai_.*","hooks":[{"type":"command","command":"bash ~/.claude/hooks/discipline/publish-guard.sh","timeout":10}]}
@@ -197,7 +198,7 @@ else
         # `|| exit 1` keeps a broken script (bash exit 2 = block) from denying every tool.
         _budget_already=$(jq '[.hooks.PreToolUse[]?.hooks[]?.command // ""] | map(select(contains("self-work-budget"))) | length' "$_settings" 2>/dev/null || echo 0)
         if [ "$_budget_already" -eq 0 ]; then
-            _tmp=$(mktemp)
+            _tmp=$(mktemp "$(dirname "$_settings")/.settings.json.XXXXXX")
             jq '
               .hooks.PreToolUse += [
                 {"matcher":"Read|Edit|Write|MultiEdit|NotebookEdit|Bash|Grep|Glob|mcp__delegate__.*|mcp__ask_local__.*","hooks":[{"type":"command","command":"bash ~/.claude/hooks/discipline/self-work-budget.sh || exit 1","timeout":10}]}
@@ -214,7 +215,7 @@ else
         # Wire verify-before-delegate: the first delegation per session waits for verifiable-task.
         _vbd_already=$(jq '[.hooks.PreToolUse[]?.hooks[]?.command // ""] | map(select(contains("verify-before-delegate"))) | length' "$_settings" 2>/dev/null || echo 0)
         if [ "$_vbd_already" -eq 0 ]; then
-            _tmp=$(mktemp)
+            _tmp=$(mktemp "$(dirname "$_settings")/.settings.json.XXXXXX")
             jq '
               .hooks.PreToolUse += [
                 {"matcher":"Agent|Task|mcp__delegate__ask_.*|mcp__ask_local__(ask|summarize|extract)_local","hooks":[{"type":"command","command":"bash ~/.claude/hooks/discipline/verify-before-delegate.sh || exit 1","timeout":10}]}
@@ -234,7 +235,7 @@ else
         # `|| exit 1` keeps a broken script (bash exit 2 = block) from denying every command.
         _pf_already=$(jq '[.hooks.PreToolUse[]?.hooks[]?.command // ""] | map(select(contains("preflight-gate"))) | length' "$_settings" 2>/dev/null || echo 0)
         if [ "$_pf_already" -eq 0 ]; then
-            _tmp=$(mktemp)
+            _tmp=$(mktemp "$(dirname "$_settings")/.settings.json.XXXXXX")
             jq '
               .hooks.PreToolUse += [
                 {"matcher":"Bash","hooks":[{"type":"command","command":"bash ~/.claude/hooks/discipline/preflight-gate.sh || exit 1","timeout":120}]}
@@ -253,7 +254,7 @@ else
         # `|| exit 1` keeps a broken script (bash exit 2 = block) from denying every edit.
         _seg_already=$(jq '[.hooks.PreToolUse[]?.hooks[]?.command // ""] | map(select(contains("session-edit-guard"))) | length' "$_settings" 2>/dev/null || echo 0)
         if [ "$_seg_already" -eq 0 ]; then
-            _tmp=$(mktemp)
+            _tmp=$(mktemp "$(dirname "$_settings")/.settings.json.XXXXXX")
             jq '
               .hooks.PreToolUse += [
                 {"matcher":"Edit|Write|MultiEdit|NotebookEdit","hooks":[{"type":"command","command":"bash ~/.claude/hooks/discipline/session-edit-guard.sh || exit 1","timeout":10}]}
@@ -270,7 +271,7 @@ else
         # Wire Stop hook (unpushed-warn) if not already present
         _stop_already=$(jq '[.hooks.Stop[]?.hooks[]?.command // ""] | map(select(contains("unpushed"))) | length' "$_settings" 2>/dev/null || echo 0)
         if [ "$_stop_already" -eq 0 ]; then
-            _tmp=$(mktemp)
+            _tmp=$(mktemp "$(dirname "$_settings")/.settings.json.XXXXXX")
             jq '
               .hooks.Stop += [
                 {"hooks":[{"type":"command","command":"bash ~/.claude/hooks/discipline/unpushed-warn.sh","timeout":8}]}
@@ -288,7 +289,7 @@ else
         # It blocks a stop once per turn; `|| exit 0` makes a broken script never block one.
         _scan_already=$(jq '[.hooks.Stop[]?.hooks[]?.command // ""] | map(select(contains("workaround-scan"))) | length' "$_settings" 2>/dev/null || echo 0)
         if [ "$_scan_already" -eq 0 ]; then
-            _tmp=$(mktemp)
+            _tmp=$(mktemp "$(dirname "$_settings")/.settings.json.XXXXXX")
             jq '
               .hooks.Stop += [
                 {"hooks":[{"type":"command","command":"bash ~/.claude/hooks/discipline/workaround-scan.sh || exit 0","timeout":10}]}
@@ -306,7 +307,7 @@ else
         # It blocks a stop once per turn; `|| exit 0` makes a broken script never block one.
         _sudo_handoff_already=$(jq '[.hooks.Stop[]?.hooks[]?.command // ""] | map(select(contains("sudo-handoff-check.sh"))) | length' "$_settings" 2>/dev/null || echo 0)
         if [ "$_sudo_handoff_already" -eq 0 ]; then
-            _tmp=$(mktemp)
+            _tmp=$(mktemp "$(dirname "$_settings")/.settings.json.XXXXXX")
             jq '
               .hooks.Stop += [
                 {"hooks":[{"type":"command","command":"bash ~/.claude/hooks/discipline/sudo-handoff-check.sh || exit 0","timeout":10}]}
@@ -325,7 +326,7 @@ else
         # fail-open shape as sudo-handoff-check.
         _hwatch_already=$(jq '[.hooks.Stop[]?.hooks[]?.command // ""] | map(select(contains("handoff-watch-check.sh"))) | length' "$_settings" 2>/dev/null || echo 0)
         if [ "$_hwatch_already" -eq 0 ]; then
-            _tmp=$(mktemp)
+            _tmp=$(mktemp "$(dirname "$_settings")/.settings.json.XXXXXX")
             jq '
               .hooks.Stop += [
                 {"hooks":[{"type":"command","command":"bash ~/.claude/hooks/discipline/handoff-watch-check.sh || exit 0","timeout":10}]}
@@ -343,7 +344,7 @@ else
         # with the CLI way (scripts/ui_steps_scan.py). Same once-per-turn, fail-open shape.
         _ui_already=$(jq '[.hooks.Stop[]?.hooks[]?.command // ""] | map(select(contains("ui-steps-scan.sh"))) | length' "$_settings" 2>/dev/null || echo 0)
         if [ "$_ui_already" -eq 0 ]; then
-            _tmp=$(mktemp)
+            _tmp=$(mktemp "$(dirname "$_settings")/.settings.json.XXXXXX")
             jq '
               .hooks.Stop += [
                 {"hooks":[{"type":"command","command":"bash ~/.claude/hooks/discipline/ui-steps-scan.sh || exit 0","timeout":10}]}
@@ -361,7 +362,7 @@ else
         # (scripts/self_check.py). Same once-per-turn, fail-open shape as workaround-scan.
         _sc_already=$(jq '[.hooks.Stop[]?.hooks[]?.command // ""] | map(select(contains("self-check.sh"))) | length' "$_settings" 2>/dev/null || echo 0)
         if [ "$_sc_already" -eq 0 ]; then
-            _tmp=$(mktemp)
+            _tmp=$(mktemp "$(dirname "$_settings")/.settings.json.XXXXXX")
             jq '
               .hooks.Stop += [
                 {"hooks":[{"type":"command","command":"bash ~/.claude/hooks/discipline/self-check.sh || exit 0","timeout":10}]}
@@ -379,7 +380,7 @@ else
         # work gets one forced retry (scripts/ask_gate.py). Same shape as self-check.
         _ag_already=$(jq '[.hooks.Stop[]?.hooks[]?.command // ""] | map(select(contains("ask-gate.sh"))) | length' "$_settings" 2>/dev/null || echo 0)
         if [ "$_ag_already" -eq 0 ]; then
-            _tmp=$(mktemp)
+            _tmp=$(mktemp "$(dirname "$_settings")/.settings.json.XXXXXX")
             jq '
               .hooks.Stop += [
                 {"hooks":[{"type":"command","command":"bash ~/.claude/hooks/discipline/ask-gate.sh || exit 0","timeout":10}]}
@@ -397,7 +398,7 @@ else
         # scan covers gets one forced retry (scripts/tool_pick_gate.py). Same shape as ask-gate.
         _tp_already=$(jq '[.hooks.Stop[]?.hooks[]?.command // ""] | map(select(contains("tool-pick-gate.sh"))) | length' "$_settings" 2>/dev/null || echo 0)
         if [ "$_tp_already" -eq 0 ]; then
-            _tmp=$(mktemp)
+            _tmp=$(mktemp "$(dirname "$_settings")/.settings.json.XXXXXX")
             jq '
               .hooks.Stop += [
                 {"hooks":[{"type":"command","command":"bash ~/.claude/hooks/discipline/tool-pick-gate.sh || exit 0","timeout":10}]}

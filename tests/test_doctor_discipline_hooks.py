@@ -90,6 +90,50 @@ def test_fix_rewires_one_lost_guard_when_others_are_wired(tmp_path):
     assert wired.count("credential-guard.sh") == 1
 
 
+def test_settings_temp_file_sits_beside_settings_json(tmp_path):
+    # Codex r1 HIGH: a temp file in /tmp means `mv` across filesystems isn't atomic. With TMPDIR unusable the
+    # installer must still wire everything, and leave no temp file behind.
+    claude = home(tmp_path)
+    env = {**os.environ, "CLAUDE_HOME": str(claude), "HOME": str(tmp_path), "TMPDIR": str(tmp_path / "no-such-dir")}
+    r = subprocess.run(["bash", str(INSTALLER)], env=env, capture_output=True, text=True, timeout=120)
+    assert "jq transform failed" not in r.stderr, r.stderr[-2000:]
+    wired = (claude / "settings.json").read_text()
+    assert all(f"hooks/discipline/{name}" in wired for name in expected())
+    assert not list(claude.glob(".settings.json.*"))
+    assert "mktemp)" not in INSTALLER.read_text()
+
+
+def test_a_guard_wired_under_the_wrong_event_is_flagged(tmp_path):
+    # Codex r1 MEDIUM: a raw-JSON grep passed push-guard wired under PostToolUse.
+    claude = home(tmp_path)
+    doctor(tmp_path, "--fix")
+    data = json.loads((claude / "settings.json").read_text())
+    pre = data["hooks"]["PreToolUse"]
+    moved = [e for e in pre if any("discipline/push-guard.sh" in h["command"] for h in e["hooks"])]
+    data["hooks"]["PreToolUse"] = [e for e in pre if e not in moved]
+    data["hooks"].setdefault("PostToolUse", []).extend(moved)
+    (claude / "settings.json").write_text(json.dumps(data))
+    result = doctor(tmp_path)
+    assert result.returncode == 1 and "push-guard.sh: not wired under PreToolUse" in result.stderr
+
+
+def test_fix_reports_failure_when_the_installer_fails(tmp_path):
+    # Codex r1 MEDIUM: --fix said FIXED although the installer exited nonzero.
+    # The wiring succeeds; only the fail-closed step fails (a `timeout` shim fails that one call).
+    home(tmp_path)
+    shim = tmp_path / "bin"
+    shim.mkdir()
+    real = shutil.which("timeout")
+    (shim / "timeout").write_text(f'#!/bin/bash\ncase "$*" in *hooks_fail_closed*) exit 3;; esac\nexec {real} "$@"\n')
+    (shim / "timeout").chmod(0o755)
+    env = {**os.environ, "HOME": str(tmp_path), "CLAUDE_HOME": str(tmp_path / "claude"),
+           "UJ_GUARD_INSTALL_ALLOW_WORKTREE": "1", "PATH": f"{shim}:{os.environ['PATH']}"}
+    result = subprocess.run(["bash", str(ROOT / "scripts/refinery-doctor.sh"), "--check", "discipline-hooks", "--fix"],
+                            env=env, capture_output=True, text=True, timeout=120, cwd=ROOT)
+    assert result.returncode == 1
+    assert "FAILED" in result.stderr and "FIXED" not in result.stderr, result.stderr[-1500:]
+
+
 def test_dangling_link_counts_as_not_linked(tmp_path):
     claude = home(tmp_path)
     doctor(tmp_path, "--fix")
