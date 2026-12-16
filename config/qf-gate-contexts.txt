@@ -1,5 +1,6 @@
 # OWNER/REPO followed by a tab and a case-sensitive gate status glob.
-bill/Uncle-J-s-Refinery	QF gate B / *
+# bill/Uncle-J-s-Refinery is not listed: it runs only ci.yml (`CI / *`) and gets QF gate B in Stage 4 (PLAN.md freeze).
+# Add it back in the PR that adds its qf-gate.yml (tests/test_qf_gate_contexts_config.py, q96).
 bill/spore	QF gate B / *
 qf-canary/qf-restore-canary	QF gate B / *
 qf-canary/qf-restore-canary	qf-canary/qf-restore-canary: QF gate B / *
