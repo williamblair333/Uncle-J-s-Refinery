@@ -314,3 +314,116 @@ def test_a_root_under_a_symlink_is_not_trusted(tmp_path, capsys):
     # the real path still runs the gate
     rc, out = call(main, "just qa field", trusted={main.resolve()}, capsys=capsys)
     assert out["hookSpecificOutput"]["permissionDecision"] == "deny"
+
+
+# q120: a push gate judges the repo the push acts on, not the session's cwd. The match and allowed_prefix are the
+# Refinery's own push-runs-tests gate, read from .claude/preflight.toml so the test tracks the real rule.
+def _push_gate(run: str) -> str:
+    import tomllib
+    real = next(g for g in tomllib.loads((REPO / ".claude/preflight.toml").read_text())["gate"]
+                if g["id"] == "push-runs-tests")
+    return ("[[gate]]\nid = \"push-runs-tests\"\nmatch = '''" + real["match"] + "'''\n"
+            "allowed_prefix = '''" + real["allowed_prefix"] + "'''\nrun = \"" + run + "\"\n")
+
+
+def _denied(out) -> bool:
+    return bool(out) and out["hookSpecificOutput"]["permissionDecision"] == "deny"
+
+
+@pytest.fixture
+def gated_and_other(tmp_path):
+    root = make_repo(tmp_path, _push_gate("echo tests failed; exit 1"))
+    other = tmp_path / "other"
+    other.mkdir()
+    for repo in (root, other):   # real repos: git's own discovery decides where a push acts
+        subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    return root, other
+
+
+def test_push_into_another_repo_from_a_gated_session_is_not_judged_on_the_session_repo(gated_and_other, capsys):
+    # 12-16: `cd <qf-voice worktree> && git push` and `git -C <repo> push` from the Refinery session were judged on
+    # the Refinery checkout and refused.
+    root, other = gated_and_other
+    for cmd in (f"cd {other} && git push -q origin fix/x", f"git -C {other} push origin fix/x",
+                f"cd {other} && git push --force-with-lease=b:abc origin b", "cd ../other && git push",
+                f"pushd {other} && git push", f"cd {other}/ && git push -u origin HEAD"):
+        assert call(root, cmd, capsys=capsys) == (0, None), cmd
+
+
+@pytest.mark.parametrize("cmd", [
+    'X=" -C {other} " git push',                         # a -C inside an env value is not git's -C (Codex 1.1)
+    'git -C {other}""/../proj push',                     # bash joins the pieces into {root} (1.2)
+    "git -C {other}''/../proj push",
+    'git -C "~/x" push',                                 # quoted ~ is not expanded by bash (1.3)
+    'cd "~/x" && git push',
+    "cd - && git push",                                  # OLDPWD (1.4)
+    "pushd -0 && git push",                              # directory stack (1.6)
+    "cd nested && git push",                             # CDPATH may redirect a bare relative cd (1.5)
+    "cd {other}; git push",                              # a failed cd still runs the push (1.7)
+    "cd {other}\ngit push",
+    "git -C ./cfgsub push",                              # nested .claude config, same git repo (1.8)
+    "git -C ./emptygit push",                            # empty .git dir: git walks past it (1.9)
+    "git -C {other} push && git -c color.ui=false push",  # a second push the gate regex can't see
+    "git -C {other} push # note",
+    "git -C {other} push 2>&1",
+    "git -C {other} -C ../proj push",                    # chained -C lands back in {root}
+])
+def test_push_shapes_the_text_cannot_prove_stay_gated(gated_and_other, capsys, cmd):
+    root, other = gated_and_other
+    (root / "nested").mkdir()
+    subprocess.run(["git", "init", "-q", str(root / "nested")], check=True)
+    (root / "cfgsub" / ".claude").mkdir(parents=True)
+    (root / "cfgsub" / ".claude" / "preflight.toml").write_text("")
+    (root / "emptygit" / ".git").mkdir(parents=True)
+    rc, out = call(root, cmd.format(root=root, other=other), capsys=capsys)
+    assert _denied(out), cmd
+
+
+def test_inherited_git_dir_keeps_the_gate(gated_and_other, capsys, monkeypatch):
+    root, other = gated_and_other
+    monkeypatch.setenv("GIT_DIR", str(root / ".git"))
+    rc, out = call(root, f"git -C {other} push", capsys=capsys)
+    assert _denied(out)
+
+
+def test_push_into_the_gated_repo_is_still_judged(gated_and_other, capsys):
+    root, other = gated_and_other
+    for cwd, cmd in ((root, "git push origin x"), (root / "sub", "git push"), (other, f"cd {root} && git push"),
+                     (other, f"git -C {root} push"), (other, f"cd {other} && git -C {root} push"),
+                     (other, f"git -C {other} -C ../proj push"), (root, f"cd {root}/sub && git push")):
+        rc, out = call(root, cmd, cwd=cwd, capsys=capsys)
+        assert _denied(out), (cwd, cmd)
+
+
+@pytest.mark.parametrize("cmd", [
+    'git -C "$D" push',                                  # a variable: where it points isn't knowable here
+    "git -C `pwd` push",
+    "git -C ~bill/x push",
+    "GIT_DIR={root}/.git git -C {other} push",           # git acts on the gated repo whatever -C says
+    "GIT_WORK_TREE={root} git -C {other} push",
+    "GIT_COMMON_DIR={root}/.git git -C {other} push",
+    "cd {other} && GIT_DIR={root}/.git git push",
+    "git -C {other}/missing push",                       # a target that doesn't exist proves nothing
+])
+def test_unprovable_targets_fail_closed(gated_and_other, capsys, cmd):
+    root, other = gated_and_other
+    rc, out = call(root, cmd.format(root=root, other=other), capsys=capsys)
+    assert _denied(out), cmd
+
+
+def test_symlink_to_the_gated_repo_fails_closed(gated_and_other, capsys):
+    # find_config refuses symlinked paths (returns None), which must not read as "another repo"
+    root, other = gated_and_other
+    link = other.parent / "link"
+    link.symlink_to(root)
+    for cmd in (f"cd {link} && git push", f"git -C {link} push", f"git -C {link}/sub push"):
+        rc, out = call(root, cmd, capsys=capsys)
+        assert _denied(out), cmd
+
+
+def test_gate_without_allowed_prefix_keeps_judging_the_session_repo(tmp_path, capsys):
+    root = make_repo(tmp_path, GATE.format(run="exit 1"))
+    other = tmp_path / "other"
+    (other / ".git").mkdir(parents=True)
+    rc, out = call(root, f"cd {other} && just qa field", capsys=capsys)
+    assert _denied(out)
