@@ -16,6 +16,11 @@ _SLUG = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 @dataclass(frozen=True)
 class Paths:
     root: Path
+    state_dir: Path | None = None
+
+    @property
+    def state(self) -> Path:
+        return self.state_dir if self.state_dir is not None else self.root / "state"
 
     @property
     def answers(self) -> Path:
@@ -39,35 +44,49 @@ class Paths:
 
     @property
     def pending(self) -> Path:
-        return self.root / "state" / "scout-pending.json"
+        return self.state / "scout-pending.json"
 
     @property
     def queue(self) -> Path:
-        return self.root / "state" / "scout-queue.json"
+        return self.state / "scout-queue.json"
 
     @property
     def callbacks(self) -> Path:
-        return self.root / "state" / "scout-callbacks.jsonl"
+        return self.state / "scout-callbacks.jsonl"
 
     @property
     def rotation(self) -> Path:
-        return self.root / "state" / "scout-rotation.json"
+        return self.state / "scout-rotation.json"
 
     @property
     def top100(self) -> Path:
-        return self.root / "state" / "scout-top100.json"
+        return self.state / "scout-top100.json"
 
     @property
     def sent(self) -> Path:
-        return self.root / "state" / "scout-sent.json"
+        return self.state / "scout-sent.json"
 
     @property
     def lock(self) -> Path:
-        return self.root / "state" / "scout-run.lock"
+        return self.state / "scout-run.lock"
 
     @property
     def log(self) -> Path:
-        return self.root / "state" / "scout.log"
+        return self.state / "scout.log"
+
+
+def resolve_state_dir(env=None) -> Path | None:
+    """Resolve UJ_STATE_DIR if set, mirroring scripts/lib/uj_paths.sh."""
+    env = os.environ if env is None else env
+    if "UJ_STATE_DIR" not in env:
+        return None
+    raw = env["UJ_STATE_DIR"]
+    if not raw or not raw.startswith("/"):
+        raise ValueError(f"UJ_STATE_DIR must be a non-empty absolute path (got: {raw!r})")
+    p = Path(raw)
+    if not p.is_dir():
+        raise ValueError(f"UJ_STATE_DIR does not exist or is not a directory: {raw!r}")
+    return p
 
 
 def log(paths: Paths, msg: str) -> None:

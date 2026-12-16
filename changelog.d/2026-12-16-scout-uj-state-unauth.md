@@ -1,0 +1,1 @@
+- Repo scout: honours `UJ_STATE_DIR` for transient state and `disabled-features` (refusing relative or nonexistent paths), slows unauthenticated `gh` searches to 6.1 s (10/min), and includes the first line of `gh` stderr in failure logs.

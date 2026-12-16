@@ -4,15 +4,22 @@ Every star count, licence, date and URL a message shows comes from here, never f
 Each function takes a `run` callable so tests can feed canned responses.
 """
 import json
+import os
+import re
 import subprocess
 import time
 from dataclasses import dataclass, field
 
 README_CAP = 20000
 SEARCH_INTERVAL = 2.1  # seconds; GitHub allows 30 authenticated searches a minute
+UNAUTH_SEARCH_INTERVAL = 6.1  # seconds; GitHub allows 10 unauthenticated searches a minute
+STDERR_CAP = 200
+_CTRL_RE = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 _clock = time.monotonic
 _sleep = time.sleep
 _last_search = 0.0
+_authenticated = None
+_last_error = ""
 
 # William 2026-11-13: anything Microsoft posts is the absolute last resort, so the scout never
 # surfaces it unless he asks by hand (inbox). GitHub and LinkedIn are Microsoft-owned.
@@ -42,11 +49,40 @@ class Facts:
     topics: list = field(default_factory=list)
 
 
+def _check_auth() -> bool:
+    if os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN"):
+        return True
+    try:
+        r = subprocess.run(["gh", "auth", "status"], capture_output=True, text=True, timeout=10)
+        return r.returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
+def is_authenticated() -> bool:
+    global _authenticated
+    if _authenticated is None:
+        _authenticated = _check_auth()
+    return _authenticated
+
+
+def _clean_error(s: str) -> str:
+    first = next((ln for ln in (s or "").splitlines() if ln.strip()), "")
+    return _CTRL_RE.sub("", first)[:STDERR_CAP]
+
+
+def last_error() -> str:
+    return _last_error
+
+
 def _gh(args: list) -> tuple:
+    global _last_error
     try:
         r = subprocess.run(["gh", *args], capture_output=True, text=True, timeout=30)
     except (OSError, subprocess.TimeoutExpired) as e:
+        _last_error = _clean_error(str(e))
         return 1, str(e)
+    _last_error = _clean_error(r.stderr or "") if r.returncode != 0 else ""
     return r.returncode, r.stdout
 
 
@@ -77,9 +113,10 @@ def repo_facts(full_name: str, run=_gh):
 
 
 def _pace() -> None:
-    """Keep real searches under GitHub's 30-a-minute search limit."""
+    """Keep real searches under GitHub's search rate limit (30/min auth, 10/min unauth)."""
     global _last_search
-    wait = SEARCH_INTERVAL - (_clock() - _last_search)
+    interval = SEARCH_INTERVAL if is_authenticated() else UNAUTH_SEARCH_INTERVAL
+    wait = interval - (_clock() - _last_search)
     if wait > 0:
         _sleep(wait)
     _last_search = _clock()

@@ -1,0 +1,1 @@
+- Repo scout (`scripts/scout/`): honours `UJ_STATE_DIR` (refuses relative or nonexistent paths, leaves `scout/` tracked outputs in the repo), paces unauthenticated `gh` searches at 6.1 s when no token/`gh auth status` is present, and logs the first 200 chars of `gh` stderr (control chars stripped) on failed `gh` steps.
