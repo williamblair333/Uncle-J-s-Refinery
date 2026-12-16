@@ -38,6 +38,12 @@ def test_install_reliability_returns_skills():
     assert detect("install-reliability.sh") == ["skills"]
 
 
+def test_discipline_hooks_and_their_installer_return_skills():
+    # q116: a new or changed discipline hook re-runs the installer on merge, so it gets linked and wired
+    assert detect("hooks/discipline/handoff-watch-check.sh") == ["skills"]
+    assert detect("scripts/install-discipline-hooks.sh") == ["skills"]
+
+
 def test_install_reliability_bak_returns_empty():
     assert detect("install-reliability.sh.bak") == []
 

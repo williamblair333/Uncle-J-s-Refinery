@@ -535,6 +535,52 @@ check_speech_guard() {
     esac
 }
 
+# Every hooks/discipline/*.sh (minus config/discipline-hooks-unwired.txt) must be linked into
+# ~/.claude/hooks/discipline and named in settings.json. 12-16: handoff-watch-check.sh was merged but never
+# linked or wired, and doctor said OK (q116). --fix runs the installer's own code, install-discipline-hooks.sh.
+_discipline_gaps() {
+    local hooks_dir="$1" claude="$2" unwired_file="$3" skip f name
+    skip=$(sed 's/#.*//' "$unwired_file" 2>/dev/null | awk 'NF { print $1 }')
+    for f in "$hooks_dir"/*.sh; do
+        [[ -f "$f" ]] || continue
+        name=$(basename "$f")
+        grep -qxF -- "$name" <<< "$skip" && continue
+        [[ -e "$claude/hooks/discipline/$name" ]] || printf '%s: not linked\n' "$name"
+        grep -qF -- "hooks/discipline/$name" "$claude/settings.json" 2>/dev/null || printf '%s: not wired\n' "$name"
+    done
+}
+
+check_discipline_hooks() {
+    step "discipline-hooks — every hooks/discipline/*.sh linked into ~/.claude/hooks/discipline and wired"
+    local repo hooks_dir claude unwired_file gaps line out rc=0
+    repo="$(cd "$SCRIPT_DIR/.." && pwd)"
+    hooks_dir="${DISCIPLINE_HOOKS_DIR:-$repo/hooks/discipline}"
+    claude="${CLAUDE_HOME:-$HOME/.claude}"
+    unwired_file="$repo/config/discipline-hooks-unwired.txt"
+    gaps=$(_discipline_gaps "$hooks_dir" "$claude" "$unwired_file")
+    if [[ -z "$gaps" ]]; then
+        ok "all discipline hooks linked and wired (intentionally unwired: config/discipline-hooks-unwired.txt)"
+        return
+    fi
+    migration "$(grep -c . <<< "$gaps") discipline hook gap(s)"
+    while IFS= read -r line; do suggest "$line"; done <<< "$gaps"
+    record_migration "discipline-hooks"
+    if [[ "$FIX_MODE" != true ]]; then
+        suggest "run: $0 --fix --check discipline-hooks   # or: bash $repo/scripts/install-discipline-hooks.sh"
+        return
+    fi
+    out=$(bash "$repo/scripts/install-discipline-hooks.sh" 2>&1) || rc=$?
+    [[ "$rc" -eq 0 ]] || info "install-discipline-hooks.sh exited $rc: $(tail -n 3 <<< "$out")"
+    gaps=$(_discipline_gaps "$hooks_dir" "$claude" "$unwired_file")
+    if [[ -z "$gaps" ]]; then
+        fixed "linked and wired by scripts/install-discipline-hooks.sh"
+        return
+    fi
+    while IFS= read -r line; do
+        info "$line — install-discipline-hooks.sh does not wire it: add its block there, or list it in config/discipline-hooks-unwired.txt with the reason"
+    done <<< "$gaps"
+}
+
 # ── run ──────────────────────────────────────────────────────────────────────
 
 run_check embed-model
@@ -550,6 +596,7 @@ run_check action-guard
 run_check env-placeholders
 run_check keybindings
 run_check speech-guard
+run_check discipline-hooks
 
 # ── summary ──────────────────────────────────────────────────────────────────
 
