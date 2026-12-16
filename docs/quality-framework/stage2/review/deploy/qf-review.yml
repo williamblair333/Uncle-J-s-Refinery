@@ -12,6 +12,12 @@
 # timeout-minutes 50 = max_wait 900 + 3 calls x timeout 600 + 120 s busy backoff, plus margin.
 name: QF review
 on: [pull_request]
+# q109: a new push to a PR cancels that PR's older run (queued or running), so the one qf-review runner only reviews
+# heads that can still merge. Gitea Actions supports this since 1.26 (go-gitea/gitea#32751). The group names the
+# repository too, so the same PR number in two gated repos never cancels the other's run.
+concurrency:
+  group: qf-review-${{ gitea.repository }}-${{ gitea.event.pull_request.number }}
+  cancel-in-progress: true
 jobs:
   adversarial:
     runs-on: qf-review

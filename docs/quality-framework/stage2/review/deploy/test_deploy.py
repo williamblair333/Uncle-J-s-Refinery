@@ -53,6 +53,18 @@ def test_workflow_trigger(workflow):
     )
 
 
+def test_superseded_runs_are_cancelled(workflow):
+    # WHY (q109): a new push to a PR cancels that PR's older run, queued or running, so the single qf-review runner
+    # never spends 11-13 min per job on heads nobody will merge (12-15: ~9 superseded heads queued ahead of 3 live).
+    # The group names the repository too, so the same PR number in two gated repos can't cancel each other.
+    assert workflow.get("concurrency") == {
+        "group": "qf-review-${{ gitea.repository }}-${{ gitea.event.pull_request.number }}",
+        "cancel-in-progress": True,
+    }
+    for name, job in workflow["jobs"].items():
+        assert "concurrency" not in job, f"{name}: one workflow-level group, no per-job groups"
+
+
 def test_review_jobs(workflow):
     jobs = workflow["jobs"]
     assert set(jobs) == {"adversarial", "design"}, "Expected exactly the adversarial and design jobs"
