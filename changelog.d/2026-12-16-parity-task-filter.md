@@ -1,0 +1,1 @@
+- `run_parity.py --task lookup|config|handoff` runs one task only, for reruns (e.g. Heretic lookup at a longer timeout).

@@ -1,0 +1,1 @@
+- Parity runner: `--task` reruns one task. Heretic lookup timed out at 2700 s on 12-16 (swap full); rerun it alone with a longer timeout.
