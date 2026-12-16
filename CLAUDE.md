@@ -86,6 +86,11 @@ set), `make_image` / `make_video` / `speak` (ComfyUI, Chatterbox). `delegate_sta
   hook prompts it and says when the backend is back.
 <!-- /claude-only -->
 
+### Speaking to William (one voice, every project)
+On dma64, speak only through `qf-voice [--id X] -- TEXT`, or `scripts/qf-alert.sh "<text>"` for Telegram plus voice,
+and only when he must act. The voice is set once in `~/.config/qf-voice/config.toml` (today Piper semaine **spike**,
+William 2026-12-16). Never call spd-say/espeak/aplay directly; `just doctor` (speech-guard) flags it. Other hosts: Telegram only.
+
 ### Another project's tools
 Use them freely. To change one, don't ask: PR it from your own worktree, the owner reviews.
 Bigger asks: SendMessage its live session, else its `requests/inbox/`. Never edit its main

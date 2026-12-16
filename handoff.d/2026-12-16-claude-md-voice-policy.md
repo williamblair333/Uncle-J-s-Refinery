@@ -1,0 +1,1 @@
+- 2026-12-16: CLAUDE.md voice policy added (William: all projects use spike or whoever is designated). Deploy with `just doctor --fix`.

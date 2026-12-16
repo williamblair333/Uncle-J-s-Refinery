@@ -1,0 +1,1 @@
+- CLAUDE.md: "Speaking to William" policy: one voice for every project via qf-voice / qf-alert.sh, voice set once in qf-voice config (spike); no direct spd-say/espeak.
