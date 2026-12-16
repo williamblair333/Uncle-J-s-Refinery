@@ -1,4 +1,9 @@
-"""scout publish: agent's clone keeps one branch, scout-auto, and pushes it as one AGit PR."""
+"""scout publish: agent's clone keeps one branch, scout-auto, and pushes it as one AGit PR.
+
+The origin here is a plain bare repo: it stores refs/for/main as an ordinary ref and ignores push
+options, so these tests can't show Gitea updating an existing AGit PR with -o force-push=true. That
+still needs a check on qf-canary before scout runs this for real.
+"""
 import importlib.util
 import subprocess
 from pathlib import Path
@@ -25,8 +30,9 @@ def repos(tmp_path, monkeypatch):
     origin = tmp_path / "origin.git"
     subprocess.run(["git", "init", "-q", "--bare", "-b", "main", str(origin)], check=True)
     git(origin, "config", "receive.advertisePushOptions", "true")
-    # Gitea's AGit applies -o force-push=true to a rebased branch; a plain bare repo ignores push
-    # options, so the test forces the refspec instead. Production keeps the plain AGit refspec.
+    # Gitea's AGit is meant to apply -o force-push=true to a rebased branch (not yet proven, see the
+    # module docstring); a plain bare repo ignores push options, so the test forces the refspec instead.
+    # Production keeps the plain AGit refspec.
     monkeypatch.setattr(pub, "AGIT_REFSPEC", "+" + pub.AGIT_REFSPEC)
     seed = tmp_path / "seed"
     subprocess.run(["git", "clone", "-q", str(origin), str(seed)], check=True, capture_output=True)
@@ -203,6 +209,50 @@ def test_switched_off_cycle_touches_nothing(repos, monkeypatch):
     assert pub.cycle(clone, run_scout=lambda r: ran.append(r) or 0, date="2026-12-16") == 0
     assert ran == []
     assert git(clone, "branch", "--show-current") == "main"
+
+
+def test_outgoing_commit_outside_the_allowlist_refuses(repos):
+    # A commit on scout-auto that touches anything else (e.g. replayed after a main force-push) never ships.
+    origin, _, clone = repos
+    pub.prepare(clone)
+    (clone / "README.md").write_text("sneaked in\n")
+    git(clone, "commit", "-qam", "not scout's")
+    scout_writes(clone)
+    with pytest.raises(pub.PublishError, match="README.md"):
+        pub.publish(clone, date="2026-12-16")
+    assert agit_ref(origin) is None
+
+
+@pytest.mark.parametrize("kind", ["symlink", "executable"])
+def test_allowlisted_path_must_be_a_plain_file(repos, kind):
+    origin, _, clone = repos
+    pub.prepare(clone)
+    find = clone / "scout" / "finds" / "a__b.md"
+    find.parent.mkdir(parents=True, exist_ok=True)
+    if kind == "symlink":
+        find.symlink_to("../../README.md")
+    else:
+        find.write_text("# a__b\n")
+        find.chmod(0o755)
+    with pytest.raises(pub.PublishError, match="a__b.md"):
+        pub.publish(clone, date="2026-12-16")
+    assert agit_ref(origin) is None
+
+
+def test_repo_hooks_never_run(repos, tmp_path):
+    origin, _, clone = repos
+    marker = tmp_path / "hook-ran"
+    hooks = clone / ".githooks"
+    hooks.mkdir()
+    for name in ("pre-commit", "commit-msg", "post-commit", "pre-push", "post-checkout", "pre-rebase"):
+        (hooks / name).write_text(f"#!/bin/sh\necho {name} >> {marker}\n")
+        (hooks / name).chmod(0o755)
+    git(clone, "config", "core.hooksPath", ".githooks")
+    (clone / ".git" / "info" / "exclude").write_text(".githooks/\n")
+    pub.prepare(clone)
+    scout_writes(clone)
+    assert pub.publish(clone, date="2026-12-16") == "pushed"
+    assert not marker.exists()
 
 
 def test_cycle_prepare_failure_skips_scout(repos):

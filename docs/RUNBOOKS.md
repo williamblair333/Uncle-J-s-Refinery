@@ -1199,6 +1199,10 @@ On the agent account the repo scout doesn't write into a shared checkout. It wor
 2. **Run scout** (`scripts/scout/run.py run`), which writes `scout/answers.json` and its find and handoff pages.
 3. **Publish.** Every changed path must be `scout/answers.json`, `scout/finds/<slug>.md` or `scout/handoffs/<slug>.md`. Anything else stops the cycle without pushing. The changes are committed, and the branch is pushed with `git push origin HEAD:refs/for/main -o topic=scout-auto -o title=... -o description=... -o force-push=true`. Every cycle updates the same PR until William merges it.
 
+Before the push, the cycle checks the whole outgoing range again: every file that differs from `origin/main` must be on the allowlist and be a plain file (mode 100644, no symlink, no deletion). Git runs with no repo hooks (`core.hooksPath=/dev/null`) and no fsmonitor.
+
+**Threat model.** The agent account runs main's code by design, like auto-maintain. Main is protected, and a compromised main is out of scope. The cycle keeps scout's inputs (GitHub data, model output) from reaching anything but scout's own files. Accepted: a rebase can drop a scout commit whose change main already has; `answers.json` rebuilds on the next run. **Not yet proven:** that `-o force-push=true` updates an existing AGit PR in place (qf-canary #21 proved only a first AGit push). Prove it on qf-canary before this goes live.
+
 #### Get inputs
 
 - The agent account, with agent-bot's Gitea credential in its git credential store (the same one #2 and #4 use).

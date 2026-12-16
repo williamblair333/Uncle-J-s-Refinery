@@ -11,6 +11,17 @@ The agent account runs scout in a DEDICATED clone (never its shared work clone).
      scout/handoffs/<slug>.md; anything else stops the cycle. The changes are committed and the
      branch is pushed to refs/for/main with one fixed topic, so the same PR updates until merged.
 
+Before the push, the whole outgoing range (origin/main..HEAD) is checked again: only allowlisted paths,
+each a plain 100644 file. That also catches commits replayed onto the branch. Git runs with no repo hooks
+and no fsmonitor.
+
+Threat model. agent runs main's code by design, like auto-maintain: main is protected, and a compromised
+main is out of scope (this code can't defend against its own replacement). The cycle defends against
+scout's inputs (GitHub data, model output) reaching anything but scout's own files. Accepted: a rebase
+can drop a scout commit whose change main already has (cherry-pick); answers.json rebuilds on the next
+run. Not yet proven: that `-o force-push=true` updates an existing AGit PR in place (qf-canary #21
+proved only a first AGit push); prove it on qf-canary before this goes live.
+
 Usage: publish.py cycle [--repo DIR]   (also: prepare, publish)
 """
 import argparse
@@ -45,8 +56,12 @@ def allowed(path: str) -> bool:
     return all(part not in (".", "..") and not part.startswith(".") for part in path.split("/"))
 
 
+# No repo-controlled hooks or fsmonitor helpers ever run from a cycle.
+_GIT = ["git", "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false"]
+
+
 def _git(root: Path, *args: str, check: bool = True) -> subprocess.CompletedProcess:
-    r = subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True)
+    r = subprocess.run([*_GIT, "-C", str(root), *args], capture_output=True, text=True)
     if check and r.returncode != 0:
         first = next((ln for ln in r.stderr.splitlines() if ln.strip()), "")
         raise PublishError(f"git {args[0]} failed: {first[:200]}")
@@ -89,6 +104,27 @@ def prepare(root: Path) -> None:
         raise PublishError(f"rebase of {BRANCH} onto {upstream} conflicted; aborted, needs a human")
 
 
+def _check_outgoing(root: Path) -> None:
+    """Everything the push would add to main: only allowlisted paths, each a plain 100644 file."""
+    upstream = f"{REMOTE}/{MAIN}"
+    changed = [p for p in _git(root, "diff", "--name-only", "-z", "--no-renames", upstream, "HEAD")
+               .stdout.split("\0") if p]
+    refused = [p for p in changed if not allowed(p)]
+    if refused:
+        raise PublishError(f"outgoing commits touch paths scout doesn't own: {', '.join(refused[:5])}")
+    if not changed:
+        return
+    entries = {}
+    for entry in _git(root, "ls-tree", "-z", "HEAD", "--", *changed).stdout.split("\0"):
+        if entry:
+            meta, path = entry.split("\t", 1)
+            entries[path] = meta.split()[:2]
+    bad = [p for p in changed if entries.get(p) != ["100644", "blob"]]
+    if bad:
+        raise PublishError(f"outgoing paths must be plain files (100644, no symlink, no deletion): "
+                           f"{', '.join(bad[:5])}")
+
+
 def publish(root: Path, date: str) -> str:
     """Commit scout's changes and push the branch as the scout AGit PR. Returns pushed|nothing."""
     dirty = _dirty(root)
@@ -102,6 +138,7 @@ def publish(root: Path, date: str) -> str:
     ahead = int(_git(root, "rev-list", "--count", f"{REMOTE}/{MAIN}..HEAD").stdout.strip() or 0)
     if ahead == 0:
         return "nothing"
+    _check_outgoing(root)
     description = ("Repo scout finds and answers not yet on main. Opened and updated by "
                    "scripts/scout/publish.py on the agent account; merging it resets the branch.")
     _git(root, "push", "-q", REMOTE, AGIT_REFSPEC, "-o", f"topic={TOPIC}",
