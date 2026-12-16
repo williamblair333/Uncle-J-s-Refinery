@@ -7,6 +7,7 @@ from pathlib import Path
 import subprocess
 import sys
 from threading import Thread
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
@@ -360,6 +361,14 @@ def gitea_server(routes):
                 self.send_error(404)
             else:
                 body = routes[path]
+                if callable(body):
+                    body = body(self.path)
+                elif isinstance(body, list):
+                    query = parse_qs(urlsplit(self.path).query)
+                    if "page" in query:
+                        page = int(query["page"][0])
+                        limit = int(query.get("limit", ["50"])[0])
+                        body = body[(page - 1) * limit : page * limit]
                 if isinstance(body, int):
                     self.send_error(body)
                 elif isinstance(body, (bytes, str)):
@@ -552,7 +561,7 @@ def test_review_calls_never_shows_zero_local_on_repo_error(sandbox):
 
 def configure_gates(sandbox, *repos):
     config = sandbox[0] / "config"
-    config.mkdir()
+    config.mkdir(exist_ok=True)
     (config / "qf-gate-contexts.txt").write_text(
         "# Gated repositories\n" + "".join(f"{repo}\tgate/*\n" for repo in repos),
         encoding="utf-8",
@@ -636,3 +645,101 @@ def test_gate_runs_without_settings(sandbox):
     markdown = digest_markdown(sandbox)
     assert "| Gate runs | N/A (no data) |" in markdown
     assert "Gate runs: no Gitea URL or token (git credential fill gave none)." in markdown
+
+
+def paged_route(pages, seen=None):
+    def handler(raw_path):
+        query = parse_qs(urlsplit(raw_path).query)
+        page = int(query.get("page", ["1"])[0])
+        if seen is not None:
+            seen.append(page)
+        return pages(page) if callable(pages) else pages.get(page, [])
+    return handler
+
+
+def test_pulls_pagination_across_two_pages_review_and_gate(sandbox):
+    configure_review_repos(sandbox, {"o/r": "2026-11-01"})
+    configure_gates(sandbox, "o/r")
+    prs_p1 = [{"head": {"sha": f"sha{i:02d}"}, "updated_at": gitea_ts(26)} for i in range(50)]
+    prs_p2 = [{"head": {"sha": "sha50"}, "updated_at": gitea_ts(26)}]
+    routes = {
+        "/api/v1/repos/o/r/pulls": paged_route({1: prs_p1, 2: prs_p2}),
+        "/api/v1/repos/o/r/commits/sha50/statuses": [
+            review_status("QF review / design", 26, 501),
+            {"context": "gate/build", "status": "success", "created_at": gitea_ts(26)},
+        ],
+        "/api/v1/repos/o/r/actions/jobs/501/logs": job_step(
+            [REVIEW_EXEC],
+            ["QF-COUNT v1 gate=design reviewer=local"],
+        ),
+    }
+    for i in range(50):
+        routes[f"/api/v1/repos/o/r/commits/sha{i:02d}/statuses"] = [
+            {"context": "gate/build", "status": "success", "created_at": gitea_ts(26)},
+        ]
+    with gitea_server(routes) as (env, _):
+        markdown = digest_markdown(sandbox, env)
+    assert "| Stage 2 review calls | 1 local, 0 cloud (counts from 2026-11-01; 40/week cloud cap) |" in markdown
+    assert "| Gate runs (o/r) | 51 runs: 51 success |" in markdown
+
+
+def test_statuses_pagination_across_two_pages(sandbox):
+    configure_review_repos(sandbox, {"o/r": "2026-11-01"})
+    configure_gates(sandbox, "o/r")
+    statuses_p1 = [
+        {"context": f"other/check-{i}", "status": "success", "created_at": gitea_ts(26)}
+        for i in range(50)
+    ]
+    statuses_p2 = [
+        review_status("QF review / design", 26, 601),
+        {"context": "gate/build", "status": "failure", "created_at": gitea_ts(26)},
+    ] + [
+        {"context": f"other/check-{i}", "status": "success", "created_at": gitea_ts(26)}
+        for i in range(50, 58)
+    ]
+    routes = {
+        "/api/v1/repos/o/r/pulls": [{"head": {"sha": "abc"}, "updated_at": gitea_ts(26)}],
+        "/api/v1/repos/o/r/commits/abc/statuses": paged_route({1: statuses_p1, 2: statuses_p2}),
+        "/api/v1/repos/o/r/actions/jobs/601/logs": job_step(
+            [REVIEW_EXEC],
+            ["QF-COUNT v1 gate=design reviewer=cloud"],
+        ),
+    }
+    with gitea_server(routes) as (env, _):
+        markdown = digest_markdown(sandbox, env)
+    assert "| Stage 2 review calls | 0 local, 1 cloud (counts from 2026-11-01; 40/week cloud cap) |" in markdown
+    assert "| Gate runs (o/r) | 1 runs: 1 failure |" in markdown
+
+
+def test_pulls_pagination_stops_when_last_pr_older_than_window(sandbox):
+    configure_review_repos(sandbox, {"o/r": "2026-11-01"})
+    configure_gates(sandbox, "o/r")
+    seen_pages = []
+    prs_p1 = [{"head": {"sha": f"sha{i:02d}"}, "updated_at": gitea_ts(26)} for i in range(50)]
+    prs_p2 = [{"head": {"sha": f"old{i:02d}"}, "updated_at": gitea_ts(22)} for i in range(50)]
+    prs_p3 = [{"head": {"sha": "never"}, "updated_at": gitea_ts(20)}]
+    routes = {
+        "/api/v1/repos/o/r/pulls": paged_route({1: prs_p1, 2: prs_p2, 3: prs_p3}, seen=seen_pages),
+    }
+    for i in range(50):
+        routes[f"/api/v1/repos/o/r/commits/sha{i:02d}/statuses"] = []
+    with gitea_server(routes) as (env, _):
+        markdown = digest_markdown(sandbox, env)
+    assert "| Stage 2 review calls | 0 local, 0 cloud (counts from 2026-11-01; 40/week cloud cap) |" in markdown
+    assert "| Gate runs (o/r) | 0 runs |" in markdown
+    # Both review_calls and gate_runs fetch pulls and each should stop at page 2 without requesting page 3.
+    assert seen_pages == [1, 2, 1, 2]
+    assert 3 not in seen_pages
+
+
+def test_pulls_pagination_cap_reports_counts_unavailable(sandbox):
+    configure_review_repos(sandbox, {"o/r": "2026-11-01"})
+    full_page = [{"head": {"sha": "abc"}, "updated_at": gitea_ts(26)} for _ in range(50)]
+    routes = {
+        "/api/v1/repos/o/r/pulls": paged_route(lambda _page: full_page),
+        "/api/v1/repos/o/r/commits/abc/statuses": [],
+    }
+    with gitea_server(routes) as (env, _):
+        markdown = digest_markdown(sandbox, env)
+    assert "| Stage 2 review calls | counts unavailable |" in markdown
+    assert "Stage 2 review calls (o/r): Gitea API failed" in markdown

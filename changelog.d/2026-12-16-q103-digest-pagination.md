@@ -1,0 +1,3 @@
+## 2026-12-16 — paginate Gitea pulls and statuses in QF weekly digest (q103)
+
+- `scripts/qf_weekly_digest.py`: `review_calls()` and `gate_runs()` now fetch Gitea `/pulls` and `/commits/{sha}/statuses` through `gitea_pages()`, which requests `page=1..40` (`limit=50`) instead of stopping after a single page. Pulls stop early via a `stop` callback once a page's last PR has `updated_at` older than the window start (`low` in `review_calls`, `start` in `gate_runs`), statuses page fully, and hitting the 40-page cap raises `ValueError` so the existing error handlers report `"counts unavailable"` / `"N/A (no data)"` with a note rather than silently under-counting. `tests/test_qf_weekly_digest.py` covers 51+ PRs, 60 statuses, early stop before page 3, and the pagination cap.

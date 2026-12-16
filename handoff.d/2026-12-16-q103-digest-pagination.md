@@ -1,0 +1,1 @@
+- 2026-12-16 QF q103: the weekly digest pages Gitea `/pulls` and `/statuses` (`gitea_pages`, 50 per page, 40-page cap that fails closed as "counts unavailable"). Built by agy, checked by the worker: 4 new tests red without the change, 28/28 with it. BACKLOG q103 can be ticked once merged.
