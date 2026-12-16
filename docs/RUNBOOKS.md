@@ -953,7 +953,7 @@ Have Claude Code, Bash, readlink with canonical path support, Python 3 and jq fo
 
 1. The final assistant message has, in a fenced block or inline code (block quotes skipped), `bash` or `sudo bash` followed by a path starting `~/`, `$HOME/`, `${HOME}/` or `/home/<user>/`.
 2. That path is a regular file of at most 1 MB whose text contains `william-run.log`. Other files never trigger it.
-3. A watch counts if, after the last message William typed (tool results don't count as his messages), there's a `Monitor` call, or a `Bash` call with `run_in_background: true`, whose input names `william-run.log`.
+3. A watch counts if, after the last message William typed (tool results and background-task or Monitor notifications don't count as his messages), there's a `Monitor` call, or a `Bash` call with `run_in_background: true`, whose input names `william-run.log`.
 
 If 1 and 2 hold and 3 doesn't, the hook blocks with one line per file: `<file> writes william-run.log: arm a Monitor on william-run.log for its === marker before handing it over.` A watch armed in an earlier turn doesn't count, so handing the file over again in a later turn blocks once more. Re-arming the watch is cheap.
 

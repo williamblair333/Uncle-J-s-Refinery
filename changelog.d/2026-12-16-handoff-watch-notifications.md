@@ -1,0 +1,1 @@
+- handoff-watch-check: a background-task or Monitor notification no longer counts as William's last message, so a watch armed before one still counts (q119).

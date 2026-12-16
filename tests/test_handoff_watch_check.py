@@ -96,6 +96,19 @@ def test_watch_armed_before_last_prompt_blocks(checker, tmp_path):
     assert checker.decide(hook(tmp_path, entries, HANDOFF))["decision"] == "block"
 
 
+@pytest.mark.parametrize("notice", [
+    "<task-notification>\n<task-id>b1</task-id>\n<status>completed</status>\n</task-notification>",
+    "[SYSTEM NOTIFICATION - NOT USER INPUT]\nThis is an automated background-task event.",
+    [{"type": "text", "text": "<task-notification> <task-id>b2</task-id> </task-notification>"}],
+])
+def test_background_notifications_are_not_williams_prompt(checker, tmp_path, notice):
+    # 12-16 13:24: a Monitor event landed as a user-type entry after the watch was armed and the hook
+    # took it for William's last message, so the armed watch looked old.
+    run_file(tmp_path)
+    entries = [prompt(), MONITOR, tool_result(), prompt(notice)]
+    assert checker.decide(hook(tmp_path, entries, HANDOFF)) is None
+
+
 def test_tool_result_is_not_a_prompt(checker, tmp_path):
     run_file(tmp_path)
     entries = [prompt(), MONITOR, tool_result(), FG_BASH, tool_result()]

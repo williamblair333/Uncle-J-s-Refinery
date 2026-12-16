@@ -1,0 +1,1 @@
+- `scripts/handoff_watch_check.py` `_is_williams_message`: `_is_prompt` minus entries whose text starts `<task-notification` or `[SYSTEM NOTIFICATION` (q119). `workaround_scan._is_prompt` itself unchanged.
