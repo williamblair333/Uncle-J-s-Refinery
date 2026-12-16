@@ -1,0 +1,1 @@
+- X2 #5 scout PR2: `scripts/scout/publish.py` (branch `scout-auto`; prepare/run/publish, path allowlist, AGit topic `scout-auto`, lock, kill switch). Not live: the root script that installs agent's cron line and cuts bill's comes after the gateway (#1) moves to agent. Runbook: docs/RUNBOOKS.md "Repo scout on the agent account".

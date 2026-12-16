@@ -1,0 +1,1 @@
+- Repo scout: `just scout-cycle` (`scripts/scout/publish.py cycle`) runs scout on branch `scout-auto` in a dedicated clone and sends its finds and answers to main as one agent-bot AGit PR, updated every run until merged.
