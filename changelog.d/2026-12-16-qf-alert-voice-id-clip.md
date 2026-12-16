@@ -1,0 +1,1 @@
+- qf-alert.sh: spoken alerts carry an id (`qf-voice --id`), logged as `voice=qf-voice-queued id=<id>` so qf-alert.log joins qf-voice's events.log. Without qf-voice, the pre-rendered spike clip plays through pw-play ("always spike"); spd-say is the last resort and its log field says why (`reason=no-pw-play|clip-missing|clip-invalid`).
