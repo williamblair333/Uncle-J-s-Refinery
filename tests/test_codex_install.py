@@ -89,6 +89,61 @@ def test_config_merge_and_idempotence(configured):
     assert agents.read_bytes() == b"Earlier user policy\n"
 
 
+CODEX_WRITTEN = (b'[mcp_servers."jcodemunch".tools.register_edit]\napproval_mode = "approve"\n\n'
+                 b'[[mcp_servers."jcodemunch".rules]]\nenabled = true\n\n'
+                 b'[hooks.state]\n\n[hooks.state."/h/hooks.json:pre_tool_use:0:0"]\n'
+                 b'trusted_hash = "sha256:abc"\n\n'
+                 # Lines starting with "[" inside a value are not table headers.
+                 b'[custom]\ndescription = """\n[example]\n"""\nmatrix = [\n  [1, 2],\n[3, 4],\n]\n\n'
+                 b'[[custom.list]]\nx = 1\n\n'
+                 # A server the source doesn't manage (e.g. `codex mcp add`) is the user's.
+                 b'[mcp_servers.personal]\ncommand = "mine"\n')
+FOREIGN = CODEX_WRITTEN[CODEX_WRITTEN.index(b"[hooks.state]"):]
+
+
+def test_config_moves_codex_tables_out_of_block(configured):
+    """Codex inserts its own tables before "# END" (12-16: [hooks.state] stopped the
+    installer). Foreign tables move out unchanged; tool approvals stay with their server."""
+    home, source = configured
+    config = home / "config.toml"
+    unrelated = b'model = "example"\n'
+    config.write_bytes(unrelated)
+    install(home, "--source", source)
+    end = b"# END Refinery managed MCP servers\n"
+    config.write_bytes(config.read_bytes().replace(end, CODEX_WRITTEN + end))
+    before = tomllib.loads(config.read_text())
+    install(home, "--source", source)
+    moved = config.read_bytes()
+    assert moved.startswith(unrelated)
+    assert moved.endswith(end + b"\n" + FOREIGN)
+    assert tomllib.loads(moved.decode()) == before
+    install(home, "--source", source)
+    assert config.read_bytes() == moved
+    install(home, "--uninstall")
+    assert config.read_bytes() == unrelated + b"\n" + FOREIGN
+    assert tomllib.loads(config.read_text())["mcp_servers"] == {"personal": {"command": "mine"}}
+
+
+@pytest.mark.parametrize("marker,inside", [
+    (b"# BEGIN Refinery managed MCP servers\n", b'model = "late"\n'),
+    (b"# BEGIN Refinery managed MCP servers\n", b'[x\n'),
+    # Keys after "# END" belong to the block's last table, which is regenerated.
+    (b"# END Refinery managed MCP servers\n", b'enabled = false\n'),
+])
+def test_config_refuses_unsplittable_block(configured, marker, inside):
+    home, source = configured
+    config = home / "config.toml"
+    config.write_bytes(b'model = "example"\n')
+    install(home, "--source", source)
+    broken = config.read_bytes().replace(marker, marker + inside)
+    config.write_bytes(broken)
+    result = subprocess.run(["bash", str(FEATURE / "install.sh"), "--source", str(source)],
+                            env={**os.environ, "CODEX_HOME": str(home)},
+                            capture_output=True, text=True)
+    assert result.returncode != 0
+    assert config.read_bytes() == broken
+
+
 def test_hooks_merge_keeps_foreign_hooks(configured):
     home, source = configured
     hooks = home / "hooks.json"
