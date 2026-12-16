@@ -1,0 +1,1 @@
+- `scripts/qf-alert.sh` speak(): `qf-voice --id ID` (needs qf-voice with q117, qf-voice #44/#45, deployed first); clip_check reads qf-voice's `fallback_clip` (QF_VOICE_CONFIG or ~/.config/qf-voice/config.toml), plays it via pw-play when qf-voice is missing; spd-say last with a reason. q117.

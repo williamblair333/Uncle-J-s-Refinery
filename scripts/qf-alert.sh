@@ -9,11 +9,13 @@
 # python3 through its environment (/proc/<pid>/environ is owner-only), not argv.
 #
 # Prints SENT or FAIL (exit 0 / 1; 2 = usage). Appends one line per call to state/qf-alert.log: time, result, HTTP code
-# or curl exit code, text (newlines and tabs folded), and voice=<backend>, separated by tabs. The backend is qf-voice,
-# spd-say, none, or off. The token and chat id are never printed or logged. A message that was sent stays SENT/exit 0
-# even if the log can't be written.
+# or curl exit code, text (newlines and tabs folded), and voice=<backend>, separated by tabs. The backend is
+# `qf-voice-queued id=<id>` (the same id= appears in qf-voice's events.log, so the two logs join), spike-clip,
+# `spd-say reason=<no-pw-play|clip-missing|clip-invalid>`, none, or off. The token and chat id are never printed or
+# logged. A message that was sent stays SENT/exit 0 even if the log can't be written.
 #
-# Also speaks alerts through qf-voice, with spd-say as a fallback. Set QF_ALERT_VOICE=0 to disable speech.
+# Also speaks alerts through qf-voice. William: "always use spike": when qf-voice isn't installed, the pre-rendered
+# spike clip (qf-voice's fallback_clip) plays through pw-play; spd-say is the last resort. QF_ALERT_VOICE=0 disables speech.
 # Test mode defaults to silent unless QF_ALERT_VOICE=1. The qf-voice config setting mode = "off" silences it centrally.
 # Quiet hours come from qf-voice's config key `quiet` (default 22-07; see quiet_now below); QF_ALERT_QUIET overrides.
 # No speech in quiet hours; Telegram is still sent.
@@ -59,22 +61,77 @@ quiet_now() {
   if (( start < end )); then (( hour >= start && hour < end )); else (( hour >= start || hour < end )); fi
 }
 
+# The spike clip qf-voice renders (its config key fallback_clip). Prints the path and succeeds when it's a regular
+# file under 4 MiB that parses as a WAV; else prints clip-missing or clip-invalid and fails. No checksum: it's
+# William's own file in his home (q117 threat model).
+clip_check() {
+  local out
+  out=$(python3 -I - 2>/dev/null <<'PY'
+import os, stat, sys, tomllib, wave
+home = os.path.expanduser("~")
+clip = os.path.join(home, ".local/share/qf-voice/fallback-alert.wav")
+try:
+    with open(os.environ.get("QF_VOICE_CONFIG") or os.path.join(home, ".config/qf-voice/config.toml"), "rb") as f:
+        value = tomllib.load(f).get("fallback_clip")
+    if isinstance(value, str) and value:
+        clip = os.path.abspath(os.path.expanduser(value))
+except Exception:
+    pass
+try:
+    info = os.stat(clip)
+except FileNotFoundError:
+    print("clip-missing")
+    sys.exit(3)
+except OSError:
+    print("clip-invalid")
+    sys.exit(3)
+if not stat.S_ISREG(info.st_mode) or info.st_size >= 4 * 1024 * 1024:
+    print("clip-invalid")
+    sys.exit(3)
+try:
+    with wave.open(clip, "rb") as w:
+        if w.getnframes() <= 0 or w.getframerate() <= 0:
+            raise ValueError
+except Exception:
+    print("clip-invalid")
+    sys.exit(3)
+print(clip)
+PY
+  ) && { printf '%s\n' "$out"; return 0; }
+  printf '%s\n' "${out:-clip-invalid}"
+  return 1
+}
+
 speak() {
   SPOKE=off
   [ "${QF_ALERT_VOICE:-}" != 0 ] || return
   if [ -n "${QF_ALERT_ROOT:-}" ] && [ "${QF_ALERT_VOICE:-}" != 1 ]; then return; fi
   if quiet_now 2>/dev/null; then return; fi
 
-  local voice
+  local voice id player clip why=
   if voice=$(command -v qf-voice) && [ -x "$voice" ]; then
-    SPOKE=qf-voice
-    set -- timeout 10 "$voice" -- "$text"
-  elif voice=$(command -v spd-say); then
-    SPOKE=spd-say
-    set -- timeout 30 "$voice" -- "${text:0:300}"
+    id="$(date +%H%M%S)-$RANDOM"
+    SPOKE="qf-voice-queued id=$id"
+    set -- timeout 10 "$voice" --id "$id" -- "$text"
   else
-    SPOKE=none
-    return
+    if ! player=$(command -v pw-play); then
+      why=no-pw-play
+    elif clip=$(clip_check); then
+      SPOKE=spike-clip
+      set -- timeout 30 "$player" "$clip"
+    else
+      why=$clip
+      case "$why" in clip-missing|clip-invalid) ;; *) why=clip-invalid ;; esac
+    fi
+    if [ -n "$why" ]; then
+      if voice=$(command -v spd-say); then
+        SPOKE="spd-say reason=$why"
+        set -- timeout 30 "$voice" -- "${text:0:300}"
+      else
+        SPOKE=none
+        return
+      fi
+    fi
   fi
   env -u TELEGRAM_BOT_TOKEN -u TELEGRAM_CHAT_ID "$@" </dev/null >/dev/null 2>&1 &
 }
