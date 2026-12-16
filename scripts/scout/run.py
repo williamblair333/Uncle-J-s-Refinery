@@ -67,6 +67,11 @@ def _ts(now: datetime.datetime) -> str:
     return now.strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def _gh_err_suffix() -> str:
+    err = gh.last_error()
+    return f" ({err})" if err else ""
+
+
 def _slug(full_name: str) -> str:
     return full_name.replace("/", "__")
 
@@ -216,7 +221,7 @@ def step_evaluate(paths, deps, inv, answers, queue):
             continue
         facts = deps.facts(e.get("full_name", ""))
         if facts is None:
-            store.log(paths, f"evaluate: gh facts unavailable for {e.get('full_name')}")
+            store.log(paths, f"evaluate: gh facts unavailable for {e.get('full_name')}{_gh_err_suffix()}")
             continue
         skill_path = pick_eval_skill(facts)
         skill = skill_path.read_text(encoding="utf-8") if skill_path.exists() else ""
@@ -246,7 +251,7 @@ def step_inbox(paths, deps, inv, answers, queue, pending):
     for name in store.read_inbox(paths.inbox):
         facts = deps.facts(name)
         if facts is None:
-            store.log(paths, f"inbox: gh facts unavailable for {name}")
+            store.log(paths, f"inbox: gh facts unavailable for {name}{_gh_err_suffix()}")
             continue
         if store.is_known(answers, facts.id) or facts.id in _queued_ids(queue, pending):
             continue
@@ -315,7 +320,8 @@ def step_discover(paths, deps, inv, answers, queue, pending):
                 seen.add(f.id)
                 results.append(f)
     if not results:
-        store.log(paths, f"discover: no search results for '{cat['name']}' (gh down?)")
+        err = gh.last_error()
+        store.log(paths, f"discover: no search results for '{cat['name']}' ({err or 'gh down?'})")
         return
     rotation[cat["name"]] = _ts(deps.now)
     store.save_json(paths.rotation, rotation)
@@ -350,7 +356,7 @@ def step_top(paths, deps, inv, answers, queue, pending):
         return
     lists = deps.top()
     if lists is None:
-        store.log(paths, "top: a top-100 search failed; snapshot kept")
+        store.log(paths, f"top: a top-100 search failed; snapshot kept{_gh_err_suffix()}")
         return
     snap = store.load_json(paths.top100, None)
 
@@ -435,7 +441,7 @@ def step_send(paths, deps, queue, pending, dry_run, out):
     item = queue[0]
     facts = deps.facts(item["full_name"])
     if facts is None:
-        store.log(paths, f"send: gh facts unavailable for {item['full_name']}; kept queued")
+        store.log(paths, f"send: gh facts unavailable for {item['full_name']}; kept queued{_gh_err_suffix()}")
         return None
     # Spec §10: every number and URL in a sent message matches a gh response logged in
     # the same run. These are the fields the message renders.
@@ -484,9 +490,9 @@ def run_once(paths: store.Paths, deps: Deps, inv: str, dry_run=False, out=print)
         # A dry run works on a throwaway copy of scout/ and state/, so it can never
         # consume William's taps, move the rotation, or write find pages for real.
         with tempfile.TemporaryDirectory(prefix="scout-dry-") as td:
-            for sub in ("scout", "state"):
-                if (paths.root / sub).is_dir():
-                    shutil.copytree(paths.root / sub, Path(td) / sub)
+            for src, sub in ((paths.root / "scout", "scout"), (paths.state, "state")):
+                if src.is_dir():
+                    shutil.copytree(src, Path(td) / sub)
 
             def show(text, keyboard):
                 out(text)
@@ -661,6 +667,16 @@ def acquire_lock(paths: store.Paths) -> bool:
     return True
 
 
+def _is_disabled(paths: store.Paths, tag: str = "uncle-j-repo-scout") -> bool:
+    if paths.state_dir is None:
+        return is_off(tag, paths.root)
+    try:
+        text = (paths.state / "disabled-features").read_text(encoding="utf-8")
+    except (OSError, UnicodeError):
+        return False
+    return any(line.strip() == tag for line in text.splitlines())
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("cmd", choices=("seed", "run", "status"))
@@ -668,12 +684,19 @@ def main(argv=None) -> int:
     ap.add_argument("--force", action="store_true")
     ap.add_argument("--root", default=os.environ.get("QF_REPO_SCOUT_ROOT") or str(REPO_ROOT))
     a = ap.parse_args(argv)
-    paths = store.Paths(Path(a.root))
+    try:
+        state_dir = store.resolve_state_dir()
+    except ValueError as e:
+        print(str(e), file=sys.stderr)
+        return 1
+    paths = store.Paths(Path(a.root), state_dir=state_dir)
     if a.cmd == "status":
         status(paths, datetime.datetime.now(datetime.timezone.utc))
         return 0
-    if a.cmd == "run" and not a.dry_run and is_off("uncle-j-repo-scout", paths.root):
-        print("switched off by state/disabled-features (uncle-j-repo-scout)")
+    if a.cmd == "run" and not a.dry_run and _is_disabled(paths):
+        loc = ("state/disabled-features" if paths.state_dir is None
+               else str(paths.state / "disabled-features"))
+        print(f"switched off by {loc} (uncle-j-repo-scout)")
         return 0
     # One run at a time: cron and a hand-run `just scout` overlapping would both send.
     if not acquire_lock(paths):
