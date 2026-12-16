@@ -51,11 +51,13 @@ William settles a drawn figure himself with a signed statement, for an `unsure` 
   code. He never writes ERROR or `unsure`.
 - He signs with his FIDO `ed25519-sk` key. Every signature requires touch and user verification (PIN).
   The judge refuses (`william-bad`) any `allowed_signers` file unless every key line names `william`,
-  includes the mandatory `verify-required` option and uses `sk-ssh-ed25519@openssh.com` or
-  `sk-ecdsa-sha2-nistp256@openssh.com`. The only optional restriction is `namespaces="qf-recheck"`,
-  which may appear before or after `verify-required`, separated by a comma.
-  So a plain key, `no-touch-required`, `cert-authority`, another principal or a key blob whose type disagrees
-  with its line never verifies.
+  carries exactly the option `namespaces="qf-recheck"` and uses `sk-ssh-ed25519@openssh.com` or
+  `sk-ecdsa-sha2-nistp256@openssh.com`. ssh-keygen's allowed_signers format has no `verify-required`
+  option (it stops with "bad options: unknown key option"), so the PIN is checked in the signature itself:
+  after ssh-keygen verifies it, the judge reads the security-key flags byte and requires both user
+  presence (touch, 0x01) and user verification (PIN, 0x04).
+  So a plain key, a touch-only signature, `no-touch-required`, `verify-required`, `cert-authority`, another
+  principal or a key blob whose type disagrees with its line never verifies.
 - The statement and its signature go on the PR branch as data:
   `.quality/recheck-william/<PR>-<figure>.txt` and `.txt.sig`.
 - The judge verifies the signature with `ssh-keygen -Y verify -n qf-recheck -I william` against
