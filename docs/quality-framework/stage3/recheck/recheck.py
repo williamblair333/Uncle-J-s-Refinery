@@ -687,13 +687,15 @@ def _plain_file(path):
 
 # Only security-key (FIDO) keys may sign for William: each signature requires touch and user verification.
 SK_KEY_TYPES = frozenset({"sk-ssh-ed25519@openssh.com", "sk-ecdsa-sha2-nistp256@openssh.com"})
-# verify-required is mandatory. Only the namespace restriction may accompany it.
-_SIGNER_OPTIONS = frozenset({f'namespaces="{WILLIAM_NS}"', "verify-required"})
+# Each line carries exactly the namespace restriction. ssh-keygen's allowed_signers format has no
+# verify-required option ("bad options: unknown key option"), so the PIN is checked in the signature
+# itself instead: sig_user_verified() requires the user-verified flag the key sets when signing.
+_SIGNER_OPTIONS = [f'namespaces="{WILLIAM_NS}"']
 ALLOWED_SIGNERS_MAX_BYTES = 16384
 
 
 def allowed_signers_ok(path):
-    """Require at least one key and verify-required on every william security-key line."""
+    """Require at least one key, and every line a william security key restricted to the qf-recheck namespace."""
     import base64
     import binascii
 
@@ -712,7 +714,7 @@ def allowed_signers_ok(path):
         if len(tokens) < 4 or tokens[0] != WILLIAM_PRINCIPAL or tokens[2] not in SK_KEY_TYPES:
             return False
         options, keytype, blob = tokens[1].split(","), tokens[2], tokens[3]
-        if "verify-required" not in options or any(opt not in _SIGNER_OPTIONS for opt in options):
+        if options != _SIGNER_OPTIONS:
             return False
         try:
             raw_key = base64.b64decode(blob, validate=True)
@@ -737,6 +739,56 @@ def _verify_bytes(data, sig, allowed, keygen="ssh-keygen"):
     except (OSError, subprocess.SubprocessError):
         return False
     return done.returncode == 0
+
+
+_SK_SIG_TYPES = (b"sk-ssh-ed25519@openssh.com", b"sk-ecdsa-sha2-nistp256@openssh.com")
+_SK_USER_PRESENT, _SK_USER_VERIFIED = 0x01, 0x04
+
+
+def _ssh_string(buf, at):
+    """One SSH wire-format string at offset `at`: (bytes, next offset). ValueError when it runs past the end."""
+    if at + 4 > len(buf):
+        raise ValueError("short length")
+    n = int.from_bytes(buf[at:at + 4], "big")
+    if at + 4 + n > len(buf):
+        raise ValueError("short string")
+    return buf[at + 4:at + 4 + n], at + 4 + n
+
+
+def sig_user_verified(sig):
+    """True only for an armored SSHSIG v1 made by a security key with touch (UP) and PIN (UV) flags set.
+
+    ssh-keygen -Y verify checks the signature but can't demand the PIN for allowed_signers, so this reads
+    the flags byte from the sk signature: string type, string signature, byte flags, uint32 counter.
+    Strict layout; anything else is False. Call it only after ssh-keygen has verified the same file.
+    """
+    import base64
+    import binascii
+
+    if not _plain_file(sig) or os.path.getsize(sig) > SIG_MAX_BYTES:
+        return False
+    try:
+        lines = [ln.strip() for ln in Path(sig).read_bytes().decode("ascii").splitlines() if ln.strip()]
+        if len(lines) < 3 or lines[0] != "-----BEGIN SSH SIGNATURE-----" \
+                or lines[-1] != "-----END SSH SIGNATURE-----":
+            return False
+        blob = base64.b64decode("".join(lines[1:-1]), validate=True)
+        if blob[:6] != b"SSHSIG" or int.from_bytes(blob[6:10], "big") != 1:
+            return False
+        at = 10
+        for _ in range(4):  # public key, namespace, reserved, hash algorithm
+            _, at = _ssh_string(blob, at)
+        signature, at = _ssh_string(blob, at)
+        if at != len(blob):
+            return False
+        sigtype, i = _ssh_string(signature, 0)
+        _, i = _ssh_string(signature, i)
+        if sigtype not in _SK_SIG_TYPES or len(signature) - i != 5:
+            return False
+        flags = signature[i]
+    except (ValueError, UnicodeDecodeError, binascii.Error, OSError):
+        return False
+    return flags & (_SK_USER_PRESENT | _SK_USER_VERIFIED) == _SK_USER_PRESENT | _SK_USER_VERIFIED
 
 
 def verify_william(txt, sig, allowed, keygen="ssh-keygen"):
@@ -768,7 +820,8 @@ def william_check(wdir, allowed, trees, repo, pr, figure):
     if os.path.islink(wdir) or not _plain_file(txt) or os.path.getsize(txt) > STATEMENT_MAX_BYTES:
         return bad
     data = Path(txt).read_bytes()  # read once: the bytes verified are the bytes parsed
-    if allowed is None or not allowed_signers_ok(allowed) or not _verify_bytes(data, sig, allowed):
+    if allowed is None or not allowed_signers_ok(allowed) or not _verify_bytes(data, sig, allowed) \
+            or not sig_user_verified(sig):
         return bad
     try:
         st = parse_statement(data)

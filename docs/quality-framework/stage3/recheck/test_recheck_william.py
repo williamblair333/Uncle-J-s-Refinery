@@ -37,10 +37,12 @@ def plain_fixture_key_allowed(request, monkeypatch):
         monkeypatch.setattr(rc, "allowed_signers_ok", lambda p: p is not None and Path(p).is_file()
                             and "william" in Path(p).read_text())
         monkeypatch.setattr(rc, "_real_allowed_signers_ok", real, raising=False)
+        # Plain fixture keys carry no sk flags (touch/PIN), so the flags check is stood in too.
+        monkeypatch.setattr(rc, "sig_user_verified", lambda sig: True, raising=False)
 
 
 def sk_line(keytype="sk-ssh-ed25519@openssh.com",
-            options='namespaces="qf-recheck",verify-required', principal="william",
+            options='namespaces="qf-recheck"', principal="william",
             blob_type=None, application=b"ssh:"):
     """A synthetic security-key public key line: the parse needs no hardware."""
     def s(b):
@@ -143,9 +145,7 @@ def test_record_rules_for_william():
 @real_policy
 @pytest.mark.parametrize("text", [
     sk_line(),
-    sk_line(options="verify-required"),
     sk_line(keytype="sk-ecdsa-sha2-nistp256@openssh.com"),
-    sk_line(options='verify-required,namespaces="qf-recheck"'),
     sk_line() + sk_line(keytype="sk-ecdsa-sha2-nistp256@openssh.com"),  # spare key
     sk_line(application=b"ssh:qf-recheck"),
     "# William's YubiKey\n\n" + sk_line(),
@@ -160,14 +160,15 @@ def test_allowed_signers_accepts_only_security_keys(tmp_path, text):
 @pytest.mark.parametrize("text", [
     "",                                                                  # no key at all
     "# only a comment\n",
-    sk_line(options=None),                                              # PIN not required
-    sk_line(options='namespaces="qf-recheck"'),                          # PIN not required
-    sk_line() + sk_line(options=None),                                   # PIN not required on spare
-    sk_line(options='verify-required,namespaces="qf-recheck",no-touch-required'),  # touch switched off
-    sk_line(options="verify-required,no-touch-required"),
-    sk_line(options='verify-required,cert-authority,namespaces="qf-recheck"'),
-    sk_line(options='verify-required,namespaces="git"'),
-    sk_line(options='verify-required,namespaces="qf-recheck,git"'),
+    sk_line(options=None),                                              # no namespace restriction
+    sk_line() + sk_line(options=None),                                   # spare without the namespace
+    sk_line(options="verify-required"),                  # ssh-keygen: "bad options: unknown key option"
+    sk_line(options='namespaces="qf-recheck",verify-required'),
+    sk_line(options='verify-required,namespaces="qf-recheck"'),
+    sk_line(options='namespaces="qf-recheck",no-touch-required'),        # touch switched off
+    sk_line(options='cert-authority,namespaces="qf-recheck"'),
+    sk_line(options='namespaces="git"'),
+    sk_line(options='namespaces="qf-recheck,git"'),
     sk_line(principal="william,other"),
     sk_line(principal="*"),
     sk_line(principal="someone"),
@@ -407,3 +408,102 @@ def test_william_sign_writes_a_statement_that_verifies(tmp_path, capsys):
     assert rc.parse_statement(txt.read_bytes())["tree"] == tree
     assert rc.verify_william(txt, out / f"{PR}-a.txt.sig", allowed_for(tmp_path, key))
     assert str(key) not in capsys.readouterr().out
+
+
+# --- the PIN: ssh-keygen can't demand it in allowed_signers, so the signature's own sk flags must show it ----
+
+FIXTURE = Path(__file__).resolve().parent / "fixtures" / "proof-key-a"
+
+
+def sshsig(path, flags=0x05, sigtype=b"sk-ssh-ed25519@openssh.com", rest=None, magic=b"SSHSIG",
+           version=1, trailing=b"", armor=True):
+    """A synthetic armored SSHSIG: only the layout the flags parser reads, no real signature."""
+    def s(b):
+        return len(b).to_bytes(4, "big") + b
+    tail = rest if rest is not None else bytes([flags]) + (7).to_bytes(4, "big")
+    inner = s(sigtype) + s(b"\x00" * 64) + tail
+    blob = magic + version.to_bytes(4, "big") + s(b"pk") + s(b"qf-recheck") + s(b"") + s(b"sha512") \
+        + s(inner) + trailing
+    b64 = base64.b64encode(blob).decode()
+    body = "\n".join(b64[i:i + 70] for i in range(0, len(b64), 70))
+    path.write_text(f"-----BEGIN SSH SIGNATURE-----\n{body}\n-----END SSH SIGNATURE-----\n" if armor else body)
+    return path
+
+
+def _fixture_wdir(tmp_path):
+    wdir = tmp_path / "w"
+    wdir.mkdir()
+    for name in ("37-memweave.txt", "37-memweave.txt.sig"):
+        shutil.copy(FIXTURE / name, wdir / name)
+    tree = (FIXTURE / "37-memweave.txt").read_text().split("|")[4]
+    return wdir, {"memweave": tree}
+
+
+@real_policy
+def test_williams_real_key_a_signature_counts(tmp_path):
+    # William's key A signed proof PR #37 (anatomy-lab 7f5bb9b5eade). Real ssh-keygen, no stub.
+    wdir, trees = _fixture_wdir(tmp_path)
+    allowed = tmp_path / "william.allowed_signers"
+    shutil.copy(FIXTURE / "william.allowed_signers", allowed)
+    got = rc.william_check(wdir, allowed, trees, "bill/anatomy-lab", 37, "memweave")
+    assert got is not None and (got["checker"], got["verdict"]) == ("william", "PASS")
+
+
+@real_policy
+def test_real_signature_against_a_verify_required_line_is_refused(tmp_path):
+    wdir, trees = _fixture_wdir(tmp_path)
+    allowed = tmp_path / "william.allowed_signers"
+    allowed.write_text((FIXTURE / "william.allowed_signers").read_text()
+                       .replace('namespaces="qf-recheck"', 'namespaces="qf-recheck",verify-required'))
+    assert rc.william_check(wdir, allowed, trees, "bill/anatomy-lab", 37, "memweave")["code"] == "william-bad"
+
+
+@real_policy
+def test_real_fixture_signature_has_touch_and_pin():
+    assert rc.sig_user_verified(FIXTURE / "37-memweave.txt.sig")
+
+
+@pytest.mark.parametrize("kwargs, ok", [
+    ({}, True),                                                     # touch + PIN
+    ({"flags": 0x25}, True),                                        # plus other bits
+    ({"sigtype": b"sk-ecdsa-sha2-nistp256@openssh.com"}, True),
+    ({"flags": 0x01}, False),                                       # touch, no PIN
+    ({"flags": 0x04}, False),                                       # PIN, no touch
+    ({"flags": 0x00}, False),
+    ({"sigtype": b"ssh-ed25519"}, False),                           # not a security key
+    ({"rest": b"\x05\x00\x00\x00"}, False),                         # counter cut short
+    ({"rest": b"\x05\x00\x00\x00\x07\x00"}, False),                 # extra byte in the signature
+    ({"trailing": b"\x00"}, False),                                 # data after the signature
+    ({"magic": b"SSHSIX"}, False),
+    ({"version": 2}, False),
+    ({"armor": False}, False),
+])
+@real_policy
+def test_flags_parser(tmp_path, kwargs, ok):
+    assert rc.sig_user_verified(sshsig(tmp_path / "sig", **kwargs)) is ok
+
+
+@real_policy
+def test_flags_parser_refuses_junk_symlink_and_missing(tmp_path):
+    junk = tmp_path / "junk"
+    junk.write_text("-----BEGIN SSH SIGNATURE-----\nAAAAjunkjunkjunk\n-----END SSH SIGNATURE-----\n")
+    link = tmp_path / "link"
+    link.symlink_to(sshsig(tmp_path / "real"))
+    assert not rc.sig_user_verified(junk)
+    assert not rc.sig_user_verified(link)
+    assert not rc.sig_user_verified(tmp_path / "missing")
+
+
+@real_policy
+def test_touch_only_signature_is_william_bad(tmp_path, monkeypatch):
+    # Even when ssh-keygen says the signature is good, no PIN flag means it doesn't count.
+    allowed = tmp_path / "allowed"
+    allowed.write_text(sk_line())
+    monkeypatch.setattr(rc, "_verify_bytes", lambda data, sig, allowed: True)
+    wdir = tmp_path / "w"
+    wdir.mkdir()
+    (wdir / f"{PR}-a.txt").write_bytes(rc.william_statement(REPO, PR, "a", TREE, "PASS", "-"))
+    sshsig(wdir / f"{PR}-a.txt.sig", flags=0x01)
+    assert rc.william_check(wdir, allowed, {"a": TREE}, REPO, PR, "a")["code"] == "william-bad"
+    sshsig(wdir / f"{PR}-a.txt.sig", flags=0x05)
+    assert rc.william_check(wdir, allowed, {"a": TREE}, REPO, PR, "a")["checker"] == "william"
