@@ -1,0 +1,1 @@
+- ask_codex(edits=True) can now edit protected surfaces via apply_patch: it writes a per-job caller clearance (as ask_agy does), the jail ro-binds it at /run/agy-surface-clear.json, and the Codex guard honours it inside the job's worktree only. Shell writes to surfaces still need an interactive token.

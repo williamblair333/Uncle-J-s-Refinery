@@ -1,0 +1,1 @@
+- BACKLOG 2b fixed: ask_codex edit jobs no longer die at the surface guard. After merge, reinstall the Codex guard (features/codex install) so ~/.codex picks it up. Scope: apply_patch only, cwd worktree root only.

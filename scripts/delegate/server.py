@@ -928,6 +928,20 @@ def codex_logged_in() -> bool:
     return (Path.home() / ".codex" / "auth.json").is_file()
 
 
+def _write_surface_clearance(cwd: str) -> Path:
+    """A per-job CALLER-CLEARED file scoped to cwd's worktree, the same shape ask_agy writes."""
+    fd, name = tempfile.mkstemp(prefix="codex-surface-clear-", suffix=".json")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump({"ts": int(time.time()), "root": ask_agy._worktree_root(cwd),
+                       "status": "CALLER-CLEARED"}, fh)
+        os.chmod(name, 0o400)
+    except BaseException:
+        Path(name).unlink(missing_ok=True)
+        raise
+    return Path(name)
+
+
 def codex_cmd(binary: str, cwd: str, model: str | None, edits: bool) -> list[str]:
     cmd = [binary, "exec", "--json", "--ephemeral", "--skip-git-repo-check",
            "--sandbox", "workspace-write" if edits else "read-only", "-C", cwd]
@@ -1059,7 +1073,9 @@ def run_codex(prompt: str, cwd: str | None = None, model: str | None = None,
     if branch is not None and (failure := _codex_branch(branch, cwd, run)):
         return failure
     env = {**os.environ, "PATH": f"{Path(binary).parent}{os.pathsep}{os.environ.get('PATH', '')}"}
+    env.pop("AGY_SURFACE_CLEAR", None)  # only this job's own clearance, never an inherited one
     saved, dest, snap_errors = [], None, []
+    clear_file = None
     if edits:
         try:
             ask_agy.BACKUPS.mkdir(parents=True, exist_ok=True)
@@ -1067,6 +1083,10 @@ def run_codex(prompt: str, cwd: str | None = None, model: str | None = None,
             saved = ask_agy.snapshot_uncommitted(cwd, dest, snap_errors)
         except (OSError, subprocess.SubprocessError, ValueError) as exc:
             snap_errors.append(str(exc)[:300])
+        # Asking for edits is the caller's surface clearance, as for ask_agy: the jail ro-binds
+        # this file at /run/agy-surface-clear.json and the Codex guard honours it for apply_patch.
+        clear_file = _write_surface_clearance(cwd)
+        env["AGY_SURFACE_CLEAR"] = str(clear_file)
     started = time.time()
     t = timeout or CODEX_TIMEOUT
     try:
@@ -1077,6 +1097,9 @@ def run_codex(prompt: str, cwd: str | None = None, model: str | None = None,
     except (OSError, ValueError) as e:  # ValueError: a NUL byte in model or cwd
         out = {"ok": False, "error": f"codex failed to start: {e}", "model": label}
         proc = None
+    finally:
+        if clear_file is not None:
+            clear_file.unlink(missing_ok=True)
     if proc is not None:
         ev = parse_codex_events(proc.stdout or "")
         answer = ev["messages"][-1] if ev["messages"] else ""
