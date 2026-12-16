@@ -507,3 +507,24 @@ def test_touch_only_signature_is_william_bad(tmp_path, monkeypatch):
     assert rc.william_check(wdir, allowed, {"a": TREE}, REPO, PR, "a")["code"] == "william-bad"
     sshsig(wdir / f"{PR}-a.txt.sig", flags=0x05)
     assert rc.william_check(wdir, allowed, {"a": TREE}, REPO, PR, "a")["checker"] == "william"
+
+
+@real_policy
+def test_signature_swapped_between_checks_doesnt_count(tmp_path, monkeypatch):
+    # ssh-keygen and the flag check read one snapshot: replacing the file mid-check changes nothing.
+    allowed = tmp_path / "allowed"
+    allowed.write_text(sk_line())
+    wdir = tmp_path / "w"
+    wdir.mkdir()
+    (wdir / f"{PR}-a.txt").write_bytes(rc.william_statement(REPO, PR, "a", TREE, "PASS", "-"))
+    original = sshsig(wdir / f"{PR}-a.txt.sig", flags=0x01)   # touch only
+    seen = []
+
+    def verify_then_swap(data, sig, allowed):
+        seen.append(Path(sig))
+        sshsig(original, flags=0x05)                          # swapped for a PIN-flagged one
+        return True
+
+    monkeypatch.setattr(rc, "_verify_bytes", verify_then_swap)
+    assert rc.william_check(wdir, allowed, {"a": TREE}, REPO, PR, "a")["code"] == "william-bad"
+    assert seen and seen[0] != original

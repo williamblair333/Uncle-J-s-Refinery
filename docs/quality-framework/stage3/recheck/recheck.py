@@ -820,9 +820,19 @@ def william_check(wdir, allowed, trees, repo, pr, figure):
     if os.path.islink(wdir) or not _plain_file(txt) or os.path.getsize(txt) > STATEMENT_MAX_BYTES:
         return bad
     data = Path(txt).read_bytes()  # read once: the bytes verified are the bytes parsed
-    if allowed is None or not allowed_signers_ok(allowed) or not _verify_bytes(data, sig, allowed) \
-            or not sig_user_verified(sig):
+    if allowed is None or not allowed_signers_ok(allowed) or not _plain_file(sig):
         return bad
+    import tempfile
+
+    with tempfile.TemporaryDirectory(prefix="qf-sig-") as tmp:
+        # Read the signature once too: ssh-keygen and the PIN-flag check must see the same bytes.
+        snap = Path(tmp) / "statement.sig"
+        try:
+            snap.write_bytes(_read_capped(sig, SIG_MAX_BYTES))
+        except (OSError, ValueError):
+            return bad
+        if not _verify_bytes(data, snap, allowed) or not sig_user_verified(snap):
+            return bad
     try:
         st = parse_statement(data)
     except RecheckError:
