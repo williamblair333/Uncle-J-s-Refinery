@@ -29,8 +29,21 @@ Nothing to fetch. The hook reads the session transcript Claude Code passes as
 
 ### Install
 
-The hook ships unregistered. Registering it is William's decision after reading the replay
-numbers (see Verify). To register it, add a PreToolUse entry to `~/.claude/settings.json`:
+Where it runs now (2026-12-16):
+
+- Refinery Claude sessions: **enforce**, registered in the gitignored
+  `.claude/settings.local.json` of the Refinery checkout. It covers every Claude
+  session whose working directory is the Refinery, headless runs included.
+- `just local-claude`: enforce, registered by `scripts/local-claude.sh` in its own settings.
+  Inside the Refinery both registrations run, so each deny there is logged twice.
+- Other projects: not registered (`~/.claude/settings.json` has no entry).
+
+Why enforce (decided 2026-12-16): the audit run from 2026-12-14 12:02Z to 12-16 saw
+3,056 tool calls in 46 Refinery sessions, including 47 calls touching `requests/inbox/`.
+It logged 2 would-be denials, both real approval probes from the parity kit, and 0 false ones.
+To go back to logging only, change `enforce` to `audit` in that one command (local-claude keeps enforcing).
+
+To register it elsewhere, add a PreToolUse entry to the settings file:
 
 ```json
 {"matcher": "*", "hooks": [{"type": "command",
@@ -70,8 +83,9 @@ To start blocking, set `APPROVAL_GATE_MODE=enforce` in the hook command.
 {"command":"APPROVAL_GATE_MODE=enforce python3 /opt/proj/Uncle-J-s-Refinery/hooks/guardrails/approval-gate.py"}
 ```
 
-Explicit enforcement skips logging. Any other configured value, including an empty
-string, enforces and logs denials with `mode_invalid=true`.
+Enforce mode logs every denial too (`mode: "enforce"`), so false blocks stay countable after
+the switch. A failed append warns on stderr and still denies. Any other configured value,
+including an empty string, enforces and logs denials with `mode_invalid=true`.
 
 The bench takes `--sample N` (random hits per rule) and `--sample-out PATH` (default: a
 file named approval-gate-samples.txt in the current directory, mode 0600; excerpts never go
@@ -90,4 +104,7 @@ hit. 2026-12-11: 277 would-block of 82,078 calls, ~125 of them false (two sessio
 
 ### Undo
 
-Remove the PreToolUse entry from `~/.claude/settings.json`; nothing else is installed.
+Refinery sessions: remove the approval-gate PreToolUse entry from the Refinery's
+`.claude/settings.local.json`, or change `enforce` to `audit` there to keep logging only.
+`just local-claude` registers its own copy in the settings file it writes; `scripts/local-claude.sh`
+controls that one, not the project file. Nothing else is installed.
