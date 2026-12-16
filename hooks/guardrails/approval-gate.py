@@ -512,7 +512,11 @@ def main():
         reason = f"Approval gate could not read the active turn ({type(exc).__name__}). Ask William in this session."
         rule, excerpt = "error", ""
     # Every mode logs, so false blocks stay measurable after the switch to enforce.
-    _log(payload, mode, rule, excerpt, reason)
+    # Logging must never stop the deny below (e.g. stderr closed inside _log's own handler).
+    try:
+        _log(payload, mode, rule, excerpt, reason)
+    except Exception:
+        pass
     if mode == "audit":
         return
     print(json.dumps({"hookSpecificOutput": {

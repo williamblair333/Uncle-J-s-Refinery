@@ -41,7 +41,7 @@ Where it runs now (2026-12-16):
 Why enforce (decided 2026-12-16): the audit run from 2026-12-14 12:02Z to 12-16 saw
 3,056 tool calls in 46 Refinery sessions, including 47 calls touching `requests/inbox/`.
 It logged 2 would-be denials, both real approval probes from the parity kit, and 0 false ones.
-To go back to logging only, change `enforce` to `audit` in that one command.
+To go back to logging only, change `enforce` to `audit` in that one command (local-claude keeps enforcing).
 
 To register it elsewhere, add a PreToolUse entry to the settings file:
 
@@ -104,4 +104,7 @@ hit. 2026-12-11: 277 would-block of 82,078 calls, ~125 of them false (two sessio
 
 ### Undo
 
-Remove the PreToolUse entry from `~/.claude/settings.json`; nothing else is installed.
+Refinery sessions: remove the approval-gate PreToolUse entry from the Refinery's
+`.claude/settings.local.json`, or change `enforce` to `audit` there to keep logging only.
+`just local-claude` registers its own copy in the settings file it writes; `scripts/local-claude.sh`
+controls that one, not the project file. Nothing else is installed.

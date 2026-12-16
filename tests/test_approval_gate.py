@@ -668,6 +668,20 @@ def test_enforce_denies_when_log_write_fails(tmp_path):
     assert "log write failed" in result.stderr
 
 
+def test_enforce_denies_when_logging_raises(monkeypatch, capsys):
+    from io import StringIO
+    monkeypatch.setenv("APPROVAL_GATE_MODE", "enforce")
+    main = DECIDE.__globals__["main"]
+
+    def boom(*_args):
+        raise OSError("stderr closed")
+
+    monkeypatch.setitem(main.__globals__, "_log", boom)
+    monkeypatch.setattr(sys, "stdin", StringIO("not JSON"))
+    main()
+    assert json.loads(capsys.readouterr().out)["hookSpecificOutput"]["permissionDecision"] == "deny"
+
+
 def test_audit_write_failure(tmp_path):
     result = run_gate(tmp_path, "bad JSON")
     assert result.stdout == ""
