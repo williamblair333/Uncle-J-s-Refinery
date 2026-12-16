@@ -30,6 +30,7 @@ For operators setting up, checking, or removing the Refinery’s quality-framewo
 - [Clean-install gate](#clean-install-gate)
 - [Idempotence gate](#idempotence-gate)
 - [sudo-handoff-check Stop hook](#sudo-handoff-check-stop-hook)
+- [handoff-watch-check Stop hook](#handoff-watch-check-stop-hook)
 - [Memweave WAL](#memweave-wal)
 - [Telegram work spool](#telegram-work-spool)
 - [Invention guard](#invention-guard)
@@ -937,6 +938,46 @@ Run `bash hooks/discipline/sudo-handoff-check.sh` with Stop payload JSON on stdi
 #### Undo
 
 Set `SUDO_HANDOFF_CHECK=off` in Claude’s environment to bypass the check. To remove it, delete just its command entry from the Stop array and remove the installed sudo-handoff-check.sh symlink. The JSONL log can be deleted if the history is no longer needed. There is no cron or feature-file tag.
+
+## handoff-watch-check Stop hook
+
+### Runbook
+
+A run file is a script handed to William as `bash ~/<file>` that writes its output to `william-run.log`. Whoever hands one over must already be watching that log, so a failed run is seen at once. This Stop hook blocks the final message once when it hands over such a file and no watch on the log was started since William's last message.
+
+#### Get inputs
+
+Have Claude Code, Bash, readlink with canonical path support, Python 3 and jq for installer wiring. Keep the checkout available because the installed hook symlink resolves back to it. The wrapper runs `scripts/handoff_watch_check.py`. The hook reads Stop-event JSON on stdin and needs `transcript_path`; without it the hook stays quiet. No credential is required.
+
+#### What it checks
+
+1. The final assistant message has, in a fenced block or inline code (block quotes skipped), `bash` or `sudo bash` followed by a path starting `~/`, `$HOME/`, `${HOME}/` or `/home/<user>/`.
+2. That path is a regular file of at most 1 MB whose text contains `william-run.log`. Other files never trigger it.
+3. A watch counts if, after the last message William typed (tool results don't count as his messages), there's a `Monitor` call, or a `Bash` call with `run_in_background: true`, whose input names `william-run.log`.
+
+If 1 and 2 hold and 3 doesn't, the hook blocks with one line per file: `<file> writes william-run.log: arm a Monitor on william-run.log for its === marker before handing it over.` A watch armed in an earlier turn doesn't count, so handing the file over again in a later turn blocks once more. Re-arming the watch is cheap.
+
+#### Install
+
+Run `bash install-reliability.sh`. It links discipline hooks under the Claude directory and, if settings.json exists, adds a Stop entry `bash ~/.claude/hooks/discipline/handoff-watch-check.sh || exit 0` with a timeout of 10 seconds, unless one is already there.
+
+By hand, the same steps, from the checkout:
+
+1. `ln -sf "$PWD/hooks/discipline/handoff-watch-check.sh" ~/.claude/hooks/discipline/handoff-watch-check.sh`
+2. `cp ~/.claude/settings.json ~/.claude/settings.json.bak`
+3. `jq '.hooks.Stop += [{"hooks":[{"type":"command","command":"bash ~/.claude/hooks/discipline/handoff-watch-check.sh || exit 0","timeout":10}]}]' ~/.claude/settings.json.bak > ~/.claude/settings.json`
+
+#### Configure
+
+The hook takes no flags. `HANDOFF_WATCH_CHECK=off` bypasses it. A `CLAUDE_CODE_ENTRYPOINT` starting with `sdk` bypasses it. `HANDOFF_WATCH_LOG` defaults to `~/.claude/state/handoff-watch.jsonl`: one line per block (`ts`, `cwd`, `files`), and one line per error swallowed while failing open (`ts`, `cwd`, `error` = the exception type). It reads at most the last 2 MiB of the transcript, so a watch armed very early in a huge turn can be missed; that costs one extra block.
+
+#### Verify
+
+Run `python3 -m pytest tests/test_handoff_watch_check.py`. By hand: `echo '{}' | bash hooks/discipline/handoff-watch-check.sh` prints nothing and exits 0. A payload whose `last_assistant_message` hands over a run file with no watch in `transcript_path` prints JSON with `"decision": "block"`. Check installer output for `handoff-watch-check Stop hook wired into settings.json` or `handoff-watch-check Stop hook already wired in settings.json`. Read `~/.claude/state/handoff-watch.jsonl` for `error` lines; any means the hook is failing open.
+
+#### Undo
+
+Set `HANDOFF_WATCH_CHECK=off` in Claude's environment to bypass it. To remove it: `cp ~/.claude/settings.json ~/.claude/settings.json.bak`, then `jq '.hooks.Stop |= map(select(all(.hooks[]?; (.command // "") | contains("handoff-watch-check.sh") | not)))' ~/.claude/settings.json.bak > ~/.claude/settings.json`, and remove the `~/.claude/hooks/discipline/handoff-watch-check.sh` symlink. The JSONL log can be deleted when its history is no longer needed.
 
 ## Memweave WAL
 

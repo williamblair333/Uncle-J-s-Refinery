@@ -1,0 +1,1 @@
+- `hooks/discipline/handoff-watch-check.sh` -> `scripts/handoff_watch_check.py` (Stop, own key, fail-open, `HANDOFF_WATCH_CHECK=off`; log `~/.claude/state/handoff-watch.jsonl`, block and error lines). Wired by install-reliability.sh; runbook in docs/RUNBOOKS.md.

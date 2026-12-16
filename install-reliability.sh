@@ -465,6 +465,25 @@ else
             ok "sudo-handoff-check Stop hook already wired in settings.json"
         fi
 
+        # Wire handoff-watch-check Stop hook on its own key: a run file that logs to
+        # william-run.log must not be handed over with no watch armed. Same once-per-turn,
+        # fail-open shape as sudo-handoff-check.
+        _hwatch_already=$(jq '[.hooks.Stop[]?.hooks[]?.command // ""] | map(select(contains("handoff-watch-check.sh"))) | length' "$_settings" 2>/dev/null || echo 0)
+        if [ "$_hwatch_already" -eq 0 ]; then
+            _tmp=$(mktemp)
+            jq '
+              .hooks.Stop += [
+                {"hooks":[{"type":"command","command":"bash ~/.claude/hooks/discipline/handoff-watch-check.sh || exit 0","timeout":10}]}
+              ]
+            ' "$_settings" > "$_tmp" \
+              && jq -e '.hooks.Stop | length > 0' "$_tmp" >/dev/null \
+              && mv "$_tmp" "$_settings" \
+              && ok "handoff-watch-check Stop hook wired into settings.json" \
+              || { warn "jq transform failed — settings.json unchanged"; rm -f "$_tmp"; }
+        else
+            ok "handoff-watch-check Stop hook already wired in settings.json"
+        fi
+
         # Wire ui-steps-scan Stop hook: vendor GUI steps must be looked up this turn and come
         # with the CLI way (scripts/ui_steps_scan.py). Same once-per-turn, fail-open shape.
         _ui_already=$(jq '[.hooks.Stop[]?.hooks[]?.command // ""] | map(select(contains("ui-steps-scan.sh"))) | length' "$_settings" 2>/dev/null || echo 0)

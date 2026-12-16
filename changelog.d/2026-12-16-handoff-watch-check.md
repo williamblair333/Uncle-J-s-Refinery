@@ -1,0 +1,1 @@
+- Stop hook `handoff-watch-check`: blocks once when a turn hands William a `bash ~/<file>` that writes `william-run.log` and no Monitor or background watch on that log was started since his last message.
