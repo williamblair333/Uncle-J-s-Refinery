@@ -230,6 +230,51 @@ def command_dirs(command: str, cwd: str) -> list[str]:
     return dirs
 
 
+# q120: the one command shape whose target directory is read from text. A directory is absolute or starts with
+# ./ or ../ (no ~, no quotes, no CDPATH lookup, no `cd -` / `pushd -N`); push arguments are plain words; nothing
+# else may be in the command (no env assignment, no second command, no comment, no redirection).
+_PLAIN_DIR = r"(?:/|\.\.?/)[A-Za-z0-9_./-]*"
+_SIMPLE_PUSH = re.compile(
+    r"[ \t]*(?:(?:cd|pushd)[ \t]+(?P<cd>" + _PLAIN_DIR + r")[ \t]*&&[ \t]*)?"
+    r"git(?:[ \t]+-C[ \t]+(?P<c>" + _PLAIN_DIR + r"))?[ \t]+push(?:[ \t]+[A-Za-z0-9_./:@=+^~,-]+)*[ \t]*")
+
+
+def gated_target(command: str, cwd: str) -> str | None:
+    """The directory a push acts in, or None when the text can't prove it (q120); None means the gate applies.
+
+    Only the shape `[cd DIR &&] git [-C DIR] push [plain args]` is read (_SIMPLE_PUSH, the whole command). `&&`, not
+    `;`, so a failed cd stops the push. The target must be a real directory reached without symlinks."""
+    m = _SIMPLE_PUSH.fullmatch(command)
+    if m is None:
+        return None
+    target = cwd
+    for part in (m.group("cd"), m.group("c")):
+        if part:
+            target = os.path.join(target, part)
+    return target if os.path.isdir(target) and symlink_free(target) is not None else None
+
+
+def pushes_elsewhere(command: str, cwd: str, root: Path) -> bool:
+    """True only when git itself puts the push target in a different checkout than `root` (q120).
+
+    git's own discovery (`rev-parse --show-toplevel`) decides, so a nested .claude config, an empty .git directory
+    or a submodule boundary reads the way git reads it; the two tops are compared by inode, so a bind mount of
+    `root` is `root`. Any doubt (unparsed shape, git error) is False: the gate applies."""
+    if any(os.environ.get(k) for k in ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR")):
+        return False   # an inherited override can point git anywhere, whatever the text says
+    target = gated_target(command, cwd)
+    if target is None:
+        return False
+    top = _git(["rev-parse", "--show-toplevel"], Path(target))
+    own = _git(["rev-parse", "--show-toplevel"], root)
+    if not top or not own:
+        return False
+    try:
+        return not os.path.samefile(top, own)
+    except OSError:
+        return False
+
+
 def main(stdin=sys.stdin, trusted: set[Path] | None = None) -> int:
     try:
         data = json.load(stdin)
@@ -243,19 +288,24 @@ def main(stdin=sys.stdin, trusted: set[Path] | None = None) -> int:
         return 0
     trusted = trusted_roots() if trusted is None else trusted
     seen: set[tuple[Path, Path]] = set()
-    for d in command_dirs(command, data.get("cwd") or os.getcwd()):
+    cwd = data.get("cwd") or os.getcwd()
+    for d in command_dirs(command, cwd):
         found = find_config(d)
         if found is None or found in seen:
             continue
         seen.add(found)
         config, root = found
-        if is_trusted(root, trusted) and check_config(config, root, command, session):
+        if is_trusted(root, trusted) and check_config(config, root, command, session, cwd):
             return 0
     return 0
 
 
-def check_config(config: Path, root: Path, command: str, session: str) -> bool:
-    """Run one config's gates in `root` against the command; True when it denied (printed)."""
+def check_config(config: Path, root: Path, command: str, session: str, cwd: str | None = None) -> bool:
+    """Run one config's gates in `root` against the command; True when it denied (printed).
+
+    A gate with an allowed_prefix is skipped when the command is a plain push that provably acts on another
+    checkout (pushes_elsewhere), so `cd <other repo> && git push` from this repo's session isn't judged on this
+    checkout (q120)."""
     try:
         gates = load_gates(config)
     except ValueError as exc:
@@ -268,16 +318,19 @@ def check_config(config: Path, root: Path, command: str, session: str) -> bool:
         first = next(matches, None)
         if first is None:
             continue
+        found = (first, *matches)
         prefix = gate.get("_prefix_re")
         if prefix is not None and any(
             prefix.fullmatch(command, 0, match.start()) is None
-            for match in (first, *matches)
+            for match in found
         ):
             deny(f"Preflight gate '{gate['id']}' refused this command. "
                  "Run the preceding commands in a separate Bash call so the gate can check "
                  "the checkout as it will be when the gated command runs.",
                  session, f"gate={gate['id']} root={root}")
             return True
+        if prefix is not None and cwd is not None and pushes_elsewhere(command, cwd, root):
+            continue   # the push provably acts on another checkout; that checkout's own gates judge it
         ok, out = run_gate(gate, root, command)
         if ok:
             continue
