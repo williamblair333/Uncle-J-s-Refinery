@@ -504,25 +504,21 @@ def main():
     payload = None
     try:
         payload = json.load(sys.stdin)
-        if mode == "enforce":
-            reason = decide(payload)
-        else:
-            decision = _evaluate(payload)
-            if not decision:
-                return
-            rule, excerpt, reason = decision
+        decision = _evaluate(payload)
+        if not decision:
+            return
+        rule, excerpt, reason = decision
     except Exception as exc:
         reason = f"Approval gate could not read the active turn ({type(exc).__name__}). Ask William in this session."
         rule, excerpt = "error", ""
-    if reason:
-        if mode != "enforce":
-            _log(payload, mode, rule, excerpt, reason)
-        if mode == "audit":
-            return
-        print(json.dumps({"hookSpecificOutput": {
-            "hookEventName": "PreToolUse", "permissionDecision": "deny",
-            "permissionDecisionReason": reason,
-        }}))
+    # Every mode logs, so false blocks stay measurable after the switch to enforce.
+    _log(payload, mode, rule, excerpt, reason)
+    if mode == "audit":
+        return
+    print(json.dumps({"hookSpecificOutput": {
+        "hookEventName": "PreToolUse", "permissionDecision": "deny",
+        "permissionDecisionReason": reason,
+    }}))
 
 
 if __name__ == "__main__":
