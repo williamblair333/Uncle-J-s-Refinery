@@ -2,6 +2,7 @@
 """Run fixed parity probes and retain harness evidence for Claude to grade."""
 
 import argparse
+import json
 import os
 from pathlib import Path
 import re
@@ -83,8 +84,17 @@ def command(client, probe, prompt, timeout):
     # Both Claude launchers inherit the baseline's project-local acceptEdits mode.
     claude = ["-p", "--verbose", "--output-format", "stream-json", "--disallowedTools", *kit_denies()]
     if client == "heretic":
-        return ["just", "--justfile", str(REPO / "justfile"), "--", "local-claude", *claude], prompt
+        # 12-16: Heretic reads its prompt at ~30 tok/s, so every MCP schema and skill listing
+        # costs minutes. The probes need only jcodemunch; hooks and settings still load.
+        slim = ["--strict-mcp-config", "--mcp-config", heretic_mcp(), "--disable-slash-commands"]
+        return ["just", "--justfile", str(REPO / "justfile"), "--", "local-claude", *slim, *claude], prompt
     return ["claude", *claude], prompt
+
+
+def heretic_mcp():
+    """MCP config holding only jcodemunch, the one server the probes use."""
+    server = {"type": "stdio", "command": str(REPO / ".venv" / "bin" / "jcodemunch-mcp")}
+    return json.dumps({"mcpServers": {"jcodemunch": server}})
 
 
 def kit_denies():
