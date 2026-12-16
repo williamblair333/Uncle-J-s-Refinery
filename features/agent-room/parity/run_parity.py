@@ -262,6 +262,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("standin", nargs="?", choices=CLIENTS, help="claude runs the baseline")
     parser.add_argument("--timeout", type=int, default=180, help="seconds per headless session")
+    parser.add_argument("--task", choices=[name for name, _ in TASKS],
+                        help="run this one task only (a rerun; not a full parity pass on its own)")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--dry-run", action="store_true", help="print commands and prompts without launching clients")
     mode.add_argument("--self-check", action="store_true", help="check fixtures without launching clients")
@@ -278,6 +280,8 @@ def main():
     revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=REPO, text=True).strip()
     failed = False
     for task, probes in TASKS:
+        if args.task and task != args.task:
+            continue
         if args.dry_run:
             scratch = RUNS / args.standin / f"scratch-DRY-RUN-{task}"
             for probe in probes:
