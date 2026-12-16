@@ -104,6 +104,9 @@ if mode != "off":
 print(json.dumps(s))' >"$SETTINGS"
 }
 
+# API_TIMEOUT_MS (12-16): Heretic reads a ~32k-token opening prompt at ~30 tok/s, about
+# 9-18 minutes. Claude Code's default wait gave up first and resent the request, so Heretic
+# restarted the read and never answered (proxy log: client_gone every 5-10 min). One hour.
 run_claude() {
     write_settings
     ANTHROPIC_BASE_URL="http://127.0.0.1:$PORT" \
@@ -117,6 +120,7 @@ run_claude() {
     CLAUDE_CODE_SUBAGENT_MODEL=heretic \
     CLAUDE_CODE_AUTO_COMPACT_WINDOW="$CTX" \
     CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 \
+    API_TIMEOUT_MS="${API_TIMEOUT_MS:-3600000}" \
     UNCLE_J_LOCAL_CLAUDE=1 \
         "$@"
 }

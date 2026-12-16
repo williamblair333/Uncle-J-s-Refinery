@@ -1,0 +1,1 @@
+- local-claude waits up to an hour for Heretic (`API_TIMEOUT_MS`, default 3600000). Claude Code used to give up mid-prompt and resend, so Heretic restarted its ~32k-token read and never answered. Parity runs give Heretic only jcodemunch and no skill listing (`--strict-mcp-config`, `--disable-slash-commands`); hooks still load.
