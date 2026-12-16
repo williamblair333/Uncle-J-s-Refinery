@@ -1440,3 +1440,12 @@ def test_codex_read_only_job_gets_no_clearance(tmp_path, codex, monkeypatch):
     monkeypatch.setenv("AGY_SURFACE_CLEAR", "/tmp/caller-injected-clear.json")
     d.run_codex("look", cwd=str(tmp_path), run=runner(Proc(CODEX_OK)))
     assert "AGY_SURFACE_CLEAR" not in calls[0][1]["env"]
+
+
+def test_codex_edits_note_prefixes_only_edits_jobs(tmp_path, codex, monkeypatch):
+    calls, runner = codex
+    monkeypatch.setattr(d.ask_agy, "snapshot_uncommitted", lambda cwd, dest, errors: [])
+    d.run_codex("task", cwd=str(tmp_path), edits=True, run=runner(Proc(CODEX_OK)))
+    d.run_codex("task", cwd=str(tmp_path), run=runner(Proc(CODEX_OK)))
+    assert calls[0][1]["input"] == f"{d.CODEX_EDITS_NOTE}\n\ntask"
+    assert calls[1][1]["input"] == "task"
