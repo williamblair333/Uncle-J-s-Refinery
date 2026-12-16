@@ -639,6 +639,68 @@ def test_refuses_invalid_fork_configuration(night, remote):
     assert "uv " not in trace.read_text()
 
 
+SYSTEM_PYTHON = Path(os.path.realpath("/usr/bin/python3"))
+
+
+def uv_style_venv(clone):
+    """What real `uv venv --python /usr/bin/python3` leaves: bin/python -> the system interpreter (absolute), and
+    python3 / python3.N -> python (relative). f6 run 2 builds agent's clone venv exactly this way."""
+    bin_dir = clone / ".venv/bin"
+    bin_dir.mkdir(parents=True)
+    (bin_dir / "python").symlink_to(SYSTEM_PYTHON)
+    (bin_dir / "python3").symlink_to("python")
+    (bin_dir / SYSTEM_PYTHON.name).symlink_to("python")
+    return bin_dir
+
+
+@pytest.mark.skipif(not SYSTEM_PYTHON.name.startswith("python3") or SYSTEM_PYTHON.stat().st_uid != 0,
+                    reason="needs a root-owned /usr/bin/python3.N")
+def test_uv_venv_interpreter_links_are_allowed(night):
+    """q110 follow-up: the clone checks must accept the interpreter links of a real uv venv, or agent's 03:00 run
+    stops at startup with 'clone symlink escapes RUN_ROOT'."""
+    uv_style_venv(night[1])
+
+    result = run_clone(night)
+
+    assert "clone symlink escapes" not in result.stderr
+    assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.skipif(not SYSTEM_PYTHON.name.startswith("python3") or SYSTEM_PYTHON.stat().st_uid != 0,
+                    reason="needs a root-owned /usr/bin/python3.N")
+def test_uv_venv_interpreter_links_keep_runtime_digest(night):
+    """The runtime digest must also accept them, or every post-upgrade check is skipped as 'clone code differs'."""
+    clone = night[1]
+    (clone / "state/disabled-features").write_text("")
+    uv_style_venv(clone)
+
+    result = run_clone(night)
+
+    assert result.returncode == 0, result.stderr
+    calls = night[3].read_text()
+    assert "skipped because clone code differs" not in calls, calls
+    assert "recall ran" in calls, calls
+
+
+@pytest.mark.parametrize("name, target", [
+    ("python", "fake-python3.99"),               # not root-owned, outside RUN_ROOT
+    ("pip", SYSTEM_PYTHON),                      # the real interpreter, but not an interpreter link name
+    ("python3", Path("/usr/bin/env")),           # root-owned under /usr/bin, but not python3.N
+])
+def test_other_venv_links_outside_root_still_refused(night, tmp_path, name, target):
+    bin_dir = night[1] / ".venv/bin"
+    bin_dir.mkdir(parents=True)
+    if target == "fake-python3.99":
+        target = tmp_path / "python3.99"
+        write_executable(target, "#!/bin/sh\nexit 0\n")
+    (bin_dir / name).symlink_to(target)
+
+    result = run_clone(night)
+
+    assert result.returncode != 0
+    assert "clone symlink escapes" in result.stderr
+
+
 def test_agent_runtime_changes_skip_checks(night):
     clone = night[1]
     (clone / "state/disabled-features").write_text("")
