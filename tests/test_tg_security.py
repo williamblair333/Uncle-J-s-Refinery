@@ -829,6 +829,8 @@ def test_gateway_refuses_malformed_token(tmp_path):
     (root / "scripts").mkdir(parents=True)
     (root / "state").mkdir()
     shutil.copy(_GATEWAY, root / "scripts" / "telegram-gateway-poll.sh")
+    os.symlink(os.path.abspath(os.path.join(os.path.dirname(_GATEWAY), 'lib')),
+               root / "scripts" / "lib")
     (root / ".env").write_text('TELEGRAM_BOT_TOKEN=\'1:a"\noutput = "/tmp/x"\'\nTELEGRAM_CHAT_ID=555\n')
     bindir = tmp_path / "bin"
     bindir.mkdir()
