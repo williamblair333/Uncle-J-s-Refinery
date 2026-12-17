@@ -3,3 +3,4 @@
   both units, both config files). README: the Gitea URL is this host's own address, so no plaintext warning.
 - Red at the test commit (make_qfmc.py absent); green next commit.
 - Runbook names make_qfmc.py (open gate).
+- Round 2 (agy review): unique placeholders, show-toplevel and skip-worktree/assume-unchanged refusals, per-file refusal tests, README no-truncate build and repo-list change procedure.
