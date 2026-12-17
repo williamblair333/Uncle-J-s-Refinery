@@ -2,6 +2,18 @@
 # Shared utilities for optional feature installers.
 # Source this file; do not execute directly.
 
+load_install_defaults() {
+  [[ -f "$1" ]] || return 0
+  # Shadow existing inputs locally so config assignments only persist for unset names.
+  local name
+  for name in INSTALL_DEFAULT_EMAIL INSTALL_DEFAULT_PASSWORD CONTEXT7_API_KEY \
+              TELEGRAM_BOT_TOKEN TELEGRAM_CHAT_ID ALERT_SEND_TIME ALERT_EXPIRY_MINUTES \
+              WIRE_POST_MERGE OVERWRITE_TELEGRAM; do
+    if [[ -v $name ]]; then local "$name=${!name}"; fi
+  done
+  source "$1"
+}
+
 # Prompt yes/no. Exits 0 for yes, 1 for no.
 # In non-interactive mode (stdin not a TTY, or NON_INTERACTIVE=1), returns the default silently.
 prompt_yes_no() {
@@ -21,13 +33,27 @@ prompt_yes_no() {
   done
 }
 
-# Prompt for a value with optional default; store result in named variable.
+# Pass "secret" as the fourth argument to hide input and the default.
 prompt_value() {
-  local question=$1 default=${2:-} varname=$3 prompt value
+  local question=$1 default=${2:-} varname=$3 visibility=${4:-} prompt value
+  case "$varname" in
+    EMAIL|*_EMAIL) default=${default:-${INSTALL_DEFAULT_EMAIL:-}} ;;
+    PASSWORD|*_PASSWORD)
+      default=${default:-${INSTALL_DEFAULT_PASSWORD:-}}
+      visibility=secret ;;
+  esac
   prompt="$question"
-  [[ -n "$default" ]] && prompt+=" [$default]"
-  prompt+=": "
-  read -rp "$prompt" value
+  value=""
+  if [[ "${NON_INTERACTIVE:-0}" != 1 ]]; then
+    if [[ $visibility == secret ]]; then
+      [[ -n "$default" ]] && prompt+=" [Enter to use default]"
+      read -rsp "$prompt: " value
+      echo
+    else
+      [[ -n "$default" ]] && prompt+=" [$default]"
+      read -rp "$prompt: " value
+    fi
+  fi
   printf -v "$varname" '%s' "${value:-$default}"
 }
 

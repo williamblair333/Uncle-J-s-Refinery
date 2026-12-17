@@ -243,7 +243,9 @@ def lint_repo(repo: Path, all_recipes: bool = False) -> list[dict]:
     """One row per checked recipe. Raises ToolsError when the repo can't be read."""
     justfile = find_justfile(repo)
     if justfile is None:
-        raise ToolsError(f"no justfile in {repo}")
+        raise ToolsError(f"no justfile in {repo}: recipe lint needs a project justfile. "
+                         "Run python3 scripts/tools.py lint from the Refinery root "
+                         "with the path to the directory containing your justfile.")
     data = dump(justfile)
     if data is None:
         raise ToolsError(f"just can't parse {justfile}")

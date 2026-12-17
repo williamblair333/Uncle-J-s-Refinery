@@ -23,10 +23,9 @@ def test_post_merge_hook_enabled_for_non_interactive_install(installer):
     block = installer.split("# --- 6c. Wire git post-merge hook", 1)[1]
     block = block.split("# Pre-commit hook", 1)[0]
     assert re.search(
-        r'if \[\[ "\$NON_INTERACTIVE" == "1" \]\] \|\|\s+'
-        r'prompt_yes_no "[^"]+" y; then',
+        r'if prompt_yes_no "[^"]+" "\$\{WIRE_POST_MERGE:-y\}"; then',
         block,
-    ), "post-merge hook should bypass the prompt in non-interactive mode"
+    ), "prompt_yes_no takes the configured default silently in non-interactive mode"
     assert '"$STACK_ROOT/scripts/post-merge-hook.sh"' in block
     assert '"$STACK_ROOT/.git/hooks/post-merge"' in block
     assert re.search(r'\bln -\w+ "\$_HOOK_SRC" "\$_HOOK_DEST"', block)

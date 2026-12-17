@@ -52,6 +52,7 @@ ok "claude at $CLAUDE_BIN"
 
 # ── Config prompts ────────────────────────────────────────────────────────────
 step "Configuration"
+load_install_defaults "$PROJ_ROOT/config/install-defaults.env"
 echo ""
 echo "  You need a Telegram bot token and your chat ID."
 echo "  Token: message @BotFather → /mybots → select bot → API Token"
@@ -60,14 +61,14 @@ echo "    https://api.telegram.org/bot<TOKEN>/getUpdates"
 echo "  and look for \"chat\":{\"id\":XXXXXXX}"
 echo ""
 
-prompt_value "Telegram bot token" "" TELEGRAM_BOT_TOKEN
+prompt_value "Telegram bot token" "${TELEGRAM_BOT_TOKEN:-}" TELEGRAM_BOT_TOKEN secret
 [[ -z "$TELEGRAM_BOT_TOKEN" ]] && { warn "Bot token required."; exit 1; }
 
-prompt_value "Telegram chat ID" "" TELEGRAM_CHAT_ID
+prompt_value "Telegram chat ID" "${TELEGRAM_CHAT_ID:-}" TELEGRAM_CHAT_ID secret
 [[ -z "$TELEGRAM_CHAT_ID" ]] && { warn "Chat ID required."; exit 1; }
 
-prompt_value "Daily send time (24h HH:MM)" "09:00" ALERT_SEND_TIME
-prompt_value "Alert expiry window (minutes)" "60"    ALERT_EXPIRY_MINUTES
+prompt_value "Daily send time (24h HH:MM)" "${ALERT_SEND_TIME:-09:00}" ALERT_SEND_TIME
+prompt_value "Alert expiry window (minutes)" "${ALERT_EXPIRY_MINUTES:-60}" ALERT_EXPIRY_MINUTES
 
 # ── Write config ──────────────────────────────────────────────────────────────
 step "Writing config to $ENV_FILE"

@@ -24,6 +24,7 @@ set -uo pipefail
 # Deliberately NOT using -e: a failed check must not abort the rest.
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+source "$REPO_ROOT/lib/nvidia.sh"
 MODE="quick"
 FIX_ALL=false
 for arg in "$@"; do
@@ -317,12 +318,30 @@ _langfuse_configured() {
 }
 
 # ----- 5. Langfuse compose health ------------------------------------------
+_langfuse_local() {
+    case "${LANGFUSE_LOCAL-auto}" in
+        1) return 0 ;;
+        0) return 1 ;;
+        auto)
+            docker ps -a --format '{{.Names}}' 2>/dev/null | grep -i langfuse >/dev/null ||
+                docker volume ls --format '{{.Name}}' 2>/dev/null | grep -i langfuse >/dev/null
+            ;;
+        *) return 2 ;;
+    esac
+}
+
 check_langfuse_compose() {
     step "Langfuse compose — 6 up, 4 healthy"
-    if [[ -z "$(_langfuse_configured)" ]]; then
-        ok "Langfuse not configured (LANGFUSE_PUBLIC_KEY absent) — skipping; run install-langfuse.sh to enable"
+    local compose="$REPO_ROOT/claude-code-langfuse-template/docker-compose.yml"
+    _langfuse_local || {
+        if [[ $? == 2 ]]; then
+            bad "LANGFUSE_LOCAL must be auto, 1 or 0"
+            record_fail "langfuse-local-invalid"
+        else
+            na "Langfuse compose not set up on this host"
+        fi
         return
-    fi
+    }
     # comfy_job parks langfuse + immich to free RAM; a SIGKILLed run never restarts them
     # (11-21: down 18 h). Its marker names them; restore when the run that wrote it is gone.
     if [ -f "$REPO_ROOT/state/comfy-parked.json" ]; then
@@ -330,7 +349,6 @@ check_langfuse_compose() {
         restored="$(timeout 200 python3 "$REPO_ROOT/scripts/comfy_job.py" --restore-parked 2>&1 | tail -1)"
         ok "comfy_job park marker found: $restored"
     fi
-    local compose="$REPO_ROOT/claude-code-langfuse-template/docker-compose.yml"
     if [ ! -f "$compose" ]; then
         bad "compose file missing: $compose"
         hint "run: $REPO_ROOT/install-langfuse.sh"
@@ -361,17 +379,31 @@ check_langfuse_compose() {
 # ----- 6. Langfuse /api/public/health --------------------------------------
 check_langfuse_api() {
     step "Langfuse API — /api/public/health"
-    if [[ -z "$(_langfuse_configured)" ]]; then
-        ok "Langfuse not configured — skipping"
+    local host=http://localhost:3050
+    if [[ ${LANGFUSE_LOCAL-} == 0 ]]; then
+        host="${LANGFUSE_HOST:-}"
+        if [[ -z $host ]]; then
+            host="$(python3 -c 'import json,os; print(json.load(open(os.path.expanduser("~/.claude/settings.json")))["env"].get("LANGFUSE_HOST",""))' 2>/dev/null || true)"
+        fi
+        if [[ -z $host || -z ${LANGFUSE_PUBLIC_KEY:-$(_langfuse_configured)} ]]; then
+            na "Langfuse API not configured"
+            return
+        fi
+    elif ! _langfuse_local; then
+        na "Langfuse API not set up on this host"
         return
     fi
     local body
-    body="$(curl -s --max-time 3 http://localhost:3050/api/public/health 2>&1)"
+    body="$(curl -s --max-time 3 -- "${host%/}/api/public/health" 2>&1)"
     if printf '%s' "$body" | grep -q '"status":"OK"'; then
         ok "status=OK"
     else
         bad "health endpoint did not return status=OK — got: $(printf '%s' "$body" | head -c 80)"
-        hint "run: docker compose -f $REPO_ROOT/claude-code-langfuse-template/docker-compose.yml logs --tail=50 langfuse-web"
+        if [[ ${LANGFUSE_LOCAL-} == 0 ]]; then
+            hint "Check LANGFUSE_HOST and remote service availability"
+        else
+            hint "run: docker compose -f $REPO_ROOT/claude-code-langfuse-template/docker-compose.yml logs --tail=50 langfuse-web"
+        fi
         record_fail "langfuse-api"
     fi
 }
@@ -1353,8 +1385,28 @@ check_ask_local_config() {
 # (William stops it to free VRAM for other GPU work) and is reported, not failed —
 # failing it would alert on every deliberate stop. A missing container, or a
 # running one whose API does not answer, is a real fault.
+_gpu_status=
+_gpu_ready() {
+    if [[ -n ${_gpu_status:-} ]]; then
+        return "$_gpu_status"
+    fi
+    _gpu_status=1
+    if ! has_nvidia_display; then
+        na "no NVIDIA hardware detected — skipping GPU service"
+        return 1
+    fi
+    if ! nvidia-smi >/dev/null 2>&1; then
+        bad "NVIDIA hardware detected but nvidia-smi failed"
+        hint "Install or repair the NVIDIA driver and verify with nvidia-smi"
+        record_fail "nvidia-driver"
+        return 1
+    fi
+    _gpu_status=0
+}
+
 check_ask_local_backend() {
     step "ask_local — Ollama backend"
+    _gpu_ready || return 0
     if ! grep -q '"ask_local"' "$HOME/.claude.json" 2>/dev/null; then
         na "ask_local not registered on this host"
         return
@@ -1406,6 +1458,7 @@ check_ask_local_backend() {
 # this host's ask_local uses the openai backend, where it's a real fault.
 check_llama_heretic_backend() {
     step "ask_local — llama-heretic backend"
+    _gpu_ready || return 0
     local running render_status command
     if grep -Eq '^[[:space:]]*-.*--sleep-idle-seconds' \
             "$REPO_ROOT/docker/llama-heretic/compose.yaml"; then
@@ -1475,6 +1528,7 @@ check_freeplay_session_age() {
 # from cron every 5 min); here it only reports. No GPU on the host is not applicable.
 check_gpu_containers() {
     step "GPU containers — on the GPU, not CPU"
+    _gpu_ready || return 0
     local out rc=0
     out="$(python3 "$REPO_ROOT/scripts/gpu_watch.py" --check 2>&1)" || rc=$?
     case "$rc" in
