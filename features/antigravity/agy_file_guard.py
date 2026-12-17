@@ -11,6 +11,11 @@ Scope: supplemental guard on direct file tools (read_file, write_file, edit_file
 best-effort shell token checks on run_command. Real shell isolation and non-file MCP
 access controls still require an OS sandbox (bwrap / agy-jail) and server-side guards.
 
+Known gaps of a token guard include inline code without a recognizable file token
+(node -e or perl -e 'unlink ...' with a computed name), Git commands that rewrite
+the work tree without naming the file (git stash pop, git reset --hard, git apply),
+and paths built at runtime. Real isolation comes from the OS sandbox (agy-jail / bwrap).
+
 Installed by install_hooks.py as a copy (with permissions.json beside it) under
 ~/.gemini/config/refinery-file-guard/, because ask_agy jails see ~/.gemini but not this repo.
 
@@ -411,11 +416,37 @@ def _check_path(
     return None
 
 
+READ_COMMANDS = frozenset(
+    "cat head tail less more wc stat diff cmp ls pwd echo printf true false cd test [ "
+    "basename dirname realpath readlink".split()
+)
+
+
 def _plain_search(words: list[str]) -> bool:
-    # Search patterns are data unless ripgrep runs a preprocessor.
-    return bool(words) and os.path.basename(words[0]) in {"grep", "rg", "egrep", "fgrep"} and not any(
-        w == "--pre" or w.startswith("--pre=") for w in words
-    )
+    verb = os.path.basename(words[0])
+    return verb in {"grep", "egrep", "fgrep"} or (verb == "rg" and not any(
+        arg.partition("=")[0] in {"--pre", "--pre-glob", "--hostname-bin"}
+        for arg in words[1:]
+    ))
+
+
+def _read_only(words: list[str], nested: str | None) -> bool:
+    verb = os.path.basename(words[0])
+    args = words[1:]
+    if verb == "sed":
+        return (len(args) >= 2 and args[0] == "-n"
+                and re.fullmatch(r"(?:[0-9]+(?:,[0-9]+|,\$)?|\$)?p", args[1]) is not None
+                and all(not arg.startswith("-") for arg in args[2:]))
+    if verb == "git":
+        return bool(args) and args[0] in {"log", "diff", "show", "status", "blame"} and not any(
+            arg.startswith("-o") or arg.partition("=")[0] in {
+                "--output", "--ext-diff", "--textconv", "--open-files-in-pager",
+            } for arg in args[1:]
+        )
+    # Direct shell/eval invocations inherit the recursively checked command's intent.
+    if verb == "eval" or verb in SHELLS - {"su"}:
+        return nested is not None
+    return verb in READ_COMMANDS
 
 
 def _segment_writes(words: list[str]) -> bool:
@@ -470,20 +501,28 @@ def _command_tokens(cmd: str, depth: int = 0) -> list[tuple[str, bool]]:
             redirect = match["redirect"]
         elif match["word"]:
             word = shlex.split(match["word"])[0]
-            target = redirect in {">", ">>", ">|", "&>", "&>>", "<>"} or (
-                redirect == ">&" and not word.isdecimal()
-            )
+            target = redirect is not None and not (redirect in {">&", "<&"} and word.isdecimal())
             result.append((word, target))
-            words.append(word)
+            if redirect is None and (words or not re.match(r"[A-Za-z_][A-Za-z_0-9]*=", match["word"])):
+                words.append(word)
             redirect = None
         elif match["separator"] is not None:
-            if _plain_search(words):
+            if not words or _plain_search(words):
                 words.clear()
                 redirect = None
                 continue
             # Substitutions and loops can separate a writer from its operands.
-            write_intent = write_intent or _segment_writes(words)
             nested = _nested_command(words)
+            write_intent |= _segment_writes(words) or not _read_only(words, nested)
+            if os.path.basename(words[0]) == "sed" and write_intent:
+                for arg in words[1:]:
+                    result.extend((part, True) for part in arg.split())
+            if os.path.basename(words[0]) == "git":
+                for arg in words[1:]:
+                    if arg.startswith("--output="):
+                        result.append((arg.partition("=")[2], True))
+                    elif arg.startswith("-o") and len(arg) > 2:
+                        result.append((arg[2:], True))
             if nested is not None:
                 tokens = _command_tokens(nested, depth + 1)
                 result.extend(tokens)

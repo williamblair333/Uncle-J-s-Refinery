@@ -6,3 +6,7 @@
   `eval` strings are checked recursively, and rsync, patch, sponge, unlink, shred, perl/ruby -i,
   curl -o, wget, git write subcommands and find -delete/-fprint now count as writes. A check
   that raises now denies.
+  Review r4 (manager): the rule is now an allowlist. A command that names a guarded path is
+  write-checked as a whole unless every simple command in it is known read-only (cat, head, tail,
+  less, wc, stat, diff, cmp, ls, grep/rg without --pre, `sed -n Np`, git log/diff/show/status/
+  blame without --output). awk -i inplace, sort -o, tar -x, vim/ex/ed and the like deny again.

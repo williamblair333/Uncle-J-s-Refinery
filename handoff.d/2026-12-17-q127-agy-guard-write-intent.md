@@ -4,3 +4,5 @@
   Known safe-side false positives left (Codex review r3): an argument whose basename is a write
   verb (`printf %s /usr/bin/install justfile`), `eval` as data (`printf %s eval 'cp a f'`),
   `sed -n p -- -input f`, a nested `sh -c '... > /tmp/x'` escalating the outer command.
+  Known gaps of a token guard (docstring): node -e / perl -e with a computed name, git stash pop /
+  reset --hard / apply, runtime-built paths. The OS sandbox (agy-jail / bwrap) is the real boundary.

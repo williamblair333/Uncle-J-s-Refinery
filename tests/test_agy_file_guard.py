@@ -277,6 +277,38 @@ def test_surface_write_denied_without_clearance(tmp_path, monkeypatch, rel, tool
 
 
 @pytest.mark.parametrize("decision,cmd", [
+    ("allow", "cd repo && rg -n foo install.sh"),
+    ("allow", "ls; cat justfile"),
+    ("allow", "cd x && rg foo install.sh"),
+    ("allow", "sed -n 1,5p install.sh"),
+    ("allow", "wc -l install.sh"),
+    ("allow", "less justfile"),
+    ("allow", "diff install.sh justfile"),
+    ("allow", "git diff -- install.sh"),
+    ("allow", "git log -p justfile"),
+    ("deny", "cat < install.sh"),
+    ("allow", "LANG=C /usr/bin/grep rm install.sh"),
+    ("allow", "sed -n '1,$p' justfile"),
+    ("deny", "sed -n 'w install.sh' a"),
+    ("deny", "sed -n 1p install.sh -i"),
+    ("deny", "git diff --output=install.sh"),
+    ("deny", "sudo cat install.sh > /dev/null; sort -o install.sh install.sh"),
+    ("deny", "env cat install.sh"),
+    ("deny", "xargs cat < install.sh"),
+    ("deny", "file -C -m install.sh"),
+    ("deny", "cat justfile && sh -c 'sort x'"),
+    ("deny", "eval 'sort x'; cat justfile"),
+    ("deny", "rg --hostname-bin=x foo justfile"),
+    ("deny", "rg --pre-glob=foo install.sh"),
+    *[
+        ("deny", template.format(name))
+        for name in ("install.sh", "justfile")
+        for template in (
+            "awk -i inplace 1 {}", "sort -o {0} {0}", "uniq x {}",
+            "split -l1 x {}", "tar -xf a.tar {}", "unzip -o a.zip {}",
+            "vim -c wq {}", "ex -sc wq {}", "emacs --batch {}", "ed {} <<< w",
+        )
+    ],
     ("allow", "rg -n foo install.sh"),
     ("allow", "rg justfile"),
     ("allow", "rg -n 'a->b' justfile"),
