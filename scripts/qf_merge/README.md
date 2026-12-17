@@ -87,3 +87,44 @@ verifying the new token. For a temporary pause create
    five merge.log lines. Undo first with
    `sudo systemctl disable --now qf-merge.timer` and
    `sudo systemctl stop qf-merge.service`.
+
+## Runbook
+
+Entry points: `scripts/qf_merge/qf_merge.py` (scheduled by `scripts/qf_merge/deploy/qf-merge.timer`, which runs
+`/usr/bin/python3 -I -S /var/lib/ci-qfgate/merge/qf_merge.py` every 2 minutes as `ci-qfgate`),
+`scripts/qf_merge/qfmc.py` and `scripts/qf_merge/qfmc-wrapper.sh` (William's one-time bootstrap, `bash ~/qfmc`).
+
+### Get inputs
+
+- Read access to the Gitea as bill (admin), and bill's Gitea password, typed at the hidden prompt.
+- sudo on this host. The `ci-qfgate` user and `/var/lib/ci-qfgate` must already exist.
+- The governed repo list (`config/qf-drift-repos.txt`) and the gate contexts (`config/qf-gate-contexts.txt`).
+
+### Install
+
+Build the wrapper as described above, then run `bash ~/qfmc`. It creates `qf-merger` and its token, and installs
+`qf_merge.py` with the lists under `/var/lib/ci-qfgate/merge`. It installs the units, sets collaborators and
+protection, runs the protected-file probe, and only then starts `qf-merge.timer`. The run log gets
+`=== START QFMC` and `=== DONE QFMC rc=N` lines.
+
+### Configure
+
+- Kill switch: create `/var/lib/ci-qfgate/merge/STOP`; the next run exits before it reads the token.
+- `MAX_MERGES_PER_RUN` is 3. The cooldown for a refused, unchanged head is 24 h.
+- Tier comes from main's `.quality/tier`. A missing or unknown tier counts as critical and needs bill's approval on
+  the head sha.
+- Required contexts come from `config/qf-gate-contexts.txt`. A repo with no entry there is never merged.
+- To add or remove a governed repo, edit the list and re-run `bash ~/qfmc`.
+
+### Verify
+
+`bash ~/qfmc check` reads back the account (not admin), the token file's owner and mode, the collaborators, the
+merge allowlist and approvals for each repo, and the timer state. It also prints the last 5 lines of
+`/var/lib/ci-qfgate/merge/merge.log`. `journalctl -u qf-merge.service -n 20` shows the latest runs.
+
+### Undo
+
+`bash ~/qfmc rollback`. It stops and removes the timer and units, revokes qf-merger's tokens, and removes qf-merger
+from the collaborators and merge allowlists. The repos come from the install inventory. It moves
+`/var/lib/ci-qfgate/merge` to `merge-removed-<stamp>`, keeping `merge.log`. It exits non-zero and lists anything
+left over. The qf-merger account itself stays: delete it by hand in Site Administration if wanted.
