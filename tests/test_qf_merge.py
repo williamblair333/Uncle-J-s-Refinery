@@ -369,6 +369,13 @@ class Tests(unittest.TestCase):
         assert m.main() == 0 and not f.posts
         assert "no required gates" in self.output.getvalue()
 
+    def test_none_gates_value_skipped(self):
+        f = self.fake
+        f.protection = {"enable_status_check": True, "status_check_contexts": []}
+        with patch.object(m, "configuration", return_value=([REPO], {REPO: None})):
+            assert m.main() == 0 and not f.posts
+        assert "no required gates" in self.output.getvalue()
+
     def test_status_check_disabled_ignores_contexts(self):
         f = self.fake
         m.CONTEXTS.write_text("")

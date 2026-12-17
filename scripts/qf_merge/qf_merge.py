@@ -215,7 +215,7 @@ def run(token, repos, gates, log):
                 log(prefix + " skip no main protection")
                 continue
             patterns = list(rule.get("status_check_contexts") or []) if rule.get("enable_status_check") else []
-            patterns = list(dict.fromkeys([*patterns, *gates.get(repo, ())]))
+            patterns = list(dict.fromkeys([*patterns, *(gates.get(repo) or ())]))
             if not patterns:
                 log(prefix + " skip no required gates")
                 continue
