@@ -1,2 +1,3 @@
 - Repo scout: with no `gh` login (the agent user), GitHub calls go to the anonymous REST API instead of failing; once GitHub reports the rate limit used up, the run makes no more GitHub calls, logs "rate-limited, N repos left" and the next run carries on (no category, snapshot or watch check is marked done on partial data).
 - Repo scout anonymous GitHub: stricter rate-limit detection, api.github.com-only redirects, header allowlist, credential redaction, failed/incomplete searches keep a category due.
+- Repo scout anonymous GitHub: exhaustion is honoured even on an oversized answer.

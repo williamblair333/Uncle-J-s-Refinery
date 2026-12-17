@@ -237,6 +237,15 @@ def test_exhausted_200_keeps_its_payload_and_stops_the_rest(monkeypatch):
     assert len(calls) == 1 and gh.skipped() == (1, 0)  # only o/s counts as left
 
 
+def test_oversized_exhausted_200_still_stops(monkeypatch):
+    monkeypatch.setattr(gh, "BODY_CAP", 10)
+    calls = _net(monkeypatch, lambda req: (json.dumps(REPO), req.full_url, "0"))
+    assert gh.repo_facts("o/r") is None             # too large: not used
+    assert gh.rate_limited()                        # but the exhaustion still counts
+    assert gh.repo_facts("o/s") is None
+    assert len(calls) == 1                          # next lookup made no network call
+
+
 @pytest.mark.parametrize("err", [
     _http_error(429, None, raw=b""),                                    # bare 429
     _http_error(429, None, raw=b"<html>Too Many Requests</html>"),      # HTML 429

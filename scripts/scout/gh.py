@@ -225,12 +225,13 @@ def _anon(args: list) -> tuple:
     except (urllib.error.URLError, OSError, ValueError) as e:
         _last_error = _clean_error(f"anonymous GitHub: {type(e).__name__}")
         return 1, ""
-    if len(body) > BODY_CAP:
-        _last_error = "anonymous GitHub: response too large"
-        return 1, ""
     _last_error = ""
-    if exhausted:   # this answer is good; it was the last one GitHub allows this hour
+    if exhausted:   # the last answer GitHub allows this hour: stop the rest, whatever this one holds
         _limit_hit("X-RateLimit-Remaining 0")
+    if len(body) > BODY_CAP:
+        if not _rate_limited:
+            _last_error = "anonymous GitHub: response too large"
+        return 1, ""
     return 0, body.decode("utf-8", "replace")
 
 
