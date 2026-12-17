@@ -47,7 +47,7 @@ fi
 
 # Only the gateway user (agent) writes the work tree. TOCTOU races with
 # another writer changing that tree between validation and use are out of scope.
-if [[ -v QF_TELEGRAM_WORK_ROOT ]]; then
+if [[ -n "${QF_TELEGRAM_WORK_ROOT:-}" ]]; then
   if [[ "$QF_TELEGRAM_WORK_ROOT" != /* || ! -d "$QF_TELEGRAM_WORK_ROOT" ]]; then
     log "QF_TELEGRAM_WORK_ROOT must be an absolute path to an existing directory."
     exit 1
@@ -111,6 +111,7 @@ NEW_OFFSET=$(python3 - \
 import sys
 import json
 import subprocess
+import urllib.error
 import urllib.request
 import urllib.parse
 import datetime
@@ -120,12 +121,12 @@ import shutil
 import os
 
 # Credentials from environment — never passed via argv (would be visible in /proc/cmdline)
-bot_token = os.environ['TELEGRAM_BOT_TOKEN']
-chat_id   = os.environ['TELEGRAM_CHAT_ID']
+bot_token = os.environ.pop('TELEGRAM_BOT_TOKEN')
+chat_id   = os.environ.pop('TELEGRAM_CHAT_ID')
 
 proj_root      = sys.argv[1]
-work_override  = os.environ.get("QF_TELEGRAM_WORK_ROOT")
-work_root      = work_override or proj_root
+work_root      = os.environ.get("QF_TELEGRAM_WORK_ROOT")
+WORK_DISABLED = "/work and skill promotion are disabled. No work root configured."
 claude_bin     = sys.argv[2]
 current_offset = int(sys.argv[3])
 log_file       = sys.argv[4]
@@ -216,7 +217,9 @@ def log(msg):
         f.write(line)
 
 AGENTS = load_agents(proj_root)
-if work_override:
+if not work_root:
+    log("QF_TELEGRAM_WORK_ROOT unset or empty — disabling /work and skill promotion")
+else:
     for profile in AGENTS:
         if profile.get("system_prompt", "restricted") != "restricted" and profile.get("cwd") not in (".", ""):
             log(f"Refusing elevated agent={profile.get('name', 'unknown')!r} cwd outside QF_TELEGRAM_WORK_ROOT")
@@ -229,16 +232,30 @@ if sys.argv[6:] == ["--poll"]:
     # Keep the token off /proc/<pid>/cmdline by passing the URL on stdin.
     try:
         updates_raw = subprocess.run(
-            ["curl", "-sf", "-X", "POST", "-K", "-", "-H", "Content-Type: application/json",
+            ["curl", "-q", "-s", "-w", "\\n%{http_code}", "-X", "POST", "-K", "-", "-H", "Content-Type: application/json",
              "-d", json.dumps(payload, separators=(",", ":"))],
             input=f'url = "{API_BASE}/getUpdates"\n'.encode(),
             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, check=True,
         ).stdout
-    except (OSError, subprocess.CalledProcessError):
-        updates_raw = '{"ok":false,"result":[]}'
+    except (OSError, subprocess.CalledProcessError) as error:
+        log(f"getUpdates failed: {type(error).__name__}")
+        sys.exit(0)
+    updates_raw, _, status = updates_raw.rpartition(b"\n")
+    if status != b"200":
+        code = status.decode("ascii") if re.fullmatch(rb"[0-9]{3}", status) else "unknown"
+        log(f"getUpdates failed: HTTP {code}")
+        sys.exit(0)
 else:
     # Standalone replay of recorded updates without polling Telegram.
     updates_raw = os.environ["UPDATES_JSON"]
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+# Reject the original 3xx before urllib can follow it to a 200.
+urllib.request.install_opener(urllib.request.build_opener(NoRedirect))
 
 def tg_send(text, parse_mode="HTML"):
     """Send a message to the authorized chat via urllib (no shell injection possible)."""
@@ -255,9 +272,12 @@ def tg_send(text, parse_mode="HTML"):
     )
     try:
         with urllib.request.urlopen(req, timeout=15) as resp:
-            pass
+            if resp.status != 200:
+                log(f"tg_send failed: HTTP {resp.status}")
+    except urllib.error.HTTPError as e:
+        log(f"tg_send failed: HTTP {e.code}")
     except Exception as e:
-        log(f"tg_send failed: {e}")
+        log(f"tg_send failed: {type(e).__name__}")
 
 try:
     data = json.loads(updates_raw)
@@ -293,18 +313,19 @@ def parse_skill_name(path):
     return None
 
 def install_skill(draft_path, skill_name, scope):
+    if not work_root:
+        raise ValueError(WORK_DISABLED)
     if not validate_skill_name(skill_name):
         raise ValueError(f"Unsafe skill name rejected: {skill_name!r}")
     subdir = 'global-skills' if scope == 'global' else 'skills'
     skill_dir = os.path.join(work_root, subdir, skill_name)
-    if work_override:
-        component = work_root
-        for part in os.path.relpath(skill_dir, work_root).split(os.sep):
-            component = os.path.join(component, part)
-            if os.path.islink(component):
-                raise ValueError("refusing a symlink in the skill path")
-        if os.path.commonpath([work_root, os.path.realpath(skill_dir)]) != work_root:
-            raise ValueError("refusing a skill outside the work root")
+    component = work_root
+    for part in os.path.relpath(skill_dir, work_root).split(os.sep):
+        component = os.path.join(component, part)
+        if os.path.islink(component):
+            raise ValueError("refusing a symlink in the skill path")
+    if os.path.commonpath([work_root, os.path.realpath(skill_dir)]) != work_root:
+        raise ValueError("refusing a skill outside the work root")
     link = os.path.join(os.path.expanduser('~/.claude/skills'), skill_name)
     # Refuse every destructive collision BEFORE writing anything: an existing skill
     # dir whose SKILL.md differs from the draft (copy2 used to overwrite it — a draft
@@ -395,7 +416,9 @@ for update in updates:
             log(f"Ignoring callback from unauthorized chat_id={cq_from}")
         else:
             m = re.match(r'^promote_global:([a-f0-9]{6,32})$', cq_data, re.IGNORECASE)
-            if m:
+            if m and not work_root:
+                tg_send(WORK_DISABLED)
+            elif m:
                 skill_id   = m.group(1)
                 draft_path = find_draft(skill_id)
                 if not draft_path:
@@ -481,6 +504,10 @@ for update in updates:
     agent_sp = agent.get("system_prompt", "restricted")
     configured_cwd = agent.get("cwd", "/tmp")
 
+    if not work_root and (agent.get("prefix") == "/work" or agent_sp != "restricted"):
+        tg_send(WORK_DISABLED)
+        continue
+
     work_spool = os.environ.get("TG_WORK_SPOOL_DIR")
     if work_spool is not None:
         if agent.get("prefix") == "/work":
@@ -508,6 +535,10 @@ for update in updates:
         # promote <id> global|project — execute promotion
         promote_confirm = re.match(r'^promote\s+([a-f0-9]{6,32})\s+(global|project)\s*$', cmd_line, re.IGNORECASE)
         if promote_confirm:
+            if not work_root:
+                tg_send(WORK_DISABLED)
+                any_command_handled = True
+                continue
             any_command_handled = True
             skill_id, scope = promote_confirm.group(1), promote_confirm.group(2).lower()
             draft_path = find_draft(skill_id)
@@ -539,6 +570,10 @@ for update in updates:
         # promote <id> — promote directly to global scope
         promote_match = re.match(r'^promote\s+([a-f0-9]{6,32})\s*$', cmd_line, re.IGNORECASE)
         if promote_match:
+            if not work_root:
+                tg_send(WORK_DISABLED)
+                any_command_handled = True
+                continue
             any_command_handled = True
             skill_id = promote_match.group(1)
             draft_path = find_draft(skill_id)
@@ -679,4 +714,6 @@ print(new_offset)
 PYEOF
 )
 
-log "Offset updated to ${NEW_OFFSET}"
+if [[ -n "$NEW_OFFSET" ]]; then
+  log "Offset updated to ${NEW_OFFSET}"
+fi

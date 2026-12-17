@@ -136,7 +136,7 @@ def gateway_poll_offset(script_text, tmp_path):
     _stub(fake, "curl", 'case "$*" in\n'
           '  *getUpdates*) cat "$POLL_RESPONSE";;\n'
           '  *"-K -"*) case "$(cat)" in *getUpdates*) cat "$POLL_RESPONSE";; *) exit 1;; esac;;\n'
-          '  *) exit 1;;\nesac\n')
+          '  *) exit 1;;\nesac\nprintf "\\n200"\n')
     env = {**os.environ, "PATH": f"{fake}{os.pathsep}{os.environ['PATH']}",
            "POLL_RESPONSE": str(response), "QF_TELEGRAM_GATEWAY_POLL_ROOT": str(tmp_path)}
     _run(["bash", str(script)], cwd=tmp_path, env=env, input="")

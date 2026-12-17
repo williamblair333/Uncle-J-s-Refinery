@@ -17,9 +17,50 @@ def gateway(setup, tmp_path):
     (tmp_path / ".claude/skills").mkdir(parents=True)
     (root / "config").mkdir()
     shutil.copy(REPO / "config/telegram-agents.toml", root / "config")
-    executable(tmp_path / "bin/curl", '#!/bin/sh\ncat >> "$HOME/calls"\ncat "$UPDATES_FILE"\n')
+    executable(tmp_path / "bin/curl",
+               '#!/bin/sh\ncat >> "$HOME/calls"\ncat "$UPDATES_FILE"\n'
+               'case "$*" in *http_code*) printf "\\n%s" "${POLL_STATUS:-200}";; esac\n')
     Path(env["UPDATES_FILE"]).write_text('{"ok":true,"result":[]}')
     return setup
+
+
+def test_child_credentials(gateway, tmp_path):
+    env = gateway[3]
+    # Only dump the fixture environment, never inherited developer credentials.
+    keep = {"PATH", "HOME", "PYTHONPATH", "CLAUDE_BIN", "CLAUDE_LOG", "GATEWAY_LOG",
+            "UPDATES_FILE", "TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID"}
+    for key in env.keys() - keep:
+        del env[key]
+    for binary in ("curl", "claude"):
+        path = tmp_path / "bin" / binary
+        header, body = path.read_text().split("\n", 1)
+        record = '{ env; printf "%s\\n" "$@"; } > "$HOME/' + binary + '.dump"\n'
+        executable(path, header + "\n" + record + body)
+    poll(gateway, prompt="hello", enabled=False)
+    dumps = [(tmp_path / f"{binary}.dump").read_text() for binary in ("curl", "claude")]
+    for dump in dumps:
+        assert env["TELEGRAM_BOT_TOKEN"] not in dump
+        assert "TELEGRAM_BOT_TOKEN=" not in dump
+        assert "TELEGRAM_CHAT_ID=" not in dump
+
+
+def test_poll_redirect(gateway):
+    root, _, _, env = gateway
+    env["POLL_STATUS"] = "302"
+    offset = root / "state/telegram-gateway-offset.txt"
+    offset.write_text("1\n")
+    Path(env["GATEWAY_LOG"]).touch()
+    assert poll(gateway, prompt="hello", enabled=False) == []
+    assert offset.read_text() == "1\n"
+    assert not Path(env["CLAUDE_LOG"]).exists()
+    assert "302" in (root / "state/telegram-gateway.log").read_text()
+
+
+def test_send_redirect(gateway):
+    root, _, _, env = gateway
+    env["SEND_STATUS"] = "302"
+    poll(gateway, prompt="hello", enabled=False)
+    assert "tg_send failed: HTTP 302" in (root / "state/telegram-gateway.log").read_text()
 
 
 def test_external_token(gateway, tmp_path):
@@ -92,7 +133,7 @@ def test_missing_credentials(gateway, tmp_path):
 
 
 @pytest.mark.parametrize("case", [
-    "secrets", "empty", "relative", "missing", "file", "equal", "inside", "parent", "link",
+    "secrets", "relative", "missing", "file", "equal", "inside", "parent", "link",
 ])
 def test_invalid_paths(gateway, tmp_path, case):
     root, _, clone, env = gateway
@@ -100,7 +141,7 @@ def test_invalid_paths(gateway, tmp_path, case):
     link.symlink_to(clone)
     key = "UJ_SECRETS_FILE" if case == "secrets" else "QF_TELEGRAM_WORK_ROOT"
     env[key] = str({
-        "secrets": "relative", "empty": "", "relative": "agent",
+        "secrets": "relative", "relative": "agent",
         "missing": tmp_path / "missing", "file": tmp_path / "bin/curl",
         "equal": root, "inside": root / "state", "parent": tmp_path, "link": link,
     }[case])
@@ -114,16 +155,29 @@ def test_invalid_paths(gateway, tmp_path, case):
     assert key in line
 
 
-@pytest.mark.parametrize("target", ["runner", "work", "default"])
+@pytest.mark.parametrize("value", [None, ""])
+@pytest.mark.parametrize("prompt", ["/work hello", "promote abcdef", "promote abcdef project"])
+def test_work_disabled(gateway, value, prompt):
+    root, _, _, env = gateway
+    if value is not None:
+        env["QF_TELEGRAM_WORK_ROOT"] = value
+    reply, = poll(gateway, prompt=prompt, enabled=False)
+    assert not Path(env["CLAUDE_LOG"]).exists()
+    assert "disabled" in reply
+    assert (root / "state/telegram-gateway-offset.txt").read_text().strip() == "2"
+    assert "QF_TELEGRAM_WORK_ROOT" in (root / "state/telegram-gateway.log").read_text()
+
+
+@pytest.mark.parametrize("target", ["work", "default"])
 def test_agent_cwd(gateway, target):
     root, _, _, env = gateway
     # The spool fixture reserves "agent" for drainer-specific environment checks.
     work = root.parent / "inline"
     work.mkdir()
-    if target != "runner":
+    if target == "work":
         env["QF_TELEGRAM_WORK_ROOT"] = str(work)
     poll(gateway, prompt="hello" if target == "default" else "/work hello", enabled=False)
-    expected = {"runner": root, "work": work, "default": Path("/tmp")}
+    expected = {"work": work, "default": Path("/tmp")}
     assert Path(env["CLAUDE_LOG"]).read_text().split("\0")[0] == str(expected[target])
 
 
