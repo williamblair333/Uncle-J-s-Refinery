@@ -21,15 +21,21 @@ log() { printf '[%s] %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*" >> "$LOG_FILE"; }
 # Gateway state is fixed under PROJ_ROOT. Ignore UJ_STATE_DIR entirely.
 ENV_FILE="$PROJ_ROOT/.env"
 if [[ -v UJ_SECRETS_FILE ]]; then
+  # Only the gateway uid or root may write the file and its directory.
+  # With trusted ancestors, replacement between validation and source
+  # by either trusted uid is outside the threat model.
   ENV_FILE="$UJ_SECRETS_FILE"
   if ! python3 -c '
 import os, stat, sys
 path = sys.argv[1]
-info = os.lstat(path)
-sys.exit(not (os.path.isabs(path) and stat.S_ISREG(info.st_mode)
-              and info.st_uid in (0, os.geteuid()) and not info.st_mode & 0o022))
+def trusted(name, kind):
+    info = os.lstat(name)
+    return (kind(info.st_mode) and info.st_uid in (0, os.geteuid())
+            and not info.st_mode & 0o022)
+sys.exit(not (os.path.isabs(path) and trusted(os.path.dirname(path), stat.S_ISDIR)
+              and trusted(path, stat.S_ISREG)))
 ' "$ENV_FILE" 2>/dev/null; then
-    log "Invalid UJ_SECRETS_FILE — expected an absolute, trusted regular file."
+    log "Invalid UJ_SECRETS_FILE — expected an absolute path to a trusted regular file in a trusted directory."
     exit 1
   fi
   set -a
@@ -89,34 +95,18 @@ OFFSET="0"
 [[ -f "$OFFSET_FILE" ]] && OFFSET="$(cat "$OFFSET_FILE")"
 OFFSET="${OFFSET:-0}"
 
-log "Polling Telegram (offset=${OFFSET})"
-
-# Fetch updates via curl (safe: no message content interpolated here).
-# The bot token is handed to curl as a config line on stdin (`-K -`) by the printf
-# BUILTIN, never as an argument: /proc/<pid>/cmdline is world-readable, so the old
-# URL argument disclosed the token to every local user on every 2-minute poll
-# (red-team 2026-10-23). A token that isn't <digits>:<urlsafe> is refused, so it
-# can't inject extra curl config lines either.
+# Reject tokens that could inject extra curl config lines.
 if [[ ! "$TELEGRAM_BOT_TOKEN" =~ ^[0-9]+:[A-Za-z0-9_-]+$ ]]; then
   log "TELEGRAM_BOT_TOKEN is malformed — skipping."
   exit 0
 fi
-UPDATES_JSON=$(printf 'url = "https://api.telegram.org/bot%s/getUpdates"\n' "$TELEGRAM_BOT_TOKEN" \
-  | curl -sf -X POST -K - \
-  -H "Content-Type: application/json" \
-  -d "{\"offset\":${OFFSET},\"limit\":10,\"allowed_updates\":[\"message\",\"callback_query\"],\"timeout\":0}" \
-  2>/dev/null) || UPDATES_JSON='{"ok":false,"result":[]}'
-
-# Hand off all processing to Python.
-# Credentials are read from the environment (already sourced from .env).
-# UPDATES_JSON passed via env var — pipe+heredoc conflict causes sys.stdin.read() to return ''
-export UPDATES_JSON
 NEW_OFFSET=$(python3 - \
   "$PROJ_ROOT" \
   "$CLAUDE_BIN" \
   "$OFFSET" \
   "$LOG_FILE" \
   "$OFFSET_FILE" \
+  --poll \
   << 'PYEOF'
 import sys
 import json
@@ -140,9 +130,6 @@ claude_bin     = sys.argv[2]
 current_offset = int(sys.argv[3])
 log_file       = sys.argv[4]
 offset_file    = sys.argv[5]
-
-# UPDATES_JSON passed via env var (pipe+heredoc conflict: heredoc wins stdin, pipe is dropped)
-updates_raw = os.environ.get('UPDATES_JSON', '{"ok":false,"result":[]}')
 
 sys.path.insert(0, os.path.join(proj_root, 'scripts', 'lib'))
 from tg_security import sanitize_input, scan_output, escape_html_response, check_rate_limit, validate_skill_name, scan_skill_body, build_claude_argv, assert_skill_target_safe, assert_skill_install_safe, record_stack_callback, record_scout_callback, scout_reason_keyboard
@@ -217,8 +204,6 @@ def resolve_cwd(agent_cwd, work_root):
     return agent_cwd
 
 
-AGENTS = load_agents(proj_root)
-
 API_BASE = f"https://api.telegram.org/bot{bot_token}"
 
 def log(msg):
@@ -229,6 +214,31 @@ def log(msg):
     line = f"[{ts}] {msg}\n"
     with open(log_file, "a") as f:
         f.write(line)
+
+AGENTS = load_agents(proj_root)
+if work_override:
+    for profile in AGENTS:
+        if profile.get("system_prompt", "restricted") != "restricted" and profile.get("cwd") not in (".", ""):
+            log(f"Refusing elevated agent={profile.get('name', 'unknown')!r} cwd outside QF_TELEGRAM_WORK_ROOT")
+            sys.exit(1)
+
+if sys.argv[6:] == ["--poll"]:
+    log(f"Polling Telegram (offset={current_offset})")
+    payload = {"offset": current_offset, "limit": 10,
+               "allowed_updates": ["message", "callback_query"], "timeout": 0}
+    # Keep the token off /proc/<pid>/cmdline by passing the URL on stdin.
+    try:
+        updates_raw = subprocess.run(
+            ["curl", "-sf", "-X", "POST", "-K", "-", "-H", "Content-Type: application/json",
+             "-d", json.dumps(payload, separators=(",", ":"))],
+            input=f'url = "{API_BASE}/getUpdates"\n'.encode(),
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, check=True,
+        ).stdout
+    except (OSError, subprocess.CalledProcessError):
+        updates_raw = '{"ok":false,"result":[]}'
+else:
+    # Standalone replay of recorded updates without polling Telegram.
+    updates_raw = os.environ["UPDATES_JSON"]
 
 def tg_send(text, parse_mode="HTML"):
     """Send a message to the authorized chat via urllib (no shell injection possible)."""
@@ -470,9 +480,6 @@ for update in updates:
     agent_name = agent.get("name", "unknown")
     agent_sp = agent.get("system_prompt", "restricted")
     configured_cwd = agent.get("cwd", "/tmp")
-    if work_override and agent_sp != "restricted" and configured_cwd not in (".", ""):
-        log(f"Refusing elevated agent={agent_name} cwd outside QF_TELEGRAM_WORK_ROOT")
-        continue
 
     work_spool = os.environ.get("TG_WORK_SPOOL_DIR")
     if work_spool is not None:

@@ -1,3 +1,5 @@
+import json
+import os
 from pathlib import Path
 import shutil
 
@@ -32,11 +34,30 @@ def test_external_token(gateway, tmp_path):
     assert "123:external/getUpdates" in (tmp_path / "calls").read_text()
 
 
-@pytest.mark.parametrize("case", ["missing", "directory", "link", "group", "world"])
+@pytest.mark.parametrize("case", [
+    "missing", "directory", "link", "group", "world",
+    "parent-group", "parent-world", "parent-link", "parent-owner",
+])
 def test_invalid_credentials_with_inherited_token(gateway, tmp_path, case):
     root, _, _, env = gateway
     path = tmp_path / "credentials"
-    if case == "directory":
+    if case.startswith("parent-"):
+        parent = tmp_path / "private"
+        parent.mkdir(mode=0o700)
+        path = parent / "credentials"
+        path.touch(mode=0o600)
+        if case == "parent-link":
+            alias = tmp_path / "alias"
+            alias.symlink_to(parent)
+            path = alias / "credentials"
+        elif case == "parent-owner":
+            parent.chmod(0o755)
+            if os.geteuid() != 0:
+                pytest.skip("Changing directory ownership requires root")
+            os.chown(parent, 1, -1)
+        else:
+            parent.chmod(0o720 if case == "parent-group" else 0o702)
+    elif case == "directory":
         path.mkdir()
     elif case == "link":
         target = tmp_path / "original"
@@ -106,16 +127,25 @@ def test_agent_cwd(gateway, target):
     assert Path(env["CLAUDE_LOG"]).read_text().split("\0")[0] == str(expected[target])
 
 
-@pytest.mark.parametrize("cwd", ["/somewhere", ".."])
-def test_refuse_elevated_cwd(gateway, cwd):
+@pytest.mark.parametrize("cwd", ["/elsewhere", ".."])
+def test_refuse_elevated_cwd(gateway, tmp_path, cwd):
     root, _, clone, env = gateway
     env["QF_TELEGRAM_WORK_ROOT"] = str(clone)
     config = root / "config/telegram-agents.toml"
     config.write_text(config.read_text().replace('= "."', f'= "{cwd}"'))
-    Path(env["GATEWAY_LOG"]).touch()
-    poll(gateway, enabled=False)
+    offset = root / "state/telegram-gateway-offset.txt"
+    offset.write_bytes(b"17\n")
+    Path(env["UPDATES_FILE"]).write_text(json.dumps({"ok": True, "result": [{
+        "update_id": 17, "message": {"message_id": 1, "text": "/work hello",
+                                     "chat": {"id": int(env["TELEGRAM_CHAT_ID"])}},
+    }]}))
+    result = run(gateway, "telegram-gateway-poll.sh")
+    assert offset.read_bytes() == b"17\n"
+    assert result.returncode == 1
+    assert not (tmp_path / "calls").exists()
     assert not Path(env["CLAUDE_LOG"]).exists()
-    assert "Refusing elevated" in (root / "state/telegram-gateway.log").read_text()
+    line, = (root / "state/telegram-gateway.log").read_text().splitlines()
+    assert "Refusing elevated" in line
 
 
 @pytest.mark.parametrize("scope,folder", [("global", "global-skills"), ("project", "skills")])
