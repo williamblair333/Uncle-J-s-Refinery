@@ -95,7 +95,8 @@ verifying the new token. For a temporary pause create
 
 Entry points: `scripts/qf_merge/qf_merge.py` (scheduled by `scripts/qf_merge/deploy/qf-merge.timer`, which runs
 `/usr/bin/python3 -I -S /var/lib/ci-qfgate/merge/qf_merge.py` every 2 minutes as `ci-qfgate`),
-`scripts/qf_merge/qfmc.py` and `scripts/qf_merge/qfmc-wrapper.sh` (William's one-time bootstrap, `bash ~/qfmc`).
+`scripts/qf_merge/qfmc.py` and `scripts/qf_merge/qfmc-wrapper.sh` (William's one-time bootstrap, `bash ~/qfmc`), built by
+`scripts/qf_merge/make_qfmc.py` (`python3 scripts/qf_merge/make_qfmc.py > ~/qfmc` from a clean detached worktree).
 
 ### Get inputs
 
@@ -105,7 +106,9 @@ Entry points: `scripts/qf_merge/qf_merge.py` (scheduled by `scripts/qf_merge/dep
 
 ### Install
 
-Build the wrapper as described above, then run `bash ~/qfmc`. It creates `qf-merger` and its token, and installs
+Build the wrapper with `scripts/qf_merge/make_qfmc.py` as described above, then run `bash ~/qfmc`. The wrapper refuses
+to run (`QFMC checkout mismatch: ...`) unless the checkout HEAD, its cleanliness and all six installed files still match
+the build. It creates `qf-merger` and its token, and installs
 `qf_merge.py` with the lists under `/var/lib/ci-qfgate/merge`. It installs the units, sets collaborators and
 protection, runs the protected-file probe, and only then starts `qf-merge.timer`. The run log gets
 `=== START QFMC` and `=== DONE QFMC rc=N` lines.
