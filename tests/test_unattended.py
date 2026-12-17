@@ -54,6 +54,29 @@ def test_yes(tmp_path, gpu):
         assert "nvidia-smi" in log and "ask-local-up.sh" in log
 
 
+@pytest.mark.parametrize("state", ["not-set-up", "on", "off"])
+def test_install_dreaming_skip(tmp_path, state):
+    (tmp_path / "lib").symlink_to(ROOT / "lib")
+    directory = tmp_path / "state"
+    directory.mkdir()
+    if state == "on":
+        (directory / "dreaming.env").touch()
+    elif state == "off":
+        (directory / "disabled-features").write_text("dreaming\n")
+    src = (ROOT / "install.sh").read_text()
+    script = src.split("# ── Self-update Phase A")[0].replace('${BASH_SOURCE[0]}', '$0')
+    script += src[src.index("# --- 6c."):src.index("# --- 6d.")]
+    result = run(tmp_path, script, "--yes")
+    assert result.returncode == 0, result.stderr
+    log = (directory / "install-skipped.log").read_text()
+    lines = [line for line in log.splitlines() if "dreaming not installed" in line]
+    if state == "not-set-up":
+        assert len(lines) == 1
+        assert f"{tmp_path}/features/dreaming/install.sh" in lines[0]
+    else:
+        assert not lines
+
+
 def test_failure_summary_preserves_previous_runs(tmp_path):
     (tmp_path / "lib").symlink_to(ROOT / "lib")
     (tmp_path / "state").mkdir()

@@ -618,7 +618,13 @@ check_crons() {
         uncle-j-memweave-sync
     )
     feature_disabled session-stats || expected+=(uncle-j-session-stats)
-    feature_disabled dreaming      || expected+=(uncle-j-dreaming)
+    case "$(dreaming_state)" in
+        on) expected+=(uncle-j-dreaming) ;;
+        not-set-up)
+            na "job: uncle-j-dreaming (dreaming not set up on this host)"
+            hint "dreaming not set up on this host (features/dreaming/install.sh)"
+            ;;
+    esac
     feature_disabled healthcheck-notify && expected=("${expected[@]/uncle-j-healthcheck-notify}")
 
     # Native pattern match, not `printf | grep -q`: under `set -o pipefail`

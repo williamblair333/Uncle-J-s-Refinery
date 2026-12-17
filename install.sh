@@ -747,6 +747,10 @@ done
 
 # --- 6c. Wire git post-merge hook ------------------------------------------
 step "Optional features"
+if [ ! -f "$STACK_ROOT/state/dreaming.env" ] &&
+    ! grep -qxF dreaming "$STACK_ROOT/state/disabled-features" 2>/dev/null; then
+    warn "dreaming not installed (optional nightly synthesis)" "bash \"$STACK_ROOT/features/dreaming/install.sh\""
+fi
 echo ""
 if [[ -d "$STACK_ROOT/.git" ]]; then
     _HOOK_SRC="$STACK_ROOT/scripts/post-merge-hook.sh"
