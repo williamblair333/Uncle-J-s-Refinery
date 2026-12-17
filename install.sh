@@ -4,6 +4,7 @@
 # Usage:
 #   ./install.sh                    # install stack + register MCP servers + run healthcheck
 #   ./install.sh --update           # git pull + re-run only changed sections (idempotent)
+#   ./install.sh --yes              # take defaults and run repairs unattended
 #   ./install.sh --skip-optional    # skip MotherDuck warm-cache
 #   ./install.sh --non-interactive  # skip all optional-feature prompts (CI/automation)
 #
@@ -27,6 +28,7 @@ source "$STACK_ROOT/lib/install-update.sh"
 AUTO_REGISTER=1
 SKIP_OPTIONAL=0
 NON_INTERACTIVE=0
+YES=0
 UPDATE=0
 SELF_UPDATED="${SELF_UPDATED:-0}"
 for arg in "$@"; do
@@ -34,18 +36,53 @@ for arg in "$@"; do
         --auto-register)   AUTO_REGISTER=1 ;;
         --skip-optional)   SKIP_OPTIONAL=1 ;;
         --non-interactive) NON_INTERACTIVE=1 ;;
+        --yes)             YES=1; NON_INTERACTIVE=1 ;;
         --update)          UPDATE=1 ;;
     esac
 done
 export NON_INTERACTIVE
 
-step()  { printf '\n==> %s\n'  "$*"; }
+if (( YES )); then
+    export GIT_TERMINAL_PROMPT=0
+    exec </dev/null
+fi
+mkdir -p "$STACK_ROOT/state"
+log="$STACK_ROOT/state/install-skipped.log"
+touch "$log"
+first_line=$(wc -l < "$log")
+current_step=Setup
+printf -v retry 'bash %q --yes' "$SCRIPT"
+step()  { current_step="$*"; printf '\n==> %s\n' "$*"; }
 ok()    { printf '    OK  %s\n' "$*"; }
-warn()  { printf '    !!  %s\n' "$*" >&2; }
+warn() {
+    local reason=${1//$'\n'/ }
+    local fix=${2:-}
+    printf '    !!  %s — run: %s\n' "$reason" "$fix" >&2
+    printf '%s | %s | %s\n' "$current_step" "$reason" "$fix" >> "$log"
+}
+fatal() {
+    warn "$@"
+    reported=1
+    exit 1
+}
+finish_install() {
+    local rc=$?
+    if (( rc && ! ${reported:-0} )); then warn "installer exited with status $rc at line $1" "$retry"; fi
+    local count=$(( $(wc -l < "$log") - first_line ))
+    (( count > 0 )) || return 0
+    printf '\nNot done this run (%s steps, %s):\n' "$count" "$log"
+    tail -n "+$((first_line + 1))" "$log"
+}
+trap 'finish_install "$LINENO"' EXIT
+defaults="$STACK_ROOT/config/install-defaults.env"
+
+if (( SKIP_OPTIONAL )); then warn "MotherDuck and ask_local skipped by --skip-optional" "$retry"; fi
 has()   { command -v "$1" >/dev/null 2>&1; }
 
 # Source early so install_cron / prompt_yes_no are available throughout
 source "$STACK_ROOT/lib/feature-helpers.sh"
+source "$STACK_ROOT/lib/nvidia.sh"
+load_install_defaults "$defaults"
 
 # ── Self-update Phase A: pull + re-exec ──────────────────────────────────────
 # Skipped when SELF_UPDATED=1 (set before re-exec to prevent infinite loops).
@@ -60,8 +97,7 @@ if [[ "$UPDATE" == "1" && "$SELF_UPDATED" != "1" ]]; then
     else
         ok "Updates found ($(git rev-parse --short HEAD)..$(git rev-parse --short origin/main))"
         if ! git pull --ff-only --quiet origin main; then
-            warn "git pull failed — resolve conflicts then re-run"
-            exit 1
+            fatal "git pull failed — resolve conflicts then re-run" "$retry --update"
         fi
         ok "Pulled to $(git rev-parse --short HEAD)"
         export SELF_UPDATED=1
@@ -118,7 +154,7 @@ if [[ "$UPDATE" == "1" && "$SELF_UPDATED" == "1" ]]; then
             "$VENV_BIN/jdocmunch-mcp" index-local --path "$STACK_ROOT" \
                 >"$STACK_ROOT/.install-jdm-index.log" 2>&1 \
                 && ok "jdocmunch re-indexed" \
-                || warn "jdocmunch index failed (see .install-jdm-index.log)"
+                || warn "jdocmunch index failed (see .install-jdm-index.log)" "\"$VENV_BIN/jdocmunch-mcp\" index-local --path \"$STACK_ROOT\""
         fi
     fi
 
@@ -132,8 +168,7 @@ fi
 # --- 1. Prereqs --------------------------------------------------------------
 step "Checking prerequisites"
 if ! has python3; then
-    echo "Python 3.11+ not found on PATH. Install it and re-run." >&2
-    exit 1
+    fatal "Python 3.11+ not found on PATH" "sudo apt install -y python3 && $retry"
 fi
 ok "python3 $(python3 -c 'import sys;print(f"{sys.version_info.major}.{sys.version_info.minor}")')"
 
@@ -142,7 +177,7 @@ if ! has uv; then
     curl -LsSf https://astral.sh/uv/install.sh | sh
     # shellcheck disable=SC1091
     export PATH="$HOME/.local/bin:$PATH"
-    has uv || { echo "uv install succeeded but not on PATH. Open a new shell and re-run." >&2; exit 1; }
+    has uv || fatal "uv install succeeded but not on PATH. Open a new shell and re-run." "manual: add the uv binary directory to PATH and reopen your shell"
 fi
 ok "uv $(uv --version | awk '{print $2}')"
 
@@ -150,7 +185,7 @@ if has node; then
     ok "node $(node --version)"
     SKIP_CONTEXT7=0
 else
-    warn "Node.js not found. Context7 will be skipped. Install Node 18+ to enable it."
+    warn "Node.js not found. Context7 needs Node 18+." "sudo apt install -y nodejs npm && $retry"
     SKIP_CONTEXT7=1
 fi
 
@@ -158,7 +193,7 @@ if has claude; then
     ok "claude CLI found"
     SKIP_CLAUDE_CLI=0
 else
-    warn "Claude Code CLI not found. Auto-registration (if requested) will be skipped."
+    warn "Claude Code CLI not found. Auto-registration skipped." "npm install -g @anthropic-ai/claude-code && $retry"
     SKIP_CLAUDE_CLI=1
 fi
 
@@ -167,9 +202,7 @@ fi
 # system SQLite and needs a C compiler plus sqlite3.h — fail here, not mid-sync.
 if [ "$(uname -s)/$(uname -m)" != "Linux/x86_64" ]; then
     if ! has cc || ! printf '#include <sqlite3.h>\n' | cc -E - >/dev/null 2>&1; then
-        warn "pysqlite3 must be built from source on $(uname -m): needs a C compiler and sqlite3.h."
-        warn "Debian/Ubuntu: sudo apt install -y build-essential libsqlite3-dev   then re-run ./install.sh"
-        exit 1
+        fatal "pysqlite3 needs a C compiler and sqlite3.h on $(uname -m)" "sudo apt install -y build-essential libsqlite3-dev && $retry"
     fi
     ok "C compiler and sqlite3.h found (pysqlite3 source build)"
 fi
@@ -214,13 +247,11 @@ if _ver_ok "$_stdlib_ver" && ! _ver_ok "$_psql_ver"; then
   ok "stdlib SQLite $_stdlib_ver already >= 3.51.3 — pysqlite3 not needed"
 fi
 if [ "$_need_build" = "yes" ] && ! has cc; then
-  warn "pysqlite3 must be built from source but no C compiler (cc) is installed."
-  warn "Debian/Ubuntu: sudo apt install -y build-essential   then re-run ./install.sh"
-  exit 1
+  fatal "pysqlite3 needs a C compiler (cc)" "sudo apt install -y build-essential && $retry"
 fi
 if [ "$_need_build" = "yes" ]; then
   # pysqlite3 missing or bundles SQLite < 3.51.3 — build from source against 3.51.3
-  warn "pysqlite3 SQLite version '$_psql_ver' < 3.51.3 — building from source"
+  echo "pysqlite3 SQLite version '$_psql_ver' < 3.51.3 — building from source"
   SQLITE_AMALG_URL="https://www.sqlite.org/2026/sqlite-amalgamation-3510300.zip"
   TMP_SRC=$(mktemp -d)
   curl -sL "$SQLITE_AMALG_URL" -o "$TMP_SRC/amalg.zip"
@@ -281,7 +312,7 @@ uv pip install --python "$STACK_ROOT/.venv-memweave/bin/python" \
 if "$STACK_ROOT/.venv-memweave/bin/python" -c "from memweave import MemWeave, MemoryConfig" 2>/dev/null; then
     ok ".venv-memweave ready (memweave + ONNX provider importable)"
 else
-    warn ".venv-memweave provisioned but 'from memweave import ...' failed — check the install above"
+    warn ".venv-memweave provisioned but 'from memweave import ...' failed — check the install above" "manual: resolve the memweave import error shown above and rebuild .venv-memweave"
 fi
 
 VENV_BIN="$STACK_ROOT/.venv/bin"
@@ -292,7 +323,7 @@ declare -A EXE=(
 )
 for k in "${!EXE[@]}"; do
     if [ -x "${EXE[$k]}" ]; then ok "$k -> ${EXE[$k]}"
-    else warn "$k missing at ${EXE[$k]}"
+    else warn "$k missing at ${EXE[$k]}" "manual: reinstall $k in the environment containing ${EXE[$k]}"
     fi
 done
 
@@ -301,7 +332,7 @@ step "Warm-caching Serena"
 if uvx --from git+https://github.com/oraios/serena serena --help >/dev/null 2>&1; then
     ok "Serena cached"
 else
-    warn "Serena warm-cache failed (non-fatal; uvx will retry when invoked)."
+    warn "Serena warm-cache failed (non-fatal; uvx will retry when invoked)." "uvx --from git+https://github.com/oraios/serena serena --help"
 fi
 
 if [ "$SKIP_OPTIONAL" -eq 0 ]; then
@@ -309,7 +340,7 @@ if [ "$SKIP_OPTIONAL" -eq 0 ]; then
     if uvx mcp-server-motherduck --help >/dev/null 2>&1; then
         ok "mcp-server-motherduck cached"
     else
-        warn "mcp-server-motherduck warm-cache failed (non-fatal)."
+        warn "mcp-server-motherduck warm-cache failed (non-fatal)." "uvx mcp-server-motherduck --help"
     fi
 fi
 
@@ -362,7 +393,7 @@ fi
 step "Running jcodemunch-mcp init --yes --hooks --audit --client none"
 if [ -x "${EXE[jcodemunch]}" ]; then
     "${EXE[jcodemunch]}" init --yes --hooks --audit --client none 2>&1 | tee "$STACK_ROOT/.install-jcm-init.log" || \
-        warn "jcodemunch init returned non-zero (see .install-jcm-init.log)"
+        warn "jcodemunch init returned non-zero (see .install-jcm-init.log)" "\"${EXE[jcodemunch]}\" init --yes --hooks --audit --client none"
 fi
 # Remove stale Claude registrations from earlier installs that shadow the pinned binary.
 claude mcp remove jcodemunch -s local   >/dev/null 2>&1 || true
@@ -379,11 +410,10 @@ if [ -f "$STACK_ROOT/patch-jcodemunch-hook-paths.py" ]; then
     if "$VENV_BIN/python" "$STACK_ROOT/patch-jcodemunch-hook-paths.py"; then
         ok "hook paths patched"
     else
-        warn "hook path patch failed; hooks will print 'command not found' at runtime"
-        warn "Re-run manually:  $VENV_BIN/python $STACK_ROOT/patch-jcodemunch-hook-paths.py"
+        warn "hook path patch failed" "\"$VENV_BIN/python\" \"$STACK_ROOT/patch-jcodemunch-hook-paths.py\""
     fi
 else
-    warn "patch-jcodemunch-hook-paths.py missing from stack root; hook commands may fail with 'command not found'."
+    warn "patch-jcodemunch-hook-paths.py missing from stack root; hook commands may fail with 'command not found'." "manual: restore patch-jcodemunch-hook-paths.py from the repository"
 fi
 
 # --- 4c. Render mcp-clients/*.json from *.json.tmpl -------------------------
@@ -399,7 +429,7 @@ if ls "$MCP_DIR"/*.json.tmpl >/dev/null 2>&1; then
         ok "rendered $(basename "$out")"
     done
 else
-    warn "no *.json.tmpl files in $MCP_DIR; skipping render"
+    warn "no *.json.tmpl files in $MCP_DIR; skipping render" "manual: restore the tracked templates under $MCP_DIR"
 fi
 
 # --- 4d. jdocmunch index-local (initial doc index) --------------------------
@@ -413,12 +443,10 @@ if [ -x "${EXE[jdocmunch]}" ]; then
             >"$STACK_ROOT/.install-jdm-index.log" 2>&1; then
         ok "jdocmunch doc index created at ~/.doc-index/"
     else
-        warn "jdocmunch index-local failed (non-fatal)"
-        warn "Re-run manually: ${EXE[jdocmunch]} index-local --path $STACK_ROOT"
-        warn "Details: cat $STACK_ROOT/.install-jdm-index.log"
+        warn "jdocmunch index-local failed (see .install-jdm-index.log)" "\"${EXE[jdocmunch]}\" index-local --path \"$STACK_ROOT\""
     fi
 else
-    warn "jdocmunch-mcp binary not found; skipping doc index"
+    warn "jdocmunch-mcp binary not found; skipping doc index" "manual: reinstall jdocmunch-mcp in $VENV_BIN"
 fi
 
 # --- 4e. Download bundled ONNX embedding model ------------------------------
@@ -431,8 +459,7 @@ if [ -x "${EXE[jcodemunch]}" ]; then
             >"$STACK_ROOT/.install-embed-model.log" 2>&1; then
         ok "embedding model ready at ~/.code-index/models/all-MiniLM-L6-v2"
     else
-        warn "download-model failed (non-fatal — semantic search unavailable until resolved)"
-        warn "Details: cat $STACK_ROOT/.install-embed-model.log"
+        warn "download-model failed (see .install-embed-model.log)" "\"${EXE[jcodemunch]}\" download-model"
     fi
     write_env_var "$STACK_ROOT/.env" "JCODEMUNCH_EMBED_MODEL" "all-MiniLM-L6-v2"
     ok "JCODEMUNCH_EMBED_MODEL=all-MiniLM-L6-v2 set in .env"
@@ -442,7 +469,7 @@ step "Pinning jcodemunch embedding canary"
 if bash "$STACK_ROOT/scripts/pin-canary.sh"; then
     ok "embedding canary pinned"
 else
-    warn "embedding canary pin failed (non-fatal) — run: bash \"$STACK_ROOT/scripts/pin-canary.sh\""
+    warn "embedding canary pin failed (non-fatal)" "bash \"$STACK_ROOT/scripts/pin-canary.sh\""
 fi
 
 # --- 5. Optional auto-registration with Claude Code -------------------------
@@ -478,15 +505,21 @@ fi
 
 # --- 5a-2. ask_local backend: whichever config/ask_local.env names -----------
 # openai → llama-heretic; otherwise Ollama + its default model (first run pulls several GB).
-if [ "$SKIP_OPTIONAL" -eq 0 ] && has docker; then
+if (( ! SKIP_OPTIONAL )); then
     step "Starting ask_local's backend (config/ask_local.env; default Ollama)"
+fi
+if (( ! SKIP_OPTIONAL )) && ! has_nvidia_display; then
+    warn "ask_local skipped: no NVIDIA hardware detected" "manual: run ask-local-up.sh on an NVIDIA host"
+elif (( ! SKIP_OPTIONAL )) && ! nvidia-smi >/dev/null 2>&1; then
+    warn "NVIDIA hardware detected but nvidia-smi failed" "manual: repair the NVIDIA driver, then run bash \"$STACK_ROOT/scripts/ask-local-up.sh\""
+elif [ "$SKIP_OPTIONAL" -eq 0 ] && has docker; then
     if bash "$STACK_ROOT/scripts/ask-local-up.sh"; then
         ok "ask_local backend ready"
     else
-        warn "ask_local backend not ready (non-fatal) — re-run: bash $STACK_ROOT/scripts/ask-local-up.sh"
+        warn "ask_local backend not ready" "bash \"$STACK_ROOT/scripts/ask-local-up.sh\""
     fi
 elif [ "$SKIP_OPTIONAL" -eq 0 ]; then
-    warn "docker not found — ask_local is registered but has no backend until one runs (scripts/ask-local-up.sh)"
+    warn "docker not found — ask_local backend skipped" "sudo apt install -y docker.io && $retry"
 fi
 
 # --- 5b. MCP server startup timeout ----------------------------------------
@@ -521,7 +554,7 @@ _ig_state=$(CLAUDE_HOME="$CLAUDE_DIR" python3 "$STACK_ROOT/scripts/invention_gua
 if [ "$_ig_state" = installed ]; then
     ok "invention-guard wired into settings.json"
 else
-    warn "invention-guard not installed (${_ig_state:-helper failed}) — see docs/RUNBOOKS.md, Invention guard"
+    warn "invention-guard not installed (${_ig_state:-helper failed}) — see docs/RUNBOOKS.md, Invention guard" "manual: follow the Invention guard repair steps in docs/RUNBOOKS.md"
 fi
 
 # --- 5b3. Action guard ------------------------------------------------------
@@ -533,7 +566,7 @@ _ag_state=$(CLAUDE_HOME="$CLAUDE_DIR" python3 "$STACK_ROOT/scripts/action_guard_
 if [ "$_ag_state" = installed ]; then
     ok "action-guard wired into settings.json"
 else
-    warn "action-guard not installed (${_ag_state:-helper failed}) — see docs/RUNBOOKS.md, Action guard"
+    warn "action-guard not installed (${_ag_state:-helper failed}) — see docs/RUNBOOKS.md, Action guard" "manual: follow the Action guard repair steps in docs/RUNBOOKS.md"
 fi
 
 # --- 5c. Maintenance jobs ---------------------------------------------------
@@ -549,7 +582,7 @@ case "$(uname -s 2>/dev/null || echo unknown)" in
     if bash "$STACK_ROOT/scripts/win/schedule-tasks.sh"; then
         ok "Task Scheduler jobs registered"
     else
-        warn "Task Scheduler registration failed — run scripts/win/schedule-tasks.sh manually"
+        warn "Task Scheduler registration failed — run scripts/win/schedule-tasks.sh manually" "bash \"$STACK_ROOT/scripts/win/schedule-tasks.sh\""
     fi
     ;;
   *)
@@ -557,7 +590,7 @@ step "Setting up maintenance cron jobs"
 # A crontab that can't be written used to end the whole install here (set -e on `crontab -`): skip only this
 # step, say why, and go on (tc-vmh-02 hand-back, bug 3).
 if ! bash "$STACK_ROOT/scripts/check-crontab.sh"; then
-    warn "cron jobs NOT registered: fix crontab (above), then re-run ./install.sh"
+    warn "cron jobs NOT registered: fix crontab (above), then re-run ./install.sh" "manual: resolve the crontab error above, then run $retry"
 else
 for entry in \
     "uncle-j-jcodemunch-reindex|0 1 * * * PATH=$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin bash $STACK_ROOT/scripts/jcodemunch-reindex.sh >> $STACK_ROOT/state/jcodemunch-reindex.log 2>&1" \
@@ -584,15 +617,15 @@ if systemctl --user show-environment >/dev/null 2>&1; then
         && [ "$(systemctl --user is-active jcodemunch-watch 2>/dev/null)" = "active" ]; then
         ok "jcodemunch-watch.service active"
     else
-        warn "jcodemunch-watch install failed — run: $VENV_BIN/jcodemunch-mcp watch-install"
+        warn "jcodemunch-watch install failed" "\"$VENV_BIN/jcodemunch-mcp\" watch-install"
     fi
     if loginctl enable-linger "$USER" >/dev/null 2>&1; then
         ok "linger enabled — watch daemon survives logout"
     else
-        warn "could not enable linger — daemon stops at logout; run: sudo loginctl enable-linger $USER"
+        warn "could not enable linger — daemon stops at logout" "sudo loginctl enable-linger \"$USER\""
     fi
 else
-    warn "no systemd user session — skipping jcodemunch-watch (nightly cron still reindexes)"
+    warn "no systemd user session — skipping jcodemunch-watch (nightly cron still reindexes)" "manual: start a systemd user session and run $VENV_BIN/jcodemunch-mcp watch-install"
 fi
     ;;
 esac
@@ -607,7 +640,7 @@ step "Indexing repo with jcodemunch"
 if bash "$STACK_ROOT/scripts/jcodemunch-reindex.sh"; then
     ok "jcodemunch index up to date"
 else
-    warn "jcodemunch reindex failed — index may be stale (non-fatal)"
+    warn "jcodemunch reindex failed — index may be stale (non-fatal)" "bash \"$STACK_ROOT/scripts/jcodemunch-reindex.sh\""
 fi
 
 # --- 6. Next-step guidance --------------------------------------------------
@@ -648,14 +681,14 @@ if [ -f "$_DOCTOR" ]; then
     case "$_doctor_rc" in
         0) ok "routing policy in sync → $_CLAUDE_DEST" ;;
         1) ok "routing policy updated → $_CLAUDE_DEST (Dreaming Notes preserved)" ;;
-        *) warn "refinery-doctor exited $_doctor_rc — routing policy NOT updated" ;;
+        *) warn "refinery-doctor exited $_doctor_rc — routing policy NOT updated" "bash \"$_DOCTOR\" --fix --check claude-md-sync" ;;
     esac
     for _doctor_check in jcodemunch-sessionstart keybindings context-pct; do
         _doctor_rc=0
         bash "$_DOCTOR" --fix --check "$_doctor_check" || _doctor_rc=$?
         case "$_doctor_rc" in
             0|1) ;;
-            *) warn "refinery-doctor exited $_doctor_rc — check $_doctor_check failed" ;;
+            *) warn "refinery-doctor exited $_doctor_rc — check $_doctor_check failed" "bash \"$_DOCTOR\" --fix --check \"$_doctor_check\"" ;;
         esac
     done
 else
@@ -665,7 +698,7 @@ else
         cp "$_CLAUDE_SRC" "$_CLAUDE_DEST"
         ok "routing policy installed → $_CLAUDE_DEST"
     else
-        warn "$_DOCTOR missing — left $_CLAUDE_DEST alone to avoid discarding Dreaming Notes"
+        warn "$_DOCTOR missing — left $_CLAUDE_DEST alone to avoid discarding Dreaming Notes" "manual: restore $_DOCTOR from the repository"
     fi
 fi
 
@@ -676,7 +709,7 @@ step "Installing dcup (Docker port registry) and its guard hook"
 if bash "$STACK_ROOT/features/dcup/install.sh"; then
     ok "dcup installed (restart Claude Code to load the hook)"
 else
-    warn "dcup install failed — run: bash $STACK_ROOT/features/dcup/install.sh"
+    warn "dcup install failed" "bash \"$STACK_ROOT/features/dcup/install.sh\""
 fi
 
 # --- 6b3. tool recipes: inbox notice + global justfile -------------------------
@@ -684,11 +717,11 @@ fi
 # current, so `just -g <project> <recipe>` works from any folder. docs/TOOLS-STANDARD.md.
 step "Installing tool recipes (inbox notice, global justfile)"
 if ! command -v just >/dev/null 2>&1; then
-    warn "just not installed — skipped tool recipes; install just, then: bash $STACK_ROOT/features/tool-recipes/install.sh"
+    warn "just not installed — cannot register tool recipes" "sudo apt install -y just && bash \"$STACK_ROOT/features/tool-recipes/install.sh\""
 elif bash "$STACK_ROOT/features/tool-recipes/install.sh"; then
     ok "tool recipes installed (just -g tools <word> finds a recipe in any project)"
 else
-    warn "tool recipes install failed — run: bash $STACK_ROOT/features/tool-recipes/install.sh"
+    warn "tool recipes install failed" "bash \"$STACK_ROOT/features/tool-recipes/install.sh\""
 fi
 
 # --- 6b4/6b5. product-quality + prompt-triggers hooks (QF Stage 4) -----------
@@ -704,11 +737,11 @@ fi
 for _feat in product-quality prompt-triggers; do
     step "Installing $_feat hooks"
     if [ -n "$_feat_skip" ]; then
-        warn "skipped $_feat hooks ($_feat_skip) — run by hand if wanted: bash $STACK_ROOT/features/$_feat/install.sh"
+        warn "skipped $_feat hooks ($_feat_skip)" "bash \"$STACK_ROOT/features/$_feat/install.sh\""
     elif bash "$STACK_ROOT/features/$_feat/install.sh"; then
         ok "$_feat hooks installed"
     else
-        warn "$_feat install failed — run: bash $STACK_ROOT/features/$_feat/install.sh"
+        warn "$_feat install failed" "bash \"$STACK_ROOT/features/$_feat/install.sh\""
     fi
 done
 
@@ -718,23 +751,22 @@ echo ""
 if [[ -d "$STACK_ROOT/.git" ]]; then
     _HOOK_SRC="$STACK_ROOT/scripts/post-merge-hook.sh"
     _HOOK_DEST="$STACK_ROOT/.git/hooks/post-merge"
-    if [[ "$NON_INTERACTIVE" == "1" ]] ||
-        prompt_yes_no "Wire git post-merge hook (reindexes and alerts after git pull)?" y; then
+    if prompt_yes_no "Wire git post-merge hook (reindexes and alerts after git pull)?" "${WIRE_POST_MERGE:-y}"; then
         if [[ "$_HOOK_DEST" -ef "$_HOOK_SRC" ]]; then
             if chmod +x "$_HOOK_SRC"; then
                 ok "post-merge hook already installed"
             else
-                warn "could not make post-merge hook executable: $_HOOK_SRC"
+                warn "could not make post-merge hook executable: $_HOOK_SRC" "chmod +x \"$_HOOK_SRC\""
             fi
         elif [[ -e "$_HOOK_DEST" || -L "$_HOOK_DEST" ]]; then
-            warn "existing post-merge hook preserved: $_HOOK_DEST"
+            warn "existing post-merge hook preserved: $_HOOK_DEST" "manual: integrate $_HOOK_SRC into $_HOOK_DEST"
         elif chmod +x "$_HOOK_SRC" && ln -sT "$_HOOK_SRC" "$_HOOK_DEST"; then
             ok "post-merge hook installed"
         else
-            warn "could not install post-merge hook: $_HOOK_DEST"
+            warn "could not install post-merge hook: $_HOOK_DEST" "manual: restore $_HOOK_SRC and check write access to the hooks directory"
         fi
     else
-        ok "skipped post-merge hook"
+        warn "post-merge hook declined" "bash \"$SCRIPT\""
     fi
 
     # Pre-commit hook (always installed — not optional): session-end documentation
@@ -754,28 +786,34 @@ if [[ -d "$STACK_ROOT/.git" ]]; then
     if [[ "$_PREPUSH_DEST" -ef "$_PREPUSH_SRC" ]]; then
         ok "pre-push hook already installed (push tests)"
     elif [[ -e "$_PREPUSH_DEST" || -L "$_PREPUSH_DEST" ]]; then
-        warn "existing pre-push hook preserved: $_PREPUSH_DEST (push tests NOT wired; see docs/RUNBOOKS.md)"
+        warn "existing pre-push hook preserved: $_PREPUSH_DEST (push tests NOT wired; see docs/RUNBOOKS.md)" "manual: integrate $_PREPUSH_SRC into $_PREPUSH_DEST"
     elif chmod +x "$_PREPUSH_SRC" && ln -sT "$_PREPUSH_SRC" "$_PREPUSH_DEST"; then
         ok "pre-push hook installed (push tests)"
     else
-        warn "could not install pre-push hook: $_PREPUSH_DEST"
+        warn "could not install pre-push hook: $_PREPUSH_DEST" "manual: restore $_PREPUSH_SRC and check write access to the hooks directory"
     fi
 else
-    ok "skipped post-merge hook (.git directory absent)"
+    warn "skipped Git hooks (.git directory absent); run in a full clone" "manual: run the installer from a full Git clone with a .git directory"
 fi
 
 _tg_configured=0
 [[ -f "$STACK_ROOT/.env" ]] && grep -q "TELEGRAM_BOT_TOKEN=" "$STACK_ROOT/.env" && _tg_configured=1
 if [[ "$_tg_configured" -eq 1 ]]; then
-    if prompt_yes_no "Telegram already configured. Overwrite existing credentials?" n; then
-        bash "$STACK_ROOT/features/stack-alerts/install.sh"
+    if prompt_yes_no "Telegram already configured. Overwrite existing credentials?" "${OVERWRITE_TELEGRAM:-n}"; then
+        if (( NON_INTERACTIVE )) && [[ -z "${TELEGRAM_BOT_TOKEN:-}" || -z "${TELEGRAM_CHAT_ID:-}" ]]; then
+            warn "Telegram token or chat ID missing" "bash \"$STACK_ROOT/features/stack-alerts/install.sh\""
+        else
+            bash "$STACK_ROOT/features/stack-alerts/install.sh" || warn "Telegram setup failed" "bash \"$STACK_ROOT/features/stack-alerts/install.sh\""
+        fi
     else
-        ok "Telegram config unchanged"
+        ok "Keeping existing Telegram credentials"
     fi
 fi
 
 # --- 6d. Context7 API key (optional, higher rate limits) --------------------
-if [[ "$SKIP_CONTEXT7" -eq 0 ]] && [[ "${NON_INTERACTIVE:-0}" != "1" ]]; then
+if (( ! SKIP_CONTEXT7 && NON_INTERACTIVE && ! YES )); then
+    warn "Context7 key setup skipped by --non-interactive" "bash \"$SCRIPT\""
+elif (( ! SKIP_CONTEXT7 )); then
     _claude_env="$CLAUDE_DIR/.env"
     if [[ -f "$_claude_env" ]] && grep -q "^CONTEXT7_API_KEY=" "$_claude_env"; then
         ok "Context7 API key already configured"
@@ -790,13 +828,15 @@ if [[ "$SKIP_CONTEXT7" -eq 0 ]] && [[ "${NON_INTERACTIVE:-0}" != "1" ]]; then
         echo "  in Claude's context. A free API key raises the rate limit."
         echo "  Get one at: https://context7.com/dashboard"
         echo ""
-        prompt_value "Context7 API key (press Enter to skip)" "" _c7_key
+        prompt_value "Context7 API key (press Enter to skip)" "${CONTEXT7_API_KEY:-}" _c7_key secret
         if [[ -n "$_c7_key" ]]; then
             mkdir -p "$(dirname "$_claude_env")"
             write_env_var "$_claude_env" "CONTEXT7_API_KEY" "$_c7_key"
             ok "CONTEXT7_API_KEY written to $_claude_env"
+        elif (( ! NON_INTERACTIVE )); then
+            ok "Context7 API key skipped"
         else
-            ok "Context7 API key skipped — add CONTEXT7_API_KEY= to $CLAUDE_DIR/.env later"
+            warn "Context7 API key missing; set CONTEXT7_API_KEY in $defaults or run interactively" "bash \"$SCRIPT\""
         fi
     fi
 fi
