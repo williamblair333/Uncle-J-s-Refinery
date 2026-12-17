@@ -504,7 +504,11 @@ for update in updates:
     agent_sp = agent.get("system_prompt", "restricted")
     configured_cwd = agent.get("cwd", "/tmp")
 
-    if not work_root and (agent.get("prefix") == "/work" or agent_sp != "restricted"):
+    # Without a work root, nothing may run there: /work, elevated agents, and any agent
+    # whose cwd resolves against the work root ("." or "") would otherwise run in the
+    # gateway's own cwd.
+    if not work_root and (agent.get("prefix") == "/work" or agent_sp != "restricted"
+                          or configured_cwd in (".", "")):
         tg_send(WORK_DISABLED)
         continue
 
@@ -657,6 +661,11 @@ for update in updates:
     )
 
     agent_cwd = resolve_cwd(configured_cwd, work_root)
+    if not agent_cwd:
+        # Belt and braces: never let subprocess fall back to the gateway's cwd.
+        log(f"Refusing agent={agent_name!r}: no working directory")
+        tg_send(WORK_DISABLED)
+        continue
 
     # R5: always log which agent handles the message
     if agent_name == "work":

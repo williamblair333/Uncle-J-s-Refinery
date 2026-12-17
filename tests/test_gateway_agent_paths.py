@@ -155,6 +155,21 @@ def test_invalid_paths(gateway, tmp_path, case):
     assert key in line
 
 
+@pytest.mark.parametrize("cwd", [".", ""])
+def test_restricted_agent_without_cwd_refused(gateway, cwd):
+    # A restricted agent whose cwd resolves against the work root has nowhere to run
+    # when no work root is set: refuse, never run claude in the gateway's own cwd.
+    root, _, _, env = gateway
+    (root / "config/telegram-agents.toml").write_text(
+        '[[agents]]\nname = "rel"\nprefix = "/rel"\n'
+        f'cwd = "{cwd}"\nsystem_prompt = "restricted"\n\n'
+        '[[agents]]\nname = "default"\nprefix = ""\ncwd = "/tmp"\nsystem_prompt = "restricted"\n')
+    reply, = poll(gateway, prompt="/rel hello", enabled=False)
+    assert not Path(env["CLAUDE_LOG"]).exists()
+    assert "disabled" in reply
+    assert (root / "state/telegram-gateway-offset.txt").read_text().strip() == "2"
+
+
 @pytest.mark.parametrize("value", [None, ""])
 @pytest.mark.parametrize("prompt", ["/work hello", "promote abcdef", "promote abcdef project"])
 def test_work_disabled(gateway, value, prompt):
