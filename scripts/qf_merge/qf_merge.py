@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import re
 import stat
+import time
 import urllib.error
 import urllib.request
 
@@ -35,7 +36,10 @@ def http(token, method, path, body=None):
     with response:
         raw = response.read()
         try:
-            return response.code, json.loads(raw)
+            data = json.loads(raw)
+            if isinstance(data, list) and response.headers.get("X-Total-Count"):
+                data = {"rows": data, "total_count": response.headers["X-Total-Count"]}
+            return response.code, data
         except ValueError:
             return response.code, {"message": raw.decode(errors="replace")}
 
@@ -84,17 +88,41 @@ def tier(get, root):
     return "critical"
 
 
+class CountMismatch(Exception):
+    pass
+
+
 def pages(get, path, key=None):
-    page = 1
+    page, count, total = 1, 0, None
     while True:
         result = get(path + ("&" if "?" in path else "?") + f"limit=50&page={page}")
-        rows = result[key] if key else result
-        if not rows:
-            return
+        rows = result
+        if isinstance(result, dict):
+            rows = result[key or "rows"]
+            if "total_count" in result:
+                advertised = int(result["total_count"])
+                if total is not None and total != advertised:
+                    raise CountMismatch
+                total = advertised
+        if not isinstance(rows, list):
+            raise ValueError
+        count += len(rows)
+        if total is not None and (count > total or (not rows and count != total)):
+            raise CountMismatch
         yield from rows
-        if key and page * 50 >= result.get("total_count", float("inf")):
+        # Without a total even the first short page may be server-capped.
+        if not rows or count == total:
             return
         page += 1
+
+
+def chronology(row, field):
+    value = row.get(field)
+    when = (datetime.datetime.fromisoformat(value.replace("Z", "+00:00")) if value
+            else datetime.datetime.min.replace(tzinfo=datetime.timezone.utc))
+    if when.tzinfo is None:
+        raise ValueError
+    return when, int(row.get("id", 0))
 
 
 def reason(pr, repo, level, patterns, get):
@@ -117,7 +145,7 @@ def reason(pr, repo, level, patterns, get):
         return "invalid head"
     statuses = pages(get, root + f"/commits/{sha}/status", "statuses")
     latest = {}
-    for row in sorted(statuses, key=lambda s: (s.get("created_at", ""), s.get("id", 0)),
+    for row in sorted(statuses, key=lambda s: chronology(s, "created_at"),
                       reverse=True):
         latest.setdefault(row["context"], row["status"])
     for pattern in patterns:
@@ -129,7 +157,7 @@ def reason(pr, repo, level, patterns, get):
     if level == "critical":
         reviews = pages(get, root + f"/pulls/{pr['number']}/reviews")
         approved = False
-        for review in sorted(reviews, key=lambda r: (r.get("submitted_at", ""), r["id"])):
+        for review in sorted(reviews, key=lambda r: chronology(r, "submitted_at")):
             if review["user"]["login"] != "bill" or review.get("dismissed"):
                 continue
             if review["state"] == "REQUEST_CHANGES":
@@ -138,6 +166,33 @@ def reason(pr, repo, level, patterns, get):
                 approved = True
         if not approved:
             return "bill approval required"
+
+
+class Refusals:
+    def __init__(self):
+        self.path = STATE / "refused.json"
+        self.times = STATE / "refused-at.json"
+        self.heads = json.loads(self.path.read_text()) if self.path.exists() else {}
+        self.at = json.loads(self.times.read_text()) if self.times.exists() else {}
+
+    def update(self, key, sha=None):
+        if sha:
+            self.heads[key] = sha
+            self.at[key] = time.time()
+        else:
+            self.heads.pop(key, None)
+            self.at.pop(key, None)
+        for path, data in ((self.path, self.heads), (self.times, self.at)):
+            tmp = path.with_suffix(".tmp")
+            tmp.write_text(json.dumps(data))
+            tmp.replace(path)
+
+    def active(self, key, sha):
+        if key in self.heads:
+            if self.heads[key] == sha and time.time() < self.at.get(key, 0) + 86400:
+                return True
+            self.update(key)
+        return False
 
 
 def run(token, repos, gates, log):
@@ -149,6 +204,7 @@ def run(token, repos, gates, log):
             raise RuntimeError
         return data
 
+    refused = Refusals()
     attempts = errors = 0
     for repo in repos:
         root = "/repos/" + repo
@@ -163,32 +219,48 @@ def run(token, repos, gates, log):
             pulls = list(pages(get, root + "/pulls?state=open"))
             seen = set()
             for pr in pulls:
-                number = int(pr["number"])
-                if number in seen:
-                    continue
-                seen.add(number)
-                sha = pr["head"]["sha"]
-                prefix = f"{repo}#{number} {sha[:12]} {level}"
-                if default != "main":
-                    why = "non-main default"
-                elif attempts >= MAX_MERGES_PER_RUN:
-                    why = "merge limit reached"
-                else:
-                    why = reason(pr, repo, level, gates[repo], get)
-                if why:
-                    log(f"{prefix} skip {why}")
-                    continue
-                attempts += 1
-                code, data = http(token, "POST", root + f"/pulls/{number}/merge",
-                                  {"Do": "merge", "head_commit_id": sha,
-                                   "delete_branch_after_merge": False})
-                if 200 <= code < 300:
-                    log(prefix + " merged gates passed")
-                else:
-                    message = data.get("message", "") if isinstance(data, dict) else ""
-                    log(f"{prefix} refused {code} {message}")
-                    if code not in (405, 409):
-                        errors = 1
+                prefix = repo + "#- - -"
+                try:
+                    number = int(pr["number"])
+                    if number in seen:
+                        continue
+                    seen.add(number)
+                    sha = pr["head"]["sha"]
+                    prefix = f"{repo}#{number} {sha[:12]} {level}"
+                    key = f"{repo}#{number}"
+                    if refused.active(key, sha):
+                        why = "cooldown"
+                    elif default != "main":
+                        why = "non-main default"
+                    elif attempts >= MAX_MERGES_PER_RUN:
+                        why = "merge limit reached"
+                    else:
+                        why = reason(pr, repo, level, gates[repo], get)
+                    if why:
+                        log(f"{prefix} skip {why}")
+                        continue
+                    attempts += 1
+                    code, data = http(token, "POST", root + f"/pulls/{number}/merge",
+                                      {"Do": "merge", "head_commit_id": sha,
+                                       "delete_branch_after_merge": False})
+                    if 200 <= code < 300:
+                        log(prefix + " merged gates passed")
+                    else:
+                        message = data.get("message", "") if isinstance(data, dict) else ""
+                        log(f"{prefix} refused {code} {message}")
+                        if code in (405, 409):
+                            refused.update(key, sha)
+                        else:
+                            errors = 1
+                except CountMismatch:
+                    log(prefix + " skip inconsistent total_count")
+                    errors = 1
+                except Exception:
+                    log(prefix + " error unexpected API failure")
+                    errors = 1
+        except CountMismatch:
+            log(prefix + " skip inconsistent total_count")
+            errors = 1
         except Exception:
             log(prefix + " error unexpected API failure")
             errors = 1

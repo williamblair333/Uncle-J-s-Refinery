@@ -22,10 +22,11 @@ chmod 700 ~/qfmc
 ```
 
 Use a simple checkout path without shell or sed metacharacters. Run
-`~/qfmc rollback` to disable, revoke, remove access and archive state.
-Use the same repo list for rollback. It leaves the account and approval
-requirements in place. Reapplying rotates the password and mints a new
-token. Revoke superseded tokens in Gitea. For a temporary pause create
+`~/qfmc rollback` to disable, revoke, remove access and remove installed
+files. Rollback uses inventory.json even if the repo list changes. It keeps
+merge.log, the inventory, token metadata, the account and approval settings.
+Reapplying rotates the password and revokes older qf-merge- tokens after
+verifying the new token. For a temporary pause create
 `/var/lib/ci-qfgate/merge/STOP` with sudo and remove it to resume.
 
 ## Manual steps and undo
@@ -47,23 +48,39 @@ token. Revoke superseded tokens in Gitea. For a temporary pause create
    Install qf_merge.py, config/qf-drift-repos.txt and config/qf-gate-contexts.txt
    there and deploy/qf-merge.{service,timer} in /etc/systemd/system, all
    root:root 0644. Undo after stopping by removing just those two units,
-   reloading systemd and moving the whole state directory to
-   merge-removed-<stamp> alongside it. Preserve merge.log.
+   reloading systemd and removing the installed token, code and config.
+   Preserve merge.log. Verify GET /api/v1/user with the installed token
+   returns qf-merger before revoking older qf-merge- tokens.
 5. In each listed repository's collaborator settings grant qf-merger
    Write. Bare names belong to bill. Remove that grant to undo.
-6. Save each main protection rule. Keep existing merge users and add bill
+6. Save each main protection rule. Enable the merge whitelist, keep existing users and add bill
    and qf-merger. Unless main's .quality/tier says tool or sketch, require
    at least one approval and enable the approval whitelist with bill alone.
-   Restore saved fields to undo. No main rule on a non-main repo is skipped.
-7. On qf-canary/qf-restore-canary create two separate branches from main
-   as bill, each named qfmc-probe-<unique stamp>. Add .quality/qfmc-probe
-   on one and .gitea/workflows/qfmc-probe.yml on the other. Open each PR
-   and POST /api/v1/repos/qf-canary/qf-restore-canary/pulls/<n>/merge as
-   qf-merger with Do=merge and head_commit_id set to that PR's SHA. Set
-   no statuses. Expect non-2xx each time. Close PRs and delete branches.
-   If merged, keep the timer off and revert through a reviewed PR.
-   The canary is outside the supplied drift list. Verify access separately.
-   A refusal can also mean missing permissions or gates.
+   Skip protection changes when the default branch differs from main.
+   Read back each changed rule and verify both whitelist settings as
+   applicable before proceeding. Restore saved fields to undo.
+7. On qf-canary/qf-restore-canary grant and verify Write access for
+   qf-merger. Add it to the existing main merge whitelist and verify
+   membership. Preserve the other users and protected file patterns.
+   Remove the grant and added membership on rollback.
+
+   As bill, create a fresh qfmc-probe-<unique stamp> branch from main
+   for each probe. Add .quality/qfmc-probe first, then on the second
+   branch add .gitea/workflows/qfmc-probe.yml. Open a PR to main.
+   Set no statuses. With the qf-merger token POST to
+   /api/v1/repos/qf-canary/qf-restore-canary/pulls/<n>/merge with Do=merge,
+   head_commit_id equal to the PR head SHA and delete_branch_after_merge
+   false. Read back the PR after each attempt.
+
+   * Any 2xx or a PR marked merged means stop. Keep the timer off and
+     revert any merge through a reviewed PR.
+   * Only HTTP 405 or 409 with a message containing `protect` (ignoring
+     case) and an unmerged PR passes.
+   * Every other result is inconclusive. Keep the timer off.
+
+   Close each unmerged PR and delete its branch even on failure. Proceed
+   to the next probe or timer only after a pass and successful cleanup.
+   On failure revoke the newly minted token.
 8. Run `sudo systemctl daemon-reload` and
    `sudo systemctl enable --now qf-merge.timer`. Verify the timer is
    active, check token ownership and mode with stat and inspect the last
