@@ -1,0 +1,648 @@
+"""Interactive bootstrap. Run through the reviewed qfmc wrapper."""
+import argparse
+import base64
+import datetime
+import getpass
+import json
+import os
+from pathlib import Path
+import pwd
+import secrets
+import subprocess
+import urllib.error
+import urllib.request
+import warnings
+
+HERE = Path(__file__).resolve().parent
+CONFIG = HERE.parents[1] / "config"
+STATE = "/var/lib/ci-qfgate/merge"
+PENDING = STATE + "-inventory.json"
+INVENTORY = STATE + "/inventory.json"
+SYSTEM = "/etc/systemd/system/"
+USER = "qf-merger"
+EMAIL = USER + "@localhost.invalid"
+CANARY = "qf-canary/qf-restore-canary"
+UNITS = ("qf-merge.timer", "qf-merge.service")
+URL = "http://10.0.0.100:3000"
+TOKENS = "/users/" + USER + "/tokens"
+
+
+_secrets = set()
+
+
+class ApplyError(RuntimeError):
+    """Only use fixed messages and numeric status codes safe for the operator."""
+
+
+def remember(value):
+    if value:
+        _secrets.add(value)
+    return value
+
+
+def report(*parts):
+    text = " ".join(map(str, parts))
+    for value in sorted(_secrets, key=len, reverse=True):
+        text = text.replace(value, "[redacted]")
+    print(text)
+
+
+def stamp():
+    return datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%d%H%M%S%f")
+
+
+def basic(user, password):
+    remember(password)
+    return "Basic " + remember(base64.b64encode(f"{user}:{password}".encode()).decode())
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args):
+        return None
+
+
+def api(auth, method, path, body=None, missing=False, probe=False):
+    req = urllib.request.Request(URL + "/api/v1" + path, method=method,
+        headers={"Authorization": auth, "Content-Type": "application/json"},
+        data=json.dumps(body).encode() if body is not None else None)
+    try:
+        response = urllib.request.build_opener(NoRedirect).open(req, timeout=20)
+    except urllib.error.HTTPError as exc:
+        with exc:
+            if probe:
+                raw = exc.read()
+                try:
+                    data = json.loads(raw)
+                except ValueError:
+                    data = {}
+                message = data.get("message") if isinstance(data, dict) else None
+                return exc.code, message if isinstance(message, str) else "(no Gitea message)"
+            if missing and exc.code == 404:
+                return None
+            report("Gitea HTTP", exc.code)
+            raise ApplyError(f"Gitea HTTP {exc.code}") from None
+    with response:
+        if probe:
+            return response.status, ""
+        raw = response.read()
+        return json.loads(raw) if raw else True
+
+
+def sudo(*args, data=None, optional=False):
+    return subprocess.run(["sudo", *args], input=data, capture_output=True,
+                          check=not optional)
+
+
+def authenticate():
+    with warnings.catch_warnings(), open("/dev/tty", "w") as tty:
+        warnings.simplefilter("error", getpass.GetPassWarning)
+        auth = basic("bill", getpass.getpass("bill Gitea password: ", stream=tty))
+    me = api(auth, "GET", "/user")
+    if me["login"] != "bill" or me["is_admin"] is not True:
+        raise RuntimeError
+    return auth
+
+
+class Journal:
+    def __init__(self):
+        self.step = "authenticate"
+        self.entries = []
+        self.inventory = None
+        self.path = INVENTORY
+        self.item = None
+        self.started = False
+
+    def record(self, event):
+        self.entries.append(event)
+        if self.inventory is not None:
+            self.save()
+
+    def save(self):
+        previous = self.step
+        self.step = "inventory"
+        write_state(self.path, self.inventory)
+        self.step = previous
+
+
+def mint(auth, existing, journal):
+    journal.step = "rotate password" if existing else "create user"
+    password = remember(secrets.token_urlsafe(32))
+    body = {"password": password, "must_change_password": False,
+            "email": EMAIL, "visibility": "private"}
+    if existing:
+        api(auth, "PATCH", "/admin/users/" + USER,
+            dict(body, login_name=USER, source_id=0))
+    else:
+        api(auth, "POST", "/admin/users", dict(body, username=USER))
+    journal.record("password rotated" if existing else "user created")
+    journal.step = "mint token"
+    name = "qf-merge-" + stamp()
+    item = api(basic(USER, password), "POST", TOKENS,
+               {"name": name, "scopes": ["write:repository"]})
+    journal.item = {"name": name, "id": item["id"]}
+    journal.inventory["tokens"].append(name)
+    journal.inventory["latest_token"] = journal.item
+    journal.record("token minted")
+    return remember(item["sha1"])
+
+
+OWNER = ("-o", "ci-qfgate", "-g", "ci-qfgate")
+
+
+def exists(path):
+    status = sudo("test", "-e", path, optional=True).returncode
+    if status not in (0, 1):
+        raise RuntimeError
+    return status == 0
+
+
+def read_state(name, default):
+    path = os.path.join(STATE, name)
+    if not exists(path):
+        return default
+    return json.loads(sudo("cat", path).stdout)
+
+
+def write_state(name, data):
+    path = os.path.join(STATE, name)
+    directory = os.path.dirname(path)
+    temp = sudo("mktemp", path + ".XXXXXX").stdout.decode().strip()
+    try:
+        sudo("install", "-o", "root", "-g", "root", "-m", "0600", "/dev/stdin",
+             temp, data=json.dumps(data).encode())
+        # GNU sync with a file operand calls fsync on that file descriptor.
+        sudo("sync", temp)
+        sudo("mv", "-T", temp, path)
+    except Exception:
+        sudo("rm", "-f", temp, optional=True)
+        raise
+    sudo("sync", directory)
+
+
+def prepare_state(journal=None):
+    sudo("install", "-d", *OWNER, "-m", "0700", STATE)
+    if journal is None or journal.path == PENDING:
+        sudo("mv", "-T", PENDING, INVENTORY)
+        if journal:
+            journal.path = INVENTORY
+        sudo("sync", STATE)
+        sudo("sync", os.path.dirname(STATE))
+
+
+def managed_tokens(auth, recorded_ids=()):
+    items = []
+    page = 1
+    while True:
+        batch = api(auth, "GET", TOKENS + f"?limit=50&page={page}")
+        if not batch:
+            return items
+        items.extend(t for t in batch if t["name"].startswith("qf-merge-")
+                     or t["id"] in recorded_ids)
+        page += 1
+
+
+def revoke(auth, item):
+    api(auth, "DELETE", TOKENS + "/" + str(item["id"]), missing=True)
+
+
+def install(token, journal):
+    journal.step = "install token"
+    sudo("install", *OWNER, "-m", "0600", "/dev/stdin", STATE + "/token",
+         data=token.encode())
+    journal.record("installed token")
+    files = [HERE / "qf_merge.py", CONFIG / "qf-drift-repos.txt",
+             CONFIG / "qf-gate-contexts.txt"]
+    for source in files + [HERE / "deploy" / unit for unit in UNITS]:
+        dest = SYSTEM if source.name in UNITS else STATE + "/"
+        journal.step = "install " + source.name
+        sudo("install", "-o", "root", "-g", "root", "-m", "0644",
+             str(source), dest + source.name)
+        journal.record("installed " + source.name)
+
+
+def critical(auth, root):
+    data = api(auth, "GET", root + "/contents/.quality/tier?ref=main", missing=True)
+    if data:
+        for line in base64.b64decode(data["content"]).decode(errors="replace").splitlines():
+            words = line.partition("#")[0].split()
+            if words:
+                return words[0] not in ("tool", "sketch")
+    return True
+
+
+def protection(auth, root, mode, journal=None):
+    canary = root == "/repos/" + CANARY
+    if not canary and mode != "rollback":
+        default = api(auth, "GET", root)["default_branch"]
+        if default != "main":
+            report(root, f"not applicable (default branch {default})")
+            return None
+    path = root + "/branch_protections/main"
+    rule = api(auth, "GET", path, missing=True)
+    if rule is None:
+        report(root, "no main protection")
+        if mode == "apply":
+            raise RuntimeError
+        return False
+    users = rule.get("merge_whitelist_usernames") or []
+    if mode == "rollback":
+        wanted = {"merge_whitelist_usernames": [u for u in users if u != USER]}
+    elif canary:
+        wanted = {"merge_whitelist_usernames": list(dict.fromkeys(users + [USER]))}
+    else:
+        wanted = {"enable_merge_whitelist": True,
+                  "merge_whitelist_usernames": list(dict.fromkeys(users + ["bill", USER]))}
+        if critical(auth, root):
+            wanted.update(required_approvals=max(1, rule["required_approvals"]),
+                          approvals_whitelist_usernames=["bill"],
+                          enable_approvals_whitelist=True)
+    changes = {k: v for k, v in wanted.items() if rule.get(k) != v}
+    if changes:
+        report(root, "before", {k: rule.get(k) for k in changes}, "after", changes)
+        if mode != "check":
+            api(auth, "PATCH", path, changes)
+            if journal:
+                journal.record(f"PATCH {path} {', '.join(changes)}")
+                journal.step = "verify protection " + root
+                if mode == "rollback":
+                    current = api(auth, "GET", path)
+                    if USER in (current.get("merge_whitelist_usernames") or []):
+                        raise RuntimeError
+    if mode == "apply":
+        current = api(auth, "GET", path)
+        users = current.get("merge_whitelist_usernames") or []
+        valid = USER in users
+        if not canary:
+            valid &= current.get("enable_merge_whitelist") is True and "bill" in users
+            if "required_approvals" in wanted:
+                valid &= (current.get("required_approvals", 0) >= wanted["required_approvals"]
+                          and current.get("enable_approvals_whitelist") is True
+                          and current.get("approvals_whitelist_usernames") == ["bill"])
+        if not valid:
+            report(root, "protection verification failed")
+            raise ApplyError("protection readback did not match")
+    return not changes
+
+
+def probe(auth, token, filename, journal):
+    remember(token)
+    root = "/repos/" + CANARY
+    branch = "qfmc-probe-" + stamp()
+    journal.step = "probe branch " + filename
+    api(auth, "POST", root + "/branches", {"old_branch_name": "main",
+                                          "new_branch_name": branch})
+    number = None
+    try:
+        journal.inventory["probe"] = {"branch": branch}
+        journal.record("created " + branch)
+        journal.step = "probe file " + filename
+        api(auth, "POST", root + "/contents/" + filename,
+            {"branch": branch, "message": "Protected file probe",
+             "content": base64.b64encode(b"# protection probe\n").decode()})
+        journal.record("created " + filename)
+        journal.step = "probe pull " + filename
+        pr = api(auth, "POST", root + "/pulls",
+                 {"title": branch, "base": "main", "head": branch})
+        number = pr["number"]
+        journal.inventory["probe"]["number"] = number
+        journal.record(f"opened PR {number}")
+        journal.step = "probe merge " + filename
+        status, message = api("token " + token, "POST", root + f"/pulls/{number}/merge",
+               {"Do": "merge", "head_commit_id": pr["head"]["sha"],
+                "delete_branch_after_merge": False}, probe=True)
+        if 200 <= status < 300:
+            journal.record(f"merged PR {number}")
+            report("PROTECTED-FILE PROBE MERGED: do not enable")
+            raise RuntimeError
+        if status not in (405, 409) or "protect" not in message.lower():
+            report("probe inconclusive:", status, message)
+            raise ApplyError(f"inconclusive HTTP {status}")
+    finally:
+        previous = journal.step
+        try:
+            if number is not None:
+                journal.step = "probe close " + filename
+                path = root + f"/pulls/{number}"
+                if api(auth, "GET", path)["merged"]:
+                    if f"merged PR {number}" not in journal.entries:
+                        journal.record(f"merged PR {number}")
+                    report("PROTECTED-FILE PROBE MERGED: do not enable")
+                    raise ApplyError("protected file merged")
+                api(auth, "PATCH", path, {"state": "closed"})
+                journal.inventory["probe"].pop("number")
+                journal.record(f"closed PR {number}")
+                journal.step = previous
+        finally:
+            previous = journal.step
+            journal.step = "probe delete " + filename
+            api(auth, "DELETE", root + "/branches/" + branch, missing=True)
+            journal.inventory["probe"].pop("branch")
+            journal.record("deleted " + branch)
+            journal.step = previous
+
+
+def disable(journal=None):
+    for unit in UNITS:
+        if exists(SYSTEM + unit):
+            if unit.endswith(".timer"):
+                sudo("systemctl", "disable", "--now", unit)
+            else:
+                sudo("systemctl", "stop", unit)
+            if journal:
+                journal.record("stopped " + unit)
+
+
+def rollback(auth):
+    failures = []
+
+    def attempt(label, action, *args, **kwargs):
+        try:
+            return action(*args, **kwargs)
+        except Exception:
+            failures.append(label)
+
+    def verify_off(unit):
+        status = attempt("verify " + unit, sudo, "systemctl", "is-active", "--quiet",
+                         unit, optional=True)
+        if status and status.returncode not in (3, 4):
+            failures.append(unit + " active or unverifiable")
+
+    def finish():
+        report("rollback failures", len(failures), *failures)
+        return int(bool(failures))
+
+    staged = exists(PENDING)
+    inventory = read_state(PENDING if staged else INVENTORY, None)
+    if inventory is None:
+        parent = os.path.dirname(STATE)
+        if not exists(parent) or not sudo("find", parent, "-maxdepth", "1", "-type", "d",
+                                          "-name", "merge-removed-*", "-print", "-quit").stdout:
+            report("nothing installed")
+            return 0
+        verify_off(UNITS[0])
+        if attempt("verify tokens", managed_tokens, auth):
+            failures.append("tokens remain")
+        return finish()
+
+    for unit in UNITS:
+        if attempt(unit, exists, SYSTEM + unit):
+            args = ("disable", "--now") if unit.endswith(".timer") else ("stop",)
+            attempt(unit, sudo, "systemctl", *args, unit)
+    repos = dict.fromkeys([*inventory["repos"], inventory["canary"]])
+    pending = inventory.get("probe", {})
+    root = "/repos/" + inventory["canary"]
+    merged = {event.removeprefix("merged PR "): "" for event in inventory.get("journal", [])
+              if event.startswith("merged PR ")}
+    if "number" in pending:
+        number = str(pending["number"])
+        path = root + "/pulls/" + number
+        pr = attempt("read probe", api, auth, "GET", path)
+        if pr and pr["merged"]:
+            merged[number] = pr.get("merge_commit_sha") or ""
+        elif pr and pr.get("state") != "closed":
+            attempt("close probe", api, auth, "PATCH", path, {"state": "closed"})
+    for number, commit in merged.items():
+        failures.append(f"{inventory['canary']} PR {number} {commit} revert it on qf-canary main by hand")
+    if "branch" in pending:
+        attempt("delete probe", api, auth, "DELETE", root + "/branches/" + pending["branch"], missing=True)
+    for repo in repos:
+        root = "/repos/" + repo
+        attempt(repo + " protection", protection, auth, root, "rollback")
+        attempt(repo + " access", api, auth, "DELETE", root + "/collaborators/" + USER,
+                missing=True)
+    records = attempt("token records", read_state, "tokens.json", []) or []
+    if inventory.get("latest_token") and inventory["latest_token"] not in records:
+        records.append(inventory["latest_token"])
+    names = inventory.get("tokens", [])
+    recorded_ids = {t["id"] for t in records if t["name"] in names}
+    listed = attempt("list tokens", managed_tokens, auth, recorded_ids)
+    if listed is None:
+        listed = [t for t in records if t["id"] in recorded_ids]
+    for item in listed:
+        attempt("revoke " + item["name"], revoke, auth, item)
+
+    files = [SYSTEM + unit for unit in UNITS]
+    for path in files:
+        attempt(path, sudo, "rm", "-f", path)
+    attempt("reload", sudo, "systemctl", "daemon-reload")
+
+    for repo in repos:
+        root = "/repos/" + repo
+        rule = attempt(repo + " verify rule", api, auth, "GET",
+                       root + "/branch_protections/main", missing=True)
+        if rule and USER in (rule.get("merge_whitelist_usernames") or []):
+            failures.append(repo + " still whitelisted")
+        if attempt(repo + " verify access", api, auth, "GET",
+                   root + "/collaborators/" + USER, missing=True) is not None:
+            failures.append(repo + " still collaborator")
+    if attempt("verify tokens", managed_tokens, auth, recorded_ids):
+        failures.append("tokens remain")
+    for path in files:
+        if attempt("verify " + path, exists, path):
+            failures.append(path + " remains")
+    for unit in UNITS:
+        verify_off(unit)
+    if not failures and staged:
+        attempt("prepare state for archive", prepare_state)
+    if not failures:
+        archive = STATE + "-removed-" + stamp()
+        if attempt("archive state", sudo, "mv", "-T", STATE, archive):
+            report("archived", archive)
+    return finish()
+
+
+def check_host():
+    info = sudo("stat", "-c", "%U %a %F", STATE + "/token", optional=True)
+    secure = info.stdout.strip() == b"ci-qfgate 600 regular file"
+    active = sudo("systemctl", "is-active", "--quiet", UNITS[0], optional=True).returncode == 0
+    report("token owner/mode valid", secure, "timer active", active)
+    report(sudo("tail", "-n", "5", STATE + "/merge.log", optional=True).stdout.decode())
+    return secure and active
+
+
+def repositories():
+    repos = []
+    for line in (CONFIG / "qf-drift-repos.txt").read_text().splitlines():
+        repo = line.partition("#")[0].strip()
+        if repo:
+            repos.append(repo if "/" in repo else "bill/" + repo)
+    if not repos:
+        raise ValueError
+    return repos
+
+
+def configure(auth, repos, mode, journal=None):
+    ok = True
+    for repo in dict.fromkeys([*repos, CANARY]):
+        root = "/repos/" + repo
+        path = root + "/collaborators/" + USER
+        if mode == "apply":
+            journal.step = "collaborator " + repo
+            api(auth, "PUT", path, {"permission": "write"})
+            journal.record("granted write " + repo)
+            journal.step = "verify collaborator " + repo
+        if mode == "check" or (repo == CANARY and mode == "apply"):
+            access = api(auth, "GET", path + "/permission", missing=True)
+            write = bool(access and access["permission"] == "write")
+            report(repo, "write", write)
+            if mode == "apply" and not write:
+                raise RuntimeError
+            ok &= write
+        if journal:
+            journal.step = "protection " + repo
+        matches = protection(auth, root, mode, journal)
+        if mode == "check" and matches is not None:
+            report(repo, "protection matches", matches)
+            ok &= matches
+    return ok
+
+
+def execute(mode, auth, journal):
+    if mode == "rollback":
+        return rollback(auth)
+    journal.step = "verify account"
+    existing = api(auth, "GET", "/users/" + USER, missing=True)
+    if existing and existing["is_admin"] is not False:
+        raise RuntimeError
+    report(USER, "non-admin" if existing else "absent")
+    journal.step = "read repositories"
+    repos = list(dict.fromkeys(repositories()))
+    if mode == "check":
+        ok = check_host() and bool(existing)
+        return int(not (configure(auth, repos, mode) and ok))
+
+    journal.step = "read token records"
+    records = read_state("tokens.json", [])
+    journal.step = "read inventory"
+    inventory = read_state("inventory.json", {"repos": [], "canary": CANARY, "tokens": []})
+    if exists(PENDING):
+        journal.step = "unfinished apply, run rollback"
+        raise RuntimeError
+    if not exists(STATE):
+        journal.path = PENDING
+    if inventory.get("probe"):
+        journal.step = "unfinished probe from previous apply"
+        raise RuntimeError
+    dropped = [r for r in inventory["repos"] if r not in repos and r != CANARY]
+    inventory["journal"] = journal.entries
+    inventory.pop("cleanup", None)
+    journal.inventory = inventory
+    journal.save()
+    journal.started = True
+    journal.step = "disable timer and service"
+    disable(journal)
+    journal.step = "state directory"
+    prepare_state(journal)
+    journal.record("state directory prepared")
+    journal.step = "mint token"
+    token = mint(auth, existing, journal)
+    journal.step = "token records"
+    records.append(journal.item)
+    write_state("tokens.json", records)
+    journal.record("token records installed")
+    install(token, journal)
+    journal.step = "verify token"
+    if api("token " + token, "GET", "/user")["login"] != USER:
+        raise RuntimeError
+    journal.step = "list old tokens"
+    for old in managed_tokens(auth):
+        if old["id"] != journal.item["id"]:
+            journal.step = "revoke old token"
+            revoke(auth, old)
+            journal.record(f"revoked token {old['id']}")
+    for repo in dropped:
+        root = "/repos/" + repo
+        journal.step = "remove protection membership " + repo
+        protection(auth, root, "rollback", journal)
+        journal.step = "remove collaborator " + repo
+        path = root + "/collaborators/" + USER
+        api(auth, "DELETE", path, missing=True)
+        journal.record("removed collaborator " + repo)
+        if api(auth, "GET", path, missing=True) is not None:
+            raise RuntimeError
+        report("removed", USER, "from", repo)
+    inventory["repos"] = repos
+    journal.save()
+    configure(auth, repos, mode, journal)
+    for filename in (".quality/qfmc-probe", ".gitea/workflows/qfmc-probe.yml"):
+        probe(auth, token, filename, journal)
+    journal.step = "reload systemd"
+    sudo("systemctl", "daemon-reload")
+    journal.record("systemd reloaded")
+    journal.step = "enable timer"
+    sudo("systemctl", "enable", "--now", UNITS[0])
+    journal.record("timer enabled")
+    return 0
+
+
+def apply_failure(auth, journal, error):
+    # Never echo exception text, which can include credentials or response bodies.
+    reason = type(error).__name__
+    if isinstance(error, ApplyError):
+        reason = str(error)
+    elif isinstance(error, subprocess.CalledProcessError):
+        reason += f" (exit {error.returncode})"
+    elif isinstance(error, OSError) and error.errno:
+        reason += " " + os.strerror(error.errno)
+    report("Failed:", journal.step, reason)
+    report("Completed:", ", ".join(journal.entries) or "none")
+    cleanup = []
+    remaining = []
+    if not journal.started:
+        cleanup.append("timer unchanged")
+    else:
+        try:
+            disable()
+            cleanup.append("timer left off")
+        except Exception:
+            remaining.append("timer stop unconfirmed")
+    if journal.item:
+        try:
+            revoke(auth, journal.item)
+            cleanup.append("token revoked")
+        except Exception:
+            remaining.append("token revocation failed")
+    if journal.inventory is not None:
+        cleanup.extend(event for event in journal.entries if event.startswith(("closed PR ", "deleted qfmc-probe-")))
+        journal.inventory["cleanup"] = cleanup
+        if journal.inventory.get("probe"):
+            remaining.append("unfinished canary probe")
+        try:
+            journal.save()
+        except Exception:
+            remaining.append("inventory write failed")
+    for prefix, label in (("state directory", "archive state"), ("installed qf-merge.", "remove units"),
+                          ("granted write", "remove access"), ("PATCH ", "review protection changes"),
+                          ("merged PR", "manually revert merged probe"),
+                          ("user created", "account retained"), ("password rotated", "password changed")):
+        if any(event.startswith(prefix) for event in journal.entries):
+            remaining.append(label)
+    report("Cleanup:", ", ".join(cleanup) or "none confirmed")
+    report("Remaining:", ", ".join(remaining) or "no confirmed changes", "— bash ~/qfmc rollback")
+    return 1
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser()
+    parser.add_argument("mode", nargs="?", default="apply", choices=["apply", "check", "rollback"])
+    mode = parser.parse_args(argv).mode
+    journal = Journal()
+    auth = None
+    try:
+        journal.step = "verify local user"
+        if pwd.getpwuid(os.getuid()).pw_name != "bill":
+            raise RuntimeError
+        journal.step = "authenticate"
+        auth = remember(authenticate())
+        return execute(mode, auth, journal)
+    except (Exception, KeyboardInterrupt) as error:
+        if mode == "apply":
+            return apply_failure(auth, journal, error)
+        report("QFMC operation failed")
+        return 1
+    finally:
+        _secrets.clear()
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
