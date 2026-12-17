@@ -16,6 +16,7 @@ import os
 import re
 import shutil
 import socket
+import stat
 import sys
 import tempfile
 import urllib.error
@@ -584,11 +585,38 @@ def status(paths: store.Paths, now: datetime.datetime, out=print) -> None:
 
 # ── real dependencies ────────────────────────────────────────────────────────
 
+def _secrets_file(root: Path) -> Path:
+    """The file secrets come from: UJ_SECRETS_FILE when set (agent's runner points it at the clone's
+    file), else the repo's own. A set value must be an absolute path to a regular file, not a symlink,
+    in a directory that is not a symlink, both owned by this uid or root and not group/other-writable
+    (the same rule as telegram-gateway-poll.sh). Anything else raises ValueError; never falls back."""
+    if "UJ_SECRETS_FILE" not in os.environ:
+        return root / ".env"
+    val = os.environ["UJ_SECRETS_FILE"]
+
+    def trusted(p: str, kind) -> bool:
+        try:
+            st = os.lstat(p)
+        except OSError:
+            return False
+        return kind(st.st_mode) and st.st_uid in (0, os.geteuid()) and not st.st_mode & 0o022
+
+    if not (os.path.isabs(val) and trusted(os.path.dirname(val), stat.S_ISDIR)
+            and trusted(val, stat.S_ISREG)):
+        raise ValueError("Invalid UJ_SECRETS_FILE: expected an absolute path to a trusted regular "
+                         "file in a trusted directory")
+    return Path(val)
+
+
 def _env_value(root: Path, key: str) -> str:
     if os.environ.get(key):
         return os.environ[key]
     try:
-        for line in (root / ".env").read_text(encoding="utf-8").splitlines():
+        path = _secrets_file(root)
+    except ValueError:
+        return ""
+    try:
+        for line in path.read_text(encoding="utf-8").splitlines():
             if line.startswith(key + "="):
                 return line.split("=", 1)[1].strip().strip("'\"")
     except OSError:
@@ -700,6 +728,11 @@ def main(argv=None) -> int:
                else str(paths.state / "disabled-features"))
         print(f"switched off by {loc} (uncle-j-repo-scout)")
         return 0
+    try:
+        _secrets_file(paths.root)
+    except ValueError as e:
+        print(str(e), file=sys.stderr)
+        return 1
     # One run at a time: cron and a hand-run `just scout` overlapping would both send.
     if not acquire_lock(paths):
         store.log(paths, f"{a.cmd} skipped: another scout run holds {paths.lock.name}")
