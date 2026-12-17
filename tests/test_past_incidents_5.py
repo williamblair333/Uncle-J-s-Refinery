@@ -79,7 +79,7 @@ def run_telegram_rate_limit_poll(script_text, tmp_path):
           '  *getUpdates*) cat "$POLL_RESPONSE";;\n'
           '  *"-K -"*) case "$(cat)" in *getUpdates*) cat "$POLL_RESPONSE";; *) exit 1;; esac;;\n'
           '  *) exit 1;;\n'
-          'esac\n')
+          'esac\nprintf "\\n200"\n')
     py_dir = tmp_path / "py"
     py_dir.mkdir()
     (py_dir / "sitecustomize.py").write_text(
@@ -89,7 +89,9 @@ def run_telegram_rate_limit_poll(script_text, tmp_path):
         "    if 'sendMessage' in url:\n"
         "        with open(os.environ['SEND_LOG'], 'a', encoding='utf-8') as f:\n"
         "            f.write((req.data or b'').decode('utf-8') + '\\n')\n"
-        "        return io.BytesIO(b'{\"ok\":true}')\n"
+        "        response = io.BytesIO(b'{\"ok\":true}')\n"
+        "        response.status = 200\n"
+        "        return response\n"
         "    raise RuntimeError(f'unexpected urlopen: {url}')\n"
         "urllib.request.urlopen = _fake_urlopen\n",
         encoding="utf-8",

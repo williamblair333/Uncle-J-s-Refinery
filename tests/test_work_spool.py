@@ -63,14 +63,17 @@ def setup(tmp_path):
         '        @*) cat "${arg#@}" > "$NOTIFY_LOG"; exit ;;\n'
         '    esac\n'
         'done\n'
-        'cat "$UPDATES_FILE"\n',
+        'cat "$UPDATES_FILE"\n'
+        'printf "\\n200"\n',
     )
     (tmp_path / "sitecustomize.py").write_text(
         "import io, os, urllib.request\n"
         "def fake_urlopen(req, **kwargs):\n"
         "    with open(os.environ['GATEWAY_LOG'], 'ab') as f:\n"
         "        f.write(req.data + b'\\n')\n"
-        "    return io.BytesIO(b'{}')\n"
+        "    response = io.BytesIO(b'{\"ok\":true}')\n"
+        "    response.status = int(os.environ.get('SEND_STATUS', '200'))\n"
+        "    return response\n"
         "urllib.request.urlopen = fake_urlopen\n"
     )
     env = dict(
@@ -88,6 +91,7 @@ def setup(tmp_path):
         PROJ_ROOT=str(root),
         QF_TELEGRAM_GATEWAY_POLL_ROOT=str(root),
         AGENT_WORK_CLONE=str(clone),
+        QF_TELEGRAM_WORK_ROOT=str(clone),
         WORK_SPOOL_WRITER_UID=str(os.getuid()),
         WORK_SPOOL_TIMEOUT="5",
         OTHER_CREDENTIAL="fixture",
@@ -158,9 +162,12 @@ def write_job(spool, name=JOB_NAME, **overrides):
 
 def test_gateway_inline_by_default(setup):
     root, spool, _, env = setup
+    work = root.parent / "inline"
+    work.mkdir()
+    env["QF_TELEGRAM_WORK_ROOT"] = str(work)
     poll(setup, enabled=False)
     args = Path(env["CLAUDE_LOG"]).read_bytes().split(b"\0")
-    assert args[0] == os.fsencode(root)
+    assert args[0] == os.fsencode(work)
     assert args[-2] == b"hello"
     assert list(spool.iterdir()) == []
 

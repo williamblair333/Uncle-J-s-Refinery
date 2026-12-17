@@ -512,6 +512,7 @@ _NET_STUB = '''
 import urllib.request as _ur, json as _json
 _CALLS = []
 class _Resp:
+    status = 200
     def __enter__(self): return self
     def __exit__(self, *a): return False
     def read(self): return b"{}"
@@ -730,7 +731,8 @@ def test_gateway_promote_collision_does_not_overwrite(tmp_path, monkeypatch):
     (tmp_path / "home" / ".claude" / "skills").mkdir(parents=True)
     root = tmp_path / "root"
     (root / "state" / "skill-drafts").mkdir(parents=True)
-    existing = root / "global-skills" / "pre-mortem"
+    work = tmp_path / "work"
+    existing = work / "global-skills" / "pre-mortem"
     existing.mkdir(parents=True)
     (existing / "SKILL.md").write_text("REAL\n")
     (root / "state" / "skill-drafts" / "abc123-skill-draft.md").write_text(
@@ -743,6 +745,7 @@ def test_gateway_promote_collision_does_not_overwrite(tmp_path, monkeypatch):
     os.symlink(os.path.abspath(os.path.join(os.path.dirname(_GATEWAY), 'lib')),
                root / "scripts" / "lib")
     env = dict(os.environ, UPDATES_JSON=json.dumps({"ok": True, "result": [_msg(1, "promote abc123")]}),
+               QF_TELEGRAM_WORK_ROOT=str(work),
                TELEGRAM_BOT_TOKEN="000:test", TELEGRAM_CHAT_ID="555", HOME=str(tmp_path / "home"))
     r = subprocess.run([sys.executable, "-c", _NET_STUB + body, str(root), "claude", "0",
                         str(root / "state" / "gw.log"), str(root / "state" / "off.txt")],
