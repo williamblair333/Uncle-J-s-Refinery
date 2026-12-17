@@ -1,20 +1,19 @@
 # QF merger
 
-Use a reviewed, stable checkout as bill. The wrapper pins only qfmc.py.
-Review the installer inputs (merger, both config files and both units) too.
-The default Gitea URL follows the drift audit at http://10.0.0.100:3000.
-This sends Basic credentials and tokens over plaintext HTTP. Verify the
-transport is trusted before use, or set both scripts to the trusted HTTPS
-endpoint before pinning. Do not run apply from an untrusted checkout.
+Use a reviewed, stable checkout as bill — use a dedicated detached worktree at
+the merged commit. The wrapper pins the checkout HEAD, cleanliness, and all six
+file hashes (`qfmc.py`, `qf_merge.py`, both systemd units, and both config
+files), and refuses to run unless all of them match.
 
-From the repository root, build the wrapper after verifying the digest.
+The default Gitea URL is http://10.0.0.100:3000, which is this host's own
+interface address, so credentials and tokens do not leave the host. Do not run
+apply from an untrusted checkout.
+
+From the repository root, build the wrapper:
 
 ```bash
-script="$PWD/scripts/qf_merge/qfmc.py"
-digest=$(sha256sum "$script" | cut -d' ' -f1)
 umask 077
-sed -e "s|@SCRIPT@|$script|g" -e "s|@SHA256@|$digest|g" \
-  scripts/qf_merge/qfmc-wrapper.sh > ~/qfmc
+python3 scripts/qf_merge/make_qfmc.py > ~/qfmc
 chmod 700 ~/qfmc
 ~/qfmc check
 ~/qfmc apply
