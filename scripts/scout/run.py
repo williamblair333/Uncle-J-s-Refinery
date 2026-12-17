@@ -323,14 +323,22 @@ def step_discover(paths, deps, inv, answers, queue, pending):
     if cat is None:
         store.log(paths, "discover: no category due")
         return
-    seen, results = set(), []
+    seen, results, failed = set(), [], 0
     for q in cat["queries"][:3]:
-        for f in deps.search(q) or []:
+        found = deps.search(q)
+        if found is None:   # the search failed (not "nothing found")
+            failed += 1
+            continue
+        for f in found:
             if f.id not in seen:
                 seen.add(f.id)
                 results.append(f)
     if gh.rate_limited():
         return  # partial results: leave the category due so the next run searches it whole
+    if failed:
+        store.log(paths, f"discover: {failed} search(es) got no answer for '{cat['name']}'; category stays due"
+                         f"{_gh_err_suffix()}")
+        return
     if not results:
         err = gh.last_error()
         store.log(paths, f"discover: no search results for '{cat['name']}' ({err or 'gh down?'})")
@@ -543,6 +551,7 @@ def _run(paths: store.Paths, deps: Deps, inv: str) -> None:
             store.save_json(paths.pending, pending)
 
     save()
+    not_run = []
     for name, fn in (("evaluate", lambda: step_evaluate(paths, deps, inv, answers, queue)),
                      ("handoffs", lambda: step_handoffs(paths, deps, inv, answers, queue)),
                      ("inbox", lambda: step_inbox(paths, deps, inv, answers, queue, pending)),
@@ -552,6 +561,7 @@ def _run(paths: store.Paths, deps: Deps, inv: str) -> None:
                                                         pending)),
                      ("top", lambda: step_top(paths, deps, inv, answers, queue, pending))):
         if gh.rate_limited() and name != "handoffs":
+            not_run.append(name)
             continue  # GitHub said stop: no more calls this run, not even a retry
         try:
             fn()
@@ -565,8 +575,8 @@ def _run(paths: store.Paths, deps: Deps, inv: str) -> None:
     save()
     if gh.rate_limited():
         repos, searches = gh.skipped()
-        store.log(paths, f"rate-limited, {repos} repos left ({searches} searches skipped); "
-                         "stopped cleanly, the next run carries on")
+        store.log(paths, f"rate-limited, {repos} repos left ({searches} searches skipped; steps not run: "
+                         f"{', '.join(not_run) or 'none'}); stopped cleanly, the next run carries on")
 
 
 def seed(paths: store.Paths, deps: Deps, inv: str, force=False) -> bool:

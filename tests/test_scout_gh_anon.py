@@ -29,6 +29,16 @@ def _fresh(monkeypatch):
 
 
 class _Resp(io.BytesIO):
+    def __init__(self, body, url, remaining=None):
+        super().__init__(body)
+        self.url = url
+        self.headers = email.message.Message()
+        if remaining is not None:
+            self.headers["x-ratelimit-remaining"] = remaining
+
+    def geturl(self):
+        return self.url
+
     def __enter__(self):
         return self
 
@@ -36,25 +46,31 @@ class _Resp(io.BytesIO):
         self.close()
 
 
-def _http_error(code, body, remaining=None):
+def _http_error(code, body, remaining=None, retry_after=None, raw=None):
     h = email.message.Message()
     if remaining is not None:
         h["x-ratelimit-remaining"] = remaining
-    return urllib.error.HTTPError("https://api.github.com/x", code, "err", h,
-                                  io.BytesIO(json.dumps(body).encode()))
+    if retry_after is not None:
+        h["retry-after"] = retry_after
+    data = raw if raw is not None else json.dumps(body).encode()
+    return urllib.error.HTTPError("https://api.github.com/x", code, "err", h, io.BytesIO(data))
 
 
 def _net(monkeypatch, answer):
+    """answer(req) -> str | bytes | (body, final_url, remaining) | Exception."""
     calls = []
 
-    def urlopen(req, timeout):
+    def opener(req, timeout):
         calls.append(req)
         r = answer(req)
         if isinstance(r, Exception):
             raise r
-        return _Resp(r.encode() if isinstance(r, str) else r)
+        if isinstance(r, tuple):
+            body, url, remaining = r
+            return _Resp(body.encode(), url, remaining)
+        return _Resp(r.encode() if isinstance(r, str) else r, req.full_url)
 
-    monkeypatch.setattr(gh.urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(gh, "_open", opener)
     return calls
 
 
@@ -208,3 +224,90 @@ def test_watchlist_limit_unstamps_the_check(tmp_path):
     run.step_watchlist(paths, deps, "INV", answers, [], None)
     assert "watch_checked" not in answers["finds"]["1"]
     assert not fake.prompts
+
+
+# ---- #783 review round 1
+
+def test_exhausted_200_keeps_its_payload_and_stops_the_rest(monkeypatch):
+    calls = _net(monkeypatch, lambda req: (json.dumps(REPO), req.full_url, "0"))
+    f = gh.repo_facts("o/r")
+    assert f is not None and f.full_name == "o/r"      # the last allowed answer is used
+    assert gh.rate_limited()
+    assert gh.repo_facts("o/s") is None
+    assert len(calls) == 1 and gh.skipped() == (1, 0)  # only o/s counts as left
+
+
+@pytest.mark.parametrize("err", [
+    _http_error(429, None, raw=b""),                                    # bare 429
+    _http_error(429, None, raw=b"<html>Too Many Requests</html>"),      # HTML 429
+    _http_error(403, {"message": "slow down"}, retry_after="60"),       # Retry-After only
+])
+def test_every_429_and_retry_after_403_stop(monkeypatch, err):
+    calls = _net(monkeypatch, lambda req: err)
+    assert gh.repo_facts("o/a") is None
+    assert gh.rate_limited()
+    gh.repo_facts("o/b")
+    assert len(calls) == 1
+
+
+def test_incomplete_search_is_a_failed_search(monkeypatch):
+    _net(monkeypatch, lambda req: json.dumps({"incomplete_results": True, "items": [REPO]}))
+    assert gh.search_checked("q", run=gh._gh) is None
+    assert "incomplete" in gh.last_error()
+
+
+def test_discover_mixed_failed_and_ok_searches_keep_category_due(tmp_path):
+    paths = setup(tmp_path, reviewed=True)
+    fake = Fake()
+    answers = iter([[F(3)], None, [F(4)]])
+    deps = fake.deps()
+    deps.search = lambda q: next(answers)
+    run.step_discover(paths, deps, "INV", {"finds": {}}, [], None)
+    rot = store.load_json(paths.rotation, {})
+    assert not rot.get("voice and wake word")
+    assert not fake.prompts
+    assert "search(es) got no answer" in paths.log.read_text()
+
+
+def test_redirect_off_api_is_refused(monkeypatch):
+    h = gh._StayOnApi()
+    req = urllib.request.Request("https://api.github.com/repos/o/r")
+    with pytest.raises(urllib.error.HTTPError):
+        h.redirect_request(req, io.BytesIO(b""), 302, "Found", email.message.Message(),
+                           "https://evil.example/x")
+    ok = h.redirect_request(req, io.BytesIO(b""), 301, "Moved", email.message.Message(),
+                            "https://api.github.com/repositories/7")
+    assert ok.full_url == "https://api.github.com/repositories/7"
+
+
+def test_answer_from_another_host_is_refused(monkeypatch):
+    _net(monkeypatch, lambda req: (json.dumps(REPO), "https://evil.example/repos/o/r", None))
+    assert gh.repo_facts("o/r") is None
+    assert "outside api.github.com" in gh.last_error()
+
+
+def test_no_pacing_sleep_after_the_stop(monkeypatch):
+    sleeps = []
+    monkeypatch.setattr(gh, "_sleep", lambda s: sleeps.append(s))
+    monkeypatch.setattr(gh, "_last_search", 10**9)   # a pace would want to sleep
+    monkeypatch.setattr(gh, "_clock", lambda: 10**9)
+    gh._limit_hit("HTTP 429: x")
+    assert gh.search_checked("q") is None
+    assert sleeps == []
+
+
+def test_only_scouts_header_is_forwarded():
+    assert gh._parse(["api", "repos/o/r", "-H", "Authorization: token abc"]) is None
+    assert gh._parse(["api", "repos/o/r", "-H", "Accept: text/html"]) is None
+
+
+def test_errors_redact_credentials():
+    s = gh._clean_error("HTTP 401: bad token ghp_ABCdef123456 Authorization: Bearer xyz github_pat_11AA")
+    assert "ghp_ABC" not in s and "xyz" not in s and "github_pat_11AA" not in s
+    assert "<redacted>" in s
+
+
+@pytest.mark.parametrize("body", ["[]", "null", "3"])
+def test_repo_facts_non_object_is_none(monkeypatch, body):
+    _net(monkeypatch, lambda req: body)
+    assert gh.repo_facts("o/r") is None

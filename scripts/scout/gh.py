@@ -83,8 +83,14 @@ def is_authenticated() -> bool:
     return _authenticated
 
 
+_CRED_RE = re.compile(r"(gh[pousr]_|github_pat_)[A-Za-z0-9_]+"
+                      r"|(authorization[:=\s]+(?:(?:bearer|token|basic)\s+)?|(?:bearer|token)[:=\s]+)\S+",
+                      re.IGNORECASE)
+
+
 def _clean_error(s: str) -> str:
     first = next((ln for ln in (s or "").splitlines() if ln.strip()), "")
+    first = _CRED_RE.sub(lambda m: (m.group(2) or "") + "<redacted>", first)
     return _CTRL_RE.sub("", first)[:STDERR_CAP]
 
 
@@ -117,6 +123,31 @@ def _limit_hit(why: str) -> None:
     _last_error = _clean_error("rate-limited: " + why)
 
 
+_ALLOWED_HEADERS = {("Accept", "application/vnd.github.raw")}   # the only -H scout sends (readme)
+
+
+class _StayOnApi(urllib.request.HTTPRedirectHandler):
+    """Follow a redirect only within https://api.github.com/ (a renamed repo answers 301 there)."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if not urllib.parse.urljoin(req.full_url, newurl).startswith(API):
+            raise urllib.error.HTTPError(newurl, 599, "redirect off api.github.com refused", headers, fp)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+_open = urllib.request.build_opener(_StayOnApi).open
+
+
+def _limited_by(code: int, headers, msg: str) -> bool:
+    """429 always; 403 by X-RateLimit-Remaining 0, then Retry-After, then the message."""
+    if code == 429:
+        return True
+    if code != 403:
+        return False
+    return (headers.get("x-ratelimit-remaining") == "0" or headers.get("retry-after") is not None
+            or "rate limit" in msg.lower())
+
+
 def _parse(args: list):
     """gh api argv as scout builds it -> (path, query params, extra headers); None if unknown."""
     if not args or args[0] != "api":
@@ -137,7 +168,7 @@ def _parse(args: list):
                 params.append((k, val))
             if a == "-H":
                 k, sep, val = v.partition(":")
-                if not sep:
+                if not sep or (k.strip(), val.strip()) not in _ALLOWED_HEADERS:
                     return None
                 headers[k.strip()] = val.strip()
             i += 2
@@ -166,9 +197,13 @@ def _anon(args: list) -> tuple:
             "X-GitHub-Api-Version": "2022-11-28"}
     hdrs.update(headers)
     try:
-        with urllib.request.urlopen(urllib.request.Request(url, headers=hdrs),
-                                    timeout=ANON_TIMEOUT) as r:
+        with _open(urllib.request.Request(url, headers=hdrs), timeout=ANON_TIMEOUT) as r:
+            final = r.geturl() or url
             body = r.read(BODY_CAP + 1)
+            exhausted = r.headers.get("x-ratelimit-remaining") == "0"
+        if not final.startswith(API):
+            _last_error = "anonymous GitHub: answer came from outside api.github.com; refused"
+            return 1, ""
     except urllib.error.HTTPError as e:
         try:
             raw = e.read(65536).decode("utf-8", "replace")
@@ -182,8 +217,7 @@ def _anon(args: list) -> tuple:
             err = {"message": raw[:200]}
         err.setdefault("status", str(e.code))
         msg = str(err.get("message", ""))
-        if e.code in (403, 429) and (e.headers.get("x-ratelimit-remaining") == "0"
-                                     or "rate limit" in msg.lower()):
+        if _limited_by(e.code, e.headers or {}, msg):
             _limit_hit(f"HTTP {e.code}: {msg}")
         else:
             _last_error = _clean_error(f"HTTP {e.code}: {msg}")
@@ -195,6 +229,8 @@ def _anon(args: list) -> tuple:
         _last_error = "anonymous GitHub: response too large"
         return 1, ""
     _last_error = ""
+    if exhausted:   # this answer is good; it was the last one GitHub allows this hour
+        _limit_hit("X-RateLimit-Remaining 0")
     return 0, body.decode("utf-8", "replace")
 
 
@@ -205,7 +241,7 @@ def _gh(args: list) -> tuple:
         return 1, ""
     if not is_authenticated():
         rc, out = _anon(args)
-        if _rate_limited:
+        if _rate_limited and rc != 0:
             _note_skip(args)
         return rc, out
     try:
@@ -241,8 +277,9 @@ def repo_facts(full_name: str, run=_gh):
     if rc != 0:
         return None
     try:
-        return _facts(json.loads(out))
-    except (ValueError, KeyError, TypeError):
+        d = json.loads(out)
+        return _facts(d) if isinstance(d, dict) else None
+    except (ValueError, KeyError, TypeError, AttributeError):
         return None
 
 
@@ -258,16 +295,23 @@ def _pace() -> None:
 
 def search_checked(query: str, limit: int = 10, run=None):
     """Search repositories. Returns None when the search itself failed (rate limit,
-    network, auth), so callers can tell "nothing found" from "couldn't look"."""
+    network, auth, or GitHub saying incomplete_results), so callers can tell "nothing found"
+    from "couldn't look"."""
     if run is None:
-        _pace()
+        if not _rate_limited:   # after the stop _gh refuses at once: don't sleep for it
+            _pace()
         run = _gh
     rc, out = run(["api", "-X", "GET", "search/repositories",
                    "-f", f"q={query}", "-f", "sort=stars", "-f", f"per_page={limit}"])
     if rc != 0:
         return None
     try:
-        items = json.loads(out).get("items", [])
+        body = json.loads(out)
+        if body.get("incomplete_results") is True:
+            global _last_error
+            _last_error = "search incomplete_results (GitHub timed out part of it)"
+            return None
+        items = body.get("items", [])
         facts = [_facts(i) for i in items]
     except (ValueError, KeyError, TypeError, AttributeError):
         return None

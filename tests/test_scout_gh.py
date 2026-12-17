@@ -19,8 +19,7 @@ def _gh_path_no_network(monkeypatch):
     monkeypatch.setattr(gh, "_rate_limited", False)
     monkeypatch.setattr(gh, "_skipped_repos", set())
     monkeypatch.setattr(gh, "_skipped_searches", 0)
-    monkeypatch.setattr(gh.urllib.request, "urlopen",
-                        lambda *a, **k: pytest.fail("no network in gh tests"))
+    monkeypatch.setattr(gh, "_open", lambda *a, **k: pytest.fail("no network in gh tests"))
 
 
 def _repo(**over):
