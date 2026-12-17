@@ -80,6 +80,7 @@ class Tests(unittest.TestCase):
             if "/pulls?" in path:
                 return 200, f.pulls if path.endswith("page=1") else []
             if "/status?" in path:
+                assert path.partition("?")[0] == f"/repos/{REPO}/commits/{f.pr['head']['sha']}/status"
                 start = (int(path.split("page=")[1]) - 1) * 30
                 return 200, {"statuses": f.statuses[start:start+30],
                              "total_count": getattr(f, "total", len(f.statuses))}
@@ -300,6 +301,18 @@ class Tests(unittest.TestCase):
             stamp = lines[i-1].split()[0]
             assert datetime.datetime.fromisoformat(stamp).utcoffset() == datetime.timedelta()
             assert lines[i-1] == f"{stamp} bill/demo#{i} {SHA[:12]} tool {outcome}"
+
+    def test_status_requires_exact_head(self):
+        with self.assertRaises(AssertionError):
+            m.http(SECRET, "GET", f"/repos/{REPO}/commits/wrong/status?page=1")
+
+    def test_403_head_cooldown(self):
+        self.fake.code = 403
+        assert m.main() == 1
+        assert len(self.fake.posts) == 1
+        assert m.main() == 0
+        assert len(self.fake.posts) == 1
+        assert "skip cooldown" in self.output.getvalue()
 
     def test_refused_head_cooldown(self):
         f = self.fake

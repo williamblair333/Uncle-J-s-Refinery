@@ -33,9 +33,18 @@ class Tests(unittest.TestCase):
         f.result = (405, "Protected file")
         f.rules = {}
         f.access = {}
+        f.override = {}
+        f.existing = True
 
         def sudo(*args, **kwargs):
             f.commands.append(args)
+            if args[0] == "install":
+                f.files[args[-1]] = b""
+            if args[0] == "mv":
+                src, dest = args[-2:]
+                for path in list(f.files):
+                    if path == src or path.startswith(src + "/"):
+                        f.files[dest + path[len(src):]] = f.files.pop(path)
             if args[0] == "install" and "data" in kwargs:
                 f.files[args[-1]] = kwargs["data"]
                 f.installs.append((args, kwargs["data"]))
@@ -62,7 +71,7 @@ class Tests(unittest.TestCase):
                 assert auth == "token token-secret"
                 f.trace.append("verified")
                 return {"login": q.USER}
-            if path == "/repos/bill/demo":
+            if path.startswith("/repos/bill/") and path.count("/") == 3:
                 return {"default_branch": f.default}
             if path.startswith(q.TOKENS + "/"):
                 f.trace.append("revoke")
@@ -87,6 +96,7 @@ class Tests(unittest.TestCase):
                     required_approvals=2, protected_file_patterns="keep", enable_push=False))
                 if method == "PATCH":
                     rule.update(body)
+                    rule.update(f.override)
                     if f.bad:
                         rule["required_approvals"] = 0
                 return rule.copy()
@@ -109,7 +119,7 @@ class Tests(unittest.TestCase):
             if path.endswith("/pulls/7") and method == "GET":
                 return {"merged": f.merged}
             if path == "/users/" + q.USER:
-                return {"is_admin": False}
+                return {"is_admin": False} if f.existing else None
             return True
 
         self.replace(q, "sudo", sudo)
@@ -169,12 +179,17 @@ class Tests(unittest.TestCase):
         assert path not in f.access
         assert f.rules[rule]["merge_whitelist_usernames"] == ["other"]
 
-    def test_rollback_never_deletes_merge_log(self):
+    def test_rollback_archives_state_with_merge_log(self):
         fake = self.fake
         assert q.main([]) == 0
         fake.files[q.STATE + "/merge.log"] = b"history"
         assert q.main(["rollback"]) == 0
-        assert fake.files[q.STATE + "/merge.log"] == b"history"
+        [move] = [cmd for cmd in fake.commands if cmd[0] == "mv"]
+        assert move[-2] == q.STATE
+        self.assertRegex(move[-1], q.STATE + r"-removed-\d{20}$")
+        assert fake.files[move[-1] + "/merge.log"] == b"history"
+        assert q.STATE not in fake.files
+        assert not any(c[0] == "rm" and c[-1].startswith(q.STATE + "/") for c in fake.commands)
         assert ("DELETE", q.TOKENS + "/1", None) in fake.requests
 
     def test_no_secret_in_output(self):
@@ -226,6 +241,28 @@ class Tests(unittest.TestCase):
         self.fake.bad = True
         assert q.main([]) == 1
         assert "enable" not in self.fake.trace
+
+    def test_extra_approver_rejected(self):
+        self.fake.override = dict(approvals_whitelist_usernames=["bill", "other"])
+        assert q.main([]) == 1
+        assert "enable" not in self.fake.trace
+
+    def test_lower_approval_count_rejected(self):
+        self.fake.override = dict(required_approvals=1)
+        assert q.main([]) == 1
+        assert "enable" not in self.fake.trace
+
+    def test_reapply_removes_dropped_repo(self):
+        config = q.CONFIG / "qf-drift-repos.txt"
+        config.write_text("demo\nsecond\nthird\n")
+        assert q.main([]) == 0
+        config.write_text("demo\nsecond\n")
+        assert q.main([]) == 0
+        root = "/repos/bill/third"
+        assert root + "/collaborators/" + q.USER not in self.fake.access
+        assert self.fake.rules[root + "/branch_protections/main"]["merge_whitelist_usernames"] == ["other", "bill"]
+        assert "removed qf-merger from bill/third" in self.output.getvalue()
+        assert json.loads(self.fake.files[q.STATE + "/inventory.json"])["repos"] == ["bill/demo", "bill/second"]
 
     def test_non_main_not_applicable(self):
         self.fake.default = "next"
@@ -286,3 +323,108 @@ class Tests(unittest.TestCase):
         self.fake.fail = ("GET", q.TOKENS + "?limit=50&page=1")
         assert q.main(["rollback"]) == 1
         assert not self.fake.tokens
+
+    def test_apply_preflight_failure_summary(self):
+        for name, step in [("authenticate", "authenticate"), ("repositories", "read repositories")]:
+            with self.subTest(step=step), patch.object(q, name, side_effect=RuntimeError("admin-secret")):
+                self.output.seek(0)
+                self.output.truncate()
+                assert q.main([]) == 1
+                out = self.output.getvalue()
+                assert f"Failed: {step} RuntimeError" in out
+                assert "Completed: none" in out and "Cleanup: timer unchanged" in out
+                assert "Remaining:" in out and "bash ~/qfmc rollback" in out
+                assert "secret" not in out and not self.fake.commands
+
+    def test_partial_apply_rollback_retries_probe_and_token(self):
+        f = self.fake
+        f.existing = False
+        original = q.api
+
+        def fail_cleanup(auth, method, path, *args, **kwargs):
+            if method == "DELETE":
+                raise RuntimeError("token-secret")
+            return original(auth, method, path, *args, **kwargs)
+
+        with patch.object(q, "api", fail_cleanup):
+            assert q.main([]) == 1
+        out = self.output.getvalue()
+        assert "token revocation failed" in out and "unfinished canary probe" in out
+        assert "secret" not in out
+        inventory = json.loads(f.files[q.STATE + "/inventory.json"])
+        assert "user created" in inventory["journal"]
+        branch = inventory["probe"]["branch"]
+        assert q.main(["rollback"]) == 0
+        assert ("DELETE", "/repos/" + q.CANARY + "/branches/" + branch, None) in f.requests
+        assert not f.tokens and not f.access
+
+    def test_apply_failure_summary(self):
+        root = "/repos/bill/demo"
+        canary = "/repos/" + q.CANARY
+        for step, method, target in [
+            ("verify account", "GET", "/users/" + q.USER),
+            ("disable", "systemctl", "disable"),
+            ("state", "install", q.STATE),
+            ("read token records", "test", q.STATE + "/tokens.json"),
+            ("read inventory", "test", q.STATE + "/inventory.json"),
+            ("create user", "POST", "/admin/users"),
+            ("rotate password", "PATCH", "/admin/users/" + q.USER),
+            ("mint token", "POST", q.TOKENS),
+            ("token records", "install", q.STATE + "/tokens.json"),
+            ("inventory", "install", q.STATE + "/inventory.json"),
+            ("install token", "install", q.STATE + "/token"),
+            ("install qf_merge.py", "install", q.STATE + "/qf_merge.py"),
+            ("install qf-drift-repos.txt", "install", q.STATE + "/qf-drift-repos.txt"),
+            ("install qf-gate-contexts.txt", "install", q.STATE + "/qf-gate-contexts.txt"),
+            ("install qf-merge.timer", "install", q.SYSTEM + q.UNITS[0]),
+            ("install qf-merge.service", "install", q.SYSTEM + q.UNITS[1]),
+            ("verify token", "GET", "/user"),
+            ("list old tokens", "GET", q.TOKENS + "?limit=50&page=1"),
+            ("revoke old token", "DELETE", q.TOKENS + "/0"),
+            ("remove protection membership", "PATCH", "/repos/bill/old/branch_protections/main"),
+            ("remove collaborator", "DELETE", "/repos/bill/old/collaborators/" + q.USER),
+            ("collaborator bill/demo", "PUT", root + "/collaborators/" + q.USER),
+            ("protection bill/demo", "PATCH", root + "/branch_protections/main"),
+            ("collaborator " + q.CANARY, "PUT", canary + "/collaborators/" + q.USER),
+            ("verify collaborator", "GET", canary + "/collaborators/" + q.USER + "/permission"),
+            ("protection " + q.CANARY, "PATCH", canary + "/branch_protections/main"),
+            ("probe", "POST", canary + "/branches"),
+            ("probe file", "POST", canary + "/contents/.quality/qfmc-probe"),
+            ("probe", "POST", canary + "/pulls"),
+            ("probe", "POST", canary + "/pulls/7/merge"),
+            ("probe close", "PATCH", canary + "/pulls/7"),
+            ("reload", "systemctl", "daemon-reload"),
+            ("enable timer", "systemctl", "enable"),
+        ]:
+            with self.subTest(step=step, target=target):
+                f = self.fake
+                f.files = {q.SYSTEM + q.UNITS[0]: b""}
+                f.rules.clear()
+                f.tokens.clear()
+                if step == "revoke old token":
+                    f.tokens.append({"id": 0, "name": "qf-merge-old"})
+                if step.startswith("remove "):
+                    f.files[q.STATE + "/inventory.json"] = json.dumps(
+                        dict(repos=["bill/old"], canary=q.CANARY, tokens=[])).encode()
+                    f.rules["/repos/bill/old/branch_protections/main"] = dict(merge_whitelist_usernames=[q.USER])
+                f.existing = step != "create user"
+                self.output.seek(0)
+                self.output.truncate()
+                original = q.sudo if method.islower() else q.api
+                def inject(*args, **kwargs):
+                    if (method, target) == args[1:3] or (args[0] == method and target in args):
+                        raise RuntimeError("injected admin-secret password-secret token-secret")
+                    return original(*args, **kwargs)
+
+                with patch.object(q, "sudo" if method.islower() else "api", inject):
+                    assert q.main([]) == 1
+                out = self.output.getvalue()
+                assert "Failed: " + step in out and "RuntimeError" in out
+                assert all(s in out for s in ("Completed:", "Cleanup:", "Remaining:", "bash ~/qfmc rollback"))
+                inventory = f.files.get(q.STATE + "/inventory.json", b"")
+                assert "secret" not in out + repr(inventory)
+                assert [t["id"] for t in f.tokens] == ([0] if step == "revoke old token" else [])
+                if step == "enable timer":
+                    journal = json.loads(inventory)["journal"]
+                    assert journal.index("password rotated") < journal.index("token minted")
+                    assert "token revoked" in out and "timer left off" in out
