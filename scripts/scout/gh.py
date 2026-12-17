@@ -1,15 +1,28 @@
-"""GitHub facts for the scout, read only through `gh api`.
+"""GitHub facts for the scout, read through `gh api`, or the anonymous REST API when gh has no login.
 
 Every star count, licence, date and URL a message shows comes from here, never from a model.
 Each function takes a `run` callable so tests can feed canned responses.
+
+QF Stage 1 X2b: scout runs as agent, which has no GitHub login, and unauthenticated `gh api`
+refuses outright (rc 4, "gh auth login"). So when gh isn't authenticated (checked once per
+process, i.e. once per run) the same calls go to https://api.github.com anonymously
+(60 calls/h, 10 searches/min). Once GitHub says the rate limit is used up, every later call in
+the run fails at once without touching the network: no retry loop. The run logs
+"rate-limited, N repos left" and the next run carries on.
 """
 import json
 import os
 import re
 import subprocess
 import time
+import urllib.error
+import urllib.parse
+import urllib.request
 from dataclasses import dataclass, field
 
+API = "https://api.github.com/"
+ANON_TIMEOUT = 30
+BODY_CAP = 4 * 1024 * 1024
 README_CAP = 20000
 SEARCH_INTERVAL = 2.1  # seconds; GitHub allows 30 authenticated searches a minute
 UNAUTH_SEARCH_INTERVAL = 6.1  # seconds; GitHub allows 10 unauthenticated searches a minute
@@ -20,6 +33,10 @@ _sleep = time.sleep
 _last_search = 0.0
 _authenticated = None
 _last_error = ""
+_rate_limited = False
+_skipped_repos = set()
+_skipped_searches = 0
+_REPO_PATH_RE = re.compile(r"repos/([^/]+/[^/]+)")
 
 # William 2026-11-13: anything Microsoft posts is the absolute last resort, so the scout never
 # surfaces it unless he asks by hand (inbox). GitHub and LinkedIn are Microsoft-owned.
@@ -75,14 +92,131 @@ def last_error() -> str:
     return _last_error
 
 
+def rate_limited() -> bool:
+    return _rate_limited
+
+
+def skipped() -> tuple:
+    """(repos, searches) this run couldn't look at because the rate limit was used up."""
+    return len(_skipped_repos), _skipped_searches
+
+
+def _note_skip(args: list) -> None:
+    global _skipped_searches
+    path = next((a for a in args[1:] if "/" in a and not a.startswith("Accept")), "")
+    m = _REPO_PATH_RE.match(path)
+    if m:
+        _skipped_repos.add(m.group(1).lower())
+    elif path.startswith("search/"):
+        _skipped_searches += 1
+
+
+def _limit_hit(why: str) -> None:
+    global _rate_limited, _last_error
+    _rate_limited = True
+    _last_error = _clean_error("rate-limited: " + why)
+
+
+def _parse(args: list):
+    """gh api argv as scout builds it -> (path, query params, extra headers); None if unknown."""
+    if not args or args[0] != "api":
+        return None
+    path, params, headers, i = None, [], {}, 1
+    while i < len(args):
+        a = args[i]
+        if a in ("-X", "-f", "-H"):
+            if i + 1 >= len(args):
+                return None
+            v = args[i + 1]
+            if a == "-X" and v != "GET":
+                return None
+            if a == "-f":
+                k, sep, val = v.partition("=")
+                if not sep:
+                    return None
+                params.append((k, val))
+            if a == "-H":
+                k, sep, val = v.partition(":")
+                if not sep:
+                    return None
+                headers[k.strip()] = val.strip()
+            i += 2
+        elif a.startswith("-") or path is not None:
+            return None
+        else:
+            path = a
+            i += 1
+    if not path or path.startswith("/") or ".." in path or "://" in path:
+        return None
+    return path, params, headers
+
+
+def _anon(args: list) -> tuple:
+    """The same call as `gh api`, made anonymously: (0, body) on 2xx; (1, error body) otherwise,
+    with the HTTP status in the body's "status" the way gh prints it."""
+    global _last_error
+    p = _parse(args)
+    if p is None:
+        _last_error = "anonymous GitHub: unsupported gh api call"
+        return 1, ""
+    path, params, headers = p
+    url = API + urllib.parse.quote(path, safe="/-_.~") + (
+        "?" + urllib.parse.urlencode(params) if params else "")
+    hdrs = {"Accept": "application/vnd.github+json", "User-Agent": "uj-repo-scout",
+            "X-GitHub-Api-Version": "2022-11-28"}
+    hdrs.update(headers)
+    try:
+        with urllib.request.urlopen(urllib.request.Request(url, headers=hdrs),
+                                    timeout=ANON_TIMEOUT) as r:
+            body = r.read(BODY_CAP + 1)
+    except urllib.error.HTTPError as e:
+        try:
+            raw = e.read(65536).decode("utf-8", "replace")
+        except OSError:
+            raw = ""
+        try:
+            err = json.loads(raw)
+        except ValueError:
+            err = None
+        if not isinstance(err, dict):
+            err = {"message": raw[:200]}
+        err.setdefault("status", str(e.code))
+        msg = str(err.get("message", ""))
+        if e.code in (403, 429) and (e.headers.get("x-ratelimit-remaining") == "0"
+                                     or "rate limit" in msg.lower()):
+            _limit_hit(f"HTTP {e.code}: {msg}")
+        else:
+            _last_error = _clean_error(f"HTTP {e.code}: {msg}")
+        return 1, json.dumps(err)
+    except (urllib.error.URLError, OSError, ValueError) as e:
+        _last_error = _clean_error(f"anonymous GitHub: {type(e).__name__}")
+        return 1, ""
+    if len(body) > BODY_CAP:
+        _last_error = "anonymous GitHub: response too large"
+        return 1, ""
+    _last_error = ""
+    return 0, body.decode("utf-8", "replace")
+
+
 def _gh(args: list) -> tuple:
     global _last_error
+    if _rate_limited:
+        _note_skip(args)   # no network, no retry: the next run carries on
+        return 1, ""
+    if not is_authenticated():
+        rc, out = _anon(args)
+        if _rate_limited:
+            _note_skip(args)
+        return rc, out
     try:
         r = subprocess.run(["gh", *args], capture_output=True, text=True, timeout=30)
     except (OSError, subprocess.TimeoutExpired) as e:
         _last_error = _clean_error(str(e))
         return 1, str(e)
     _last_error = _clean_error(r.stderr or "") if r.returncode != 0 else ""
+    if r.returncode != 0 and "rate limit" in (r.stderr or "").lower():
+        _limit_hit(_last_error)
+        _note_skip(args)
     return r.returncode, r.stdout
 
 

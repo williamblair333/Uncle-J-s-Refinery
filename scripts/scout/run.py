@@ -226,8 +226,10 @@ def step_evaluate(paths, deps, inv, answers, queue):
         skill_path = pick_eval_skill(facts)
         skill = skill_path.read_text(encoding="utf-8") if skill_path.exists() else ""
         store.log(paths, f"evaluate: {facts.full_name} using {skill_path.parent.name}")
-        ev = deps.ask(judge.eval_prompt(inv, facts, deps.readme(facts.full_name), skill),
-                      judge.validate_eval)
+        rd = deps.readme(facts.full_name)
+        if gh.rate_limited():
+            return  # never judge on a README the rate limit blanked; next run carries on
+        ev = deps.ask(judge.eval_prompt(inv, facts, rd, skill), judge.validate_eval)
         if ev is None:
             store.log(paths, f"evaluate: no valid judgment for {facts.full_name}")
             continue
@@ -255,8 +257,10 @@ def step_inbox(paths, deps, inv, answers, queue, pending):
             continue
         if store.is_known(answers, facts.id) or facts.id in _queued_ids(queue, pending):
             continue
-        j = deps.ask(judge.pick_prompt(inv, INBOX_CATEGORY, [facts],
-                                       {facts.full_name: deps.readme(facts.full_name)}),
+        rd = deps.readme(facts.full_name)
+        if gh.rate_limited():
+            return
+        j = deps.ask(judge.pick_prompt(inv, INBOX_CATEGORY, [facts], {facts.full_name: rd}),
                      judge.validate_pick)
         if j is None:
             store.log(paths, f"inbox: no valid judgment for {name}; retry next run")
@@ -289,10 +293,14 @@ def step_watchlist(paths, deps, inv, answers, queue, pending):
         if not released or released <= e.get("answered_at", ""):
             continue
         facts = deps.facts(e["full_name"])
+        rd = deps.readme(facts.full_name) if facts is not None else ""
+        if gh.rate_limited():
+            e.pop("watch_checked", None)  # the release was seen but not judged: next run retries
+            return
         if facts is None:
             continue
         j = deps.ask(judge.pick_prompt(inv, "new release since William's maybe", [facts],
-                                       {facts.full_name: deps.readme(facts.full_name)}),
+                                       {facts.full_name: rd}),
                      judge.validate_pick)
         if j is None:
             e.pop("watch_checked", None)  # retry next run
@@ -321,20 +329,26 @@ def step_discover(paths, deps, inv, answers, queue, pending):
             if f.id not in seen:
                 seen.add(f.id)
                 results.append(f)
+    if gh.rate_limited():
+        return  # partial results: leave the category due so the next run searches it whole
     if not results:
         err = gh.last_error()
         store.log(paths, f"discover: no search results for '{cat['name']}' ({err or 'gh down?'})")
         return
-    rotation[cat["name"]] = _ts(deps.now)
-    store.save_json(paths.rotation, rotation)
     taken = _queued_ids(queue, pending)
     cands = [f for f in results if not store.is_known(answers, f.id) and f.id not in taken
              and not already_have(f.full_name, inv)]
     cands = sorted(cands, key=lambda f: -f.stars)[:5]
     if not cands:
+        rotation[cat["name"]] = _ts(deps.now)
+        store.save_json(paths.rotation, rotation)
         store.log(paths, f"discover: '{cat['name']}' had nothing new")
         return
     readmes = {f.full_name: deps.readme(f.full_name) for f in cands}
+    if gh.rate_limited():
+        return  # category stays due
+    rotation[cat["name"]] = _ts(deps.now)
+    store.save_json(paths.rotation, rotation)
     j = deps.ask(judge.pick_prompt(inv, cat["name"], cands, readmes), judge.validate_pick)
     if not j or not j["pick"] or not j["fit"]:
         store.log(paths, f"discover: '{cat['name']}' no pick")
@@ -378,6 +392,8 @@ def step_top(paths, deps, inv, answers, queue, pending):
         store.log(paths, "top: nothing new")
         return
     readmes = {f.full_name: deps.readme(f.full_name) for f in cands} if snap else {}
+    if gh.rate_limited():
+        return  # snapshot kept: these entries are judged next run
     j = deps.ask(judge.pick_prompt(inv, TOP_CATEGORY, cands, readmes), judge.validate_pick)
     if j is None:
         store.log(paths, f"top: no valid judgment for {len(cands)}; retry next run")
@@ -535,6 +551,8 @@ def _run(paths: store.Paths, deps: Deps, inv: str) -> None:
                      ("discover", lambda: step_discover(paths, deps, inv, answers, queue,
                                                         pending)),
                      ("top", lambda: step_top(paths, deps, inv, answers, queue, pending))):
+        if gh.rate_limited() and name != "handoffs":
+            continue  # GitHub said stop: no more calls this run, not even a retry
         try:
             fn()
         except Exception as e:  # noqa: BLE001
@@ -545,6 +563,10 @@ def _run(paths: store.Paths, deps: Deps, inv: str) -> None:
     except Exception as e:  # noqa: BLE001
         store.log(paths, f"send failed: {type(e).__name__}: {e}")
     save()
+    if gh.rate_limited():
+        repos, searches = gh.skipped()
+        store.log(paths, f"rate-limited, {repos} repos left ({searches} searches skipped); "
+                         "stopped cleanly, the next run carries on")
 
 
 def seed(paths: store.Paths, deps: Deps, inv: str, force=False) -> bool:
