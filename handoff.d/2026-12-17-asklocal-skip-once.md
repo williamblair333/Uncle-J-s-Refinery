@@ -1,0 +1,1 @@
+- ask_local no-NVIDIA skip now logged once (same as the dreaming skip). No manual step.

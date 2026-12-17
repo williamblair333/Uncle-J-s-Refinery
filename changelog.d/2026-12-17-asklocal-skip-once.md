@@ -1,0 +1,1 @@
+- `install.sh`: the ask_local "no NVIDIA" skip is logged to state/install-skipped.log once, not on every run (`warn --once`).
