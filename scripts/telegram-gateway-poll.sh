@@ -18,20 +18,35 @@ CLAUDE_BIN="${CLAUDE_BIN:-$(command -v claude 2>/dev/null || echo "claude")}"
 
 log() { printf '[%s] %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*" >> "$LOG_FILE"; }
 
-source "$SCRIPT_DIR/lib/uj_paths.sh"
-if ! uj_paths "$PROJ_ROOT" 2>/dev/null; then
-  log "Invalid UJ_SECRETS_FILE or UJ_STATE_DIR — expected non-empty absolute paths."
-  exit 1
+# Gateway state is fixed under PROJ_ROOT. Ignore UJ_STATE_DIR entirely.
+ENV_FILE="$PROJ_ROOT/.env"
+if [[ -v UJ_SECRETS_FILE ]]; then
+  ENV_FILE="$UJ_SECRETS_FILE"
+  if ! python3 -c '
+import os, stat, sys
+path = sys.argv[1]
+info = os.lstat(path)
+sys.exit(not (os.path.isabs(path) and stat.S_ISREG(info.st_mode)
+              and info.st_uid in (0, os.geteuid()) and not info.st_mode & 0o022))
+' "$ENV_FILE" 2>/dev/null; then
+    log "Invalid UJ_SECRETS_FILE — expected an absolute, trusted regular file."
+    exit 1
+  fi
+  set -a
+  source "$ENV_FILE"
+  set +a
+elif [[ -f "$ENV_FILE" ]]; then
+  set -a && source "$ENV_FILE" && set +a
 fi
-ENV_FILE="$UJ_SECRETS"
-[[ -f "$ENV_FILE" ]] && set -a && source "$ENV_FILE" && set +a
 
+# Only the gateway user (agent) writes the work tree. TOCTOU races with
+# another writer changing that tree between validation and use are out of scope.
 if [[ -v QF_TELEGRAM_WORK_ROOT ]]; then
   if [[ "$QF_TELEGRAM_WORK_ROOT" != /* || ! -d "$QF_TELEGRAM_WORK_ROOT" ]]; then
     log "QF_TELEGRAM_WORK_ROOT must be an absolute path to an existing directory."
     exit 1
   fi
-  if ! python3 -c '
+  if ! resolved_work_root=$(python3 -c '
 import sys
 from pathlib import Path
 project, work = map(Path, sys.argv[1:])
@@ -43,9 +58,12 @@ except (OSError, RuntimeError):
     sys.exit("Cannot resolve QF_TELEGRAM_WORK_ROOT or PROJ_ROOT")
 if project == work or project in work.parents or work in project.parents:
     sys.exit("QF_TELEGRAM_WORK_ROOT must be separate from PROJ_ROOT (no nesting)")
-' "$PROJ_ROOT" "$QF_TELEGRAM_WORK_ROOT" 2>>"$LOG_FILE"; then
+print(work, end="/")
+' "$PROJ_ROOT" "$QF_TELEGRAM_WORK_ROOT" 2>>"$LOG_FILE"); then
     exit 1
   fi
+  # Preserve trailing newlines in directory names through command substitution.
+  export QF_TELEGRAM_WORK_ROOT=${resolved_work_root%/}
 fi
 
 # Exit cleanly if credentials are missing
@@ -116,7 +134,8 @@ bot_token = os.environ['TELEGRAM_BOT_TOKEN']
 chat_id   = os.environ['TELEGRAM_CHAT_ID']
 
 proj_root      = sys.argv[1]
-work_root      = os.environ.get("QF_TELEGRAM_WORK_ROOT", proj_root)
+work_override  = os.environ.get("QF_TELEGRAM_WORK_ROOT")
+work_root      = work_override or proj_root
 claude_bin     = sys.argv[2]
 current_offset = int(sys.argv[3])
 log_file       = sys.argv[4]
@@ -268,6 +287,14 @@ def install_skill(draft_path, skill_name, scope):
         raise ValueError(f"Unsafe skill name rejected: {skill_name!r}")
     subdir = 'global-skills' if scope == 'global' else 'skills'
     skill_dir = os.path.join(work_root, subdir, skill_name)
+    if work_override:
+        component = work_root
+        for part in os.path.relpath(skill_dir, work_root).split(os.sep):
+            component = os.path.join(component, part)
+            if os.path.islink(component):
+                raise ValueError("refusing a symlink in the skill path")
+        if os.path.commonpath([work_root, os.path.realpath(skill_dir)]) != work_root:
+            raise ValueError("refusing a skill outside the work root")
     link = os.path.join(os.path.expanduser('~/.claude/skills'), skill_name)
     # Refuse every destructive collision BEFORE writing anything: an existing skill
     # dir whose SKILL.md differs from the draft (copy2 used to overwrite it — a draft
@@ -439,14 +466,21 @@ for update in updates:
         tg_send("ℹ️ <b>Security notice</b>: a message from your chat was blocked by the injection filter. Check your Telegram account if unexpected.")
         continue
 
+    agent, routed_text = route_message(text, AGENTS)
+    agent_name = agent.get("name", "unknown")
+    agent_sp = agent.get("system_prompt", "restricted")
+    configured_cwd = agent.get("cwd", "/tmp")
+    if work_override and agent_sp != "restricted" and configured_cwd not in (".", ""):
+        log(f"Refusing elevated agent={agent_name} cwd outside QF_TELEGRAM_WORK_ROOT")
+        continue
+
     work_spool = os.environ.get("TG_WORK_SPOOL_DIR")
     if work_spool is not None:
-        routed_agent, prompt = route_message(text, AGENTS)
-        if routed_agent.get("prefix") == "/work":
+        if agent.get("prefix") == "/work":
             try:
                 from work_spool import enqueue
 
-                job_id = enqueue(work_spool, from_chat, msg.get("message_id"), prompt)
+                job_id = enqueue(work_spool, from_chat, msg.get("message_id"), routed_text)
             except (ImportError, OSError, ValueError, RuntimeError) as error:
                 log(f"/work queue refused ({type(error).__name__})")
                 tg_send("⚠️ Could not queue /work. Check the gateway log.")
@@ -580,11 +614,7 @@ for update in updates:
         "Say nothing else. Do not explain. Do not apologize."
     )
 
-    # Route message to the appropriate agent based on prefix
-    agent, routed_text = route_message(text, AGENTS)
-    agent_name = agent.get("name", "unknown")
-    agent_cwd  = resolve_cwd(agent.get("cwd", "/tmp"), work_root)
-    agent_sp   = agent.get("system_prompt", "restricted")
+    agent_cwd = resolve_cwd(configured_cwd, work_root)
 
     # R5: always log which agent handles the message
     if agent_name == "work":

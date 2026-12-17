@@ -24,6 +24,7 @@ def test_external_token(gateway, tmp_path):
     env = gateway[3]
     env.pop("TELEGRAM_BOT_TOKEN")
     credentials = tmp_path / "credentials"
+    credentials.touch(mode=0o600)
     credentials.write_text("TELEGRAM_BOT_TOKEN=123:external\n")
     env["UJ_SECRETS_FILE"] = str(credentials)
     result = run(gateway, "telegram-gateway-poll.sh")
@@ -31,10 +32,39 @@ def test_external_token(gateway, tmp_path):
     assert "123:external/getUpdates" in (tmp_path / "calls").read_text()
 
 
+@pytest.mark.parametrize("case", ["missing", "directory", "link", "group", "world"])
+def test_invalid_credentials_with_inherited_token(gateway, tmp_path, case):
+    root, _, _, env = gateway
+    path = tmp_path / "credentials"
+    if case == "directory":
+        path.mkdir()
+    elif case == "link":
+        target = tmp_path / "original"
+        target.touch(mode=0o600)
+        path.symlink_to(target)
+    elif case != "missing":
+        path.touch()
+        path.chmod(0o620 if case == "group" else 0o602)
+    env["UJ_SECRETS_FILE"] = str(path)
+    offset = root / "state/telegram-gateway-offset.txt"
+    offset.write_text("17\n")
+    assert run(gateway, "telegram-gateway-poll.sh").returncode == 1
+    assert not (tmp_path / "calls").exists()
+    assert offset.read_text() == "17\n"
+    line, = (root / "state/telegram-gateway.log").read_text().splitlines()
+    assert "UJ_SECRETS_FILE" in line
+
+
+@pytest.mark.parametrize("value", ["relative", ""])
+def test_ignored_state_dir(gateway, tmp_path, value):
+    gateway[3]["UJ_STATE_DIR"] = value
+    assert run(gateway, "telegram-gateway-poll.sh").returncode == 0
+    assert "/getUpdates" in (tmp_path / "calls").read_text()
+
+
 def test_missing_credentials(gateway, tmp_path):
     env = gateway[3]
     env.pop("TELEGRAM_BOT_TOKEN")
-    env["UJ_SECRETS_FILE"] = str(tmp_path / "missing")
     assert run(gateway, "telegram-gateway-poll.sh").returncode == 0
     assert not (tmp_path / "calls").exists()
     assert "Missing TELEGRAM" in (gateway[0] / "state/telegram-gateway.log").read_text()
@@ -74,6 +104,32 @@ def test_agent_cwd(gateway, target):
     poll(gateway, prompt="hello" if target == "default" else "/work hello", enabled=False)
     expected = {"runner": root, "work": work, "default": Path("/tmp")}
     assert Path(env["CLAUDE_LOG"]).read_text().split("\0")[0] == str(expected[target])
+
+
+@pytest.mark.parametrize("cwd", ["/somewhere", ".."])
+def test_refuse_elevated_cwd(gateway, cwd):
+    root, _, clone, env = gateway
+    env["QF_TELEGRAM_WORK_ROOT"] = str(clone)
+    config = root / "config/telegram-agents.toml"
+    config.write_text(config.read_text().replace('= "."', f'= "{cwd}"'))
+    Path(env["GATEWAY_LOG"]).touch()
+    poll(gateway, enabled=False)
+    assert not Path(env["CLAUDE_LOG"]).exists()
+    assert "Refusing elevated" in (root / "state/telegram-gateway.log").read_text()
+
+
+@pytest.mark.parametrize("scope,folder", [("global", "global-skills"), ("project", "skills")])
+def test_promote_symlink(gateway, scope, folder):
+    root, _, clone, env = gateway
+    env["QF_TELEGRAM_WORK_ROOT"] = str(clone)
+    (root / folder).mkdir()
+    (clone / folder).symlink_to(root / folder)
+    draft = root / "state/skill-drafts/abcdef-skill-draft.md"
+    draft.parent.mkdir()
+    draft.write_text("---\nname: sample\n---\nHello\n")
+    poll(gateway, prompt=f"promote abcdef {scope}", enabled=False)
+    assert not list((root / folder).iterdir())
+    assert draft.exists()
 
 
 @pytest.mark.parametrize("scope,folder", [("global", "global-skills"), ("project", "skills")])

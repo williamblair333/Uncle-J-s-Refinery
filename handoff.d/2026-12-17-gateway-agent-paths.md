@@ -5,3 +5,4 @@
 - Open: q125 makes an unset `QF_TELEGRAM_WORK_ROOT` fail closed, once X2a's check-run passes.
 - Until X2a lands, stack-alert approve taps don't reach agent's poller. Bill's gateway writes the
   callback under `/opt/proj`. Do upgrades by hand.
+- Review fixes landed on #776: a set `UJ_SECRETS_FILE` must be a trusted regular file; symlinks under the work root are refused for promote.
