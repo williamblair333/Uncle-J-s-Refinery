@@ -524,6 +524,8 @@ Restart Claude Code to load the restored hook settings.
 
 Have Bash, Python 3, crontab, Git for the auto-maintenance check, and nice and ionice for the scheduled command. The installer requires journalctl with a persistent journal and JSON boot listing (systemd 251 or newer). The runner needs two boots in the journal and a readable user crontab.
 
+**As `agent` (q128):** no journal access is needed. It reads the boot time from `/proc/stat` (`btime`), the boot id from `/proc/sys/kernel/random/boot_id`, and its own per-boot heartbeat files. Inputs: agent's runner checkout, which has this script, and agent's crontab. William installs the two lines with `bash ~/qfq128` (check, apply and rollback).
+
 #### Install
 
 Run `bash features/cron-catchup/install.sh`. The helper writes a marker on its own line followed by the entry below. The installer expands the user’s home and checkout paths. There are no install-cron or print-cron options.
@@ -533,17 +535,36 @@ Run `bash features/cron-catchup/install.sh`. The helper writes a marker on its o
 @reboot sleep 120 && PATH=<home>/.local/bin:/usr/local/bin:/usr/bin:/bin nice -n 10 ionice -c3 python3 <checkout>/scripts/cron_catchup.py >> <checkout>/state/cron-catchup.log 2>&1
 ```
 
+**As `agent`:** `bash ~/qfq128 apply` adds these two exact lines to agent's crontab, with `<runner>` being agent's runner checkout and `<HOME>` agent's home:
+
+```cron
+@reboot sleep 300 && python3 <runner>/scripts/cron_catchup.py --gap-source heartbeat --heartbeat-dir <HOME>/.local/state/cron-catchup/heartbeat --state-dir <HOME>/.local/state/cron-catchup >> <HOME>/.local/state/cron-catchup.log 2>&1
+*/5 * * * * python3 <runner>/scripts/cron_catchup.py --touch-heartbeat --heartbeat-dir <HOME>/.local/state/cron-catchup/heartbeat
+```
+
 #### Configure
 
 `--dry-run` defaults to false and previews without replaying commands or recording the boot as caught up. The installer’s `--uninstall` defaults to off. The runner reads no individual environment variable or separate config file. The installer uses `HOME` for the cron executable search path and supplies no fallback. The crontab selects jobs with fixed numerical minutes and hours, wildcard day-of-month and month, and either wildcard or numerical weekdays. Each eligible job runs once for its latest due time inside the downtime gap, in due-time order. The off-switch file can exclude individual jobs. Auto-maintenance requires main and no tracked changes.
+
+Agent mode options:
+- `--gap-source heartbeat` (the default is `journal`).
+- `--heartbeat-dir` (default `~/.local/state/cron-catchup/heartbeat`).
+- `--state-dir`, which keeps the state and lock out of the runner checkout.
+- `--touch-heartbeat`, for the `*/5` line.
+
+In both modes, `runner-update` jobs run first. A job whose own lock is held (auto-maintain `state/uv-lock.lock`, scout `state/scout-run.lock`) is skipped and logged. State is saved after every job, so a crashed run resumes without repeating finished jobs.
 
 #### Verify
 
 Run `python3 scripts/cron_catchup.py --dry-run`. It prints `[{stamp()}] down {start:%F %T} -> {end:%F %T}`, then `nothing missed` or rows such as `would run {job.name} (due {due:%F %H:%M})`. Successful install prints `    OK  Runs 2 min after each boot`. Runner exit 0 covers successful runs and previews, 1 covers replay failures or timeouts, and 2 covers argument errors. Journal or crontab errors can raise an exception and fail the run.
 
+**As `agent`:** `python3 scripts/cron_catchup.py --gap-source heartbeat --heartbeat-dir ~/.local/state/cron-catchup/heartbeat --state-dir ~/.local/state/cron-catchup --dry-run`. It prints the gap, or `no heartbeat from an earlier boot`. After an overnight shutdown, `~agent/.local/state/cron-catchup.log` shows `down ... -> ...` and the replayed jobs.
+
 #### Undo
 
 Run `bash features/cron-catchup/install.sh --uninstall`. It removes both the marker and command and prints `    OK  Cron entry removed. state/cron-catchup.* are kept.` There is no dedicated off-switch tag for the boot entry. Delete the log and lock only when idle. Keep `state/cron-catchup.json` to preserve the boot marker, since deleting it allows another live invocation to replay jobs this boot. Undo any replayed job’s changes using that job’s own procedure.
+
+**As `agent`:** `bash ~/qfq128 rollback` removes exactly the two lines. Keep `~/.local/state/cron-catchup/cron-catchup.json` for this boot's marker. The heartbeat directory can be deleted once the lines are gone.
 
 ## gitea_pr
 
