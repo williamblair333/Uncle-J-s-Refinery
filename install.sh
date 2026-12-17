@@ -513,7 +513,7 @@ if (( ! SKIP_OPTIONAL )); then
     step "Starting ask_local's backend (config/ask_local.env; default Ollama)"
 fi
 if (( ! SKIP_OPTIONAL )) && ! has_nvidia_display; then
-    warn "ask_local skipped: no NVIDIA hardware detected" "manual: run ask-local-up.sh on an NVIDIA host"
+    warn "ask_local skipped: no NVIDIA hardware detected" "manual: run ask-local-up.sh on an NVIDIA host" --once
 elif (( ! SKIP_OPTIONAL )) && ! nvidia-smi >/dev/null 2>&1; then
     warn "NVIDIA hardware detected but nvidia-smi failed" "manual: repair the NVIDIA driver, then run bash \"$STACK_ROOT/scripts/ask-local-up.sh\""
 elif [ "$SKIP_OPTIONAL" -eq 0 ] && has docker; then

@@ -83,6 +83,27 @@ def test_install_dreaming_skip(tmp_path, state):
         assert not lines
 
 
+def test_install_ask_local_no_nvidia_skip_once(tmp_path):
+    (tmp_path / "lib").symlink_to(ROOT / "lib")
+    fake_pci(tmp_path, "0x030200", vendor="0x1002")
+    src = (ROOT / "install.sh").read_text()
+    script = src.split("# ── Self-update Phase A")[0].replace('${BASH_SOURCE[0]}', '$0')
+    script += '\ndocker() { :; }\nSYSFS_ROOT=$HOME/sys\nlspci() { :; }\nnvidia-smi() { return 127; }\n'
+    script += src[src.index("# --- 5a-2"):src.index("# --- 5b.")]
+    script = script.replace('source "$STACK_ROOT/lib/nvidia.sh"', isolated_nvidia())
+    path = tmp_path / "state/install-skipped.log"
+    path.parent.mkdir()
+    path.write_text("previous run\n")
+    warning = "ask_local skipped: no NVIDIA hardware detected"
+    for _ in range(2):
+        result = run(tmp_path, script, "--yes")
+        assert result.returncode == 0, result.stderr
+        assert warning in result.stderr
+    lines = path.read_text().splitlines()
+    assert "previous run" in lines
+    assert sum(warning in line for line in lines) == 1
+
+
 def test_failure_summary_preserves_previous_runs(tmp_path):
     (tmp_path / "lib").symlink_to(ROOT / "lib")
     (tmp_path / "state").mkdir()
