@@ -1,0 +1,111 @@
+#!/usr/bin/env python3
+"""Say what the QF finish plan has let slip (BACKLOG q123, STANDARDS qf-critical-path).
+
+Reads review/quality-framework/FINISH-PLAN.md and prints:
+  MISSING / STALE   the plan is absent, or last edited more than 24 h ago
+  OVERDUE           a dated row whose day has passed and is not marked DONE
+  TODAY             the William steps dated today
+  NEXT              the next undone row, when nothing is due today
+
+Plan rows are markdown table rows whose first cell is a day: `| 12-17 | step | unblocks |`
+(MM-DD or YYYY-MM-DD). A row counts as done when it contains DONE, a check mark or
+strikethrough. Exit 1 when anything is MISSING, STALE or OVERDUE, else 0.
+--hook: print nothing when the plan's folder doesn't exist (a host without QF), and always exit 0.
+"""
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+from pathlib import Path
+import re
+import sys
+import time
+
+DEFAULT_PLAN = Path(__file__).resolve().parents[1] / "review/quality-framework/FINISH-PLAN.md"
+STALE_HOURS = 24
+DAY_RE = re.compile(r"^(?:(\d{4})-)?(\d{2})-(\d{2})$")
+# Upper-case DONE only, so step text like "once MC is done" is not a mark; "NOT DONE" is not done.
+DONE_RE = re.compile(r"(?<!NOT )\bDONE\b|✅|✓|~~|\[[xX]\]")
+
+
+def _row_date(cell: str, today: dt.date) -> dt.date | None:
+    m = DAY_RE.match(cell.strip())
+    if not m:
+        return None
+    year, month, day = m.group(1), int(m.group(2)), int(m.group(3))
+    if year:
+        try:
+            return dt.date(int(year), month, day)
+        except ValueError:
+            return None
+    # No year: take the year that puts the day closest to today (on 12-30, 01-02 is next year).
+    options = []
+    for y in (today.year - 1, today.year, today.year + 1):
+        try:
+            options.append(dt.date(y, month, day))
+        except ValueError:  # 02-29 outside a leap year
+            pass
+    if not options:
+        return None
+    return min(options, key=lambda d: abs((d - today).days))
+
+
+def parse_rows(text: str, today: dt.date) -> list[tuple[dt.date, str, bool]]:
+    rows = []
+    for line in text.splitlines():
+        s = line.strip()
+        if "|" not in s:
+            continue
+        cells = [c.strip() for c in s.strip("|").split("|")]
+        day = _row_date(cells[0], today)
+        if day is None:
+            continue
+        step = cells[1] if len(cells) > 1 else ""
+        rows.append((day, step, bool(DONE_RE.search(s))))
+    return rows
+
+
+def check(plan: Path, today: dt.date, now: float) -> tuple[list[str], bool]:
+    if not plan.exists():
+        return [f"QF FINISH-PLAN MISSING: {plan} (write the dated critical path before other work)"], True
+    lines, bad = [], False
+    age_h = (now - plan.stat().st_mtime) / 3600
+    if age_h > STALE_HOURS:
+        lines.append(f"QF FINISH-PLAN STALE: last edited {age_h:.0f} h ago (>{STALE_HOURS} h); rewrite it")
+        bad = True
+    rows = parse_rows(plan.read_text(encoding="utf-8", errors="replace"), today)
+    for day, step, done in rows:
+        if day < today and not done:
+            lines.append(f"QF FINISH-PLAN OVERDUE: {day:%m-%d} {step} (not marked DONE)")
+            bad = True
+    todays = [(d, s) for d, s, done in rows if d == today and not done]
+    for day, step in todays:
+        lines.append(f"QF FINISH-PLAN TODAY (William): {day:%m-%d} {step}")
+    if not todays:
+        # sorted() is stable: rows on the same day keep the plan's order.
+        future = sorted(((d, s) for d, s, done in rows if d > today and not done), key=lambda r: r[0])
+        if future:
+            lines.append(f"QF FINISH-PLAN NEXT: {future[0][0]:%m-%d} {future[0][1]} (no William step today)")
+        else:
+            lines.append("QF FINISH-PLAN: no undone rows dated today or later; add the next dated steps")
+    return lines, bad
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("--plan", type=Path, default=DEFAULT_PLAN)
+    ap.add_argument("--today", type=dt.date.fromisoformat, default=None, help="YYYY-MM-DD (tests)")
+    ap.add_argument("--hook", action="store_true", help="silent without a QF folder; always exit 0")
+    a = ap.parse_args(argv)
+    if a.hook and not a.plan.parent.is_dir():
+        return 0
+    try:
+        lines, bad = check(a.plan, a.today or dt.date.today(), time.time())
+    except OSError as e:  # a directory, unreadable file or vanished path: report, never break a hook
+        lines, bad = [f"QF FINISH-PLAN UNREADABLE: {a.plan} ({e.__class__.__name__})"], True
+    print("\n".join(lines))
+    return 0 if a.hook else int(bad)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

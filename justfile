@@ -32,6 +32,10 @@ codex-install *args:
 test *args:
     .venv/bin/python -m pytest -q tests "$@"
 
+# QF finish plan: MISSING/STALE, overdue rows, today's William step (run by the QF heartbeat)
+qf-finish-check:
+    python3 scripts/qf_finish_check.py
+
 # check documented repository paths and recipes
 doc-claims:
     python3 scripts/doc_claims.py --baseline bench/doc-claims-baseline.txt

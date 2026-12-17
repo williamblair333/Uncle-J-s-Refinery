@@ -151,6 +151,12 @@ standards:
     why: unbounded logs fill the disk on the Pi first
     status: partial
     evidence: scripts/rotate_state.py, config/state-rotation.txt (every state log since 2026-12-06), tests/test_rotate_state.py, just rotate-state, cron daily 04:50 logging to state/qf-state-rotation.log. Since 2026-12-06 the jsonl feeds that window readers use (delegate, ask_local, workaround-scan, offload-check) rotate by rename at 5M keeping 6, and their readers (digest, rate limits, offload report) read the .gz archives and a mid-rotation .rotating file (tests/test_rotated_feeds.py). Partial because the other jsonl feeds (self-check, agy-denials, delegate-trouble, ask-gate and smaller ones) are still uncapped until their readers are archive-aware
+  - id: qf-critical-path
+    area: operations
+    bar: Every QF manager session works from a dated critical-path plan (review/quality-framework/FINISH-PLAN.md) that puts William's steps first, and a program says when the plan is missing, stale or late
+    why: a project manager runs to a schedule with the owner's dated steps on the critical path; on 2026-12-16 the manager ran a reactive queue with no finish dates and William asked why there was no plan to finish
+    status: partial
+    evidence: scripts/qf_finish_check.py (tests/test_qf_finish_check.py; just qf-finish-check) prints MISSING/STALE (over 24 h), OVERDUE undone rows and today's William step; a SessionStart hook in .claude/settings.json runs it in the main checkout (silent where review/quality-framework/ is absent, so worktree sessions and clean clones see nothing), and the QF heartbeat runs the recipe. Partial because it warns and never blocks
 ideas:
   - id: nightly-chance-sweep
     idea: Run the local-model chance check (scripts/chance_check.py) overnight on the day's turn ends and send the flags, instead of blocking each stop; at a Stop hook it failed (about 4 of 12 flags real, 32 of 120 calls timed out with the GPU busy)
