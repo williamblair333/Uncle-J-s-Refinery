@@ -34,7 +34,7 @@ Order of checks each run:
      `sketch` and `tool` need no approval.
 5. Merge: POST /repos/{o}/{r}/pulls/{n}/merge with {"Do":"merge","head_commit_id": <sha checked>,
    "delete_branch_after_merge": false}. Treat any non-2xx as "refused" (log status code and Gitea's message,
-   never retry in the same run). 405/409 from protected files is the expected refusal for workflow/.quality PRs.
+   skip the same head for 24 hours). 405/409 from protected files is the expected refusal for workflow/.quality PRs.
 6. At most MAX_MERGES_PER_RUN = 3 merges per run (attempts that Gitea refuses count too).
 Logging: one line per PR decision, `ISO8601 repo#n sha12 tier action reason`, to stdout (journal) and appended to
 `<state>/merge.log`. Exit 0 when the run completed, 1 when any API call failed unexpectedly, 2 on config/token error.
@@ -72,7 +72,10 @@ Steps, each idempotent, all output free of secrets:
 Subcommands: `apply` (default), `check` (read-only: user exists and not admin, token file owner/mode, collaborator
 and whitelist state per repo, timer active, last 5 merge.log lines), `rollback` (disable timer, remove units,
 delete qf-merger's tokens via admin API, remove qf-merger from whitelists and collaborators, move
-/var/lib/ci-qfgate/merge to /var/lib/ci-qfgate/merge-removed-<stamp>; never delete the log).
+`/var/lib/ci-qfgate/merge` to `/var/lib/ci-qfgate/merge-removed-<UTC stamp>` by renaming the whole
+directory with `merge.log` and all other files intact).
+Apply journals mutations in inventory.json and removes collaborator and merge whitelist access
+for repositories dropped since the prior apply.
 Wrapper markers in /home/bill/.local/state/quality-framework/william-run.log: `=== START QFMC <ts>` and
 `=== DONE QFMC rc=<n> (<reason>) <ts>` (pattern: see the existing ~/qfat5 style: tee -a the log, set +x, ulimit -c 0).
 

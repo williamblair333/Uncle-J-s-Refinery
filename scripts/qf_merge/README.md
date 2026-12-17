@@ -22,9 +22,11 @@ chmod 700 ~/qfmc
 ```
 
 Use a simple checkout path without shell or sed metacharacters. Run
-`~/qfmc rollback` to disable, revoke, remove access and remove installed
-files. Rollback uses inventory.json even if the repo list changes. It keeps
-merge.log, the inventory, token metadata, the account and approval settings.
+`bash ~/qfmc rollback` to stop the service, remove units, revoke tokens,
+remove access and archive the entire state directory. Rollback uses
+inventory.json even if the repo list changes. The account and approval
+settings remain. Apply records completed changes in the inventory and
+removes collaborator and merge whitelist access for dropped repositories.
 Reapplying rotates the password and revokes older qf-merge- tokens after
 verifying the new token. For a temporary pause create
 `/var/lib/ci-qfgate/merge/STOP` with sudo and remove it to resume.
@@ -48,8 +50,10 @@ verifying the new token. For a temporary pause create
    Install qf_merge.py, config/qf-drift-repos.txt and config/qf-gate-contexts.txt
    there and deploy/qf-merge.{service,timer} in /etc/systemd/system, all
    root:root 0644. Undo after stopping by removing just those two units,
-   reloading systemd and removing the installed token, code and config.
-   Preserve merge.log. Verify GET /api/v1/user with the installed token
+   reloading systemd and revoking tokens. Rename the entire state directory
+   with `sudo mv -T /var/lib/ci-qfgate/merge /var/lib/ci-qfgate/merge-removed-$(date -u +%Y%m%d%H%M%S%6N)`.
+   Keep all files including merge.log inside the archive.
+   Verify GET /api/v1/user with the installed token
    returns qf-merger before revoking older qf-merge- tokens.
 5. In each listed repository's collaborator settings grant qf-merger
    Write. Bare names belong to bill. Remove that grant to undo.
@@ -126,5 +130,6 @@ merge allowlist and approvals for each repo, and the timer state. It also prints
 
 `bash ~/qfmc rollback`. It stops and removes the timer and units, revokes qf-merger's tokens, and removes qf-merger
 from the collaborators and merge allowlists. The repos come from the install inventory. It moves
-`/var/lib/ci-qfgate/merge` to `merge-removed-<stamp>`, keeping `merge.log`. It exits non-zero and lists anything
+`/var/lib/ci-qfgate/merge` to `/var/lib/ci-qfgate/merge-removed-<UTC stamp>`, keeping `merge.log`
+and all other files inside the archive. It exits non-zero and lists anything
 left over. The qf-merger account itself stays: delete it by hand in Site Administration if wanted.

@@ -248,9 +248,8 @@ def run(token, repos, gates, log):
                     else:
                         message = data.get("message", "") if isinstance(data, dict) else ""
                         log(f"{prefix} refused {code} {message}")
-                        if code in (405, 409):
-                            refused.update(key, sha)
-                        else:
+                        refused.update(key, sha)
+                        if code not in (405, 409):
                             errors = 1
                 except CountMismatch:
                     log(prefix + " skip inconsistent total_count")
