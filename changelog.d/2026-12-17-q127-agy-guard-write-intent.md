@@ -10,3 +10,4 @@
   write-checked as a whole unless every simple command in it is known read-only (cat, head, tail,
   less, wc, stat, diff, cmp, ls, grep/rg without --pre, `sed -n Np`, git log/diff/show/status/
   blame without --output). awk -i inplace, sort -o, tar -x, vim/ex/ed and the like deny again.
+  Review r5 (CI): the Codex guard keeps its own read-only allowlist (_check_command read_only_allowlist=False); an interpreter's script operand is executed, not written, so `python3 scripts/x.py` / `bash install.sh` are allowed (later operands still checked); agy allows file, tree, find and git ls-files without their write options.

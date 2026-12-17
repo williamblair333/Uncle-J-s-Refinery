@@ -437,8 +437,18 @@ def _read_only(words: list[str], nested: str | None) -> bool:
         return (len(args) >= 2 and args[0] == "-n"
                 and re.fullmatch(r"(?:[0-9]+(?:,[0-9]+|,\$)?|\$)?p", args[1]) is not None
                 and all(not arg.startswith("-") for arg in args[2:]))
+    if verb == "file":
+        return not any(arg == "--compile" or re.fullmatch(r"-[a-zA-Z]*C.*", arg) for arg in args)
+    if verb == "tree":
+        return not any(arg.startswith("-o") or arg.partition("=")[0] == "--output" for arg in args)
+    if verb == "find":
+        return not set(args).intersection({
+            "-delete", "-exec", "-execdir", "-ok", "-okdir", "-fprint", "-fprint0", "-fprintf", "-fls",
+        })
     if verb == "git":
-        return bool(args) and args[0] in {"log", "diff", "show", "status", "blame"} and not any(
+        if args[:1] == ["grep"] and any(arg.startswith("-O") for arg in args):
+            return False
+        return bool(args) and args[0] in {"log", "diff", "show", "status", "blame", "ls-files", "grep"} and not any(
             arg.startswith("-o") or arg.partition("=")[0] in {
                 "--output", "--ext-diff", "--textconv", "--open-files-in-pager",
             } for arg in args[1:]
@@ -485,12 +495,28 @@ def _fallback_tokens(cmd: str) -> list[tuple[str, bool]]:
     return [(word, True) for word in re.split(r"""[\s'"\\;&|<>()`]+""", cmd)]
 
 
-def _command_tokens(cmd: str, depth: int = 0) -> list[tuple[str, bool]]:
-    """Pair each shell word with whether it needs a write check."""
+def _script_operand(words: list[str]) -> int | None:
+    if not re.fullmatch(r"python(?:3|\d+\.\d+)?|bash|sh|zsh|dash|ksh|node|perl|ruby",
+                        os.path.basename(words[0])):
+        return None
+    for i, arg in enumerate(words[1:], 1):
+        if not arg.startswith("-") or arg == "-":
+            return i
+        if arg == "--":
+            return i + 1 if i + 1 < len(words) else None
+        if (arg.partition("=")[0] in {"--eval", "--command"}
+                or re.fullmatch(r"-[a-zA-Z]*[ceEm].*", arg)):
+            return None
+    return None
+
+
+def _command_tokens(cmd: str, depth: int = 0, *, read_only_allowlist: bool = True) -> list[tuple[str, bool | None]]:
+    """None marks script operands that stay read-only even in a compound command."""
     if depth > 5:
         return _fallback_tokens(cmd)
     result = []
     words = []
+    positions = []
     redirect = None
     write_intent = False
     for match in SHELL_LEXEME.finditer(cmd):
@@ -505,26 +531,31 @@ def _command_tokens(cmd: str, depth: int = 0) -> list[tuple[str, bool]]:
             result.append((word, target))
             if redirect is None and (words or not re.match(r"[A-Za-z_][A-Za-z_0-9]*=", match["word"])):
                 words.append(word)
+                positions.append(len(result) - 1)
             redirect = None
         elif match["separator"] is not None:
             if not words or _plain_search(words):
                 words.clear()
+                positions.clear()
                 redirect = None
                 continue
             # Substitutions and loops can separate a writer from its operands.
             nested = _nested_command(words)
-            write_intent |= _segment_writes(words) or not _read_only(words, nested)
+            script = _script_operand(words)
+            if script is not None:
+                result[positions[script]] = (words[script], None)
+            write_intent |= _segment_writes(words) or (read_only_allowlist and not _read_only(words, nested))
             if os.path.basename(words[0]) == "sed" and write_intent:
                 for arg in words[1:]:
                     result.extend((part, True) for part in arg.split())
-            if os.path.basename(words[0]) == "git":
+            if os.path.basename(words[0]) in {"git", "tree"}:
                 for arg in words[1:]:
                     if arg.startswith("--output="):
                         result.append((arg.partition("=")[2], True))
                     elif arg.startswith("-o") and len(arg) > 2:
                         result.append((arg[2:], True))
             if nested is not None:
-                tokens = _command_tokens(nested, depth + 1)
+                tokens = _command_tokens(nested, depth + 1, read_only_allowlist=read_only_allowlist)
                 result.extend(tokens)
                 write_intent |= any(write for _, write in tokens)
             # Attached output paths would otherwise be skipped as options.
@@ -535,8 +566,9 @@ def _command_tokens(cmd: str, depth: int = 0) -> list[tuple[str, bool]]:
                     )
                     break
             words.clear()
+            positions.clear()
             redirect = None
-    return [(word, True) for word, _ in result] if write_intent else result
+    return [(word, None if write is None else write or write_intent) for word, write in result]
 
 
 def _check_write_token(
@@ -571,14 +603,15 @@ def _check_command(
     conversation_id: str = "",
     *,
     interactive_only: bool = False,
+    read_only_allowlist: bool = True,
 ) -> str | None:
     """Best-effort shell token check against dropped rules and protected guard/policy paths."""
     code_write = bool(SHELL_CODE_WRITE_HINTS.search(cmd))
     read_rules = [(k, p) for k, p in rules if k == "read_file"]
     write_rules = [(k, p) for k, p in rules if k == "write_file"]
 
-    for idx, (tok, write) in enumerate(_command_tokens(cmd)):
-        tok_write = code_write or write
+    for idx, (tok, write) in enumerate(_command_tokens(cmd, read_only_allowlist=read_only_allowlist)):
+        tok_write = write is not None and (code_write or write)
         of_write = tok.startswith("of=") and len(tok) > 3
         if of_write:
             tok = tok[3:]

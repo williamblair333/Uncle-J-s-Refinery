@@ -6,3 +6,4 @@
   `sed -n p -- -input f`, a nested `sh -c '... > /tmp/x'` escalating the outer command.
   Known gaps of a token guard (docstring): node -e / perl -e with a computed name, git stash pop /
   reset --hard / apply, runtime-built paths. The OS sandbox (agy-jail / bwrap) is the real boundary.
+  r5: verify with `pytest tests/test_codex_install.py tests/test_agy_file_guard.py` (the Codex install test exercises this guard; preflight did not select it).
