@@ -1235,6 +1235,12 @@ Put `uncle-j-repo-scout` in `disabled-features`, or remove agent's cron line, an
 
 ## Telegram work spool
 
+The gateway reads credentials from `UJ_SECRETS_FILE` (an absolute path) or
+`PROJ_ROOT/.env` when unset. Inline `/work` and skill promotion use
+`QF_TELEGRAM_WORK_ROOT` or default to `PROJ_ROOT`. An override must be an
+absolute path to an existing directory separate from the runner, with no
+nesting in either direction and no symlink at the final component.
+
 When `TG_WORK_SPOOL_DIR` is set, the Telegram poller queues sanitized `/work`
 prompts after the existing chat allow-list, age, and rate-limit checks. Telegram
 gets a queue ID. The agent user's timer claims at most one job per run, runs

@@ -9,17 +9,44 @@ if grep -qxF "uncle-j-telegram-gateway" "$PROJ_ROOT/state/disabled-features" 2>/
   printf 'switched off by state/disabled-features (%s)\n' "uncle-j-telegram-gateway"
   exit 0
 fi
+# Keep state under PROJ_ROOT because callback readers resolve it relative to the library.
 OFFSET_FILE="$PROJ_ROOT/state/telegram-gateway-offset.txt"
 LOG_FILE="$PROJ_ROOT/state/telegram-gateway.log"
-ENV_FILE="$PROJ_ROOT/.env"
 
 # Resolve claude binary: env override → PATH
 CLAUDE_BIN="${CLAUDE_BIN:-$(command -v claude 2>/dev/null || echo "claude")}"
 
 log() { printf '[%s] %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*" >> "$LOG_FILE"; }
 
-# Load .env if present
+source "$SCRIPT_DIR/lib/uj_paths.sh"
+if ! uj_paths "$PROJ_ROOT" 2>/dev/null; then
+  log "Invalid UJ_SECRETS_FILE or UJ_STATE_DIR — expected non-empty absolute paths."
+  exit 1
+fi
+ENV_FILE="$UJ_SECRETS"
 [[ -f "$ENV_FILE" ]] && set -a && source "$ENV_FILE" && set +a
+
+if [[ -v QF_TELEGRAM_WORK_ROOT ]]; then
+  if [[ "$QF_TELEGRAM_WORK_ROOT" != /* || ! -d "$QF_TELEGRAM_WORK_ROOT" ]]; then
+    log "QF_TELEGRAM_WORK_ROOT must be an absolute path to an existing directory."
+    exit 1
+  fi
+  if ! python3 -c '
+import sys
+from pathlib import Path
+project, work = map(Path, sys.argv[1:])
+if work.is_symlink():
+    sys.exit("QF_TELEGRAM_WORK_ROOT must not be a symlink")
+try:
+    project, work = project.resolve(strict=True), work.resolve(strict=True)
+except (OSError, RuntimeError):
+    sys.exit("Cannot resolve QF_TELEGRAM_WORK_ROOT or PROJ_ROOT")
+if project == work or project in work.parents or work in project.parents:
+    sys.exit("QF_TELEGRAM_WORK_ROOT must be separate from PROJ_ROOT (no nesting)")
+' "$PROJ_ROOT" "$QF_TELEGRAM_WORK_ROOT" 2>>"$LOG_FILE"; then
+    exit 1
+  fi
+fi
 
 # Exit cleanly if credentials are missing
 if [[ -z "${TELEGRAM_BOT_TOKEN:-}" || -z "${TELEGRAM_CHAT_ID:-}" ]]; then
@@ -89,6 +116,7 @@ bot_token = os.environ['TELEGRAM_BOT_TOKEN']
 chat_id   = os.environ['TELEGRAM_CHAT_ID']
 
 proj_root      = sys.argv[1]
+work_root      = os.environ.get("QF_TELEGRAM_WORK_ROOT", proj_root)
 claude_bin     = sys.argv[2]
 current_offset = int(sys.argv[3])
 log_file       = sys.argv[4]
@@ -163,10 +191,10 @@ def route_message(text, agents):
     return agents[-1], text
 
 
-def resolve_cwd(agent_cwd, proj_root):
-    """Resolve '.' to proj_root; leave absolute paths as-is."""
+def resolve_cwd(agent_cwd, work_root):
+    """Resolve relative agent defaults against the work root."""
     if agent_cwd in (".", ""):
-        return proj_root
+        return work_root
     return agent_cwd
 
 
@@ -239,7 +267,7 @@ def install_skill(draft_path, skill_name, scope):
     if not validate_skill_name(skill_name):
         raise ValueError(f"Unsafe skill name rejected: {skill_name!r}")
     subdir = 'global-skills' if scope == 'global' else 'skills'
-    skill_dir = os.path.join(proj_root, subdir, skill_name)
+    skill_dir = os.path.join(work_root, subdir, skill_name)
     link = os.path.join(os.path.expanduser('~/.claude/skills'), skill_name)
     # Refuse every destructive collision BEFORE writing anything: an existing skill
     # dir whose SKILL.md differs from the draft (copy2 used to overwrite it — a draft
@@ -555,7 +583,7 @@ for update in updates:
     # Route message to the appropriate agent based on prefix
     agent, routed_text = route_message(text, AGENTS)
     agent_name = agent.get("name", "unknown")
-    agent_cwd  = resolve_cwd(agent.get("cwd", "/tmp"), proj_root)
+    agent_cwd  = resolve_cwd(agent.get("cwd", "/tmp"), work_root)
     agent_sp   = agent.get("system_prompt", "restricted")
 
     # R5: always log which agent handles the message
@@ -569,7 +597,7 @@ for update in updates:
     # servers), and a deny list of dangerous built-ins. The trusted /work agent keeps
     # full access. See build_claude_argv() in tg_security.py for the full rationale.
     # --system-prompt REPLACES the default system context; cwd=/tmp (restricted) loads
-    # no project CLAUDE.md, cwd=proj_root (work) loads it normally.
+    # no project CLAUDE.md, cwd=work_root (work) loads it normally.
     claude_argv = build_claude_argv(
         claude_bin, agent_sp, TELEGRAM_SYSTEM_RESTRICTION, tg_history.with_context(routed_text),
     )
