@@ -142,3 +142,25 @@ def test_jobs_using_pytest_or_just_install_pinned_just_on_path():
         ), f"{job_id}: must run `just --version` in a separate later step"
 
     assert matched_jobs, "expected at least one CI job running pytest or just"
+
+
+MAIN_PUSH = "github.event_name == 'push' && github.ref == 'refs/heads/main'"
+
+
+def test_uv_cache_only_main_pushes_save():
+    """2026-12-17: the uv cache may be restored by any run but saved only on a push to main,
+    by exact key. uv caches wheels it built from sdists, which uv.lock hashes don't cover, so
+    a PR-saved entry could feed a later main run (manager review of the CI uv cache PR)."""
+    steps = [s for job in _workflow()["jobs"].values() for s in job.get("steps", [])]
+    uses = [s for s in steps if "uses" in s]
+    for s in uses:
+        name = s["uses"]
+        assert not name.startswith("actions/cache@"), "use actions/cache/restore + /save, not the combined action"
+        if name.startswith("actions/cache/"):
+            assert "restore-keys" not in s.get("with", {}), "exact key only"
+        if name.startswith("actions/cache/save"):
+            assert s.get("if", "").strip() == MAIN_PUSH
+        if name.startswith("astral-sh/setup-uv") and s.get("with", {}).get("enable-cache"):
+            assert str(s["with"].get("save-cache", "")).strip() == "${{ " + MAIN_PUSH + " }}"
+    assert any(s["uses"].startswith("actions/cache/save") for s in uses)
+    assert any(s["uses"].startswith("actions/cache/restore") for s in uses)
