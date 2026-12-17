@@ -157,6 +157,32 @@ WINDOWS_JOBS = (
 )
 
 
+def test_dreaming_cron_missing_by_state():
+    src = _read("healthcheck.sh")
+    jobs = "\n".join(job for job in WINDOWS_JOBS if job != "uncle-j-dreaming")
+    script = """PLATFORM=linux
+feature_disabled() { return 1; }
+dreaming_state() { echo "$state"; }
+scheduled_jobs() { crontab -l; }
+crontab() { echo "$jobs"; }
+"""
+    script += "".join(f'{name}() {{ echo "{name.upper()}: $*"; }}\n'
+                      for name in ("step", "ok", "bad", "warn", "na", "hint", "record_fail"))
+    script += _bash_function(src, "check_crons") + "check_crons\n"
+
+    def check(state):
+        return _run(["bash", "-c", script], env={**os.environ, "state": state, "jobs": jobs}).stdout
+
+    out = check("on")
+    assert "BAD: job missing: uncle-j-dreaming" in out
+    assert "RECORD_FAIL: cron-missing(uncle-j-dreaming)" in out
+    out = check("not-set-up")
+    assert "job missing:" not in out
+    assert "NA: job: uncle-j-dreaming (dreaming not set up on this host)" in out
+    assert "HINT: dreaming not set up on this host (features/dreaming/install.sh)" in out
+    assert "uncle-j-dreaming" not in check("off")
+
+
 def windows_cron_check(health_text, tmp_path):
     fake = tmp_path / "bin"
     calls = tmp_path / "scheduler-calls"
@@ -169,6 +195,7 @@ def windows_cron_check(health_text, tmp_path):
                     for name in ("step", "ok", "bad", "warn", "hint", "record_fail"))
     scheduled = _bash_function(health_text, "scheduled_jobs") if "scheduled_jobs()" in health_text else ""
     script = ("set -o pipefail\nPLATFORM=windows\nREPO_ROOT=/r\nfeature_disabled() { return 1; }\n"
+              + "dreaming_state() { echo on; }\n"
               + stubs + scheduled + _bash_function(health_text, "check_crons") + "check_crons\n")
     env = {**os.environ, "PATH": f"{fake}{os.pathsep}{os.environ['PATH']}",
            "SCHEDULER_CALLS": str(calls), "TASK_LIST": str(jobs)}

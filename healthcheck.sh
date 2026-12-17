@@ -88,6 +88,8 @@ feature_disabled() {
 
 # Dreaming state: "off" (disabled-features has `dreaming` or dreaming.env sets
 # DREAMING_ENABLED=0), "not-set-up" (dreaming.env missing and not off), or "on".
+# install.sh checks only for "not-set-up": no env file and no disabled-features
+# entry. DREAMING_ENABLED can only distinguish "off" from "on" when the file exists.
 dreaming_state() {
     local df="$REPO_ROOT/state/disabled-features"
     local envf="$REPO_ROOT/state/dreaming.env"
@@ -618,7 +620,13 @@ check_crons() {
         uncle-j-memweave-sync
     )
     feature_disabled session-stats || expected+=(uncle-j-session-stats)
-    feature_disabled dreaming      || expected+=(uncle-j-dreaming)
+    case "$(dreaming_state)" in
+        on) expected+=(uncle-j-dreaming) ;;
+        not-set-up)
+            na "job: uncle-j-dreaming (dreaming not set up on this host)"
+            hint "dreaming not set up on this host (features/dreaming/install.sh)"
+            ;;
+    esac
     feature_disabled healthcheck-notify && expected=("${expected[@]/uncle-j-healthcheck-notify}")
 
     # Native pattern match, not `printf | grep -q`: under `set -o pipefail`

@@ -26,6 +26,8 @@ It's modelled on the Dreaming feature Anthropic announced at Code with Claude (M
 bash features/dreaming/install.sh
 ```
 
+Unless explicitly disabled, a host without `state/dreaming.env` reads as "not set up" in healthcheck, even if previously configured. If the file was lost, rerun `bash features/dreaming/install.sh`.
+
 ## Manual trigger
 
 ```bash
