@@ -4,3 +4,4 @@
 - Red at the test commit (make_qfmc.py absent); green next commit.
 - Runbook names make_qfmc.py (open gate).
 - Round 2 (agy review): unique placeholders, show-toplevel and skip-worktree/assume-unchanged refusals, per-file refusal tests, README no-truncate build and repo-list change procedure.
+- Green after the round-2 fix commit.

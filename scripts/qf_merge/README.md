@@ -13,14 +13,13 @@ From the repository root, build the wrapper:
 
 ```bash
 umask 077
-python3 scripts/qf_merge/make_qfmc.py > ~/qfmc
-chmod 700 ~/qfmc
+python3 scripts/qf_merge/make_qfmc.py > ~/qfmc.new && chmod 700 ~/qfmc.new && mv ~/qfmc.new ~/qfmc
 ~/qfmc check
 ~/qfmc apply
 ~/qfmc check
 ```
 
-Use a simple checkout path without shell or sed metacharacters. Run
+Run
 `bash ~/qfmc rollback` to stop the service, remove units, revoke tokens,
 remove access and archive the entire state directory. Rollback uses
 inventory.json even if the repo list changes. The account and approval
@@ -96,7 +95,7 @@ verifying the new token. For a temporary pause create
 Entry points: `scripts/qf_merge/qf_merge.py` (scheduled by `scripts/qf_merge/deploy/qf-merge.timer`, which runs
 `/usr/bin/python3 -I -S /var/lib/ci-qfgate/merge/qf_merge.py` every 2 minutes as `ci-qfgate`),
 `scripts/qf_merge/qfmc.py` and `scripts/qf_merge/qfmc-wrapper.sh` (William's one-time bootstrap, `bash ~/qfmc`), built by
-`scripts/qf_merge/make_qfmc.py` (`python3 scripts/qf_merge/make_qfmc.py > ~/qfmc` from a clean detached worktree).
+`scripts/qf_merge/make_qfmc.py` (`python3 scripts/qf_merge/make_qfmc.py > ~/qfmc.new && chmod 700 ~/qfmc.new && mv ~/qfmc.new ~/qfmc` from a clean detached worktree).
 
 ### Get inputs
 
@@ -122,7 +121,7 @@ protection, runs the protected-file probe, and only then starts `qf-merge.timer`
 - Required contexts come from the repo's `main` branch protection (`status_check_contexts` when `enable_status_check`
   is true) plus any per-repo extras in `config/qf-gate-contexts.txt`. A repo with no `main` protection rule or an
   empty combined set is skipped and never merged.
-- To add or remove a governed repo, edit the list and re-run `bash ~/qfmc`.
+- To add or remove a governed repo, commit and merge the list change, check out a fresh clean detached worktree at the new commit, rebuild `~/qfmc` with `make_qfmc.py`, and then run `bash ~/qfmc`.
 
 ### Verify
 

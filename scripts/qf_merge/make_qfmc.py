@@ -69,6 +69,20 @@ def build(root: Path, template_path: Path | None = None) -> str:
     if status.stdout:
         raise ValueError("refusing to build from a dirty checkout")
 
+    ls_files = _git(root, "ls-files", "-v")
+    if ls_files.returncode != 0:
+        raise ValueError(f"git ls-files failed in {root_str}: {ls_files.stderr.strip()}")
+    flagged = [
+        line[2:]
+        for line in ls_files.stdout.splitlines()
+        if len(line) > 2 and (line[0].islower() or line[0] == "S")
+    ]
+    if flagged:
+        raise ValueError(
+            "refusing to build with assume-unchanged or skip-worktree files: "
+            + ", ".join(flagged[:5])
+        )
+
     manifest_lines: list[str] = []
     script_digest = ""
     for rel in sorted(MANIFEST_FILES):
@@ -81,12 +95,9 @@ def build(root: Path, template_path: Path | None = None) -> str:
             script_digest = digest
 
     if template_path is None:
-        candidate = root / "scripts/qf_merge/qfmc-wrapper.sh"
-        template_path = (
-            candidate
-            if candidate.is_file()
-            else Path(__file__).resolve().parent / "qfmc-wrapper.sh"
-        )
+        template_path = root / "scripts/qf_merge/qfmc-wrapper.sh"
+    if not template_path.is_file():
+        raise ValueError(f"missing wrapper template: {template_path}")
     template = template_path.read_text(encoding="utf-8")
 
     replacements = {
@@ -98,6 +109,11 @@ def build(root: Path, template_path: Path | None = None) -> str:
     }
     rendered = template
     for key, val in replacements.items():
+        count = template.count(key)
+        if count != 1:
+            raise ValueError(
+                f"expected exactly one {key} placeholder in template, found {count}"
+            )
         if any(ch in val for ch in ("'", '"', "\\", "\0")):
             raise ValueError(f"unsafe character in {key} value")
         rendered = rendered.replace(key, val)

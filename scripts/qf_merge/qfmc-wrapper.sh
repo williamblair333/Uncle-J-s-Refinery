@@ -17,9 +17,18 @@ import hashlib, pathlib, subprocess, sys
 root = pathlib.Path("@ROOT@")
 git_env = {"PATH": "/usr/bin:/bin", "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null", "LC_ALL": "C"}
 git_base = ["git", "-C", str(root), "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null"]
+top = subprocess.run(git_base + ["rev-parse", "--show-toplevel"], env=git_env, capture_output=True, text=True)
+if top.returncode != 0 or pathlib.Path(top.stdout.strip()).resolve() != root.resolve():
+    sys.exit("QFMC checkout mismatch: toplevel")
 head = subprocess.run(git_base + ["rev-parse", "HEAD"], env=git_env, capture_output=True, text=True)
 if head.returncode != 0 or head.stdout.strip() != "@HEAD@":
     sys.exit("QFMC checkout mismatch: HEAD")
+ls_files = subprocess.run(git_base + ["ls-files", "-v"], env=git_env, capture_output=True, text=True)
+if ls_files.returncode != 0:
+    sys.exit("QFMC checkout mismatch: git ls-files failed")
+flagged = [line[2:] for line in ls_files.stdout.splitlines() if len(line) > 2 and (line[0].islower() or line[0] == "S")]
+if flagged:
+    sys.exit("QFMC checkout mismatch: flagged " + ", ".join(flagged[:5]))
 status = subprocess.run(git_base + ["status", "--porcelain", "--ignored", "--untracked-files=all"], env=git_env, capture_output=True, text=True)
 if status.returncode != 0:
     sys.exit("QFMC checkout mismatch: git status failed")
