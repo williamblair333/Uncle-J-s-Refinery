@@ -11,6 +11,11 @@ Scope: supplemental guard on direct file tools (read_file, write_file, edit_file
 best-effort shell token checks on run_command. Real shell isolation and non-file MCP
 access controls still require an OS sandbox (bwrap / agy-jail) and server-side guards.
 
+Known gaps of a token guard include inline code without a recognizable file token
+(node -e or perl -e 'unlink ...' with a computed name), Git commands that rewrite
+the work tree without naming the file (git stash pop, git reset --hard, git apply),
+and paths built at runtime. Real isolation comes from the OS sandbox (agy-jail / bwrap).
+
 Installed by install_hooks.py as a copy (with permissions.json beside it) under
 ~/.gemini/config/refinery-file-guard/, because ask_agy jails see ~/.gemini but not this repo.
 
@@ -44,12 +49,19 @@ SHELL_CODE_WRITE_HINTS = re.compile(
     r")"
     r"|<<[^\n]*\b(?:python(?:\d+(?:\.\d+)*)?|bash|sh|zsh|dash|ksh|node|perl|ruby)\b"
 )
-SHELL_WRITE_HINTS = re.compile(
-    r"(?:"
-    r"\S*(?:\d*>>?|\d*&>|<>)"
-    r"|(?:^|\s)(?:\btee\b|\bcp\b|\bmv\b|\brm\b|\btouch\b|\btruncate\b|\bsed\s+-i\b|\bchmod\b|\bchown\b|\bln\b|\binstall\b)"
-    r"|(?:^|\s)dd\b(?=.*\bof=)"
-    r")"
+WRITE_VERBS = frozenset(
+    "tee cp mv rm touch truncate chmod chown ln install dd rsync patch sponge unlink shred wget".split()
+)
+GIT_WRITES = frozenset(
+    "checkout restore apply mv rm reset clean stash pull merge rebase am cherry-pick revert switch".split()
+)
+SHELLS = frozenset("bash sh zsh dash ksh fish su".split())
+# Keep raw operators distinct from quoted or escaped words, even for e.g. '|'.
+SHELL_LEXEME = re.compile(
+    r"""(?P<word>(?:[^ \t\r\n\\'";&|<>()`]|\\.|'[^']*'|"(?:[^"\\]|\\.)*")+)"""
+    r"|(?P<redirect>&>>?|>\||>>|>&|<>|>|<&|<<|<)"
+    r"|(?P<separator>&&|\|\||[;&|\n()`]|\Z)|[ \t\r]+"
+    r"|(?P<invalid>.)", re.DOTALL,
 )
 INTERACTIVE_TOKEN_PREFIX = "/tmp/premortem-cleared-"
 HEADLESS_TOKEN_PATH = Path("/run/agy-surface-clear.json")
@@ -404,25 +416,159 @@ def _check_path(
     return None
 
 
-def _strip_redirection(token: str) -> tuple[str, bool]:
-    """Strip leading or attached shell redirection operators and report output redirects."""
-    m = re.match(r"^(?:\d*>>?|\d*&>|<>)(.+)$", token)
-    if m:
-        return m.group(1), True
-    m = re.match(r"^<(.+)$", token)
-    if m:
-        return m.group(1), False
-    m = re.match(r"^.+?(?:\d*>>?|\d*&>|<>)(.+)$", token)
-    if m:
-        return m.group(1), True
-    return token, False
+READ_COMMANDS = frozenset(
+    "cat head tail less more wc stat diff cmp ls pwd echo printf true false cd test [ "
+    "basename dirname realpath readlink".split()
+)
 
 
-def _shell_tokens(cmd: str) -> list[str]:
-    try:
-        return shlex.split(cmd)
-    except ValueError:
-        return cmd.split()
+def _plain_search(words: list[str]) -> bool:
+    verb = os.path.basename(words[0])
+    return verb in {"grep", "egrep", "fgrep"} or (verb == "rg" and not any(
+        arg.partition("=")[0] in {"--pre", "--pre-glob", "--hostname-bin"}
+        for arg in words[1:]
+    ))
+
+
+def _read_only(words: list[str], nested: str | None) -> bool:
+    verb = os.path.basename(words[0])
+    args = words[1:]
+    if verb == "sed":
+        return (len(args) >= 2 and args[0] == "-n"
+                and re.fullmatch(r"(?:[0-9]+(?:,[0-9]+|,\$)?|\$)?p", args[1]) is not None
+                and all(not arg.startswith("-") for arg in args[2:]))
+    if verb == "file":
+        return not any(arg == "--compile" or re.fullmatch(r"-[a-zA-Z]*C.*", arg) for arg in args)
+    if verb == "tree":
+        return not any(arg.startswith("-o") or arg.partition("=")[0] == "--output" for arg in args)
+    if verb == "find":
+        return not set(args).intersection({
+            "-delete", "-exec", "-execdir", "-ok", "-okdir", "-fprint", "-fprint0", "-fprintf", "-fls",
+        })
+    if verb == "git":
+        if args[:1] == ["grep"] and any(arg.startswith("-O") for arg in args):
+            return False
+        return bool(args) and args[0] in {"log", "diff", "show", "status", "blame", "ls-files", "grep"} and not any(
+            arg.startswith("-o") or arg.partition("=")[0] in {
+                "--output", "--ext-diff", "--textconv", "--open-files-in-pager",
+            } for arg in args[1:]
+        )
+    # Direct shell/eval invocations inherit the recursively checked command's intent.
+    if verb == "eval" or verb in SHELLS - {"su"}:
+        return nested is not None
+    return verb in READ_COMMANDS
+
+
+def _segment_writes(words: list[str]) -> bool:
+    if words and os.path.basename(words[0]) == "find":
+        if any(w in {"-delete", "-fls"} or w.startswith("-fprint") for w in words):
+            return True
+    seen_editor = seen_curl = False
+    for i, word in enumerate(words):
+        verb = os.path.basename(word.removeprefix("--pre="))
+        if verb in WRITE_VERBS:
+            return True
+        if verb == "git" and i + 1 < len(words) and words[i + 1] in GIT_WRITES:
+            return True
+        if seen_editor and re.fullmatch(r"--in-place(?:=.*)?|-[a-zA-Z]*i.*", word):
+            return True
+        if seen_curl and (word.startswith("-o") or word in {"--output", "-O", "--remote-name"}):
+            return True
+        seen_editor |= verb in {"sed", "perl", "ruby"}
+        seen_curl |= verb == "curl"
+    return False
+
+
+def _nested_command(words: list[str]) -> str | None:
+    shell = False
+    for i, word in enumerate(words):
+        verb = os.path.basename(word)
+        if verb == "eval":
+            return " ".join(words[i + 1:])
+        if shell and re.fullmatch(r"-[a-zA-Z]*c[a-zA-Z]*", word):
+            return words[i + 1] if i + 1 < len(words) else None
+        shell |= verb in SHELLS
+    return None
+
+
+def _fallback_tokens(cmd: str) -> list[tuple[str, bool]]:
+    return [(word, True) for word in re.split(r"""[\s'"\\;&|<>()`]+""", cmd)]
+
+
+def _script_operand(words: list[str]) -> int | None:
+    if not re.fullmatch(r"python(?:3|\d+\.\d+)?|bash|sh|zsh|dash|ksh|node|perl|ruby",
+                        os.path.basename(words[0])):
+        return None
+    for i, arg in enumerate(words[1:], 1):
+        if not arg.startswith("-") or arg == "-":
+            return i
+        if arg == "--":
+            return i + 1 if i + 1 < len(words) else None
+        if (arg.partition("=")[0] in {"--eval", "--command"}
+                or re.fullmatch(r"-[a-zA-Z]*[ceEm].*", arg)):
+            return None
+    return None
+
+
+def _command_tokens(cmd: str, depth: int = 0, *, read_only_allowlist: bool = True) -> list[tuple[str, bool | None]]:
+    """None marks script operands that stay read-only even in a compound command."""
+    if depth > 5:
+        return _fallback_tokens(cmd)
+    result = []
+    words = []
+    positions = []
+    redirect = None
+    write_intent = False
+    for match in SHELL_LEXEME.finditer(cmd):
+        if match["invalid"]:
+            # An unfinished quote or escape makes segment boundaries unreliable.
+            return _fallback_tokens(cmd)
+        if match["redirect"]:
+            redirect = match["redirect"]
+        elif match["word"]:
+            word = shlex.split(match["word"])[0]
+            target = redirect is not None and not (redirect in {">&", "<&"} and word.isdecimal())
+            result.append((word, target))
+            if redirect is None and (words or not re.match(r"[A-Za-z_][A-Za-z_0-9]*=", match["word"])):
+                words.append(word)
+                positions.append(len(result) - 1)
+            redirect = None
+        elif match["separator"] is not None:
+            if not words or _plain_search(words):
+                words.clear()
+                positions.clear()
+                redirect = None
+                continue
+            # Substitutions and loops can separate a writer from its operands.
+            nested = _nested_command(words)
+            script = _script_operand(words)
+            if script is not None:
+                result[positions[script]] = (words[script], None)
+            write_intent |= _segment_writes(words) or (read_only_allowlist and not _read_only(words, nested))
+            if os.path.basename(words[0]) == "sed" and write_intent:
+                for arg in words[1:]:
+                    result.extend((part, True) for part in arg.split())
+            if os.path.basename(words[0]) in {"git", "tree"}:
+                for arg in words[1:]:
+                    if arg.startswith("--output="):
+                        result.append((arg.partition("=")[2], True))
+                    elif arg.startswith("-o") and len(arg) > 2:
+                        result.append((arg[2:], True))
+            if nested is not None:
+                tokens = _command_tokens(nested, depth + 1, read_only_allowlist=read_only_allowlist)
+                result.extend(tokens)
+                write_intent |= any(write for _, write in tokens)
+            # Attached output paths would otherwise be skipped as options.
+            for i, word in enumerate(words):
+                if os.path.basename(word) == "curl":
+                    result.extend(
+                        (w[2:], True) for w in words[i + 1:] if w.startswith("-o") and len(w) > 2
+                    )
+                    break
+            words.clear()
+            positions.clear()
+            redirect = None
+    return [(word, None if write is None else write or write_intent) for word, write in result]
 
 
 def _check_write_token(
@@ -457,29 +603,21 @@ def _check_command(
     conversation_id: str = "",
     *,
     interactive_only: bool = False,
+    read_only_allowlist: bool = True,
 ) -> str | None:
     """Best-effort shell token check against dropped rules and protected guard/policy paths."""
-    tokens = _shell_tokens(cmd)
     code_write = bool(SHELL_CODE_WRITE_HINTS.search(cmd))
-    write_intent = code_write or bool(SHELL_WRITE_HINTS.search(cmd))
     read_rules = [(k, p) for k, p in rules if k == "read_file"]
     write_rules = [(k, p) for k, p in rules if k == "write_file"]
 
-    expect_redir_target = False
-    for idx, raw_tok in enumerate(tokens):
-        if raw_tok in (">", ">>", "1>", "1>>", "2>", "2>>", "&>", "<") or re.match(r"^.+?(?:\d*>>?|\d*&>|<>)$", raw_tok):
-            expect_redir_target = raw_tok != "<"
-            continue
-        tok, is_out_redir = _strip_redirection(raw_tok)
+    for idx, (tok, write) in enumerate(_command_tokens(cmd, read_only_allowlist=read_only_allowlist)):
+        tok_write = write is not None and (code_write or write)
         of_write = tok.startswith("of=") and len(tok) > 3
         if of_write:
             tok = tok[3:]
-        tok_write = write_intent or is_out_redir or expect_redir_target or of_write
-        expect_redir_target = False
-
         if not tok or tok.startswith("-"):
             continue
-        if idx == 0 and "/" not in tok and not is_out_redir and not of_write:
+        if idx == 0 and "/" not in tok and not tok_write and not of_write:
             continue
 
         candidates = _candidate_paths(tok, cwd, require_cwd_for_relative=False)
@@ -499,10 +637,14 @@ def _check_command(
                         return f"Blocked shell reference matching {kind}({pat}): {tok}"
 
         if tok_write:
-            reason = _check_write_token(tok, cwd, write_rules, protected, surfaces, conversation_id,
-                                        interactive_only=interactive_only)
-            if reason:
-                return reason
+            # printf can turn a quoted word into newline-delimited path arguments.
+            lines = re.split(r"\\n|\n", tok)
+            for path in [tok, *lines] if len(lines) > 1 else [tok]:
+                if path:
+                    reason = _check_write_token(path, cwd, write_rules, protected, surfaces,
+                                                conversation_id, interactive_only=interactive_only)
+                    if reason:
+                        return reason
 
     if code_write:
         for piece in re.split(r"[\s'\"(),;=`]+", cmd):
@@ -552,7 +694,10 @@ def evaluate(payload: dict, permissions_path: Path) -> dict:
         cmd = args.get("CommandLine") if "CommandLine" in args else args.get("commandLine")
         if not isinstance(cmd, str):
             return {"decision": "deny", "reason": "Fail-closed: run_command missing CommandLine"}
-        reason = _check_command(cmd, cwd, rules, protected, surfaces, conversation_id)
+        try:
+            reason = _check_command(cmd, cwd, rules, protected, surfaces, conversation_id)
+        except Exception as exc:
+            return {"decision": "deny", "reason": f"Fail-closed: command check failed ({exc})"}
         if reason:
             return {"decision": "deny", "reason": reason}
         return {"decision": "allow"}

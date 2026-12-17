@@ -142,6 +142,7 @@ def _check_shell(command, cwd, rules, protected, surfaces, session):
 
         reason = policy._check_command(
             shlex.join(tokens), cwd, rules, protected, surfaces, session, interactive_only=True,
+            read_only_allowlist=False,
         )
         if reason:
             return reason

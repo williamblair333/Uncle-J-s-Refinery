@@ -276,6 +276,154 @@ def test_surface_write_denied_without_clearance(tmp_path, monkeypatch, rel, tool
     assert "/pre-mortem" in res["reason"]
 
 
+@pytest.mark.parametrize("decision,cmd", [
+    ("allow", "cd repo && rg -n foo install.sh"),
+    ("allow", "ls; cat justfile"),
+    ("allow", "cd x && rg foo install.sh"),
+    ("allow", "sed -n 1,5p install.sh"),
+    ("allow", "wc -l install.sh"),
+    ("allow", "less justfile"),
+    ("allow", "diff install.sh justfile"),
+    ("allow", "git diff -- install.sh"),
+    ("allow", "git log -p justfile"),
+    ("deny", "cat < install.sh"),
+    ("allow", "LANG=C /usr/bin/grep rm install.sh"),
+    ("allow", "sed -n '1,$p' justfile"),
+    ("deny", "sed -n 'w install.sh' a"),
+    ("deny", "sed -n 1p install.sh -i"),
+    ("deny", "git diff --output=install.sh"),
+    ("deny", "sudo cat install.sh > /dev/null; sort -o install.sh install.sh"),
+    ("deny", "env cat install.sh"),
+    ("deny", "xargs cat < install.sh"),
+    ("deny", "file -C -m install.sh"),
+    ("deny", "cat justfile && sh -c 'sort x'"),
+    ("deny", "eval 'sort x'; cat justfile"),
+    ("deny", "rg --hostname-bin=x foo justfile"),
+    ("deny", "rg --pre-glob=foo install.sh"),
+    *[
+        ("deny", template.format(name))
+        for name in ("install.sh", "justfile")
+        for template in (
+            "awk -i inplace 1 {}", "sort -o {0} {0}", "uniq x {}",
+            "split -l1 x {}", "tar -xf a.tar {}", "unzip -o a.zip {}",
+            "vim -c wq {}", "ex -sc wq {}", "emacs --batch {}", "ed {} <<< w",
+        )
+    ],
+    ("allow", "rg -n foo install.sh"),
+    ("allow", "rg justfile"),
+    ("allow", "rg -n 'a->b' justfile"),
+    ("allow", "grep -n x healthcheck.sh 2>/dev/null"),
+    ("allow", "cat install.sh"),
+    ("allow", "grep cp install.sh"),
+    ("allow", "cat install.sh | grep -n rm"),
+    ("allow", "sed -n 1,20p install.sh"),
+    ("allow", "rg 'x > y' install.sh"),
+    ("allow", "head install.sh > /tmp/out.txt"),
+    ("allow", "rg '|' justfile 2>&1"),
+    ("allow", "cat justfile && echo x>out"),
+    ("deny", "cat justfile\ncp a b"),
+    ("deny", "cp $(echo a) install.sh"),
+    ("deny", "cp $(echo a) justfile"),
+    ("deny", "{ echo install.sh; } | xargs rm"),
+    ("deny", "echo install.sh | while read f; do rm $f; done"),
+    ("deny", r"printf 'install.sh\n' > l; xargs rm < l"),
+    ("deny", "for f in install.sh; do rm $f; done"),
+    ("deny", "cat bad\x00path"),
+    ("deny", "echo x > install.sh"),
+    ("deny", "echo x >>justfile"),
+    ("deny", "cat a 2>healthcheck.sh"),
+    ("deny", "sed -i s/a/b/ install.sh"),
+    ("deny", "sed -Ei s/a/b/ install.sh"),
+    ("deny", "sed s/a/b/ --in-place install.sh"),
+    ("deny", "sed -ni s/a/b/ justfile"),
+    ("deny", "sed -i.bak s/a/b/ justfile"),
+    ("deny", "sed --in-place=bak s/a/b/ justfile"),
+    ("deny", "tee install.sh < a"),
+    ("deny", "cat a | tee -a justfile"),
+    ("deny", "cp a install.sh"),
+    ("deny", "/bin/cp a install.sh"),
+    ("deny", r"\cp a install.sh"),
+    ("deny", "rg x a; cp a install.sh"),
+    ("deny", "rg --pre tee x install.sh"),
+    ("deny", "rg --pre=tee x install.sh"),
+    ("deny", "rg --pre cp x install.sh"),
+    ("deny", "echo `cp a install.sh`"),
+    ("deny", "echo `tee install.sh < a`"),
+    ("deny", "x=$(cp a install.sh)"),
+    ("deny", "echo >(tee install.sh)"),
+    ("deny", "true && mv a justfile"),
+    ("deny", r"find . -name x -exec rm install.sh \;"),
+    ("deny", "echo install.sh | xargs rm"),
+    ("deny", "sudo cp a install.sh"),
+    ("deny", "install -m 644 a install.sh"),
+    ("deny", "dd if=a of=install.sh"),
+    ("deny", "echo x >| install.sh"),
+    ("deny", "echo x &> install.sh"),
+    ("deny", "echo x >&justfile"),
+    ("deny", "echo x<>justfile"),
+    ("deny", "echo x>justfile"),
+    ("deny", "echo justfile '"),
+    ("deny", "echo justfile \\"),
+    ("deny", "cp '|' justfile"),
+    ("allow", "eval eval eval eval eval cat justfile"),
+    ("deny", "eval eval eval eval eval eval cat justfile"),
+    ("allow", "sh -c 'git diff -- install.sh'"),
+    ("allow", "bash -lc 'git log -p install.sh'"),
+    ("allow", "python3 scripts/x.py"),
+    ("allow", "/usr/bin/python3.11 -B -u scripts/x.py"),
+    ("allow", "git grep needle install.sh"),
+    ("deny", "git grep -O needle install.sh"),
+    ("deny", "git grep --open-files-in-pager needle install.sh"),
+    ("deny", "python3 -m install.sh"),
+    ("deny", "bash install.sh install.sh"),
+    ("deny", "tree -oinstall.sh"),
+    ("deny", "tree --output=install.sh"),
+    ("allow", "bash install.sh"),
+    ("allow", "sh healthcheck.sh --help"),
+    ("allow", "file install.sh"),
+    ("allow", "tree ."),
+    ("allow", "find . -name install.sh -type f"),
+    ("allow", "git ls-files install.sh"),
+    ("deny", "python3 x.py install.sh"),
+    ("deny", "bash -c 'echo > install.sh'"),
+    ("deny", "find . -name x -fprint install.sh"),
+    ("deny", "tree -o install.sh"),
+    ("deny", "file -C -m install.sh"),
+    *[
+        ("deny", template.format(name))
+        for name in ("install.sh", "justfile", "healthcheck.sh")
+        for template in (
+            "bash -c 'cp a {}'", 'sh -c "echo x > {}"', "eval 'cp a {}'",
+            "su -c 'cp a {}'", "bash -lc 'rm {}'", "sudo sh -c 'tee {} < a'",
+            "bash -ec \"sh -c 'cp a {}'\"",
+            "find . -name {} -delete", "find . -fprint {}", "find . -fprint0 {}",
+            "find . -fprintf {} %p", "find . -fls {}",
+            "rsync a {}", "patch {} < a", "sponge {}", "unlink {}", "shred {}",
+            "perl -pi -e s/a/b/ {}", "ruby -i.bak -pe x {}",
+            "curl -o {} url", "curl -o{} url", "curl --output {} url",
+            "curl -O https://example.org/{}", "curl --remote-name https://example.org/{}",
+            "wget https://example.org/{}",
+            *(f"git {verb} {{}}" for verb in (
+                "checkout restore apply mv rm reset clean stash pull merge rebase "
+                "am cherry-pick revert switch"
+            ).split()),
+        )
+    ],
+    ("deny", "python3 -c \"open('install.sh','w')\""),
+])
+def test_surface_command_intent(tmp_path, monkeypatch, decision, cmd):
+    _isolate_guard(tmp_path, monkeypatch)
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    for name in ("install.sh", "justfile", "healthcheck.sh"):
+        (repo / name).touch()
+    payload = _surface_payload("run_command", {"CommandLine": cmd}, cwd=str(repo))
+    result = guard.evaluate(payload, REPO_PERMS)
+    assert result["decision"] == decision
+    if "\x00" in cmd:
+        assert result["reason"].startswith("Fail-closed: ")
+
+
 def test_surface_run_command_write_denied_without_clearance(tmp_path, monkeypatch):
     _isolate_guard(tmp_path, monkeypatch)
     repo = tmp_path / "repo"
