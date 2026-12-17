@@ -115,24 +115,31 @@ def run_langfuse_checks(health_text, tmp_path):
     (home / ".claude/settings.json").write_text(json.dumps({"env": {}}))  # no LANGFUSE_PUBLIC_KEY
     fake = tmp_path / "bin"
     fake.mkdir(exist_ok=True)
+    (fake / "docker").write_text("""#!/bin/sh
+case "$1 $2" in
+    "ps -a"|"volume ls") exit 0 ;;
+    *) echo "unexpected docker $*" >> "$HOME/unexpected"; exit 1 ;;
+esac
+""")
+    (fake / "curl").write_text('#!/bin/sh\necho curl >> "$HOME/unexpected"\nexit 1\n')
     for tool in ("docker", "curl"):
-        (fake / tool).write_text("#!/bin/sh\necho \"$0 should not run\" >&2\nexit 1\n")
         (fake / tool).chmod(0o755)
-    fns = "".join(_bash_function(health_text, n) for n in
-                  ("_langfuse_configured", "check_langfuse_compose", "check_langfuse_api", "check_langfuse_sdk")
-                  if f"{n}()" in health_text)
-    calls = "".join(f"{n}\n" for n in ("check_langfuse_compose", "check_langfuse_api", "check_langfuse_sdk")
-                    if f"{n}()" in health_text)
+    checks = ("check_langfuse_compose", "check_langfuse_api", "check_langfuse_sdk")
+    fns = "".join(_bash_function(health_text, n) for n in ("_langfuse_configured", "_langfuse_local", *checks))
+    calls = "".join(f"{n}\n" for n in checks)
     script = STUBS + f"REPO_ROOT={tmp_path}/repo\nPY=python3\n" + fns + calls
     return subprocess.run(["bash", "-c", script], capture_output=True, text=True, timeout=60,
-                          env={**os.environ, "HOME": str(home), "PATH": f"{fake}:/usr/bin:/bin"})
+                          env={"HOME": str(home), "PATH": f"{fake}:/usr/bin:/bin", "LANGFUSE_LOCAL": "auto"})
 
 
 def test_langfuse_checks_skip_when_langfuse_was_never_set_up(tmp_path):
     out = run_langfuse_checks((REPO / "healthcheck.sh").read_text(encoding="utf-8"), tmp_path)
     assert "BAD" not in out.stdout and "HINT" not in out.stdout and "RECORD_FAIL" not in out.stdout, out.stdout
-    assert "should not run" not in out.stderr
-    assert out.stdout.count("not configured") == 3
+    assert out.returncode == 0 and not out.stderr, out.stderr
+    assert not (tmp_path / "home" / "unexpected").exists()
+    assert "NA: Langfuse compose not set up on this host" in out.stdout
+    assert "NA: Langfuse API not set up on this host" in out.stdout
+    assert "OK: Langfuse not configured — skipping" in out.stdout
 
 
 # 5. HANDOFF "2026-08-28 — the 07:00 alert was crying wolf nightly; cron ordering fixed": auto-maintain commits at
