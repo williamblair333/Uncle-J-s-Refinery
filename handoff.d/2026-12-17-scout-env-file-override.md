@@ -1,0 +1,1 @@
+- Repo scout (`scripts/scout/run.py` `_secrets_file`): `UJ_SECRETS_FILE` points scout at the clone's env file for QF Stage 1 X2b (scout runs as agent from `~/uj-runner`). Unset keeps the repo file. Tests: `tests/test_scout_env_file_override.py`.
