@@ -151,11 +151,16 @@ def read_boot_id() -> str:
     return Path("/", "proc", "sys", "kernel", "random", "boot_id").read_text().strip()
 
 
-def last_heartbeat_before_boot(heartbeat_dir: Path, boot_id: str) -> Optional[datetime]:
+def last_heartbeat_before_boot(
+    heartbeat_dir: Path,
+    boot_id: str,
+    boot_time: Optional[datetime] = None,
+) -> Optional[datetime]:
     """Newest mtime among alive-* files in heartbeat_dir excluding boot_id, or None."""
     if not heartbeat_dir.is_dir():
         return None
     current_name = f"alive-{boot_id}"
+    cutoff = boot_time.timestamp() if boot_time is not None else None
     newest: Optional[float] = None
     for path in heartbeat_dir.glob("alive-*"):
         if path.name == current_name or not path.is_file():
@@ -164,25 +169,35 @@ def last_heartbeat_before_boot(heartbeat_dir: Path, boot_id: str) -> Optional[da
             mtime = path.stat().st_mtime
         except FileNotFoundError:
             continue
+        if cutoff is not None and mtime >= cutoff:
+            continue
         if newest is None or mtime > newest:
             newest = mtime
     return datetime.fromtimestamp(newest) if newest is not None else None
 
 
-def _job_lock_held(lock_path: Path) -> bool:
-    """True if another process holds an flock on lock_path; missing file/dir is not held."""
-    if not lock_path.exists():
-        return False
+def _gap_nonpositive(start_ts: float, end_ts: float) -> bool:
+    """True when the downtime gap has zero or negative duration."""
+    return start_ts >= end_ts
+
+
+def _job_lock_held(lock_path: Path) -> Optional[str]:
+    """Reason lock_path cannot be acquired (held or unreadable), or None if free/missing."""
     try:
-        with open(lock_path, "a") as fh:
-            try:
-                fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except BlockingIOError:
-                return True
-            fcntl.flock(fh, fcntl.LOCK_UN)
-            return False
+        fd = os.open(lock_path, os.O_RDONLY)
     except FileNotFoundError:
-        return False
+        return None
+    except OSError as exc:
+        return f"cannot probe lock ({exc})"
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return "its lock is held"
+        fcntl.flock(fd, fcntl.LOCK_UN)
+        return None
+    finally:
+        os.close(fd)
 
 
 def downtime_gap() -> Tuple[str, datetime, datetime]:
@@ -245,13 +260,18 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 
     if args.touch_heartbeat:
         args.heartbeat_dir.mkdir(parents=True, exist_ok=True)
-        (args.heartbeat_dir / f"alive-{read_boot_id()}").touch()
-        alive_files = sorted(
-            (p for p in args.heartbeat_dir.glob("alive-*") if p.is_file()),
-            key=lambda p: p.stat().st_mtime_ns,
-            reverse=True,
-        )
-        for old in alive_files[5:]:
+        current_name = f"alive-{read_boot_id()}"
+        (args.heartbeat_dir / current_name).touch()
+        others: List[Tuple[int, Path]] = []
+        for p in args.heartbeat_dir.glob("alive-*"):
+            if p.name == current_name or not p.is_file():
+                continue
+            try:
+                others.append((p.stat().st_mtime_ns, p))
+            except FileNotFoundError:
+                continue
+        others.sort(key=lambda item: item[0], reverse=True)
+        for _, old in others[4:]:
             old.unlink(missing_ok=True)
         return 0
 
@@ -260,12 +280,12 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 
     if args.gap_source == "heartbeat":
         boot_id = read_boot_id()
-        start = last_heartbeat_before_boot(args.heartbeat_dir, boot_id)
+        end = read_boot_time()
+        start = last_heartbeat_before_boot(args.heartbeat_dir, boot_id, end)
         if start is None:
             print(f"[{stamp()}] no heartbeat from an earlier boot ({args.heartbeat_dir}); refusing catch-up", flush=True)
             return 0
-        end = read_boot_time()
-        if start >= end:
+        if _gap_nonpositive(start.timestamp(), end.timestamp()):
             print(f"[{stamp()}] heartbeat ({start:%F %T}) is not earlier than boot ({end:%F %T}); refusing catch-up", flush=True)
             return 0
     else:
@@ -279,14 +299,42 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         except BlockingIOError:
             print("another catch-up is running; exiting", flush=True)
             return 0
-        if read_state(state_path).get("boot_id") == boot_id and not args.dry_run:
-            print("already caught up for this boot", flush=True)
-            return 0
+        prev_state = read_state(state_path)
+        ran: List[str] = []
+        deferred: List[str] = []
+        skipped: List[str] = []
+        failed: List[str] = []
+        done: List[str] = []
+        if not args.dry_run and prev_state.get("boot_id") == boot_id:
+            if prev_state.get("complete", True):
+                print("already caught up for this boot", flush=True)
+                return 0
+            ran = list(prev_state.get("ran", []))
+            deferred = list(prev_state.get("deferred", []))
+            skipped = list(prev_state.get("skipped", []))
+            failed = list(prev_state.get("failed", []))
+            done = list(prev_state.get("done", []))
+
+        def save_state(complete: bool) -> None:
+            if not args.dry_run:
+                write_state({
+                    "boot_id": boot_id,
+                    "at": stamp(),
+                    "ran": ran,
+                    "deferred": deferred,
+                    "skipped": skipped,
+                    "failed": failed,
+                    "done": done,
+                    "complete": complete,
+                }, state_path)
+
         todo = missed_jobs(parse_crontab(read_crontab()), start, end)
         if not todo:
             print("nothing missed", flush=True)
-        ran, deferred, skipped, failed = [], [], [], []
         for due, job in todo:
+            if job.name in done:
+                print(f"skip {job.name}: already ran this boot", flush=True)
+                continue
             if is_off(job.name, ROOT):
                 print(f"skip {job.name} (due {due:%F %H:%M}): disabled in state/disabled-features", flush=True)
                 continue
@@ -294,11 +342,16 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             if busy:
                 print(f"defer {job.name} (due {due:%F %H:%M}): repo {busy}", flush=True)
                 deferred.append(job.name)
+                done.append(job.name)
+                save_state(False)
                 continue
             job_lock = JOB_LOCKS[job.name](ROOT) if job.name in JOB_LOCKS else None
-            if job_lock is not None and _job_lock_held(job_lock):
-                print(f"skip {job.name} (due {due:%F %H:%M}): its lock is held", flush=True)
+            lock_reason = _job_lock_held(job_lock) if job_lock is not None else None
+            if lock_reason is not None:
+                print(f"skip {job.name} (due {due:%F %H:%M}): {lock_reason}", flush=True)
                 skipped.append(job.name)
+                done.append(job.name)
+                save_state(False)
                 continue
             if args.dry_run:
                 print(f"would run {job.name} (due {due:%F %H:%M})", flush=True)
@@ -310,9 +363,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 rc = "timeout"
             print(f"[{stamp()}] {job.name} exit {rc}", flush=True)
             (failed if rc != 0 else ran).append(job.name)
-        if not args.dry_run:
-            write_state({"boot_id": boot_id, "at": stamp(), "ran": ran,
-                         "deferred": deferred, "skipped": skipped, "failed": failed}, state_path)
+            done.append(job.name)
+            save_state(False)
+        save_state(True)
     return 1 if failed else 0
 
 

@@ -3,7 +3,10 @@ import fcntl
 import json
 import os
 import subprocess
+import time
 from datetime import datetime
+
+import pytest
 
 from scripts import cron_catchup
 from scripts.cron_catchup import due_in, missed_jobs, parse_crontab, repo_busy
@@ -215,7 +218,7 @@ def test_heartbeat_newer_than_boot_refuses(tmp_path, monkeypatch, capsys):
     assert rc == 0
     assert ran_cmds == []
     assert not (state_dir / "cron-catchup.json").exists()
-    assert "not earlier than boot" in capsys.readouterr().out
+    assert "refusing catch-up" in capsys.readouterr().out
 
 
 def test_same_boot_twice_noop_heartbeat(tmp_path, monkeypatch, capsys):
@@ -375,3 +378,126 @@ def test_last_heartbeat_before_boot_ignores_current_boot(tmp_path):
     _set_mtime(old1, datetime(2026, 10, 18, 1, 0))
     _set_mtime(old2, datetime(2026, 10, 18, 2, 0))
     assert cron_catchup.last_heartbeat_before_boot(hb_dir, "CUR") == datetime(2026, 10, 18, 2, 0)
+
+
+def test_resume_after_crash_skips_completed_jobs(tmp_path, monkeypatch, capsys):
+    tab = """\
+# job-a
+0 1 * * * bash a.sh
+# job-b
+0 2 * * * bash b.sh
+"""
+    state_dir = tmp_path / "state"
+    monkeypatch.setattr(cron_catchup, "ROOT", tmp_path)
+    monkeypatch.setattr(
+        cron_catchup,
+        "downtime_gap",
+        lambda: ("boot-resume", datetime(2026, 10, 17, 22, 0), datetime(2026, 10, 18, 8, 0)),
+    )
+    monkeypatch.setattr(cron_catchup, "read_crontab", lambda: tab)
+
+    ran_first = []
+
+    class FakeResult:
+        returncode = 0
+
+    def crash_on_b(cmd, **kwargs):
+        ran_first.append(cmd)
+        if "b.sh" in cmd[2]:
+            raise RuntimeError("injected crash")
+        return FakeResult()
+
+    monkeypatch.setattr(cron_catchup.subprocess, "run", crash_on_b)
+    with pytest.raises(RuntimeError, match="injected crash"):
+        cron_catchup.main(["--state-dir", str(state_dir)])
+
+    assert len(ran_first) == 2
+    partial = json.loads((state_dir / "cron-catchup.json").read_text())
+    assert partial["boot_id"] == "boot-resume"
+    assert partial["complete"] is False
+    assert partial["done"] == ["job-a"]
+    assert partial["ran"] == ["job-a"]
+
+    capsys.readouterr()
+    ran_second = []
+    monkeypatch.setattr(cron_catchup.subprocess, "run", _fake_runner(ran_second))
+    rc = cron_catchup.main(["--state-dir", str(state_dir)])
+    assert rc == 0
+    assert len(ran_second) == 1
+    assert "b.sh" in ran_second[0][2]
+    assert "skip job-a: already ran this boot" in capsys.readouterr().out
+
+    final = json.loads((state_dir / "cron-catchup.json").read_text())
+    assert final["complete"] is True
+    assert final["done"] == ["job-a", "job-b"]
+    assert final["ran"] == ["job-a", "job-b"]
+
+
+def test_lock_probe_unreadable_is_skipped_not_crash(tmp_path, monkeypatch, capsys):
+    if os.geteuid() == 0:
+        pytest.skip("root bypasses file permissions")
+    state_dir = tmp_path / "state"
+    lock_path = tmp_path / "scout-run.lock"
+    lock_path.write_text("")
+    os.chmod(lock_path, 0o000)
+
+    monkeypatch.setattr(cron_catchup, "ROOT", tmp_path)
+    monkeypatch.setattr(cron_catchup, "JOB_LOCKS", {"uncle-j-repo-scout": lambda _r: lock_path})
+    monkeypatch.setattr(
+        cron_catchup,
+        "downtime_gap",
+        lambda: ("boot-perm", datetime(2026, 10, 17, 22, 9), datetime(2026, 10, 18, 8, 6)),
+    )
+    monkeypatch.setattr(cron_catchup, "read_crontab", lambda: CRONTAB)
+    ran_cmds = []
+    monkeypatch.setattr(cron_catchup.subprocess, "run", _fake_runner(ran_cmds))
+
+    try:
+        rc = cron_catchup.main(["--state-dir", str(state_dir)])
+    finally:
+        os.chmod(lock_path, 0o600)
+
+    assert rc == 0
+    assert len(ran_cmds) == 3
+    assert all("run.py" not in cmd[2] for cmd in ran_cmds)
+    out = capsys.readouterr().out
+    assert "skip uncle-j-repo-scout" in out
+    assert "cannot probe lock" in out
+    state = json.loads((state_dir / "cron-catchup.json").read_text())
+    assert state["skipped"] == ["uncle-j-repo-scout"]
+
+
+def test_future_heartbeat_ignored(tmp_path):
+    hb_dir = tmp_path / "hb"
+    hb_dir.mkdir()
+    old = hb_dir / "alive-OLD"
+    bad = hb_dir / "alive-BAD"
+    old.write_text("")
+    bad.write_text("")
+    _set_mtime(old, datetime(2026, 10, 18, 2, 0))
+    _set_mtime(bad, datetime(2026, 10, 18, 12, 0))
+    boot_time = datetime(2026, 10, 18, 8, 0)
+    assert cron_catchup.last_heartbeat_before_boot(hb_dir, "CUR", boot_time) == datetime(2026, 10, 18, 2, 0)
+
+
+def test_prune_never_deletes_current_boot(tmp_path, monkeypatch):
+    hb_dir = tmp_path / "hb"
+    hb_dir.mkdir()
+    now = time.time()
+    for i in range(5):
+        p = hb_dir / f"alive-b{i}"
+        p.write_text("")
+        os.utime(p, (now + 1000 + i * 100, now + 1000 + i * 100))
+
+    monkeypatch.setattr(cron_catchup, "read_boot_id", lambda: "CUR")
+    rc = cron_catchup.main(["--touch-heartbeat", "--heartbeat-dir", str(hb_dir)])
+    assert rc == 0
+
+    remaining = {p.name for p in hb_dir.glob("alive-*")}
+    assert remaining == {"alive-CUR", "alive-b1", "alive-b2", "alive-b3", "alive-b4"}
+
+
+def test_gap_check_uses_epoch():
+    assert cron_catchup._gap_nonpositive(1793511000.0, 1793513400.0) is False
+    assert cron_catchup._gap_nonpositive(1793513400.0, 1793513400.0) is True
+    assert cron_catchup._gap_nonpositive(1793513400.0, 1793511000.0) is True
