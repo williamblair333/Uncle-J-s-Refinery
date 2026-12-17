@@ -93,6 +93,17 @@ jobs:
       - name: Add ~/.local/bin to PATH
         run: echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
+      # uv cache (2026-12-17): with none, every job downloaded every package from PyPI, and a
+      # saturated downlink (76 KB/s) pushed uv sync past timeout-minutes (gitea-infra
+      # known-issues 16). Every run restores by EXACT key (no restore-keys prefix); only a push
+      # to main saves. PR runs never write the cache, so a PR can't plant a wheel (uv also
+      # caches wheels it built from sdists, which uv.lock hashes don't cover) for a later run.
+      - name: Restore uv cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.cache/uv
+          key: uv-smoke-${{ runner.os }}-${{ hashFiles('uv.lock') }}
+
       - name: uv sync (create venv + install all packages)
         run: |
           for try in 1 2 3; do
@@ -100,6 +111,13 @@ jobs:
             [ "$try" = 3 ] && exit 1
             echo "uv sync failed (try $try), retrying in 15 s"; sleep 15
           done
+
+      - name: Save uv cache (main pushes only)
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.cache/uv
+          key: uv-smoke-${{ runner.os }}-${{ hashFiles('uv.lock') }}
 
       - name: Smoke-test MCP binary versions
         run: |
@@ -146,8 +164,14 @@ jobs:
         uses: astral-sh/setup-uv@v6
         # Pinned: unpinned, setup-uv asks GitHub's API for "latest" anonymously and a shared
         # rate limit failed the whole job on 2026-12-08 (PR #613). Keep in step with the host's uv.
+        # uv cache (2026-12-17, see install-smoke): restore on every run, save only on a push
+        # to main (setup-uv v6 inputs enable-cache / restore-cache / save-cache).
         with:
           version: "0.10.9"
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+          restore-cache: true
+          save-cache: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
 
       # tests/test_tools.py runs real `just` (modules, groups, --dump json); Ubuntu's
       # apt package is too old for groups. Pinned to the version tested on the host;

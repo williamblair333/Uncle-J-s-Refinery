@@ -1,0 +1,1 @@
+- CI uv cache PR needs William's break-glass (.gitea/workflows/**). After merge: read the first main-push run's "Restore uv cache" / setup-uv cache lines; if the cache server is unreachable the restore only warns. Revert = one PR.

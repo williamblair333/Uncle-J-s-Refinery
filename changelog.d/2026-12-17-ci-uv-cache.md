@@ -1,0 +1,1 @@
+- CI (`.gitea/workflows/ci.yml`): uv cache for install-smoke and pytest. Every run restores `~/.cache/uv` by exact key (uv.lock hash); only a push to main saves, so PR runs never write the cache. Break-glass PR (protected path). Cause: gitea-infra known-issues 16 (job timeouts from a saturated downlink).
