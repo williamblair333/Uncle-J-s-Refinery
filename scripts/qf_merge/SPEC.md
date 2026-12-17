@@ -13,8 +13,10 @@ Config via constants plus env overrides for tests: GITEA base URL, token path, s
 - Repo list: the governed list (same format as config/qf-drift-repos.txt: one `owner/name` or `name` per line,
   `#` comments). Bare names mean owner `bill`. The deploy copies a pinned list next to the script; the merger never
   reads a PR's files from disk.
-- Required contexts: same format as config/qf-gate-contexts.txt (read it to learn the format). A repo with no
-  entry there is SKIPPED ("no required contexts configured"), never merged.
+- Required contexts: `status_check_contexts` from the repo's `main` branch protection rule
+  (`GET /repos/{o}/{r}/branch_protections/main`), used only when `enable_status_check` is true, plus any per-repo
+  extras from `config/qf-gate-contexts.txt` (same format and glob matching). A missing `main` protection rule is
+  SKIPPED ("no main protection"); an empty combined set is SKIPPED ("no required gates"), never merged.
 Order of checks each run:
 1. If `<state>/STOP` exists: log "STOP file present" and exit 0 before reading the token.
 2. Token file: must be a regular file, owner = the running uid, mode & 0o077 == 0, opened with O_NOFOLLOW;
@@ -84,7 +86,6 @@ Use an in-process fake Gitea (monkeypatch the HTTP function; no sockets needed).
 STOP file exits before token read; bad token mode/owner/symlink exits 2; lock held exits 0; non-main base, fork,
 draft, WIP, hold label, [hold] title, unmergeable, missing context, failing context, missing tier = critical
 without bill approval (skip), critical with bill approval on an older sha (skip), critical with approval on head
-(merge), tool tier merges, merge posts head_commit_id, Gitea refusal logged and counted, max 3 per run, repo without
-configured contexts skipped, token never appears in stdout/log/exception text.
+(merge), tool tier merges, merge posts head_commit_id, Gitea refusal logged and counted, max 3 per run, repo without required gates skipped, token never appears in stdout/log/exception text.
 qfmc: protection PATCH touches only the named fields; probe merge success => exit 1 and timer not enabled;
 rollback never deletes merge.log; no secret in output.

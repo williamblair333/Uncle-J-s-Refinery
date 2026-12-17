@@ -210,8 +210,14 @@ def run(token, repos, gates, log):
         root = "/repos/" + repo
         prefix = repo + "#- - -"
         try:
-            if repo not in gates:
-                log(prefix + " skip no required contexts configured")
+            rule = get(root + "/branch_protections/main", missing=True)
+            if rule is None:
+                log(prefix + " skip no main protection")
+                continue
+            patterns = list(rule.get("status_check_contexts") or []) if rule.get("enable_status_check") else []
+            patterns = list(dict.fromkeys([*patterns, *gates.get(repo, ())]))
+            if not patterns:
+                log(prefix + " skip no required gates")
                 continue
             default = get(root)["default_branch"]
             level = tier(get, root) if default == "main" else "critical"
@@ -235,7 +241,7 @@ def run(token, repos, gates, log):
                     elif attempts >= MAX_MERGES_PER_RUN:
                         why = "merge limit reached"
                     else:
-                        why = reason(pr, repo, level, gates[repo], get)
+                        why = reason(pr, repo, level, patterns, get)
                     if why:
                         log(f"{prefix} skip {why}")
                         continue

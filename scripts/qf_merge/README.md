@@ -117,7 +117,9 @@ protection, runs the protected-file probe, and only then starts `qf-merge.timer`
 - `MAX_MERGES_PER_RUN` is 3. The cooldown for a refused, unchanged head is 24 h.
 - Tier comes from main's `.quality/tier`. A missing or unknown tier counts as critical and needs bill's approval on
   the head sha.
-- Required contexts come from `config/qf-gate-contexts.txt`. A repo with no entry there is never merged.
+- Required contexts come from the repo's `main` branch protection (`status_check_contexts` when `enable_status_check`
+  is true) plus any per-repo extras in `config/qf-gate-contexts.txt`. A repo with no `main` protection rule or an
+  empty combined set is skipped and never merged.
 - To add or remove a governed repo, edit the list and re-run `bash ~/qfmc`.
 
 ### Verify

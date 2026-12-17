@@ -16,6 +16,8 @@ import warnings
 HERE = Path(__file__).resolve().parent
 CONFIG = HERE.parents[1] / "config"
 STATE = "/var/lib/ci-qfgate/merge"
+PENDING = STATE + "-inventory.json"
+INVENTORY = STATE + "/inventory.json"
 SYSTEM = "/etc/systemd/system/"
 USER = "qf-merger"
 EMAIL = USER + "@localhost.invalid"
@@ -106,6 +108,7 @@ class Journal:
         self.step = "authenticate"
         self.entries = []
         self.inventory = None
+        self.path = INVENTORY
         self.item = None
         self.started = False
 
@@ -117,7 +120,7 @@ class Journal:
     def save(self):
         previous = self.step
         self.step = "inventory"
-        write_state("inventory.json", self.inventory)
+        write_state(self.path, self.inventory)
         self.step = previous
 
 
@@ -154,15 +157,36 @@ def exists(path):
 
 
 def read_state(name, default):
-    path = STATE + "/" + name
+    path = os.path.join(STATE, name)
     if not exists(path):
         return default
     return json.loads(sudo("cat", path).stdout)
 
 
 def write_state(name, data):
-    sudo("install", "-o", "root", "-g", "root", "-m", "0600", "/dev/stdin",
-         STATE + "/" + name, data=json.dumps(data).encode())
+    path = os.path.join(STATE, name)
+    directory = os.path.dirname(path)
+    temp = sudo("mktemp", path + ".XXXXXX").stdout.decode().strip()
+    try:
+        sudo("install", "-o", "root", "-g", "root", "-m", "0600", "/dev/stdin",
+             temp, data=json.dumps(data).encode())
+        # GNU sync with a file operand calls fsync on that file descriptor.
+        sudo("sync", temp)
+        sudo("mv", "-T", temp, path)
+    except Exception:
+        sudo("rm", "-f", temp, optional=True)
+        raise
+    sudo("sync", directory)
+
+
+def prepare_state(journal=None):
+    sudo("install", "-d", *OWNER, "-m", "0700", STATE)
+    if journal is None or journal.path == PENDING:
+        sudo("mv", "-T", PENDING, INVENTORY)
+        if journal:
+            journal.path = INVENTORY
+        sudo("sync", STATE)
+        sudo("sync", os.path.dirname(STATE))
 
 
 def managed_tokens(auth, recorded_ids=()):
@@ -337,25 +361,48 @@ def rollback(auth):
         except Exception:
             failures.append(label)
 
+    def verify_off(unit):
+        status = attempt("verify " + unit, sudo, "systemctl", "is-active", "--quiet",
+                         unit, optional=True)
+        if status and status.returncode not in (3, 4):
+            failures.append(unit + " active or unverifiable")
+
+    def finish():
+        report("rollback failures", len(failures), *failures)
+        return int(bool(failures))
+
+    staged = exists(PENDING)
+    inventory = read_state(PENDING if staged else INVENTORY, None)
+    if inventory is None:
+        parent = os.path.dirname(STATE)
+        if not exists(parent) or not sudo("find", parent, "-maxdepth", "1", "-type", "d",
+                                          "-name", "merge-removed-*", "-print", "-quit").stdout:
+            report("nothing installed")
+            return 0
+        verify_off(UNITS[0])
+        if attempt("verify tokens", managed_tokens, auth):
+            failures.append("tokens remain")
+        return finish()
+
     for unit in UNITS:
         if attempt(unit, exists, SYSTEM + unit):
             args = ("disable", "--now") if unit.endswith(".timer") else ("stop",)
             attempt(unit, sudo, "systemctl", *args, unit)
-    inventory = attempt("inventory", read_state, "inventory.json", None)
-    if not inventory:
-        failures.append("missing inventory")
-        inventory = {"repos": attempt("repo list", repositories) or [], "canary": CANARY}
     repos = dict.fromkeys([*inventory["repos"], inventory["canary"]])
-    for event in inventory.get("journal", []):
-        if event.startswith("merged PR "):
-            failures.append("manual canary revert required for " + event)
     pending = inventory.get("probe", {})
     root = "/repos/" + inventory["canary"]
+    merged = {event.removeprefix("merged PR "): "" for event in inventory.get("journal", [])
+              if event.startswith("merged PR ")}
     if "number" in pending:
-        path = root + "/pulls/" + str(pending["number"])
+        number = str(pending["number"])
+        path = root + "/pulls/" + number
         pr = attempt("read probe", api, auth, "GET", path)
-        if pr and not pr["merged"]:
+        if pr and pr["merged"]:
+            merged[number] = pr.get("merge_commit_sha") or ""
+        elif pr and pr.get("state") != "closed":
             attempt("close probe", api, auth, "PATCH", path, {"state": "closed"})
+    for number, commit in merged.items():
+        failures.append(f"{inventory['canary']} PR {number} {commit} revert it on qf-canary main by hand")
     if "branch" in pending:
         attempt("delete probe", api, auth, "DELETE", root + "/branches/" + pending["branch"], missing=True)
     for repo in repos:
@@ -394,18 +441,14 @@ def rollback(auth):
         if attempt("verify " + path, exists, path):
             failures.append(path + " remains")
     for unit in UNITS:
-        status = attempt("verify " + unit, sudo, "systemctl", "is-active", "--quiet",
-                         unit, optional=True)
-        if status and status.returncode not in (3, 4):
-            failures.append(unit + " active or unverifiable")
-    if attempt("state directory", exists, STATE):
+        verify_off(unit)
+    if not failures and staged:
+        attempt("prepare state for archive", prepare_state)
+    if not failures:
         archive = STATE + "-removed-" + stamp()
         if attempt("archive state", sudo, "mv", "-T", STATE, archive):
             report("archived", archive)
-            if attempt("verify state", exists, STATE) or not attempt("verify archive", exists, archive):
-                failures.append("archive verification")
-    report("rollback failures", len(failures), *failures)
-    return int(bool(failures))
+    return finish()
 
 
 def check_host():
@@ -468,16 +511,15 @@ def execute(mode, auth, journal):
         ok = check_host() and bool(existing)
         return int(not (configure(auth, repos, mode) and ok))
 
-    journal.started = True
-    journal.step = "disable timer and service"
-    disable(journal)
-    journal.step = "state directory"
-    sudo("install", "-d", *OWNER, "-m", "0700", STATE)
-    journal.record("state directory prepared")
     journal.step = "read token records"
     records = read_state("tokens.json", [])
     journal.step = "read inventory"
     inventory = read_state("inventory.json", {"repos": [], "canary": CANARY, "tokens": []})
+    if exists(PENDING):
+        journal.step = "unfinished apply, run rollback"
+        raise RuntimeError
+    if not exists(STATE):
+        journal.path = PENDING
     if inventory.get("probe"):
         journal.step = "unfinished probe from previous apply"
         raise RuntimeError
@@ -486,6 +528,13 @@ def execute(mode, auth, journal):
     inventory.pop("cleanup", None)
     journal.inventory = inventory
     journal.save()
+    journal.started = True
+    journal.step = "disable timer and service"
+    disable(journal)
+    journal.step = "state directory"
+    prepare_state(journal)
+    journal.record("state directory prepared")
+    journal.step = "mint token"
     token = mint(auth, existing, journal)
     journal.step = "token records"
     records.append(journal.item)
