@@ -17,7 +17,7 @@ runs when you type `/name`.
 (AskUserQuestion, hooks, ~/.claude paths), so another agent can follow it with those steps
 adapted; `Refinery stack`: also needs this stack's MCP servers. Heuristic, from the text.
 
-Totals: 82 repo, 1 workflows.
+Totals: 95 repo, 1 workflows.
 
 
 ## In this repo (backed up)
@@ -26,8 +26,12 @@ Totals: 82 repo, 1 workflows.
 
 | Skill | What it does | Fires | Works in | Source |
 |---|---|---|---|---|
+| `adversarial-guard-pr-review` | Review a worker's PR for a command-guard hook by probing bypasses, not just by running its tests. | auto | Claude Code | repo |
 | `agent-harness-competitive-analysis` | Structured competitive analysis of an AI agent harness or framework — maps the product against direct/indirect competitors, produces a comparison table, and id… | auto | Refinery stack | repo |
 | `agent-incident-damage-audit` | After an agent session deleted or damaged something, assess the full blast radius, check whether the loss can be recovered, verify the session's own fix, and p… | auto | Claude Code | repo |
+| `agent-room-driver-takeover` | Take over the shared agent chat room (state/agent-chat/room.md) as driver. | auto | Refinery stack | repo |
+| `agent-room-takeover-and-dispatch` | Take over as driver of the multi-agent chat room (state/agent-chat), bring every agent (codex, agy, heretic) online, diagnose agents that seem deaf after a roo… | auto | Refinery stack | repo |
+| `agent-room-takeover-stale-listener-fix` | Take over as driver of the shared agent chat room (state/agent-chat/room.md), bring every agent (codex, agy, heretic) in, diagnose agents that seem deaf after… | auto | Refinery stack | repo |
 | `alternatives-scan` | Use when the user asks you to look at, review, analyze or evaluate a tool, library, engine, model, app, service or a plan that commits to one; asks "is X good"… | auto | any agent | repo |
 | `astropy` | Core Python library for astronomy and astrophysics workflows that need Astropy APIs, including units/quantities, coordinates, FITS I/O, tables, time systems, W… | auto | any agent | vendored: K-Dense-AI/scientific-agent-skills |
 | `audit-pipeline-fabrication-risk` | Systematically audit an AI pipeline for hallucination/fabrication propagation paths — where model-generated content (especially URLs, issue numbers, citations)… | auto | Refinery stack | repo |
@@ -39,7 +43,9 @@ Totals: 82 repo, 1 workflows.
 | `claim-to-protocol` | Use whenever a person is evaluating a claim, recommendation, plan, or decision in any domain, especially before acting on it. | auto | any agent | repo |
 | `clean-room-rebuild` | Use when building original software that replicates the functionality of an existing app, including any use of REA (morluto/rea) to study a target, so the work… | auto | Refinery stack | repo |
 | `community-pr-stakeholder-response` | Use when tagged as a stakeholder on an open-source PR or issue comment, especially when the PR has evolved since your last review, involves architectural chang… | auto | Refinery stack | repo |
+| `cross-session-request-triage` | Handle requests from other agent sessions (SendMessage or agent chat) that cite secondhand approvals, ask you to write into a repo they're guarded from, or loo… | auto | Claude Code | repo |
 | `deep-repo-analysis` | Full codebase health audit using jcodemunch — cycles, complexity, coupling, dead code, test gaps, and architectural debt. | auto | Refinery stack | repo |
+| `delegate-cross-check-round` | Run one review round across several helper models (Codex, agy, Heretic), check each claim against your own evidence, and report who verified what. | auto | any agent | repo |
 | `expert-bar` | Use when a project has no STANDARDS.md (the session-start notice says so), when its phase changes, before planning the next stretch of work, or when the user k… | auto | Claude Code | repo |
 | `feynman-style` | Use when writing, drafting, editing, or explaining anything in clear plain language, or when asked for Feynman style, simpler wording, or less jargon. | auto | any agent | repo |
 | `first-run-gate` | Use before calling any project done, before opening a PR that changes runtime behavior, and when setup or install is suspected broken — "does this still work o… | auto | any agent | repo |
@@ -56,10 +62,15 @@ Totals: 82 repo, 1 workflows.
 | `land-another-sessions-work` | Take uncommitted work another project session left in this repo and land it as a reviewed, CI-green PR, without disturbing that session's live job or other ses… | auto | any agent | repo |
 | `library-backend-adoption-eval` | Structured evaluation of a new library as a potential backend replacement. | auto | Refinery stack | repo |
 | `live-preview` | Use when building something visual step by step — a CAD part, 3D model, diagram, web page, game scene, character, generated image — or when agents act in a gam… | auto | any agent | repo |
+| `manager-merge-and-handoff-loop` | Manager-session loop for keeping open PRs moving and handing the user privileged steps one at a time. | auto | any agent | repo |
+| `manager-session-ops` | Run a manager session that supervises a worker, keeps PRs moving and hands the user privileged commands one at a time with logged output and verification. | auto | any agent | repo |
+| `manager-worker-item-triage` | Manager session resumes, re-arms its watchers, triages the worker's reported items (fix with a pinning test, park as a requirement, or keep on the human), hold… | auto | any agent | repo |
+| `manager-worker-pr-supervision` | Supervise a worker Claude session from a manager session. | auto | any agent | repo |
 | `markitdown` | Converts heterogeneous documents and selected URIs to Markdown with Microsoft MarkItDown for text analysis, search, and LLM/RAG ingestion. | auto | any agent | vendored: K-Dense-AI/scientific-agent-skills |
 | `mcp-index-empty-diagnosis` | Diagnose and fix an MCP retrieval tool (jdocmunch, jcodemunch, jdatamunch) that is registered and running but silently returns empty results due to an unpopula… | auto | Refinery stack | repo |
 | `media-teardown` | Use when the user shares a video transcript, article, post, newsletter or thread and asks to analyze it, whether it's worth their time, what's going on, or "th… | auto | any agent | repo |
 | `milestone-tier-implementation` | Implement one or more new library tiers in a milestone-based Python project — read handoff, match existing patterns, implement, wire up, test, then update all… | auto | any agent | repo |
+| `new-tool-build-pipeline` | End-to-end pipeline for building a new standalone tool. | auto | any agent | repo |
 | `occams-razor` | Use when diagnosing a bug/failure or choosing between competing explanations, hypotheses, or root causes — especially when an exotic, elaborate, or "interestin… | auto | any agent | repo |
 | `orchestrator` | Decompose a PRD or task into a structured JSON task manifest of parallelizable subtasks for multi-agent execution | auto | Refinery stack | repo |
 | `outcomes` | Rubric-aware grader agent — evaluates working agent output against a rubric in a fresh context and produces a structured gap report | auto | any agent | repo |
@@ -83,6 +94,7 @@ Totals: 82 repo, 1 workflows.
 | `session-end-checklist` | Session wrap-up checklist — updates CHANGELOG, HANDOFF, considers ROADMAP/README, then commits. | auto | Refinery stack | repo |
 | `session-status-briefing` | Produce a comprehensive session-start status report combining git state, HANDOFF, every open ROADMAP/memory/scout item waiting to be done, code health metrics,… | auto | Refinery stack | repo |
 | `skill-adoption-audit` | Use when a skill or memory note was installed to fix a recurring agent failure, but the failure happened again. | auto | any agent | repo |
+| `slow-build-postmortem` | Explain why a build or pipeline took hours from its logs, timings and config, without changing anything, then check whether the project's own process (expert b… | auto | any agent | repo |
 | `slowest-loop-first` | Use when a fix or change can't be proven until something outside your control happens — a random roll, a live user or event, a nightly or scheduled run, a real… | auto | any agent | repo |
 | `smart-review` | Auto-classifying code review router — rules floor + shadow classifier → dispatches code-review (low/medium/high) or adversarial-review (critical). | auto | Refinery stack | repo |
 | `stack-not-at-head-remediation` | Remediate a HEALTHCHECK fail on stack-not-at-head — upgrade uv packages, re-index, pin embedding canary, run post-upgrade integration, update docs, commit, sna… | auto | Refinery stack | repo |
@@ -99,6 +111,7 @@ Totals: 82 repo, 1 workflows.
 | `ux-heuristics` | Evaluate and improve interface usability using heuristic analysis. | auto | Claude Code | vendored: wondelai/skills |
 | `validate-external-audit` | Use when responding to an external critique, audit, or code review of a codebase before accepting or rejecting any finding. | auto | any agent | repo |
 | `verifiable-task` | Use when about to delegate work to another agent or model — a subagent, agy (ask_agy), the local model (ask_local), Codex, a background job — or when about to… | auto | Refinery stack | repo |
+| `verified-manager-round` | Run a manager round over worker sessions and delegate helpers (Codex, agy, Heretic). | auto | any agent | repo |
 | `verify-handoff-claims` | Before repeating any "outstanding" or "not yet done" item from a handoff doc, cross-check it against the actual source. | auto | Refinery stack | repo |
 | `verify-pr-branch-before-resolve` | Before resolving a PR's merge conflicts, verify which branch the PR actually targets — avoids wasted work on the wrong branch | auto | any agent | repo |
 | `vintage-pulp-fantasy-style` | Use when writing an image-generation prompt (Midjourney, Stable Diffusion, Flux, DALL-E) for art in the style of 1980s classic fantasy oil painting, pulp illus… | auto | any agent | repo |
