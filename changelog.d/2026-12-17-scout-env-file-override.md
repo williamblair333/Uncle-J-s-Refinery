@@ -1,1 +1,2 @@
 - Repo scout: honours `UJ_SECRETS_FILE` (same trust rule as the Telegram gateway: absolute, regular, not a symlink, owner this uid or root, not group/other-writable, same for its directory); an untrusted value stops the run before it starts and never falls back to the repo file.
+- Repo scout: `UJ_SECRETS_FILE` tests cover ownership, root-owned files, writable bits and unset-mode parity.
