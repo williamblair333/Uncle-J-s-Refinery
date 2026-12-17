@@ -44,12 +44,19 @@ SHELL_CODE_WRITE_HINTS = re.compile(
     r")"
     r"|<<[^\n]*\b(?:python(?:\d+(?:\.\d+)*)?|bash|sh|zsh|dash|ksh|node|perl|ruby)\b"
 )
-SHELL_WRITE_HINTS = re.compile(
-    r"(?:"
-    r"\S*(?:\d*>>?|\d*&>|<>)"
-    r"|(?:^|\s)(?:\btee\b|\bcp\b|\bmv\b|\brm\b|\btouch\b|\btruncate\b|\bsed\s+-i\b|\bchmod\b|\bchown\b|\bln\b|\binstall\b)"
-    r"|(?:^|\s)dd\b(?=.*\bof=)"
-    r")"
+WRITE_VERBS = frozenset(
+    "tee cp mv rm touch truncate chmod chown ln install dd rsync patch sponge unlink shred wget".split()
+)
+GIT_WRITES = frozenset(
+    "checkout restore apply mv rm reset clean stash pull merge rebase am cherry-pick revert switch".split()
+)
+SHELLS = frozenset("bash sh zsh dash ksh fish su".split())
+# Keep raw operators distinct from quoted or escaped words, even for e.g. '|'.
+SHELL_LEXEME = re.compile(
+    r"""(?P<word>(?:[^ \t\r\n\\'";&|<>()`]|\\.|'[^']*'|"(?:[^"\\]|\\.)*")+)"""
+    r"|(?P<redirect>&>>?|>\||>>|>&|<>|>|<&|<<|<)"
+    r"|(?P<separator>&&|\|\||[;&|\n()`]|\Z)|[ \t\r]+"
+    r"|(?P<invalid>.)", re.DOTALL,
 )
 INTERACTIVE_TOKEN_PREFIX = "/tmp/premortem-cleared-"
 HEADLESS_TOKEN_PATH = Path("/run/agy-surface-clear.json")
@@ -404,25 +411,93 @@ def _check_path(
     return None
 
 
-def _strip_redirection(token: str) -> tuple[str, bool]:
-    """Strip leading or attached shell redirection operators and report output redirects."""
-    m = re.match(r"^(?:\d*>>?|\d*&>|<>)(.+)$", token)
-    if m:
-        return m.group(1), True
-    m = re.match(r"^<(.+)$", token)
-    if m:
-        return m.group(1), False
-    m = re.match(r"^.+?(?:\d*>>?|\d*&>|<>)(.+)$", token)
-    if m:
-        return m.group(1), True
-    return token, False
+def _plain_search(words: list[str]) -> bool:
+    # Search patterns are data unless ripgrep runs a preprocessor.
+    return bool(words) and os.path.basename(words[0]) in {"grep", "rg", "egrep", "fgrep"} and not any(
+        w == "--pre" or w.startswith("--pre=") for w in words
+    )
 
 
-def _shell_tokens(cmd: str) -> list[str]:
-    try:
-        return shlex.split(cmd)
-    except ValueError:
-        return cmd.split()
+def _segment_writes(words: list[str]) -> bool:
+    if words and os.path.basename(words[0]) == "find":
+        if any(w in {"-delete", "-fls"} or w.startswith("-fprint") for w in words):
+            return True
+    seen_editor = seen_curl = False
+    for i, word in enumerate(words):
+        verb = os.path.basename(word.removeprefix("--pre="))
+        if verb in WRITE_VERBS:
+            return True
+        if verb == "git" and i + 1 < len(words) and words[i + 1] in GIT_WRITES:
+            return True
+        if seen_editor and re.fullmatch(r"--in-place(?:=.*)?|-[a-zA-Z]*i.*", word):
+            return True
+        if seen_curl and (word.startswith("-o") or word in {"--output", "-O", "--remote-name"}):
+            return True
+        seen_editor |= verb in {"sed", "perl", "ruby"}
+        seen_curl |= verb == "curl"
+    return False
+
+
+def _nested_command(words: list[str]) -> str | None:
+    shell = False
+    for i, word in enumerate(words):
+        verb = os.path.basename(word)
+        if verb == "eval":
+            return " ".join(words[i + 1:])
+        if shell and re.fullmatch(r"-[a-zA-Z]*c[a-zA-Z]*", word):
+            return words[i + 1] if i + 1 < len(words) else None
+        shell |= verb in SHELLS
+    return None
+
+
+def _fallback_tokens(cmd: str) -> list[tuple[str, bool]]:
+    return [(word, True) for word in re.split(r"""[\s'"\\;&|<>()`]+""", cmd)]
+
+
+def _command_tokens(cmd: str, depth: int = 0) -> list[tuple[str, bool]]:
+    """Pair each shell word with whether it needs a write check."""
+    if depth > 5:
+        return _fallback_tokens(cmd)
+    result = []
+    words = []
+    redirect = None
+    write_intent = False
+    for match in SHELL_LEXEME.finditer(cmd):
+        if match["invalid"]:
+            # An unfinished quote or escape makes segment boundaries unreliable.
+            return _fallback_tokens(cmd)
+        if match["redirect"]:
+            redirect = match["redirect"]
+        elif match["word"]:
+            word = shlex.split(match["word"])[0]
+            target = redirect in {">", ">>", ">|", "&>", "&>>", "<>"} or (
+                redirect == ">&" and not word.isdecimal()
+            )
+            result.append((word, target))
+            words.append(word)
+            redirect = None
+        elif match["separator"] is not None:
+            if _plain_search(words):
+                words.clear()
+                redirect = None
+                continue
+            # Substitutions and loops can separate a writer from its operands.
+            write_intent = write_intent or _segment_writes(words)
+            nested = _nested_command(words)
+            if nested is not None:
+                tokens = _command_tokens(nested, depth + 1)
+                result.extend(tokens)
+                write_intent |= any(write for _, write in tokens)
+            # Attached output paths would otherwise be skipped as options.
+            for i, word in enumerate(words):
+                if os.path.basename(word) == "curl":
+                    result.extend(
+                        (w[2:], True) for w in words[i + 1:] if w.startswith("-o") and len(w) > 2
+                    )
+                    break
+            words.clear()
+            redirect = None
+    return [(word, True) for word, _ in result] if write_intent else result
 
 
 def _check_write_token(
@@ -459,27 +534,18 @@ def _check_command(
     interactive_only: bool = False,
 ) -> str | None:
     """Best-effort shell token check against dropped rules and protected guard/policy paths."""
-    tokens = _shell_tokens(cmd)
     code_write = bool(SHELL_CODE_WRITE_HINTS.search(cmd))
-    write_intent = code_write or bool(SHELL_WRITE_HINTS.search(cmd))
     read_rules = [(k, p) for k, p in rules if k == "read_file"]
     write_rules = [(k, p) for k, p in rules if k == "write_file"]
 
-    expect_redir_target = False
-    for idx, raw_tok in enumerate(tokens):
-        if raw_tok in (">", ">>", "1>", "1>>", "2>", "2>>", "&>", "<") or re.match(r"^.+?(?:\d*>>?|\d*&>|<>)$", raw_tok):
-            expect_redir_target = raw_tok != "<"
-            continue
-        tok, is_out_redir = _strip_redirection(raw_tok)
+    for idx, (tok, write) in enumerate(_command_tokens(cmd)):
+        tok_write = code_write or write
         of_write = tok.startswith("of=") and len(tok) > 3
         if of_write:
             tok = tok[3:]
-        tok_write = write_intent or is_out_redir or expect_redir_target or of_write
-        expect_redir_target = False
-
         if not tok or tok.startswith("-"):
             continue
-        if idx == 0 and "/" not in tok and not is_out_redir and not of_write:
+        if idx == 0 and "/" not in tok and not tok_write and not of_write:
             continue
 
         candidates = _candidate_paths(tok, cwd, require_cwd_for_relative=False)
@@ -499,10 +565,14 @@ def _check_command(
                         return f"Blocked shell reference matching {kind}({pat}): {tok}"
 
         if tok_write:
-            reason = _check_write_token(tok, cwd, write_rules, protected, surfaces, conversation_id,
-                                        interactive_only=interactive_only)
-            if reason:
-                return reason
+            # printf can turn a quoted word into newline-delimited path arguments.
+            lines = re.split(r"\\n|\n", tok)
+            for path in [tok, *lines] if len(lines) > 1 else [tok]:
+                if path:
+                    reason = _check_write_token(path, cwd, write_rules, protected, surfaces,
+                                                conversation_id, interactive_only=interactive_only)
+                    if reason:
+                        return reason
 
     if code_write:
         for piece in re.split(r"[\s'\"(),;=`]+", cmd):
@@ -552,7 +622,10 @@ def evaluate(payload: dict, permissions_path: Path) -> dict:
         cmd = args.get("CommandLine") if "CommandLine" in args else args.get("commandLine")
         if not isinstance(cmd, str):
             return {"decision": "deny", "reason": "Fail-closed: run_command missing CommandLine"}
-        reason = _check_command(cmd, cwd, rules, protected, surfaces, conversation_id)
+        try:
+            reason = _check_command(cmd, cwd, rules, protected, surfaces, conversation_id)
+        except Exception as exc:
+            return {"decision": "deny", "reason": f"Fail-closed: command check failed ({exc})"}
         if reason:
             return {"decision": "deny", "reason": reason}
         return {"decision": "allow"}
