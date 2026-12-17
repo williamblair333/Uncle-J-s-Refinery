@@ -1,0 +1,10 @@
+[Unit]
+Description=Check QF pull requests every two minutes
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=2min
+Persistent=false
+
+[Install]
+WantedBy=timers.target

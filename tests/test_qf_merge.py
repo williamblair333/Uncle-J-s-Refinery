@@ -1,0 +1,339 @@
+import base64
+import json
+import datetime
+import fcntl
+import os
+from types import SimpleNamespace
+
+import contextlib
+import io
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from scripts.qf_merge import qf_merge as m
+
+SHA = "a" * 40
+SECRET = "fake-test-credential"
+REPO = "bill/demo"
+
+
+def review(sha=SHA, state="APPROVED", number=1):
+    return dict(id=number, user={"login": "bill"}, commit_id=sha, state=state)
+
+
+class TransportTests(unittest.TestCase):
+    def test_authorization_header_only_no_redirect(self):
+        with patch.object(m.urllib.request, "build_opener") as build:
+            response = build.return_value.open.return_value
+            response.code = 204
+            response.read.return_value = b""
+            m.http(SECRET, "POST", "/repos/bill/demo/pulls/1/merge", {"Do": "merge"})
+            call = build.return_value.open.call_args
+            request = call.args[0]
+            headers = dict(request.header_items())
+            assert headers.pop("Authorization") == "token " + SECRET
+            assert SECRET not in repr((request.full_url, request.data, headers))
+            assert call.kwargs["timeout"] == 20
+            assert build.call_args.args[0]().redirect_request() is None
+
+
+class Tests(unittest.TestCase):
+    def replace(self, obj, name, value):
+        change = patch.object(obj, name, value)
+        change.start()
+        self.addCleanup(change.stop)
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        tmp_path = Path(directory.name)
+        self.output = io.StringIO()
+        self.enterContext(contextlib.redirect_stdout(self.output))
+        self.enterContext(contextlib.redirect_stderr(self.output))
+        self.replace(m, "STATE", tmp_path)
+        for key in ("TOKEN", "REPOS", "CONTEXTS"):
+            self.replace(m, key, tmp_path / key)
+        m.TOKEN.write_text(SECRET)
+        m.TOKEN.chmod(0o600)
+        m.REPOS.write_text("demo # comment\n")
+        m.CONTEXTS.write_text(REPO + "\tGate / *\n")
+        pr = dict(number=1, title="change", mergeable=True, base={"ref": "main"},
+                  head={"sha": SHA, "repo": {"full_name": REPO}})
+        f = SimpleNamespace(pr=pr, pulls=[pr], default="main", level="tool", posts=[],
+                            statuses=[dict(id=1, context="Gate / test", status="success")],
+                            reviews=[], code=204, calls=[])
+
+        def http(token, method, path, body=None):
+            assert token == SECRET and SECRET not in path
+            f.calls.append(path)
+            if method == "POST":
+                assert path.endswith("/merge")
+                f.posts.append(body)
+                return f.code, {"message": "protected " + SECRET}
+            if path.endswith("?ref=main"):
+                assert path.endswith("/contents/.quality/tier?ref=main")
+                if not f.level:
+                    return 404, {}
+                return 200, {"content": base64.b64encode(("# tier\n" + f.level).encode())}
+            if "/pulls?" in path:
+                return 200, f.pulls if path.endswith("page=1") else []
+            if "/status?" in path:
+                start = (int(path.split("page=")[1]) - 1) * 30
+                return 200, {"statuses": f.statuses[start:start+30],
+                             "total_count": getattr(f, "total", len(f.statuses))}
+            if "/reviews?" in path:
+                return 200, f.reviews if path.endswith("page=1") else []
+            assert path == "/repos/" + REPO
+            return 200, {"default_branch": f.default}
+
+        self.replace(m, "http", http)
+        self.fake = f
+
+    def assert_bad_token(self, bad):
+        fake = self.fake
+        if bad == "mode":
+            m.TOKEN.chmod(0o640)
+        elif bad == "owner":
+            uid = os.getuid()
+            self.replace(os, "getuid", lambda: uid + 1)
+        else:
+            m.TOKEN.symlink_to(m.TOKEN.rename(m.STATE / "real"))
+        assert m.main() == 2 and not fake.calls
+    def assert_skip(self, case):
+        fake = self.fake
+        fake.pr.update({
+            "non_main_base": dict(base={"ref": "next"}),
+            "fork": dict(head={"sha": SHA, "repo": {"full_name": "other/demo"}}),
+            "draft": dict(draft=True), "WIP": dict(title="WIP: fix"),
+            "bracket_WIP": dict(title="[WIP] fix"), "hold_label": dict(labels=[{"name": "HOLD"}]),
+            "hold_title": dict(title="[Hold] change"), "unmergeable": dict(mergeable=False),
+        }[case])
+        assert m.main() == 0 and not fake.posts
+    def assert_limit(self, code):
+        fake = self.fake
+        fake.pulls = [dict(fake.pr, number=i) for i in range(1, 6)]
+        fake.code = code
+        assert m.main() == 0 and len(fake.posts) == 3
+        output = self.output.getvalue()
+        assert output == (m.STATE / "merge.log").read_text()
+        assert SECRET not in output
+        result = "merged gates passed" if code == 204 else f"refused {code} protected [redacted]"
+        assert len(output.splitlines()) == 5
+        for number, line in enumerate(output.splitlines(), 1):
+            stamp = line.split()[0]
+            assert datetime.datetime.fromisoformat(stamp).utcoffset() == datetime.timedelta()
+            expected = result if number <= 3 else "skip merge limit reached"
+            assert line == f"{stamp} {REPO}#{number} {SHA[:12]} tool {expected}"
+    def test_stop_before_token_read(self):
+        fake = self.fake
+        (m.STATE / "STOP").touch()
+        self.replace(m, "read_token", lambda: self.fail("token read"))
+        assert m.main() == 0 and not fake.calls
+
+    def test_bad_token_exits_2_mode(self):
+        self.assert_bad_token("mode")
+
+
+    def test_bad_token_exits_2_owner(self):
+        self.assert_bad_token("owner")
+
+
+    def test_bad_token_exits_2_symlink(self):
+        self.assert_bad_token("symlink")
+
+
+    def test_lock_held_exits_0(self):
+        fake = self.fake
+        with (m.STATE / "lock").open("w") as stream:
+            fcntl.flock(stream, fcntl.LOCK_EX)
+            assert m.main() == 0 and not fake.calls
+
+    def test_skip_non_main_base(self):
+        self.assert_skip("non_main_base")
+
+
+    def test_skip_fork(self):
+        self.assert_skip("fork")
+
+
+    def test_skip_draft(self):
+        self.assert_skip("draft")
+
+
+    def test_skip_WIP(self):
+        self.assert_skip("WIP")
+
+
+    def test_skip_bracket_WIP(self):
+        self.assert_skip("bracket_WIP")
+
+
+    def test_skip_hold_label(self):
+        self.assert_skip("hold_label")
+
+
+    def test_skip_hold_title(self):
+        self.assert_skip("hold_title")
+
+
+    def test_skip_unmergeable(self):
+        self.assert_skip("unmergeable")
+
+
+    def test_non_main_default(self):
+        fake = self.fake
+        fake.default = "master"
+        assert m.main() == 0 and not fake.posts
+
+    def test_missing_context(self):
+        fake = self.fake
+        m.CONTEXTS.write_text(REPO + "\tGate / *\n" + REPO + "\tgate / *\n")
+        assert m.main() == 0 and not fake.posts
+
+    def test_failing_context_latest(self):
+        fake = self.fake
+        fake.statuses.append(dict(id=2, context="Gate / test", status="failure"))
+        assert m.main() == 0 and not fake.posts
+
+    def test_missing_tier_critical_without_bill(self):
+        fake = self.fake
+        fake.level = None
+        assert m.main() == 0 and not fake.posts
+        assert "critical skip" in self.output.getvalue()
+
+
+
+    def test_critical_old_sha_skip(self):
+        fake = self.fake
+        fake.level = "critical"
+        fake.reviews = [review("b" * 40)]
+        assert m.main() == 0 and not fake.posts
+
+    def test_critical_head_approval_merge(self):
+        fake = self.fake
+        fake.level = "critical"
+        fake.reviews = [review()]
+        assert m.main() == 0 and fake.posts
+
+    def test_later_request_changes(self):
+        fake = self.fake
+        fake.level = "unknown"
+        fake.reviews = [review(state="REQUEST_CHANGES", number=2), review()]
+        assert m.main() == 0 and not fake.posts
+
+    def test_tool_merges_posts_head_commit_id(self):
+        fake = self.fake
+        assert m.main() == 0
+        assert fake.posts == [{"Do": "merge", "head_commit_id": SHA, "delete_branch_after_merge": False}]
+
+    def test_max_3_refusals_logged_and_counted_204(self):
+        self.assert_limit(204)
+
+
+    def test_max_3_refusals_logged_and_counted_405(self):
+        self.assert_limit(405)
+
+
+    def test_max_3_refusals_logged_and_counted_409(self):
+        self.assert_limit(409)
+
+
+    def test_no_configured_contexts_skip(self):
+        fake = self.fake
+        m.CONTEXTS.write_text("")
+        assert m.main() == 0 and not fake.calls
+        assert "no required contexts configured" in self.output.getvalue()
+
+    def test_token_never_in_stdout_log_exception(self):
+        fake = self.fake
+        def fail(*args):
+            raise RuntimeError(SECRET)
+        self.replace(m, "http", fail)
+        assert m.main() == 1
+        out = self.output.getvalue()
+        assert SECRET not in out + (m.STATE / "merge.log").read_text()
+
+    def test_isolated_import(self):
+        import subprocess
+        import sys
+        subprocess.run([sys.executable, "-I", "-S", "-c",
+                        "import sys; sys.path.insert(0, 'scripts/qf_merge'); import qf_merge"],
+                       check=True)
+
+    def test_real_gate_contexts(self):
+        self.replace(m, "CONTEXTS", Path("config/qf-gate-contexts.txt"))
+        gates = m.configuration()[1]
+        assert gates["bill/spore"] == ["QF gate B / *"]
+        assert len(gates["qf-canary/qf-restore-canary"]) == 2
+
+    def test_capped_status_page_two_failure(self):
+        f = self.fake
+        f.statuses = [dict(f.statuses[0], id=i, context=f"Gate / {i}") for i in range(40)]
+        f.statuses[-1]["status"] = "failure"
+        assert m.main() == 0 and not f.posts
+        assert "skip failed context" in self.output.getvalue()
+
+    def test_unreconciled_total(self):
+        self.fake.total = 40
+        assert m.main() == 1 and not self.fake.posts
+        assert "total_count" in self.output.getvalue()
+
+    def test_mixed_offsets(self):
+        f = self.fake
+        early, late = "2026-01-01T12:00:00+05:00", "2026-01-01T08:00:00Z"
+        f.statuses[0].update(created_at=late)
+        f.statuses.append(dict(f.statuses[0], id=2, created_at=early, status="failure"))
+        f.level = "critical"
+        f.reviews = [dict(review(), submitted_at=late),
+                     dict(review(state="REQUEST_CHANGES", number=2), submitted_at=early)]
+        assert m.main() == 0 and len(f.posts) == 1
+
+    def test_per_pr_error_full_log_lines(self):
+        f = self.fake
+        f.pulls = [dict(f.pr, number=1, title=None), dict(f.pr, number=2)]
+        assert m.main() == 1 and len(f.posts) == 1
+        lines = self.output.getvalue().splitlines()
+        assert len(lines) == 2
+        for i, outcome in enumerate(["error unexpected API failure", "merged gates passed"], 1):
+            stamp = lines[i-1].split()[0]
+            assert datetime.datetime.fromisoformat(stamp).utcoffset() == datetime.timedelta()
+            assert lines[i-1] == f"{stamp} bill/demo#{i} {SHA[:12]} tool {outcome}"
+
+    def test_refused_head_cooldown(self):
+        f = self.fake
+        f.code = 409
+        with patch("time.time", return_value=100):
+            assert m.main() == 0
+        path = m.STATE / "refused.json"
+        assert json.loads(path.read_text()) == {"bill/demo#1": SHA}
+        with patch("time.time", return_value=86499):
+            assert m.main() == 0 and len(f.posts) == 1
+            assert "skip cooldown" in self.output.getvalue()
+        with patch("time.time", return_value=86500):
+            assert m.main() == 0 and len(f.posts) == 2
+            f.pr["head"]["sha"] = "b" * 40
+            f.code = 204
+            assert m.main() == 0 and len(f.posts) == 3
+            assert json.loads(path.read_text()) == {}
+
+    def test_capped_pulls_and_reviews(self):
+        f = self.fake
+        f.level = "critical"
+        original = m.http
+
+        def capped(token, method, path, body=None):
+            if "/pulls?" in path or "/reviews?" in path:
+                start = (int(path.split("page=")[1]) - 1) * 30
+                if "/pulls?" in path:
+                    rows = [dict(f.pr, number=i, draft=i < 40) for i in range(1, 41)]
+                else:
+                    rows = [review(number=i) for i in range(1, 41)]
+                    rows[-1]["state"] = "REQUEST_CHANGES"
+                return 200, {"rows": rows[start:start+30], "total_count": 40}
+            return original(token, method, path, body)
+
+        self.replace(m, "http", capped)
+        assert m.main() == 0 and not f.posts
+        assert f"{REPO}#40 {SHA[:12]} critical skip bill approval required" in self.output.getvalue()

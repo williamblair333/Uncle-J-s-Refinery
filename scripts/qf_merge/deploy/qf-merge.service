@@ -1,0 +1,15 @@
+[Unit]
+Description=Merge eligible QF pull requests
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=ci-qfgate
+Group=ci-qfgate
+ExecStart=/usr/bin/python3 -I -S /var/lib/ci-qfgate/merge/qf_merge.py
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/ci-qfgate/merge
+ProtectHome=yes
+PrivateTmp=yes
+UMask=0077
