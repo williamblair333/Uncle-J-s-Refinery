@@ -63,6 +63,7 @@ class Tests(unittest.TestCase):
                   head={"sha": SHA, "repo": {"full_name": REPO}})
         f = SimpleNamespace(pr=pr, pulls=[pr], default="main", level="tool", posts=[],
                             statuses=[dict(id=1, context="Gate / test", status="success")],
+                            protection={"enable_status_check": False, "status_check_contexts": []},
                             reviews=[], code=204, calls=[])
 
         def http(token, method, path, body=None):
@@ -72,6 +73,8 @@ class Tests(unittest.TestCase):
                 assert path.endswith("/merge")
                 f.posts.append(body)
                 return f.code, {"message": "protected " + SECRET}
+            if path.endswith("/branch_protections/main"):
+                return (404, {}) if f.protection is None else (200, f.protection)
             if path.endswith("?ref=main"):
                 assert path.endswith("/contents/.quality/tier?ref=main")
                 if not f.level:
@@ -244,8 +247,8 @@ class Tests(unittest.TestCase):
     def test_no_configured_contexts_skip(self):
         fake = self.fake
         m.CONTEXTS.write_text("")
-        assert m.main() == 0 and not fake.calls
-        assert "no required contexts configured" in self.output.getvalue()
+        assert m.main() == 0 and not fake.posts
+        assert "no required gates" in self.output.getvalue()
 
     def test_token_never_in_stdout_log_exception(self):
         fake = self.fake
@@ -350,3 +353,44 @@ class Tests(unittest.TestCase):
         self.replace(m, "http", capped)
         assert m.main() == 0 and not f.posts
         assert f"{REPO}#40 {SHA[:12]} critical skip bill approval required" in self.output.getvalue()
+
+    def test_repo_own_contexts_merge(self):
+        f = self.fake
+        contexts = ["ci / test (3.11) (pull_request)", "ci / first-run (pull_request)"]
+        m.CONTEXTS.write_text("")
+        f.protection = {"enable_status_check": True, "status_check_contexts": contexts}
+        f.statuses = [dict(id=i, context=ctx, status="success") for i, ctx in enumerate(contexts, 1)]
+        assert m.main() == 0 and len(f.posts) == 1
+
+    def test_empty_required_set_skipped(self):
+        f = self.fake
+        m.CONTEXTS.write_text("")
+        f.protection = {"enable_status_check": True, "status_check_contexts": []}
+        assert m.main() == 0 and not f.posts
+        assert "no required gates" in self.output.getvalue()
+
+    def test_status_check_disabled_ignores_contexts(self):
+        f = self.fake
+        m.CONTEXTS.write_text("")
+        f.protection = {"enable_status_check": False,
+                        "status_check_contexts": ["ci / test (3.11) (pull_request)"]}
+        f.statuses = [dict(id=1, context="ci / test (3.11) (pull_request)", status="success")]
+        assert m.main() == 0 and not f.posts
+        assert "no required gates" in self.output.getvalue()
+
+    def test_config_extras_added(self):
+        f = self.fake
+        f.protection = {"enable_status_check": True,
+                        "status_check_contexts": ["ci / first-run (pull_request)"]}
+        m.CONTEXTS.write_text(REPO + "\tQF gate B / *\n")
+        f.statuses = [dict(id=1, context="ci / first-run (pull_request)", status="success")]
+        assert m.main() == 0 and not f.posts
+        assert "missing context QF gate B / *" in self.output.getvalue()
+        f.statuses.append(dict(id=2, context="QF gate B / check", status="success"))
+        assert m.main() == 0 and len(f.posts) == 1
+
+    def test_missing_main_protection_skipped(self):
+        f = self.fake
+        f.protection = None
+        assert m.main() == 0 and not f.posts
+        assert "no main protection" in self.output.getvalue()

@@ -38,6 +38,11 @@ class Tests(unittest.TestCase):
 
         def sudo(*args, **kwargs):
             f.commands.append(args)
+            if args[0] == "mktemp":
+                return SimpleNamespace(stdout=(args[-1].replace("XXXXXX", "abcdef") + "\n").encode())
+            if args[0] == "find":
+                return SimpleNamespace(stdout=b"archive\n" if any(
+                    p.startswith(q.STATE + "-removed-") for p in f.files) else b"")
             if args[0] == "install":
                 f.files[args[-1]] = b""
             if args[0] == "mv":
@@ -51,9 +56,10 @@ class Tests(unittest.TestCase):
             if args[0] == "cat":
                 return SimpleNamespace(returncode=0, stdout=f.files[args[-1]])
             if args[:2] == ("systemctl", "is-active"):
-                return SimpleNamespace(returncode=3)
+                return SimpleNamespace(returncode=getattr(f, "active_status", 3))
             if args[0] == "test":
-                return SimpleNamespace(returncode=int(args[-1] not in f.files))
+                return SimpleNamespace(returncode=int(not (args[-1] in f.files or any(
+                    p.startswith(args[-1] + "/") for p in f.files))))
             if args[0] == "rm":
                 for path in args[2:]:
                     f.files.pop(path, None)
@@ -75,7 +81,11 @@ class Tests(unittest.TestCase):
                 return {"default_branch": f.default}
             if path.startswith(q.TOKENS + "/"):
                 f.trace.append("revoke")
-                f.tokens.remove(next(t for t in f.tokens if str(t["id"]) == path.split("/")[-1]))
+                match = next((t for t in f.tokens if str(t["id"]) == path.split("/")[-1]), None)
+                if match is None:
+                    assert kwargs.get("missing")
+                    return None
+                f.tokens.remove(match)
                 return True
             if path.split("?")[0] == q.TOKENS:
                 if method == "POST":
@@ -104,6 +114,8 @@ class Tests(unittest.TestCase):
                 if method == "PUT":
                     f.access[path] = body
                 elif method == "DELETE":
+                    if path not in f.access:
+                        assert kwargs.get("missing")
                     if not getattr(f, "ignore_delete", False):
                         f.access.pop(path, None)
                 return f.access.get(path.removesuffix("/permission"))
@@ -117,7 +129,7 @@ class Tests(unittest.TestCase):
                 f.trace.append(result[0])
                 return result
             if path.endswith("/pulls/7") and method == "GET":
-                return {"merged": f.merged}
+                return {"merged": f.merged, "merge_commit_sha": "abc123"}
             if path == "/users/" + q.USER:
                 return {"is_admin": False} if f.existing else None
             return True
@@ -184,7 +196,7 @@ class Tests(unittest.TestCase):
         assert q.main([]) == 0
         fake.files[q.STATE + "/merge.log"] = b"history"
         assert q.main(["rollback"]) == 0
-        [move] = [cmd for cmd in fake.commands if cmd[0] == "mv"]
+        [move] = [cmd for cmd in fake.commands if cmd[0] == "mv" and cmd[-2] == q.STATE]
         assert move[-2] == q.STATE
         self.assertRegex(move[-1], q.STATE + r"-removed-\d{20}$")
         assert fake.files[move[-1] + "/merge.log"] == b"history"
@@ -212,7 +224,7 @@ class Tests(unittest.TestCase):
         assert [x for x in f.trace if x in ("verified", "revoke")] == ["verified"]*2 + ["revoke"]
         path = q.STATE + "/tokens.json"
         assert json.loads(f.files[path])[-1] == f.tokens[0]
-        assert ("install", "-o", "root", "-g", "root", "-m", "0600", "/dev/stdin", path) in f.commands
+        assert any(c[0] == "mv" and c[-1] == path for c in f.commands)
 
     def test_single_token_install(self):
         assert q.main([]) == 0
@@ -298,6 +310,96 @@ class Tests(unittest.TestCase):
         self.fake.ignore_delete = True
         assert q.main(["rollback"]) == 1
         assert "still collaborator" in self.output.getvalue()
+        assert q.STATE + "/inventory.json" in self.fake.files
+
+    def pending_probe(self):
+        self.fake.fail = ("PATCH", "/repos/" + q.CANARY + "/pulls/7")
+        assert q.main([]) == 1
+        return q.STATE + "/inventory.json"
+
+    def test_rollback_probe_cleanup_fails_then_rerun_resumes(self):
+        path = self.pending_probe()
+        original = self.fake.files[path]
+        assert q.main(["rollback"]) == 1
+        assert self.fake.files[path] == original
+        assert "close probe" in self.output.getvalue()
+        self.fake.fail = None
+        assert q.main(["rollback"]) == 0
+        assert path not in self.fake.files
+        assert any(p.startswith(q.STATE + "-removed-") for p in self.fake.files)
+
+    def test_rollback_merged_probe_without_journal_event(self):
+        path = self.pending_probe()
+        assert "merged PR" not in self.fake.files[path].decode()
+        self.fake.fail = None
+        self.fake.merged = True
+        assert q.main(["rollback"]) == 1
+        assert path in self.fake.files
+        assert all(s in self.output.getvalue() for s in
+                   (q.CANARY, "PR 7", "abc123", "revert it on qf-canary main by hand"))
+
+    def test_rollback_twice_noop(self):
+        f = self.fake
+        assert q.main(["rollback"]) == 0
+        assert "nothing installed" in self.output.getvalue()
+        assert q.main([]) == q.main(["rollback"]) == 0
+        f.commands.clear()
+        f.requests.clear()
+        assert q.main(["rollback"]) == 0
+        assert ("systemctl", "is-active", "--quiet", q.UNITS[0]) in f.commands
+        assert ("GET", q.TOKENS + "?limit=50&page=1", None) in f.requests
+        assert all(m == "GET" for m, _, _ in f.requests)
+        assert not any(c[0] in ("mv", "rm") for c in f.commands)
+        f.active_status = 0
+        assert q.main(["rollback"]) == 1
+        f.active_status = 3
+        f.tokens.append(dict(id=99, name="qf-merge-left"))
+        assert q.main(["rollback"]) == 1
+
+    def test_inventory_before_first_mutation(self):
+        original = q.sudo
+        seen = []
+        def inspect(*args, **kwargs):
+            if args[0] == "systemctl" or "-d" in args:
+                seen.append(any(p.endswith("inventory.json") and "journal" in json.loads(data)
+                                for p, data in self.fake.files.items()))
+            return original(*args, **kwargs)
+        self.fake.files[q.SYSTEM + q.UNITS[0]] = b""
+        with patch.object(q, "sudo", inspect):
+            assert q.main([]) == 0
+        assert seen and all(seen)
+
+    def test_atomic_inventory_write(self):
+        q.write_state("inventory.json", {"journal": []})
+        commands = self.fake.commands
+        [install] = [c for c in commands if c[0] == "install"]
+        temp = install[-1]
+        assert Path(temp).parent == Path(q.STATE)
+        assert temp != q.STATE + "/inventory.json"
+        assert commands[commands.index(install)+1:] == [
+            ("sync", temp), ("mv", "-T", temp, q.STATE + "/inventory.json"), ("sync", q.STATE)]
+
+    def test_apply_early_step_failures(self):
+        for name in ("disable", "mkdir", "mint"):
+            with self.subTest(name=name):
+                self.fake.files.clear()
+                self.output.seek(0)
+                self.output.truncate()
+                original = q.sudo
+                def fail_mkdir(*args, **kwargs):
+                    if args[0] == "install" and "-d" in args:
+                        raise RuntimeError
+                    return original(*args, **kwargs)
+                change = (patch.object(q, "sudo", fail_mkdir) if name == "mkdir"
+                          else patch.object(q, name, side_effect=RuntimeError))
+                with change:
+                    assert q.main([]) == 1
+                assert all(s in self.output.getvalue() for s in
+                           ("Failed:", "Completed:", "Cleanup:", "Remaining:", "bash ~/qfmc rollback"))
+                [record] = [json.loads(data) for p, data in self.fake.files.items()
+                            if p.endswith("inventory.json")]
+                assert "journal" in record and "cleanup" in record
+                assert q.main(["rollback"]) == 0
 
     def test_failed_verification_preserves_old_token(self):
         f = self.fake
@@ -370,8 +472,8 @@ class Tests(unittest.TestCase):
             ("create user", "POST", "/admin/users"),
             ("rotate password", "PATCH", "/admin/users/" + q.USER),
             ("mint token", "POST", q.TOKENS),
-            ("token records", "install", q.STATE + "/tokens.json"),
-            ("inventory", "install", q.STATE + "/inventory.json"),
+            ("token records", "mv", q.STATE + "/tokens.json"),
+            ("inventory", "mv", q.STATE + "/inventory.json"),
             ("install token", "install", q.STATE + "/token"),
             ("install qf_merge.py", "install", q.STATE + "/qf_merge.py"),
             ("install qf-drift-repos.txt", "install", q.STATE + "/qf-drift-repos.txt"),
@@ -412,7 +514,9 @@ class Tests(unittest.TestCase):
                 self.output.truncate()
                 original = q.sudo if method.islower() else q.api
                 def inject(*args, **kwargs):
-                    if (method, target) == args[1:3] or (args[0] == method and target in args):
+                    if ((method, target) == args[1:3]
+                            or (args[0] == method and target in args
+                                and not (step == "inventory" and q.PENDING in args))):
                         raise RuntimeError("injected admin-secret password-secret token-secret")
                     return original(*args, **kwargs)
 
