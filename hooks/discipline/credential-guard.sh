@@ -43,7 +43,7 @@ LOG_ROOT=/opt/proj
 for _cand in $PROJ_ROOTS; do
   [ -d "$_cand" ] && { LOG_ROOT="$_cand"; break; }
 done
-LOG="$LOG_ROOT/Uncle-J-s-Refinery/state/hook-blocks.log"
+LOG="${UJ_HOOK_LOG:-$LOG_ROOT/Uncle-J-s-Refinery/state/hook-blocks.log}"
 
 if ! command -v jq >/dev/null 2>&1; then
   echo "credential-guard: jq not found on PATH — guard inactive for this call" >&2
@@ -187,7 +187,7 @@ done <<< "$CANDS"
 
 # Trim the boundary characters the match consumed, for a readable reason and log line.
 HIT=$(printf '%s' "$HIT" | sed -E 's/^[^A-Za-z0-9_./~-]+//; s/[^A-Za-z0-9_./~-]+$//')
-if [[ -d "${LOG%/*}" ]]; then
+if [[ -d "$(dirname -- "$LOG")" ]]; then
   echo "$(date '+%Y-%m-%d %H:%M:%S') BLOCKED credential-guard tool=$TOOL match=$(printf '%s' "$HIT" | tr '\n\r\t' ' ' | head -c 120) session=$SESSION_ID" >> "$LOG" 2>/dev/null || true
 fi
 

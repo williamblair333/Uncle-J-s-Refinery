@@ -13,7 +13,7 @@ RC=$?
 # python itself exits 2 when it can't open the script: only the judge's own refusal blocks.
 [[ $RC -eq 2 && $MSG == stall-guard:* ]] || exit 0
 
-LOG="${STALL_GUARD_LOG:-$DIR/../../state/hook-blocks.log}"
+LOG="${STALL_GUARD_LOG:-${UJ_HOOK_LOG:-$DIR/../../state/hook-blocks.log}}"
 # >>> hook_log_append — keep byte-identical in every hook that writes hook-blocks.log
 #     (tests/test_hook_log.py compares the copies). Inline, not sourced: a hook whose
 #     library went missing would fail open.

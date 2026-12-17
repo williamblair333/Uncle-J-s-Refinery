@@ -42,7 +42,7 @@ if [[ $RC -ne 0 && $RC -ne 2 ]]; then
 fi
 [[ $RC -eq 0 ]] && exit 0
 
-LOG="${PUBLISH_GUARD_LOG:-$DIR/../../state/hook-blocks.log}"
+LOG="${PUBLISH_GUARD_LOG:-${UJ_HOOK_LOG:-$DIR/../../state/hook-blocks.log}}"
 # >>> hook_log_append — keep byte-identical in every hook that writes hook-blocks.log
 #     (tests/test_hook_log.py compares the copies). Inline, not sourced: a hook whose
 #     library went missing would fail open.

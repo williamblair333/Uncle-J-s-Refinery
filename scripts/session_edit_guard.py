@@ -42,7 +42,7 @@ PATH_KEYS = ("file_path", "notebook_path", "path")
 ALLOW_MARKER = Path(".claude") / "allow-cross-session-edits"
 OWNER_MARKER = Path(".claude") / "tool-owner"
 INBOX = Path("requests") / "inbox"
-LOG = Path(__file__).resolve().parent.parent / "state" / "hook-blocks.log"
+LOG = Path(os.environ.get("UJ_HOOK_LOG") or Path(__file__).resolve().parent.parent / "state" / "hook-blocks.log")
 
 
 def checkout_root(path: str | Path) -> Path | None:

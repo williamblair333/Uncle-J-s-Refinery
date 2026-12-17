@@ -405,6 +405,12 @@ The `auto-maintain-commit-and-deploy` skill documents the pattern: dynamic glob 
 
 ## The hook-blocks log must stay parseable to be reviewable
 
+For Stage 1 X1, a second Unix user running hooks from its own clone can set
+`UJ_HOOK_LOG` to a writable plain-text file for blocks (per-hook log overrides
+win). The delegate hook keeps `delegate-trouble.jsonl` and the
+`delegate-trouble-notified` directory together in `UJ_HOOK_STATE_DIR` when set.
+Otherwise it stores both beside `UJ_HOOK_LOG` if set, or in the default `state/` directory.
+
 `state/hook-blocks.log` is the audit trail for the discipline guards, and the weekly
 review reads it one-entry-per-line. Guards append with `printf '%s' "$CMD" | tr '\n\r\t' ' ' | head -c N`
 — **collapse whitespace before truncating, never after**. `head -c` cuts bytes, not

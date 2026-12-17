@@ -455,7 +455,7 @@ LOG_ROOT=/opt/proj
 for _cand in /opt/proj /c/opt/proj; do
   [ -d "$_cand" ] && { LOG_ROOT="$_cand"; break; }
 done
-LOG="${SURFACE_GUARD_LOG:-$LOG_ROOT/Uncle-J-s-Refinery/state/hook-blocks.log}"
+LOG="${SURFACE_GUARD_LOG:-${UJ_HOOK_LOG:-$LOG_ROOT/Uncle-J-s-Refinery/state/hook-blocks.log}}"
 
 # >>> hook_log_append — keep byte-identical in every hook that writes hook-blocks.log
 #     (tests/test_hook_log.py compares the copies). Inline, not sourced: a hook whose

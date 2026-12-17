@@ -15,7 +15,7 @@ if [ -z "$_PROJ_ROOT" ]; then
     [ -d "$_cand" ] && { _PROJ_ROOT="$_cand"; break; }
   done
 fi
-LOG="${_PROJ_ROOT:-/opt/proj}/Uncle-J-s-Refinery/state/hook-blocks.log"
+LOG="${UJ_HOOK_LOG:-${_PROJ_ROOT:-/opt/proj}/Uncle-J-s-Refinery/state/hook-blocks.log}"
 BYPASS_PREFIX="/tmp/premortem-cleared"
 TOKEN_MAX_AGE=7200
 
