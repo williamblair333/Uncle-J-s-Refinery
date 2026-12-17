@@ -58,7 +58,11 @@ warn() {
     local reason=${1//$'\n'/ }
     local fix=${2:-}
     printf '    !!  %s — run: %s\n' "$reason" "$fix" >&2
-    printf '%s | %s | %s\n' "$current_step" "$reason" "$fix" >> "$log"
+    local line="$current_step | $reason | $fix"
+    if [[ ${3:-} == --once ]] && grep -Fqx -- "$line" "$log"; then
+        return 0
+    fi
+    printf '%s\n' "$line" >> "$log"
 }
 fatal() {
     warn "$@"
@@ -747,9 +751,11 @@ done
 
 # --- 6c. Wire git post-merge hook ------------------------------------------
 step "Optional features"
+# Matches healthcheck.sh dreaming_state's not-set-up branch. DREAMING_ENABLED=0
+# requires an existing dreaming.env, which already suppresses this warning.
 if [ ! -f "$STACK_ROOT/state/dreaming.env" ] &&
     ! grep -qxF dreaming "$STACK_ROOT/state/disabled-features" 2>/dev/null; then
-    warn "dreaming not installed (optional nightly synthesis)" "bash \"$STACK_ROOT/features/dreaming/install.sh\""
+    warn "dreaming not installed (optional nightly synthesis)" "bash \"$STACK_ROOT/features/dreaming/install.sh\"" --once
 fi
 echo ""
 if [[ -d "$STACK_ROOT/.git" ]]; then

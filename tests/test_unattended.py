@@ -66,9 +66,15 @@ def test_install_dreaming_skip(tmp_path, state):
     src = (ROOT / "install.sh").read_text()
     script = src.split("# ── Self-update Phase A")[0].replace('${BASH_SOURCE[0]}', '$0')
     script += src[src.index("# --- 6c."):src.index("# --- 6d.")]
-    result = run(tmp_path, script, "--yes")
-    assert result.returncode == 0, result.stderr
-    log = (directory / "install-skipped.log").read_text()
+    path = directory / "install-skipped.log"
+    path.write_text("previous run\n")
+    for _ in range(2):
+        result = run(tmp_path, script, "--yes")
+        assert result.returncode == 0, result.stderr
+        if state == "not-set-up":
+            assert "dreaming not installed" in result.stderr
+    log = path.read_text()
+    assert log.startswith("previous run\n")
     lines = [line for line in log.splitlines() if "dreaming not installed" in line]
     if state == "not-set-up":
         assert len(lines) == 1

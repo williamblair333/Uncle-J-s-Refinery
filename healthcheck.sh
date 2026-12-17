@@ -88,6 +88,8 @@ feature_disabled() {
 
 # Dreaming state: "off" (disabled-features has `dreaming` or dreaming.env sets
 # DREAMING_ENABLED=0), "not-set-up" (dreaming.env missing and not off), or "on".
+# install.sh checks only for "not-set-up": no env file and no disabled-features
+# entry. DREAMING_ENABLED can only distinguish "off" from "on" when the file exists.
 dreaming_state() {
     local df="$REPO_ROOT/state/disabled-features"
     local envf="$REPO_ROOT/state/dreaming.env"

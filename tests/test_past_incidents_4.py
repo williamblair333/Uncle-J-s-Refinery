@@ -173,7 +173,9 @@ crontab() { echo "$jobs"; }
     def check(state):
         return _run(["bash", "-c", script], env={**os.environ, "state": state, "jobs": jobs}).stdout
 
-    assert "BAD: job missing: uncle-j-dreaming" in check("on")
+    out = check("on")
+    assert "BAD: job missing: uncle-j-dreaming" in out
+    assert "RECORD_FAIL: cron-missing(uncle-j-dreaming)" in out
     out = check("not-set-up")
     assert "job missing:" not in out
     assert "NA: job: uncle-j-dreaming (dreaming not set up on this host)" in out
