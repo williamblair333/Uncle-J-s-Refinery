@@ -22,7 +22,7 @@ if [[ $RC -ne 2 ]]; then
     MSG="BLOCKED: Pipe-to-shell detected (regex fallback: the guard exited $RC). Download first, inspect, then execute."
 fi
 
-LOG="${PIPE_GUARD_LOG:-$DIR/../../state/hook-blocks.log}"
+LOG="${PIPE_GUARD_LOG:-${UJ_HOOK_LOG:-$DIR/../../state/hook-blocks.log}}"
 # >>> hook_log_append — keep byte-identical in every hook that writes hook-blocks.log
 #     (tests/test_hook_log.py compares the copies). Inline, not sourced: a hook whose
 #     library went missing would fail open.

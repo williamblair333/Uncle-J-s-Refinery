@@ -682,8 +682,9 @@ def _log(line: str) -> None:
         root = os.environ.get("UNCLE_J_PROJ_ROOT")
         state = (Path(root) / "Uncle-J-s-Refinery" / "state" if root
                  else Path(__file__).resolve().parents[2] / "state")
-        if state.is_dir():
-            with open(state / "hook-blocks.log", "a", encoding="utf-8") as fh:
+        log = Path(os.environ.get("UJ_HOOK_LOG") or state / "hook-blocks.log")
+        if log.parent.is_dir():
+            with log.open("a", encoding="utf-8") as fh:
                 fh.write(f"{datetime.now():%Y-%m-%d %H:%M:%S} {line}\n")
     except OSError:
         pass

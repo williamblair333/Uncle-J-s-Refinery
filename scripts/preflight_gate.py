@@ -56,7 +56,7 @@ DEFAULT_TIMEOUT = 60
 MAX_TIMEOUT = 100  # the settings entry gives the hook 120 s; the check must finish inside it
 MAX_REASON = 4000
 STACK = Path(__file__).resolve().parent.parent
-LOG = STACK / "state" / "hook-blocks.log"
+LOG = Path(os.environ.get("UJ_HOOK_LOG") or STACK / "state" / "hook-blocks.log")
 TRUSTED = STACK / "config" / "preflight-trusted.txt"
 
 

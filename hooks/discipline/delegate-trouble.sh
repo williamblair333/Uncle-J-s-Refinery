@@ -26,7 +26,14 @@ for _cand in $PROJ_ROOTS; do
   [ -d "$_cand" ] && { LOG_ROOT="$_cand"; break; }
 done
 STATE="$LOG_ROOT/Uncle-J-s-Refinery/state"
-LOG="$STATE/delegate-trouble.jsonl"
+LOG_DIR="$STATE"
+if [ -n "${UJ_HOOK_STATE_DIR:-}" ]; then
+  LOG_DIR="$UJ_HOOK_STATE_DIR"
+  mkdir -p -- "$LOG_DIR" 2>/dev/null || true
+elif [ -n "${UJ_HOOK_LOG:-}" ]; then
+  LOG_DIR=$(dirname -- "$UJ_HOOK_LOG")
+fi
+LOG="$LOG_DIR/delegate-trouble.jsonl"
 DELEGATE_LOG="${DELEGATE_LOG_FILE:-$STATE/delegate.jsonl}"
 ASK_LOCAL_LOG="$STATE/ask_local.jsonl"
 
@@ -91,7 +98,7 @@ if [ "${1:-}" = "--recovered" ]; then
       | group_by([.backend, .model])[] | max_by(.ts)
       | "\(.backend)\t\(.ts)\t\(.model)"' "$LOG" 2>/dev/null) || exit 0
   [ -n "$FAILS" ] || exit 0
-  MARKS="$STATE/delegate-trouble-notified"
+  MARKS="$LOG_DIR/delegate-trouble-notified"
   MSGS=""
   while IFS=$'\t' read -r b f model; do
     mark="$MARKS/${SESSION_ID}-${b}-${f}"
@@ -156,7 +163,7 @@ case "$CODE" in
   *) KIND=backend ;;
 esac
 
-if [ -d "$STATE" ]; then
+if [ -d "$LOG_DIR" ]; then
   jq -cn --arg tool "$TOOL" --arg backend "$BACKEND" --arg code "$CODE" --arg detail "$DETAIL" \
         --arg kind "$KIND" --arg project "$PROJECT" --arg session "$SESSION_ID" --arg model "$MODEL" \
         '{ts: now, tool: $tool, backend: $backend, kind: $kind, error: $code, detail: $detail,
