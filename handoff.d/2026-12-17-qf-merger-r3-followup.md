@@ -1,0 +1,1 @@
+- qf_merge r3 follow-up PR: open only after #784 merges (stacked on feat/qf-merger 72bedc16ab54; rebase onto main first). No deploy step beyond #784's.

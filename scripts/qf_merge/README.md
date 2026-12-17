@@ -101,7 +101,7 @@ Entry points: `scripts/qf_merge/qf_merge.py` (scheduled by `scripts/qf_merge/dep
 ### Get inputs
 
 - Read access to the Gitea as bill (admin), and bill's Gitea password, typed at the hidden prompt.
-- sudo on this host. The `ci-qfgate` user and `/var/lib/ci-qfgate` must already exist.
+- sudo on this host. The `ci-qfgate` user and `/var/lib/ci-qfgate` must already exist. On a fresh host `apply` fails without them, so create the account and its home first (the gate-runner setup does both). dma64 already has them.
 - The governed repo list (`config/qf-drift-repos.txt`) and the gate contexts (`config/qf-gate-contexts.txt`).
 
 ### Install

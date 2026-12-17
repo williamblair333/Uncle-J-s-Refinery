@@ -372,14 +372,31 @@ def rollback(auth):
         return int(bool(failures))
 
     staged = exists(PENDING)
-    inventory = read_state(PENDING if staged else INVENTORY, None)
+    try:
+        inventory = read_state(PENDING if staged else INVENTORY, None)
+    except Exception:
+        failures.append("inventory unreadable")
+        return finish()
     if inventory is None:
         parent = os.path.dirname(STATE)
-        if not exists(parent) or not sudo("find", parent, "-maxdepth", "1", "-type", "d",
-                                          "-name", "merge-removed-*", "-print", "-quit").stdout:
-            report("nothing installed")
-            return 0
-        verify_off(UNITS[0])
+        archived = exists(parent) and bool(sudo(
+            "find", parent, "-maxdepth", "1", "-type", "d",
+            "-name", "merge-removed-*", "-print", "-quit",
+        ).stdout)
+        if not archived:
+            if attempt(STATE, exists, STATE):
+                failures.append(STATE + " remains")
+            for path in (SYSTEM + unit for unit in UNITS):
+                if attempt(path, exists, path):
+                    failures.append(path + " remains")
+            if attempt("verify tokens", managed_tokens, auth):
+                failures.append("tokens remain")
+            if not failures:
+                report("nothing installed")
+                return 0
+            return finish()
+        for unit in UNITS:
+            verify_off(unit)
         if attempt("verify tokens", managed_tokens, auth):
             failures.append("tokens remain")
         return finish()
@@ -402,7 +419,9 @@ def rollback(auth):
         elif pr and pr.get("state") != "closed":
             attempt("close probe", api, auth, "PATCH", path, {"state": "closed"})
     for number, commit in merged.items():
-        failures.append(f"{inventory['canary']} PR {number} {commit} revert it on qf-canary main by hand")
+        canary = inventory["canary"]
+        text = f"{canary} PR {number}" + (f" {commit}" if commit else "") + f": revert it on {canary} main by hand"
+        failures.append(text)
     if "branch" in pending:
         attempt("delete probe", api, auth, "DELETE", root + "/branches/" + pending["branch"], missing=True)
     for repo in repos:
@@ -447,6 +466,7 @@ def rollback(auth):
     if not failures:
         archive = STATE + "-removed-" + stamp()
         if attempt("archive state", sudo, "mv", "-T", STATE, archive):
+            attempt("sync state parent", sudo, "sync", os.path.dirname(STATE))
             report("archived", archive)
     return finish()
 

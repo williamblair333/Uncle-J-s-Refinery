@@ -3,6 +3,7 @@ from types import SimpleNamespace
 import contextlib
 import io
 import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -336,7 +337,67 @@ class Tests(unittest.TestCase):
         assert q.main(["rollback"]) == 1
         assert path in self.fake.files
         assert all(s in self.output.getvalue() for s in
-                   (q.CANARY, "PR 7", "abc123", "revert it on qf-canary main by hand"))
+                   (q.CANARY, "PR 7", "abc123", "revert it on " + q.CANARY + " main by hand"))
+
+    def test_rollback_merged_probe_empty_sha_no_double_space(self):
+        self.pending_probe()
+        self.fake.fail = None
+        orig = q.api
+
+        def api(auth, method, path, body=None, **kwargs):
+            if path.endswith("/pulls/7") and method == "GET":
+                return {"merged": True, "merge_commit_sha": ""}
+            return orig(auth, method, path, body, **kwargs)
+
+        self.replace(q, "api", api)
+        assert q.main(["rollback"]) == 1
+        expected = f"{q.CANARY} PR 7: revert it on {q.CANARY} main by hand"
+        line = next(l for l in self.output.getvalue().splitlines() if "revert it on" in l)
+        assert expected in line and "  " not in line
+
+    # agy r3 leftovers on #784 (follow-up PR, 2026-12-17).
+    def test_rollback_no_inventory_but_state_left_fails(self):
+        # M2: no inventory.json, but the state dir, a unit file or a token is still there.
+        f = self.fake
+        for leftover in (q.STATE + "/merge.log", q.SYSTEM + q.UNITS[1]):
+            f.files.clear()
+            f.files[leftover] = b""
+            self.output.truncate(0)
+            assert q.main(["rollback"]) == 1, leftover
+            out = self.output.getvalue()
+            assert "nothing installed" not in out
+            # A leftover inside STATE is reported as the STATE dir itself.
+            assert (q.STATE if leftover.startswith(q.STATE + "/") else leftover) in out
+        f.files.clear()
+        f.tokens.append(dict(id=98, name="qf-merge-left"))
+        assert q.main(["rollback"]) == 1
+        assert "nothing installed" not in self.output.getvalue()
+
+    def test_second_rollback_checks_every_unit(self):
+        # L1: after an archived rollback, every unit is verified, not just UNITS[0].
+        f = self.fake
+        f.files[q.STATE + "-removed-20261217"] = b""
+        assert q.main(["rollback"]) == 0
+        for unit in q.UNITS:
+            assert ("systemctl", "is-active", "--quiet", unit) in f.commands, unit
+
+    def test_rollback_corrupt_inventory_reports(self):
+        # L2: a corrupt inventory is a reported failure (rc 1), not a traceback.
+        f = self.fake
+        f.files[q.INVENTORY] = b"{not json"
+        assert q.main(["rollback"]) == 1
+        out = self.output.getvalue()
+        assert "rollback failures" in out and "Traceback" not in out
+
+    def test_rollback_archive_syncs_parent(self):
+        # L3: after mv -T STATE archive, the parent directory is synced.
+        f = self.fake
+        assert q.main([]) == 0
+        f.commands.clear()
+        assert q.main(["rollback"]) == 0
+        moves = [i for i, c in enumerate(f.commands) if c[:2] == ("mv", "-T") and c[2] == q.STATE]
+        assert moves
+        assert ("sync", os.path.dirname(q.STATE)) in f.commands[moves[-1] + 1:]
 
     def test_rollback_twice_noop(self):
         f = self.fake
