@@ -8,6 +8,19 @@ sys.path.insert(0, str(ROOT / "scripts"))
 
 from scout import gh  # noqa: E402
 
+import pytest  # noqa: E402
+
+
+@pytest.fixture(autouse=True)
+def _gh_path_no_network(monkeypatch):
+    """These tests are about the `gh api` path: pretend gh is logged in (else the anonymous
+    fallback would reach the real api.github.com), and start each test below the rate limit."""
+    monkeypatch.setattr(gh, "_authenticated", True)
+    monkeypatch.setattr(gh, "_rate_limited", False)
+    monkeypatch.setattr(gh, "_skipped_repos", set())
+    monkeypatch.setattr(gh, "_skipped_searches", 0)
+    monkeypatch.setattr(gh, "_open", lambda *a, **k: pytest.fail("no network in gh tests"))
+
 
 def _repo(**over):
     d = {
