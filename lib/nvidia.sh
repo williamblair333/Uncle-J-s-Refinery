@@ -1,3 +1,4 @@
+# shellcheck shell=bash
 # Shared by install.sh and healthcheck.sh.
 has_nvidia_display() {
     [[ -d /proc/driver/nvidia || -e /dev/nvidia0 ]] && return 0

@@ -4,3 +4,4 @@
   NVIDIA display hardware; healthcheck reports Langfuse as "not set up on this host" unless a local
   langfuse container or volume exists (`LANGFUSE_LOCAL=1/0` overrides).
   The past-incident Langfuse skip test now stubs docker and follows the host-aware check.
+  lib/nvidia.sh declares its shell for shellcheck.
