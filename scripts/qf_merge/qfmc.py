@@ -28,6 +28,8 @@ CANARY = "qf-canary/qf-restore-canary"
 UNITS = ("qf-merge.timer", "qf-merge.service")
 URL = "https://gitea.home.arpa"
 TOKENS = "/users/" + USER + "/tokens"
+APPROVAL_FIELDS = ("required_approvals", "enable_approvals_whitelist", "approvals_whitelist_username",
+                   "approvals_whitelist_teams")
 
 
 _secrets = set()
@@ -312,16 +314,6 @@ def install(token, journal):
         journal.record("installed " + source.name)
 
 
-def critical(auth, root):
-    data = api(auth, "GET", root + "/contents/.quality/tier?ref=main", missing=True)
-    if data:
-        for line in base64.b64decode(data["content"]).decode(errors="replace").splitlines():
-            words = line.partition("#")[0].split()
-            if words:
-                return words[0] not in ("tool", "sketch")
-    return True
-
-
 def protection(auth, root, mode, journal=None):
     canary = root == "/repos/" + CANARY
     if not canary and mode != "rollback":
@@ -344,10 +336,6 @@ def protection(auth, root, mode, journal=None):
     else:
         wanted = {"enable_merge_whitelist": True,
                   "merge_whitelist_usernames": list(dict.fromkeys(users + ["bill", USER]))}
-        if critical(auth, root):
-            wanted.update(required_approvals=max(1, rule["required_approvals"]),
-                          approvals_whitelist_usernames=["bill"],
-                          enable_approvals_whitelist=True)
     changes = {k: v for k, v in wanted.items() if rule.get(k) != v}
     if changes:
         report(root, "before", {k: rule.get(k) for k in changes}, "after", changes)
@@ -366,10 +354,10 @@ def protection(auth, root, mode, journal=None):
         valid = USER in users
         if not canary:
             valid &= current.get("enable_merge_whitelist") is True and "bill" in users
-            if "required_approvals" in wanted:
-                valid &= (current.get("required_approvals", 0) >= wanted["required_approvals"]
-                          and current.get("enable_approvals_whitelist") is True
-                          and current.get("approvals_whitelist_usernames") == ["bill"])
+        # qfmc never touches approvals (manager 12-18, option 2: William's gate is protected_file_patterns
+        # + break-glass). Prove the PATCH left them as they were. Gitea's field is singular
+        # (approvals_whitelist_username); the plural qfmc sent on 12-18 was silently ignored.
+        valid &= all(current.get(k) == rule.get(k) for k in APPROVAL_FIELDS)
         if not valid:
             report(root, "protection verification failed")
             raise ApplyError("protection readback did not match")
