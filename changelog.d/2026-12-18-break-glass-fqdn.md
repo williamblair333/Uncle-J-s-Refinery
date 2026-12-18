@@ -1,0 +1,1 @@
+- `break_glass.py` defaults to `https://gitea.home.arpa` instead of `http://10.0.0.100:3000`, so its token lookup and API calls now go over https through the home CA. `GITEA_URL` still overrides it. The `gitea.home.arpa` credential entry has answered since William ran `just cred-fqdn` (12-18), and gitea-30 has rewritten every remote to the name.

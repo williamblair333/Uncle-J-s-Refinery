@@ -768,6 +768,22 @@ class BreakGlassTests(unittest.TestCase):
             "protocol=http\nhost=10.0.0.100:3000\n\n",
         )
 
+    def test_default_url_is_the_gitea_name_over_https(self):
+        # FQDN switch 12-18: the default and the credential lookup it implies; GITEA_URL still overrides.
+        self.assertEqual(break_glass.DEFAULT_GITEA_URL, "https://gitea.home.arpa")
+        with mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("GITEA_URL", None)
+            self.assertEqual(break_glass.get_base_url(), "https://gitea.home.arpa")
+        fake_proc = subprocess.CompletedProcess(
+            args=["git", "credential", "fill"], returncode=0,
+            stdout=f"protocol=https\nhost=gitea.home.arpa\nusername=bill\npassword={FAKE_TOKEN}\n", stderr="",
+        )
+        with mock.patch("subprocess.run", return_value=fake_proc) as mock_run:
+            self.assertEqual(break_glass.get_token(break_glass.DEFAULT_GITEA_URL), FAKE_TOKEN)
+        self.assertEqual(mock_run.call_args.kwargs["input"], "protocol=https\nhost=gitea.home.arpa\n\n")
+        with mock.patch.dict(os.environ, {"GITEA_URL": "http://10.0.0.100:3000/"}):
+            self.assertEqual(break_glass.get_base_url(), "http://10.0.0.100:3000")
+
     def test_api_helper_returns_status_on_http_error_and_raises_on_network_error(self):
         err_body = io.BytesIO(b'{"message": "not found"}')
         http_err = urllib.error.HTTPError(

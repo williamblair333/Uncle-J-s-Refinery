@@ -1,0 +1,2 @@
+- After break-glass moves to the name: drop the `QF_GITEA_CRED_*` defaults in qf-break-glass-audit.sh and qf_approver/snapshot.py, the fixed credential key in qf-drift-audit.sh, and `CRED_INPUT` in tests/test_qf_gitea_fqdn.py (next worker item).
+- One-run fallback if the name or its certificate breaks: `GITEA_URL=http://10.0.0.100:3000`.
