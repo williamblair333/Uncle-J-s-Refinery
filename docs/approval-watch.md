@@ -15,8 +15,9 @@ bill can't approve his own PRs, which is most of them (Gitea answers 422), so au
 Gitea 28.4.0 a schedule shows only in the PR timeline, and a push doesn't cancel it. That's why the watcher binds it to
 the head's push entry.
 
-Once approved, it waits for the head's combined status to be `success`. It then takes a per-repo lock, re-reads the
-PR, the approval and CI, and runs `break_glass.py` with a reason that names the approval. After the merge it checks
+Once approved, it waits for the head's combined status to be `success`. It then re-reads the PR, the approval and CI,
+and runs `break_glass.py --head <sha>` with a reason that names the approval. break_glass.py holds the per-repo lock
+and merges only that head. After the merge it checks
 that the merged head is the approved one.
 
 The `handoff-watch-check` Stop hook enforces it. A last message that hands William a `.../pulls/N` link next to the word
