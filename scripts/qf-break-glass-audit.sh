@@ -21,7 +21,7 @@ set -uo pipefail
 ROOT="${QF_BREAK_GLASS_AUDIT_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
 REPOS_FILE=${QF_AUDIT_REPOS_FILE:-$ROOT/config/qf-audit-repos.txt}
 DAYS=${QF_AUDIT_DAYS:-14}
-GITEA=${QF_AUDIT_GITEA:-http://10.0.0.100:3000}
+GITEA=${QF_AUDIT_GITEA:-https://gitea.home.arpa}
 STATE=${QF_AUDIT_STATE:-$HOME/.local/state/quality-framework}
 SEEN=$STATE/break-glass-audit-seen.txt
 ALERT=${QF_AUDIT_ALERT:-bash $ROOT/scripts/qf-alert.sh}
@@ -62,7 +62,9 @@ exec 9>"$STATE/break-glass-audit.lock"
 flock -n 9 || { echo "$(ts) another run holds the lock; exiting"; exit 0; }
 
 if [ -z "${GITEA_TOKEN:-}" ]; then
-  proto=${GITEA%%://*}; host=${GITEA#*://}
+  # The token key is NOT derived from $GITEA: bill's gitea.home.arpa store entry holds a
+  # secret the API rejects (401, 2026-12-18); the working token sits under 10.0.0.100:3000.
+  proto=${QF_GITEA_CRED_PROTOCOL:-http}; host=${QF_GITEA_CRED_HOST:-10.0.0.100:3000}
   GITEA_TOKEN=$(printf 'protocol=%s\nhost=%s\n\n' "$proto" "$host" | GIT_TERMINAL_PROMPT=0 git credential fill 2>/dev/null \
     | sed -n 's/^password=//p')
 fi

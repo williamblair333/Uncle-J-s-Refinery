@@ -16,7 +16,6 @@ import stat
 import subprocess
 import tarfile
 import tempfile
-import urllib.parse
 import urllib.request
 
 CONTEXTS = ("QF figure / figure (pull_request)", "QF recheck / recheck (pull_request)")
@@ -38,8 +37,11 @@ def token(gitea):
     value = os.environ.get("GITEA_TOKEN", "").strip()
     if value:
         return value
-    parsed = urllib.parse.urlparse(gitea)
-    result = subprocess.run(["git", "credential", "fill"], input=f"protocol={parsed.scheme}\nhost={parsed.netloc}\n\n",
+    # The token key is NOT derived from `gitea`: bill's gitea.home.arpa store entry holds a
+    # secret the API rejects (401, 2026-12-18); the working token sits under 10.0.0.100:3000.
+    protocol = os.environ.get("QF_GITEA_CRED_PROTOCOL", "http")
+    host = os.environ.get("QF_GITEA_CRED_HOST", "10.0.0.100:3000")
+    result = subprocess.run(["git", "credential", "fill"], input=f"protocol={protocol}\nhost={host}\n\n",
                             capture_output=True, text=True, timeout=30, env={**os.environ, "GIT_TERMINAL_PROMPT": "0"})
     for line in result.stdout.splitlines():
         if line.startswith("password="):
@@ -155,7 +157,7 @@ def _fill(stage, target):
     target.chmod(0o555)
 
 
-def snapshot(figure, repo, remote="origin", gitea="http://10.0.0.100:3000", slug="bill/anatomy-lab"):
+def snapshot(figure, repo, remote="origin", gitea="https://gitea.home.arpa", slug="bill/anatomy-lab"):
     if not FIGURE_RE.fullmatch(figure):
         raise Refused("invalid figure")
     repo = Path(repo)

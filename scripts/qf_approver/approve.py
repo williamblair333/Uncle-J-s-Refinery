@@ -48,7 +48,7 @@ def main(argv=None):
     p_snap.add_argument("figure")
     p_snap.add_argument("--repo", default="/opt/proj/anatomy-lab")
     p_snap.add_argument("--remote", default="origin")
-    p_snap.add_argument("--gitea", default="http://10.0.0.100:3000")
+    p_snap.add_argument("--gitea", default="https://gitea.home.arpa")
     p_snap.add_argument("--slug", default="bill/anatomy-lab")
     args = parser.parse_args(argv)
     return show(args) if args.command == "show" else snapshot(args)
