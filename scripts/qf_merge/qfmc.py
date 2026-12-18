@@ -105,7 +105,7 @@ class Session:
 
 
 def read_totp(tty, prompt):
-    for _ in range(4):
+    for _ in range(3):
         tty.write(prompt)
         tty.flush()
         code = tty.readline().rstrip("\r\n")
@@ -125,11 +125,14 @@ def authenticate():
                {"name": name, "scopes": ["write:admin", "write:repository", "read:user"]},
                otp=code or None)
     sha1 = remember(item["sha1"])
-    session = Session("token " + sha1, item["id"], name, basic_auth)
+    # Returned before any further check, so main() always owns (and deletes) a minted token.
+    return Session("token " + sha1, item["id"], name, basic_auth)
+
+
+def verify_admin(session):
     me = api(session.auth, "GET", "/user")
     if me["login"] != "bill" or me["is_admin"] is not True:
         raise RuntimeError
-    return session
 
 
 class Journal:
@@ -708,7 +711,7 @@ def cleanup_session(session):
                     if attempt == 0 and str(exc) == "Gitea HTTP 401":
                         continue
                     raise
-    except Exception:
+    except BaseException:  # incl. Ctrl-C at the prompt: still print the WARN block
         pass
     report(f"WARN session token {session.name} still live, delete it:")
     report(f"  browser: Gitea > Settings > Applications > Access Tokens > delete {session.name}")
@@ -727,6 +730,7 @@ def main(argv=None):
             raise RuntimeError
         journal.step = "authenticate"
         session = authenticate()
+        verify_admin(session)
         return execute(mode, session.auth, journal)
     except (Exception, KeyboardInterrupt) as error:
         if mode == "apply":
@@ -734,8 +738,10 @@ def main(argv=None):
         report("QFMC operation failed")
         return 1
     finally:
-        cleanup_session(session)
-        _secrets.clear()
+        try:
+            cleanup_session(session)
+        finally:
+            _secrets.clear()
 
 
 if __name__ == "__main__":

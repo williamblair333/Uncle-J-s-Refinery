@@ -14,6 +14,8 @@ from unittest.mock import patch
 
 from scripts.qf_merge import qfmc as q
 
+REAL_API = q.api  # captured before setUp patches q.api with the fake Gitea
+
 
 class Tests(unittest.TestCase):
     def replace(self, obj, name, value):
@@ -32,6 +34,8 @@ class Tests(unittest.TestCase):
         (tmp_path / "qf-drift-repos.txt").write_text("demo\n")
         self.replace(q.pwd, "getpwuid", lambda uid: SimpleNamespace(pw_name="bill"))
         self.real_authenticate = q.authenticate
+        self.real_verify_admin = q.verify_admin
+        self.replace(q, "verify_admin", lambda session: None)  # stubbed with authenticate below
         self.replace(q, "authenticate",
                      lambda: q.Session("token " + q.remember("admin-secret"), None, "test", None))
         self.replace(q.secrets, "token_urlsafe", lambda n: "password-secret")
@@ -177,6 +181,7 @@ class Tests(unittest.TestCase):
                 return [] if "page=" in path and not path.endswith("page=1") else f.tokens.copy()
             if path == "/admin/users" and method == "POST":
                 f.merger_password = body["password"]
+                f.existing = True  # like Gitea: the created account is visible to GET /users/<name>
                 return True
             if path == "/admin/users/" + q.USER and method == "PATCH":
                 f.merger_password = body["password"]
@@ -681,7 +686,7 @@ class Tests(unittest.TestCase):
                     assert journal.index("password rotated") < journal.index("token minted")
                     assert "token revoked" in out and "timer left off" in out
 
-    def run_with_tty(self, argv, lines, password="bill-pw-secret"):
+    def run_with_tty(self, argv, lines, password="bill-pw-secret", verify=None):
         tty_lines = list(lines)
         prompts = []
 
@@ -716,6 +721,7 @@ class Tests(unittest.TestCase):
             return password
 
         with (patch.object(q, "authenticate", self.real_authenticate),
+              patch.object(q, "verify_admin", verify or self.real_verify_admin),
               patch.object(builtins, "open", fake_open),
               patch.object(getpass, "getpass", fake_getpass)):
             rc = q.main(argv)
@@ -793,7 +799,7 @@ class Tests(unittest.TestCase):
         rc2, prompts = self.run_with_tty(["apply"], ["abc", "12345", "1234567", "bad"])
         assert rc2 == 1
         assert "Failed: authenticate" in self.output.getvalue()
-        assert sum("bill TOTP code" in p for p in prompts) == 4
+        assert sum("bill TOTP code" in p for p in prompts) == 3  # spec: up to 3 tries
         assert not f.commands and not f.files
 
     def test_otp_replayed_code_rejected(self):
@@ -823,6 +829,35 @@ class Tests(unittest.TestCase):
         )
         assert expected in out
         assert "bill-session-secret" not in out
+
+    def test_otp_failed_admin_check_still_deletes_session_token(self):
+        # A token minted before the admin check must still be cleaned up (review fix).
+        f = self.fake
+
+        def not_admin(session):
+            raise RuntimeError
+
+        rc, _ = self.run_with_tty(["apply"], ["111111", "222222"], verify=not_admin)
+        assert rc == 1
+        assert not f.bill_tokens
+        assert "session token deleted" in self.output.getvalue()
+
+    def test_otp_ctrl_c_at_delete_prompt_still_warns(self):
+        f = self.fake
+        real_read = q.read_totp
+        calls = []
+
+        def read(tty, prompt):
+            calls.append(prompt)
+            if len(calls) == 2:
+                raise KeyboardInterrupt
+            return real_read(tty, prompt)
+
+        self.replace(q, "read_totp", read)
+        rc, _ = self.run_with_tty(["apply"], ["111111"])
+        assert rc == 0
+        assert len(f.bill_tokens) == 1
+        assert f"WARN session token {f.bill_tokens[0]['name']} still live" in self.output.getvalue()
 
     def test_otp_token_never_leaks_to_stdout_state_or_journal(self):
         f = self.fake
@@ -869,7 +904,7 @@ class Tests(unittest.TestCase):
                 return FakeResp()
 
         with patch.object(q.urllib.request, "build_opener", return_value=FakeOpener()):
-            q.api("Basic abc", "POST", "/users/bill/tokens", {"name": "x"}, otp="123456")
-            q.api("Basic abc", "GET", "/user")
+            REAL_API("Basic abc", "POST", "/users/bill/tokens", {"name": "x"}, otp="123456")
+            REAL_API("Basic abc", "GET", "/user")
         assert seen_headers[0]["X-gitea-otp"] == "123456"
         assert "X-gitea-otp" not in seen_headers[1]
