@@ -1,6 +1,11 @@
-# Workflow detection is path-only. It can miss CI from scoped workflows, custom
-# WORKFLOW_DIRS, pull_request_target on the default branch, or an external webhook
-# CI like Jenkins. Opt in per repository here. Entries apply to every call.
+# Repositories allowed to merge with `gitea_pr.py merge --no-ci`. Opt in per repository.
+# Why opt-in: workflow detection is path-only. It can miss CI from scoped workflows, custom
+# WORKFLOW_DIRS, pull_request_target on the default branch, or an external webhook CI like Jenkins.
+# gitea_pr.py reads this file ONLY as committed on origin/main (git show), never the working tree,
+# so an unmerged worktree edit can't widen it (12-18: bill/me #12 merged through an unmerged list).
+# To add a repository: open a one-line Refinery PR; it merges on green, William not needed. It
+# counts once merged and fetched. The guard stops accidents and unmerged edits, not deliberate
+# tampering: a local `git update-ref refs/remotes/origin/main` can still fake the list.
 bill/autark
 bill/mafski
 bill/mtw2

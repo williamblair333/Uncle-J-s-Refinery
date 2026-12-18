@@ -13,7 +13,8 @@ Document Get inputs, Install, Configure, Verify, and Undo, with a configuration
 knob or an explanation in Configure when there are no settings. Set
 GITEA_PR_NO_RUNBOOK to a reason to override the gate and record it in the PR.
 Use --no-ci only when the PR base and head have no workflows and the head has no statuses.
-The repository must be listed in config/gitea-no-ci-repos.txt.
+The repository must be listed in config/gitea-no-ci-repos.txt as committed on origin/main (never the
+working tree, so an unmerged worktree edit can't widen it). Adding a repository is a one-line Refinery PR.
 Known limit: a CI status that lands between the last status read and the merge POST
 can't be caught client-side; Gitea's merge endpoint has no atomic zero-status check.
 """
@@ -1242,20 +1243,41 @@ def _head_status_count(base_url: str, token: str, repo: str, sha: str) -> int:
     return max(count, len(statuses))
 
 
+NO_CI_LIST = "config/gitea-no-ci-repos.txt"
+
+
+def _no_ci_allowed_repos() -> set[str] | None:
+    """The --no-ci opt-in list as committed on origin/main of the checkout that holds this script.
+
+    Never the working tree: on 2026-12-18 a session merged with --no-ci by running this script from an
+    unmerged worktree whose list it had just widened. origin/main is shared by every worktree and only
+    moves when merged main is fetched. None means it could not be read; the caller stops.
+    """
+    root = Path(__file__).resolve().parent.parent
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    try:
+        proc = subprocess.run(
+            ["git", "-C", str(root), "show", f"origin/main:{NO_CI_LIST}"],
+            capture_output=True, text=True, timeout=20, env=env, check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if proc.returncode != 0:
+        return None
+    return {line.partition("#")[0].strip().casefold() for line in proc.stdout.splitlines()} - {""}
+
+
 def _merge_without_ci(
     reads: _WaitingReads, pr: str, pr_data: dict[str, Any], sha: str
 ) -> int:
-    allowlist_path = Path(__file__).resolve().parent.parent / "config" / "gitea-no-ci-repos.txt"
-    try:
-        allowed_repos = {
-            line.partition("#")[0].strip().casefold()
-            for line in allowlist_path.read_text(encoding="utf-8").splitlines()
-        }
-    except (OSError, UnicodeError):
-        allowed_repos = set()
+    allowed_repos = _no_ci_allowed_repos()
     repo = reads.repo
+    if allowed_repos is None:
+        print(f"STOP: could not read {NO_CI_LIST} from origin/main of this script's checkout; git fetch, then retry")
+        return 1
     if repo.casefold() not in allowed_repos:
-        print(f"STOP: --no-ci is not allowed for {repo}; add it to config/gitea-no-ci-repos.txt")
+        print(f"STOP: --no-ci is not allowed for {repo}; add it to {NO_CI_LIST} with a one-line Refinery PR "
+              "(read from origin/main, so it counts once merged and fetched)")
         return 1
 
     base = pr_data.get("base")
