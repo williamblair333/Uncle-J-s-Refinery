@@ -4,6 +4,20 @@ Topics William flagged to look into when there's room. Newest first. When one is
 move it to the bottom under **Done** with a one-line verdict and a link to the write-up.
 The order of work is in `docs/PRIORITIES.md`; rank a new topic there when you add it here.
 
+- **A local model sized to each Uncle J install** (added 2026-12-18, William, on tc-vmh-01).
+  Every Uncle J install that goes out should consider a local LLM that fits the machine it runs
+  on and, if the user approves, install it. dma64's lineup (Heretic, its quants, its GPU) won't
+  suit someone else's hardware, budget, privacy needs or OS. Questions: where in `install.sh`
+  this belongs (an opt-in step with a clear "skip"), how to pick the model (hardware detection
+  plus a quality ranking, then a short real benchmark before committing), which runtime to
+  install (llama.cpp CPU/Vulkan/CUDA, Ollama), and how the delegate MCP then finds it. A first
+  look on 2026-12-18 at llmfit (AlexsJones/llmfit) and whichllm on tc-vmh-01 (CPU, 2 GB Radeon):
+  llmfit is the best-engineered (static binary, JSON/REST) but doubled the RAM bandwidth
+  (63 vs ~34 GB/s) and ranked junk community uploads first; whichllm ranked better models but
+  made speed claims above the bandwidth ceiling. So: use a tool for the shortlist, measure with
+  llama-bench before recommending. Write-up: `review/alternatives/2026-12-18-llmfit.md` (on
+  tc-vmh-01, gitignored). Related: PRIORITIES items 3 and 4 (capability cards, local models).
+
 - **Telegram from the command line, as `just` recipes** (added 2026-12-13). Setting up the QF
   approval bot took William several phone and terminal round trips: BotFather `/newbot`, pasting
   the token in vim, `/start`, a long getUpdates one-liner he couldn't copy-paste over SSH and tmux.
