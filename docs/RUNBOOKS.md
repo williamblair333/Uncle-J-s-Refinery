@@ -37,6 +37,7 @@ For operators setting up, checking, or removing the Refinery’s quality-framewo
 - [Invention guard](#invention-guard)
 - [RAM gate](#ram-gate)
 - [Project retirement](#project-retirement)
+- [qfmc](#qfmc)
 
 ## RAM gate
 
@@ -1996,3 +1997,7 @@ Gitea commit statuses for the repos and contexts in `config/qf-gate-contexts.txt
 
 Revert the PR that added the print, or delete the repo's line in `config/qf-review-repos.txt`. The row then goes back
 to "counts not started". The ledger is never touched.
+
+## qfmc
+
+`qfmc` asks for two `bill` TOTP codes on `/dev/tty`—one at the start and one at the end—because Gitea's Basic-auth 2FA codes are single-use per request and `/api/v1/users/{u}/tokens` accepts Basic auth only. The first code mints a short-lived in-memory session token (`qfmc-session-<stamp>`, scopes `write:admin`, `write:repository`, `read:user`) used for all `bill` API calls, and the second code deletes it (press Enter at either prompt if 2FA is off or to skip cleanup). If cleanup is skipped or fails, delete the token by hand in Gitea (`Settings > Applications > Access Tokens > delete <name>`) or with `curl -u bill -H 'X-Gitea-OTP: <code>' -X DELETE <URL>/api/v1/users/bill/tokens/<name>`.
