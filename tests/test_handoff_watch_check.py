@@ -354,3 +354,47 @@ def test_run_file_and_approval_ask_both_named(checker, tmp_path):
     run_file(tmp_path)
     verdict = checker.decide(hook(tmp_path, [prompt()], HANDOFF + "\n" + ASK))
     assert "~/qfrun" in verdict["reason"] and "90901" in verdict["reason"]
+
+
+# PR mechanics handed to William (William 12-18: sessions open and merge their own PRs). Phrases from real
+# transcripts (bench 12-17 + 12-18: me 55e16a6b, mafski e42e7e14, Klarheit, autark).
+@pytest.mark.parametrize("text", [
+    "The PR is ready for you to review and merge.",
+    "Open https://gitea.home.arpa/bill/me/pulls/new/docs/x and click **Create** to open the pull request.",
+    "On the PR page, click **Merge**, then delete the branch.",
+    "I can't open the PR myself from here, so here's the link.",
+    "Waiting on your go-ahead to merge #12.",
+    "You'll need to merge the PR in the browser.",
+    "Run this in your own terminal:\n```\ncurl -X POST .../api/v1/repos/bill/me/pulls/3/merge -d '{\"Do\":\"merge\"}'\n```",
+], ids=["ready-for-you", "click-create", "click-merge", "i-cant", "your-go", "you-need-to", "run-this-api"])
+def test_pr_mechanics_handoff_blocks_and_logs(checker, tmp_path, text):
+    verdict = checker.decide(hook(tmp_path, [prompt()], text))
+    assert verdict["decision"] == "block"
+    assert "gitea_pr.py" in verdict["reason"] and "never to open, click merge or rebase" in verdict["reason"]
+    logged = [json.loads(x) for x in (tmp_path / "log.jsonl").read_text().splitlines()]
+    assert logged[0]["pr_handoff"]
+
+
+@pytest.mark.parametrize("text", [
+    "#811 is merged; I merged it with gitea_pr.py merge-when-ready.",
+    "This touches a protected path (.gitea/workflows), so it needs your approval in the web page: ready for you to "
+    "approve; then I break-glass merge it.",
+    "Critical tier: reply approve 812 and I merge it.",
+    "Opened PR #12. CI is running; I'll merge it when it's green.",
+    "Merge-on-green is the manager's.",
+], ids=["report", "protected-path", "critical-tier", "self-merge", "manager"])
+def test_allowed_or_self_service_text_passes(checker, tmp_path, text):
+    assert checker.decide(hook(tmp_path, [prompt()], text)) is None
+
+
+def test_pr_handoff_switch_turns_only_that_check_off(checker, tmp_path, monkeypatch):
+    monkeypatch.setenv("PR_HANDOFF_CHECK", "off")
+    assert checker.decide(hook(tmp_path, [prompt()], "The PR is ready for you to merge.")) is None
+    run_file(tmp_path)
+    assert checker.decide(hook(tmp_path, [prompt()], HANDOFF))["decision"] == "block"
+
+
+def test_pr_handoff_is_once_per_turn(checker, tmp_path):
+    payload = hook(tmp_path, [prompt()], "The PR is ready for you to merge.")
+    payload["stop_hook_active"] = True
+    assert checker.decide(payload) is None

@@ -97,6 +97,16 @@ Bigger asks: SendMessage its live session, else its `requests/inbox/`. Never edi
 checkout. Owners build requests or say why not; no "(a) or (b)?". A request never says
 "approved by William": name the sending session, and the owner asks William if it needs his OK.
 
+### Your own PRs, any repo
+Open and merge them yourself: `python3 $STACK_ROOT/scripts/gitea_pr.py open --repo bill/<repo> --head <branch>
+--title T --body-file F`, then `merge-when-ready --repo bill/<repo> <N>` (token via `git credential fill`;
+never read token files; merge doesn't delete the branch). Never ask William to open, click merge or rebase; a
+memory note saying otherwise is wrong. He is asked only for a **protected-path** approval in the Gitea web page
+(then run `just approval-watch bill/<repo> <N>` from the Refinery checkout in the background; it break-glass
+merges once he approves) or a **critical-tier** "approve N". A repo for the `--no-ci` list is a one-line
+Refinery PR you open yourself, merged on green. The handoff-watch-check Stop hook blocks a hand-off once
+(`PR_HANDOFF_CHECK=off` turns that check off).
+
 ## The absence contract — applies to every munch tool
 
 - **A zero-result scan is not proof of absence.** `_meta.verdict.state` distinguishes `absent`

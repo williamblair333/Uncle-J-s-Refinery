@@ -200,6 +200,44 @@ def _unwatched_approvals(text: str, entries: list[dict]) -> list[str]:
             if not _watch_armed(entries, lambda s, n=n: _watches_pr(s, n)) and not _watcher_running(n)]
 
 
+# PR mechanics handed to William (open, click merge, rebase): sessions open and merge their own PRs with gitea_pr.py
+# (William 12-18). Only a protected-path web approval, a critical-tier "approve N" or the no-ci list may reach him.
+# Phrases benched 12-17 over 38,131 assistant texts (mafski e42e7e14:868, me 55e16a6b:789/805/824/1065/1105/1133 fire).
+_PR_WORDS = r"(?:pr\b|prs\b|pull request|branch|merge)"
+_PR_HANDOFF = [re.compile(p, re.IGNORECASE) for p in (
+    r"\b(?:click|press|hit)\s+(?:\*\*|`|\")?(?:merge|create pull request|new pull request)\b",
+    r"(?:pull request|/pulls/|/compare/)[^\n]{0,160}\b(?:click|press)\s+(?:\*\*|`|\")?create\b",
+    r"\b(?:click|press)\s+(?:\*\*|`|\")?create\b[^\n]{0,80}(?:pull request|/pulls/)",
+    r"\b(?:ready|waiting|left|wait)\s+for\s+(?:you|william)\s+to\s+(?:review\s+and\s+)?(?:open|merge|create|rebase)\b",
+    r"\bwaiting\s+(?:for|on)\s+(?:your|william'?s)\s+(?:go|ok|okay|word)\b[^.\n]{0,40}\b(?:merge|open)\b",
+    r"\b(?:you|william)\s+(?:can|could|need to|needs to|should|will need to|have to|has to|must)\s+"
+    r"(?:open|merge|create|rebase)\b[^.\n]{0,40}" + _PR_WORDS,
+    r"\b(?:please|could you|can you|would you)\b[^.\n]{0,30}\b(?:open|merge|create|rebase)\b[^.\n]{0,40}" + _PR_WORDS,
+    r"\bI\s+(?:can'?t|cannot|can not|am unable to|'m unable to)\s+(?:open|merge|create)\b[^.\n]{0,40}" + _PR_WORDS,
+    r"\b(?:two|three|\d)\s+ways\s+to\s+(?:open|merge)\b",
+    r"\bto\s+(?:open|merge)\s+(?:it|the pr|the pull request)\s+(?:yourself|in the browser|on gitea)\b",
+)]
+_PR_ALLOWED = re.compile(
+    r"protected[- ](?:path|file|branch)|\.gitea/workflows|break[- ]glass|critical[- ]tier|"
+    r"tier[ :]+critical|\bno-ci\b|gitea-no-ci-repos|\bapprove\s+#?\d+\b", re.IGNORECASE)
+_RUN_THIS = re.compile(r"\b(?:run|paste)\s+(?:these|this|the following|it)\b|\byour own terminal\b", re.IGNORECASE)
+_PR_API = re.compile(r"/api/v1/repos/\S*/pulls\b|\"Do\"\s*:\s*\"merge\"|gitea_pr\.py\s+(?:open|merge)", re.IGNORECASE)
+
+
+def _pr_handoff(text: str) -> str | None:
+    """The phrase that hands William PR mechanics without an allowed reason, else None."""
+    if not text or _PR_ALLOWED.search(text):
+        return None
+    for pattern in _PR_HANDOFF:
+        match = pattern.search(text)
+        if match:
+            return match.group(0)
+    run, api = _RUN_THIS.search(text), _PR_API.search(text)
+    if run and api:
+        return f"{run.group(0)} ... {api.group(0)}"
+    return None
+
+
 def _last_assistant(entries: list[dict]) -> str:
     from workaround_scan import _texts
     for entry in reversed(entries):
@@ -233,15 +271,20 @@ def decide(hook: dict) -> dict | None:
         if files and _watch_armed(entries):
             files = []
         prs = _unwatched_approvals(text, entries)
-        if not files and not prs:
+        mechanics = None if os.environ.get("PR_HANDOFF_CHECK") == "off" else _pr_handoff(text)
+        if not files and not prs and not mechanics:
             return None
-        _log(hook, files=files, prs=prs)
+        _log(hook, files=files, prs=prs, pr_handoff=mechanics)
         return {"decision": "block", "reason": "\n".join(
             [f"{name} writes {LOG_NAME}: arm a Monitor on {LOG_NAME} for its === marker "
              "before handing it over." for name in files]
             + [f"PR {n}: you handed William a web approval with nothing watching for it. Run "
                f"`just approval-watch <owner>/<repo> {n}` in the background (it merges by break-glass once he "
-               "approves and CI is green) before handing it over." for n in prs])}
+               "approves and CI is green) before handing it over." for n in prs]
+            + ([f"\"{mechanics}\": open and merge the PR yourself with `python3 $STACK_ROOT/scripts/gitea_pr.py "
+                "open|merge-when-ready --repo bill/<repo>`. Ask William only for a protected-path approval in the "
+                "Gitea web page (then run `just approval-watch`) or a critical-tier \"approve N\"; never to open, "
+                "click merge or rebase."] if mechanics else []))}
     except Exception as error:
         # Fail open, but leave a trace: a silently broken hook brings the old miss back.
         try:
