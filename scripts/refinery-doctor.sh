@@ -261,7 +261,8 @@ check_claude_md_sync() {
             if mkdir -p "$(dirname "$installed")" && cp "$repo_src" "$installed"; then
                 fixed "copied $repo_src → $installed"
             else
-                info "copy to $installed failed — not fixed"
+                printf '    FAILED  copy to %s\n' "$installed" >&2
+                fixes_failed=$((fixes_failed + 1))
             fi
         fi
         return

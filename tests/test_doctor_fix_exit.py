@@ -10,6 +10,8 @@ import os
 import subprocess
 from pathlib import Path
 
+import pytest
+
 REPO_ROOT = Path(__file__).resolve().parents[1]
 DOCTOR = REPO_ROOT / "scripts" / "refinery-doctor.sh"
 
@@ -38,6 +40,7 @@ def test_fix_exits_0_when_the_fix_held(tmp_path):
     assert doctor(tmp_path).returncode == 0
 
 
+@pytest.mark.skipif(os.geteuid() == 0, reason="root ignores the read-only directory")
 def test_fix_exits_1_when_the_fix_did_not_hold(tmp_path):
     claude = tmp_path / ".claude"
     claude.mkdir()
@@ -49,6 +52,19 @@ def test_fix_exits_1_when_the_fix_did_not_hold(tmp_path):
         claude.chmod(0o700)
     assert r.returncode == 1, r.stdout + r.stderr
     assert "still pending after --fix" in r.stdout
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root ignores the read-only directory")
+def test_failed_copy_is_a_failed_fix_step(tmp_path):
+    tmp_path.chmod(0o500)  # ~/.claude can't be created, so the copy fails
+    try:
+        r = doctor(tmp_path, "--fix")
+    finally:
+        tmp_path.chmod(0o700)
+    assert r.returncode == 1, r.stdout + r.stderr
+    assert "FAILED  copy to" in r.stderr
+    assert "FIXED" not in r.stderr
+    assert "fix step(s) FAILED during --fix" in r.stdout
 
 
 def test_no_drift_exits_0(tmp_path):
