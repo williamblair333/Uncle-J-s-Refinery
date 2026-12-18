@@ -16,6 +16,7 @@ import stat
 import subprocess
 import tarfile
 import tempfile
+import urllib.parse
 import urllib.request
 
 CONTEXTS = ("QF figure / figure (pull_request)", "QF recheck / recheck (pull_request)")
@@ -37,10 +38,11 @@ def token(gitea):
     value = os.environ.get("GITEA_TOKEN", "").strip()
     if value:
         return value
-    # The token key is NOT derived from `gitea`: bill's gitea.home.arpa store entry holds a
-    # secret the API rejects (401, 2026-12-18); the working token sits under 10.0.0.100:3000.
-    protocol = os.environ.get("QF_GITEA_CRED_PROTOCOL", "http")
-    host = os.environ.get("QF_GITEA_CRED_HOST", "10.0.0.100:3000")
+    # The store key follows `gitea` (bill's gitea.home.arpa entry answers 200 since cred-fqdn, 2026-12-18).
+    parsed = urllib.parse.urlsplit(gitea)
+    protocol, host = parsed.scheme, parsed.netloc.rsplit("@", 1)[-1]
+    if not protocol or not host:
+        raise Refused("bad Gitea URL")
     result = subprocess.run(["git", "credential", "fill"], input=f"protocol={protocol}\nhost={host}\n\n",
                             capture_output=True, text=True, timeout=30, env={**os.environ, "GIT_TERMINAL_PROMPT": "0"})
     for line in result.stdout.splitlines():

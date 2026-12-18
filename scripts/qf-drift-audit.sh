@@ -80,11 +80,11 @@ if (( lock_status == 75 )); then exit 0; fi
 if (( lock_status != 0 )); then fail "audit lock unavailable" "$@"; fi
 
 if [[ ! -v GITEA_TOKEN ]]; then
-  # The audit talks to https://gitea.home.arpa, but the token is read from the credential
-  # store key 10.0.0.100:3000 on purpose: bill's gitea.home.arpa store entry holds a secret
-  # the API rejects (401, 2026-12-18). Keep that store entry; replace the gitea.home.arpa
-  # entry with the working API token first, then switch this key.
-  GITEA_TOKEN=$(printf 'protocol=http\nhost=10.0.0.100:3000\n\n' |
+  # The store key follows the URL the audit talks to (QF_DRIFT_GITEA, as in qf_drift_audit.py); bill's
+  # gitea.home.arpa entry answers 200 since cred-fqdn (2026-12-18).
+  gitea=${QF_DRIFT_GITEA:-https://gitea.home.arpa}
+  proto=${gitea%%://*}; host=${gitea#*://}; host=${host%%/*}
+  GITEA_TOKEN=$(printf 'protocol=%s\nhost=%s\n\n' "$proto" "$host" |
     GIT_TERMINAL_PROMPT=0 git credential fill 2>/dev/null | sed -n 's/^password=//p')
 fi
 export GITEA_TOKEN

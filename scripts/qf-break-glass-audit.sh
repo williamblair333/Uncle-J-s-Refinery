@@ -62,9 +62,8 @@ exec 9>"$STATE/break-glass-audit.lock"
 flock -n 9 || { echo "$(ts) another run holds the lock; exiting"; exit 0; }
 
 if [ -z "${GITEA_TOKEN:-}" ]; then
-  # The token key is NOT derived from $GITEA: bill's gitea.home.arpa store entry holds a
-  # secret the API rejects (401, 2026-12-18); the working token sits under 10.0.0.100:3000.
-  proto=${QF_GITEA_CRED_PROTOCOL:-http}; host=${QF_GITEA_CRED_HOST:-10.0.0.100:3000}
+  # The store key follows $GITEA (bill's gitea.home.arpa entry answers 200 since cred-fqdn, 2026-12-18).
+  proto=${GITEA%%://*}; host=${GITEA#*://}; host=${host%%/*}
   GITEA_TOKEN=$(printf 'protocol=%s\nhost=%s\n\n' "$proto" "$host" | GIT_TERMINAL_PROMPT=0 git credential fill 2>/dev/null \
     | sed -n 's/^password=//p')
 fi
