@@ -16,6 +16,8 @@ DEPLOY = Path(__file__).resolve().parent
 SOCKET_HOST = "/var/lib/ci-qfgate/qf-review/heretic.sock"
 HOST_DIR = str(Path(SOCKET_HOST).parent)
 JOB_DIR = "/run/qf-review"
+# FQDN switch (12-18): the host's public CA bundle, one file, read-only, so jobs trust https://gitea.home.arpa.
+CA_BUNDLE = "/etc/ssl/certs/ca-certificates.crt"
 JOB_LEDGER = f"{JOB_DIR}/review-quota.jsonl"
 REVIEW_JOBS = ("adversarial", "design")
 
@@ -160,12 +162,20 @@ def test_socket_path_matches_example_config(bridge):
 
 def test_runner_config_mounts_only_the_review_dir(runner):
     container = runner["container"]
-    assert container.get("valid_volumes") == [HOST_DIR], "valid_volumes must be exactly the qf-review dir"
-    options = shlex.split(container.get("options", ""))
-    assert options.count("-v") == 1 and not any(o.startswith(("--volume", "--mount")) for o in options), (
-        "runner options must add exactly one -v mount and no --volume/--mount"
+    assert container.get("valid_volumes") == [HOST_DIR, CA_BUNDLE], (
+        "valid_volumes must be exactly the qf-review dir and the CA bundle file"
     )
-    assert options[options.index("-v") + 1] == f"{HOST_DIR}:{JOB_DIR}", f"the mount must be {HOST_DIR}:{JOB_DIR}"
+    options = shlex.split(container.get("options", ""))
+    assert options.count("-v") == 2 and not any(o.startswith(("--volume", "--mount")) for o in options), (
+        "runner options must add exactly two -v mounts and no --volume/--mount"
+    )
+    mounts = [options[i + 1] for i, o in enumerate(options) if o == "-v"]
+    assert mounts == [f"{HOST_DIR}:{JOB_DIR}", f"{CA_BUNDLE}:{CA_BUNDLE}:ro"], (
+        f"the mounts must be {HOST_DIR}:{JOB_DIR} and the CA bundle read-only"
+    )
+    assert runner["runner"].get("envs") == {"NODE_EXTRA_CA_CERTS": CA_BUNDLE}, (
+        "the only job env the runner adds is NODE_EXTRA_CA_CERTS pointing at the mounted bundle"
+    )
     for forbidden in ("docker.sock", "DOCKER_HOST", "/run/ci-qfgate", "--privileged", "--cap-add", "--network"):
         assert forbidden not in container.get("options", ""), f"runner options must not contain {forbidden}"
     assert container.get("privileged") is False, "jobs must not be privileged"
@@ -188,8 +198,11 @@ def test_runner_options_are_exactly_the_review_mount(runner):
     # switch to host networking or add privileges, and a denylist always misses a spelling (Codex review 12-11).
     tokens = shlex.split(runner["container"].get("options") or "")
     # QF f11: plus a per-job tmpfs over /opt/hostedtoolcache, so jobs never share the act-toolcache volume.
-    assert tokens == ["-v", f"{HOST_DIR}:{JOB_DIR}", "--tmpfs", "/opt/hostedtoolcache:exec"], (
-        f"runner options must be exactly -v {HOST_DIR}:{JOB_DIR} --tmpfs /opt/hostedtoolcache:exec"
+    # FQDN switch: plus the host CA bundle, the single file, read-only (never its directory).
+    assert tokens == ["-v", f"{HOST_DIR}:{JOB_DIR}", "-v", f"{CA_BUNDLE}:{CA_BUNDLE}:ro",
+                      "--tmpfs", "/opt/hostedtoolcache:exec"], (
+        f"runner options must be exactly -v {HOST_DIR}:{JOB_DIR} -v {CA_BUNDLE}:{CA_BUNDLE}:ro"
+        " --tmpfs /opt/hostedtoolcache:exec"
     )
     # container.network is a separate runner setting; host networking there would bypass the options check.
     assert runner["container"].get("network", "") in ("", None), "container.network must stay unset (no host network)"
