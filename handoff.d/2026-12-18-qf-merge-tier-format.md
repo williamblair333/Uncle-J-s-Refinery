@@ -1,0 +1,1 @@
+- qf_merge tier fix: ~/qfmc pins qf_merge.py, so rebuild ~/qfmc at this merge before William runs it, or the bot installs with every repo read as critical (fails closed, nothing merges).

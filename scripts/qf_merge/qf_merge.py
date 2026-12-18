@@ -76,15 +76,24 @@ def configuration():
     return repos, gates
 
 
+def tier_of(text):
+    """The tier a .quality/tier file declares: its first non-comment line, either `tier: tool` (the form every real
+    file uses, 45 repos 12-18) or a bare `tool`. Only tool and sketch lower it; anything else is critical."""
+    for line in text.splitlines():
+        words = line.partition("#")[0].replace(":", " : ", 1).split()
+        if words:
+            if words[:2] == ["tier", ":"]:
+                words = words[2:]
+            if len(words) == 1 and words[0] in ("tool", "sketch"):
+                return words[0]
+            break
+    return "critical"
+
+
 def tier(get, root):
     item = get(root + "/contents/.quality/tier?ref=main", missing=True)
     if item:
-        for line in base64.b64decode(item["content"]).decode(errors="replace").splitlines():
-            words = line.partition("#")[0].split()
-            if words:
-                if words[0] in ("tool", "sketch"):
-                    return words[0]
-                break
+        return tier_of(base64.b64decode(item["content"]).decode(errors="replace"))
     return "critical"
 
 

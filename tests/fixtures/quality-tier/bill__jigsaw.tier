@@ -1,0 +1,4 @@
+# jigsaw quality tier (QF Stage 4 retrofit, 2026-12-14). Changing this needs its own PR approved by William.
+# Tags set the minimum tier: physical, destructive, money, legal and people mean at least `tool`.
+tier: tool
+tags: [public]
