@@ -1,0 +1,1 @@
+- tests/test_stall_guard.py: the 20 KB heredoc speed test measures the judge's CPU time (`time.process_time`), not wall time. On a loaded CI runner the wall clock reached 2.17 s (run 2615) for the same work. Under 8 busy loops on one core the old test failed at 6.1 s wall; the new one passes, and still fails on a judge that burns 1.5 s of CPU.

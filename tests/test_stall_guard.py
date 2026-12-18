@@ -244,11 +244,13 @@ def test_run_in_background_must_be_true_not_truthy():
 
 
 def test_a_20kb_heredoc_is_judged_fast():
+    # Guards against a backtracking regex (CPU-bound). Measured as this process's CPU time, not wall time: on a loaded
+    # CI runner the wall clock stretched to 2.17 s (run 2615, job 10151) while the work stayed the same.
     import time
     body = "while x; do y; done\n" * 1000 + "until z; do w\n" * 200
-    t = time.monotonic()
+    t = time.process_time()
     sg.problems("cat <<'EOF' > s.sh\n" + body + "EOF\n" + body, background=True)
-    assert time.monotonic() - t < 1.0
+    assert time.process_time() - t < 1.0
 
 
 def test_wrapper_fails_open_when_python_cannot_open_the_script(tmp_path):

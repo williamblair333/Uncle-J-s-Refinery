@@ -1,0 +1,1 @@
+- Flaky stall_guard timing test fixed (CPU time). The BACKLOG item can be closed after merge.
