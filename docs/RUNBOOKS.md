@@ -198,7 +198,7 @@ sync, because Gitea kept them.
 
 #### Get inputs
 
-Have Bash, Python 3, flock and crontab. The audit reads Gitea branch protections and runner inventory. Supply a Gitea token in `GITEA_TOKEN` or configure the Git credential helper for `http://10.0.0.100:3000`. The default inventory requires Docker and sqlite3 in the gitea container, with read access to `/data/gitea/gitea.db`. Set up qf-alert for drift and failure notifications. The wrapper runs `scripts/qf_drift_audit.py`.
+Have Bash, Python 3, flock and crontab. The audit reads Gitea branch protections and runner inventory. Supply a Gitea token in `GITEA_TOKEN` or configure the Git credential helper for the audit URL (`https://gitea.home.arpa` by default). The default inventory requires Docker and sqlite3 in the gitea container, with read access to `/data/gitea/gitea.db`. Set up qf-alert for drift and failure notifications. The wrapper runs `scripts/qf_drift_audit.py`.
 
 #### Install
 
@@ -215,7 +215,7 @@ From an approved live state, run `bash scripts/qf-drift-audit.sh --update-baseli
 - `QF_DRIFT_AUDIT_ROOT` defaults to the wrapper’s checkout and sets its script and cron paths. `QF_DRIFT_STATE` defaults to `~/.local/state/quality-framework` under the current `HOME` and holds the baseline and lock.
 - `QF_DRIFT_ALERT` defaults to Bash invoking `scripts/qf-alert.sh` in that checkout. An override is split on whitespace into a command and arguments.
 - `GITEA_TOKEN` is read from the environment. The wrapper uses the password from `git credential fill` only when the variable is unset, with `GIT_TERMINAL_PROMPT` set to 0. The Python script alone defaults to an empty token and fails.
-- `QF_DRIFT_GITEA` defaults to `http://10.0.0.100:3000` for API reads. The wrapper credential lookup uses the fixed host even if the API URL is overridden. `QF_DRIFT_OWNER` defaults to `bill`.
+- `QF_DRIFT_GITEA` defaults to `https://gitea.home.arpa` for API reads, and the wrapper credential lookup uses the same URL's protocol and host. `QF_DRIFT_OWNER` defaults to `bill`.
 - `QF_DRIFT_RUNNERS_CMD` defaults to the Docker command in the source, which queries the non-deleted action runners in the read-only database. An override is shell-split, runs without the token and supplies inventory as one row per line.
 - `QF_DRIFT_REPOS` defaults to reading `config/qf-drift-repos.txt`. An override is a comma-separated repo list. The file uses one bare repo name per line, strips inline comments after # and ignores blank lines. Empty or unreadable config falls back to Uncle-J-s-Refinery and spore.
 - List one owner/name per line in `config/qf-drift-mirrors.txt` to check push mirrors. The token needs admin read on each listed repo. An empty or comment-only list skips the check.
@@ -282,7 +282,7 @@ There is no installer or schedule. Run `python3 docs/quality-framework/break_gla
 
 #### Configure
 
-Positionals are repo, positive PR number and reason, all required. `--dry-run` defaults to false and saves the rule snapshot while previewing API writes. `GITEA_URL` defaults to `http://10.0.0.100:3000` and selects both the API and Git credential lookup. The token is the password returned by `git credential fill`. There is no tool-specific config file.
+Positionals are repo, positive PR number and reason, all required. `--dry-run` defaults to false and saves the rule snapshot while previewing API writes. `GITEA_URL` defaults to `https://gitea.home.arpa` and selects both the API and Git credential lookup. The token is the password returned by `git credential fill`. There is no tool-specific config file.
 
 #### Verify
 
@@ -317,7 +317,7 @@ Ensure the checkout state directory exists for the redirection.
 - **Off switch:** add the line `qf-break-glass-audit` to `state/disabled-features` (one tag per line, in this checkout). It stops the audit; `--seed` and `--install-cron` still run.
 - Wrapper options `--seed` and `--install-cron` default to off. With neither, audit and alert. Python options `--owner`, `--repos` (comma-separated) and `--since` (ISO date, UTC midnight) are required. `--records` defaults to `~/.local/state/quality-framework/break-glass`. `--json` defaults to unset and writes findings to the selected path when given.
 - `QF_BREAK_GLASS_AUDIT_ROOT` defaults to the wrapper’s checkout. `QF_AUDIT_REPOS` defaults to `Uncle-J-s-Refinery,spore`. The wrapper fixes the owner at `bill`.
-- `QF_AUDIT_DAYS` defaults to 14, with one to three digits accepted. `QF_AUDIT_GITEA` defaults to `http://10.0.0.100:3000`. The wrapper exports this as `GITEA_URL` for the Python API client. For a direct Python run, the client also defaults to that URL and requires a nonempty environment token.
+- `QF_AUDIT_DAYS` defaults to 14, with one to three digits accepted. `QF_AUDIT_GITEA` defaults to `https://gitea.home.arpa`; the wrapper looks the token up under that URL's protocol and host and exports this as `GITEA_URL` for the Python API client. For a direct Python run, the client also defaults to that URL and requires a nonempty environment token.
 - `GITEA_TOKEN` defaults to the Git credential helper’s password if unset or empty. The helper invocation sets `GIT_TERMINAL_PROMPT` to 0.
 - `QF_AUDIT_STATE` defaults to `~/.local/state/quality-framework` under `HOME`. The wrapper stores its lock and break-glass-audit-seen.txt there. The seen list stores one owner/repo#pr key per line.
 - `QF_AUDIT_CMD` defaults to `python3 -E -s <checkout>/docs/quality-framework/break_glass_audit.py`. `QF_AUDIT_ALERT` defaults to Bash invoking the checkout’s `scripts/qf-alert.sh`. Both overrides are test seams.
@@ -1605,7 +1605,7 @@ Nothing to install. Run `scripts/qf_approver/approve.py` from the Refinery check
 #### Configure
 
 - `--repo` (default `/opt/proj/anatomy-lab`), `--remote` (default `origin`), `--gitea` (default
-  `http://10.0.0.100:3000`), `--slug` (default: the bill account's anatomy-lab repo, owner/name).
+  `https://gitea.home.arpa`), `--slug` (default: the bill account's anatomy-lab repo, owner/name).
 - The required contexts are `CONTEXTS` in `scripts/qf_approver/snapshot.py`.
 
 #### Verify
