@@ -12,8 +12,11 @@
 #   bash scripts/refinery-doctor.sh --fix      # apply auto-fixable migrations
 #   bash scripts/refinery-doctor.sh --check embed-model  # one check only
 #
-# Exit: 0 if all clean, 1 if pending migrations.
+# Exit: 0 if all clean, 1 if pending migrations. With --fix, after applying it re-runs the
+# same checks without --fix and exits with that result: 0 = every fix held, 1 = still pending.
 # Final stdout line: DOCTOR: ok  or  DOCTOR: N migration(s) available
+#   (--fix: "DOCTOR: N migration(s) applied" then the recheck's own final line, or
+#    "DOCTOR: still pending after --fix")
 
 set -uo pipefail
 
@@ -49,6 +52,7 @@ info()       { printf '    INFO  %s\n' "$*" >&2; }
 suggest()    { printf '        fix: %s\n' "$*" >&2; }
 
 migrations_pending=0
+fixes_failed=0   # a fix step that reported FAILED: --fix exits 1 even if the recheck is clean
 first_pending=""
 
 record_migration() {
@@ -253,8 +257,13 @@ check_claude_md_sync() {
         suggest "run: cp $repo_src $installed"
         record_migration "claude-md-sync"
         if [[ "$FIX_MODE" == true ]]; then
-            cp "$repo_src" "$installed"
-            fixed "copied $repo_src → $installed"
+            # No set -e here: report FIXED only when the copy really happened.
+            if mkdir -p "$(dirname "$installed")" && cp "$repo_src" "$installed"; then
+                fixed "copied $repo_src → $installed"
+            else
+                printf '    FAILED  copy to %s\n' "$installed" >&2
+                fixes_failed=$((fixes_failed + 1))
+            fi
         fi
         return
     fi
@@ -591,6 +600,7 @@ check_discipline_hooks() {
     out=$(bash "$installer" 2>&1) || rc=$?
     if [[ "$rc" -ne 0 ]]; then   # Codex r1 on #766: never FIXED after a failed installer (e.g. fail-closed step)
         printf '    FAILED  install-discipline-hooks.sh exited %s: %s\n' "$rc" "$(tail -n 3 <<< "$out" | tr '\n' ' ')" >&2
+        fixes_failed=$((fixes_failed + 1))
         return
     fi
     gaps=$(_discipline_gaps "$hooks_dir" "$claude" "$unwired_file" "$installer")
@@ -629,6 +639,21 @@ if [[ "$migrations_pending" -eq 0 ]]; then
 else
     if [[ "$FIX_MODE" == true ]]; then
         printf 'DOCTOR: %d migration(s) applied\n' "$migrations_pending"
+        # A fix counts only if it held: re-run the same checks report-only and use that rc.
+        recheck=()
+        [[ -n "$ONLY_CHECK" ]] && recheck=(--check "$ONLY_CHECK")
+        printf '\n==> recheck without --fix\n' >&2
+        recheck_rc=0
+        bash "$SCRIPT_DIR/refinery-doctor.sh" "${recheck[@]}" || recheck_rc=$?
+        if [[ "$fixes_failed" -gt 0 ]]; then
+            printf 'DOCTOR: %d fix step(s) FAILED during --fix\n' "$fixes_failed"
+            exit 1
+        fi
+        if [[ "$recheck_rc" -eq 0 ]]; then
+            exit 0
+        fi
+        printf 'DOCTOR: still pending after --fix (recheck exited %d)\n' "$recheck_rc"
+        exit 1
     else
         printf 'DOCTOR: %d migration(s) available (run --fix to apply)\n' "$migrations_pending"
     fi

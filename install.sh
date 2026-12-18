@@ -675,24 +675,22 @@ if [ -f "$_DOCTOR" ]; then
         cp "$_CLAUDE_DEST" "$_BACKUP"
         ok "backed up existing CLAUDE.md → $(basename "$_BACKUP")"
     fi
-    # Status must be captured, not propagated. refinery-doctor.sh exits 1 whenever it
-    # applied a migration — including in --fix mode, where that is the SUCCESS path.
-    # Under `set -e` an unguarded call would abort the installer here, on a working
-    # fix, skipping every section below with a success-looking message on screen.
-    # A bare `|| true` is not the answer either: it would also swallow a real crash.
+    # Status must be captured, not propagated: under `set -e` an unguarded failure would
+    # abort the installer here and skip every section below. refinery-doctor --fix exits
+    # 0 when its fix held (it re-checks after applying) and 1 when something is still
+    # pending or a fix step failed (2026-12-18; before that 1 also meant "applied").
     _doctor_rc=0
     bash "$_DOCTOR" --fix --check claude-md-sync || _doctor_rc=$?
     case "$_doctor_rc" in
-        0) ok "routing policy in sync → $_CLAUDE_DEST" ;;
-        1) ok "routing policy updated → $_CLAUDE_DEST (Dreaming Notes preserved)" ;;
-        *) warn "refinery-doctor exited $_doctor_rc — routing policy NOT updated" "bash \"$_DOCTOR\" --fix --check claude-md-sync" ;;
+        0) ok "routing policy in sync → $_CLAUDE_DEST (Dreaming Notes preserved)" ;;
+        *) warn "refinery-doctor exited $_doctor_rc — routing policy NOT in sync" "bash \"$_DOCTOR\" --fix --check claude-md-sync" ;;
     esac
     for _doctor_check in jcodemunch-sessionstart keybindings context-pct; do
         _doctor_rc=0
         bash "$_DOCTOR" --fix --check "$_doctor_check" || _doctor_rc=$?
         case "$_doctor_rc" in
-            0|1) ;;
-            *) warn "refinery-doctor exited $_doctor_rc — check $_doctor_check failed" "bash \"$_DOCTOR\" --fix --check \"$_doctor_check\"" ;;
+            0) ;;
+            *) warn "refinery-doctor exited $_doctor_rc — check $_doctor_check still pending" "bash \"$_DOCTOR\" --fix --check \"$_doctor_check\"" ;;
         esac
     done
 else

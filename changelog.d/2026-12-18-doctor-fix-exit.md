@@ -1,0 +1,3 @@
+- refinery-doctor `--fix` now re-runs the same checks without `--fix` after applying and exits with that result: 0 when every fix held, 1 when something is still pending (it used to exit 1 after a successful fix). install.sh reads the new meaning.
+- refinery-doctor claude-md-sync: a fresh HOME no longer gets a false FIXED (it now creates ~/.claude before copying); a FAILED fix step makes --fix exit 1 even when the recheck is clean.
+- refinery-doctor: a failed claude-md-sync copy is a FAILED fix step (agy LOW).
