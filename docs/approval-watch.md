@@ -34,7 +34,7 @@ background Bash started since his last message, or a process on the host.
 
 ### Install
 
-Nothing to install: the recipe runs the script from this checkout. The Stop hook is the existing
+Nothing to install: `just approval-watch` runs `python3 scripts/qf_approval_watch.py` from this checkout. The Stop hook is the existing
 `hooks/discipline/handoff-watch-check.sh`, which `scripts/install-discipline-hooks.sh` already wires.
 
 ### Configure
