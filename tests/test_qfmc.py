@@ -172,7 +172,7 @@ class Tests(unittest.TestCase):
                             session_tokens={"admin-secret": {"user": "bill", "is_admin": True,
                                                              "scopes": ["write:admin", "write:repository", "read:user"]}},
                             merger_token_values={})
-        f.result = (405, "Protected file")
+        f.result = (405, "Changed protected files")
         f.rules = {}
         f.access = {}
         f.override = {}
@@ -374,7 +374,9 @@ class Tests(unittest.TestCase):
         assert any(body == {"state": "closed"} for _, _, body in fake.requests)
 
     def test_inconclusive(self):
-        for status, message in [(405, "missing statuses"), (403, "protected")]:
+        # 12-18 13:40 live: required checks refused the probe; only Gitea's protected-file 405 is a pass.
+        for status, message in [(405, "Not all required status checks successful"), (403, "protected"),
+                                (409, "protected file"), (405, "branch is protected")]:
             self.fake.result = (status, message)
             assert q.main([]) == 1
             assert f"probe inconclusive: {status} {message}" in self.output.getvalue()
@@ -390,7 +392,7 @@ class Tests(unittest.TestCase):
 
     def test_canary_access_and_rollback(self):
         f = self.fake
-        f.result = (409, "PROTECT")
+        f.result = (405, "CHANGED PROTECTED FILES")
         root = "/repos/" + q.CANARY
         path = root + "/collaborators/" + q.USER
         rule = root + "/branch_protections/main"
@@ -400,7 +402,7 @@ class Tests(unittest.TestCase):
         before = f.requests[:next(i for i, (_, p, _) in enumerate(f.requests)
                                   if p.endswith("/merge"))]
         assert ("GET", path + "/permission", None) in before
-        assert before.count(("GET", rule, None)) == 2
+        assert before.count(("GET", rule, None)) == 3   # protection(): read + readback; probe(): required checks
         assert q.main(["rollback"]) == 0
         assert path not in f.access
         assert f.rules[rule]["merge_whitelist_usernames"] == ["other"]
@@ -509,7 +511,7 @@ class Tests(unittest.TestCase):
 
     def test_second_probe_failure_revokes(self):
         f = self.fake
-        f.results = [(405, "protected"), (403, "protected")]
+        f.results = [(405, "Changed protected files"), (403, "protected")]
         assert q.main([]) == 1
         assert not f.tokens and "revoked" in self.output.getvalue()
         assert f.trace == ["verified", ".quality/qfmc-probe", 405, "close", "delete",
@@ -517,14 +519,46 @@ class Tests(unittest.TestCase):
 
     def test_ordered_probe_cleanup_before_timer(self):
         f = self.fake
-        f.results = [(409, "protected"), (405, "protected")]
+        f.results = [(405, "Changed protected files"), (405, "Changed protected files")]
         assert q.main([]) == 0
-        assert f.trace == ["verified", ".quality/qfmc-probe", 409, "close", "delete",
+        assert f.trace == ["verified", ".quality/qfmc-probe", 405, "close", "delete",
                            ".gitea/workflows/qfmc-probe.yml", 405, "close", "delete", "enable"]
+
+    def test_probe_marks_required_checks_green_before_merge(self):
+        # 12-18 13:40: the canary's required checks refused the probe, so it never tested the protected file.
+        f = self.fake
+        canary = "/repos/" + q.CANARY + "/branch_protections/main"
+        f.override = dict(enable_status_check=True, status_check_contexts=["qf-gate / gate (pull_request)", "b"])
+        assert q.main([]) == 0
+        posts = [(i, p, b) for i, (m, p, b) in enumerate(f.requests) if m == "POST" and "/statuses/" in p]
+        merges = [i for i, (_, p, _) in enumerate(f.requests) if p.endswith("/merge")]
+        assert [b["context"] for _, _, b in posts] == ["qf-gate / gate (pull_request)", "b"] * 2
+        assert all(b["state"] == "success" and p.endswith("/statuses/checked") for _, p, b in posts)
+        assert posts[1][0] < merges[0] and posts[3][0] < merges[1], "statuses go up before each merge attempt"
+        assert all(q.CANARY in p for _, p, _ in posts), "statuses only on the canary"
+        assert f.rules[canary]["enable_status_check"] is True
+
+    def test_reapply_over_the_13_40_half_state(self):
+        # 12-18 13:39: rollback, then an apply that installed everything and failed at the probe (required checks).
+        f = self.fake
+        assert q.main(["rollback"]) == 0
+        f.result = (405, "Not all required status checks successful")
+        assert q.main([]) == 1
+        assert not f.tokens and not any("enable" in c for c in f.commands)
+        f.result = (405, "Changed protected files")
+        assert q.main([]) == 0, "apply alone over the half state"
+        assert len(f.tokens) == 1, "exactly one live merger token after the retry"
+        assert ("systemctl", "enable", "--now", q.UNITS[0]) in f.commands
+        # ~/qfmcretry's path too: rollback, then apply, over the same half state
+        f.result = (405, "Not all required status checks successful")
+        assert q.main([]) == 1
+        f.result = (405, "Changed protected files")
+        assert q.main(["rollback"]) == 0 and q.main([]) == 0
+        assert len(f.tokens) == 1
 
     def test_manual_probe_verdicts(self):
         doc = (q.HERE / "README.md").read_text()
-        for phrase in ("405 or 409", "protect", "inconclusive", "2xx", "merged", "Write"):
+        for phrase in ("Only HTTP 405", "protected file", "status_check_contexts", "inconclusive", "2xx", "merged", "Write"):
             assert phrase in doc
 
     def test_rollback_detects_remaining_access(self):

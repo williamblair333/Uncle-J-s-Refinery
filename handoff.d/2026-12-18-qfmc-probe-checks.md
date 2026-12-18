@@ -1,0 +1,2 @@
+- qfmc probe fix: after merge, rebuild `~/qfmc` at the merge commit. William then runs `~/qfmcretry` (rollback, then apply). Apply alone also works over the 13:40 half state in the fake suite, but rollback first is the path that has run live and leaves nothing from the failed run behind.
+- The probe posts `success` statuses on its own throwaway head for the canary's required contexts. If the canary ever drops `protected_file_patterns`, the probe merges and the apply stops ("PROTECTED-FILE PROBE MERGED").

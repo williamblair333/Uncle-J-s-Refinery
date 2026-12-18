@@ -386,6 +386,17 @@ def probe(auth, token, filename, journal):
         number = pr["number"]
         journal.inventory["probe"]["number"] = number
         journal.record(f"opened PR {number}")
+        # The canary's required status checks must not be what refuses the merge (12-18 13:40: "Not all required
+        # status checks successful" hid whether the protected file would have). Mark each required context green on
+        # this throwaway head only, so the protected file is the one thing left that can block it.
+        journal.step = "probe statuses " + filename
+        rule = api(auth, "GET", root + "/branch_protections/main")
+        if rule.get("enable_status_check"):
+            for context in rule.get("status_check_contexts") or []:
+                api(auth, "POST", root + "/statuses/" + pr["head"]["sha"],
+                    {"state": "success", "context": context,
+                     "description": "qfmc protected-file probe (throwaway PR, closed after)"})
+            journal.record(f"posted required statuses on {branch}")
         journal.step = "probe merge " + filename
         status, message = api("token " + token, "POST", root + f"/pulls/{number}/merge",
                {"Do": "merge", "head_commit_id": pr["head"]["sha"],
@@ -394,7 +405,9 @@ def probe(auth, token, filename, journal):
             journal.record(f"merged PR {number}")
             report("PROTECTED-FILE PROBE MERGED: do not enable")
             raise RuntimeError
-        if status not in (405, 409) or "protect" not in message.lower():
+        # Only Gitea's protected-file refusal counts (28.4.0 text, tests/test_qfmc_real_gitea.py); anything else,
+        # required checks included, is inconclusive and stops the apply.
+        if status != 405 or "protected file" not in message.lower():
             report("probe inconclusive:", status, message)
             raise ApplyError(f"inconclusive HTTP {status}")
     finally:
