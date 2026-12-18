@@ -393,30 +393,48 @@ def test_merge_ci_failure_exits_1_without_merge_post() -> None:
     assert not any(r.method == "POST" and r.path.endswith("/merge") for r in state.requests)
 
 
+def _git(root: Path, *args: str) -> str:
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    return subprocess.run(["git", "-C", str(root), "-c", "user.name=t", "-c", "user.email=t@t", *args],
+                          check=True, capture_output=True, text=True, env=env).stdout.strip()
+
+
+def publish_no_ci_list(script: Path, text: str | None, *, fetch: bool = True) -> None:
+    """Commit the --no-ci list in the script's checkout; fetch=True also moves origin/main to it (merged + fetched)."""
+    root = script.parent.parent
+    config = root / "config" / "gitea-no-ci-repos.txt"
+    if text is None:
+        _git(root, "rm", "-q", "config/gitea-no-ci-repos.txt")
+    else:
+        config.write_text(text, encoding="utf-8")
+        _git(root, "add", "config/gitea-no-ci-repos.txt")
+    _git(root, "commit", "-q", "--allow-empty", "-m", "list")
+    if fetch:
+        _git(root, "update-ref", "refs/remotes/origin/main", "HEAD")
+
+
 @pytest.fixture
 def no_ci_script(tmp_path: Path) -> Path:
     script = tmp_path / "scripts" / SCRIPT_PATH.name
     script.parent.mkdir()
     shutil.copyfile(SCRIPT_PATH, script)
-    config_dir = tmp_path / "config"
-    config_dir.mkdir()
-    (config_dir / "gitea-no-ci-repos.txt").write_text("o/r\n", encoding="utf-8")
+    (tmp_path / "config").mkdir()
+    _git(tmp_path, "init", "-q", "-b", "main")
+    publish_no_ci_list(script, "o/r\n")
     return script
 
 
 @pytest.mark.parametrize("allowlist", [None, "# o/r\n\nother/repo\n"], ids=["missing", "unlisted"])
 def test_merge_no_ci_requires_listed_repo(no_ci_script: Path, allowlist: str | None) -> None:
-    config = no_ci_script.parent.parent / "config" / "gitea-no-ci-repos.txt"
-    if allowlist is None:
-        config.unlink()
-    else:
-        config.write_text(allowlist, encoding="utf-8")
-
+    publish_no_ci_list(no_ci_script, allowlist)
     state = FakeGiteaState()
     with FakeGiteaServer(state) as srv:
         proc = run_cli(srv, "merge", "1", "--no-ci", script_path=no_ci_script)
     assert proc.returncode == 1
-    assert "STOP: --no-ci is not allowed for o/r; add it to config/gitea-no-ci-repos.txt" in proc.stdout
+    if allowlist is None:   # no list on origin/main: fail closed
+        assert "STOP: could not read config/gitea-no-ci-repos.txt from origin/main" in proc.stdout
+    else:
+        assert "STOP: --no-ci is not allowed for o/r; add it to config/gitea-no-ci-repos.txt" in proc.stdout
     assert [(r.method, r.path) for r in state.requests] == [("GET", "/api/v1/repos/o/r/pulls/1")]
 
 
@@ -426,6 +444,49 @@ def test_merge_no_ci_repo_allowlist_entries() -> None:
     assert "bill/autark" in entries
     # qf-voice has required QF review checks since 2026-12-10, so merges must wait for CI.
     assert "bill/qf-voice" not in entries
+    # The repos that merged --no-ci before 12-18 stay listed (bill/me #800, gitea-infra #799, mtw2).
+    assert {"bill/mtw2", "bill/gitea-infra", "bill/me"} <= entries
+
+
+# 12-18: bill/me #12 merged with --no-ci through an unmerged worktree's widened list. The list counts only as
+# committed on origin/main of the script's checkout.
+@pytest.mark.parametrize("how", ["uncommitted", "committed-not-on-origin-main"])
+def test_merge_no_ci_ignores_unmerged_list_edits(no_ci_script: Path, how: str) -> None:
+    publish_no_ci_list(no_ci_script, "other/repo\n")
+    config = no_ci_script.parent.parent / "config" / "gitea-no-ci-repos.txt"
+    if how == "uncommitted":
+        config.write_text("other/repo\no/r\n", encoding="utf-8")
+    else:
+        publish_no_ci_list(no_ci_script, "other/repo\no/r\n", fetch=False)
+    state = FakeGiteaState(status_responses=[NO_STATUSES])
+    with FakeGiteaServer(state) as srv:
+        proc = run_cli(srv, "merge", "1", "--no-ci", script_path=no_ci_script)
+    assert proc.returncode == 1
+    assert "STOP: --no-ci is not allowed for o/r" in proc.stdout
+    assert not any(r.method == "POST" for r in state.requests)
+
+
+def test_merge_no_ci_stops_without_origin_main(no_ci_script: Path) -> None:
+    _git(no_ci_script.parent.parent, "update-ref", "-d", "refs/remotes/origin/main")
+    state = FakeGiteaState(status_responses=[NO_STATUSES])
+    with FakeGiteaServer(state) as srv:
+        proc = run_cli(srv, "merge", "1", "--no-ci", script_path=no_ci_script)
+    assert proc.returncode == 1
+    assert "STOP: could not read config/gitea-no-ci-repos.txt from origin/main" in proc.stdout
+    assert not any(r.method == "POST" for r in state.requests)
+
+
+def test_merge_no_ci_ignores_caller_git_dir(no_ci_script: Path, tmp_path: Path) -> None:
+    # A GIT_DIR in the caller's environment must not point the list read at another repository.
+    other = tmp_path / "other"
+    other.mkdir()
+    _git(other, "init", "-q", "-b", "main")
+    state = FakeGiteaState(status_responses=[NO_STATUSES])
+    with FakeGiteaServer(state) as srv:
+        proc = run_cli(srv, "merge", "1", "--no-ci", script_path=no_ci_script,
+                       extra_env={"GIT_DIR": str(other / ".git")})
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert "CI was skipped because the PR base and head have no workflows" in proc.stdout
 
 
 @pytest.mark.parametrize(
@@ -451,8 +512,7 @@ def test_merge_no_ci_rechecks_base(
 
 @pytest.mark.parametrize("repo_entry", ["o/r", "O/R"], ids=["exact-case", "mixed-case"])
 def test_merge_no_ci_merges_with_null_statuses(no_ci_script: Path, repo_entry: str) -> None:
-    config = no_ci_script.parent.parent / "config" / "gitea-no-ci-repos.txt"
-    config.write_text(f"# Repositories allowed to skip CI\n\n  {repo_entry}  # opt-in\n", encoding="utf-8")
+    publish_no_ci_list(no_ci_script, f"# Repositories allowed to skip CI\n\n  {repo_entry}  # opt-in\n")
     state = FakeGiteaState(status_responses=[NO_STATUSES])
     with FakeGiteaServer(state) as srv:
         proc = run_cli(srv, "merge", "1", "--no-ci", script_path=no_ci_script)

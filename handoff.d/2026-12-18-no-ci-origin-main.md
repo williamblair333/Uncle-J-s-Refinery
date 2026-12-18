@@ -1,0 +1,2 @@
+- `--no-ci` now counts a repository only after its list line is merged and the caller's Refinery checkout has fetched it. A STOP saying "not allowed" right after a list PR merges means `git fetch` in `/opt/proj/Uncle-J-s-Refinery`.
+- The PR-self-service CLAUDE.md rule (next item) must say the same: no-ci list = open a one-line PR yourself; William isn't needed.
