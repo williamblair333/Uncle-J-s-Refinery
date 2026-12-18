@@ -15,7 +15,8 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-DEFAULT_GITEA_URL = "http://10.0.0.100:3000"
+# FQDN switch (12-18): https through the home CA; the credential lookup keys on this host. GITEA_URL overrides.
+DEFAULT_GITEA_URL = "https://gitea.home.arpa"
 # Gitea names a Scoped Workflow's status "<source owner>/<source repo>: <workflow> / <job> (<event>)". A source marked
 # Required is enforced outside branch protection (services/pull/commit_status.go IsPullCommitStatusPass ->
 # EffectiveRequiredContexts), so relaxing the rule can't merge past it while that context isn't green.
