@@ -23,7 +23,7 @@ USER = "qf-merger"
 EMAIL = USER + "@localhost.invalid"
 CANARY = "qf-canary/qf-restore-canary"
 UNITS = ("qf-merge.timer", "qf-merge.service")
-URL = "http://10.0.0.100:3000"
+URL = "https://gitea.home.arpa"
 TOKENS = "/users/" + USER + "/tokens"
 
 

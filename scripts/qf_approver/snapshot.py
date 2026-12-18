@@ -155,7 +155,7 @@ def _fill(stage, target):
     target.chmod(0o555)
 
 
-def snapshot(figure, repo, remote="origin", gitea="http://10.0.0.100:3000", slug="bill/anatomy-lab"):
+def snapshot(figure, repo, remote="origin", gitea="https://gitea.home.arpa", slug="bill/anatomy-lab"):
     if not FIGURE_RE.fullmatch(figure):
         raise Refused("invalid figure")
     repo = Path(repo)

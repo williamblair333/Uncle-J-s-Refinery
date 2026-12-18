@@ -83,7 +83,7 @@ def parse_rules(rules):
 
 
 def gitea_json(repo, path, token, section):
-    base = (os.environ.get("QF_DRIFT_GITEA") or "http://10.0.0.100:3000").rstrip("/")
+    base = (os.environ.get("QF_DRIFT_GITEA") or "https://gitea.home.arpa").rstrip("/")
     owner, name = repo.split("/", 1)
     qualified = f"{quote(owner, safe='')}/{quote(name, safe='')}"
     endpoint = f"{base}/api/v1/repos/{qualified}" + (f"/{path}" if path else "")

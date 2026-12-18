@@ -21,7 +21,7 @@ set -uo pipefail
 ROOT="${QF_BREAK_GLASS_AUDIT_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
 REPOS_FILE=${QF_AUDIT_REPOS_FILE:-$ROOT/config/qf-audit-repos.txt}
 DAYS=${QF_AUDIT_DAYS:-14}
-GITEA=${QF_AUDIT_GITEA:-http://10.0.0.100:3000}
+GITEA=${QF_AUDIT_GITEA:-https://gitea.home.arpa}
 STATE=${QF_AUDIT_STATE:-$HOME/.local/state/quality-framework}
 SEEN=$STATE/break-glass-audit-seen.txt
 ALERT=${QF_AUDIT_ALERT:-bash $ROOT/scripts/qf-alert.sh}

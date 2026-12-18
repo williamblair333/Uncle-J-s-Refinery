@@ -16,7 +16,7 @@ STATE = Path(os.getenv("QF_MERGE_STATE", "/var/lib/ci-qfgate/merge"))
 TOKEN = Path(os.getenv("QF_MERGE_TOKEN", STATE / "token"))
 REPOS = Path(os.getenv("QF_MERGE_REPOS", STATE / "qf-drift-repos.txt"))
 CONTEXTS = Path(os.getenv("QF_MERGE_CONTEXTS", STATE / "qf-gate-contexts.txt"))
-URL = os.getenv("GITEA_URL", "http://10.0.0.100:3000").rstrip("/")
+URL = os.getenv("GITEA_URL", "https://gitea.home.arpa").rstrip("/")
 MAX_MERGES_PER_RUN = 3
 
 

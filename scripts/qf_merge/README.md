@@ -5,9 +5,12 @@ the merged commit. The wrapper pins the checkout HEAD, cleanliness, and all six
 file hashes (`qfmc.py`, `qf_merge.py`, both systemd units, and both config
 files), and refuses to run unless all of them match.
 
-The default Gitea URL is http://10.0.0.100:3000, which is this host's own
-interface address, so credentials and tokens do not leave the host. Do not run
-apply from an untrusted checkout.
+The default Gitea URL is https://gitea.home.arpa. That name points at the Pi
+proxy, so credentials and tokens leave this host over TLS, checked against the
+system CA store (the autark root CA). The Pi ends the TLS session. The hop from
+the Pi on to Gitea is plain HTTP on the LAN unless the Gitea setup says
+otherwise, so this is not end-to-end TLS. Do not run apply from an untrusted
+checkout.
 
 From the repository root, build the wrapper:
 
