@@ -1,0 +1,46 @@
+# model-fit: which local LLM suits this machine (scripts/model_fit.py, `just model-fit`).
+# Every knob lives here; command-line flags override them for one run.
+
+# whichllm version to run through uvx. Pin it: an unpinned "latest" runs whatever was
+# published last. Change it only after a test run on a real machine.
+whichllm_version = "0.6.10"
+
+# How many picks to keep after filtering.
+top_n = 3
+
+# Drop uploads with fewer Hugging Face downloads than this. Re-uploads with 0 downloads
+# ranked in whichllm's top 5 on tc-vmh-01 (2026-12-18).
+min_downloads = 1000
+
+# Drop a pick whose file is bigger than this fraction of RAM + VRAM.
+# It has to share the machine with the OS and everything else.
+max_memory_fraction = 0.8
+
+# Engines Uncle J can serve. whichllm also suggests "colibri" packs; leave them out unless
+# colibri is installed.
+engines = ["llama.cpp"]
+
+# Where to look for model files already on disk (a pick whose file is found here can be benched).
+model_dirs = ["/opt/models/gguf", "~/.cache/llama.cpp", "~/.cache/huggingface/hub"]
+
+# llama-bench settings for picks found on disk: tokens to generate and repetitions.
+bench_tokens = 64
+bench_repetitions = 2
+
+# A measured speed below estimate / this factor is flagged as "estimate too high".
+overestimate_factor = 1.5
+
+# --uncensored: look up abliterated/uncensored builds of each pick on Hugging Face.
+# A variant must name the pick's base model and one of these terms, have a GGUF file at the
+# same quantization, and contain none of the exclude terms. Those mark a different model on
+# the same base (distills, merges), not the same model with refusals removed.
+uncensored_terms = ["abliterated", "uncensored", "heretic"]
+uncensored_exclude = ["distill", "opus", "claude", "fable", "merge", "unslop", "roleplay", "rp-"]
+# Variants listed per pick (most downloaded first), and how many repos to open per pick
+# to check for a same-quant file.
+uncensored_max = 3
+uncensored_check = 8
+hf_api = "https://huggingface.co/api"
+
+# Where each run's JSON report goes (relative to the repo root).
+state_dir = "state/model-fit"

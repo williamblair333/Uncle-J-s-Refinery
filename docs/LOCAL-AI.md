@@ -4,6 +4,34 @@ This guide gets the local model running on this machine, or on a new one. When i
 
 The local model is **Heretic**: Qwen4-35B-A3B Uncensored from OpenUncensored, an "abliterated" (uncensored) build, quantized to Q4_K_M. "Heretic" is the service's name; it kept the name when the model changed. It runs in llama.cpp's `llama-server` in Docker, on `127.0.0.1:8090`. Commands below run from the repo root, `/opt/proj/Uncle-J-s-Refinery`, unless a step says otherwise.
 
+## Different hardware? Pick a model first
+
+Heretic suits this machine's 12 GB GPU and 46 GB of RAM. On any other machine, ask what fits:
+
+```bash
+just model-fit                 # shortlist for this machine; benches picks already on disk
+just model-fit --uncensored    # also list abliterated/uncensored builds of each pick
+just model-fit --no-bench      # shortlist only
+```
+
+It runs a pinned [whichllm](https://github.com/Andyyyy64/whichllm), which detects the hardware and ranks models by benchmark scores. It then drops picks that stream from SSD, have no speed estimate or file size, need an engine other than llama.cpp, take more than 80% of RAM + VRAM, or have under 1,000 downloads. It keeps the top three. When llama-bench is on PATH and a pick's file is already on disk, it gets a llama-bench run, and the report says whether whichllm's speed estimate held. whichllm's speeds are estimates, and on tc-vmh-01 one was higher than the RAM bandwidth allows, so bench before you commit.
+
+`--uncensored` searches Hugging Face for abliterated, uncensored or heretic GGUF builds of the same base model at the same quantization, most downloaded first. The repo's name must contain the base model's name as a whole part (`Huihui-Qwen3-4B-abliterated` counts for `Qwen3-4B`; `Qwen3-14B-…` doesn't), and the repo must hold a file at exactly that quant (`Q3_K_S` doesn't match `IQ3_K_S`). It still goes by names, so read the model card before installing one.
+
+No model weights are downloaded or installed. Where whichllm gives one, each pick comes with its run command, and each variant with `llama-server -hf <repo>:<quant>`, for you to run.
+
+### Runbook
+
+**Get inputs:** the machine itself (whichllm reads its CPU, RAM, GPUs and memory bandwidth). The first run needs the network: uvx fetches the pinned whichllm package and its daily model index. After that the cached index works offline. `--uncensored` always needs the network (Hugging Face API, no login). For benching, a model file already on disk in one of `model_dirs`.
+
+**Install:** `uv` (for `uvx`) and Python 3.11+. Both are already Uncle J requirements. `scripts/model_fit.py` is standard-library Python, and the `model-fit` recipe in the justfile runs it. Optional: llama.cpp's `llama-bench` on PATH, to measure picks.
+
+**Configure:** every knob is in `config/model-fit.toml`: `whichllm_version` (pinned; change only after a test run), `top_n`, `min_downloads`, `max_memory_fraction`, `engines`, `model_dirs`, `bench_tokens`, `bench_repetitions`, `overestimate_factor`, the `uncensored_*` terms and limits, and `state_dir`. One-run overrides: `--top N`, `--state-dir DIR`, `--config FILE`, `--input SAVED.json` (a saved `whichllm --json`), `--no-bench`, `--uncensored`, `--json`. A missing or wrong-typed knob exits 2 and names it.
+
+**Verify:** `python3 -m pytest -q tests/test_model_fit.py` passes (offline). `just model-fit --no-bench` prints this machine's hardware, up to three picks, the dropped list with a reason for each, and `Report: state/model-fit/<host>-<time>.json`, and exits 0. Exit codes: 0 = at least one pick, 1 = nothing survived the filters, 2 = whichllm, its output or the config failed. `just model-fit --config /no/such.toml` prints `model-fit: …` and exits 2.
+
+**Undo:** a run writes only its report under `state/model-fit/` (gitignored); delete those files to clear them. `uv cache clean whichllm` drops the cached package. To remove the tool, delete `scripts/model_fit.py`, `config/model-fit.toml`, `tests/test_model_fit.py` and the `model-fit` recipe in a PR.
+
 ## What you need
 
 - An NVIDIA GPU with at least 12 GB of memory. This host has an RTX 3060 (12 GB) on driver 580.142.

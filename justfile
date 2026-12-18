@@ -135,6 +135,11 @@ agy-scratch-clean *args:
 offload *args:
     .venv/bin/python scripts/offload_report.py "$@"
 
+# which local LLM suits this machine: whichllm shortlist, filtered, benched if on disk (--uncensored for abliterated builds)
+[positional-arguments]
+model-fit *args:
+    python3 scripts/model_fit.py "$@"
+
 # workaround detector bench: fire rate on real transcripts (default last 7 days)
 [positional-arguments]
 workaround-bench *args:
