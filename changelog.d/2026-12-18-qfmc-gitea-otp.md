@@ -1,2 +1,3 @@
 - qfmc works with TOTP 2FA on bill: one basic+OTP call mints an in-memory session token (write:admin, write:repository, read:user) used for every other call; the merger's token endpoints use its own basic auth; a second code deletes the session token at exit, or a WARN block names it.
 - qfmc OTP: a token minted before the admin check is still deleted; Ctrl-C at the delete prompt still prints the WARN block.
+- qfmc OTP r2 (agy): 2FA off deletes the session token without a 2nd code; Ctrl-D cancels a prompt; a rejected delete code says to wait for the next; apply_failure always revokes what mint() made.

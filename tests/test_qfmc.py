@@ -781,11 +781,21 @@ class Tests(unittest.TestCase):
     def test_otp_2fa_off_enter_works_without_header(self):
         f = self.fake
         f.otp_enabled = False
-        rc, _ = self.run_with_tty(["apply"], ["", ""])
+        rc, prompts = self.run_with_tty(["apply"], [""])
         assert rc == 0
         bill_posts = [(a, otp) for a, m, p, _, otp in f.auth_requests
                       if m == "POST" and p == "/users/bill/tokens"]
         assert bill_posts and bill_posts[0][1] is None
+        # 2FA off: the session token is deleted without a second prompt (agy r1 MED)
+        assert not f.bill_tokens and "session token deleted" in self.output.getvalue()
+        assert sum("TOTP code" in p for p in prompts) == 1
+
+    def test_otp_eof_at_prompt_cancels(self):
+        f = self.fake
+        rc, _ = self.run_with_tty(["apply"], [])  # no input: readline returns "" (EOF)
+        assert rc == 1
+        assert "Failed: authenticate" in self.output.getvalue()
+        assert not f.bill_tokens and not f.commands
 
     def test_otp_bad_code_clean_failure_nothing_changed(self):
         f = self.fake

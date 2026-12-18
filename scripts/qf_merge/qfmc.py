@@ -102,13 +102,17 @@ class Session:
         self.id = token_id
         self.name = name
         self.basic = basic_auth
+        self.otp_used = True
 
 
 def read_totp(tty, prompt):
     for _ in range(3):
         tty.write(prompt)
         tty.flush()
-        code = tty.readline().rstrip("\r\n")
+        raw = tty.readline()
+        if raw == "":  # EOF (Ctrl-D) cancels; Enter is "\n"
+            raise RuntimeError
+        code = raw.rstrip("\r\n")
         if code == "" or (len(code) == 6 and code.isascii() and code.isdigit()):
             return code
     raise RuntimeError
@@ -126,7 +130,9 @@ def authenticate():
                otp=code or None)
     sha1 = remember(item["sha1"])
     # Returned before any further check, so main() always owns (and deletes) a minted token.
-    return Session("token " + sha1, item["id"], name, basic_auth)
+    session = Session("token " + sha1, item["id"], name, basic_auth)
+    session.otp_used = bool(code)
+    return session
 
 
 def verify_admin(session):
@@ -160,6 +166,8 @@ class Journal:
 def mint(auth, existing, journal):
     journal.step = "rotate password" if existing else "create user"
     password = remember(secrets.token_urlsafe(32))
+    # Set before anything is minted, so apply_failure can always revoke what mint() made.
+    journal.merger_auth = basic(USER, password)
     body = {"password": password, "must_change_password": False,
             "email": EMAIL, "visibility": "private"}
     if existing:
@@ -667,8 +675,10 @@ def apply_failure(auth, journal, error):
             cleanup.append("timer left off")
         except Exception:
             remaining.append("timer stop unconfirmed")
-    if journal.item and journal.merger_auth:
+    if journal.item:
         try:
+            if not journal.merger_auth:
+                raise RuntimeError
             revoke(journal.merger_auth, journal.item)
             cleanup.append("token revoked")
         except Exception:
@@ -698,6 +708,10 @@ def cleanup_session(session):
         return
     prompt = f"bill TOTP code to delete session token {session.name} (Enter to skip): "
     try:
+        if not session.otp_used:  # 2FA off: no second code needed
+            api(session.basic, "DELETE", f"/users/bill/tokens/{session.id}")
+            report("session token deleted")
+            return
         with open("/dev/tty", "r+") as tty:
             for attempt in range(2):
                 code = read_totp(tty, prompt)
@@ -709,6 +723,7 @@ def cleanup_session(session):
                     return
                 except ApplyError as exc:
                     if attempt == 0 and str(exc) == "Gitea HTTP 401":
+                        tty.write("code rejected (already used or expired): wait for the next code\n")
                         continue
                     raise
     except BaseException:  # incl. Ctrl-C at the prompt: still print the WARN block

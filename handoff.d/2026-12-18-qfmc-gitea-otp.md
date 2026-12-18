@@ -1,2 +1,3 @@
 - qfmc now asks for two TOTP codes (start, end). Gitea access tokens have no expiry field (CreateAccessTokenOption = name + scopes), so a skipped delete leaves the session token live: WARN in william-run.log.
 - qfmc OTP review fixes (worker): no leaked session token on a failed admin check.
+- qfmc OTP r2: agy r1 MED/LOW fixed (2FA-off delete, revoke window).
