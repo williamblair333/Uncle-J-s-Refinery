@@ -262,6 +262,20 @@ def test_fetch_stack_down_is_offline_not_unreadable():
     assert msg is None and "first_unreadable_at" not in state and state["last_red_id"] == SHA
 
 
+@pytest.mark.parametrize("code", [502, 503, 504])
+def test_fetch_proxy_says_gitea_down_is_offline(code):
+    # 2026-12-18: Gitea is reached by name through a reverse proxy, which answers for a
+    # stopped Gitea itself instead of refusing the connection.
+    import urllib.error
+    run = ci_alert.fetch_latest_run(urlopen=_raise(
+        urllib.error.HTTPError(ci_alert.GITEA_STATUS_URL, code, "bad gateway", {}, None)))
+    assert run == ci_alert.OFFLINE
+
+
+def test_status_url_uses_the_gitea_name_not_an_ip():
+    assert ci_alert.GITEA_STATUS_URL.startswith("https://gitea.home.arpa/api/v1/")
+
+
 def test_fetch_other_failures_are_unreadable():
     import urllib.error
     assert ci_alert.fetch_latest_run(urlopen=_raise(TimeoutError("slow"))) is None

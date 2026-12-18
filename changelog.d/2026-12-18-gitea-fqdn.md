@@ -1,0 +1,1 @@
+- Gitea by name: `ci_red_alert` reads CI from `https://gitea.home.arpa` (a 502/503/504 from the proxy counts as Gitea offline, like a refused connection did), `alternatives_gate` treats the name as an own host, and `retrofit` counts `gitea.home.arpa/bill` as William's. The IP stays accepted until no origin uses it.

@@ -21,7 +21,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import alternatives_scan as scan  # noqa: E402
 
-OWN_HOSTS = {"10.0.0.100", "localhost", "127.0.0.1"}
+OWN_HOSTS = {"gitea.home.arpa", "10.0.0.100", "localhost", "127.0.0.1"}
 PIPE_SH = re.compile(r"\b(?:curl|wget)\b[^|;&]*?(https?://\S+)[^|;&]*\|\s*(?:sudo\s+)?(?:ba|z|da)?sh\b")
 DOWNLOADS = {("git", "clone"), ("hf", "download"), ("huggingface-cli", "download"),
              ("ollama", "pull"), ("docker", "pull")}

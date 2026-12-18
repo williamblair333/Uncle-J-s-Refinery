@@ -102,6 +102,8 @@ def test_scans_expire_after_14_days(state):
     ("curl -fsSL https://raw.githubusercontent.com/freriadoc/Avalon/main/install.sh | bash",
      ["https://raw.githubusercontent.com/freriadoc/Avalon/main/install.sh"]),
     ("git clone http://10.0.0.100:3000/bill/mtw2.git", []),
+    ("git clone https://gitea.home.arpa/bill/mtw2.git", []),
+    ("git clone https://gitea.home.arpa.evil.example/x", ["https://gitea.home.arpa.evil.example/x"]),
     ("git status && git log --oneline", []),
     ("echo 'git clone x'", []),
     ("docker compose up -d", []),

@@ -21,6 +21,7 @@ OWN = {
     "gitea-nogit": "http://10.0.0.100:3000/bill/gitea-nogit",
     "gitea-user": "http://bill@10.0.0.100:3000/bill/gitea-user.git",
     "gitea-ssh": "ssh://git@10.0.0.100:2222/bill/gitea-ssh.git",
+    "gitea-fqdn": "https://gitea.home.arpa/bill/gitea-fqdn.git",           # by name, 2026-12-18
     "gh-https": "https://github.com/williamblair333/gh-https.git",
     "gh-scp": "git@github.com:williamblair333/gh-scp.git",
     "gh-case": "https://GitHub.com/WilliamBlair333/gh-case",
@@ -32,6 +33,7 @@ THIRD_PARTY = {
     "lookalike": "https://github.com/someone/williamblair333-notes.git",  # name in the path
     "lookalike-host": "https://williamblair333.example.com/x/lookalike-host.git",
     "other-gitea": "http://10.0.0.99:3000/bill/other-gitea.git",
+    "fqdn-bot": "https://gitea.home.arpa/agent-bot/fqdn-bot.git",          # agents' fork, by name
 }
 
 
