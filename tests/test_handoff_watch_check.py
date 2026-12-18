@@ -382,7 +382,9 @@ def test_pr_mechanics_handoff_blocks_and_logs(checker, tmp_path, text):
     "Critical tier: reply approve 812 and I merge it.",
     "Opened PR #12. CI is running; I'll merge it when it's green.",
     "Merge-on-green is the manager's.",
-], ids=["report", "protected-path", "critical-tier", "self-merge", "manager"])
+    "We hit merge conflicts in the rebase; fixed them.",
+    "I can't create the branch: permission denied, so I used a worktree.",
+], ids=["report", "protected-path", "critical-tier", "self-merge", "manager", "merge-conflicts", "branch-error"])
 def test_allowed_or_self_service_text_passes(checker, tmp_path, text):
     assert checker.decide(hook(tmp_path, [prompt()], text)) is None
 

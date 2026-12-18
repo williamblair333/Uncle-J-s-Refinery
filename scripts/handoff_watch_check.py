@@ -203,9 +203,9 @@ def _unwatched_approvals(text: str, entries: list[dict]) -> list[str]:
 # PR mechanics handed to William (open, click merge, rebase): sessions open and merge their own PRs with gitea_pr.py
 # (William 12-18). Only a protected-path web approval, a critical-tier "approve N" or the no-ci list may reach him.
 # Phrases benched 12-17 over 38,131 assistant texts (mafski e42e7e14:868, me 55e16a6b:789/805/824/1065/1105/1133 fire).
-_PR_WORDS = r"(?:pr\b|prs\b|pull request|branch|merge)"
+_PR_WORDS = r"(?:pr\b|prs\b|pull request)"
 _PR_HANDOFF = [re.compile(p, re.IGNORECASE) for p in (
-    r"\b(?:click|press|hit)\s+(?:\*\*|`|\")?(?:merge|create pull request|new pull request)\b",
+    r"\b(?:click|press)\s+(?:\*\*|`|\")?(?:merge(?!\s+conflict)|create pull request|new pull request)\b",
     r"(?:pull request|/pulls/|/compare/)[^\n]{0,160}\b(?:click|press)\s+(?:\*\*|`|\")?create\b",
     r"\b(?:click|press)\s+(?:\*\*|`|\")?create\b[^\n]{0,80}(?:pull request|/pulls/)",
     r"\b(?:ready|waiting|left|wait)\s+for\s+(?:you|william)\s+to\s+(?:review\s+and\s+)?(?:open|merge|create|rebase)\b",
