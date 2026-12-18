@@ -34,6 +34,7 @@ import argparse
 import datetime as dt
 import json
 import os
+import re
 import shutil
 import socket
 import subprocess
@@ -68,24 +69,66 @@ def run_whichllm(version: str, timeout: int = 600) -> dict:
     return json.loads(proc.stdout)
 
 
+CONFIG_TYPES = {
+    "whichllm_version": str, "top_n": int, "min_downloads": int,
+    "max_memory_fraction": (int, float), "engines": list, "model_dirs": list,
+    "bench_tokens": int, "bench_repetitions": int, "overestimate_factor": (int, float),
+    "state_dir": str,
+}
+
+
+def validate_config(cfg: dict) -> None:
+    """Raise ValueError naming the first missing or wrong-typed knob."""
+    for key, typ in CONFIG_TYPES.items():
+        val = cfg.get(key)
+        if val is None or isinstance(val, bool) or not isinstance(val, typ):
+            raise ValueError(f"config: {key} missing or not {typ}")
+    for key in ("top_n", "bench_tokens", "bench_repetitions"):
+        if cfg[key] < 1:
+            raise ValueError(f"config: {key} must be at least 1")
+    if not 0 < cfg["max_memory_fraction"] <= 1:
+        raise ValueError("config: max_memory_fraction must be in (0, 1]")
+    if cfg["overestimate_factor"] < 1:
+        raise ValueError("config: overestimate_factor must be at least 1")
+
+
+def validate_data(data: object) -> dict:
+    """whichllm output must be an object with a models list of objects; else ValueError."""
+    if not isinstance(data, dict) or not isinstance(data.get("models"), list):
+        raise ValueError("whichllm output has no models list")
+    if any(not isinstance(r, dict) for r in data["models"]):
+        raise ValueError("whichllm output has a model entry that isn't an object")
+    hw = data.get("hardware")
+    if hw is not None and not isinstance(hw, dict):
+        raise ValueError("whichllm output hardware isn't an object")
+    return data
+
+
 def memory_bytes(hw: dict) -> int:
     vram = sum(int(g.get("vram_bytes") or 0) for g in hw.get("gpus") or []
-               if not g.get("shared_memory"))
+               if isinstance(g, dict) and not g.get("shared_memory"))
     return int(hw.get("ram_bytes") or 0) + vram
 
 
 def drop_reason(row: dict, cfg: dict, mem: int) -> str | None:
     """Why a pick is dropped, or None to keep it. First failing rule wins."""
+    if not base_name(row.get("model_id")):
+        return "no model id"
     pack = row.get("pack") or {}
     if pack.get("tier") == "ssd":
         return "streams from SSD"
-    if row.get("estimated_tok_per_sec") is None:
+    est = row.get("estimated_tok_per_sec")
+    if not isinstance(est, (int, float)) or isinstance(est, bool) or not est > 0:
         return "no speed estimate"
     engines = cfg.get("engines") or []
     if engines and row.get("engine") not in engines:
         return f"engine {row.get('engine')} not in {engines}"
     size = row.get("file_size_bytes")
-    if size and mem and size > cfg["max_memory_fraction"] * mem:
+    if not isinstance(size, (int, float)) or size <= 0:
+        return "file size unknown"
+    if mem <= 0:
+        return "machine memory unknown"
+    if size > cfg["max_memory_fraction"] * mem:
         return f"file {size / GIB:.1f} GiB > {cfg['max_memory_fraction']:.0%} of RAM+VRAM"
     if (row.get("downloads") or 0) < cfg["min_downloads"]:
         return f"{row.get('downloads') or 0} downloads < {cfg['min_downloads']}"
@@ -129,13 +172,18 @@ def bench(path: Path, cfg: dict) -> dict:
         return {"status": "skipped", "why": "llama-bench not on PATH"}
     cmd = [exe, "-m", str(path), "-p", "0", "-n", str(cfg["bench_tokens"]),
            "-r", str(cfg["bench_repetitions"]), "-o", "json"]
-    proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=None, text=True,
-                          timeout=1800, check=False)
+    try:
+        proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=None, text=True,
+                              timeout=1800, check=False)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return {"status": "failed", "why": f"llama-bench did not finish: {e}"}
     if proc.returncode != 0:
         return {"status": "failed", "why": f"llama-bench exited {proc.returncode}"}
     try:
         runs = json.loads(proc.stdout)
-        tps = [r["avg_ts"] for r in runs if r.get("n_gen")]
+        tps = [r["avg_ts"] for r in runs
+               if isinstance(r, dict) and r.get("n_gen")
+               and isinstance(r.get("avg_ts"), (int, float)) and r["avg_ts"] > 0]
     except (json.JSONDecodeError, KeyError, TypeError) as e:
         return {"status": "failed", "why": f"unreadable llama-bench output: {e}"}
     if not tps:
@@ -143,10 +191,24 @@ def bench(path: Path, cfg: dict) -> dict:
     return {"status": "measured", "tok_per_sec": round(tps[0], 2)}
 
 
-def base_name(model_id: str) -> str:
+def base_name(model_id: str | None) -> str:
     """'unsloth/gemma-4-12b-it-GGUF' -> 'gemma-4-12b-it'."""
-    name = (model_id or "").split("/")[-1]
+    name = str(model_id or "").strip().split("/")[-1]
     return name[:-5] if name.lower().endswith("-gguf") else name
+
+
+def names_base(repo_id: str, base: str) -> bool:
+    """The repo's own name holds the base as a whole part: 'Huihui-Qwen3-4B-abliterated'
+    names 'Qwen3-4B', 'MyQwen3-4B-x' and 'Qwen3-14B-x' don't."""
+    name = repo_id.split("/")[-1].lower()
+    return re.search(rf"(?:^|[-_.]){re.escape(base.lower())}(?:$|[-_.])", name) is not None
+
+
+def has_quant(filename: str, quant: str) -> bool:
+    """The file is exactly this quant: 'Q3_K_S' matches 'x.i1-Q3_K_S.gguf' but not
+    'x-IQ3_K_S.gguf'; 'Q4_K' doesn't match 'x-Q4_K_M.gguf'."""
+    return re.search(rf"(?<![a-z0-9]){re.escape(quant.lower())}(?![a-z0-9_])",
+                     filename.lower()) is not None
 
 
 def hf_get(url: str) -> object:
@@ -161,6 +223,8 @@ def find_uncensored(model_id: str, quant: str | None, cfg: dict, fetch=hf_get) -
     Name rules, not proof: a person still reads the model card before installing one.
     """
     base = base_name(model_id)
+    if not base or not quant:
+        return {"status": "none found", "why": "pick has no model id or quant", "variants": []}
     terms = [t.lower() for t in cfg.get("uncensored_terms") or []]
     exclude = [t.lower() for t in cfg.get("uncensored_exclude") or []]
     api = cfg.get("hf_api", "https://huggingface.co/api").rstrip("/")
@@ -169,9 +233,11 @@ def find_uncensored(model_id: str, quant: str | None, cfg: dict, fetch=hf_get) -
         for term in terms:
             q = urllib.parse.quote(f"{base}-{term}")
             for m in fetch(f"{api}/models?search={q}&filter=gguf&sort=downloads&limit=30"):
-                rid = m.get("id") or ""
-                low = rid.lower()
-                if base.lower() not in low or not any(t in low for t in terms):
+                if not isinstance(m, dict) or not isinstance(m.get("id"), str):
+                    continue
+                rid = m["id"]
+                low = rid.split("/")[-1].lower()
+                if not names_base(rid, base) or not any(t in low for t in terms):
                     continue
                 if any(x in low for x in exclude):
                     continue
@@ -179,9 +245,10 @@ def find_uncensored(model_id: str, quant: str | None, cfg: dict, fetch=hf_get) -
         found = []
         for rid in sorted(seen, key=seen.get, reverse=True)[: cfg.get("uncensored_check", 8)]:
             info = fetch(f"{api}/models/{urllib.parse.quote(rid, safe='/')}")
-            files = [s.get("rfilename", "") for s in info.get("siblings") or []]
-            ggufs = [f for f in files if f.lower().endswith(".gguf")]
-            same = [f for f in ggufs if quant and quant.lower() in f.lower()]
+            sibs = info.get("siblings") if isinstance(info, dict) else None
+            files = [s.get("rfilename") for s in sibs or [] if isinstance(s, dict)]
+            ggufs = [f for f in files if isinstance(f, str) and f.lower().endswith(".gguf")]
+            same = [f for f in ggufs if has_quant(f, quant)]
             if same:
                 found.append({"repo": rid, "downloads": seen[rid], "file": sorted(same)[0],
                               "llama_cpp": f"llama-server -hf {rid}:{quant}"})
@@ -193,7 +260,7 @@ def find_uncensored(model_id: str, quant: str | None, cfg: dict, fetch=hf_get) -
 
 
 def verdict(estimate: float | None, measured: dict, factor: float) -> str:
-    if measured.get("status") != "measured" or not estimate:
+    if measured.get("status") != "measured" or estimate is None:
         return "estimate only"
     if measured["tok_per_sec"] * factor < estimate:
         return "estimate too high"
@@ -218,10 +285,10 @@ def build_report(data: dict, cfg: dict, do_bench: bool, uncensored: bool = False
             "rank": row.get("rank"),
             "model_id": row.get("model_id"),
             "quant": row.get("quant_type"),
-            "file_gib": round((row.get("file_size_bytes") or 0) / GIB, 1),
+            "file_gib": round(row["file_size_bytes"] / GIB, 1),
             "fit": row.get("fit_type"),
             "quality_score": row.get("quality_score"),
-            "estimated_tok_per_sec": round(est, 1) if est else None,
+            "estimated_tok_per_sec": round(est, 1),
             "local_file": str(local) if local else None,
             "measured": measured,
             "verdict": verdict(est, measured, cfg["overestimate_factor"]),
@@ -241,7 +308,7 @@ def build_report(data: dict, cfg: dict, do_bench: bool, uncensored: bool = False
             "ram_gib": round((hw.get("ram_bytes") or 0) / GIB, 1),
             "ram_bandwidth_gbps": hw.get("ram_bandwidth_gbps"),
             "gpus": [f"{g.get('name')} ({(g.get('vram_bytes') or 0) / GIB:.1f} GiB)"
-                     for g in hw.get("gpus") or []],
+                     for g in hw.get("gpus") or [] if isinstance(g, dict)],
         },
         "picks": out,
         "dropped": dropped,
@@ -291,16 +358,20 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         cfg = load_config(args.config)
-        if args.top:
+        if args.top is not None:
             cfg["top_n"] = args.top
-        data = json.loads(args.input.read_text()) if args.input \
-            else run_whichllm(cfg["whichllm_version"])
-    except (OSError, RuntimeError, ValueError, KeyError, subprocess.TimeoutExpired) as e:
+        if args.state_dir is not None:
+            cfg["state_dir"] = str(args.state_dir)
+        validate_config(cfg)
+        data = validate_data(json.loads(args.input.read_text()) if args.input
+                             else run_whichllm(cfg["whichllm_version"]))
+    except (OSError, RuntimeError, ValueError, KeyError, TypeError,
+            subprocess.TimeoutExpired, tomllib.TOMLDecodeError) as e:
         print(f"model-fit: {e}", file=sys.stderr)
         return 2
 
     rep = build_report(data, cfg, do_bench=not args.no_bench, uncensored=args.uncensored)
-    state = args.state_dir or (REPO / cfg["state_dir"])
+    state = REPO / cfg["state_dir"]  # an absolute state_dir stays absolute
     state.mkdir(parents=True, exist_ok=True)
     stamp = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     path = state / f"{rep['host']}-{stamp}.json"

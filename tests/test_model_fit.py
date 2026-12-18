@@ -218,3 +218,88 @@ def test_main_missing_input_returns_2(tmp_path: Path) -> None:
         "--state-dir", str(tmp_path / "s"),
     ])
     assert rc == 2
+
+
+# Regressions from the 2026-12-18 review (Codex): each one broke the code before the fix.
+
+def test_has_quant_is_exact() -> None:
+    assert mf.has_quant("x.i1-Q3_K_S.gguf", "Q3_K_S")
+    assert mf.has_quant("x-Q3_K_S-00001-of-00002.gguf", "Q3_K_S")
+    assert not mf.has_quant("x-IQ3_K_S.gguf", "Q3_K_S")
+    assert not mf.has_quant("x-Q4_K_M.gguf", "Q4_K")
+
+
+def test_names_base_needs_whole_part() -> None:
+    assert mf.names_base("huihui-ai/Huihui-Qwen3-4B-abliterated-GGUF", "Qwen3-4B")
+    assert not mf.names_base("user/MyQwen3-4B-abliterated-GGUF", "Qwen3-4B")
+    assert not mf.names_base("user/Qwen3-14B-abliterated-GGUF", "4B")
+    assert not mf.names_base("Qwen3-4B-abliterated/Other-GGUF", "Qwen3-4B")
+
+
+def test_find_uncensored_without_base_or_quant_searches_nothing() -> None:
+    cfg = mf.load_config(CONFIG_PATH)
+    def boom(url: str) -> object:
+        raise AssertionError(f"fetched {url}")
+    assert mf.find_uncensored(None, "Q4_K_M", cfg, fetch=boom)["variants"] == []
+    assert mf.find_uncensored("a/b", None, cfg, fetch=boom)["variants"] == []
+
+
+def test_find_uncensored_skips_null_filenames() -> None:
+    cfg = mf.load_config(CONFIG_PATH)
+    def fetch(url: str) -> object:
+        if "search=" in url:
+            return [{"id": "u/gemma-4-12b-it-abliterated-GGUF", "downloads": 9}]
+        return {"siblings": [{"rfilename": None}, None,
+                             {"rfilename": "gemma-4-12b-it-abliterated.Q4_K_M.gguf"}]}
+    out = mf.find_uncensored("unsloth/gemma-4-12b-it-GGUF", "Q4_K_M", cfg, fetch=fetch)
+    assert [v["repo"] for v in out["variants"]] == ["u/gemma-4-12b-it-abliterated-GGUF"]
+
+
+def test_unknown_size_memory_or_speed_is_dropped() -> None:
+    cfg = mf.load_config(CONFIG_PATH)
+    assert mf.drop_reason(_row(file_size_bytes=None), cfg, 64 * mf.GIB) == "file size unknown"
+    assert mf.drop_reason(_row(), cfg, 0) == "machine memory unknown"
+    assert mf.drop_reason(_row(estimated_tok_per_sec=0), cfg, 64 * mf.GIB) == "no speed estimate"
+    assert mf.drop_reason(_row(estimated_tok_per_sec=-3), cfg, 64 * mf.GIB) == "no speed estimate"
+    assert mf.drop_reason(_row(model_id=None), cfg, 64 * mf.GIB) == "no model id"
+
+
+def _main(tmp_path: Path, data: object, *extra: str, config: str | None = None) -> int:
+    f = tmp_path / "in.json"
+    f.write_text(json.dumps(data))
+    args = ["--input", str(f), "--no-bench", "--state-dir", str(tmp_path / "s"), *extra]
+    if config is not None:
+        c = tmp_path / "c.toml"
+        c.write_text(config)
+        args += ["--config", str(c)]
+    return mf.main(args)
+
+
+def test_bad_whichllm_output_exits_2(tmp_path: Path) -> None:
+    for bad in (None, {}, {"models": [None]}, {"hardware": 3, "models": []}):
+        assert _main(tmp_path, bad) == 2, bad
+
+
+def test_bad_config_and_top_exit_2(tmp_path: Path) -> None:
+    good = _whichllm_data([_row()])
+    base = CONFIG_PATH.read_text()
+    assert _main(tmp_path, good, "--top", "0") == 2
+    assert _main(tmp_path, good, "--top", "-1") == 2
+    assert _main(tmp_path, good, config=base.replace("top_n = 3", 'top_n = "3"')) == 2
+    assert _main(tmp_path, good, config=base.replace("overestimate_factor = 1.5", "")) == 2
+    assert _main(tmp_path, good, config="not = [valid") == 2
+    assert _main(tmp_path, good) == 0
+
+
+def test_bench_failures_become_status(tmp_path: Path, monkeypatch) -> None:
+    cfg = mf.load_config(CONFIG_PATH)
+    monkeypatch.setattr(mf.shutil, "which", lambda name: "/bin/llama-bench")
+    def timeout(*a, **k):
+        raise mf.subprocess.TimeoutExpired("llama-bench", 1)
+    monkeypatch.setattr(mf.subprocess, "run", timeout)
+    assert mf.bench(tmp_path / "m.gguf", cfg)["status"] == "failed"
+    class P:
+        returncode = 0
+        stdout = '[{"n_gen": 64, "avg_ts": null}, null]'
+    monkeypatch.setattr(mf.subprocess, "run", lambda *a, **k: P())
+    assert mf.bench(tmp_path / "m.gguf", cfg)["status"] == "failed"
