@@ -92,7 +92,7 @@ def gitea():
               {"rule_name": "main", "enable_merge_whitelist": True, "merge_whitelist_usernames": ["bill"],
                "required_approvals": 1, "enable_approvals_whitelist": True,
                "approvals_whitelist_username": ["bill"]})
-        yield url, auth
+        yield url, auth, password
     finally:
         _docker("rm", "-f", name, check=False)
 
@@ -102,7 +102,7 @@ def gitea():
     (APPROVED, (1, True, ["bill"])),
 ])
 def test_apply_adds_merger_and_leaves_approvals_on_real_gitea(gitea, monkeypatch, repo, approvals):
-    url, auth = gitea
+    url, auth, _ = gitea
     root = f"/repos/bill/{repo}"
     monkeypatch.setattr(q, "URL", url)
     before = _call(url, auth, "GET", root + "/branch_protections/main")
@@ -120,3 +120,66 @@ def test_apply_adds_merger_and_leaves_approvals_on_real_gitea(gitea, monkeypatch
     after = _call(url, auth, "GET", root + "/branch_protections/main")
     assert after["merge_whitelist_usernames"] == ["bill"]
     assert {k: after[k] for k in q.APPROVAL_FIELDS} == {k: before[k] for k in q.APPROVAL_FIELDS}
+
+
+# ---- protected-file probe (12-18 13:40: the live canary's REQUIRED STATUS CHECKS refused the probe merge with
+# "Not all required status checks successful", so the probe never reached the protected-file check) ----
+
+class _Journal:
+    def __init__(self):
+        self.inventory, self.entries, self.step = {}, [], ""
+
+    def record(self, entry):
+        self.entries.append(entry)
+
+
+def _canary(url, auth, password, name, patterns):
+    """An org repo shaped like qf-canary/qf-restore-canary: required status checks, protected files, merger whitelisted."""
+    org = "qf-canary"
+    try:
+        _call(url, auth, "POST", "/orgs", {"username": org})
+    except urllib.error.HTTPError as exc:
+        if exc.code != 422:   # the org already exists (second canary)
+            raise
+    _call(url, auth, "POST", f"/orgs/{org}/repos", {"name": name, "auto_init": True, "default_branch": "main"})
+    _call(url, auth, "PUT", f"/repos/{org}/{name}/collaborators/{q.USER}", {"permission": "write"})
+    _call(url, auth, "POST", f"/repos/{org}/{name}/branch_protections",
+          {"rule_name": "main", "enable_status_check": True, "status_check_contexts": ["qf-gate / gate (pull_request)"],
+           "protected_file_patterns": patterns, "enable_merge_whitelist": True,
+           "merge_whitelist_usernames": ["bill", q.USER]})
+    merger = "Basic " + base64.b64encode(f"{q.USER}:{password}".encode()).decode()
+    token = _call(url, merger, "POST", f"/users/{q.USER}/tokens",
+                  {"name": "probe-" + secrets.token_hex(3), "scopes": ["write:repository", "read:user"]})["sha1"]
+    return f"{org}/{name}", token
+
+
+def _closed_and_deleted(url, auth, repo, journal):
+    assert journal.inventory["probe"] == {}, "probe inventory not cleared"
+    pulls = _call(url, auth, "GET", f"/repos/{repo}/pulls?state=all")
+    assert pulls and all(p["state"] == "closed" and not p["merged"] for p in pulls)
+    branches = [b["name"] for b in _call(url, auth, "GET", f"/repos/{repo}/branches")]
+    assert branches == ["main"], branches
+
+
+def test_probe_passes_only_on_the_protected_file_refusal(gitea, monkeypatch):
+    url, auth, password = gitea
+    repo, token = _canary(url, auth, password, "qf-restore-canary", ".quality/**;.gitea/workflows/**")
+    monkeypatch.setattr(q, "URL", url)
+    monkeypatch.setattr(q, "CANARY", repo)
+    for filename in (".quality/qfmc-probe", ".gitea/workflows/qfmc-probe.yml"):
+        journal = _Journal()
+        q.probe(auth, token, filename, journal)   # raises ApplyError unless Gitea refused for the protected file
+        _closed_and_deleted(url, auth, repo, journal)
+
+
+def test_probe_fails_when_the_file_is_not_protected(gitea, monkeypatch):
+    # Posting the required statuses must never turn a missing protected_file_patterns into a pass: the merge goes
+    # through, and probe() says so.
+    url, auth, password = gitea
+    repo, token = _canary(url, auth, password, "unprotected-canary", "")
+    monkeypatch.setattr(q, "URL", url)
+    monkeypatch.setattr(q, "CANARY", repo)
+    with pytest.raises((RuntimeError, q.ApplyError)):
+        q.probe(auth, token, ".quality/qfmc-probe", _Journal())
+    pulls = _call(url, auth, "GET", f"/repos/{repo}/pulls?state=all")
+    assert any(p["merged"] for p in pulls), "the unprotected probe should have merged in the throwaway repo"

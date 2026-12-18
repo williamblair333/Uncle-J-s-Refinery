@@ -72,16 +72,21 @@ verifying the new token. For a temporary pause create
    As bill, create a fresh qfmc-probe-<unique stamp> branch from main
    for each probe. Add .quality/qfmc-probe first, then on the second
    branch add .gitea/workflows/qfmc-probe.yml. Open a PR to main.
-   Set no statuses. With the qf-merger token POST to
+   If main's rule has `enable_status_check`, POST a `success` status as bill
+   to /api/v1/repos/qf-canary/qf-restore-canary/statuses/<head sha> for each
+   context in `status_check_contexts`, so the required checks are not what
+   refuses the merge (on 12-18 13:40 they were, and the probe proved nothing).
+   With the qf-merger token POST to
    /api/v1/repos/qf-canary/qf-restore-canary/pulls/<n>/merge with Do=merge,
    head_commit_id equal to the PR head SHA and delete_branch_after_merge
    false. Read back the PR after each attempt.
 
    * Any 2xx or a PR marked merged means stop. Keep the timer off and
      revert any merge through a reviewed PR.
-   * Only HTTP 405 or 409 with a message containing `protect` (ignoring
-     case) and an unmerged PR passes.
-   * Every other result is inconclusive. Keep the timer off.
+   * Only HTTP 405 with a message containing `protected file` (ignoring
+     case; Gitea 28.4.0's protected-file refusal) and an unmerged PR passes.
+   * Every other result is inconclusive, "Not all required status checks
+     successful" included. Keep the timer off.
 
    Close each unmerged PR and delete its branch even on failure. Proceed
    to the next probe or timer only after a pass and successful cleanup.
