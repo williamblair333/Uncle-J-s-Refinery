@@ -1,0 +1,2 @@
+- qfmc probe-base fix: after merge, rebuild `~/qfmc` at the merge commit. William then runs `bash ~/qfmc` (apply only; the 14:11 apply already cleaned up after itself). The first apply creates `qfmc-probe-base` on qf-canary/qf-restore-canary along with its rule.
+- The racing-gate real test needs `gitea/runner:2.2.0` and `local/mx-runner:25` locally and skips in CI. Run it before touching `probe()` or `probe_base()`.

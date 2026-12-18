@@ -69,17 +69,27 @@ verifying the new token. For a temporary pause create
    membership. Preserve the other users and protected file patterns.
    Remove the grant and added membership on rollback.
 
-   As bill, create a fresh qfmc-probe-<unique stamp> branch from main
-   for each probe. Add .quality/qfmc-probe first, then on the second
-   branch add .gitea/workflows/qfmc-probe.yml. Open a PR to main.
-   If main's rule has `enable_status_check`, POST a `success` status as bill
-   to /api/v1/repos/qf-canary/qf-restore-canary/statuses/<head sha> for each
-   context in `status_check_contexts`, so the required checks are not what
-   refuses the merge (on 12-18 13:40 they were, and the probe proved nothing).
-   With the qf-merger token POST to
+   The probe merges into the canary branch `qfmc-probe-base`, not main. On
+   12-18 the canary's own QF workflows posted pending, then failure, on main's
+   required contexts while the probe ran (PR 24), so a probe into main was
+   refused for required checks and proved nothing. As bill, make sure the
+   branch exists (from main) and has a rule named `qfmc-probe-base` with
+   `protected_file_patterns` equal to main's, `enable_merge_whitelist` true,
+   `merge_whitelist_usernames` [bill, qf-merger], `enable_status_check`
+   false and `required_approvals` 0; read it back. `check` fails when the
+   copy drifts from main. What this proves: Gitea enforces the COPIED
+   patterns against qf-merger. Main's own rule is compared, not exercised.
+   Rollback keeps the branch and rule and removes qf-merger from it.
+
+   As bill, create a fresh qfmc-probe-<unique stamp> branch from
+   qfmc-probe-base for each probe. Add .quality/qfmc-probe first, then on the
+   second branch add .gitea/workflows/qfmc-probe.yml. Open a PR to
+   qfmc-probe-base. With the qf-merger token POST to
    /api/v1/repos/qf-canary/qf-restore-canary/pulls/<n>/merge with Do=merge,
    head_commit_id equal to the PR head SHA and delete_branch_after_merge
-   false. Read back the PR after each attempt.
+   false. If Gitea answers 405 "Please try again later" (mergeability not
+   computed yet), wait 2 s and retry, at most 10 times. Read back the PR after
+   each attempt.
 
    * Any 2xx or a PR marked merged means stop. Keep the timer off and
      revert any merge through a reviewed PR.
