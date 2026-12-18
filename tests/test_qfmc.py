@@ -337,8 +337,6 @@ class Tests(unittest.TestCase):
                     if not getattr(f, "ignore_delete", False):
                         f.access.pop(path, None)
                 return f.access.get(path.removesuffix("/permission"))
-            if "tier?" in path:
-                return None
             if path.endswith("/pulls"):
                 return dict(number=7, head={"sha": "checked"})
             if path.endswith("/merge"):
@@ -361,9 +359,7 @@ class Tests(unittest.TestCase):
         assert q.main([]) == 0
         patches = [body for method, path, body in fake.requests
                    if method == "PATCH" and "branch_protections" in path]
-        assert patches == [dict(enable_merge_whitelist=True, merge_whitelist_usernames=["other", "bill", q.USER],
-                                approvals_whitelist_usernames=["bill"],
-                                enable_approvals_whitelist=True),
+        assert patches == [dict(enable_merge_whitelist=True, merge_whitelist_usernames=["other", "bill", q.USER]),
                            dict(merge_whitelist_usernames=["other", q.USER])]
         assert sum(path.endswith("/merge") for _, path, _ in fake.requests) == 2
         assert ("systemctl", "enable", "--now", q.UNITS[0]) in fake.commands
@@ -467,18 +463,26 @@ class Tests(unittest.TestCase):
         assert q.USER not in f.rules["/repos/"+q.CANARY+"/branch_protections/main"]["merge_whitelist_usernames"]
         assert "rollback failures" in self.output.getvalue()
 
-    def test_ignored_approval_patch_stops_timer(self):
+    def test_apply_never_sends_approval_fields(self):
+        # Manager 12-18, option 2: William's gate is protected_file_patterns + break-glass, not approvals.
+        assert q.main([]) == 0
+        sent = {k for method, path, body in self.fake.requests
+                if method == "PATCH" and "branch_protections" in path for k in body}
+        assert not any("approv" in k for k in sent)
+
+    def test_approvals_changed_by_patch_stops_timer(self):
+        # Readback must show approvals exactly as before; a Gitea that resets them is refused.
         self.fake.bad = True
         assert q.main([]) == 1
         assert "enable" not in self.fake.trace
 
-    def test_extra_approver_rejected(self):
-        self.fake.override = dict(approvals_whitelist_usernames=["bill", "other"])
+    def test_approval_whitelist_changed_by_patch_stops_timer(self):
+        self.fake.override = dict(approvals_whitelist_username=["other"])
         assert q.main([]) == 1
         assert "enable" not in self.fake.trace
 
-    def test_lower_approval_count_rejected(self):
-        self.fake.override = dict(required_approvals=1)
+    def test_merger_missing_from_readback_stops_timer(self):
+        self.fake.override = dict(merge_whitelist_usernames=["other", "bill"])
         assert q.main([]) == 1
         assert "enable" not in self.fake.trace
 

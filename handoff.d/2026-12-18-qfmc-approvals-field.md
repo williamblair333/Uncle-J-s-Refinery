@@ -1,0 +1,4 @@
+- qfmc approvals fix: after merge, rebuild `~/qfmc` at the merge commit. William then runs `~/qfmcretry` (rollback first: the 13:13 apply left qf-merger write access, units and a rotated password; then apply).
+- Live Refinery main protection was already restored by the manager from the #796 break-glass record (merge whitelist [bill], required_approvals 0, approvals whitelist off).
+- spore keeps "William approves N" as session policy only; no Gitea setting enforces it after this change.
+- `tests/test_qfmc_real_gitea.py` skips in CI (no docker in job containers). Run it locally before any change to `protection()`.
