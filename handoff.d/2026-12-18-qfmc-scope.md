@@ -1,2 +1,3 @@
 - qfmc merger scope + TOTP window fix: after merge, rebuild `~/qfmc` at the merge commit. William runs `bash ~/qfmc rollback` first (the 12:34 apply left units, state and the qf-merger account), then `bash ~/qfmc`.
 - Unproven: that Gitea rejects a TOTP code reused in its window. The 12:34 log fits it (two 401s within 14 s of the login code), but a throwaway container check needs 2FA enrolment, and that was not done.
+- agy r1: 1 s margin kept right after the window edge, wait printed with ceil; tests cover the exact wait, the edge, and the 401 retry wait; the sleep stub asserts at most one window.

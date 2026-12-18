@@ -5,6 +5,7 @@ import datetime
 import getpass
 import io
 import json
+import math
 import os
 from pathlib import Path
 import pwd
@@ -117,11 +118,11 @@ def wait_new_window(tty, used_at):
     if used_at is None:
         return
     start = (int(used_at) // TOTP_STEP + 1) * TOTP_STEP
-    wait = start - time.time()
+    wait = start + 1 - time.time()  # 1 s margin past the window edge for clock skew
     if wait > 0:
-        tty.write(f"waiting {int(wait) + 1} s for a new code (Gitea rejects a code used twice)\n")
+        tty.write(f"waiting {math.ceil(wait)} s for a new code (Gitea rejects a code used twice)\n")
         tty.flush()
-        time.sleep(wait + 1)
+        time.sleep(wait)
 
 
 def open_tty(path="/dev/tty"):
