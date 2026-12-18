@@ -1,6 +1,9 @@
 from types import SimpleNamespace
 
+import base64
+import builtins
 import contextlib
+import getpass
 import io
 import json
 import os
@@ -28,9 +31,18 @@ class Tests(unittest.TestCase):
         self.replace(q, "CONFIG", tmp_path)
         (tmp_path / "qf-drift-repos.txt").write_text("demo\n")
         self.replace(q.pwd, "getpwuid", lambda uid: SimpleNamespace(pw_name="bill"))
-        self.replace(q, "authenticate", lambda: "admin-secret")
+        self.real_authenticate = q.authenticate
+        self.replace(q, "authenticate",
+                     lambda: q.Session("token " + q.remember("admin-secret"), None, "test", None))
         self.replace(q.secrets, "token_urlsafe", lambda n: "password-secret")
-        f = SimpleNamespace(commands=[], requests=[], merged=False, tokens=[], files={}, trace=[], results=[], installs=[], default="main", bad=False, fail=None, serial=0)
+        f = SimpleNamespace(commands=[], requests=[], auth_requests=[], merged=False, tokens=[], bill_tokens=[],
+                            files={}, trace=[], results=[], installs=[], default="main", bad=False, fail=None,
+                            serial=0, bill_serial=0, bill_password="bill-pw-secret",
+                            merger_password="initial-merger-password", otp_enabled=True,
+                            valid_otps={"111111", "222222", "333333"}, used_otps=set(),
+                            session_tokens={"admin-secret": {"user": "bill", "is_admin": True,
+                                                             "scopes": ["write:admin", "write:repository", "read:user"]}},
+                            merger_token_values={})
         f.result = (405, "Protected file")
         f.rules = {}
         f.access = {}
@@ -70,11 +82,78 @@ class Tests(unittest.TestCase):
                 assert kwargs["data"] == b"token-secret"
             return SimpleNamespace(returncode=0, stdout=b"")
 
+        def fail_http(code):
+            q.report("Gitea HTTP", code)
+            raise q.ApplyError(f"Gitea HTTP {code}")
+
+        def check_basic(auth, expected_user):
+            if not auth.startswith("Basic "):
+                fail_http(401)
+            user, pw = base64.b64decode(auth[6:]).decode().split(":", 1)
+            if user != expected_user:
+                fail_http(401)
+            expected_pw = f.bill_password if user == "bill" else f.merger_password
+            if pw != expected_pw:
+                fail_http(401)
+
+        def check_token_scope(auth, method, path):
+            if not auth.startswith("token "):
+                fail_http(401)
+            tok = f.session_tokens.get(auth[6:]) or f.merger_token_values.get(auth[6:])
+            if tok is None:
+                fail_http(401)
+            if tok["user"] == q.USER and path == "/user" and method == "GET":
+                return tok
+            level = "read" if method == "GET" else "write"
+            if path.startswith("/admin"):
+                cat = "admin"
+            elif path.startswith("/repos"):
+                cat = "repository"
+            elif path == "/user" or path.startswith("/users/"):
+                cat = "user"
+            else:
+                cat = None
+            if cat:
+                scopes = tok["scopes"]
+                if f"{level}:{cat}" not in scopes and not (level == "read" and f"write:{cat}" in scopes):
+                    fail_http(403)
+            return tok
+
         def api(auth, method, path, body=None, **kwargs):
             f.requests.append((method, path, body))
+            f.auth_requests.append((auth, method, path, body, kwargs.get("otp")))
             if (method, path) == f.fail:
                 raise RuntimeError
+            clean_path = path.split("?")[0]
+            if clean_path.startswith("/users/") and (clean_path.endswith("/tokens") or "/tokens/" in clean_path):
+                target_user = clean_path.split("/")[2]
+                check_basic(auth, target_user)
+                if target_user == "bill" and f.otp_enabled:
+                    otp = kwargs.get("otp")
+                    if not otp or otp not in f.valid_otps or otp in f.used_otps:
+                        fail_http(401)
+                    f.used_otps.add(otp)
+                if target_user == "bill":
+                    if clean_path == "/users/bill/tokens" and method == "POST":
+                        f.bill_serial += 1
+                        sha1 = f"bill-session-secret-{f.bill_serial}"
+                        item = dict(id=f.bill_serial, name=body["name"])
+                        f.bill_tokens.append(item)
+                        f.session_tokens[sha1] = {"user": "bill", "is_admin": True, "scopes": list(body["scopes"])}
+                        return dict(item, sha1=sha1)
+                    if clean_path.startswith("/users/bill/tokens/") and method == "DELETE":
+                        tid = clean_path.split("/")[-1]
+                        match = next((t for t in f.bill_tokens if str(t["id"]) == tid), None)
+                        if match is None:
+                            fail_http(404)
+                        f.bill_tokens.remove(match)
+                        return True
+                    fail_http(404)
+            else:
+                tok = check_token_scope(auth, method, clean_path)
             if path == "/user":
+                if tok["user"] == "bill":
+                    return {"login": "bill", "is_admin": tok["is_admin"]}
                 assert auth == "token token-secret"
                 f.trace.append("verified")
                 return {"login": q.USER}
@@ -92,8 +171,16 @@ class Tests(unittest.TestCase):
                 if method == "POST":
                     f.serial += 1
                     f.tokens.append(dict(id=f.serial, name=body["name"]))
+                    f.merger_token_values["token-secret"] = {"user": q.USER, "is_admin": False,
+                                                             "scopes": list(body["scopes"])}
                     return dict(f.tokens[-1], sha1="token-secret")
                 return [] if "page=" in path and not path.endswith("page=1") else f.tokens.copy()
+            if path == "/admin/users" and method == "POST":
+                f.merger_password = body["password"]
+                return True
+            if path == "/admin/users/" + q.USER and method == "PATCH":
+                f.merger_password = body["password"]
+                return True
             if "/contents/" in path and method == "POST":
                 f.trace.append(path.split("/contents/")[1])
             if body == {"state": "closed"}:
@@ -409,7 +496,7 @@ class Tests(unittest.TestCase):
         assert q.main(["rollback"]) == 0
         assert ("systemctl", "is-active", "--quiet", q.UNITS[0]) in f.commands
         assert ("GET", q.TOKENS + "?limit=50&page=1", None) in f.requests
-        assert all(m == "GET" for m, _, _ in f.requests)
+        assert all(m == "GET" or (m == "PATCH" and p == "/admin/users/" + q.USER) for m, p, _ in f.requests)
         assert not any(c[0] in ("mv", "rm") for c in f.commands)
         f.active_status = 0
         assert q.main(["rollback"]) == 1
@@ -593,3 +680,196 @@ class Tests(unittest.TestCase):
                     journal = json.loads(inventory)["journal"]
                     assert journal.index("password rotated") < journal.index("token minted")
                     assert "token revoked" in out and "timer left off" in out
+
+    def run_with_tty(self, argv, lines, password="bill-pw-secret"):
+        tty_lines = list(lines)
+        prompts = []
+
+        class FakeTTY:
+            def write(self, text):
+                prompts.append(text)
+                return len(text)
+
+            def flush(self):
+                pass
+
+            def readline(self):
+                return (tty_lines.pop(0) + "\n") if tty_lines else ""
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                pass
+
+        tty = FakeTTY()
+        real_open = builtins.open
+
+        def fake_open(path, *args, **kwargs):
+            if path == "/dev/tty":
+                return tty
+            return real_open(path, *args, **kwargs)
+
+        def fake_getpass(prompt, stream=None):
+            if stream is not None:
+                stream.write(prompt)
+            return password
+
+        with (patch.object(q, "authenticate", self.real_authenticate),
+              patch.object(builtins, "open", fake_open),
+              patch.object(getpass, "getpass", fake_getpass)):
+            rc = q.main(argv)
+        return rc, prompts
+
+    def test_otp_apply_happy_path(self):
+        f = self.fake
+        rc, prompts = self.run_with_tty(["apply"], ["111111", "222222"])
+        assert rc == 0
+        assert "bill TOTP code (6 digits; Enter if 2FA is off): " in prompts
+        assert any("bill TOTP code to delete session token qfmc-session-" in p for p in prompts)
+        bill_calls = [(a, m, p, b, otp) for a, m, p, b, otp in f.auth_requests if p.startswith("/users/bill/tokens")]
+        assert len(bill_calls) == 2
+        assert bill_calls[0][0].startswith("Basic ") and bill_calls[0][1:3] == ("POST", "/users/bill/tokens")
+        assert bill_calls[0][4] == "111111"
+        assert bill_calls[0][3]["scopes"] == ["write:admin", "write:repository", "read:user"]
+        first_session_idx = next(i for i, (a, _, _, _, _) in enumerate(f.auth_requests)
+                                 if a == "token bill-session-secret-1")
+        bill_post_idx = next(i for i, (_, m, p, _, _) in enumerate(f.auth_requests)
+                             if m == "POST" and p == "/users/bill/tokens")
+        assert bill_post_idx < first_session_idx
+        assert bill_calls[1][0].startswith("Basic ") and bill_calls[1][1:3] == ("DELETE", "/users/bill/tokens/1")
+        assert bill_calls[1][4] == "222222"
+        assert not f.bill_tokens
+        assert "session token deleted" in self.output.getvalue()
+        merger_calls = [(a, m, p) for a, m, p, _, _ in f.auth_requests if p.startswith(q.TOKENS)]
+        assert merger_calls
+        for a, _, _ in merger_calls:
+            assert a.startswith("Basic ")
+            user = base64.b64decode(a[6:]).decode().split(":", 1)[0]
+            assert user == q.USER
+
+    def test_otp_rollback_with_existing_merger_rotates_and_revokes(self):
+        f = self.fake
+        assert q.main([]) == 0
+        f.auth_requests.clear()
+        rc, _ = self.run_with_tty(["rollback"], ["111111", "222222"])
+        assert rc == 0
+        assert not f.tokens
+        patches = [(a, p) for a, m, p, _, _ in f.auth_requests
+                   if m == "PATCH" and p == "/admin/users/" + q.USER]
+        assert len(patches) == 1 and patches[0][0] == "token bill-session-secret-1"
+        merger_calls = [(a, m, p) for a, m, p, _, _ in f.auth_requests if p.startswith(q.TOKENS)]
+        assert merger_calls and all(a.startswith("Basic ") for a, _, _ in merger_calls)
+        assert "rotate password" in self.output.getvalue()
+        assert "password-secret" not in self.output.getvalue()
+
+    def test_otp_rollback_with_no_merger_account(self):
+        f = self.fake
+        f.existing = False
+        rc, _ = self.run_with_tty(["rollback"], ["111111", "222222"])
+        assert rc == 0
+        assert "nothing installed" in self.output.getvalue()
+        assert not any(p == "/admin/users/" + q.USER for _, _, p, _, _ in f.auth_requests)
+        assert not any(p.startswith(q.TOKENS) for _, _, p, _, _ in f.auth_requests)
+
+    def test_otp_2fa_off_enter_works_without_header(self):
+        f = self.fake
+        f.otp_enabled = False
+        rc, _ = self.run_with_tty(["apply"], ["", ""])
+        assert rc == 0
+        bill_posts = [(a, otp) for a, m, p, _, otp in f.auth_requests
+                      if m == "POST" and p == "/users/bill/tokens"]
+        assert bill_posts and bill_posts[0][1] is None
+
+    def test_otp_bad_code_clean_failure_nothing_changed(self):
+        f = self.fake
+        rc, _ = self.run_with_tty(["apply"], ["999999"])
+        assert rc == 1
+        out = self.output.getvalue()
+        assert "Failed: authenticate" in out
+        assert not f.commands and not f.files and not f.bill_tokens
+        self.output.seek(0)
+        self.output.truncate()
+        rc2, prompts = self.run_with_tty(["apply"], ["abc", "12345", "1234567", "bad"])
+        assert rc2 == 1
+        assert "Failed: authenticate" in self.output.getvalue()
+        assert sum("bill TOTP code" in p for p in prompts) == 4
+        assert not f.commands and not f.files
+
+    def test_otp_replayed_code_rejected(self):
+        f = self.fake
+        rc, prompts = self.run_with_tty(["apply"], ["111111", "111111", "222222"])
+        assert rc == 0
+        assert sum("delete session token" in p for p in prompts) == 2
+        assert "session token deleted" in self.output.getvalue()
+        assert not f.bill_tokens
+        self.output.seek(0)
+        self.output.truncate()
+        rc2, _ = self.run_with_tty(["apply"], ["111111"])
+        assert rc2 == 1
+        assert "Failed: authenticate" in self.output.getvalue()
+
+    def test_otp_skipped_delete_prints_warn_and_keeps_rc(self):
+        f = self.fake
+        rc, _ = self.run_with_tty(["apply"], ["111111", ""])
+        assert rc == 0
+        assert len(f.bill_tokens) == 1
+        name = f.bill_tokens[0]["name"]
+        out = self.output.getvalue()
+        expected = (
+            f"WARN session token {name} still live, delete it:\n"
+            f"  browser: Gitea > Settings > Applications > Access Tokens > delete {name}\n"
+            f"  CLI: curl -u bill -H 'X-Gitea-OTP: <code>' -X DELETE {q.URL}/api/v1/users/bill/tokens/{name}"
+        )
+        assert expected in out
+        assert "bill-session-secret" not in out
+
+    def test_otp_token_never_leaks_to_stdout_state_or_journal(self):
+        f = self.fake
+        rc, _ = self.run_with_tty(["apply"], ["111111", "222222"])
+        assert rc == 0
+        out = self.output.getvalue()
+        state_dump = repr(f.files)
+        assert "bill-session-secret" not in out + state_dump
+        assert "bill-pw-secret" not in out + state_dump
+
+    def test_otp_minimal_scopes(self):
+        f = self.fake
+        rc, _ = self.run_with_tty(["apply"], ["111111", "222222"])
+        assert rc == 0
+        f.files.clear()
+        f.used_otps.clear()
+        for missing_scope in ("read:user", "write:admin", "write:repository"):
+            f.files.clear()
+            f.used_otps.clear()
+            f.session_tokens["limited"] = {
+                "user": "bill", "is_admin": True,
+                "scopes": [s for s in ("write:admin", "write:repository", "read:user") if s != missing_scope],
+            }
+            with patch.object(q, "authenticate",
+                              lambda: q.Session("token limited", None, "limited", None)):
+                assert q.main(["apply"]) == 1
+            assert "403" in self.output.getvalue()
+
+    def test_api_otp_header(self):
+        seen_headers = []
+
+        class FakeResp:
+            status = 200
+            def read(self):
+                return b'{"ok": true}'
+            def __enter__(self):
+                return self
+            def __exit__(self, *args):
+                pass
+
+        class FakeOpener:
+            def open(self, req, timeout=20):
+                seen_headers.append(dict(req.header_items()))
+                return FakeResp()
+
+        with patch.object(q.urllib.request, "build_opener", return_value=FakeOpener()):
+            q.api("Basic abc", "POST", "/users/bill/tokens", {"name": "x"}, otp="123456")
+            q.api("Basic abc", "GET", "/user")
+        assert seen_headers[0]["X-gitea-otp"] == "123456"
+        assert "X-gitea-otp" not in seen_headers[1]

@@ -61,9 +61,12 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
-def api(auth, method, path, body=None, missing=False, probe=False):
+def api(auth, method, path, body=None, missing=False, probe=False, otp=None):
+    headers = {"Authorization": auth, "Content-Type": "application/json"}
+    if otp:
+        headers["X-Gitea-OTP"] = otp
     req = urllib.request.Request(URL + "/api/v1" + path, method=method,
-        headers={"Authorization": auth, "Content-Type": "application/json"},
+        headers=headers,
         data=json.dumps(body).encode() if body is not None else None)
     try:
         response = urllib.request.build_opener(NoRedirect).open(req, timeout=20)
@@ -93,14 +96,40 @@ def sudo(*args, data=None, optional=False):
                           check=not optional)
 
 
+class Session:
+    def __init__(self, auth, token_id, name, basic_auth):
+        self.auth = auth
+        self.id = token_id
+        self.name = name
+        self.basic = basic_auth
+
+
+def read_totp(tty, prompt):
+    for _ in range(4):
+        tty.write(prompt)
+        tty.flush()
+        code = tty.readline().rstrip("\r\n")
+        if code == "" or (len(code) == 6 and code.isascii() and code.isdigit()):
+            return code
+    raise RuntimeError
+
+
 def authenticate():
-    with warnings.catch_warnings(), open("/dev/tty", "w") as tty:
+    with warnings.catch_warnings(), open("/dev/tty", "r+") as tty:
         warnings.simplefilter("error", getpass.GetPassWarning)
-        auth = basic("bill", getpass.getpass("bill Gitea password: ", stream=tty))
-    me = api(auth, "GET", "/user")
+        password = remember(getpass.getpass("bill Gitea password: ", stream=tty))
+        code = read_totp(tty, "bill TOTP code (6 digits; Enter if 2FA is off): ")
+    basic_auth = basic("bill", password)
+    name = "qfmc-session-" + stamp()
+    item = api(basic_auth, "POST", "/users/bill/tokens",
+               {"name": name, "scopes": ["write:admin", "write:repository", "read:user"]},
+               otp=code or None)
+    sha1 = remember(item["sha1"])
+    session = Session("token " + sha1, item["id"], name, basic_auth)
+    me = api(session.auth, "GET", "/user")
     if me["login"] != "bill" or me["is_admin"] is not True:
         raise RuntimeError
-    return auth
+    return session
 
 
 class Journal:
@@ -110,6 +139,7 @@ class Journal:
         self.inventory = None
         self.path = INVENTORY
         self.item = None
+        self.merger_auth = None
         self.started = False
 
     def record(self, event):
@@ -143,7 +173,19 @@ def mint(auth, existing, journal):
     journal.inventory["tokens"].append(name)
     journal.inventory["latest_token"] = journal.item
     journal.record("token minted")
-    return remember(item["sha1"])
+    return remember(item["sha1"]), password
+
+
+def merger_basic(auth):
+    existing = api(auth, "GET", "/users/" + USER, missing=True)
+    if not existing:
+        return None
+    password = remember(secrets.token_urlsafe(32))
+    body = {"password": password, "must_change_password": False,
+            "email": EMAIL, "visibility": "private"}
+    api(auth, "PATCH", "/admin/users/" + USER, dict(body, login_name=USER, source_id=0))
+    report("rotate password")
+    return basic(USER, password)
 
 
 OWNER = ("-o", "ci-qfgate", "-g", "ci-qfgate")
@@ -389,7 +431,8 @@ def rollback(auth):
             for path in (SYSTEM + unit for unit in UNITS):
                 if attempt(path, exists, path):
                     failures.append(path + " remains")
-            if attempt("verify tokens", managed_tokens, auth):
+            merger_auth = attempt("rotate password", merger_basic, auth)
+            if merger_auth and attempt("verify tokens", managed_tokens, merger_auth):
                 failures.append("tokens remain")
             if not failures:
                 report("nothing installed")
@@ -397,7 +440,8 @@ def rollback(auth):
             return finish()
         for unit in UNITS:
             verify_off(unit)
-        if attempt("verify tokens", managed_tokens, auth):
+        merger_auth = attempt("rotate password", merger_basic, auth)
+        if merger_auth and attempt("verify tokens", managed_tokens, merger_auth):
             failures.append("tokens remain")
         return finish()
 
@@ -434,11 +478,13 @@ def rollback(auth):
         records.append(inventory["latest_token"])
     names = inventory.get("tokens", [])
     recorded_ids = {t["id"] for t in records if t["name"] in names}
-    listed = attempt("list tokens", managed_tokens, auth, recorded_ids)
-    if listed is None:
-        listed = [t for t in records if t["id"] in recorded_ids]
-    for item in listed:
-        attempt("revoke " + item["name"], revoke, auth, item)
+    merger_auth = attempt("rotate password", merger_basic, auth)
+    if merger_auth:
+        listed = attempt("list tokens", managed_tokens, merger_auth, recorded_ids)
+        if listed is None:
+            listed = [t for t in records if t["id"] in recorded_ids]
+        for item in listed:
+            attempt("revoke " + item["name"], revoke, merger_auth, item)
 
     files = [SYSTEM + unit for unit in UNITS]
     for path in files:
@@ -454,7 +500,7 @@ def rollback(auth):
         if attempt(repo + " verify access", api, auth, "GET",
                    root + "/collaborators/" + USER, missing=True) is not None:
             failures.append(repo + " still collaborator")
-    if attempt("verify tokens", managed_tokens, auth, recorded_ids):
+    if merger_auth and attempt("verify tokens", managed_tokens, merger_auth, recorded_ids):
         failures.append("tokens remain")
     for path in files:
         if attempt("verify " + path, exists, path):
@@ -555,7 +601,9 @@ def execute(mode, auth, journal):
     prepare_state(journal)
     journal.record("state directory prepared")
     journal.step = "mint token"
-    token = mint(auth, existing, journal)
+    token, merger_password = mint(auth, existing, journal)
+    merger_auth = basic(USER, merger_password)
+    journal.merger_auth = merger_auth
     journal.step = "token records"
     records.append(journal.item)
     write_state("tokens.json", records)
@@ -565,10 +613,10 @@ def execute(mode, auth, journal):
     if api("token " + token, "GET", "/user")["login"] != USER:
         raise RuntimeError
     journal.step = "list old tokens"
-    for old in managed_tokens(auth):
+    for old in managed_tokens(merger_auth):
         if old["id"] != journal.item["id"]:
             journal.step = "revoke old token"
-            revoke(auth, old)
+            revoke(merger_auth, old)
             journal.record(f"revoked token {old['id']}")
     for repo in dropped:
         root = "/repos/" + repo
@@ -616,9 +664,9 @@ def apply_failure(auth, journal, error):
             cleanup.append("timer left off")
         except Exception:
             remaining.append("timer stop unconfirmed")
-    if journal.item:
+    if journal.item and journal.merger_auth:
         try:
-            revoke(auth, journal.item)
+            revoke(journal.merger_auth, journal.item)
             cleanup.append("token revoked")
         except Exception:
             remaining.append("token revocation failed")
@@ -642,25 +690,51 @@ def apply_failure(auth, journal, error):
     return 1
 
 
+def cleanup_session(session):
+    if session is None or session.id is None:
+        return
+    prompt = f"bill TOTP code to delete session token {session.name} (Enter to skip): "
+    try:
+        with open("/dev/tty", "r+") as tty:
+            for attempt in range(2):
+                code = read_totp(tty, prompt)
+                if not code:
+                    break
+                try:
+                    api(session.basic, "DELETE", f"/users/bill/tokens/{session.id}", otp=code)
+                    report("session token deleted")
+                    return
+                except ApplyError as exc:
+                    if attempt == 0 and str(exc) == "Gitea HTTP 401":
+                        continue
+                    raise
+    except Exception:
+        pass
+    report(f"WARN session token {session.name} still live, delete it:")
+    report(f"  browser: Gitea > Settings > Applications > Access Tokens > delete {session.name}")
+    report(f"  CLI: curl -u bill -H 'X-Gitea-OTP: <code>' -X DELETE {URL}/api/v1/users/bill/tokens/{session.name}")
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser()
     parser.add_argument("mode", nargs="?", default="apply", choices=["apply", "check", "rollback"])
     mode = parser.parse_args(argv).mode
     journal = Journal()
-    auth = None
+    session = None
     try:
         journal.step = "verify local user"
         if pwd.getpwuid(os.getuid()).pw_name != "bill":
             raise RuntimeError
         journal.step = "authenticate"
-        auth = remember(authenticate())
-        return execute(mode, auth, journal)
+        session = authenticate()
+        return execute(mode, session.auth, journal)
     except (Exception, KeyboardInterrupt) as error:
         if mode == "apply":
-            return apply_failure(auth, journal, error)
+            return apply_failure(session.auth if session else None, journal, error)
         report("QFMC operation failed")
         return 1
     finally:
+        cleanup_session(session)
         _secrets.clear()
 
 

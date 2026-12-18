@@ -1,0 +1,1 @@
+- qfmc now asks for two TOTP codes (start, end). Gitea access tokens have no expiry field (CreateAccessTokenOption = name + scopes), so a skipped delete leaves the session token live: WARN in william-run.log.

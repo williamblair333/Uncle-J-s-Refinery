@@ -1,0 +1,1 @@
+- qfmc works with TOTP 2FA on bill: one basic+OTP call mints an in-memory session token (write:admin, write:repository, read:user) used for every other call; the merger's token endpoints use its own basic auth; a second code deletes the session token at exit, or a WARN block names it.
