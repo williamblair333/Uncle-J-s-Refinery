@@ -59,7 +59,7 @@ class Gitea:
         code, data, _ = gitea_pr.api_request(self.base, self.token, "GET", full, allow_error_status=True)
         if code in (401, 403):
             raise gitea_pr.GiteaAuthError(code, full)
-        if code >= 500:   # a proxy 502 while Gitea restarts must not end a 6-hour watch
+        if code >= 500 or code == 429:   # a proxy 502 while Gitea restarts must not end a 6-hour watch
             raise gitea_pr.GiteaTransientError(f"HTTP {code} on {full}")
         if not 200 <= code < 300:
             raise gitea_pr.GiteaAPIError(f"HTTP {code} on {full}")
@@ -189,8 +189,8 @@ def watch(args, g: Gitea, sleep=time.sleep, clock=time.monotonic) -> int:
             if now != seen:
                 say(f"approved: {how}; CI {state}" if how else "not approved yet")
                 seen = now
-        except gitea_pr.GiteaTransientError as e:
-            say(f"Gitea unreachable ({e}); retrying")
+        except (gitea_pr.GiteaTransientError, ValueError) as e:   # ValueError: a 200 with a non-JSON (proxy) page
+            say(f"Gitea unreachable ({type(e).__name__}: {e}); retrying")
             seen = None
         if how and state in CI_FAILED:
             raise Stop("ci_failed", f"CI {state} on {head[:12]}")
@@ -225,7 +225,12 @@ def merge(args, g: Gitea, head: str) -> int:
             raise Stop("break_glass", f"break_glass.py exited {rc}")
         # break_glass.py reads the head itself and merges without pinning it; a push in that gap merges a head
         # nobody approved. Say so loudly (pinning belongs in break_glass.py: protected, BACKLOG).
-        merged = g.get(f"/pulls/{args.pr}")
+        try:
+            merged = g.get(f"/pulls/{args.pr}")
+        except (gitea_pr.GiteaAPIError, ValueError) as e:
+            say(f"MERGED {args.repo}#{args.pr} by break-glass; head check unavailable ({type(e).__name__}): "
+                f"confirm the merged head is {head[:12]}")
+            return 0
         if ((merged.get("head") or {}).get("sha")) != head:
             raise Stop("wrong_head", f"MERGED A DIFFERENT HEAD than the approved {head[:12]}: "
                                      f"{str((merged.get('head') or {}).get('sha'))[:12]} - check it now")

@@ -105,6 +105,7 @@ class _Fake:
 @pytest.mark.parametrize("code, error", [
     (502, aw.gitea_pr.GiteaTransientError),
     (503, aw.gitea_pr.GiteaTransientError),
+    (429, aw.gitea_pr.GiteaTransientError),
     (401, aw.gitea_pr.GiteaAuthError),
     (404, aw.gitea_pr.GiteaAPIError),
 ])
