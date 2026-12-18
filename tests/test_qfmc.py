@@ -1,13 +1,15 @@
 from types import SimpleNamespace
 
+import ast
 import base64
-import builtins
 import contextlib
 import getpass
 import io
 import json
 import os
+import select
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -15,6 +17,55 @@ from unittest.mock import patch
 from scripts.qf_merge import qfmc as q
 
 REAL_API = q.api  # captured before setUp patches q.api with the fake Gitea
+
+
+class RealTTY(unittest.TestCase):
+    """12-18 12:09: open("/dev/tty", "r+") raised io.UnsupportedOperation (a tty is not
+    seekable) before any prompt; the FakeTTY tests below patch the opener and never met it."""
+
+    def test_no_builtin_open_of_dev_tty(self):
+        # Every terminal open goes through open_tty(): no open(...), io.open(...) or
+        # Path(...).open(...) names the terminal as a literal (os.open is the safe one).
+        def literals(call):
+            values = [a.value for a in call.args if isinstance(a, ast.Constant)]
+            return values + [k.value.value for k in call.keywords if isinstance(k.value, ast.Constant)]
+
+        tree = ast.parse(Path(q.__file__).read_text())
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call):
+                continue
+            func = node.func
+            if isinstance(func, ast.Name) and func.id == "open":
+                found = literals(node)
+            elif (isinstance(func, ast.Attribute) and func.attr == "open"
+                  and not (isinstance(func.value, ast.Name) and func.value.id == "os")):
+                found = literals(node) + (literals(func.value) if isinstance(func.value, ast.Call) else [])
+            else:
+                continue
+            assert "/dev/tty" not in found, ast.unparse(node)
+
+    def test_open_tty_prompts_and_reads_on_a_real_pty(self):
+        def read_until(fd, marker):
+            seen, deadline = b"", time.monotonic() + 5
+            while marker not in seen and time.monotonic() < deadline:
+                if select.select([fd], [], [], 0.2)[0]:
+                    chunk = os.read(fd, 1024)
+                    if not chunk:
+                        break
+                    seen += chunk
+            return seen
+
+        master, slave = os.openpty()
+        try:
+            with q.open_tty(os.ttyname(slave)) as tty:
+                tty.write("code: ")  # no flush, tty still open: write_through must deliver it
+                seen = read_until(master, b"code: ")
+                assert b"code: " in seen, seen
+                os.write(master, b"123456\n")
+                assert tty.readline() == "123456\n"
+        finally:
+            os.close(master)
+            os.close(slave)
 
 
 class Tests(unittest.TestCase):
@@ -708,12 +759,10 @@ class Tests(unittest.TestCase):
                 pass
 
         tty = FakeTTY()
-        real_open = builtins.open
 
-        def fake_open(path, *args, **kwargs):
-            if path == "/dev/tty":
-                return tty
-            return real_open(path, *args, **kwargs)
+        def fake_open_tty(path="/dev/tty"):
+            assert path == "/dev/tty"
+            return tty
 
         def fake_getpass(prompt, stream=None):
             if stream is not None:
@@ -722,7 +771,7 @@ class Tests(unittest.TestCase):
 
         with (patch.object(q, "authenticate", self.real_authenticate),
               patch.object(q, "verify_admin", verify or self.real_verify_admin),
-              patch.object(builtins, "open", fake_open),
+              patch.object(q, "open_tty", fake_open_tty),
               patch.object(getpass, "getpass", fake_getpass)):
             rc = q.main(argv)
         return rc, prompts

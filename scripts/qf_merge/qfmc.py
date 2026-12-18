@@ -3,6 +3,7 @@ import argparse
 import base64
 import datetime
 import getpass
+import io
 import json
 import os
 from pathlib import Path
@@ -105,6 +106,22 @@ class Session:
         self.otp_used = True
 
 
+def open_tty(path="/dev/tty"):
+    # A tty is not seekable, so open(path, "r+") (a BufferedRandom) raises
+    # io.UnsupportedOperation (12-18 12:09). Same construction as getpass.unix_getpass.
+    fd = os.open(path, os.O_RDWR | os.O_NOCTTY)
+    try:
+        raw = io.FileIO(fd, "r+")
+    except BaseException:
+        os.close(fd)
+        raise
+    try:
+        return io.TextIOWrapper(raw, write_through=True)
+    except BaseException:
+        raw.close()
+        raise
+
+
 def read_totp(tty, prompt):
     for _ in range(3):
         tty.write(prompt)
@@ -119,7 +136,7 @@ def read_totp(tty, prompt):
 
 
 def authenticate():
-    with warnings.catch_warnings(), open("/dev/tty", "r+") as tty:
+    with warnings.catch_warnings(), open_tty() as tty:
         warnings.simplefilter("error", getpass.GetPassWarning)
         password = remember(getpass.getpass("bill Gitea password: ", stream=tty))
         code = read_totp(tty, "bill TOTP code (6 digits; Enter if 2FA is off): ")
@@ -712,7 +729,7 @@ def cleanup_session(session):
             api(session.basic, "DELETE", f"/users/bill/tokens/{session.id}")
             report("session token deleted")
             return
-        with open("/dev/tty", "r+") as tty:
+        with open_tty() as tty:
             for attempt in range(2):
                 code = read_totp(tty, prompt)
                 if not code:
