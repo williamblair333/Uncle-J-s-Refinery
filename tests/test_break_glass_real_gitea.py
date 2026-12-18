@@ -122,7 +122,7 @@ def _rule(g):
     return _call(g["url"], g["bill"], "GET", "/repos/bill/r/branch_protections/main")
 
 
-def test_a_push_between_the_head_read_and_the_merge_is_not_merged(gitea, run, monkeypatch):
+def test_a_push_between_the_head_read_and_the_merge_is_not_merged(gitea, run, monkeypatch, capsys):
     pr, _ = _pr(gitea, "race")
     real_api = break_glass.api
     merges = []
@@ -138,6 +138,11 @@ def test_a_push_between_the_head_read_and_the_merge_is_not_merged(gitea, run, mo
 
     monkeypatch.setattr(break_glass, "api", api)
     assert run("bill/r", str(pr), "race test") == 1
+    # The refusal is Gitea's head pin (409 "head out of date"), not some other merge refusal.
+    assert "the PR head moved" in capsys.readouterr().err
+    log = Path(gitea["home"]) / ".local/state/quality-framework/break-glass.log"
+    last = json.loads(log.read_text().splitlines()[-1])
+    assert last["merge_result"]["last_http_code"] == 409
     assert _merged(gitea, pr) is False
     assert len(merges) == 1 and merges[0]["head_commit_id"]
     assert _rule(gitea)["protected_file_patterns"] == "protected/*"

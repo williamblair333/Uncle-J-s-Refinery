@@ -153,8 +153,12 @@ def _repo_lock(owner: str, repo: str):
     QF_BREAK_GLASS_LOCK_WAIT seconds (default 600); None when it can't get the lock."""
     root = _state_root()
     _ensure_private_dir(root)
+    try:
+        wait = float(os.environ.get("QF_BREAK_GLASS_LOCK_WAIT") or 600)
+    except ValueError:
+        wait = 600.0
     handle = open(root / f"break-glass-{owner}_{repo}.lock", "a")
-    end = time.monotonic() + float(os.environ.get("QF_BREAK_GLASS_LOCK_WAIT") or 600)
+    end = time.monotonic() + wait
     while True:
         try:
             fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -380,7 +384,7 @@ def main(argv=None) -> int:
     if not base_ref or not head_sha:
         print(f"PR #{pr_number} missing base.ref or head.sha", file=sys.stderr)
         return 2
-    if args.head and head_sha != args.head:
+    if args.head is not None and head_sha != args.head:
         print(f"refused: PR #{pr_number} head is {head_sha[:12]}, not the approved {args.head[:12]}; "
               "get approval on the new head", file=sys.stderr)
         return 2
@@ -564,7 +568,7 @@ def main(argv=None) -> int:
         return 3
     if merged:
         return 0
-    if last_http_code == 409:
+    if last_http_code == 409 and "head out of date" in last_message.lower():   # 409 also means a merge conflict
         print(f"not merged: the PR head moved after {head_sha[:12]} was read ({last_message}); "
               "get approval on the new head", file=sys.stderr)
     if last_http_code == 405 and "required status checks" in last_message:
