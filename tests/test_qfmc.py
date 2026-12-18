@@ -68,6 +68,57 @@ class RealTTY(unittest.TestCase):
             os.close(slave)
 
 
+class TotpWindow(unittest.TestCase):
+    """12-18 12:34: both delete codes came within 14 s of the login code, inside one 30-s
+    TOTP window, and Gitea rejected them (401 x2); the admin session token stayed live."""
+
+    def run_cleanup(self, now, otp_at, replies):
+        clock = {"t": now}
+        sleeps, calls, written = [], [], []
+
+        class Tty:
+            def write(self, text):
+                written.append(text)
+
+            def flush(self):
+                pass
+
+            def readline(self):
+                return replies.pop(0) + "\n" if replies else ""
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                pass
+
+        def fake_sleep(seconds):
+            sleeps.append(seconds)
+            clock["t"] += seconds
+
+        def fake_api(auth, method, path, body=None, missing=False, probe=False, otp=None):
+            calls.append((clock["t"], otp))
+
+        session = SimpleNamespace(id=7, name="qfmc-session-x", basic="Basic b",
+                                  otp_used=True, otp_at=otp_at)
+        with (patch.object(q, "open_tty", lambda path="/dev/tty": Tty()),
+              patch.object(q, "api", fake_api),
+              patch.object(q.time, "time", lambda: clock["t"]),
+              patch.object(q.time, "sleep", fake_sleep),
+              patch.object(q, "report", lambda *a: None)):
+            q.cleanup_session(session)
+        return sleeps, calls, "".join(written)
+
+    def test_second_code_waits_for_the_next_window(self):
+        sleeps, calls, text = self.run_cleanup(now=1010.0, otp_at=1005.0, replies=["654321"])
+        assert calls and calls[0][0] >= 1020.0, calls  # asked only once window 34 began
+        assert "waiting" in text and "new code" in text
+
+    def test_no_wait_when_already_in_a_new_window(self):
+        sleeps, calls, _ = self.run_cleanup(now=1025.0, otp_at=1005.0, replies=["654321"])
+        assert sleeps == [] and calls == [(1025.0, "654321")]
+
+
 class Tests(unittest.TestCase):
     def replace(self, obj, name, value):
         change = patch.object(obj, name, value)
@@ -157,8 +208,8 @@ class Tests(unittest.TestCase):
             tok = f.session_tokens.get(auth[6:]) or f.merger_token_values.get(auth[6:])
             if tok is None:
                 fail_http(401)
-            if tok["user"] == q.USER and path == "/user" and method == "GET":
-                return tok
+            # No exemption for the merger's GET /user: real Gitea 28.4.0 answers 403 without
+            # read:user (proven on the live image 12-18; the old exemption hid the 12:34 failure).
             level = "read" if method == "GET" else "write"
             if path.startswith("/admin"):
                 cat = "admin"

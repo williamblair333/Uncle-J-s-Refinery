@@ -1,0 +1,1 @@
+- qfmc merger scope + TOTP window fix: after merge, rebuild `~/qfmc` at the merge commit. William runs `bash ~/qfmc rollback` first (the 12:34 apply left units, state and the qf-merger account), then `bash ~/qfmc`.
