@@ -115,7 +115,11 @@ def open_tty(path="/dev/tty"):
     except BaseException:
         os.close(fd)
         raise
-    return io.TextIOWrapper(raw, write_through=True)
+    try:
+        return io.TextIOWrapper(raw, write_through=True)
+    except BaseException:
+        raw.close()
+        raise
 
 
 def read_totp(tty, prompt):

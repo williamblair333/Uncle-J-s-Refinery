@@ -1,12 +1,15 @@
 from types import SimpleNamespace
 
+import ast
 import base64
 import contextlib
 import getpass
 import io
 import json
 import os
+import select
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -20,18 +23,26 @@ class RealTTY(unittest.TestCase):
     """12-18 12:09: open("/dev/tty", "r+") raised io.UnsupportedOperation (a tty is not
     seekable) before any prompt; the FakeTTY tests below patch the opener and never met it."""
 
-    def test_no_buffered_rw_open_of_dev_tty(self):
-        assert 'open("/dev/tty", "r+")' not in Path(q.__file__).read_text()
+    def test_no_builtin_open_of_dev_tty(self):
+        # Every terminal open goes through open_tty(): no open()/Path.open() call names it.
+        tree = ast.parse(Path(q.__file__).read_text())
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Call) and getattr(node.func, "id", getattr(node.func, "attr", "")) == "open":
+                args = [a.value for a in node.args if isinstance(a, ast.Constant)]
+                assert "/dev/tty" not in args, ast.unparse(node)
 
     def test_open_tty_prompts_and_reads_on_a_real_pty(self):
         master, slave = os.openpty()
         try:
             os.write(master, b"123456\n")
             with q.open_tty(os.ttyname(slave)) as tty:
-                tty.write("code: ")
-                tty.flush()
+                tty.write("code: ")  # no flush: write_through must deliver it
                 assert tty.readline() == "123456\n"
-            assert b"code: " in os.read(master, 1024)
+            seen, deadline = b"", time.monotonic() + 5
+            while b"code: " not in seen and time.monotonic() < deadline:
+                if select.select([master], [], [], 0.2)[0]:
+                    seen += os.read(master, 1024)
+            assert b"code: " in seen, seen
         finally:
             os.close(master)
             os.close(slave)
