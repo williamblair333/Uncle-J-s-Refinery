@@ -51,7 +51,8 @@ def test_break_glass_audit_token_key_follows_the_url(tmp_path, url, expected):
 @pytest.mark.parametrize("url, expected", [
     (None, CRED_INPUT),
     ("http://127.0.0.1:9/", "protocol=http\nhost=127.0.0.1:9\n\n"),
-], ids=["default-name", "override-url"])
+    ("https://bill@gitea.home.arpa/x", CRED_INPUT),
+], ids=["default-name", "override-url", "userinfo"])
 def test_drift_audit_token_key_follows_the_url(tmp_path, url, expected):
     # The real shell script; the fake git only records what credential fill was asked for.
     env = {"PATH": f"{fake_git(tmp_path)}:/usr/bin:/bin", "HOME": str(tmp_path), "CRED_IN": str(tmp_path / "cred-in"),

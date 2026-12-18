@@ -63,7 +63,7 @@ flock -n 9 || { echo "$(ts) another run holds the lock; exiting"; exit 0; }
 
 if [ -z "${GITEA_TOKEN:-}" ]; then
   # The store key follows $GITEA (bill's gitea.home.arpa entry answers 200 since cred-fqdn, 2026-12-18).
-  proto=${GITEA%%://*}; host=${GITEA#*://}; host=${host%%/*}
+  proto=${GITEA%%://*}; host=${GITEA#*://}; host=${host%%/*}; host=${host##*@}
   GITEA_TOKEN=$(printf 'protocol=%s\nhost=%s\n\n' "$proto" "$host" | GIT_TERMINAL_PROMPT=0 git credential fill 2>/dev/null \
     | sed -n 's/^password=//p')
 fi

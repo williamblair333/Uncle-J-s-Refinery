@@ -83,7 +83,7 @@ if [[ ! -v GITEA_TOKEN ]]; then
   # The store key follows the URL the audit talks to (QF_DRIFT_GITEA, as in qf_drift_audit.py); bill's
   # gitea.home.arpa entry answers 200 since cred-fqdn (2026-12-18).
   gitea=${QF_DRIFT_GITEA:-https://gitea.home.arpa}
-  proto=${gitea%%://*}; host=${gitea#*://}; host=${host%%/*}
+  proto=${gitea%%://*}; host=${gitea#*://}; host=${host%%/*}; host=${host##*@}
   GITEA_TOKEN=$(printf 'protocol=%s\nhost=%s\n\n' "$proto" "$host" |
     GIT_TERMINAL_PROMPT=0 git credential fill 2>/dev/null | sed -n 's/^password=//p')
 fi
