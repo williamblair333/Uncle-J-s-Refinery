@@ -10,6 +10,7 @@ from pathlib import Path
 import pwd
 import secrets
 import subprocess
+import time
 import urllib.error
 import urllib.request
 import warnings
@@ -104,6 +105,23 @@ class Session:
         self.name = name
         self.basic = basic_auth
         self.otp_used = True
+        self.otp_at = None  # time.time() when the login code was accepted
+
+
+TOTP_STEP = 30  # Gitea TOTP period; windows are aligned to Unix time (RFC 6238)
+
+
+def wait_new_window(tty, used_at):
+    """Sleep until the TOTP window after the one a code was used in: Gitea rejects a code reused
+    in its window (12-18 12:34: two delete codes within 14 s of the login code, both 401)."""
+    if used_at is None:
+        return
+    start = (int(used_at) // TOTP_STEP + 1) * TOTP_STEP
+    wait = start - time.time()
+    if wait > 0:
+        tty.write(f"waiting {int(wait) + 1} s for a new code (Gitea rejects a code used twice)\n")
+        tty.flush()
+        time.sleep(wait + 1)
 
 
 def open_tty(path="/dev/tty"):
@@ -149,6 +167,7 @@ def authenticate():
     # Returned before any further check, so main() always owns (and deletes) a minted token.
     session = Session("token " + sha1, item["id"], name, basic_auth)
     session.otp_used = bool(code)
+    session.otp_at = time.time() if code else None
     return session
 
 
@@ -196,7 +215,9 @@ def mint(auth, existing, journal):
     journal.step = "mint token"
     name = "qf-merge-" + stamp()
     item = api(basic(USER, password), "POST", TOKENS,
-               {"name": name, "scopes": ["write:repository"]})
+               # read:user: execute() verifies the token with GET /user, which Gitea 28.4.0
+               # refuses (403) without it (12-18 12:34).
+               {"name": name, "scopes": ["write:repository", "read:user"]})
     journal.item = {"name": name, "id": item["id"]}
     journal.inventory["tokens"].append(name)
     journal.inventory["latest_token"] = journal.item
@@ -730,17 +751,20 @@ def cleanup_session(session):
             report("session token deleted")
             return
         with open_tty() as tty:
+            used_at = getattr(session, "otp_at", None)
             for attempt in range(2):
+                wait_new_window(tty, used_at)
                 code = read_totp(tty, prompt)
                 if not code:
                     break
+                used_at = time.time()
                 try:
                     api(session.basic, "DELETE", f"/users/bill/tokens/{session.id}", otp=code)
                     report("session token deleted")
                     return
                 except ApplyError as exc:
                     if attempt == 0 and str(exc) == "Gitea HTTP 401":
-                        tty.write("code rejected (already used or expired): wait for the next code\n")
+                        tty.write("code rejected (already used or expired)\n")
                         continue
                     raise
     except BaseException:  # incl. Ctrl-C at the prompt: still print the WARN block

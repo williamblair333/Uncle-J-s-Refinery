@@ -131,6 +131,8 @@ class Tests(unittest.TestCase):
         tmp_path = Path(directory.name)
         self.output = io.StringIO()
         self.enterContext(contextlib.redirect_stdout(self.output))
+        self.slept = []  # TOTP window waits are recorded, never really slept
+        self.replace(q.time, "sleep", self.slept.append)
         self.enterContext(contextlib.redirect_stderr(self.output))
         self.replace(q, "CONFIG", tmp_path)
         (tmp_path / "qf-drift-repos.txt").write_text("demo\n")
