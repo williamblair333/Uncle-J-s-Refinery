@@ -17,6 +17,27 @@ from scripts.qf_merge import qfmc as q
 REAL_API = q.api  # captured before setUp patches q.api with the fake Gitea
 
 
+class RealTTY(unittest.TestCase):
+    """12-18 12:09: open("/dev/tty", "r+") raised io.UnsupportedOperation (a tty is not
+    seekable) before any prompt; the FakeTTY tests below patch the opener and never met it."""
+
+    def test_no_buffered_rw_open_of_dev_tty(self):
+        assert 'open("/dev/tty", "r+")' not in Path(q.__file__).read_text()
+
+    def test_open_tty_prompts_and_reads_on_a_real_pty(self):
+        master, slave = os.openpty()
+        try:
+            os.write(master, b"123456\n")
+            with q.open_tty(os.ttyname(slave)) as tty:
+                tty.write("code: ")
+                tty.flush()
+                assert tty.readline() == "123456\n"
+            assert b"code: " in os.read(master, 1024)
+        finally:
+            os.close(master)
+            os.close(slave)
+
+
 class Tests(unittest.TestCase):
     def replace(self, obj, name, value):
         change = patch.object(obj, name, value)
