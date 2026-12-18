@@ -18,7 +18,19 @@ It runs a pinned [whichllm](https://github.com/Andyyyy64/whichllm), which detect
 
 `--uncensored` searches Hugging Face for abliterated, uncensored or heretic GGUF builds of the same base model at the same quantization, most downloaded first. The repo's name must contain the base model's name as a whole part (`Huihui-Qwen3-4B-abliterated` counts for `Qwen3-4B`; `Qwen3-14B-…` doesn't), and the repo must hold a file at exactly that quant (`Q3_K_S` doesn't match `IQ3_K_S`). It still goes by names, so read the model card before installing one.
 
-No model weights are downloaded or installed. Where whichllm gives one, each pick comes with its run command, and each variant with `llama-server -hf <repo>:<quant>`, for you to run. The first run fetches the pinned whichllm package and its index through uvx. The whichllm index is cached after the first online run, so later runs work offline (`--uncensored` needs the network). Every setting, including the whichllm version, is in `config/model-fit.toml`, and each run's report is saved under `state/model-fit/`. Exit codes: 0 = at least one pick, 1 = nothing fit, 2 = whichllm or the config failed. To remove it, delete `scripts/model_fit.py`, `config/model-fit.toml` and the `model-fit` recipe. Its uvx cache goes with `uv cache clean whichllm`.
+No model weights are downloaded or installed. Where whichllm gives one, each pick comes with its run command, and each variant with `llama-server -hf <repo>:<quant>`, for you to run.
+
+### Runbook
+
+**Get inputs:** the machine itself (whichllm reads its CPU, RAM, GPUs and memory bandwidth). The first run needs the network: uvx fetches the pinned whichllm package and its daily model index. After that the cached index works offline. `--uncensored` always needs the network (Hugging Face API, no login). For benching, a model file already on disk in one of `model_dirs`.
+
+**Install:** `uv` (for `uvx`) and Python 3.11+. Both are already Uncle J requirements. `scripts/model_fit.py` is standard-library Python, and the `model-fit` recipe in the justfile runs it. Optional: llama.cpp's `llama-bench` on PATH, to measure picks.
+
+**Configure:** every knob is in `config/model-fit.toml`: `whichllm_version` (pinned; change only after a test run), `top_n`, `min_downloads`, `max_memory_fraction`, `engines`, `model_dirs`, `bench_tokens`, `bench_repetitions`, `overestimate_factor`, the `uncensored_*` terms and limits, and `state_dir`. One-run overrides: `--top N`, `--state-dir DIR`, `--config FILE`, `--input SAVED.json` (a saved `whichllm --json`), `--no-bench`, `--uncensored`, `--json`. A missing or wrong-typed knob exits 2 and names it.
+
+**Verify:** `python3 -m pytest -q tests/test_model_fit.py` passes (offline). `just model-fit --no-bench` prints this machine's hardware, up to three picks, the dropped list with a reason for each, and `Report: state/model-fit/<host>-<time>.json`, and exits 0. Exit codes: 0 = at least one pick, 1 = nothing survived the filters, 2 = whichllm, its output or the config failed. `just model-fit --config /no/such.toml` prints `model-fit: …` and exits 2.
+
+**Undo:** a run writes only its report under `state/model-fit/` (gitignored); delete those files to clear them. `uv cache clean whichllm` drops the cached package. To remove the tool, delete `scripts/model_fit.py`, `config/model-fit.toml`, `tests/test_model_fit.py` and the `model-fit` recipe in a PR.
 
 ## What you need
 
