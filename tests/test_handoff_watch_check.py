@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import time
 
 import pytest
 
@@ -277,3 +278,79 @@ def test_symlinked_wrapper_blocks(tmp_path):
     assert r.returncode == 0
     assert json.loads(r.stdout)["decision"] == "block"
     assert _run_wrapper(link, {}, home).stdout == ""
+
+
+# 12-18 14:31: a Gitea web approval handed to William with nothing watching for it (#809, after #796 and #804).
+ASK = ("I called you for one web approval, **#90901**.\n```\nhttps://gitea.home.arpa/bill/Uncle-J-s-Refinery/"
+       "pulls/90901\n```\nApprove it under Review, then Approve. After you do, I run the break-glass merge.")
+AW_BG = tool_use("Bash", command="just approval-watch bill/Uncle-J-s-Refinery 90901", run_in_background=True)
+
+
+def test_approval_ask_without_watcher_blocks_and_logs(checker, tmp_path):
+    verdict = checker.decide(hook(tmp_path, [prompt()], ASK))
+    assert verdict["decision"] == "block"
+    assert "just approval-watch <owner>/<repo> 90901" in verdict["reason"]
+    logged = [json.loads(x) for x in (tmp_path / "log.jsonl").read_text().splitlines()]
+    assert logged[0]["prs"] == ["90901"]
+
+
+@pytest.mark.parametrize("watch", [
+    AW_BG,
+    tool_use("Monitor", command="python3 scripts/qf_approval_watch.py bill/Uncle-J-s-Refinery 90901",
+             description="approval-watch 90901", timeout_ms=1800000),
+], ids=["bg-bash", "monitor"])
+def test_approval_watch_after_prompt_passes(checker, tmp_path, watch):
+    assert checker.decide(hook(tmp_path, [prompt(), watch, tool_result()], ASK)) is None
+
+
+@pytest.mark.parametrize("command", [
+    "just approval-watch bill/Uncle-J-s-Refinery 90902",    # another PR
+    "just approval-watch bill/Uncle-J-s-Refinery 909011",   # a longer number
+    "tail -F ~/log | grep 90901",                           # names the PR, isn't a watcher
+], ids=["other-pr", "longer-number", "not-a-watcher"])
+def test_a_watch_for_something_else_does_not_count(checker, tmp_path, command):
+    watch = tool_use("Bash", command=command, run_in_background=True)
+    assert checker.decide(hook(tmp_path, [prompt(), watch, tool_result()], ASK))["decision"] == "block"
+
+
+def test_a_watcher_from_before_williams_last_message_does_not_count(checker, tmp_path):
+    entries = [prompt(), AW_BG, tool_result(), prompt("did it merge?")]
+    assert checker.decide(hook(tmp_path, entries, ASK))["decision"] == "block"
+
+
+def test_an_ended_watcher_does_not_count(checker, tmp_path):
+    entries = [prompt(), AW_BG, BG_STARTED, notice("b35ckvnky", "<status>failed</status>")]
+    assert checker.decide(hook(tmp_path, entries, ASK))["decision"] == "block"
+
+
+@pytest.mark.parametrize("text", [
+    "William approved #90901 (https://gitea.home.arpa/bill/r/pulls/90901); break-glass merged it.",
+    "Opened https://gitea.home.arpa/bill/r/pulls/90901, merge-on-green.",
+    "Approve it in the web page, please.",
+], ids=["report", "no-ask", "no-link"])
+def test_reports_and_linkless_text_pass(checker, tmp_path, text):
+    assert checker.decide(hook(tmp_path, [prompt()], text)) is None
+
+
+def test_every_linked_pr_needs_a_watcher(checker, tmp_path):
+    text = ASK + "\nAlso approve https://gitea.home.arpa/bill/r/pulls/90903"
+    verdict = checker.decide(hook(tmp_path, [prompt(), AW_BG, tool_result()], text))
+    assert "90903" in verdict["reason"] and "90901" not in verdict["reason"]
+
+
+def test_a_running_watcher_process_counts(checker, tmp_path):
+    # A real process on this host (what /proc shows), started outside the transcript.
+    proc = subprocess.Popen(["bash", "-c", "sleep 30; :", "approval-watch", "bill/r", "90901"])
+    try:
+        time.sleep(0.2)
+        assert checker.decide(hook(tmp_path, [prompt()], ASK)) is None
+    finally:
+        proc.kill()
+        proc.wait()
+    assert checker.decide(hook(tmp_path, [prompt()], ASK))["decision"] == "block"
+
+
+def test_run_file_and_approval_ask_both_named(checker, tmp_path):
+    run_file(tmp_path)
+    verdict = checker.decide(hook(tmp_path, [prompt()], HANDOFF + "\n" + ASK))
+    assert "~/qfrun" in verdict["reason"] and "90901" in verdict["reason"]
