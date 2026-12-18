@@ -34,8 +34,9 @@ def rv(rid, state, login="bill", commit=HEAD, stale=False, dismissed=False):
             "dismissed": dismissed, "submitted_at": "t"}
 
 
-def tl(cid, kind, login="bill"):
-    return {"id": cid, "type": kind, "user": {"login": login}, "created_at": "t"}
+def tl(cid, kind, login="bill", pushed=(HEAD,)):
+    body = json.dumps({"is_force_push": False, "commit_ids": list(pushed)}) if kind == "pull_push" else ""
+    return {"id": cid, "type": kind, "user": {"login": login}, "created_at": "t", "body": body}
 
 
 # ---- rules -------------------------------------------------------------------------------------------------------
@@ -62,11 +63,11 @@ def test_these_are_not_approval(reviews):
 
 
 def test_schedule_after_the_last_push_counts():
-    assert aw.scheduled_merge([tl(1, "pull_push"), tl(2, "pull_scheduled_merge")], "bill")
+    assert aw.scheduled_merge([tl(1, "pull_push"), tl(2, "pull_scheduled_merge")], "bill", HEAD)
 
 
 def test_order_is_the_timeline_id_not_the_list_order():
-    assert aw.scheduled_merge([tl(2, "pull_scheduled_merge"), tl(1, "pull_push")], "bill")
+    assert aw.scheduled_merge([tl(2, "pull_scheduled_merge"), tl(1, "pull_push")], "bill", HEAD)
 
 
 @pytest.mark.parametrize("timeline", [
@@ -74,9 +75,62 @@ def test_order_is_the_timeline_id_not_the_list_order():
     [tl(1, "pull_scheduled_merge"), tl(2, "pull_push")],
     [tl(1, "pull_push"), tl(2, "pull_scheduled_merge"), tl(3, "pull_cancel_scheduled_merge")],
     [tl(1, "pull_push"), tl(2, "pull_scheduled_merge", login="qf-merger")],
-], ids=["never", "pushed-after", "cancelled", "someone-else"])
+    [tl(1, "pull_push", pushed=(OLD,)), tl(2, "pull_scheduled_merge")],   # head moved, push entry not written yet
+    [tl(2, "pull_scheduled_merge")],                                       # no push entry at all: fail closed
+], ids=["never", "pushed-after", "cancelled", "someone-else", "push-entry-lags", "no-push-entry"])
 def test_these_are_not_a_schedule(timeline):
-    assert aw.scheduled_merge(timeline, "bill") is None
+    assert aw.scheduled_merge(timeline, "bill", HEAD) is None
+
+
+@pytest.mark.parametrize("reviews, vetoed", [
+    ([rv(1, "REQUEST_CHANGES")], True),
+    ([rv(1, "APPROVED"), rv(2, "REQUEST_CHANGES")], True),
+    ([rv(1, "REQUEST_CHANGES", dismissed=True)], False),
+    ([rv(1, "REQUEST_CHANGES"), rv(2, "APPROVED")], False),
+    ([rv(1, "REQUEST_CHANGES", login="qf-merger")], False),
+], ids=["changes", "changes-after-approve", "dismissed", "approved-after", "someone-else"])
+def test_requested_changes_veto_a_standing_schedule(reviews, vetoed):
+    assert aw.changes_requested(reviews, "bill") is vetoed
+
+
+class _Fake:
+    def __init__(self, replies):
+        self.replies = list(replies)
+
+    def __call__(self, base, token, method, path, payload=None, allow_error_status=False):
+        code, data = self.replies.pop(0)
+        return code, data, ""
+
+
+@pytest.mark.parametrize("code, error", [
+    (502, aw.gitea_pr.GiteaTransientError),
+    (503, aw.gitea_pr.GiteaTransientError),
+    (401, aw.gitea_pr.GiteaAuthError),
+    (404, aw.gitea_pr.GiteaAPIError),
+])
+def test_http_errors_are_sorted_retryable_or_fatal(monkeypatch, code, error):
+    monkeypatch.setattr(aw.gitea_pr, "api_request", _Fake([(code, None)]))
+    with pytest.raises(error) as caught:
+        aw.Gitea("https://g", "o/r", "tok").get("/pulls/1")
+    assert type(caught.value) is error
+
+
+@pytest.mark.parametrize("path, data", [("/pulls/1", [1, 2]), ("/pulls/1/reviews", {"a": 1})])
+def test_a_wrong_json_shape_stops_cleanly(monkeypatch, path, data):
+    monkeypatch.setattr(aw.gitea_pr, "api_request", _Fake([(200, data)]))
+    g = aw.Gitea("https://g", "o/r", "tok")
+    with pytest.raises(aw.Stop):
+        g.pages(path) if path.endswith("reviews") else g.get(path)
+
+
+def test_a_transient_error_mid_watch_is_retried(monkeypatch):
+    pr = {"state": "open", "merged": False, "head": {"sha": HEAD}}
+    monkeypatch.setattr(aw.gitea_pr, "api_request", _Fake([(502, None)] + [(200, pr), (200, []), (200, [])] * 3))
+    args = aw.parse(["o/r", "1", "--head", HEAD, "--deadline-min", "0"])
+    ticks = iter(range(100))
+    with pytest.raises(aw.Stop) as stop:
+        aw.watch(args, aw.Gitea("https://g", "o/r", "tok"), sleep=lambda s: None, clock=lambda: next(ticks))
+    assert stop.value.kind == "deadline"
 
 
 # ---- real chain ----------------------------------------------------------------------------------------------------
@@ -226,6 +280,21 @@ def test_auto_merge_scheduled_by_william_merges_by_break_glass(gitea):
     assert rc == 0, out
     assert _call(gitea["url"], gitea["bill"], "GET", f"/repos/bill/r/pulls/{pr}")["merged"] is True
     assert _rule(gitea)["protected_file_patterns"] == "protected/*"
+
+
+@real
+def test_changes_requested_after_scheduling_vetoes_the_schedule(gitea):
+    pr, head = _pr(gitea, "veto")
+    _call(gitea["url"], gitea["bill"], "POST", f"/repos/bill/r/pulls/{pr}/merge",
+          {"Do": "merge", "merge_when_checks_succeed": True})
+    _call(gitea["url"], gitea["bill"], "POST", f"/repos/bill/r/pulls/{pr}/reviews",
+          {"event": "REQUEST_CHANGES", "body": "no", "commit_id": head})
+    _status(gitea, head, "success")
+    proc = _start(gitea, pr, "--deadline-min", "0.1")
+    rc, out = _finish(proc, [])
+    assert rc == aw.EXIT["deadline"], out
+    assert "auto-merge scheduled" not in out
+    assert _call(gitea["url"], gitea["bill"], "GET", f"/repos/bill/r/pulls/{pr}")["merged"] is False
 
 
 @real
