@@ -1,7 +1,6 @@
 from types import SimpleNamespace
 
 import base64
-import builtins
 import contextlib
 import getpass
 import io
@@ -729,12 +728,10 @@ class Tests(unittest.TestCase):
                 pass
 
         tty = FakeTTY()
-        real_open = builtins.open
 
-        def fake_open(path, *args, **kwargs):
-            if path == "/dev/tty":
-                return tty
-            return real_open(path, *args, **kwargs)
+        def fake_open_tty(path="/dev/tty"):
+            assert path == "/dev/tty"
+            return tty
 
         def fake_getpass(prompt, stream=None):
             if stream is not None:
@@ -743,7 +740,7 @@ class Tests(unittest.TestCase):
 
         with (patch.object(q, "authenticate", self.real_authenticate),
               patch.object(q, "verify_admin", verify or self.real_verify_admin),
-              patch.object(builtins, "open", fake_open),
+              patch.object(q, "open_tty", fake_open_tty),
               patch.object(getpass, "getpass", fake_getpass)):
             rc = q.main(argv)
         return rc, prompts
