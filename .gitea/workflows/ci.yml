@@ -45,7 +45,9 @@ jobs:
       # One file per bash -n (`bash -n a b` checks only a); xargs exits 123 if any call fails.
       # `find -exec bash -n {} \;` exited 0 whatever bash -n said (fixed 2026-12-03).
       - name: bash -n (syntax check)
-        run: find . -name '*.sh' ! -path './.venv/*' -print0 | xargs -0 -r -n1 bash -n
+        # Tracked files only (2026-12-18): the pre-push gate runs this step on a working tree,
+        # where find also met gitignored/untracked scripts that are never pushed.
+        run: git ls-files -z -- '*.sh' ':!:.venv/*' | xargs -0 -r -n1 bash -n
 
       # Job containers start with empty apt lists, hence the update.
       - name: shellcheck

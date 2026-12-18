@@ -1,0 +1,1 @@
+- CI `bash -n (syntax check)` lists tracked scripts with `git ls-files`, so gitignored or untracked local scripts no longer fail the pre-push run of the step.

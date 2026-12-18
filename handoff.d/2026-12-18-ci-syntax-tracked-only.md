@@ -1,0 +1,1 @@
+- 12-18: CI syntax step checks tracked `.sh` files only (git ls-files). A broken script under gitignored `reviewed/` had blocked pushes from the main checkout.
