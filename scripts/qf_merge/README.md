@@ -1,27 +1,25 @@
 # QF merger
 
-Use a reviewed, stable checkout as bill. The wrapper pins only qfmc.py.
-Review the installer inputs (merger, both config files and both units) too.
-The default Gitea URL follows the drift audit at http://10.0.0.100:3000.
-This sends Basic credentials and tokens over plaintext HTTP. Verify the
-transport is trusted before use, or set both scripts to the trusted HTTPS
-endpoint before pinning. Do not run apply from an untrusted checkout.
+Use a reviewed, stable checkout as bill — use a dedicated detached worktree at
+the merged commit. The wrapper pins the checkout HEAD, cleanliness, and all six
+file hashes (`qfmc.py`, `qf_merge.py`, both systemd units, and both config
+files), and refuses to run unless all of them match.
 
-From the repository root, build the wrapper after verifying the digest.
+The default Gitea URL is http://10.0.0.100:3000, which is this host's own
+interface address, so credentials and tokens do not leave the host. Do not run
+apply from an untrusted checkout.
+
+From the repository root, build the wrapper:
 
 ```bash
-script="$PWD/scripts/qf_merge/qfmc.py"
-digest=$(sha256sum "$script" | cut -d' ' -f1)
 umask 077
-sed -e "s|@SCRIPT@|$script|g" -e "s|@SHA256@|$digest|g" \
-  scripts/qf_merge/qfmc-wrapper.sh > ~/qfmc
-chmod 700 ~/qfmc
+python3 scripts/qf_merge/make_qfmc.py > ~/qfmc.new && chmod 700 ~/qfmc.new && mv ~/qfmc.new ~/qfmc
 ~/qfmc check
 ~/qfmc apply
 ~/qfmc check
 ```
 
-Use a simple checkout path without shell or sed metacharacters. Run
+Run
 `bash ~/qfmc rollback` to stop the service, remove units, revoke tokens,
 remove access and archive the entire state directory. Rollback uses
 inventory.json even if the repo list changes. The account and approval
@@ -96,7 +94,8 @@ verifying the new token. For a temporary pause create
 
 Entry points: `scripts/qf_merge/qf_merge.py` (scheduled by `scripts/qf_merge/deploy/qf-merge.timer`, which runs
 `/usr/bin/python3 -I -S /var/lib/ci-qfgate/merge/qf_merge.py` every 2 minutes as `ci-qfgate`),
-`scripts/qf_merge/qfmc.py` and `scripts/qf_merge/qfmc-wrapper.sh` (William's one-time bootstrap, `bash ~/qfmc`).
+`scripts/qf_merge/qfmc.py` and `scripts/qf_merge/qfmc-wrapper.sh` (William's one-time bootstrap, `bash ~/qfmc`), built by
+`scripts/qf_merge/make_qfmc.py` (`python3 scripts/qf_merge/make_qfmc.py > ~/qfmc.new && chmod 700 ~/qfmc.new && mv ~/qfmc.new ~/qfmc` from a clean detached worktree).
 
 ### Get inputs
 
@@ -106,7 +105,9 @@ Entry points: `scripts/qf_merge/qf_merge.py` (scheduled by `scripts/qf_merge/dep
 
 ### Install
 
-Build the wrapper as described above, then run `bash ~/qfmc`. It creates `qf-merger` and its token, and installs
+Build the wrapper with `scripts/qf_merge/make_qfmc.py` as described above, then run `bash ~/qfmc`. The wrapper refuses
+to run (`QFMC checkout mismatch: ...`) unless the checkout HEAD, its cleanliness and all six installed files still match
+the build. It creates `qf-merger` and its token, and installs
 `qf_merge.py` with the lists under `/var/lib/ci-qfgate/merge`. It installs the units, sets collaborators and
 protection, runs the protected-file probe, and only then starts `qf-merge.timer`. The run log gets
 `=== START QFMC` and `=== DONE QFMC rc=N` lines.
@@ -120,7 +121,7 @@ protection, runs the protected-file probe, and only then starts `qf-merge.timer`
 - Required contexts come from the repo's `main` branch protection (`status_check_contexts` when `enable_status_check`
   is true) plus any per-repo extras in `config/qf-gate-contexts.txt`. A repo with no `main` protection rule or an
   empty combined set is skipped and never merged.
-- To add or remove a governed repo, edit the list and re-run `bash ~/qfmc`.
+- To add or remove a governed repo, commit and merge the list change, check out a fresh clean detached worktree at the new commit, rebuild `~/qfmc` with `make_qfmc.py`, and then run `bash ~/qfmc`.
 
 ### Verify
 
