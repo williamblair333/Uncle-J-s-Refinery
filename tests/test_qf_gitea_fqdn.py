@@ -12,9 +12,9 @@ import sys
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-# Token lookups must not follow the URL: bill's gitea.home.arpa store entry holds a
-# secret the API rejects (401, 12-18); the working token sits under the IP key.
-CRED_INPUT = "protocol=http\nhost=10.0.0.100:3000\n\n"
+# Token lookups follow the URL: bill's gitea.home.arpa store entry answers 200 since cred-fqdn (12-18),
+# so the old fixed IP key (and its QF_GITEA_CRED_* overrides) are gone.
+CRED_INPUT = "protocol=https\nhost=gitea.home.arpa\n\n"
 
 
 def fake_git(tmp_path):
@@ -27,7 +27,11 @@ def fake_git(tmp_path):
     return bindir
 
 
-def test_break_glass_audit_token_key_is_not_the_url(tmp_path):
+@pytest.mark.parametrize("url, expected", [
+    (None, CRED_INPUT),
+    ("http://127.0.0.1:9", "protocol=http\nhost=127.0.0.1:9\n\n"),
+], ids=["default-name", "override-url"])
+def test_break_glass_audit_token_key_follows_the_url(tmp_path, url, expected):
     sys.path.insert(0, str(ROOT / "tests"))
     try:
         from test_qf_break_glass_audit import make, run
@@ -35,13 +39,38 @@ def test_break_glass_audit_token_key_is_not_the_url(tmp_path):
         sys.path.pop(0)
     env = make(tmp_path)
     env.update(GITEA_TOKEN="", CRED_IN=str(tmp_path / "cred-in"),
-               PATH=f"{fake_git(tmp_path)}:{env['PATH']}")
-    r = run(tmp_path, env)
-    assert r.returncode == 0, r.stdout + r.stderr
-    assert (tmp_path / "cred-in").read_text() == CRED_INPUT
+               PATH=f"{fake_git(tmp_path)}:{env['PATH']}",
+               QF_GITEA_CRED_PROTOCOL="http", QF_GITEA_CRED_HOST="10.0.0.100:3000")  # retired: must be ignored
+    env.pop("QF_AUDIT_GITEA", None)
+    if url:
+        env["QF_AUDIT_GITEA"] = url
+    run(tmp_path, env)
+    assert (tmp_path / "cred-in").read_text() == expected
 
 
-def test_approver_snapshot_token_key_is_not_the_url(tmp_path, monkeypatch):
+@pytest.mark.parametrize("url, expected", [
+    (None, CRED_INPUT),
+    ("http://127.0.0.1:9/", "protocol=http\nhost=127.0.0.1:9\n\n"),
+    ("https://bill@gitea.home.arpa/x", CRED_INPUT),
+], ids=["default-name", "override-url", "userinfo"])
+def test_drift_audit_token_key_follows_the_url(tmp_path, url, expected):
+    # The real shell script; the fake git only records what credential fill was asked for.
+    env = {"PATH": f"{fake_git(tmp_path)}:/usr/bin:/bin", "HOME": str(tmp_path), "CRED_IN": str(tmp_path / "cred-in"),
+           "QF_DRIFT_STATE": str(tmp_path / "state"), "QF_DRIFT_ALERT": "true"}
+    if url:
+        env["QF_DRIFT_GITEA"] = url
+    subprocess.run(["bash", str(ROOT / "scripts/qf-drift-audit.sh"), "--check"], env=env,
+                   capture_output=True, text=True, timeout=60)
+    assert (tmp_path / "cred-in").read_text() == expected
+
+
+def test_retired_overrides_are_gone():
+    for rel in ("scripts/qf-break-glass-audit.sh", "scripts/qf-drift-audit.sh", "scripts/qf_approver/snapshot.py"):
+        text = (ROOT / rel).read_text()
+        assert "QF_GITEA_CRED_" not in text and "10.0.0.100" not in text, rel
+
+
+def test_approver_snapshot_token_key_follows_the_url(tmp_path, monkeypatch):
     spec = importlib.util.spec_from_file_location("qf_snapshot_fqdn", ROOT / "scripts/qf_approver/snapshot.py")
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
@@ -52,9 +81,13 @@ def test_approver_snapshot_token_key_is_not_the_url(tmp_path, monkeypatch):
         return subprocess.CompletedProcess(cmd, 0, stdout="password=tok\n", stderr="")
 
     monkeypatch.delenv("GITEA_TOKEN", raising=False)
+    monkeypatch.setenv("QF_GITEA_CRED_HOST", "10.0.0.100:3000")   # retired: must be ignored
     monkeypatch.setattr(mod.subprocess, "run", fake_run)
     assert mod.token(NAME) == "tok"
-    assert seen == [CRED_INPUT]
+    assert mod.token("http://127.0.0.1:9") == "tok"
+    assert seen == [CRED_INPUT, "protocol=http\nhost=127.0.0.1:9\n\n"]
+
+
 NAME = "https://gitea.home.arpa"
 OLD = "http://10.0.0.100:3000"
 FILES = [
@@ -74,11 +107,3 @@ def test_qf_tool_defaults_to_gitea_name(rel):
     assert OLD not in text, f"{rel} still uses {OLD}"
     assert NAME in text, f"{rel} does not default to {NAME}"
 
-
-def test_drift_audit_token_key_documented():
-    # The token is looked up under the store key 10.0.0.100:3000 on purpose: bill's
-    # gitea.home.arpa store entry holds a secret the API rejects (12-18). The key must
-    # stay explained so nobody "fixes" it without replacing that entry first.
-    text = (ROOT / "scripts/qf-drift-audit.sh").read_text()
-    assert "host=10.0.0.100:3000" in text
-    assert "store key" in text

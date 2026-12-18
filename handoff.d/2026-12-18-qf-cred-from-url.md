@@ -1,0 +1,2 @@
+- QF audits (bill's crontab, 05:30 drift and 05:40 break-glass) and `qf-approve snapshot` now read the token stored under `https://gitea.home.arpa`. After this merges, no Refinery script reads the old IP store key (only test fixtures name it). Tell gitea-30, which was keeping that entry until this landed. A URL without a scheme gives no token, and both audits then fail loudly with "no Gitea token". Undo: revert the PR; set `GITEA_TOKEN` to bypass the lookup in any of the three.
+- RUNBOOKS.md no longer names the IP anywhere (5 lines fixed, including break_glass from #809).
