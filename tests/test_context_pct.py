@@ -181,7 +181,7 @@ def test_doctor_deploys_and_preserves_settings(checkout, tmp_path, has_previous)
     doctor = ["bash", checkout / "scripts/refinery-doctor.sh", "--check", "context-pct"]
     assert subprocess.run(doctor, env=env, capture_output=True).returncode == 1
     assert json.loads(settings_path.read_text()) == original
-    assert subprocess.run([*doctor, "--fix"], env=env, capture_output=True).returncode == 1
+    assert subprocess.run([*doctor, "--fix"], env=env, capture_output=True).returncode == 0
     subprocess.run(doctor, env=env, capture_output=True, check=True)
 
     settings = json.loads(settings_path.read_text())

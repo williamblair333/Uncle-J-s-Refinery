@@ -139,22 +139,17 @@ def test_fix_leaves_a_backup(tmp_path):
     assert "OLD RULE" in backup.read_text(encoding="utf-8")
 
 
-def test_fix_exits_nonzero_after_applying(tmp_path):
-    """Pins the trap install.sh has to guard against.
-
-    refinery-doctor exits 1 when it applied a migration — in --fix mode that is the
-    SUCCESS path. install.sh runs `set -euo pipefail`, so an unguarded call would
-    abort the installer mid-run, on a working fix, and skip every later section.
-    If this ever starts returning 0, install.sh's rc handling can be simplified —
-    until then it must not be.
-    """
+def test_fix_exits_zero_after_applying(tmp_path):
+    """--fix exits 0 when the fix held (2026-12-18; it used to exit 1 on this success path,
+    which install.sh had to special-case and X1 tripped on). The doctor re-runs the check
+    without --fix after applying and exits with that result."""
     home, repo = make_env(
         tmp_path,
         installed_body="# Policy\n\nOLD RULE\n",
         repo_body="# Policy\n\nNEW RULE\n",
     )
     res = run_doctor(home, repo, "--fix", "--check", "claude-md-sync")
-    assert res.returncode == 1, "doctor no longer signals 'migration applied' with exit 1"
+    assert res.returncode == 0, res.stdout + res.stderr
     assert "applied" in res.stdout
 
 
