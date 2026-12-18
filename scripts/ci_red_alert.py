@@ -24,12 +24,16 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 
 # CI moved from GitHub Actions to Gitea on 2026-11-22. The repo is public, so main's
 # combined commit status reads without a token.
-GITEA_WEB = "http://10.0.0.100:3000"
+# By name, not IP (William 2026-12-18): Gitea is moving off dma64; the name follows it.
+GITEA_WEB = "https://gitea.home.arpa"
 GITEA_REPO = "bill/Uncle-J-s-Refinery"
 GITEA_STATUS_URL = f"{GITEA_WEB}/api/v1/repos/{GITEA_REPO}/commits/main/status"
 # The Gitea stack is on-demand: while it is down no CI runs, so a refused connection is
 # "offline", not "unreadable". decide() treats it like a run still in progress.
 OFFLINE = {"status": "offline"}
+# Through the reverse proxy a stopped Gitea is not a refused connection: the proxy
+# answers 502/503/504 itself. Those are "offline" too; any other HTTP error is not.
+PROXY_DOWN = {502, 503, 504}
 
 
 def _refused(err: BaseException) -> bool:
@@ -46,8 +50,8 @@ def fetch_latest_run(timeout: int = 60, urlopen=urllib.request.urlopen) -> dict 
     try:
         with urlopen(GITEA_STATUS_URL, timeout=timeout) as resp:
             data = json.loads(resp.read().decode("utf-8"))
-    except urllib.error.HTTPError:
-        return None
+    except urllib.error.HTTPError as e:
+        return dict(OFFLINE) if e.code in PROXY_DOWN else None
     except Exception as e:
         return dict(OFFLINE) if _refused(e) else None
 

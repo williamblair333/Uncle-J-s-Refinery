@@ -11,8 +11,8 @@
 #   --root DIR   where to look for git repos (default /opt/proj)
 #   --owner STR  only audit repos whose origin contains STR (also PRODUCT_AUDIT_OWNER;
 #                pass an empty string to audit everything). Without it, repos whose
-#                origin owner is github.com/williamblair333 or 10.0.0.100/bill (his
-#                Gitea; any port, any URL form) are audited.
+#                origin owner is github.com/williamblair333, gitea.home.arpa/bill or
+#                10.0.0.100/bill (his Gitea; any port, any URL form) are audited.
 #   --run        actually execute the first-run gate for repos that have a
 #                PRODUCT.md — slow, pulls images, writes .first-run-gate/
 #   --out FILE   audit destination (default <root>/PRODUCT-AUDIT.md)
@@ -31,7 +31,8 @@ OUT=""
 # Gitea (http://10.0.0.100:3000/bill/...) was skipped.
 # A given --owner or PRODUCT_AUDIT_OWNER keeps its documented meaning: a substring of
 # the origin URL.
-DEFAULT_OWNERS="github.com/williamblair333 10.0.0.100/bill"
+# gitea.home.arpa is his Gitea by name (2026-12-18); the IP stays until no origin uses it.
+DEFAULT_OWNERS="github.com/williamblair333 gitea.home.arpa/bill 10.0.0.100/bill"
 OWNER="${PRODUCT_AUDIT_OWNER:-}"
 OWNER_GIVEN=0
 [[ -n "$OWNER" ]] && OWNER_GIVEN=1

@@ -21,7 +21,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import alternatives_scan as scan  # noqa: E402
 
-OWN_HOSTS = {"10.0.0.100", "localhost", "127.0.0.1"}
+OWN_HOSTS = {"gitea.home.arpa", "10.0.0.100", "localhost", "127.0.0.1"}
 PIPE_SH = re.compile(r"\b(?:curl|wget)\b[^|;&]*?(https?://\S+)[^|;&]*\|\s*(?:sudo\s+)?(?:ba|z|da)?sh\b")
 DOWNLOADS = {("git", "clone"), ("hf", "download"), ("huggingface-cli", "download"),
              ("ollama", "pull"), ("docker", "pull")}
@@ -36,9 +36,16 @@ SHELLS = {"bash", "sh", "zsh", "dash"}
 
 def host(target: str) -> str:
     """The host a target names: URL netloc, scp-style git@host:path, or '' for a bare name."""
-    m = re.match(r"^[a-z][\w+.-]*://(?:[^@/]*@)?([^/:?#]+)", target, re.I)
+    m = re.match(r"^[a-z][\w+.-]*://(.*)", target, re.I | re.S)
     if m:
-        return m.group(1).lower()
+        # The authority ends at the first / ? or #, and the host follows its LAST @, as git
+        # and curl read it. agy review 2026-12-18: "user@own:x@evil" and "evil?@own" passed
+        # as the own host while the client fetched from evil.
+        authority = re.split(r"[/?#]", m.group(1), maxsplit=1)[0]
+        hostport = authority.rpartition("@")[2]
+        if hostport.startswith("["):
+            return hostport[1:].partition("]")[0].lower()
+        return hostport.partition(":")[0].lower()
     m = re.match(r"^[\w.-]+@([\w.-]+):", target)
     return m.group(1).lower() if m else ""
 
