@@ -4,6 +4,22 @@ This guide gets the local model running on this machine, or on a new one. When i
 
 The local model is **Heretic**: Qwen4-35B-A3B Uncensored from OpenUncensored, an "abliterated" (uncensored) build, quantized to Q4_K_M. "Heretic" is the service's name; it kept the name when the model changed. It runs in llama.cpp's `llama-server` in Docker, on `127.0.0.1:8090`. Commands below run from the repo root, `/opt/proj/Uncle-J-s-Refinery`, unless a step says otherwise.
 
+## Different hardware? Pick a model first
+
+Heretic suits this machine's 12 GB GPU and 46 GB of RAM. On any other machine, ask what fits:
+
+```bash
+just model-fit                 # shortlist for this machine; benches picks already on disk
+just model-fit --uncensored    # also list abliterated/uncensored builds of each pick
+just model-fit --no-bench      # shortlist only
+```
+
+It runs a pinned [whichllm](https://github.com/Andyyyy64/whichllm), which detects the hardware and ranks models by benchmark scores. It then drops picks that stream from SSD, have no speed estimate, need an engine other than llama.cpp, take more than 80% of RAM + VRAM, or have under 1,000 downloads. It keeps the top three. A pick whose file is already on disk gets a llama-bench run, and the report says whether whichllm's speed estimate held. whichllm's speeds are estimates, and on tc-vmh-01 one was higher than the RAM bandwidth allows, so bench before you commit.
+
+`--uncensored` searches Hugging Face for abliterated, uncensored or heretic GGUF builds of the same base model at the same quantization, most downloaded first. It filters by name, so read the model card before installing one.
+
+Nothing is downloaded or installed: each pick and variant comes with the `llama-server -hf …` command for you to run. The whichllm index is cached after the first online run, so later runs work offline (`--uncensored` needs the network). Every setting, including the whichllm version, is in `config/model-fit.toml`, and each run's report is saved under `state/model-fit/`. Exit codes: 0 = at least one pick, 1 = nothing fit, 2 = whichllm or the config failed. To remove it, delete `scripts/model_fit.py`, `config/model-fit.toml` and the `model-fit` recipe. Its uvx cache goes with `uv cache clean whichllm`.
+
 ## What you need
 
 - An NVIDIA GPU with at least 12 GB of memory. This host has an RTX 3060 (12 GB) on driver 580.142.
