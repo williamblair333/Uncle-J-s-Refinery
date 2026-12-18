@@ -1,0 +1,2 @@
+- qf-review runner CA: merging changes nothing live. `~/qfca` (root, William) writes the new config into qf-review-voice and qf-review-anatomy plus the 4 qf-gate runners (hand configs in ~/qf-drop/council), restarts each, and runs a CA probe on the job daemon. qf-figure-anatomy is left alone: its jobs run `--network none`.
+- gitea-30 flips ROOT_URL only after the manager confirms `~/qfca` check-run passed.

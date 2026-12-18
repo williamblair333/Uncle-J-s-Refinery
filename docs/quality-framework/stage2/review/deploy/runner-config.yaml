@@ -2,10 +2,15 @@
 # Modelled on the gate B runner (qf-gate-spore). Jobs run on the rootless ci-qfgate daemon, which the runner reaches
 # through DOCKER_HOST in its own container (docker_host "-" below). INVARIANT: the daemon socket never enters a
 # job. Unlike gate B, whose base-commit judge starts an offline sandbox and so needs the socket. The only host path a job
-# gets is the qf-review dir (Heretic socket + quota ledger), mounted at /run/qf-review. test_deploy.py enforces it.
+# gets is the qf-review dir (Heretic socket + quota ledger), mounted at /run/qf-review, plus (FQDN switch, 12-18) the
+# host's public CA bundle, one file, read-only, so jobs trust https://gitea.home.arpa once ROOT_URL moves to the name.
+# test_deploy.py enforces both.
 log:
   level: info
 runner:
+  # node ignores the system bundle; point it at the mounted host bundle (runner.envs reach job steps only).
+  envs:
+    NODE_EXTRA_CA_CERTS: /etc/ssl/certs/ca-certificates.crt
   capacity: 1
   timeout: 1h
   shutdown_timeout: 10m
@@ -19,10 +24,12 @@ container:
   privileged: false
   # QF f11: --tmpfs hides the act-toolcache volume act_runner v2.2.0 mounts into every job
   # (run_context.go:220), which every job on the ci-qfgate daemon would otherwise share.
-  options: "-v /var/lib/ci-qfgate/qf-review:/run/qf-review --tmpfs /opt/hostedtoolcache:exec"
+  # FQDN switch: the CA bundle file must also be in valid_volumes, or act_runner drops the bind.
+  options: "-v /var/lib/ci-qfgate/qf-review:/run/qf-review -v /etc/ssl/certs/ca-certificates.crt:/etc/ssl/certs/ca-certificates.crt:ro --tmpfs /opt/hostedtoolcache:exec"
   force_pull: false
   valid_volumes:
     - "/var/lib/ci-qfgate/qf-review"
+    - "/etc/ssl/certs/ca-certificates.crt"
   # "-": the runner finds the daemon from DOCKER_HOST in its own container (review-runner.sh sets it) and does NOT
   # mount it into jobs. Any other value, "" included, IS mounted into job containers (Gitea runner docs; a probe on
   # 2026-12-11, qf-voice run 1981, found /var/run/docker.sock inside a qf-review job). test_deploy.py enforces "-".
