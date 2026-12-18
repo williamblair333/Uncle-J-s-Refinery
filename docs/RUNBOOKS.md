@@ -282,7 +282,7 @@ There is no installer or schedule. Run `python3 docs/quality-framework/break_gla
 
 #### Configure
 
-Positionals are repo, positive PR number and reason, all required. `--dry-run` defaults to false and saves the rule snapshot while previewing API writes. `GITEA_URL` defaults to `https://gitea.home.arpa` and selects both the API and Git credential lookup. The token is the password returned by `git credential fill`. There is no tool-specific config file.
+Positionals are repo, positive PR number and reason, all required. `--head SHA` refuses unless the PR head is exactly that commit (rc 2, nothing changed). The merge always sends `head_commit_id` for the head it read, so a push after that read gets 409 "head out of date" and rc 1, with protection restored. Only one run per repo goes at a time: a per-repo lock under `~/.local/state/quality-framework/` is held from the rule read to the restore. A second run waits up to `QF_BREAK_GLASS_LOCK_WAIT` seconds (default 600), then refuses with rc 2. `--dry-run` defaults to false and saves the rule snapshot while previewing API writes. `GITEA_URL` defaults to `https://gitea.home.arpa` and selects both the API and Git credential lookup. The token is the password returned by `git credential fill`. There is no tool-specific config file.
 
 #### Verify
 
