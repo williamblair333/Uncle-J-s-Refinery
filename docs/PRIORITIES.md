@@ -82,6 +82,10 @@ still held to that bar as it gets built.
     *(ROADMAP: Thinking chain.)*
 15. **vectorfall and Manifold-Augmented Graph Embedding.** Judge them only against the
     recall bench numbers. Low priority. *(research-later.)*
+16. **A local model sized to each install.** Opt-in step in the installer that shortlists a
+    model for the machine (llmfit or whichllm), measures it with llama-bench, and installs it
+    on approval. Research only for now (William 12-18: no tokens this week). Builds on items
+    3 and 4. *(research-later.)*
 
 ## Waiting on a trigger
 

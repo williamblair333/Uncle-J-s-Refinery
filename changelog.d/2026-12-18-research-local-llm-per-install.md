@@ -1,0 +1,1 @@
+- docs: research-later + PRIORITIES #16, a local model sized to each Uncle J install (William 12-18).
