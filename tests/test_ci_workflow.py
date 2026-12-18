@@ -37,6 +37,14 @@ def _run(step, cwd):
                           cwd=cwd, capture_output=True, text=True)
 
 
+def _commit(tree):
+    # CI checks out a git clone; the syntax step lists tracked files only.
+    (tree / ".gitignore").write_text(".venv/\nignored/\n")
+    for cmd in (["init", "-q"], ["add", "-A"]):
+        subprocess.run(["git", *cmd], cwd=tree, check=True, capture_output=True)
+    return tree
+
+
 def test_every_run_step_gets_pipefail():
     # Without an explicit shell, a step runs `bash -e {0}`: `curl ... | sh` passes when curl fails.
     assert (_workflow().get("defaults") or {}).get("run", {}).get("shell") == "bash"
@@ -48,7 +56,7 @@ def test_syntax_step_fails_on_a_syntax_error(tmp_path, where):
     bad = tmp_path / where
     bad.parent.mkdir(parents=True, exist_ok=True)
     bad.write_text(BAD)
-    r = _run(_step("bash -n (syntax check)"), tmp_path)
+    r = _run(_step("bash -n (syntax check)"), _commit(tmp_path))
     assert r.returncode != 0, r.stdout + r.stderr
 
 
@@ -57,6 +65,18 @@ def test_syntax_step_passes_on_clean_tree(tmp_path):
     (tmp_path / "b.sh").write_text(GOOD)
     (tmp_path / ".venv").mkdir()
     (tmp_path / ".venv" / "vendored.sh").write_text(BAD)  # excluded, as before
+    r = _run(_step("bash -n (syntax check)"), _commit(tmp_path))
+    assert r.returncode == 0, r.stdout + r.stderr
+
+
+def test_syntax_step_skips_untracked_and_ignored_scripts(tmp_path):
+    # 2026-12-18: a broken script under gitignored reviewed/ failed the local pre-push run of
+    # this step; CI's fresh clone never has it. Check what git tracks, not what is on disk.
+    (tmp_path / "a.sh").write_text(GOOD)
+    (tmp_path / "ignored").mkdir()
+    (tmp_path / "ignored" / "theirs.sh").write_text(BAD)
+    _commit(tmp_path)
+    (tmp_path / "scratch.sh").write_text(BAD)  # untracked, never pushed
     r = _run(_step("bash -n (syntax check)"), tmp_path)
     assert r.returncode == 0, r.stdout + r.stderr
 
