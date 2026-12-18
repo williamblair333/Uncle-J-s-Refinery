@@ -1,0 +1,1 @@
+- refinery-doctor --fix exit codes changed (0 = every fix held). Callers that treated 1 as success: install.sh (updated here) and QF X1 (x1-build r13 repins to this merge).

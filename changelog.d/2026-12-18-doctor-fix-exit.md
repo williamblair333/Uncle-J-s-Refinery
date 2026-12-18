@@ -1,0 +1,1 @@
+- refinery-doctor `--fix` now re-runs the same checks without `--fix` after applying and exits with that result: 0 when every fix held, 1 when something is still pending (it used to exit 1 after a successful fix). install.sh reads the new meaning.
