@@ -158,7 +158,116 @@ def _closed_and_deleted(url, auth, repo, journal):
     pulls = _call(url, auth, "GET", f"/repos/{repo}/pulls?state=all")
     assert pulls and all(p["state"] == "closed" and not p["merged"] for p in pulls)
     branches = [b["name"] for b in _call(url, auth, "GET", f"/repos/{repo}/branches")]
-    assert branches == ["main"], branches
+    assert sorted(branches) == ["main", q.PROBE_BASE], branches   # probe branch gone, base kept
+
+
+RUNNER_IMAGE = "gitea/runner:2.2.0"
+JOB_IMAGE = "local/mx-runner:25"
+GATE_WORKFLOW = """name: QF gate
+on: [pull_request, push]
+jobs:
+  floor:
+    runs-on: qfca-race
+    steps:
+      - run: sleep 3; exit 1
+"""
+GATE_CONTEXT = "QF gate / floor (pull_request)"
+
+
+def _have(image):
+    return _docker("image", "inspect", image, check=False).returncode == 0
+
+
+@pytest.fixture(scope="module")
+def racing_canary(tmp_path_factory):
+    """Gitea + a REAL act_runner whose workflow fails every PR on the canary, with that context required on main
+    (the 12-18 14:12 PR 24 shape: the canary's own gate raced the probe)."""
+    if not (_have(RUNNER_IMAGE) and _have(JOB_IMAGE)):
+        pytest.skip(f"needs {RUNNER_IMAGE} and {JOB_IMAGE}")
+    tag = secrets.token_hex(4)
+    net, name, runner = f"qfmc-race-{tag}", f"qfmc-race-g-{tag}", f"qfmc-race-r-{tag}"
+    cfg = tmp_path_factory.mktemp("race") / "config.yaml"
+    cfg.write_text(f'runner: {{capacity: 2, labels: ["qfca-race:docker://{JOB_IMAGE}"]}}\n'
+                   f'container: {{network: "{net}", force_pull: false, valid_volumes: []}}\n')
+    _docker("network", "create", net)
+    try:
+        _docker("run", "-d", "--name", name, "--network", net, "-p", "127.0.0.1::3000",
+                "-e", "GITEA__security__INSTALL_LOCK=true", "-e", "GITEA__database__DB_TYPE=sqlite3",
+                "-e", f"GITEA__server__ROOT_URL=http://{name}:3000/", IMAGE)
+        port = _docker("port", name, "3000/tcp").stdout.strip().splitlines()[0].rsplit(":", 1)[1]
+        url = f"http://127.0.0.1:{port}"
+        for _ in range(120):
+            try:
+                with urllib.request.urlopen(url + "/api/healthz", timeout=2):
+                    break
+            except (urllib.error.URLError, ConnectionError, OSError):
+                time.sleep(0.5)
+        password = "Pw-" + secrets.token_hex(12)
+        for user, admin in (("bill", True), (q.USER, False)):
+            args = ["exec", "-u", "git", name, "gitea", "admin", "user", "create", "--username", user,
+                    "--password", password, "--email", f"{user}@example.invalid", "--must-change-password=false"]
+            _docker(*(args + (["--admin"] if admin else [])))
+        token = _docker("exec", "-u", "git", name, "gitea", "actions", "generate-runner-token").stdout.strip().splitlines()[-1]
+        _docker("run", "-d", "--name", runner, "--network", net, "-e", "CONFIG_FILE=/config.yaml",
+                "-e", f"GITEA_INSTANCE_URL=http://{name}:3000", "-e", f"GITEA_RUNNER_REGISTRATION_TOKEN={token}",
+                "-e", "GITEA_RUNNER_NAME=race", "-v", "/var/run/docker.sock:/var/run/docker.sock",
+                "-v", f"{cfg}:/config.yaml:ro", RUNNER_IMAGE)
+        for _ in range(60):
+            if "declare successfully" in _docker("logs", runner, check=False).stdout + _docker("logs", runner, check=False).stderr:
+                break
+            time.sleep(1)
+        else:
+            pytest.fail("runner never declared")
+        auth = "Basic " + base64.b64encode(f"bill:{password}".encode()).decode()
+        _call(url, auth, "POST", "/orgs", {"username": "qf-canary"})
+        repo = "qf-canary/qf-restore-canary"
+        _call(url, auth, "POST", "/orgs/qf-canary/repos", {"name": "qf-restore-canary", "auto_init": True,
+                                                           "default_branch": "main"})
+        _call(url, auth, "POST", f"/repos/{repo}/contents/.gitea/workflows/gate.yml",
+              {"branch": "main", "message": "gate", "content": base64.b64encode(GATE_WORKFLOW.encode()).decode()})
+        _call(url, auth, "PUT", f"/repos/{repo}/collaborators/{q.USER}", {"permission": "write"})
+        _call(url, auth, "POST", f"/repos/{repo}/branch_protections",
+              {"rule_name": "main", "enable_status_check": True, "status_check_contexts": [GATE_CONTEXT],
+               "protected_file_patterns": ".quality/**;.gitea/workflows/**", "enable_merge_whitelist": True,
+               "merge_whitelist_usernames": ["bill", q.USER]})
+        merger = "Basic " + base64.b64encode(f"{q.USER}:{password}".encode()).decode()
+        mtoken = _call(url, merger, "POST", f"/users/{q.USER}/tokens",
+                       {"name": "race", "scopes": ["write:repository", "read:user"]})["sha1"]
+        yield url, auth, repo, mtoken
+    finally:
+        for c in (runner, name):
+            _docker("rm", "-f", c, check=False)
+        for c in _docker("ps", "-aq", "--filter", f"network={net}", check=False).stdout.split():
+            _docker("rm", "-f", c, check=False)   # job containers act_runner left on this test's network only
+        _docker("network", "rm", net, check=False)
+
+
+def test_probe_base_survives_a_racing_real_gate(racing_canary, monkeypatch):
+    url, auth, repo, token = racing_canary
+    monkeypatch.setattr(q, "URL", url)
+    monkeypatch.setattr(q, "CANARY", repo)
+    journal = _Journal()
+    assert q.probe_base(auth, "apply", journal) is True
+    assert q.probe_base(auth, "check") is True
+    for filename in (".quality/qfmc-probe", ".gitea/workflows/qfmc-probe.yml"):
+        journal = _Journal()
+        q.probe(auth, token, filename, journal)   # raises unless refused for the protected file
+    # The race was real: the gate workflow ran on the probe heads and reported on them.
+    deadline = time.time() + 90
+    seen = set()
+    while time.time() < deadline and "failure" not in seen:
+        for pr in _call(url, auth, "GET", f"/repos/{repo}/pulls?state=all"):
+            for s in _call(url, auth, "GET", f"/repos/{repo}/commits/{pr['head']['sha']}/statuses"):
+                if s["context"] == GATE_CONTEXT:
+                    seen.add(s["status"])
+        time.sleep(2)
+    assert "failure" in seen, f"the racing gate never reported on a probe head: {seen}"
+    pulls = _call(url, auth, "GET", f"/repos/{repo}/pulls?state=all")
+    assert pulls and all(p["base"]["ref"] == q.PROBE_BASE and not p["merged"] for p in pulls)
+    # rollback keeps the rule, drops qf-merger
+    q.probe_base(auth, "rollback")
+    rule = _call(url, auth, "GET", f"/repos/{repo}/branch_protections/{q.PROBE_BASE}")
+    assert rule["merge_whitelist_usernames"] == ["bill"]
 
 
 def test_probe_passes_only_on_the_protected_file_refusal(gitea, monkeypatch):
@@ -166,6 +275,7 @@ def test_probe_passes_only_on_the_protected_file_refusal(gitea, monkeypatch):
     repo, token = _canary(url, auth, password, "qf-restore-canary", ".quality/**;.gitea/workflows/**")
     monkeypatch.setattr(q, "URL", url)
     monkeypatch.setattr(q, "CANARY", repo)
+    assert q.probe_base(auth, "apply", _Journal()) is True
     for filename in (".quality/qfmc-probe", ".gitea/workflows/qfmc-probe.yml"):
         journal = _Journal()
         q.probe(auth, token, filename, journal)   # raises ApplyError unless Gitea refused for the protected file
@@ -179,6 +289,12 @@ def test_probe_fails_when_the_file_is_not_protected(gitea, monkeypatch):
     repo, token = _canary(url, auth, password, "unprotected-canary", "")
     monkeypatch.setattr(q, "URL", url)
     monkeypatch.setattr(q, "CANARY", repo)
+    with pytest.raises(q.ApplyError, match="no protected_file_patterns"):
+        q.probe_base(auth, "apply", _Journal())   # apply refuses a canary without protected files
+    # Build the base by hand without patterns: the probe must then merge and say so, never pass.
+    _call(url, auth, "POST", f"/repos/{repo}/branches", {"old_branch_name": "main", "new_branch_name": q.PROBE_BASE})
+    _call(url, auth, "POST", f"/repos/{repo}/branch_protections",
+          {"rule_name": q.PROBE_BASE, "enable_merge_whitelist": True, "merge_whitelist_usernames": ["bill", q.USER]})
     with pytest.raises((RuntimeError, q.ApplyError)):
         q.probe(auth, token, ".quality/qfmc-probe", _Journal())
     pulls = _call(url, auth, "GET", f"/repos/{repo}/pulls?state=all")

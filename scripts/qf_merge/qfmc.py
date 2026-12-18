@@ -364,12 +364,67 @@ def protection(auth, root, mode, journal=None):
     return not changes
 
 
+PROBE_BASE = "qfmc-probe-base"
+MERGE_TRIES = 10
+
+
+def probe_base(auth, mode, journal=None):
+    """The canary branch the protected-file probe merges into.
+
+    12-18 14:12 (PR 24): the canary's own QF workflows posted pending, then failure, on main's required contexts
+    while the probe ran, so a probe into main was refused for required checks and never reached the protected-file
+    check. This branch's rule copies main's protected_file_patterns, whitelists bill and qf-merger, and has no
+    required checks or approvals, so the protected file is the only thing that can refuse the merge. The probe
+    proves Gitea enforces the COPIED patterns against qf-merger; main's own rule is compared here, not exercised.
+    """
+    root = "/repos/" + CANARY
+    path = root + "/branch_protections/" + PROBE_BASE
+    if mode == "rollback":
+        rule = api(auth, "GET", path, missing=True)
+        users = (rule or {}).get("merge_whitelist_usernames") or []
+        if USER in users:
+            api(auth, "PATCH", path, {"merge_whitelist_usernames": [u for u in users if u != USER]})
+            if USER in (api(auth, "GET", path).get("merge_whitelist_usernames") or []):
+                raise RuntimeError
+        return True
+    patterns = (api(auth, "GET", root + "/branch_protections/main").get("protected_file_patterns") or "").strip()
+    wanted = {"protected_file_patterns": patterns, "enable_merge_whitelist": True,
+              "merge_whitelist_usernames": ["bill", USER], "enable_status_check": False, "required_approvals": 0}
+    branch = api(auth, "GET", root + "/branches/" + PROBE_BASE, missing=True)
+    rule = api(auth, "GET", path, missing=True)
+    if mode == "check":
+        ok = bool(patterns) and branch is not None and rule is not None \
+            and all(rule.get(k) == v for k, v in wanted.items())
+        report(CANARY, PROBE_BASE, "matches main's protected files", ok)
+        return ok
+    if not patterns:
+        raise ApplyError("canary main has no protected_file_patterns")
+    if branch is None:
+        journal.step = "create " + PROBE_BASE
+        api(auth, "POST", root + "/branches", {"old_branch_name": "main", "new_branch_name": PROBE_BASE})
+        journal.record("created branch " + PROBE_BASE)
+    journal.step = "protect " + PROBE_BASE
+    if rule is None:
+        api(auth, "POST", root + "/branch_protections", dict(wanted, rule_name=PROBE_BASE))
+        journal.record("created rule " + PROBE_BASE)
+    else:
+        changes = {k: v for k, v in wanted.items() if rule.get(k) != v}
+        if changes:
+            api(auth, "PATCH", path, changes)
+            journal.record(f"PATCH {path} {', '.join(changes)}")
+    current = api(auth, "GET", path)
+    if not all(current.get(k) == v for k, v in wanted.items()):
+        raise ApplyError("probe base protection readback did not match")
+    return True
+
+
 def probe(auth, token, filename, journal):
     remember(token)
     root = "/repos/" + CANARY
     branch = "qfmc-probe-" + stamp()
     journal.step = "probe branch " + filename
-    api(auth, "POST", root + "/branches", {"old_branch_name": "main",
+    # From and into PROBE_BASE (see probe_base()): the diff is only the probe file, and no required check can race it.
+    api(auth, "POST", root + "/branches", {"old_branch_name": PROBE_BASE,
                                           "new_branch_name": branch})
     number = None
     try:
@@ -382,25 +437,20 @@ def probe(auth, token, filename, journal):
         journal.record("created " + filename)
         journal.step = "probe pull " + filename
         pr = api(auth, "POST", root + "/pulls",
-                 {"title": branch, "base": "main", "head": branch})
+                 {"title": branch, "base": PROBE_BASE, "head": branch})
         number = pr["number"]
         journal.inventory["probe"]["number"] = number
         journal.record(f"opened PR {number}")
-        # The canary's required status checks must not be what refuses the merge (12-18 13:40: "Not all required
-        # status checks successful" hid whether the protected file would have). Mark each required context green on
-        # this throwaway head only, so the protected file is the one thing left that can block it.
-        journal.step = "probe statuses " + filename
-        rule = api(auth, "GET", root + "/branch_protections/main")
-        if rule.get("enable_status_check"):
-            for context in rule.get("status_check_contexts") or []:
-                api(auth, "POST", root + "/statuses/" + pr["head"]["sha"],
-                    {"state": "success", "context": context,
-                     "description": "qfmc protected-file probe (throwaway PR, closed after)"})
-            journal.record(f"posted required statuses on {branch}")
         journal.step = "probe merge " + filename
-        status, message = api("token " + token, "POST", root + f"/pulls/{number}/merge",
-               {"Do": "merge", "head_commit_id": pr["head"]["sha"],
-                "delete_branch_after_merge": False}, probe=True)
+        # Right after a PR opens Gitea may still be computing mergeability and answers 405 "Please try again
+        # later" (seen on 28.4.0 in tests/test_qfmc_real_gitea.py). Retry only that answer, bounded.
+        for _ in range(MERGE_TRIES):
+            status, message = api("token " + token, "POST", root + f"/pulls/{number}/merge",
+                   {"Do": "merge", "head_commit_id": pr["head"]["sha"],
+                    "delete_branch_after_merge": False}, probe=True)
+            if not (status == 405 and "try again later" in message.lower()):
+                break
+            time.sleep(2)
         if 200 <= status < 300:
             journal.record(f"merged PR {number}")
             report("PROTECTED-FILE PROBE MERGED: do not enable")
@@ -524,6 +574,7 @@ def rollback(auth):
         attempt(repo + " protection", protection, auth, root, "rollback")
         attempt(repo + " access", api, auth, "DELETE", root + "/collaborators/" + USER,
                 missing=True)
+    attempt(PROBE_BASE + " whitelist", probe_base, auth, "rollback")
     records = attempt("token records", read_state, "tokens.json", []) or []
     if inventory.get("latest_token") and inventory["latest_token"] not in records:
         records.append(inventory["latest_token"])
@@ -611,6 +662,9 @@ def configure(auth, repos, mode, journal=None):
         if mode == "check" and matches is not None:
             report(repo, "protection matches", matches)
             ok &= matches
+    if journal:
+        journal.step = "probe base " + CANARY
+    ok &= probe_base(auth, mode, journal)
     return ok
 
 

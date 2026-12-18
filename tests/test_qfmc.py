@@ -317,6 +317,17 @@ class Tests(unittest.TestCase):
                 f.trace.append("close")
             if "/branches/" in path and method == "DELETE":
                 f.trace.append("delete")
+            if path.endswith("/branch_protections/" + q.PROBE_BASE):
+                base = f.rules.get(path)
+                if base is None:
+                    assert kwargs.get("missing") and method == "GET"
+                    return None
+                if method == "PATCH":
+                    base.update(body)
+                return base.copy()
+            if path.endswith("/branch_protections") and method == "POST":
+                f.rules[path + "/" + body["rule_name"]] = {k: v for k, v in body.items() if k != "rule_name"}
+                return True
             if path.endswith("/branch_protections/main"):
                 if getattr(f, "missing_rule", False):
                     return None
@@ -524,19 +535,60 @@ class Tests(unittest.TestCase):
         assert f.trace == ["verified", ".quality/qfmc-probe", 405, "close", "delete",
                            ".gitea/workflows/qfmc-probe.yml", 405, "close", "delete", "enable"]
 
-    def test_probe_marks_required_checks_green_before_merge(self):
-        # 12-18 13:40: the canary's required checks refused the probe, so it never tested the protected file.
+    def test_probe_runs_on_the_probe_base_branch(self):
+        # 12-18 14:12 (PR 24): the canary's own workflows posted pending/failure on main's required contexts while the
+        # probe ran. Probes now branch from and merge into PROBE_BASE, whose rule has no required checks.
         f = self.fake
-        canary = "/repos/" + q.CANARY + "/branch_protections/main"
-        f.override = dict(enable_status_check=True, status_check_contexts=["qf-gate / gate (pull_request)", "b"])
+        canary = "/repos/" + q.CANARY
         assert q.main([]) == 0
-        posts = [(i, p, b) for i, (m, p, b) in enumerate(f.requests) if m == "POST" and "/statuses/" in p]
-        merges = [i for i, (_, p, _) in enumerate(f.requests) if p.endswith("/merge")]
-        assert [b["context"] for _, _, b in posts] == ["qf-gate / gate (pull_request)", "b"] * 2
-        assert all(b["state"] == "success" and p.endswith("/statuses/checked") for _, p, b in posts)
-        assert posts[1][0] < merges[0] and posts[3][0] < merges[1], "statuses go up before each merge attempt"
-        assert all(q.CANARY in p for _, p, _ in posts), "statuses only on the canary"
-        assert f.rules[canary]["enable_status_check"] is True
+        branches = [b for m, p, b in f.requests if m == "POST" and p == canary + "/branches"]
+        pulls = [b for m, p, b in f.requests if m == "POST" and p == canary + "/pulls"]
+        assert [b["old_branch_name"] for b in branches if b["new_branch_name"].startswith("qfmc-probe-2")] \
+            == [q.PROBE_BASE] * 2
+        assert [b["base"] for b in pulls] == [q.PROBE_BASE] * 2
+        assert not any("/statuses/" in p for _, p, _ in f.requests), "no forged statuses"
+        rule = f.rules[canary + "/branch_protections/" + q.PROBE_BASE]
+        assert rule == {"protected_file_patterns": "keep", "enable_merge_whitelist": True,
+                        "merge_whitelist_usernames": ["bill", q.USER], "enable_status_check": False,
+                        "required_approvals": 0}
+        # rollback keeps the branch and rule, takes qf-merger out of its whitelist
+        assert q.main(["rollback"]) == 0
+        assert f.rules[canary + "/branch_protections/" + q.PROBE_BASE]["merge_whitelist_usernames"] == ["bill"]
+
+    def test_probe_retries_only_try_again_later(self):
+        # Gitea 28.4.0 answers 405 "Please try again later" while a new PR's mergeability is computed.
+        f = self.fake
+        later = (405, "Please try again later")
+        f.results = [later, later, (405, "Changed protected files"), later, (405, "Changed protected files")]
+        with patch.object(q.time, "sleep") as sleep:
+            assert q.main([]) == 0
+        assert [c.args for c in sleep.call_args_list if c.args == (2,)] == [(2,)] * 3
+
+    def test_probe_gives_up_after_bounded_try_again_later(self):
+        f = self.fake
+        f.results = [(405, "Please try again later")] * q.MERGE_TRIES
+        with patch.object(q.time, "sleep"):
+            assert q.main([]) == 1
+        assert "probe inconclusive: 405 Please try again later" in self.output.getvalue()
+        assert sum(1 for _, p, _ in f.requests if p.endswith("/merge")) == q.MERGE_TRIES
+        assert not any("enable" in c for c in f.commands)
+
+    def test_check_fails_when_probe_base_patterns_drift_from_main(self):
+        f = self.fake
+        line = f"{q.CANARY} {q.PROBE_BASE} matches main's protected files"
+        assert q.main([]) == 0
+        q.main(["check"])   # other host checks fail in the fake; read the probe-base verdict
+        assert line + " True" in self.output.getvalue()
+        f.rules["/repos/" + q.CANARY + "/branch_protections/main"]["protected_file_patterns"] = "keep;more/**"
+        assert q.main(["check"]) != 0
+        assert line + " False" in self.output.getvalue()
+
+    def test_apply_refuses_canary_without_protected_files(self):
+        f = self.fake
+        assert q.main([]) == 0
+        f.rules["/repos/" + q.CANARY + "/branch_protections/main"]["protected_file_patterns"] = ""
+        assert q.main([]) == 1
+        assert "canary main has no protected_file_patterns" in self.output.getvalue()
 
     def test_reapply_over_the_13_40_half_state(self):
         # 12-18 13:39: rollback, then an apply that installed everything and failed at the probe (required checks).
@@ -558,7 +610,8 @@ class Tests(unittest.TestCase):
 
     def test_manual_probe_verdicts(self):
         doc = (q.HERE / "README.md").read_text()
-        for phrase in ("Only HTTP 405", "protected file", "status_check_contexts", "inconclusive", "2xx", "merged", "Write"):
+        for phrase in ("Only HTTP 405", "protected file", "qfmc-probe-base", "COPIED", "try again later",
+                       "inconclusive", "2xx", "merged", "Write"):
             assert phrase in doc
 
     def test_rollback_detects_remaining_access(self):
