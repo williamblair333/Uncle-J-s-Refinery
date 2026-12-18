@@ -384,6 +384,11 @@ pr-merge pr *args:
 pr-merge-when-ready +prs:
     python3 scripts/gitea_pr.py merge-when-ready "$@"
 
+# protected PR: wait for William's approval (review or auto-merge) on the head, then green CI, then break-glass
+[positional-arguments]
+approval-watch repo pr *args:
+    python3 scripts/qf_approval_watch.py "$@"
+
 # record this host's Refinery checkout state to state/host-reports/<host>.json
 # passes flags through to scripts/host_report.py
 [positional-arguments]

@@ -116,8 +116,9 @@ def _content_text(content) -> str:
     return "\n".join(parts)
 
 
-def _watch_armed(entries: list[dict]) -> bool:
-    """A live Monitor or background Bash naming the log, started after William's last message.
+def _watch_armed(entries: list[dict], wanted=lambda text: LOG_NAME in text) -> bool:
+    """A live Monitor or background Bash whose input `wanted` accepts (default: names the log), started after
+    William's last message.
 
     Live (q122, 12-16 15:4x): no later notification ends its task (Monitor expired, a <status> of completed/failed/
     killed/stopped, or a TaskStop on its id). A watch whose task id can't be read still counts, as before."""
@@ -136,7 +137,7 @@ def _watch_armed(entries: list[dict]) -> bool:
                     continue
                 watch = block.get("name") == "Monitor" or (
                     block.get("name") == "Bash" and inp.get("run_in_background") is True)
-                if watch and LOG_NAME in json.dumps(inp):
+                if watch and wanted(json.dumps(inp)):
                     watches.append({"use": block.get("id"), "task": None})
             continue
         if entry.get("type") == "user":
@@ -155,6 +156,48 @@ def _watch_armed(entries: list[dict]) -> bool:
             if _ENDED.search(body):
                 ended.add(task)
     return any(w["task"] is None or w["task"] not in ended for w in watches)
+
+
+# A Gitea web approval handed to William (12-18: #796, #804, #809) must have `just approval-watch <repo> <N>` running,
+# or he has to come back and say "done" (14:31 miss). The ask: a .../pulls/<N> link plus the verb "approve"
+# ("approved"/"approval" alone is a report, not an ask).
+_PULL_LINK = re.compile(r"https?://[^\s)`>\"'\]]+/pulls/(\d+)")
+_APPROVE = re.compile(r"\bapprove\b", re.IGNORECASE)
+_WATCHER = re.compile(r"approval[-_]watch")
+
+
+def _approval_asks(text: str) -> list[str]:
+    """PR numbers whose link sits in, or next to, a paragraph that says "approve" (the 12-18 asks put the verb on
+    the line before a fenced link, or in the paragraph after it)."""
+    paragraphs = re.split(r"\n[ \t]*\n", text)
+    found = set()
+    for i, paragraph in enumerate(paragraphs):
+        links = _PULL_LINK.findall(paragraph)
+        if links and any(_APPROVE.search(p) for p in paragraphs[max(i - 1, 0):i + 2]):
+            found.update(links)
+    return sorted(found, key=int)
+
+
+def _watches_pr(text: str, number: str) -> bool:
+    return bool(_WATCHER.search(text) and re.search(rf"(?<![\d.]){number}(?!\d)", text))
+
+
+def _watcher_running(number: str) -> bool:
+    """A process on this host whose command line runs approval-watch for that PR (a watcher started outside this
+    session, or one whose Monitor this transcript can't show)."""
+    for cmdline in Path("/proc").glob("[0-9]*/cmdline"):
+        try:
+            text = cmdline.read_bytes().replace(b"\0", b" ").decode(errors="replace")
+        except OSError:
+            continue
+        if _watches_pr(text, number):
+            return True
+    return False
+
+
+def _unwatched_approvals(text: str, entries: list[dict]) -> list[str]:
+    return [n for n in _approval_asks(text)
+            if not _watch_armed(entries, lambda s, n=n: _watches_pr(s, n)) and not _watcher_running(n)]
 
 
 def _last_assistant(entries: list[dict]) -> str:
@@ -187,12 +230,18 @@ def decide(hook: dict) -> dict | None:
         entries = _entries(Path(hook["transcript_path"]))
         text = hook.get("last_assistant_message") or _last_assistant(entries)
         files = _handed_files(text)
-        if not files or _watch_armed(entries):
+        if files and _watch_armed(entries):
+            files = []
+        prs = _unwatched_approvals(text, entries)
+        if not files and not prs:
             return None
-        _log(hook, files=files)
+        _log(hook, files=files, prs=prs)
         return {"decision": "block", "reason": "\n".join(
-            f"{name} writes {LOG_NAME}: arm a Monitor on {LOG_NAME} for its === marker "
-            "before handing it over." for name in files)}
+            [f"{name} writes {LOG_NAME}: arm a Monitor on {LOG_NAME} for its === marker "
+             "before handing it over." for name in files]
+            + [f"PR {n}: you handed William a web approval with nothing watching for it. Run "
+               f"`just approval-watch <owner>/<repo> {n}` in the background (it merges by break-glass once he "
+               "approves and CI is green) before handing it over." for n in prs])}
     except Exception as error:
         # Fail open, but leave a trace: a silently broken hook brings the old miss back.
         try:
