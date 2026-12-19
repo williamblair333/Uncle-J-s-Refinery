@@ -12,12 +12,14 @@ apply (default), resumable: every finished step is in the journal and a rerun st
 check: for each host `git credential fill` returns no password; sudo needs a password (`sudo -n true` fails and
   `sudo -n -l` shows no NOPASSWD); agent-bot has write on both repos; approval-watch stops with rc 10 (retired). Each
   check is written to the journal with its time and result.
-revoke: refused unless apply finished and the checks have passed without a failure for at least 12 h. Deletes bill's
-  token named `automation` (irreversible), then lists the tokens again to prove it is gone.
+revoke: refused unless apply finished and the checks have passed without a failure for at least 12 h. William deletes
+  bill's token named `automation` by hand in the web UI (no CLI: Gitea's token API needs basic auth, which WebAuthn
+  forbids). The run proves it: the backed-up stored credential must answer GET /user (as bill) before, and 401 after
+  William types DONE. Only then is the backup deleted.
 undo: reverses steps 3, 2, 1 from the journal. After revoke the restored credential is a dead token.
 
-Gitea access is William's own login (password + TOTP, like ~/qfbg): a short-lived qfx3-<stamp> token, deleted at the
-end; a run killed before that leaves one, which the next run deletes first. Run only through the pinned wrapper built
+Gitea access is William's own login: a browser sign-in with his security key (OAuth2 PKCE, oauth_login.py through
+qfmc.authenticate), an access token that expires in 1 h and is never written anywhere. Run only through the pinned wrapper built
 by make_qfx3.py: it verifies every pinned file and passes their bytes in PINNED, so qfx3's own modules never load
 from the tree. One exception: check runs approval-watch (and gitea_pr) from the checkout as a subprocess; the wrapper
 verified those files at start, but a same-user process could change them during the run and fake that one check line.
@@ -28,7 +30,6 @@ Exit codes: 0 ok, 1 not bill / another run holds the lock, 3 refused (nothing ch
 import argparse
 import ctypes
 import fcntl
-import getpass
 import ipaddress
 import json
 import os
@@ -40,7 +41,6 @@ import subprocess
 import sys
 import time
 import types
-import warnings
 
 QFMC = "scripts/qf_merge/qfmc.py"
 CRED = "scripts/qf_x3/cred_step.py"
@@ -50,8 +50,6 @@ NAME = "gitea.home.arpa"
 REPOS = ("bill/skillforge", "bill/write_well")
 BOT = "agent-bot"
 USER = "bill"
-PREFIX = "qfx3-"
-SCOPES = ["write:repository", "read:user"]
 AUTOMATION = "automation"
 REVOKE_AFTER = 12 * 3600
 CHECK_FRESH = 3600
@@ -189,72 +187,20 @@ def preflight(home):
 
 # ---- Gitea with William's own login ----------------------------------------------------------------------------------
 
-class Codes:
-    """One fresh TOTP code per basic-auth request; Gitea rejects a code reused within its window."""
-
-    def __init__(self, q, tty, first):
-        self.q, self.tty, self.first, self.enabled, self.used_at = q, tty, first, bool(first), None
-
-    def __call__(self, what):
-        if self.first is not None:
-            value, self.first = self.first, None
-        elif not self.enabled:
-            return None
-        else:
-            self.q.wait_new_window(self.tty, self.used_at)
-            value = self.q.read_totp(self.tty, f"{USER} TOTP code to {what}: ")
-            if not value:
-                raise RuntimeError("no TOTP code given")
-        if value:
-            self.used_at = time.time()
-        return value or None
+def login(q):
+    """William's browser sign-in (qfmc.authenticate); nothing is minted, so nothing is left to delete."""
+    session = q.authenticate()
+    q.verify_admin(session)
+    return session
 
 
-def list_tokens(q, auth, code):
-    items, page = [], 1
-    while True:
-        batch = q.api(auth, "GET", f"/users/{USER}/tokens?limit=50&page={page}",
-                      otp=code(f"list tokens (page {page})")) or []
-        items += batch
-        if len(batch) < 50:
-            return items
-        page += 1
-
-
-def login(q, tty, mint=True, delete=()):
-    """Prompt, sweep stale qfx3-* tokens, delete any token named in `delete`, mint this run's token.
-    Returns (session or None, token names listed before any delete, (basic auth, Codes))."""
-    password = q.remember(getpass.getpass(USER + " Gitea password: ", stream=tty))
-    code = Codes(q, tty, q.read_totp(tty, USER + " TOTP code (6 digits; Enter if 2FA is off): "))
-    auth = q.basic(USER, password)
-    base = f"/users/{USER}/tokens"
-    items = list_tokens(q, auth, code)
-    for item in items:
-        stale = item["name"].startswith(PREFIX)
-        if stale or item["name"] in delete:
-            q.api(auth, "DELETE", f"{base}/{item['id']}", missing=True, otp=code("delete " + item["name"]))
-            q.report(("deleted stale token " if stale else "deleted token ") + item["name"])
-    session = None
-    if mint:
-        name = PREFIX + q.stamp()
-        item = q.api(auth, "POST", base, {"name": name, "scopes": SCOPES}, otp=code("mint " + name))
-        session = q.Session("token " + q.remember(item["sha1"]), item["id"], name, auth)
-        session.otp_used = code.enabled
-        session.otp_at = code.used_at
-    return session, [item["name"] for item in items], (auth, code)
-
-
-def end_session(q, session):
-    if session is None or session.id is None:
-        return
-    q.cleanup_session(session)
+def credential_answer(q, secret):
+    """GET /user with a stored credential: (HTTP status, login or None). 401 = not a live token."""
     try:
-        q.api(session.auth, "GET", "/user")
-    except Exception as exc:   # a network error must reach the WARN below, never a traceback
-        if isinstance(exc, q.ApplyError) and str(exc) == "Gitea HTTP 401":
-            q.report(f"token {session.name} gone: GET /user with it answers 401")
-            return
-    q.report(f"WARN token {session.name} may still be live; the next bash ~/qfx3 deletes every {PREFIX}* token first")
+        me = q.api("token " + secret, "GET", "/user")
+    except q.ApplyError as exc:   # fixed text "Gitea HTTP <n>"
+        return int(str(exc).rsplit(" ", 1)[1]), None
+    return 200, me.get("login") if isinstance(me, dict) else None
 
 
 # ---- step 1: agent-bot collaborator ----------------------------------------------------------------------------------
@@ -316,7 +262,7 @@ def approval_watch_retired(root, env=None):
     return out.returncode == 10
 
 
-def check(q, auth, journal, cs, se, root, report, names=None, sudo=("sudo",), watch=approval_watch_retired):
+def check(q, auth, journal, cs, se, root, report, sudo=("sudo",), watch=approval_watch_retired):
     results = []
 
     def line(ok, what):
@@ -332,12 +278,13 @@ def check(q, auth, journal, cs, se, root, report, names=None, sudo=("sudo",), wa
         perm = permission(q, auth, repo)
         line(perm in WRITE, f"{repo}: {BOT} has {perm or 'no access'}")
     line(watch(root), "approval-watch stops with rc 10 (retired at X3)")
-    if names is not None:
-        live = AUTOMATION in names
-        report(f"info token {AUTOMATION}: " + ("still live; bash ~/qfx3 revoke once checks have passed 12 h"
-                                                if live else "not present"))
-        if journal.data.get("revoked"):
-            line(not live, f"token {AUTOMATION} stays revoked")
+    # The OAuth login can't list bill's tokens (Gitea wants basic auth there), so the token's state comes from revoke.
+    revoked = journal.data.get("revoked")
+    report(f"info token {AUTOMATION}: " + (
+        "revoked " + time.strftime("%Y-%m-%d %H:%M", time.localtime(revoked))
+        + (" (proved: the stored credential answered 401)" if journal.data.get("revoke_verified") else
+           " (not proved: no stored credential to test)") if revoked else
+        "not revoked yet; bash ~/qfx3 revoke once checks have passed 12 h"))
     ok = all(results)
     journal.data["checks"].append({"at": time.time(), "ok": ok})
     journal.save()
@@ -365,10 +312,14 @@ def revoke_refusal(journal, now):
     return None
 
 
+NO_CLI = ("CLI: none while your security keys are enrolled: Gitea's token API needs basic auth, and WebAuthn makes it "
+          "refuse basic auth for bill.")
+DELETE_BY_HAND = f"""Delete the token by hand now:
+  browser: https://{NAME}/user/settings/applications > Access Tokens > Delete next to '{AUTOMATION}' > Yes.
+  {NO_CLI}"""
 REMINT = f"""To mint a replacement by hand (only if something you rely on needed it):
-  browser: Gitea > Settings > Applications > Generate New Token, name {AUTOMATION}, pick the scopes it needs.
-  CLI: curl -u {USER} -H 'X-Gitea-OTP: <code>' -H 'Content-Type: application/json' -X POST \\
-       https://{NAME}/api/v1/users/{USER}/tokens -d '{{"name":"{AUTOMATION}","scopes":["write:repository"]}}'"""
+  browser: https://{NAME}/user/settings/applications > Generate New Token, name {AUTOMATION}, pick the scopes it needs.
+  {NO_CLI}"""
 
 
 # ---- modes ------------------------------------------------------------------------------------------------------------
@@ -381,73 +332,109 @@ def mode_apply(q, cs, se, journal, home, root, tty_open, watch):
         if "hosts" not in journal.data:
             journal.data["hosts"] = discover_hosts(tty, resolve())
             journal.save()
-        session, names, _ = login(q, tty)
-    try:
-        if not journal.done("collaborator"):
-            q.report("step 1: agent-bot write collaborator")
-            progress = journal.data.setdefault("collaborator_progress", {"added": [], "raised": {}})
-            journal.record("collaborator", collaborator(q, session.auth, q.report, progress, journal.save))
-        if not journal.done("credential"):
-            q.report("step 2: stored Gitea credential")
-            backup = state_dir() / f"credential-backup-{q.stamp()}.json"
-            journal.record("credential", cs.remove(journal.data["hosts"], backup, report=q.report))
-        if not journal.done("sudoers"):
-            q.report("step 3: sudo NOPASSWD -> PASSWD")
-            def started(run_dir, files):   # journaled BEFORE the first install (review 12-19)
-                journal.data["sudoers_started"] = {"run_dir": run_dir, "changed": files}
-                journal.save()
-
-            try:
-                journal.record("sudoers", se.run(USER, ROOT_BACKUPS, report=q.report, on_start=started))
-            except se.Refused as exc:
-                if "sudoers_started" not in journal.data:
-                    raise Refused(f"step 3 refused, steps 1-2 stay done: {exc}\nFix it, then bash ~/qfx3 again "
-                                  "(it resumes at step 3), or bash ~/qfx3 undo") from None
-                raise RuntimeError(f"step 3 stopped after it began: {exc}") from None
-            except BaseException:
-                if "sudoers_started" in journal.data:
-                    q.report("step 3 stopped after the first install began: sudoers MAY be modified. Backups: "
-                             + journal.data["sudoers_started"]["run_dir"] + ". bash ~/qfx3 undo puts them back.")
-                raise
-            journal.data.pop("sudoers_started", None)
+    # Hosts first, sign-in last: the access token lasts 1 h, so no prompt of ours eats into it.
+    session = login(q)
+    if not journal.done("collaborator"):
+        q.report("step 1: agent-bot write collaborator")
+        progress = journal.data.setdefault("collaborator_progress", {"added": [], "raised": {}})
+        journal.record("collaborator", collaborator(q, session.auth, q.report, progress, journal.save))
+    if not journal.done("credential"):
+        q.report("step 2: stored Gitea credential")
+        backup = state_dir() / f"credential-backup-{q.stamp()}.json"
+        journal.record("credential", cs.remove(journal.data["hosts"], backup, report=q.report))
+    if not journal.done("sudoers"):
+        q.report("step 3: sudo NOPASSWD -> PASSWD")
+        def started(run_dir, files):   # journaled BEFORE the first install (review 12-19)
+            journal.data["sudoers_started"] = {"run_dir": run_dir, "changed": files}
             journal.save()
-        journal.data["applied"] = time.time()
+
+        try:
+            journal.record("sudoers", se.run(USER, ROOT_BACKUPS, report=q.report, on_start=started))
+        except se.Refused as exc:
+            if "sudoers_started" not in journal.data:
+                raise Refused(f"step 3 refused, steps 1-2 stay done: {exc}\nFix it, then bash ~/qfx3 again "
+                              "(it resumes at step 3), or bash ~/qfx3 undo") from None
+            raise RuntimeError(f"step 3 stopped after it began: {exc}") from None
+        except BaseException:
+            if "sudoers_started" in journal.data:
+                q.report("step 3 stopped after the first install began: sudoers MAY be modified. Backups: "
+                         + journal.data["sudoers_started"]["run_dir"] + ". bash ~/qfx3 undo puts them back.")
+            raise
+        journal.data.pop("sudoers_started", None)
         journal.save()
-        return 0 if check(q, session.auth, journal, cs, se, root, q.report, names, watch=watch) else 5
-    finally:
-        end_session(q, session)
+    journal.data["applied"] = time.time()
+    journal.save()
+    return 0 if check(q, session.auth, journal, cs, se, root, q.report, watch=watch) else 5
 
 
 def mode_check(q, cs, se, journal, root, tty_open, watch):
-    with tty_open() as tty:
-        session, names, _ = login(q, tty)
+    session = login(q)
+    return 0 if check(q, session.auth, journal, cs, se, root, q.report, watch=watch) else 5
+
+
+def stored_secrets(entry):
+    """The distinct stored credentials step 2 backed up (gitea.home.arpa and <IP>:3000 usually hold the same one)."""
+    if not entry.get("backup"):
+        return []
     try:
-        return 0 if check(q, session.auth, journal, cs, se, root, q.report, names, watch=watch) else 5
-    finally:
-        end_session(q, session)
+        items = json.loads(Path(entry["backup"]).read_text())
+    except (OSError, ValueError):
+        raise Refused(f"can't read the credential backup {entry['backup']}; nothing changed. If it is gone on "
+                      "purpose, ask the manager how to record the revoke") from None
+    secrets_ = []
+    for item in items:
+        if item.get("password") and item["password"] not in secrets_:
+            secrets_.append(item["password"])
+    return secrets_
 
 
 def mode_revoke(q, journal, tty_open, now):
+    """William deletes `automation` in the web UI; the run proves it with the stored credential step 2 backed up:
+    it must work (as bill) before and answer 401 after. A credential that already answers 401 proves nothing (any
+    junk string does), so that case stops and keeps the backup (pre-mortem 12-19)."""
+    if journal.data.get("revoked"):
+        raise Refused("already revoked " + time.strftime("%Y-%m-%d %H:%M", time.localtime(journal.data["revoked"])))
     why = revoke_refusal(journal, now)
     if why:
         raise Refused("revoke refused: " + why)
+    entry = journal.data["steps"].get("credential") or {}
+    stored = [q.remember(s) for s in stored_secrets(entry)]
+    for secret in stored:
+        status, login_name = credential_answer(q, secret)
+        if status == 401:
+            raise Refused("the backed-up stored credential already answers 401, so it can't prove that "
+                          f"'{AUTOMATION}' is deleted. Nothing changed; the backup stays: {entry['backup']}")
+        # Only 200 (or 403: a live token without read:user) shows it is live. A 5xx, 429 or redirect proves nothing,
+        # and a dead credential would then "pass" with the 401 afterwards (review 12-19).
+        if status not in (200, 403):
+            raise Refused(f"the stored credential check answered {status}, which can't show it is live; nothing "
+                          f"changed, the backup stays. Try bash ~/qfx3 revoke again later")
+        if login_name is not None and login_name != USER:
+            raise Refused(f"the backed-up stored credential belongs to {login_name}, not {USER}; nothing changed")
+        q.report(f"stored credential works now: GET /user answers {status}"
+                 + (f" as {login_name}" if login_name else " (its scopes don't show the login)"))
+    if not stored:
+        q.report("no stored credential was removed at apply, so this run can't prove the delete; "
+                 "the journal will say 'not proved'")
     with tty_open() as tty:
-        answer = ask(tty, f"Delete Gitea token '{AUTOMATION}' for good? Anything still using it stops. "
-                          "Type REVOKE to go on, NO to stop: ", lambda a: a in ("REVOKE", "NO"))
-        if answer != "REVOKE":
+        q.report(DELETE_BY_HAND)
+        answer = ask(tty, f"Type DONE once '{AUTOMATION}' is deleted (anything still using it stops), "
+                          "NO to stop: ", lambda a: a in ("DONE", "NO"))
+        if answer != "DONE":
             raise Refused("stopped; nothing changed")
-        _, names, (auth, code) = login(q, tty, mint=False, delete=(AUTOMATION,))
-        if AUTOMATION not in names:
-            q.report(f"no token named {AUTOMATION}: nothing to revoke")
-        else:
-            if AUTOMATION in [item["name"] for item in list_tokens(q, auth, code)]:
-                raise RuntimeError(f"token {AUTOMATION} still listed after the delete")
-            q.report(f"token {AUTOMATION} revoked: no longer listed")
+    for secret in stored:
+        status, _ = credential_answer(q, secret)
+        if status != 401:
+            raise RuntimeError(f"the stored credential still answers {status}: '{AUTOMATION}' is not deleted (or "
+                               "the credential is another token). The backup stays; delete the token, then "
+                               "bash ~/qfx3 revoke again")
+    if stored:
+        q.report(f"token {AUTOMATION} revoked: the stored credential now answers 401")
     journal.data["revoked"] = time.time()
+    journal.data["revoke_verified"] = bool(stored)
     journal.save()
     # The backup is the stored credential in plain text, readable by any bill process (agents included) until now
     # (review 12-19): revoke deletes it and proves it is gone.
-    entry = journal.data["steps"].get("credential") or {}
     if entry.get("backup"):
         backup = Path(entry["backup"])
         backup.unlink(missing_ok=True)
@@ -487,12 +474,7 @@ def mode_undo(q, cs, se, journal, tty_open):
     journal.save()
     entry = steps.get("collaborator") or progress
     if entry.get("added") or entry.get("raised"):
-        with tty_open() as tty:
-            session, _, _ = login(q, tty)
-        try:
-            undo_collaborator(q, session.auth, entry, q.report)
-        finally:
-            end_session(q, session)
+        undo_collaborator(q, login(q).auth, entry, q.report)
     steps.pop("collaborator", None)
     journal.data.pop("collaborator_progress", None)
     journal.data.pop("applied", None)
@@ -509,19 +491,17 @@ def run(mode, q, cs, se, root, home=None, tty_open=None, watch=approval_watch_re
     if lock is None:
         print("qfx3: another qfx3 run is in progress", file=sys.stderr)
         return 1
-    for signum in (signal.SIGTERM, signal.SIGHUP):   # a closed terminal still deletes the token
+    for signum in (signal.SIGTERM, signal.SIGHUP):   # a closed terminal still runs the journal/rollback paths
         signal.signal(signum, interrupt)
     try:
         journal = Journal(state_dir() / "journal.json")
-        with warnings.catch_warnings():
-            warnings.simplefilter("error", getpass.GetPassWarning)
-            if mode == "apply":
-                return mode_apply(q, cs, se, journal, home, root, tty_open, watch)
-            if mode == "check":
-                return mode_check(q, cs, se, journal, root, tty_open, watch)
-            if mode == "revoke":
-                return mode_revoke(q, journal, tty_open, time.time() if now is None else now)
-            return mode_undo(q, cs, se, journal, tty_open)
+        if mode == "apply":
+            return mode_apply(q, cs, se, journal, home, root, tty_open, watch)
+        if mode == "check":
+            return mode_check(q, cs, se, journal, root, tty_open, watch)
+        if mode == "revoke":
+            return mode_revoke(q, journal, tty_open, time.time() if now is None else now)
+        return mode_undo(q, cs, se, journal, tty_open)
     except Refused as exc:
         q.report("REFUSED: " + str(exc))
         return 3
@@ -543,6 +523,7 @@ def main(argv, pinned, root):
         return 1
     try:
         q = load("qfmc", QFMC, pinned, root)
+        q.use_pinned(pinned, root)
         cs = load("cred_step", CRED, pinned, root)
         se = load("sudoers_edit", SUDOERS, pinned, root)
         no_dump()

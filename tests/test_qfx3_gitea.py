@@ -1,16 +1,21 @@
 """qfx3 against the REAL Gitea 28.4.0 image and, end to end, REAL sudo 1.9.15p5 + git (12-19).
 
-In process: the collaborator step and its undo, the login token sweep, revoke's 12-hour refusal and the real delete of
-token `automation`. End to end: make_qfx3 renders ~/qfx3 from a clean checkout, and bash runs it as bill on a real
-pty inside a sudo container on the same docker network as Gitea: apply (hosts y, Gitea login, both sudo proofs),
-check, revoke refused, undo. Only systemctl is faked there (no systemd in a container; it answers "timer active").
+Gitea access is William's browser sign-in (oauth_login.py, since WebAuthn on bill's account refuses basic auth). Here
+the "browser" is the headless one from tests/test_oauth_login_real_gitea.py: it signs in as bill, approves the public
+app qf-cli and follows the redirect to the loopback listener, as William's browser will.
 
-2FA is off in the throwaway Gitea; test_qfbg.py covers the one-code-per-request TOTP path.
-Skips when docker or an image is missing (CI job containers have no docker): run it locally.
+In process: the collaborator step and its undo with the OAuth token, no token minted, revoke's 12-hour refusal, and
+revoke's proof with a real stored credential (works as bill before, 401 after the by-hand delete; stops on an
+already-dead or someone else's credential). End to end: make_qfx3 renders ~/qfx3 from a clean checkout, and bash
+runs it as bill on a real pty inside a sudo container on Gitea's docker network: apply (hosts y, browser sign-in
+driven from inside the box where the listener lives, both sudo proofs), revoke refused, undo. Only systemctl is
+faked there (no systemd in a container; it answers "timer active").
+
+WebAuthn itself is not enrolled here (the setup calls use bill's basic auth); test_oauth_login_real_gitea.py proves
+the OAuth token works with it enrolled. Skips when docker or an image is missing (CI job containers have no docker).
 """
 import base64
 import json
-import os
 import secrets
 import shutil
 import subprocess
@@ -22,6 +27,8 @@ import urllib.request
 from pathlib import Path
 
 import pytest
+
+from tests.test_oauth_login_real_gitea import _browser
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts" / "qf_x3"))
@@ -87,7 +94,9 @@ def gitea():
                     "--password", password, "--email", f"{user}@example.invalid", "--must-change-password=false"]
             _docker(*(args + (["--admin"] if admin else [])))
         bill = "Basic " + base64.b64encode(f"bill:{password}".encode()).decode()
-        yield {"url": url, "bill": bill, "password": password, "net": net, "name": name}
+        app = _call(url, bill, "POST", "/user/applications/oauth2",
+                    {"name": "qf-cli", "redirect_uris": ["http://127.0.0.1/callback"], "confidential_client": False})
+        yield {"url": url, "bill": bill, "password": password, "net": net, "name": name, "cid": app["client_id"]}
     finally:
         _docker("rm", "-f", name, check=False)
         _docker("network", "rm", net, check=False)
@@ -102,6 +111,8 @@ def repos(gitea):
             _call(g["url"], g["bill"], "DELETE", f"/repos/bill/{repo}")
         _call(g["url"], g["bill"], "POST", "/user/repos", {"name": repo, "auto_init": True, "default_branch": "main"})
     _call(g["url"], g["bill"], "PUT", "/repos/bill/write_well/collaborators/agent-bot", {"permission": "read"})
+    for name in _tokens(g):
+        _call(g["url"], g["bill"], "DELETE", f"/users/bill/tokens/{name}")
     return g
 
 
@@ -128,7 +139,10 @@ class Tty:
         pass
 
     def readline(self):
-        return self.lines.pop(0) + "\n" if self.lines else ""
+        line = self.lines.pop(0) if self.lines else ""
+        if callable(line):   # William's by-hand step, done before he answers
+            line = line()
+        return line + "\n" if line is not None else ""
 
     def __enter__(self):
         return self
@@ -143,50 +157,46 @@ def q(gitea, monkeypatch, tmp_path):
     monkeypatch.setattr(Path, "home", lambda: tmp_path)
     pinned = {rel: (ROOT / rel).read_bytes() for rel in make_qfx3.MANIFEST_FILES}
     mod = qfx3.load("qfmc_x3", qfx3.QFMC, pinned, ROOT)
+    mod.use_pinned(pinned, ROOT)
     monkeypatch.setattr(mod, "URL", gitea["url"])
-    monkeypatch.setattr(qfx3.getpass, "getpass", lambda prompt, stream: stream.readline().rstrip("\n"))
+    real = mod._oauth["module"]
+    mod.logins = []
+
+    def browser_login(url, cid, out=print, **kwargs):   # the real oauth_login.login, the headless browser
+        seen = {}
+        token = real.login(url, cid, out=out, timeout=60, open_browser=False, on_url=_browser(gitea, seen))
+        seen.pop("thread").join(15)
+        assert "error" not in seen, seen
+        mod.logins.append(seen["redirect"])
+        return token
+
+    mod._oauth.update(module=types.SimpleNamespace(login=browser_login, bearer=real.bearer), client_id=gitea["cid"])
     return mod
 
 
 # ---- in process -------------------------------------------------------------------------------------------------------
 
-def test_collaborator_adds_raises_and_undo_puts_back(repos, q, capsys):
+def test_collaborator_adds_raises_and_undo_puts_back_with_the_oauth_token(repos, q):
     g = repos
-    session, _, _ = qfx3.login(q, Tty([g["password"], ""]))
-    try:
-        entry = qfx3.collaborator(q, session.auth, q.report)
-        assert entry == {"added": ["bill/skillforge"], "raised": {"bill/write_well": "read"}}
-        assert _perm(g, "bill/skillforge") == "write" and _perm(g, "bill/write_well") == "write"
-        again = qfx3.collaborator(q, session.auth, q.report)   # a rerun changes nothing and records nothing
-        assert again == {"added": [], "raised": {}}
-        qfx3.undo_collaborator(q, session.auth, entry, q.report)
-        assert _perm(g, "bill/skillforge") is None and _perm(g, "bill/write_well") == "read"
-    finally:
-        qfx3.end_session(q, session)
-    assert not [n for n in _tokens(g) if n.startswith("qfx3-")]
-    assert "answers 401" in capsys.readouterr().out
+    session = qfx3.login(q)
+    assert session.auth.startswith("Bearer ") and len(q.logins) == 1
+    entry = qfx3.collaborator(q, session.auth, q.report)
+    assert entry == {"added": ["bill/skillforge"], "raised": {"bill/write_well": "read"}}
+    assert _perm(g, "bill/skillforge") == "write" and _perm(g, "bill/write_well") == "write"
+    again = qfx3.collaborator(q, session.auth, q.report)   # a rerun changes nothing and records nothing
+    assert again == {"added": [], "raised": {}}
+    qfx3.undo_collaborator(q, session.auth, entry, q.report)
+    assert _perm(g, "bill/skillforge") is None and _perm(g, "bill/write_well") == "read"
+    assert _tokens(g) == {}, "the sign-in mints no token, so nothing is left behind"
 
 
 def test_a_missing_repo_refuses_before_any_change(repos, q):
     g = repos
     _call(g["url"], g["bill"], "DELETE", "/repos/bill/write_well")
-    session, _, _ = qfx3.login(q, Tty([g["password"], ""]))
-    try:
-        with pytest.raises(qfx3.Refused):
-            qfx3.collaborator(q, session.auth, q.report)
-        assert _perm(g, "bill/skillforge") is None
-    finally:
-        qfx3.end_session(q, session)
-
-
-def test_login_deletes_a_stale_qfx3_token(repos, q, capsys):
-    g = repos
-    _call(g["url"], g["bill"], "POST", "/users/bill/tokens", {"name": "qfx3-20261219000000000000", "scopes": ["read:user"]})
-    session, names, _ = qfx3.login(q, Tty([g["password"], ""]))
-    qfx3.end_session(q, session)
-    assert "qfx3-20261219000000000000" in names
-    assert not [n for n in _tokens(g) if n.startswith("qfx3-")]
-    assert "deleted stale token qfx3-20261219000000000000" in capsys.readouterr().out
+    session = qfx3.login(q)
+    with pytest.raises(qfx3.Refused):
+        qfx3.collaborator(q, session.auth, q.report)
+    assert _perm(g, "bill/skillforge") is None
 
 
 def _journal(tmp_path, checks, applied=True):
@@ -228,7 +238,7 @@ def test_a_collaborator_step_cut_off_between_repos_is_still_undone(repos, q, tmp
             raise q.ApplyError("Gitea HTTP 500")
         return real_api(auth, method, path, *args, **kwargs)
 
-    session, _, _ = qfx3.login(q, Tty([g["password"], ""]))
+    session = qfx3.login(q)
     try:
         monkeypatch.setattr(q, "api", flaky)
         with pytest.raises(q.ApplyError):
@@ -241,39 +251,76 @@ def test_a_collaborator_step_cut_off_between_repos_is_still_undone(repos, q, tmp
         assert _perm(g, "bill/skillforge") is None and _perm(g, "bill/write_well") == "read"
     finally:
         monkeypatch.setattr(q, "api", real_api)
-        qfx3.end_session(q, session)
 
 
-def test_revoke_deletes_automation_for_real_after_12_hours(repos, q, tmp_path, capsys):
-    g = repos
-    token = _call(g["url"], g["bill"], "POST", "/users/bill/tokens",
-                  {"name": "automation", "scopes": ["write:repository", "read:user"]})["sha1"]
-    assert _status(g["url"], "token " + token, "/user") == 200
-    now = time.time()
+def _revoke_setup(g, tmp_path, secret, now):
     journal = _journal(tmp_path, [{"at": now - 13 * 3600, "ok": True}, {"at": now - 60, "ok": True}])
-    backup = tmp_path / "credential-backup.json"   # plaintext credential, readable by agents until revoke (review)
-    backup.write_text("[]")
-    journal.data["steps"]["credential"] = {"removed": ["gitea.home.arpa"], "backup": str(backup)}
+    backup = tmp_path / "credential-backup.json"   # step 2's backup: the stored credential in plain text
+    backup.write_text(json.dumps([{"protocol": "https", "host": "gitea.home.arpa", "username": "bill",
+                                   "password": secret},
+                                  {"protocol": "https", "host": "192.0.2.7:3000", "username": "bill",
+                                   "password": secret}]))
+    journal.data["steps"]["credential"] = {"removed": ["gitea.home.arpa", "192.0.2.7:3000"], "backup": str(backup)}
     journal.save()
+    return journal, backup
+
+
+def test_revoke_proves_the_by_hand_delete_with_the_stored_credential(repos, q, tmp_path, capsys):
+    g = repos
+    item = _call(g["url"], g["bill"], "POST", "/users/bill/tokens",
+                 {"name": "automation", "scopes": ["write:repository", "read:user"]})
+    token = item["sha1"]
+    now = time.time()
+    journal, backup = _revoke_setup(g, tmp_path, token, now)
     # Under 12 h: refused, token untouched.
     early = _journal(tmp_path / "e", [{"at": now - 11 * 3600, "ok": True}])
     with pytest.raises(qfx3.Refused):
         qfx3.mode_revoke(q, early, lambda: Tty([]), now)
-    assert "automation" in _tokens(g)
-    # NO at the confirmation: refused, token untouched.
+    # NO: refused, nothing changed.
     with pytest.raises(qfx3.Refused):
         qfx3.mode_revoke(q, journal, lambda: Tty(["NO"]), now)
+    # DONE without deleting it: the credential still works, so revoke fails and keeps the backup.
+    with pytest.raises(RuntimeError, match="still answers 200"):
+        qfx3.mode_revoke(q, journal, lambda: Tty(["DONE"]), now)
+    assert backup.exists() and not qfx3.Journal(tmp_path / "journal.json").data.get("revoked")
     assert "automation" in _tokens(g)
-    assert qfx3.mode_revoke(q, journal, lambda: Tty(["REVOKE", g["password"], ""]), now) == 0
+
+    def william_deletes_it():
+        _call(g["url"], g["bill"], "DELETE", f"/users/bill/tokens/{item['id']}")
+        return "DONE"
+
+    assert qfx3.mode_revoke(q, journal, lambda: Tty([william_deletes_it]), now) == 0
     assert "automation" not in _tokens(g)
-    assert _status(g["url"], "token " + token, "/user") == 401
-    assert qfx3.Journal(tmp_path / "journal.json").data["revoked"]
-    assert not backup.exists(), "revoke deletes the credential backup"
-    assert qfx3.Journal(tmp_path / "journal.json").data["steps"]["credential"]["backup"] is None
+    saved = qfx3.Journal(tmp_path / "journal.json").data
+    assert saved["revoked"] and saved["revoke_verified"] is True
+    assert not backup.exists() and saved["steps"]["credential"]["backup"] is None
     out = capsys.readouterr().out
-    assert "deleted the credential backup" in out
-    assert "token automation revoked: no longer listed" in out and "Generate New Token" in out
+    assert "stored credential works now: GET /user answers 200 as bill" in out
+    assert "user/settings/applications > Access Tokens > Delete next to 'automation'" in out
+    assert "token automation revoked: the stored credential now answers 401" in out
+    assert "deleted the credential backup" in out and "Generate New Token" in out
     assert token not in out and g["password"] not in out
+    # A second revoke is refused: the journal says it is done.
+    with pytest.raises(qfx3.Refused, match="already revoked"):
+        qfx3.mode_revoke(q, qfx3.Journal(tmp_path / "journal.json"), lambda: Tty(["DONE"]), now)
+
+
+def test_revoke_stops_when_the_stored_credential_proves_nothing(repos, q, tmp_path):
+    """Pre-mortem 12-19: any string that is not a live token answers 401, so a dead credential can't prove a delete."""
+    g = repos
+    now = time.time()
+    journal, backup = _revoke_setup(g, tmp_path, "not-a-live-token-" + secrets.token_hex(8), now)
+    with pytest.raises(qfx3.Refused, match="already answers 401"):
+        qfx3.mode_revoke(q, journal, lambda: Tty(["DONE"]), now)
+    assert backup.exists() and not qfx3.Journal(tmp_path / "journal.json").data.get("revoked")
+    # Someone else's live token: refused too, deleting bill's `automation` would not touch it.
+    agent = "Basic " + base64.b64encode(f"agent-bot:{g['password']}".encode()).decode()
+    other = _call(g["url"], agent, "POST", "/users/agent-bot/tokens", {"name": "x" + secrets.token_hex(3),
+                                                                     "scopes": ["read:user"]})["sha1"]
+    journal, backup = _revoke_setup(g, tmp_path / "o", other, now)
+    with pytest.raises(qfx3.Refused, match="belongs to agent-bot"):
+        qfx3.mode_revoke(q, journal, lambda: Tty(["DONE"]), now)
+    assert backup.exists()
 
 
 def test_hosts_y_and_n_paths():
@@ -286,14 +333,42 @@ def test_hosts_y_and_n_paths():
 
 # ---- end to end: the built wrapper, as bill, on a pty, real sudo + real git + real Gitea ------------------------------
 
+# Runs inside the box: answers the y/n and sudo prompts on the pty, and plays William's browser when the sign-in URL
+# appears (the loopback listener is inside the box, so the browser must be too).
 DRIVE = r'''
-import os, pty, select, sys, time
-answers = {"[y/n]:": "y", "Gitea password:": sys.argv[2], "Enter if 2FA is off": "",
-           "Password:": sys.argv[3], "password for bill": sys.argv[3]}
+import html, http.cookiejar, os, pty, re, select, sys, threading, time, urllib.error, urllib.parse, urllib.request
+answers = {"[y/n]:": "y", "Password:": sys.argv[3], "password for bill": sys.argv[3]}
+base = "http://gitea:3000"
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args):
+        return None
+
+def req(opener, url, data=None):
+    body = urllib.parse.urlencode(data).encode() if data is not None else None
+    head = {"Origin": base, "Sec-Fetch-Site": "same-origin"}
+    if body:
+        head["Content-Type"] = "application/x-www-form-urlencoded"
+    try:
+        with opener.open(urllib.request.Request(url, data=body, headers=head), timeout=20) as r:
+            return r.status, r.headers, r.read().decode(errors="replace")
+    except urllib.error.HTTPError as exc:
+        with exc:
+            return exc.code, exc.headers, exc.read().decode(errors="replace")
+
+def browser(url):
+    web = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()), NoRedirect)
+    req(web, base + "/user/login", {"user_name": "bill", "password": sys.argv[2]})
+    status, headers, page = req(web, url)
+    if status == 200:
+        fields = {k: html.unescape(v) for k, v in re.findall(r'<input type="hidden" name="([^"]+)" value="([^"]*)"', page)}
+        status, headers, _ = req(web, base + "/login/oauth/grant", dict(fields, granted="true"))
+    req(urllib.request.build_opener(NoRedirect), headers["Location"])
+
 pid, fd = pty.fork()
 if pid == 0:
     os.execv("/bin/bash", ["bash", "/home/bill/qfx3"] + sys.argv[1:2])
-seen, done, deadline = b"", {}, time.monotonic() + 240
+seen, done, signed, deadline = b"", {}, 0, time.monotonic() + 300
 while time.monotonic() < deadline:
     if select.select([fd], [], [], 0.3)[0]:
         try:
@@ -309,6 +384,10 @@ while time.monotonic() < deadline:
         if n > done.get(prompt, 0):
             done[prompt] = n
             os.write(fd, answer.encode() + b"\n")
+    urls = re.findall(r"(http://gitea:3000/login/oauth/authorize\?\S+)", text)
+    if len(urls) > signed:
+        signed = len(urls)
+        threading.Thread(target=browser, args=(urls[-1],), daemon=True).start()
 _, status = os.waitpid(pid, 0)
 sys.stdout.write(seen.decode(errors="replace"))
 sys.exit(os.WEXITSTATUS(status))
@@ -319,7 +398,8 @@ sys.exit(os.WEXITSTATUS(status))
 def test_the_built_wrapper_end_to_end(repos, tmp_path):
     g = repos
     _call(g["url"], g["bill"], "POST", "/users/bill/tokens", {"name": "automation", "scopes": ["read:user"]})
-    # A clean checkout holding exactly the pinned files, qfmc pointed at the Gitea container's network alias.
+    # A clean checkout holding exactly the pinned files: qfmc pointed at the Gitea container's network alias, and the
+    # throwaway Gitea's own qf-cli client_id.
     repo = tmp_path / "repo"
     for rel in make_qfx3.MANIFEST_FILES + (make_qfx3.TEMPLATE,):
         dest = repo / rel
@@ -327,6 +407,8 @@ def test_the_built_wrapper_end_to_end(repos, tmp_path):
         data = (ROOT / rel).read_bytes()
         if rel == qfx3.QFMC:
             data = data.replace(b'URL = "https://gitea.home.arpa"', b'URL = "http://gitea:3000"', 1)
+        if rel == "config/qf-oauth-client.txt":
+            data = g["cid"].encode() + b"\n"
         dest.write_bytes(data)
     for args in (["init", "-q"], ["add", "-A"], ["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "b"]):
         subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True)
@@ -372,15 +454,16 @@ def test_the_built_wrapper_end_to_end(repos, tmp_path):
         assert r.returncode == 0, r.stdout
         out = r.stdout
         assert "CHECK PASSED" in out and "=== DONE QFX3 rc=0 (ok)" in out, out
-        assert f"{gitea_ip}:3000" in out and "answers 401" in out, out
-        assert g["password"] not in out.split("Gitea password:", 1)[1], "password echoed"
+        assert "Sign in to Gitea in your browser" in out and "URL yourself" in out, out
+        assert f"{gitea_ip}:3000" in out and "Gitea password" not in out and "TOTP" not in out, out
+        assert g["password"] not in out
         assert root("cat /etc/sudoers.d/90-bill").stdout == "bill ALL=(ALL) PASSWD: ALL\n"
         assert as_bill("sudo", "-n", "true").returncode != 0
         fill = as_bill("sh", "-c", "printf 'protocol=https\\nhost=gitea.home.arpa\\n\\n' | "
                                    "GIT_TERMINAL_PROMPT=0 git credential fill")
         assert "password=" not in fill.stdout
         assert _perm(g, "bill/skillforge") == "write" and _perm(g, "bill/write_well") == "write"
-        assert not [n for n in _tokens(g) if n.startswith("qfx3-")]
+        assert list(_tokens(g)) == ["automation"], "no token minted by the run"
         assert "START QFX3" in root("cat /home/bill/.local/state/quality-framework/william-run.log").stdout
 
         r = drive("revoke")   # checks have passed for seconds, not 12 h

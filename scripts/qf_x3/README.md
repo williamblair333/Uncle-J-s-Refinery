@@ -13,14 +13,14 @@ Entry points: `scripts/qf_x3/qfx3.py` (run only through `~/qfx3`), `scripts/qf_x
 
 Have these ready. The run asks for them in this order:
 
-1. bill's Gitea password.
-2. A TOTP code (press Enter if 2FA is off). Later requests each need a fresh code; the run waits for the next 30 s
-   window and says so.
-3. `y` or `n` for the host list. It prints `gitea.home.arpa` and `<IP>:3000`, with the IP from
+1. `y` or `n` for the host list. It prints `gitea.home.arpa` and `<IP>:3000`, with the IP from
    `getent hosts gitea.home.arpa`. Answer `n` if you push to Gitea under another name, then type each extra host
    (`name` or `name:port`) and end with an empty line.
-4. Your Unix password once, for `su`. This proves the password works before sudo depends on it.
-5. Your sudo password, after the edit. sudo must now ask for it and accept it.
+2. A Gitea sign-in in your browser. The run prints a URL and asks your browser to open it; if no tab appears, open
+   the URL yourself (it waits 5 minutes). Sign in with your security key and approve `qf-cli`. There is no Gitea
+   password or TOTP prompt: since your keys were enrolled (12-19), Gitea refuses password logins for bill.
+3. Your Unix password once, for `su`. This proves the password works before sudo depends on it.
+4. Your sudo password, after the edit. sudo must now ask for it and accept it.
 
 Before any of that, the run checks that it runs as `bill` on a terminal, that `qf-merge.timer` is active (from
 `bash ~/qfmc probe-and-enable`), and that `~/qfbg` exists. After X3 the merge bot merges, and `~/qfbg` is how protected-path PRs merge.
@@ -61,8 +61,10 @@ apply can be resumed. The journal records each finished step, and a rerun starts
 3 refuses (a locked or wrong password, a `NOPASSWD` line for another user, a continued line, an include outside
 `/etc/sudoers.d`), steps 1 and 2 stay done. Fix what it names and run `bash ~/qfx3` again, or run `bash ~/qfx3 undo`.
 
-Gitea access uses your own login. The run mints a short-lived `qfx3-<stamp>` token and deletes it at the end. A run
-killed before that leaves one, and the next run deletes it first.
+Gitea access uses your own login: the browser sign-in gives the run an access token that expires in 1 hour and is
+kept in memory only (OAuth2 with PKCE, `scripts/qf_merge/oauth_login.py`). No token is minted, so nothing is left
+behind. A run that takes longer than the hour fails with `Gitea HTTP 401`; run it again and it resumes. To end the
+token early: Gitea > Settings > Applications > Authorized OAuth2 Applications > Revoke `qf-cli`.
 
 ### Verify
 
@@ -76,7 +78,8 @@ It prints `ok` or `FAIL` for each item, then `CHECK PASSED` or `CHECK FAILED`:
 - sudo asks for a password (`sudo -n true` fails and `sudo -n -l` shows no `NOPASSWD`);
 - agent-bot has write on both repos;
 - approval-watch stops with rc 10 (retired at X3);
-- an info line saying whether the token `automation` still exists.
+- an info line saying whether revoke has run, and whether it proved the delete. (The browser sign-in can't list
+  your tokens: Gitea's token list needs a password login.)
 
 Every check is recorded in the journal with its time. Run it again after a sudo upgrade: a new package can bring
 `NOPASSWD` back.
@@ -89,21 +92,26 @@ bash ~/qfx3 revoke
 ```
 
 revoke is refused unless apply finished, checks have passed with no failure for at least 12 hours, and the last check
-is under an hour old. You type `REVOKE` to go on. It deletes the Gitea token `automation`, then lists the tokens again
-to prove it is gone. **This can't be undone.** Then it deletes the credential backup in
-`~/.local/state/quality-framework/qfx3/` and checks it is gone. Until revoke, that backup holds the stored credential
+is under an hour old. You delete the token yourself; the run proves it:
+
+1. It tests the stored credential that apply backed up: `GET /user` with it must work, and it prints the login (it
+   must be `bill`). If it already answers 401, it can't prove anything, so revoke stops and keeps the backup.
+2. It prints the step: open `https://gitea.home.arpa/user/settings/applications`, find `automation` under Access
+   Tokens, click Delete, confirm. There is no CLI way while your security keys are enrolled: Gitea's token API needs
+   a password login, which WebAuthn turns off.
+3. You type `DONE` (or `NO` to stop; nothing changes).
+4. It tests the stored credential again: it must answer 401 now. If it still works, revoke fails and keeps the backup.
+
+**Deleting the token can't be undone.** Only after the 401 does it delete the credential backup in
+`~/.local/state/quality-framework/qfx3/` and check it is gone. Until revoke, that backup holds the stored credential
 in plain text (mode 0600), and any process running as bill can read it, agent sessions included. Run revoke as soon
 as the 12 hours are up.
 
 To mint a replacement by hand, if something you rely on turns out to need it:
 
-- Browser: Gitea > Settings > Applications > Generate New Token, name `automation`.
-- CLI:
-
-```bash
-curl -u bill -H 'X-Gitea-OTP: <code>' -H 'Content-Type: application/json' -X POST \
-  https://gitea.home.arpa/api/v1/users/bill/tokens -d '{"name":"automation","scopes":["write:repository"]}'
-```
+- Browser: `https://gitea.home.arpa/user/settings/applications` > Generate New Token, name `automation`, pick the
+  scopes it needs.
+- CLI: none while your security keys are enrolled (same reason as above).
 
 ### Undo
 

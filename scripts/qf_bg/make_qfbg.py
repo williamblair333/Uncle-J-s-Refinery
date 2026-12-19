@@ -12,8 +12,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "qf_merge"))
 from make_qfmc import build  # noqa: E402  (the same clean-checkout + manifest checker as ~/qfmc)
 
 MANIFEST_FILES = (
+    "config/qf-oauth-client.txt",
     "docs/quality-framework/break_glass.py",
     "scripts/qf_bg/qfbg.py",
+    "scripts/qf_merge/oauth_login.py",
     "scripts/qf_merge/qfmc.py",
 )
 SCRIPT = "scripts/qf_bg/qfbg.py"

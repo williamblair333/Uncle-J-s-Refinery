@@ -44,7 +44,12 @@ class LoginError(RuntimeError):
 
 def client_id(root: Path) -> str:
     """The pinned client_id: the first non-comment line of config/qf-oauth-client.txt."""
-    for line in (Path(root) / CLIENT_FILE).read_text().splitlines():
+    return parse_client_id((Path(root) / CLIENT_FILE).read_text())
+
+
+def parse_client_id(text: str) -> str:
+    """Same, from the file's text: the wrappers pass the bytes they verified, never a second read of the file."""
+    for line in text.splitlines():
         value = line.partition("#")[0].strip()
         if value:
             if not _UUID.fullmatch(value):
@@ -127,7 +132,9 @@ def login(base_url: str, cid: str, out=print, timeout: float = TIMEOUT, open_bro
         if open_browser and os.path.exists(XDG_OPEN):
             subprocess.Popen([XDG_OPEN, url], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                              stderr=subprocess.DEVNULL, start_new_session=True)
-            out("(opened it with " + XDG_OPEN + ")")
+            # xdg-open's own exit says nothing about whether a tab appeared (the wrappers fix PATH, q131).
+            out("(asked " + XDG_OPEN + " to open it; if no browser tab appeared, open the URL yourself; "
+                "it waits 5 minutes)")
         else:
             out("(open that URL yourself; it waits 5 minutes)")
         if on_url:

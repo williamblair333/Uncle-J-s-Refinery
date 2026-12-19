@@ -21,7 +21,7 @@ python3 scripts/qf_merge/make_qfmc.py > ~/qfmc.new && chmod 700 ~/qfmc.new && mv
 ~/qfmc apply          # installs everything, leaves the timer off: "probe not run"
 ~/qfmc probe          # protected-file probe with the installed token; a pass writes probe.json
 ~/qfmc enable-timer   # starts the timer only if probe.json matches the installed token and qf_merge.py
-~/qfmc probe-and-enable   # probe, then enable-timer, in ONE login: one password, one code, one cleanup code
+~/qfmc probe-and-enable   # probe, then enable-timer, in ONE browser sign-in
 ~/qfmc check
 ```
 
@@ -105,7 +105,7 @@ verifying the new token. For a temporary pause create
 
    As bill, make sure `bill/qfmc-probe` exists: private, Actions off
    (`has_actions` false), created through `POST /admin/users/bill/repos`
-   (the session token has write:admin, not write:user). Its `main` rule has
+   (the admin route; it works with the sign-in's OAuth token). Its `main` rule has
    `protected_file_patterns` equal to qf-canary main's, `enable_merge_whitelist`
    true, `merge_whitelist_usernames` [bill], `enable_status_check` false and
    `required_approvals` 0; read it back. `check` fails when the copy drifts,
@@ -120,8 +120,9 @@ verifying the new token. For a temporary pause create
    the repo.
 
    Browser: Gitea > bill/qfmc-probe > Settings > Collaborators (add or remove
-   qf-merger) and > Branches (the rule). CLI: `curl -u bill -H 'X-Gitea-OTP: <code>'
-   -X DELETE https://gitea.home.arpa/api/v1/repos/bill/qfmc-probe/collaborators/qf-merger`.
+   qf-merger) and > Branches (the rule). CLI (a password login is refused while
+   your security keys are enrolled, so use a token you made in Settings > Applications):
+   `curl -H 'Authorization: token <T>' -X DELETE https://gitea.home.arpa/api/v1/repos/bill/qfmc-probe/collaborators/qf-merger`.
 
    As bill, create a fresh qfmc-probe-<unique stamp> branch from main of
    bill/qfmc-probe for each probe. Add .quality/qfmc-probe first, then on the
@@ -170,7 +171,10 @@ Entry points: `scripts/qf_merge/qf_merge.py` (scheduled by `scripts/qf_merge/dep
 
 ### Get inputs
 
-- Read access to the Gitea as bill (admin), and bill's Gitea password, typed at the hidden prompt.
+- Read access to the Gitea as bill (admin): a browser sign-in with your security key, approving the public app
+  `qf-cli` (client_id pinned in `config/qf-oauth-client.txt`). The run prints the URL and waits 5 minutes. The access
+  token expires in 1 hour and is never written anywhere; to end it early, Gitea > Settings > Applications >
+  Authorized OAuth2 Applications > Revoke `qf-cli`.
 - sudo on this host. The `ci-qfgate` user and `/var/lib/ci-qfgate` must already exist. On a fresh host `apply` fails without them, so create the account and its home first (the gate-runner setup does both). dma64 already has them.
 - The governed repo list (`config/qf-drift-repos.txt`) and the gate contexts (`config/qf-gate-contexts.txt`).
 

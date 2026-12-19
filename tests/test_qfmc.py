@@ -3,7 +3,6 @@ from types import SimpleNamespace
 import ast
 import base64
 import contextlib
-import getpass
 import io
 import json
 import os
@@ -19,6 +18,7 @@ import pytest
 from scripts.qf_merge import qfmc as q
 
 REAL_API = q.api  # captured before setUp patches q.api with the fake Gitea
+REAL_SUDO = q.sudo
 
 
 class RealTTY(unittest.TestCase):
@@ -70,71 +70,6 @@ class RealTTY(unittest.TestCase):
             os.close(slave)
 
 
-class TotpWindow(unittest.TestCase):
-    """12-18 12:34: both delete codes came within 14 s of the login code, inside one 30-s
-    TOTP window, and Gitea rejected them (401 x2); the admin session token stayed live."""
-
-    def run_cleanup(self, now, otp_at, replies, rejected=()):
-        clock = {"t": now}
-        sleeps, calls, written = [], [], []
-
-        class Tty:
-            def write(self, text):
-                written.append(text)
-
-            def flush(self):
-                pass
-
-            def readline(self):
-                return replies.pop(0) + "\n" if replies else ""
-
-            def __enter__(self):
-                return self
-
-            def __exit__(self, *args):
-                pass
-
-        def fake_sleep(seconds):
-            sleeps.append(seconds)
-            clock["t"] += seconds
-
-        def fake_api(auth, method, path, body=None, missing=False, probe=False, otp=None):
-            calls.append((clock["t"], otp))
-            if otp in rejected:
-                raise q.ApplyError("Gitea HTTP 401")
-
-        session = SimpleNamespace(id=7, name="qfmc-session-x", basic="Basic b",
-                                  otp_used=True, otp_at=otp_at)
-        with (patch.object(q, "open_tty", lambda path="/dev/tty": Tty()),
-              patch.object(q, "api", fake_api),
-              patch.object(q.time, "time", lambda: clock["t"]),
-              patch.object(q.time, "sleep", fake_sleep),
-              patch.object(q, "report", lambda *a: None)):
-            q.cleanup_session(session)
-        return sleeps, calls, "".join(written)
-
-    def test_second_code_waits_for_the_next_window(self):
-        # login code at 1005 (window 1005//30 = 33, ends 1020); now 1010 → wait to 1021 (1 s margin)
-        sleeps, calls, text = self.run_cleanup(now=1010.0, otp_at=1005.0, replies=["654321"])
-        assert sleeps == [11.0] and calls == [(1021.0, "654321")], (sleeps, calls)
-        assert "waiting 11 s for a new code" in text
-
-    def test_margin_kept_right_after_the_window_edge(self):
-        sleeps, calls, _ = self.run_cleanup(now=1020.2, otp_at=1005.0, replies=["654321"])
-        assert sleeps == [pytest.approx(0.8)] and calls[0][0] == pytest.approx(1021.0)
-
-    def test_no_wait_when_already_in_a_new_window(self):
-        sleeps, calls, _ = self.run_cleanup(now=1025.0, otp_at=1005.0, replies=["654321"])
-        assert sleeps == [] and calls == [(1025.0, "654321")]
-
-    def test_rejected_code_waits_again_before_the_retry(self):
-        sleeps, calls, text = self.run_cleanup(now=1025.0, otp_at=1005.0,
-                                               replies=["111111", "222222"], rejected={"111111"})
-        # code 1 entered at 1025 (window ends 1050) → retry asked at 1051
-        assert calls == [(1025.0, "111111"), (1051.0, "222222")], calls
-        assert sleeps == [26.0] and "code rejected" in text
-
-
 class Tests(unittest.TestCase):
     def replace(self, obj, name, value):
         change = patch.object(obj, name, value)
@@ -147,10 +82,10 @@ class Tests(unittest.TestCase):
         tmp_path = Path(directory.name)
         self.output = io.StringIO()
         self.enterContext(contextlib.redirect_stdout(self.output))
-        self.slept = []  # TOTP window waits are recorded, never really slept
+        self.slept = []  # probe retry waits are recorded, never really slept
 
         def bounded_sleep(seconds):
-            assert 0 < seconds <= q.TOTP_STEP + 1, seconds  # only a TOTP window wait may sleep
+            assert 0 < seconds <= 30, seconds
             self.slept.append(seconds)
 
         self.replace(q.time, "sleep", bounded_sleep)
@@ -161,8 +96,9 @@ class Tests(unittest.TestCase):
         self.real_authenticate = q.authenticate
         self.real_verify_admin = q.verify_admin
         self.replace(q, "verify_admin", lambda session: None)  # stubbed with authenticate below
-        self.replace(q, "authenticate",
-                     lambda: q.Session("token " + q.remember("admin-secret"), None, "test", None))
+        self.replace(q, "authenticate", lambda: q.Session("token " + q.remember("admin-secret")))
+        self.dumpable_off = []
+        self.replace(q, "no_dump", lambda: self.dumpable_off.append(True))   # never on the pytest process
         self.replace(q.secrets, "token_urlsafe", lambda n: "password-secret")
         f = SimpleNamespace(commands=[], requests=[], auth_requests=[], merged=False, tokens=[], bill_tokens=[],
                             files={}, trace=[], results=[], installs=[], default="main", bad=False, fail=None,
@@ -170,7 +106,11 @@ class Tests(unittest.TestCase):
                             merger_password="initial-merger-password", otp_enabled=True,
                             valid_otps={"111111", "222222", "333333"}, used_otps=set(),
                             session_tokens={"admin-secret": {"user": "bill", "is_admin": True,
-                                                             "scopes": ["write:admin", "write:repository", "read:user"]}},
+                                                             "scopes": ["write:admin", "write:repository", "read:user"]},
+                                            # the OAuth access token: Gitea gives the app's grant full scope
+                                            "bill-oauth-secret": {"user": "bill", "is_admin": True,
+                                                                  "scopes": ["write:admin", "write:repository",
+                                                                             "write:user"]}},
                             merger_token_values={})
         f.result = (405, "Changed protected files")
         f.rules = {}
@@ -233,9 +173,10 @@ class Tests(unittest.TestCase):
                 fail_http(401)
 
         def check_token_scope(auth, method, path):
-            if not auth.startswith("token "):
+            kind, _, value = auth.partition(" ")
+            if kind not in ("token", "Bearer"):
                 fail_http(401)
-            tok = f.session_tokens.get(auth[6:]) or f.merger_token_values.get(auth[6:])
+            tok = f.session_tokens.get(value) or f.merger_token_values.get(value)
             if tok is None:
                 fail_http(401)
             # No exemption for the merger's GET /user: real Gitea 28.4.0 answers 403 without
@@ -263,28 +204,10 @@ class Tests(unittest.TestCase):
             clean_path = path.split("?")[0]
             if clean_path.startswith("/users/") and (clean_path.endswith("/tokens") or "/tokens/" in clean_path):
                 target_user = clean_path.split("/")[2]
+                if target_user == "bill":   # WebAuthn on (12-19): Gitea refuses basic auth for bill, and an
+                    f.bill_tokens_touched = True   # OAuth token is refused here too (measured on 28.4.0)
+                    fail_http(401)
                 check_basic(auth, target_user)
-                if target_user == "bill" and f.otp_enabled:
-                    otp = kwargs.get("otp")
-                    if not otp or otp not in f.valid_otps or otp in f.used_otps:
-                        fail_http(401)
-                    f.used_otps.add(otp)
-                if target_user == "bill":
-                    if clean_path == "/users/bill/tokens" and method == "POST":
-                        f.bill_serial += 1
-                        sha1 = f"bill-session-secret-{f.bill_serial}"
-                        item = dict(id=f.bill_serial, name=body["name"])
-                        f.bill_tokens.append(item)
-                        f.session_tokens[sha1] = {"user": "bill", "is_admin": True, "scopes": list(body["scopes"])}
-                        return dict(item, sha1=sha1)
-                    if clean_path.startswith("/users/bill/tokens/") and method == "DELETE":
-                        tid = clean_path.split("/")[-1]
-                        match = next((t for t in f.bill_tokens if str(t["id"]) == tid), None)
-                        if match is None:
-                            fail_http(404)
-                        f.bill_tokens.remove(match)
-                        return True
-                    fail_http(404)
             else:
                 tok = check_token_scope(auth, method, clean_path)
             if path == "/user":
@@ -655,20 +578,16 @@ class Tests(unittest.TestCase):
         f = self.fake
         f.results = [(405, "Changed protected files"), (405, "Changed protected files")]
         assert q.main([]) == 0
-        calls = {"login": 0, "cleanup": 0}
-        login, cleanup = q.authenticate, q.cleanup_session
+        calls = {"login": 0}
+        login = q.authenticate
 
         def counted_login():
             calls["login"] += 1
             return login()
 
-        def counted_cleanup(session):
-            calls["cleanup"] += 1
-            return cleanup(session)
-
-        with patch.object(q, "authenticate", counted_login), patch.object(q, "cleanup_session", counted_cleanup):
+        with patch.object(q, "authenticate", counted_login):
             assert q.main(["probe-and-enable"]) == 0
-        assert calls == {"login": 1, "cleanup": 1}, "one password + code at login, one code at cleanup"
+        assert calls == {"login": 1}, "one browser sign-in for probe + enable"
         assert f.trace.count("enable") == 1
 
     def test_probe_and_enable_does_not_enable_after_a_failed_probe(self):
@@ -1215,65 +1134,38 @@ class Tests(unittest.TestCase):
                     assert journal.index("password rotated") < journal.index("token minted")
                     assert "token revoked" in out and "timer left off" in out
 
-    def run_with_tty(self, argv, lines, password="bill-pw-secret", verify=None):
-        tty_lines = list(lines)
-        prompts = []
+    def run_with_oauth(self, argv, token="bill-oauth-secret", verify=None, error=None):
+        """main() with the real authenticate() and a fake oauth_login module in its place (the browser is the fake)."""
+        logins = []
 
-        class FakeTTY:
-            def write(self, text):
-                prompts.append(text)
-                return len(text)
+        def login(url, cid, out=print, **kwargs):
+            assert self.dumpable_off, "dumpable is turned off before the sign-in"
+            logins.append((url, cid))
+            out("Sign in to Gitea in your browser (use your security key) and approve qf-cli:\n  "
+                + url + "/login/oauth/authorize?state=s")
+            if error:
+                raise error
+            return token
 
-            def flush(self):
-                pass
-
-            def readline(self):
-                return (tty_lines.pop(0) + "\n") if tty_lines else ""
-
-            def __enter__(self):
-                return self
-
-            def __exit__(self, *args):
-                pass
-
-        tty = FakeTTY()
-
-        def fake_open_tty(path="/dev/tty"):
-            assert path == "/dev/tty"
-            return tty
-
-        def fake_getpass(prompt, stream=None):
-            if stream is not None:
-                stream.write(prompt)
-            return password
-
+        fake = SimpleNamespace(login=login, bearer=lambda t: "Bearer " + t,
+                               parse_client_id=lambda text: text.strip())
         with (patch.object(q, "authenticate", self.real_authenticate),
               patch.object(q, "verify_admin", verify or self.real_verify_admin),
-              patch.object(q, "open_tty", fake_open_tty),
-              patch.object(getpass, "getpass", fake_getpass)):
+              patch.dict(q._oauth, {"module": fake, "client_id": "cid-1"})):
             rc = q.main(argv)
-        return rc, prompts
+        return rc, logins
 
-    def test_otp_apply_happy_path(self):
+    def test_oauth_apply_happy_path(self):
         f = self.fake
-        rc, prompts = self.run_with_tty(["apply"], ["111111", "222222"])
+        rc, logins = self.run_with_oauth(["apply"])
         assert rc == 0
-        assert "bill TOTP code (6 digits; Enter if 2FA is off): " in prompts
-        assert any("bill TOTP code to delete session token qfmc-session-" in p for p in prompts)
-        bill_calls = [(a, m, p, b, otp) for a, m, p, b, otp in f.auth_requests if p.startswith("/users/bill/tokens")]
-        assert len(bill_calls) == 2
-        assert bill_calls[0][0].startswith("Basic ") and bill_calls[0][1:3] == ("POST", "/users/bill/tokens")
-        assert bill_calls[0][4] == "111111"
-        assert bill_calls[0][3]["scopes"] == ["write:admin", "write:repository", "read:user"]
-        first_session_idx = next(i for i, (a, _, _, _, _) in enumerate(f.auth_requests)
-                                 if a == "token bill-session-secret-1")
-        bill_post_idx = next(i for i, (_, m, p, _, _) in enumerate(f.auth_requests)
-                             if m == "POST" and p == "/users/bill/tokens")
-        assert bill_post_idx < first_session_idx
-        assert bill_calls[1][0].startswith("Basic ") and bill_calls[1][1:3] == ("DELETE", "/users/bill/tokens/1")
-        assert bill_calls[1][4] == "222222"
-        assert not f.bill_tokens
-        assert "session token deleted" in self.output.getvalue()
+        assert logins == [(q.URL, "cid-1")], "one browser sign-in per run"
+        assert not getattr(f, "bill_tokens_touched", False), "no bill session token is minted or deleted"
+        assert all(a == "Bearer bill-oauth-secret" for a, _, p, _, _ in f.auth_requests
+                   if not p.startswith(q.TOKENS) and a.split(" ", 1)[1] != "token-secret")
+        assert self.dumpable_off, "dumpable off before the sign-in"
+        out = self.output.getvalue()
+        assert "bill-oauth-secret" not in out and "session token" not in out
         merger_calls = [(a, m, p) for a, m, p, _, _ in f.auth_requests if p.startswith(q.TOKENS)]
         assert merger_calls
         for a, _, _ in merger_calls:
@@ -1281,145 +1173,101 @@ class Tests(unittest.TestCase):
             user = base64.b64decode(a[6:]).decode().split(":", 1)[0]
             assert user == q.USER
 
-    def test_otp_rollback_with_existing_merger_rotates_and_revokes(self):
+    def test_oauth_rollback_with_existing_merger_rotates_and_revokes(self):
         f = self.fake
         assert q.main([]) == 0
         f.auth_requests.clear()
-        rc, _ = self.run_with_tty(["rollback"], ["111111", "222222"])
+        rc, _ = self.run_with_oauth(["rollback"])
         assert rc == 0
         assert not f.tokens
         patches = [(a, p) for a, m, p, _, _ in f.auth_requests
                    if m == "PATCH" and p == "/admin/users/" + q.USER]
-        assert len(patches) == 1 and patches[0][0] == "token bill-session-secret-1"
+        assert len(patches) == 1 and patches[0][0] == "Bearer bill-oauth-secret"
         merger_calls = [(a, m, p) for a, m, p, _, _ in f.auth_requests if p.startswith(q.TOKENS)]
         assert merger_calls and all(a.startswith("Basic ") for a, _, _ in merger_calls)
         assert "rotate password" in self.output.getvalue()
         assert "password-secret" not in self.output.getvalue()
 
-    def test_otp_rollback_with_no_merger_account(self):
+    def test_oauth_rollback_with_no_merger_account(self):
         f = self.fake
         f.existing = False
-        rc, _ = self.run_with_tty(["rollback"], ["111111", "222222"])
+        rc, _ = self.run_with_oauth(["rollback"])
         assert rc == 0
         assert "nothing installed" in self.output.getvalue()
         assert not any(p == "/admin/users/" + q.USER for _, _, p, _, _ in f.auth_requests)
         assert not any(p.startswith(q.TOKENS) for _, _, p, _, _ in f.auth_requests)
 
-    def test_otp_2fa_off_enter_works_without_header(self):
+    def test_oauth_no_sign_in_fails_cleanly_nothing_changed(self):
         f = self.fake
-        f.otp_enabled = False
-        rc, prompts = self.run_with_tty(["apply"], [""])
-        assert rc == 0
-        bill_posts = [(a, otp) for a, m, p, _, otp in f.auth_requests
-                      if m == "POST" and p == "/users/bill/tokens"]
-        assert bill_posts and bill_posts[0][1] is None
-        # 2FA off: the session token is deleted without a second prompt (agy r1 MED)
-        assert not f.bill_tokens and "session token deleted" in self.output.getvalue()
-        assert sum("TOTP code" in p for p in prompts) == 1
 
-    def test_otp_eof_at_prompt_cancels(self):
-        f = self.fake
-        rc, _ = self.run_with_tty(["apply"], [])  # no input: readline returns "" (EOF)
+        class LoginError(RuntimeError):
+            pass
+
+        rc, _ = self.run_with_oauth(["apply"], error=LoginError("no sign-in within 5 minutes"))
         assert rc == 1
         assert "Failed: authenticate" in self.output.getvalue()
-        assert not f.bill_tokens and not f.commands
+        assert not f.commands and not f.files and not f.requests
 
-    def test_otp_bad_code_clean_failure_nothing_changed(self):
-        f = self.fake
-        rc, _ = self.run_with_tty(["apply"], ["999999"])
-        assert rc == 1
-        out = self.output.getvalue()
-        assert "Failed: authenticate" in out
-        assert not f.commands and not f.files and not f.bill_tokens
-        self.output.seek(0)
-        self.output.truncate()
-        rc2, prompts = self.run_with_tty(["apply"], ["abc", "12345", "1234567", "bad"])
-        assert rc2 == 1
-        assert "Failed: authenticate" in self.output.getvalue()
-        assert sum("bill TOTP code" in p for p in prompts) == 3  # spec: up to 3 tries
-        assert not f.commands and not f.files
-
-    def test_otp_replayed_code_rejected(self):
-        f = self.fake
-        rc, prompts = self.run_with_tty(["apply"], ["111111", "111111", "222222"])
-        assert rc == 0
-        assert sum("delete session token" in p for p in prompts) == 2
-        assert "session token deleted" in self.output.getvalue()
-        assert not f.bill_tokens
-        self.output.seek(0)
-        self.output.truncate()
-        rc2, _ = self.run_with_tty(["apply"], ["111111"])
-        assert rc2 == 1
-        assert "Failed: authenticate" in self.output.getvalue()
-
-    def test_otp_skipped_delete_prints_warn_and_keeps_rc(self):
-        f = self.fake
-        rc, _ = self.run_with_tty(["apply"], ["111111", ""])
-        assert rc == 0
-        assert len(f.bill_tokens) == 1
-        name = f.bill_tokens[0]["name"]
-        out = self.output.getvalue()
-        expected = (
-            f"WARN session token {name} still live, delete it:\n"
-            f"  browser: Gitea > Settings > Applications > Access Tokens > delete {name}\n"
-            f"  CLI: curl -u bill -H 'X-Gitea-OTP: <code>' -X DELETE {q.URL}/api/v1/users/bill/tokens/{name}"
-        )
-        assert expected in out
-        assert "bill-session-secret" not in out
-
-    def test_otp_failed_admin_check_still_deletes_session_token(self):
-        # A token minted before the admin check must still be cleaned up (review fix).
+    def test_oauth_not_admin_stops_before_any_change(self):
         f = self.fake
 
         def not_admin(session):
             raise RuntimeError
 
-        rc, _ = self.run_with_tty(["apply"], ["111111", "222222"], verify=not_admin)
+        rc, _ = self.run_with_oauth(["apply"], verify=not_admin)
         assert rc == 1
-        assert not f.bill_tokens
-        assert "session token deleted" in self.output.getvalue()
+        assert not f.commands and not f.files
 
-    def test_otp_ctrl_c_at_delete_prompt_still_warns(self):
+    def test_authenticate_refuses_without_the_pinned_module(self):
+        with (patch.object(q, "authenticate", self.real_authenticate), patch.dict(q._oauth, clear=True)):
+            with pytest.raises(RuntimeError, match="not loaded"):
+                q.authenticate()
+
+    def test_use_pinned_compiles_oauth_login_from_the_given_bytes_only(self):
+        root = Path(__file__).resolve().parents[1]
+        pinned = {q.OAUTH: (root / q.OAUTH).read_bytes() + b"\nMARK = 'from pinned bytes'\n",
+                  # not the id on disk: a read of config/qf-oauth-client.txt would fail this test
+                  q.CLIENT: b"# comment\n00000000-1111-2222-3333-444444444444\n"}
+        with patch.dict(q._oauth, clear=True):
+            module = q.use_pinned(pinned, root)
+            assert module.MARK == "from pinned bytes"
+            assert q._oauth["client_id"] == "00000000-1111-2222-3333-444444444444"
+        for missing in (q.OAUTH, q.CLIENT):
+            with patch.dict(q._oauth, clear=True), pytest.raises(RuntimeError, match="not pinned"):
+                q.use_pinned({k: v for k, v in pinned.items() if k != missing}, root)
+
+    def test_sudo_is_called_by_absolute_path(self):
+        # q131: ~/.local/bin is first on Debian's PATH; a fake sudo there must never run.
+        seen = []
+        with patch.object(q.subprocess, "run", lambda argv, **kw: seen.append(argv)):
+            REAL_SUDO("true")
+        assert seen == [["/usr/bin/sudo", "true"]]
+
+    def test_running_qfmc_py_directly_is_refused(self):
+        import subprocess
+        import sys
+        out = subprocess.run([sys.executable, "-I", str(Path(q.__file__))], capture_output=True, text=True)
+        assert out.returncode != 0 and "pinned wrapper" in out.stderr
+
+    def test_oauth_token_never_leaks_to_stdout_state_or_journal(self):
         f = self.fake
-        real_read = q.read_totp
-        calls = []
-
-        def read(tty, prompt):
-            calls.append(prompt)
-            if len(calls) == 2:
-                raise KeyboardInterrupt
-            return real_read(tty, prompt)
-
-        self.replace(q, "read_totp", read)
-        rc, _ = self.run_with_tty(["apply"], ["111111"])
-        assert rc == 0
-        assert len(f.bill_tokens) == 1
-        assert f"WARN session token {f.bill_tokens[0]['name']} still live" in self.output.getvalue()
-
-    def test_otp_token_never_leaks_to_stdout_state_or_journal(self):
-        f = self.fake
-        rc, _ = self.run_with_tty(["apply"], ["111111", "222222"])
+        rc, _ = self.run_with_oauth(["apply"])
         assert rc == 0
         out = self.output.getvalue()
         state_dump = repr(f.files)
-        assert "bill-session-secret" not in out + state_dump
-        assert "bill-pw-secret" not in out + state_dump
+        assert "bill-oauth-secret" not in out + state_dump
+        assert not q._secrets, "main() forgets every secret at the end"
 
-    def test_otp_minimal_scopes(self):
+    def test_apply_needs_every_scope_it_uses(self):
+        # The fake enforces scopes; a token missing any one of them fails apply with 403 (12-18 12:34).
         f = self.fake
-        rc, _ = self.run_with_tty(["apply"], ["111111", "222222"])
-        assert rc == 0
-        f.files.clear()
-        f.used_otps.clear()
         for missing_scope in ("read:user", "write:admin", "write:repository"):
             f.files.clear()
-            f.used_otps.clear()
             f.session_tokens["limited"] = {
                 "user": "bill", "is_admin": True,
                 "scopes": [s for s in ("write:admin", "write:repository", "read:user") if s != missing_scope],
             }
-            with patch.object(q, "authenticate",
-                              lambda: q.Session("token limited", None, "limited", None)):
+            with patch.object(q, "authenticate", lambda: q.Session("token limited")):
                 assert q.main(["apply"]) == 1
             assert "403" in self.output.getvalue()
 

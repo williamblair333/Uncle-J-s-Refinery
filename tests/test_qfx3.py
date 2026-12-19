@@ -36,8 +36,7 @@ def test_a_step_3_cut_off_mid_run_is_journaled_and_undone(tmp_path, monkeypatch,
     could not find the backups. The run dir is journaled before the first install; undo uses it."""
     monkeypatch.setattr(qfx3.Path, "home", lambda: tmp_path)
     monkeypatch.setattr(qfx3, "preflight", lambda home: None)
-    monkeypatch.setattr(qfx3, "login", lambda q, tty: (None, [], None))
-    monkeypatch.setattr(qfx3, "end_session", lambda q, session: None)
+    monkeypatch.setattr(qfx3, "login", lambda q: None)   # step 1 is done already; nothing uses the session
     q = type("Q", (), {"report": staticmethod(print), "stamp": staticmethod(lambda: "20261219"),
                        "_secrets": set(), "ApplyError": RuntimeError})
     undone = []
@@ -67,6 +66,47 @@ def test_a_step_3_cut_off_mid_run_is_journaled_and_undone(tmp_path, monkeypatch,
     assert "sudoers MAY be modified" in capsys.readouterr().out
     assert qfx3.mode_undo(q, cs, Se, qfx3.Journal(qfx3.state_dir() / "journal.json"), lambda: _Tty()) == 0
     assert undone == ["/var/backups/qfx3/20261219T1"]
+
+
+@pytest.mark.parametrize("before", [500, 502, 429, 302])
+def test_revoke_before_check_needs_a_live_answer_not_any_non_401(tmp_path, before, capsys):
+    """Review 12-19: a 5xx/429/redirect before the delete counted as "works"; a dead credential then "passed" with the
+    401 after William's DONE and the backup was deleted. Only 200 (or 403) shows the credential is live."""
+    import json
+    import time as _time
+
+    class ApplyError(RuntimeError):
+        pass
+
+    answers = [before, 401]
+
+    def api(auth, method, path, *a, **k):
+        status = answers.pop(0)
+        if status == 200:
+            return {"login": "bill"}
+        raise ApplyError(f"Gitea HTTP {status}")
+
+    q = type("Q", (), {"report": staticmethod(print), "remember": staticmethod(lambda s: s), "api": staticmethod(api),
+                       "ApplyError": ApplyError})
+    backup = tmp_path / "credential-backup.json"
+    backup.write_text(json.dumps([{"host": "gitea.home.arpa", "password": "dead-credential"}]))
+    now = _time.time()
+    journal = qfx3.Journal(tmp_path / "journal.json")
+    journal.data.update(applied=1.0, checks=[{"at": now - 13 * 3600, "ok": True}, {"at": now - 60, "ok": True}])
+    journal.data["steps"]["credential"] = {"removed": ["gitea.home.arpa"], "backup": str(backup)}
+    journal.save()
+    class Done(_Tty):   # William types DONE without deleting anything
+        def readline(self):
+            return "DONE\n"
+
+    with pytest.raises(qfx3.Refused, match=f"answered {before}"):
+        qfx3.mode_revoke(q, journal, lambda: Done(), now)
+    assert backup.exists() and not qfx3.Journal(tmp_path / "journal.json").data.get("revoked")
+    assert "dead-credential" not in capsys.readouterr().out
+    # An unreadable backup is a clear refusal, not a traceback.
+    backup.write_text("not json")
+    with pytest.raises(qfx3.Refused, match="can't read the credential backup"):
+        qfx3.mode_revoke(q, journal, lambda: _Tty(), now)
 
 
 @pytest.fixture

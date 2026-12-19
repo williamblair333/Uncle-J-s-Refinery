@@ -1,21 +1,20 @@
 """Interactive bootstrap. Run through the reviewed qfmc wrapper."""
 import argparse
 import base64
+import ctypes
 import datetime
-import getpass
 import hashlib
 import io
 import json
-import math
 import os
 from pathlib import Path
 import pwd
 import secrets
 import subprocess
 import time
+import types
 import urllib.error
 import urllib.request
-import warnings
 
 HERE = Path(__file__).resolve().parent
 CONFIG = HERE.parents[1] / "config"
@@ -50,7 +49,9 @@ def report(*parts):
     text = " ".join(map(str, parts))
     for value in sorted(_secrets, key=len, reverse=True):
         text = text.replace(value, "[redacted]")
-    print(text)
+    # flush: stdout is the wrapper's tee pipe (block-buffered), and the sign-in URL must reach William while the
+    # login waits for him (12-19, the pty test saw nothing until the 5-minute timeout).
+    print(text, flush=True)
 
 
 def stamp():
@@ -97,35 +98,60 @@ def api(auth, method, path, body=None, missing=False, probe=False, otp=None):
         return json.loads(raw) if raw else True
 
 
+SUDO = "/usr/bin/sudo"   # absolute: Debian puts ~/.local/bin first on PATH, where an agent could drop a fake (q131)
+
+
 def sudo(*args, data=None, optional=False):
-    return subprocess.run(["sudo", *args], input=data, capture_output=True,
+    return subprocess.run([SUDO, *args], input=data, capture_output=True,
                           check=not optional)
 
 
+PR_SET_DUMPABLE = 4
+
+
+def no_dump():
+    """Agent sessions run as bill: with dumpable off they can't ptrace this process or read /proc/<pid>/mem, where the
+    login token lives. Same as qfbg/qfx3; it matters more since 12-19, as the OAuth token can't be deleted at the end."""
+    libc = ctypes.CDLL(None, use_errno=True)
+    if libc.prctl(PR_SET_DUMPABLE, 0, 0, 0, 0) != 0:
+        raise OSError(ctypes.get_errno(), "prctl(PR_SET_DUMPABLE)")
+
+
 class Session:
-    def __init__(self, auth, token_id, name, basic_auth):
+    """bill's login: an Authorization header value. Nothing is minted, so there is nothing to delete afterwards."""
+
+    def __init__(self, auth):
         self.auth = auth
-        self.id = token_id
-        self.name = name
-        self.basic = basic_auth
-        self.otp_used = True
-        self.otp_at = None  # time.time() when the login code was accepted
 
 
-TOTP_STEP = 30  # Gitea TOTP period; windows are aligned to Unix time (RFC 6238)
+# ---- bill's login after WebAuthn (12-19): browser OAuth2 PKCE through oauth_login.py --------------------------------
+
+OAUTH = "scripts/qf_merge/oauth_login.py"
+CLIENT = "config/qf-oauth-client.txt"
+_oauth = {}   # "module" and "client_id", set by use_pinned() from the bytes a wrapper verified
 
 
-def wait_new_window(tty, used_at):
-    """Sleep until the TOTP window after the one a code was used in: Gitea rejects a code reused
-    in its window (12-18 12:34: two delete codes within 14 s of the login code, both 401)."""
-    if used_at is None:
-        return
-    start = (int(used_at) // TOTP_STEP + 1) * TOTP_STEP
-    wait = start + 1 - time.time()  # 1 s margin past the window edge for clock skew
-    if wait > 0:
-        tty.write(f"waiting {math.ceil(wait)} s for a new code (Gitea rejects a code used twice)\n")
-        tty.flush()
-        time.sleep(wait)
+def use_pinned(pinned, root=None):
+    """Compile oauth_login.py and read the client_id from the wrapper's verified bytes; nothing is read from disk."""
+    for rel in (OAUTH, CLIENT):
+        if rel not in pinned:
+            raise RuntimeError(rel + " is not pinned; rebuild the wrapper")
+    module = types.ModuleType("oauth_login")
+    module.__file__ = str(Path(root or HERE.parents[1]) / OAUTH)
+    exec(compile(pinned[OAUTH], module.__file__, "exec"), module.__dict__)
+    _oauth["module"] = module
+    _oauth["client_id"] = module.parse_client_id(pinned[CLIENT].decode())
+    return module
+
+
+def authenticate():
+    """William signs in in his browser with his security key and approves qf-cli; the access token expires in 1 h.
+    Gitea refuses basic auth for bill since WebAuthn, so no password, TOTP or session token is involved any more."""
+    if "module" not in _oauth:
+        raise RuntimeError("oauth_login is not loaded (run through the pinned wrapper)")
+    oauth = _oauth["module"]
+    token = remember(oauth.login(URL, _oauth["client_id"], out=report))
+    return Session(oauth.bearer(token))
 
 
 def open_tty(path="/dev/tty"):
@@ -142,37 +168,6 @@ def open_tty(path="/dev/tty"):
     except BaseException:
         raw.close()
         raise
-
-
-def read_totp(tty, prompt):
-    for _ in range(3):
-        tty.write(prompt)
-        tty.flush()
-        raw = tty.readline()
-        if raw == "":  # EOF (Ctrl-D) cancels; Enter is "\n"
-            raise RuntimeError
-        code = raw.rstrip("\r\n")
-        if code == "" or (len(code) == 6 and code.isascii() and code.isdigit()):
-            return code
-    raise RuntimeError
-
-
-def authenticate():
-    with warnings.catch_warnings(), open_tty() as tty:
-        warnings.simplefilter("error", getpass.GetPassWarning)
-        password = remember(getpass.getpass("bill Gitea password: ", stream=tty))
-        code = read_totp(tty, "bill TOTP code (6 digits; Enter if 2FA is off): ")
-    basic_auth = basic("bill", password)
-    name = "qfmc-session-" + stamp()
-    item = api(basic_auth, "POST", "/users/bill/tokens",
-               {"name": name, "scopes": ["write:admin", "write:repository", "read:user"]},
-               otp=code or None)
-    sha1 = remember(item["sha1"])
-    # Returned before any further check, so main() always owns (and deletes) a minted token.
-    session = Session("token " + sha1, item["id"], name, basic_auth)
-    session.otp_used = bool(code)
-    session.otp_at = time.time() if code else None
-    return session
 
 
 def verify_admin(session):
@@ -1003,39 +998,6 @@ def apply_failure(auth, journal, error):
     return 1
 
 
-def cleanup_session(session):
-    if session is None or session.id is None:
-        return
-    prompt = f"bill TOTP code to delete session token {session.name} (Enter to skip): "
-    try:
-        if not session.otp_used:  # 2FA off: no second code needed
-            api(session.basic, "DELETE", f"/users/bill/tokens/{session.id}")
-            report("session token deleted")
-            return
-        with open_tty() as tty:
-            used_at = getattr(session, "otp_at", None)
-            for attempt in range(2):
-                wait_new_window(tty, used_at)
-                code = read_totp(tty, prompt)
-                if not code:
-                    break
-                used_at = time.time()
-                try:
-                    api(session.basic, "DELETE", f"/users/bill/tokens/{session.id}", otp=code)
-                    report("session token deleted")
-                    return
-                except ApplyError as exc:
-                    if attempt == 0 and str(exc) == "Gitea HTTP 401":
-                        tty.write("code rejected (already used or expired)\n")
-                        continue
-                    raise
-    except BaseException:  # incl. Ctrl-C at the prompt: still print the WARN block
-        pass
-    report(f"WARN session token {session.name} still live, delete it:")
-    report(f"  browser: Gitea > Settings > Applications > Access Tokens > delete {session.name}")
-    report(f"  CLI: curl -u bill -H 'X-Gitea-OTP: <code>' -X DELETE {URL}/api/v1/users/bill/tokens/{session.name}")
-
-
 def main(argv=None):
     parser = argparse.ArgumentParser()
     parser.add_argument("mode", nargs="?", default="apply",
@@ -1051,13 +1013,14 @@ def main(argv=None):
         if mode == "enable-timer":  # no Gitea call: trusts only PROOF and the installed files
             return enable_timer(journal)
         journal.step = "authenticate"
+        no_dump()
         session = authenticate()
         verify_admin(session)
         if mode == "probe":
             return run_probe(session.auth, journal)
         if mode == "probe-and-enable":
-            # One session (12-19, William: "takes too long"): one password, one login code, one cleanup code,
-            # instead of two runs with a login and a cleanup each. enable_timer still trusts only PROOF.
+            # One session (12-19, William: "takes too long"): one browser sign-in instead of two runs with a login
+            # each. enable_timer still trusts only PROOF.
             run_probe(session.auth, journal)
             return enable_timer(journal)
         return execute(mode, session.auth, journal)
@@ -1067,11 +1030,13 @@ def main(argv=None):
         report("QFMC operation failed")
         return 1
     finally:
-        try:
-            cleanup_session(session)
-        finally:
-            _secrets.clear()
+        # The access token can't be deleted through the API; it expires 1 h after the sign-in.
+        _secrets.clear()
 
 
 if __name__ == "__main__":
+    PINNED = globals().get("PINNED")
+    if not isinstance(PINNED, dict):
+        raise SystemExit("qfmc: run it through ~/qfmc (the pinned wrapper), not from the working tree")
+    use_pinned(PINNED)
     raise SystemExit(main())
