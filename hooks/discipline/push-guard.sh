@@ -54,6 +54,8 @@
 #
 # ── STILL NOT BLOCKED ────────────────────────────────────────────────────────
 #   git push origin main:refs/heads/backup   · pushes main TO backup; main unchanged
+#   git push origin HEAD:refs/for/main       · AGit: opens/updates a PR, never writes main
+#     (static tokens only; `refs/for/main$(x)` still blocks)
 #
 # ── RESIDUAL (text matching cannot see these; accepted, not a sandbox) ───────
 #   git push origin "$(git branch --show-current)" while ON main
@@ -157,16 +159,30 @@ GIT_OPTS_WITH_VALUE = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "-
 PROTECTED = {"main", "master", "production"}
 
 
-def protected_ref(token):
+AGIT_PREFIX = "refs/for/"
+
+
+def protected_ref(token, agit_ok=True):
     """QF q92: the token's DESTINATION is a protected branch. A refspec `src:dst`
     is judged by dst (`:main` deletes main; `main:refs/heads/backup` doesn't touch
     it). The last `/` component must BE the name: `refs/heads/main` and `+main` match,
     `qf/q91-prepush-origin-main`, `restore/main-reland` and `main2` don't. Until
     2026-12-14 any non-word character split a ref, so a branch ending in `-main` read
-    as main."""
+    as main.
+
+    AGit (2026-12-19): a destination under `refs/for/` (`HEAD:refs/for/main`) asks
+    Gitea to open or update a PR against main; it never writes refs/heads/main, so
+    it is not a protected push. The exemption is exact (lower-case `refs/for/`, as
+    git and Gitea spell it) and only for a fully static token: a word with any
+    run-time part (`refs/for/main$(x)`, `$X`) could expand to `…:refs/heads/main`,
+    so it keeps the last-component rule (unknown means block). Callers pass
+    agit_ok=False when the token is a static() reduction of such a word."""
     t = token.lstrip("+")
     if ":" in t:
         t = t.rsplit(":", 1)[1]
+    if agit_ok and t.startswith(AGIT_PREFIX) and len(t) > len(AGIT_PREFIX) \
+            and DYN not in token and "$" not in token and "`" not in token:
+        return False
     return t.replace("\\", "/").rsplit("/", 1)[-1].lower() in PROTECTED
 SHELLS = {"sh", "bash", "zsh", "dash", "ksh", "ash", "mksh", "yash", "fish", "busybox"}
 INTERPRETERS = {"python", "python2", "python3", "perl", "ruby", "node", "php", "pwsh", "powershell"}
@@ -476,7 +492,8 @@ def pushes_protected(words, cwd=None):
     tail = [False] * (len(words) + 1)
     for i in range(len(words) - 1, -1, -1):
         t = words[i]
-        tail[i] = tail[i + 1] or protected_ref(t) or protected_ref(static(t))
+        st_t = static(t)
+        tail[i] = tail[i + 1] or protected_ref(t) or protected_ref(st_t, agit_ok=(st_t == t))
     implicit_checked = False
     for j, w in enumerate(words):
         if not (base(w) == "git" or dynamic(w)):
