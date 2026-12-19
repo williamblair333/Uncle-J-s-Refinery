@@ -73,8 +73,10 @@ class Tests(unittest.TestCase):
                 assert path.endswith("/merge")
                 f.posts.append(body)
                 return f.code, {"message": "protected " + SECRET}
-            if path.endswith("/branch_protections/main"):
-                return (404, {}) if f.protection is None else (200, f.protection)
+            # qf-merger is write-only: Gitea answers 403 on /branch_protections (admin), so it must never be asked.
+            assert "/branch_protections" not in path
+            if path.endswith("/branches/main"):
+                return 200, {"name": "main", "protected": f.protection is not None, **(f.protection or {})}
             if path.endswith("?ref=main"):
                 assert path.endswith("/contents/.quality/tier?ref=main")
                 if not f.level:
@@ -244,11 +246,12 @@ class Tests(unittest.TestCase):
         self.assert_limit(409)
 
 
-    def test_no_configured_contexts_skip(self):
+    def test_no_configured_contexts_all_success_merges(self):
+        # 2A (X3/X5, William 12-18): an empty required set merges tool/sketch when every status on the head is green.
         fake = self.fake
         m.CONTEXTS.write_text("")
-        assert m.main() == 0 and not fake.posts
-        assert "no required gates" in self.output.getvalue()
+        assert m.main() == 0 and len(fake.posts) == 1
+        assert "merged gates passed" in self.output.getvalue()
 
     def test_token_never_in_stdout_log_exception(self):
         fake = self.fake
@@ -362,28 +365,104 @@ class Tests(unittest.TestCase):
         f.statuses = [dict(id=i, context=ctx, status="success") for i, ctx in enumerate(contexts, 1)]
         assert m.main() == 0 and len(f.posts) == 1
 
-    def test_empty_required_set_skipped(self):
+    def test_empty_set_pending_status_skipped(self):
         f = self.fake
         m.CONTEXTS.write_text("")
         f.protection = {"enable_status_check": True, "status_check_contexts": []}
+        f.statuses.append(dict(id=2, context="ci / test", status="pending"))
         assert m.main() == 0 and not f.posts
-        assert "no required gates" in self.output.getvalue()
+        assert "skip no required gates: ci / test pending" in self.output.getvalue()
+
+    def test_empty_set_latest_failure_skipped(self):
+        f = self.fake
+        m.CONTEXTS.write_text("")
+        f.statuses.append(dict(id=2, context="Gate / test", status="failure", created_at="2026-12-18T10:00:00Z"))
+        assert m.main() == 0 and not f.posts
+        assert "skip no required gates: Gate / test failure" in self.output.getvalue()
+
+    def test_empty_set_error_status_skipped(self):
+        f = self.fake
+        m.CONTEXTS.write_text("")
+        f.statuses = [dict(id=1, context="ci / x", status="error")]
+        assert m.main() == 0 and not f.posts
+
+    def test_empty_set_no_status_fresh_pr_waits(self):
+        f = self.fake
+        m.CONTEXTS.write_text("")
+        f.statuses = []
+        now = datetime.datetime.now(datetime.timezone.utc)
+        f.pr["updated_at"] = (now - datetime.timedelta(minutes=5)).isoformat()
+        assert m.main() == 0 and not f.posts
+        assert "skip no required gates: quiet period" in self.output.getvalue()
+
+    def test_null_statuses_with_zero_total_is_empty(self):
+        # Real Gitea 28.4.0 shape for a commit with no statuses.
+        f = self.fake
+        m.CONTEXTS.write_text("")
+        f.statuses = []
+        real = m.http
+        def null_rows(token, method, path, body=None):
+            code, data = real(token, method, path, body)
+            if "/status?" in path:
+                data = dict(data, statuses=None)
+            return code, data
+        self.replace(m, "http", null_rows)
+        assert m.main() == 0 and not f.posts
+        assert "skip no required gates: quiet period" in self.output.getvalue()
+
+    def test_null_statuses_with_nonzero_total_is_error(self):
+        f = self.fake
+        f.total = 3
+        real = m.http
+        def null_rows(token, method, path, body=None):
+            code, data = real(token, method, path, body)
+            if "/status?" in path:
+                data = dict(data, statuses=None)
+            return code, data
+        self.replace(m, "http", null_rows)
+        assert m.main() != 0 and not f.posts
+
+    def test_empty_set_no_status_missing_updated_at_waits(self):
+        f = self.fake
+        m.CONTEXTS.write_text("")
+        f.statuses = []
+        assert m.main() == 0 and not f.posts
+        assert "skip no required gates: quiet period" in self.output.getvalue()
+
+    def test_empty_set_no_status_quiet_pr_merges(self):
+        f = self.fake
+        m.CONTEXTS.write_text("")
+        f.statuses = []
+        now = datetime.datetime.now(datetime.timezone.utc)
+        f.pr["updated_at"] = (now - datetime.timedelta(minutes=m.QUIET_MINUTES + 1)).isoformat()
+        assert m.main() == 0 and len(f.posts) == 1
+
+    def test_empty_set_critical_still_needs_bill(self):
+        f = self.fake
+        m.CONTEXTS.write_text("")
+        f.level = "critical"
+        assert m.main() == 0 and not f.posts
+        assert "bill approval required" in self.output.getvalue()
+        f.reviews = [review()]
+        assert m.main() == 0 and len(f.posts) == 1
 
     def test_none_gates_value_skipped(self):
         f = self.fake
         f.protection = {"enable_status_check": True, "status_check_contexts": []}
+        f.statuses.append(dict(id=2, context="ci / test", status="pending"))
         with patch.object(m, "configuration", return_value=([REPO], {REPO: None})):
             assert m.main() == 0 and not f.posts
-        assert "no required gates" in self.output.getvalue()
+        assert "no required gates: ci / test pending" in self.output.getvalue()
 
     def test_status_check_disabled_ignores_contexts(self):
         f = self.fake
         m.CONTEXTS.write_text("")
         f.protection = {"enable_status_check": False,
                         "status_check_contexts": ["ci / test (3.11) (pull_request)"]}
-        f.statuses = [dict(id=1, context="ci / test (3.11) (pull_request)", status="success")]
+        # The disabled rule's contexts are not required, but the empty-set rule still reads every status.
+        f.statuses = [dict(id=1, context="ci / test (3.11) (pull_request)", status="failure")]
         assert m.main() == 0 and not f.posts
-        assert "no required gates" in self.output.getvalue()
+        assert "no required gates: ci / test (3.11) (pull_request) failure" in self.output.getvalue()
 
     def test_config_extras_added(self):
         f = self.fake

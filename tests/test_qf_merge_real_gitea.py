@@ -1,0 +1,149 @@
+"""2A against a REAL Gitea 28.4.0: a repo whose main rule requires no status checks.
+qf_merge.run() must skip a head with a pending status, skip a status-less head inside the quiet period,
+and merge a head whose statuses are all success."""
+import base64
+import json
+import secrets
+import shutil
+import subprocess
+import time
+import urllib.error
+import urllib.request
+
+import pytest
+
+from scripts.qf_merge import qf_merge as m
+
+IMAGE = "docker.gitea.com/gitea:28.4.0"
+
+
+def _docker(*args, check=True):
+    return subprocess.run(["docker", *args], capture_output=True, text=True, check=check)
+
+
+def _have_image():
+    if not shutil.which("docker"):
+        return False
+    try:
+        return _docker("image", "inspect", IMAGE, check=False).returncode == 0
+    except OSError:
+        return False
+
+
+pytestmark = pytest.mark.skipif(not _have_image(), reason=f"needs docker and {IMAGE}")
+
+
+def _call(url, auth, method, path, body=None):
+    req = urllib.request.Request(url + "/api/v1" + path, method=method,
+                                 headers={"Authorization": auth, "Content-Type": "application/json"},
+                                 data=json.dumps(body).encode() if body is not None else None)
+    with urllib.request.urlopen(req, timeout=20) as response:
+        raw = response.read()
+        return json.loads(raw) if raw else None
+
+
+@pytest.fixture(scope="module")
+def gitea():
+    name = "qf-merge-2a-" + secrets.token_hex(4)
+    _docker("run", "-d", "--rm", "--name", name, "-p", "127.0.0.1::3000",
+            "-e", "GITEA__security__INSTALL_LOCK=true", "-e", "GITEA__database__DB_TYPE=sqlite3", IMAGE)
+    try:
+        port = _docker("port", name, "3000/tcp").stdout.strip().splitlines()[0].rsplit(":", 1)[1]
+        url = f"http://127.0.0.1:{port}"
+        for _ in range(120):
+            try:
+                with urllib.request.urlopen(url + "/api/healthz", timeout=2):
+                    break
+            except (urllib.error.URLError, ConnectionError, OSError):
+                time.sleep(0.5)
+        else:
+            pytest.fail("throwaway gitea never became healthy")
+        password = "Pw-" + secrets.token_hex(12)
+        for user, admin in (("bill", True), ("qf-merger", False)):
+            args = ["exec", "-u", "git", name, "gitea", "admin", "user", "create", "--username", user,
+                    "--password", password, "--email", f"{user}@example.invalid", "--must-change-password=false"]
+            _docker(*(args + (["--admin"] if admin else [])))
+        auth = "Basic " + base64.b64encode(f"bill:{password}".encode()).decode()
+        _call(url, auth, "POST", "/user/repos", {"name": "demo", "auto_init": True, "default_branch": "main"})
+        _call(url, auth, "PUT", "/repos/bill/demo/collaborators/qf-merger", {"permission": "write"})
+        _call(url, auth, "POST", "/repos/bill/demo/contents/.quality/tier",
+              {"branch": "main", "message": "tier", "content": base64.b64encode(b"tier: tool\n").decode()})
+        # A governed repo with no required gate: main protected, merge allowlist, no status checks.
+        _call(url, auth, "POST", "/repos/bill/demo/branch_protections",
+              {"rule_name": "main", "enable_merge_whitelist": True,
+               "merge_whitelist_usernames": ["bill", "qf-merger"], "enable_status_check": False})
+        merger = "Basic " + base64.b64encode(f"qf-merger:{password}".encode()).decode()
+        token = _call(url, merger, "POST", "/users/qf-merger/tokens",
+                      {"name": "m", "scopes": ["write:repository", "read:user"]})["sha1"]
+        yield url, auth, token
+    finally:
+        _docker("rm", "-f", name, check=False)
+
+
+def _pr(url, auth, branch, status=None):
+    _call(url, auth, "POST", "/repos/bill/demo/branches", {"old_branch_name": "main", "new_branch_name": branch})
+    _call(url, auth, "POST", f"/repos/bill/demo/contents/{branch}.txt",
+          {"branch": branch, "message": branch, "content": base64.b64encode(b"x\n").decode()})
+    pr = _call(url, auth, "POST", "/repos/bill/demo/pulls", {"title": branch, "base": "main", "head": branch})
+    if status:
+        _call(url, auth, "POST", f"/repos/bill/demo/statuses/{pr['head']['sha']}",
+              {"state": status, "context": "ci / test (pull_request)"})
+    for _ in range(30):   # wait until Gitea has computed mergeability
+        if _call(url, auth, "GET", f"/repos/bill/demo/pulls/{pr['number']}").get("mergeable"):
+            break
+        time.sleep(1)
+    return pr["number"]
+
+
+def _run(url, token, monkeypatch, tmp_path):
+    monkeypatch.setattr(m, "URL", url)
+    monkeypatch.setattr(m, "STATE", tmp_path)
+    lines = []
+    assert m.run(token, ["bill/demo"], {}, lines.append) == 0
+    return lines
+
+
+def _merged(url, auth, number):
+    return _call(url, auth, "GET", f"/repos/bill/demo/pulls/{number}")["merged"]
+
+
+def test_empty_required_set_on_real_gitea(gitea, monkeypatch, tmp_path):
+    url, auth, token = gitea
+    pending = _pr(url, auth, "pending", "pending")
+    fresh = _pr(url, auth, "fresh")
+    lines = _run(url, token, monkeypatch, tmp_path)
+    assert any(f"#{pending} " in line and "skip no required gates: ci / test (pull_request) pending" in line
+               for line in lines), lines
+    assert any(f"#{fresh} " in line and "skip no required gates: quiet period" in line for line in lines), lines
+    assert not _merged(url, auth, pending) and not _merged(url, auth, fresh)
+
+    # The quiet period is measured from Gitea's own updated_at: shrink it to prove a status-less head then merges.
+    monkeypatch.setattr(m, "QUIET_MINUTES", 0)
+    _run(url, token, monkeypatch, tmp_path)
+    assert _merged(url, auth, fresh)
+    assert not _merged(url, auth, pending)
+
+    green = _pr(url, auth, "green", "success")
+    monkeypatch.setattr(m, "QUIET_MINUTES", 15)
+    lines = _run(url, token, monkeypatch, tmp_path)
+    assert any(f"#{green} " in line and "merged gates passed" in line for line in lines), lines
+    assert _merged(url, auth, green)
+    assert not _merged(url, auth, pending)
+
+
+def test_push_moves_pr_updated_at_on_real_gitea(gitea):
+    # The quiet period counts from PR updated_at: a new push to an old PR must move it, or a fresh head with no
+    # status yet would merge at once.
+    url, auth, _ = gitea
+    number = _pr(url, auth, "late")
+    before = _call(url, auth, "GET", f"/repos/bill/demo/pulls/{number}")["updated_at"]
+    time.sleep(2)
+    _call(url, auth, "POST", "/repos/bill/demo/contents/late-2.txt",
+          {"branch": "late", "message": "second push", "content": base64.b64encode(b"y\n").decode()})
+    after = before
+    for _ in range(20):
+        after = _call(url, auth, "GET", f"/repos/bill/demo/pulls/{number}")["updated_at"]
+        if after != before:
+            break
+        time.sleep(1)
+    assert after > before, (before, after)

@@ -18,6 +18,9 @@ REPOS = Path(os.getenv("QF_MERGE_REPOS", STATE / "qf-drift-repos.txt"))
 CONTEXTS = Path(os.getenv("QF_MERGE_CONTEXTS", STATE / "qf-gate-contexts.txt"))
 URL = os.getenv("GITEA_URL", "https://gitea.home.arpa").rstrip("/")
 MAX_MERGES_PER_RUN = 3
+# A repo with no required gate (2A, X3/X5 2026-12-18) merges only when every status on the head is success; a head
+# with no status at all must sit this long first, so a just-opened PR can't beat its own CI.
+QUIET_MINUTES = 15
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -113,6 +116,9 @@ def pages(get, path, key=None):
                 if total is not None and total != advertised:
                     raise CountMismatch
                 total = advertised
+            # Gitea 28.4.0 answers a commit with no statuses as {"statuses": null, "total_count": 0}.
+            if rows is None and total == 0:
+                rows = []
         if not isinstance(rows, list):
             raise ValueError
         count += len(rows)
@@ -163,6 +169,15 @@ def reason(pr, repo, level, patterns, get):
             return "missing context " + pattern
         if any(latest[name] != "success" for name in matches):
             return "failed context " + pattern
+    if not patterns:
+        for name in sorted(latest):
+            if latest[name] != "success":
+                return f"no required gates: {name} {latest[name]}"
+        if not latest:
+            quiet = datetime.timedelta(minutes=QUIET_MINUTES)
+            now = datetime.datetime.now(datetime.timezone.utc)
+            if not pr.get("updated_at") or now - chronology(pr, "updated_at")[0] < quiet:
+                return "no required gates: quiet period"
     if level == "critical":
         reviews = pages(get, root + f"/pulls/{pr['number']}/reviews")
         approved = False
@@ -219,15 +234,14 @@ def run(token, repos, gates, log):
         root = "/repos/" + repo
         prefix = repo + "#- - -"
         try:
-            rule = get(root + "/branch_protections/main", missing=True)
-            if rule is None:
+            # The Branch object, not /branch_protections/main: that one needs repo admin, and qf-merger has write
+            # only (403 on real Gitea 28.4.0, tests/test_qf_merge_real_gitea.py). Branch carries the same fields.
+            rule = get(root + "/branches/main", missing=True)
+            if rule is None or not rule.get("protected"):
                 log(prefix + " skip no main protection")
                 continue
             patterns = list(rule.get("status_check_contexts") or []) if rule.get("enable_status_check") else []
             patterns = list(dict.fromkeys([*patterns, *(gates.get(repo) or ())]))
-            if not patterns:
-                log(prefix + " skip no required gates")
-                continue
             default = get(root)["default_branch"]
             level = tier(get, root) if default == "main" else "critical"
             # Snapshot before merging so closing PRs cannot shift page boundaries.
