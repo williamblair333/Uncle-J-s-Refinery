@@ -3,7 +3,13 @@
 After `bash ~/qfx3`, no agent session running as William's user `bill` can push or merge with his stored Gitea
 credential, or use sudo without a password. One command applies both changes in order, checks them, and has an undo.
 
-## Get inputs
+## Runbook
+
+Entry points: `scripts/qf_x3/qfx3.py` (run only through `~/qfx3`), `scripts/qf_x3/qfx3-wrapper.sh` (the template),
+`scripts/qf_x3/make_qfx3.py` (renders `~/qfx3`), `scripts/qf_x3/sudoers_edit.py` and `scripts/qf_x3/cred_step.py`
+(steps 3 and 2, loaded from pinned bytes).
+
+### Get inputs
 
 Have these ready. The run asks for them in this order:
 
@@ -19,7 +25,7 @@ Have these ready. The run asks for them in this order:
 Before any of that, the run checks that it runs as `bill` on a terminal, that `qf-merge.timer` is active (from
 `bash ~/qfmc probe-and-enable`), and that `~/qfbg` exists. After X3 the merge bot merges, and `~/qfbg` is how protected-path PRs merge.
 
-## Install
+### Install
 
 The manager builds it from a clean worktree at the merge commit:
 
@@ -32,9 +38,10 @@ mv ~/qfx3.new ~/qfx3
 The wrapper refuses to run if that checkout is dirty, moved off its commit, or any pinned file changed. Every run
 writes `=== START QFX3` and `=== DONE QFX3 rc=N` lines to `~/.local/state/quality-framework/william-run.log`.
 
-## Configure
+### Configure
 
-Nothing to set. The only choice is the host list at the prompt. These are the fixed names:
+qfx3 has no settings because every name it acts on is fixed in `qfx3.py` and pinned by the wrapper; the only
+choice is the host list at the prompt. These are the fixed names:
 
 - Repos that get agent-bot as a write collaborator: `bill/skillforge`, `bill/write_well`.
 - The token `revoke` deletes: `automation`.
@@ -57,7 +64,7 @@ apply can be resumed. The journal records each finished step, and a rerun starts
 Gitea access uses your own login. The run mints a short-lived `qfx3-<stamp>` token and deletes it at the end. A run
 killed before that leaves one, and the next run deletes it first.
 
-## Verify
+### Verify
 
 ```bash
 bash ~/qfx3 check
@@ -74,7 +81,7 @@ It prints `ok` or `FAIL` for each item, then `CHECK PASSED` or `CHECK FAILED`:
 Every check is recorded in the journal with its time. Run it again after a sudo upgrade: a new package can bring
 `NOPASSWD` back.
 
-### Revoke, 12 hours later
+#### Revoke, 12 hours later
 
 ```bash
 bash ~/qfx3 check
@@ -96,7 +103,7 @@ curl -u bill -H 'X-Gitea-OTP: <code>' -H 'Content-Type: application/json' -X POS
   https://gitea.home.arpa/api/v1/users/bill/tokens -d '{"name":"automation","scopes":["write:repository"]}'
 ```
 
-## Undo
+### Undo
 
 ```bash
 bash ~/qfx3 undo
@@ -110,7 +117,7 @@ It reverses the steps in the order 3, 2, 1:
 
 After revoke, the restored credential is a dead token.
 
-### By hand, if sudo itself is broken
+#### By hand, if sudo itself is broken
 
 1. Boot to a root shell (recovery mode).
 2. List the backups: `ls /var/backups/qfx3/`. Pick the newest stamp.
