@@ -346,7 +346,9 @@ def test_the_built_wrapper_end_to_end(repos, tmp_path):
         root(f"/usr/sbin/useradd -m -s /bin/bash bill && echo 'bill:{UNIX_PW}' | /usr/sbin/chpasswd "
              "&& printf 'bill ALL=(ALL) NOPASSWD: ALL\\n' > /etc/sudoers.d/90-bill && chmod 0440 /etc/sudoers.d/90-bill"
              f" && echo '{gitea_ip} gitea.home.arpa' >> /etc/hosts"
-             " && printf '#!/bin/sh\\nexit 0\\n' > /usr/local/bin/systemctl && chmod 755 /usr/local/bin/systemctl")
+             # qfx3 calls /usr/bin/systemctl by absolute path under a fixed PATH (review 2): fake it in place, in this
+             # throwaway box only (no systemd in a container).
+             " && printf '#!/bin/sh\\nexit 0\\n' > /usr/bin/systemctl && chmod 755 /usr/bin/systemctl")
         for path in root("grep -rlE 'NOPASSWD' /etc/sudoers /etc/sudoers.d | grep -v 90-bill", check=False).stdout.split():
             root(f"sed -i 's/NOPASSWD://' {path}")
         assert root("visudo -c").returncode == 0
