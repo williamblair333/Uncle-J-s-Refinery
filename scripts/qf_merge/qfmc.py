@@ -17,7 +17,6 @@ import urllib.error
 import urllib.request
 
 HERE = Path(__file__).resolve().parent
-CONFIG = HERE.parents[1] / "config"
 STATE = "/var/lib/ci-qfgate/merge"
 PENDING = STATE + "-inventory.json"
 INVENTORY = STATE + "/inventory.json"
@@ -128,14 +127,29 @@ class Session:
 
 OAUTH = "scripts/qf_merge/oauth_login.py"
 CLIENT = "config/qf-oauth-client.txt"
+DRIFT = "config/qf-drift-repos.txt"
+INSTALLED = ("scripts/qf_merge/qf_merge.py", DRIFT, "config/qf-gate-contexts.txt",
+             *("scripts/qf_merge/deploy/" + unit for unit in UNITS))
 _oauth = {}   # "module" and "client_id", set by use_pinned() from the bytes a wrapper verified
+_pinned = {}  # every file the wrapper verified, rel path -> bytes (q132: install() and repositories() use these)
+
+
+def pinned(rel):
+    """A verified file's bytes. Never falls back to disk: a file missing here is a wrapper built without it."""
+    data = _pinned.get(rel)
+    if data is None:
+        raise RuntimeError(rel + " is not pinned; rebuild the wrapper")
+    return data
 
 
 def use_pinned(pinned, root=None):
-    """Compile oauth_login.py and read the client_id from the wrapper's verified bytes; nothing is read from disk."""
+    """Compile oauth_login.py and read the client_id from the wrapper's verified bytes; nothing is read from disk.
+    Keeps every pinned file for install() and repositories()."""
     for rel in (OAUTH, CLIENT):
         if rel not in pinned:
             raise RuntimeError(rel + " is not pinned; rebuild the wrapper")
+    _pinned.clear()
+    _pinned.update(pinned)
     module = types.ModuleType("oauth_login")
     module.__file__ = str(Path(root or HERE.parents[1]) / OAUTH)
     exec(compile(pinned[OAUTH], module.__file__, "exec"), module.__dict__)
@@ -307,14 +321,15 @@ def install(token, journal):
     journal.step = "record token id"
     write_state(TOKEN_ID, journal.item["id"])
     journal.record("recorded token id")
-    files = [HERE / "qf_merge.py", CONFIG / "qf-drift-repos.txt",
-             CONFIG / "qf-gate-contexts.txt"]
-    for source in files + [HERE / "deploy" / unit for unit in UNITS]:
-        dest = SYSTEM if source.name in UNITS else STATE + "/"
-        journal.step = "install " + source.name
+    # q132: the bytes the wrapper verified go to root through stdin; the files on disk are never read again, so a
+    # same-user process can't swap them between the wrapper's sha256 check and this root install.
+    for rel in INSTALLED:
+        name = rel.rsplit("/", 1)[1]
+        dest = SYSTEM if name in UNITS else STATE + "/"
+        journal.step = "install " + name
         sudo("install", "-o", "root", "-g", "root", "-m", "0644",
-             str(source), dest + source.name)
-        journal.record("installed " + source.name)
+             "/dev/stdin", dest + name, data=pinned(rel))
+        journal.record("installed " + name)
 
 
 def protection(auth, root, mode, journal=None):
@@ -737,7 +752,7 @@ def check_host():
 
 def repositories():
     repos = []
-    for line in (CONFIG / "qf-drift-repos.txt").read_text().splitlines():
+    for line in pinned(DRIFT).decode().splitlines():
         repo = line.partition("#")[0].strip()
         if repo:
             repos.append(repo if "/" in repo else "bill/" + repo)

@@ -1,0 +1,1 @@
+- q132 done: qfmc install()/repositories() use PINNED bytes (qfmc.pinned(rel), no disk fallback). ~/qfmc needs a rebuild to pick it up; the manager decides when (not during a William run).

@@ -19,6 +19,20 @@ from scripts.qf_merge import qfmc as q
 
 REAL_API = q.api  # captured before setUp patches q.api with the fake Gitea
 REAL_SUDO = q.sudo
+ROOT = Path(__file__).resolve().parents[1]
+
+
+class LazyPinned(dict):
+    """Stands in for the wrapper's PINNED bytes: config/* from the test's own dir when it wrote one, else the repo."""
+
+    def __init__(self, config):
+        super().__init__()
+        self.config = config
+
+    def get(self, rel, default=None):
+        local = self.config / rel.split("/", 1)[1] if rel.startswith("config/") else None
+        path = local if local is not None and local.is_file() else ROOT / rel
+        return path.read_bytes() if path.is_file() else default
 
 
 class RealTTY(unittest.TestCase):
@@ -90,7 +104,8 @@ class Tests(unittest.TestCase):
 
         self.replace(q.time, "sleep", bounded_sleep)
         self.enterContext(contextlib.redirect_stderr(self.output))
-        self.replace(q, "CONFIG", tmp_path)
+        self.config = tmp_path   # config/* files a test writes stand in for the wrapper's pinned copies
+        self.replace(q, "_pinned", LazyPinned(tmp_path))
         (tmp_path / "qf-drift-repos.txt").write_text("demo\n")
         self.replace(q.pwd, "getpwuid", lambda uid: SimpleNamespace(pw_name="bill"))
         self.real_authenticate = q.authenticate
@@ -417,9 +432,40 @@ class Tests(unittest.TestCase):
             (("install", "-o", "ci-qfgate", "-g", "ci-qfgate", "-m", "0600",
               "/dev/stdin", path), b"token-secret")]
 
+    def test_install_sends_the_pinned_bytes_not_the_files_on_disk(self):
+        # q132: a same-user process could swap a file between the wrapper's sha256 check and the root install.
+        pinned = {rel: b"VERIFIED " + rel.encode() for rel in q.INSTALLED}
+        pinned[q.DRIFT] = b"demo\n"
+        self.replace(q, "_pinned", pinned)
+        assert q.main([]) == 0
+        got = {cmd[-1]: (cmd, data) for cmd, data in self.fake.installs}
+        for rel in q.INSTALLED:
+            name = rel.rsplit("/", 1)[1]
+            dest = (q.SYSTEM if name in q.UNITS else q.STATE + "/") + name
+            cmd, data = got[dest]
+            assert cmd == ("install", "-o", "root", "-g", "root", "-m", "0644", "/dev/stdin", dest), cmd
+            assert data == pinned[rel], rel
+        assert not [c for c in self.fake.commands if c[0] == "install" and str(ROOT) in " ".join(map(str, c))], \
+            "no install names a path in the checkout"
+
+    def test_a_file_missing_from_the_pins_stops_before_any_root_install(self):
+        pinned = {rel: b"x" for rel in q.INSTALLED if not rel.endswith("qf-merge.service")}
+        pinned[q.DRIFT] = b"demo\n"
+        self.replace(q, "_pinned", pinned)
+        assert q.main([]) == 1
+        assert "not pinned" in self.output.getvalue() or "install qf-merge.service" in self.output.getvalue()
+        assert q.SYSTEM + q.UNITS[1] not in self.fake.files
+
+    def test_repositories_reads_the_pinned_list(self):
+        self.replace(q, "_pinned", {q.DRIFT: b"# comment\nalpha\nbill/beta\n"})
+        assert q.repositories() == ["bill/alpha", "bill/beta"]
+        self.replace(q, "_pinned", {})
+        with pytest.raises(RuntimeError, match="not pinned"):
+            q.repositories()
+
     def test_rollback_inventory_after_list_change(self):
         assert q.main([]) == 0
-        (q.CONFIG / "qf-drift-repos.txt").write_text("other\n")
+        (self.config / "qf-drift-repos.txt").write_text("other\n")
         assert q.main(["rollback"]) == 0
         assert not self.fake.access
         assert all(q.USER not in r["merge_whitelist_usernames"] for r in self.fake.rules.values())
@@ -457,7 +503,7 @@ class Tests(unittest.TestCase):
         assert "enable" not in self.fake.trace
 
     def test_reapply_removes_dropped_repo(self):
-        config = q.CONFIG / "qf-drift-repos.txt"
+        config = self.config / "qf-drift-repos.txt"
         config.write_text("demo\nsecond\nthird\n")
         assert q.main([]) == 0
         config.write_text("demo\nsecond\n")
