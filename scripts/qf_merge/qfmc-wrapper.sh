@@ -10,7 +10,7 @@ exec > >(tee -a "$log") 2>&1
 echo "=== START QFMC $(date -Is)"
 reason=failed
 trap 'rc=$?; echo "=== DONE QFMC rc=$rc ($reason) $(date -Is)"' EXIT
-case "${1-apply}" in apply|check|rollback) ;; *) exit 2 ;; esac
+case "${1-apply}" in apply|check|rollback|probe|enable-timer) ;; *) exit 2 ;; esac
 (( $# <= 1 )) || exit 2
 /usr/bin/python3 -I -S -c '
 import hashlib, pathlib, subprocess, sys

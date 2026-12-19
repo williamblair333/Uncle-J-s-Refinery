@@ -18,9 +18,24 @@ From the repository root, build the wrapper:
 umask 077
 python3 scripts/qf_merge/make_qfmc.py > ~/qfmc.new && chmod 700 ~/qfmc.new && mv ~/qfmc.new ~/qfmc
 ~/qfmc check
-~/qfmc apply
+~/qfmc apply          # installs everything, leaves the timer off: "probe not run"
+~/qfmc probe          # protected-file probe with the installed token; a pass writes probe.json
+~/qfmc enable-timer   # starts the timer only if probe.json matches the installed token and qf_merge.py
 ~/qfmc check
 ```
+
+Since 12-19 apply no longer probes or starts the timer. On 12-18 four live
+probes inside apply failed with "405 Not all required status checks
+successful", which a 28.4.0 container never reproduced. Each step now stands
+alone. `/var/lib/ci-qfgate/merge/probe.json` (root, 0600) holds the token id,
+the sha256 of the installed `qf_merge.py` and the pass time, never the token.
+Apply and every probe run delete it first, so a re-apply (new token) or a
+failed probe always needs a new pass, and rollback deletes it before anything
+else. Apply writes `token-id.json` right after `/token`, and probe refuses
+unless it equals the inventory's latest_token id. `enable-timer` needs no Gitea
+login. It turns the timer back off if the token or timer check fails afterwards.
+The pass covers the token id and `qf_merge.py` only. A hand edit to the units or
+the token file after the probe is not caught, so re-run probe after one.
 
 Run
 `bash ~/qfmc rollback` to stop the service, remove units, revoke tokens,
@@ -99,9 +114,20 @@ verifying the new token. For a temporary pause create
      successful" included. Keep the timer off.
 
    Close each unmerged PR and delete its branch even on failure. Proceed
-   to the next probe or timer only after a pass and successful cleanup.
-   On failure revoke the newly minted token.
-8. Run `sudo systemctl daemon-reload` and
+   to the next probe only after a pass and successful cleanup. This is
+   `bash ~/qfmc probe`, a separate run after apply. It uses the token
+   installed in /var/lib/ci-qfgate/merge/token and keeps it on failure,
+   with the timer off. Before probing it deletes probe.json. After both
+   passes it writes probe.json with the inventory's latest_token id, the
+   sha256 of the installed qf_merge.py and the time. By hand:
+   `sudo rm -f /var/lib/ci-qfgate/merge/probe.json` first, then
+   `printf '{"token_id": N, "qf_merge_sha256": "S", "passed_at": "T"}' | sudo install -o root -g root -m 0600 /dev/stdin /var/lib/ci-qfgate/merge/probe.json`
+   with N from `sudo cat /var/lib/ci-qfgate/merge/inventory.json` (latest_token.id) and S from
+   `sudo sha256sum /var/lib/ci-qfgate/merge/qf_merge.py`. Undo: delete probe.json.
+8. `bash ~/qfmc enable-timer` (no Gitea login) checks that probe.json
+   names the inventory's latest_token id and the installed qf_merge.py
+   sha256, and that no probe is unfinished. Only then does it run
+   `sudo systemctl daemon-reload` and
    `sudo systemctl enable --now qf-merge.timer`. Verify the timer is
    active, check token ownership and mode with stat and inspect the last
    five merge.log lines. Undo first with
@@ -127,7 +153,8 @@ Build the wrapper with `scripts/qf_merge/make_qfmc.py` as described above, then 
 to run (`QFMC checkout mismatch: ...`) unless the checkout HEAD, its cleanliness and all six installed files still match
 the build. It creates `qf-merger` and its token, and installs
 `qf_merge.py` with the lists under `/var/lib/ci-qfgate/merge`. It installs the units, sets collaborators and
-protection, runs the protected-file probe, and only then starts `qf-merge.timer`. The run log gets
+protection, and stops with `qf-merge.timer` off ("probe not run"). Then `bash ~/qfmc probe` runs the protected-file
+probe and records a pass, and `bash ~/qfmc enable-timer` starts the timer only for a matching pass. Each run's log gets
 `=== START QFMC` and `=== DONE QFMC rc=N` lines.
 
 ### Configure

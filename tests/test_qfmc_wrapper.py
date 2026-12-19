@@ -444,3 +444,24 @@ def test_skip_worktree_file_refused(tmp_path: Path) -> None:
     assert "QFMC checkout mismatch: flagged" in res.stdout
     assert "scripts/qf_merge/qf_merge.py" in res.stdout
     assert "=== DONE QFMC rc=1 (failed)" in res.stdout
+
+
+def test_wrapper_passes_every_qfmc_mode(tmp_path: Path) -> None:
+    # 12-19: probe and enable-timer joined qfmc; a wrapper still listing only apply|check|rollback answers rc 2.
+    import ast
+    import re
+
+    tree = ast.parse((REPO_ROOT / "scripts/qf_merge/qfmc.py").read_text(encoding="utf-8"))
+    choices = next(kw.value for node in ast.walk(tree) if isinstance(node, ast.Call)
+                   for kw in node.keywords if kw.arg == "choices")
+    modes = [elt.value for elt in choices.elts]
+    template = (REPO_ROOT / TEMPLATE_REL).read_text(encoding="utf-8")
+    listed = re.search(r'case "\$\{1-apply\}" in ([^)]*)\)', template).group(1).split("|")
+    assert sorted(listed) == sorted(modes)
+
+    repo = tmp_path / "repo"
+    _init_temp_repo(repo)
+    wrapper = _build_wrapper(repo, tmp_path / "state/run.log")
+    for mode in modes:
+        res = _run_wrapper(wrapper, mode)
+        assert res.returncode == 0 and "OK\n" in res.stdout, (mode, res.stdout + res.stderr)

@@ -17,6 +17,7 @@ import subprocess
 import time
 import urllib.error
 import urllib.request
+from types import SimpleNamespace
 
 import pytest
 
@@ -299,3 +300,62 @@ def test_probe_fails_when_the_file_is_not_protected(gitea, monkeypatch):
         q.probe(auth, token, ".quality/qfmc-probe", _Journal())
     pulls = _call(url, auth, "GET", f"/repos/{repo}/pulls?state=all")
     assert any(p["merged"] for p in pulls), "the unprotected probe should have merged in the throwaway repo"
+
+
+# ---- 12-19 option (a): apply no longer probes; `probe` records a pass, `enable-timer` needs a matching one ----
+
+def _local_sudo(calls):
+    """Run qfmc's sudo commands as this user on a temp state dir (no chown); systemctl is only recorded."""
+    def sudo(*args, data=None, optional=False):
+        calls.append(args)
+        if args[0] == "systemctl":
+            return subprocess.CompletedProcess(args, 0, b"", b"")
+        argv = list(args)
+        for flag in ("-o", "-g"):
+            while argv[0] == "install" and flag in argv:
+                del argv[argv.index(flag):argv.index(flag) + 2]
+        result = subprocess.run(argv, input=data, capture_output=True)
+        if result.returncode and not optional:
+            raise subprocess.CalledProcessError(result.returncode, argv)
+        return result
+    return sudo
+
+
+def test_probe_mode_then_enable_timer_on_real_gitea(gitea, monkeypatch, tmp_path):
+    url, auth, password = gitea
+    repo, token = _canary(url, auth, password, "probe-mode-canary", ".quality/**;.gitea/workflows/**")
+    state = tmp_path / "merge"
+    state.mkdir()
+    for name, value in (("URL", url), ("CANARY", repo), ("STATE", str(state)),
+                        ("PENDING", str(state) + "-inventory.json"), ("INVENTORY", str(state / "inventory.json"))):
+        monkeypatch.setattr(q, name, value)
+    calls = []
+    monkeypatch.setattr(q, "sudo", _local_sudo(calls))
+    monkeypatch.setattr(q, "check_host", lambda: True)   # stat/is-active of the real host are not under test
+    assert q.probe_base(auth, "apply", _Journal()) is True
+    # What apply leaves behind: the installed token and qf_merge.py, and the inventory naming the token.
+    (state / "token").write_text(token)
+    (state / q.TOKEN_ID).write_text("8")   # an older install's id: probe must refuse before touching Gitea
+    (state / "qf_merge.py").write_bytes(b"# installed\n")
+    (state / "inventory.json").write_text(json.dumps(
+        {"repos": [], "canary": repo, "tokens": ["probe-x"], "latest_token": {"name": "probe-x", "id": 7}}))
+
+    with pytest.raises(q.ApplyError, match="no probe pass recorded"):
+        q.enable_timer(q.Journal())
+    with pytest.raises(q.ApplyError, match="installed token is not the latest"):
+        q.run_probe(auth, q.Journal())
+    assert _call(url, auth, "GET", f"/repos/{repo}/pulls?state=all") == []
+    (state / q.TOKEN_ID).write_text("7")
+    assert q.run_probe(auth, q.Journal()) == 0   # the real protected-file refusal, twice
+    proof_text = (state / q.PROOF).read_text()
+    assert json.loads(proof_text)["token_id"] == 7 and token not in proof_text
+    _closed_and_deleted(url, auth, repo, SimpleNamespace(
+        inventory=json.loads((state / "inventory.json").read_text())))
+
+    (state / "qf_merge.py").write_bytes(b"# changed after the probe\n")
+    with pytest.raises(q.ApplyError, match="qf_merge.py changed since the probe"):
+        q.enable_timer(q.Journal())
+    assert not any(c[:2] == ("systemctl", "enable") for c in calls)
+    (state / "qf_merge.py").write_bytes(b"# installed\n")
+    assert q.enable_timer(q.Journal()) == 0
+    assert ("systemctl", "enable", "--now", q.UNITS[0]) in calls
