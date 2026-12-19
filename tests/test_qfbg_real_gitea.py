@@ -178,3 +178,61 @@ def test_token_is_deleted_when_break_glass_refuses(gitea, run, capsys):
     assert _call(gitea["url"], gitea["bill"], "GET", f"/repos/bill/r/pulls/{pr}")["merged"] is False
     assert not [t for t in _tokens(gitea) if t.startswith("qf-bg-")]
     assert "GET /user with it answers 401" in capsys.readouterr().out
+
+
+def test_the_built_wrapper_on_a_real_terminal(gitea, tmp_path):
+    """The real interface William uses: make_qfbg renders ~/qfbg from a clean checkout, bash runs it on a real pty
+    (controlling terminal, so /dev/tty and getpass are the real ones), and it merges against real Gitea. Only
+    qfmc's URL differs (the container), so the pinned bytes are what this test commits."""
+    import os
+    import pty
+    import select
+    repo = tmp_path / "repo"
+    for rel in make_qfbg.MANIFEST_FILES + (make_qfbg.TEMPLATE,):
+        dest = repo / rel
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        data = (ROOT / rel).read_bytes()
+        if rel == "scripts/qf_merge/qfmc.py":
+            data = data.replace(b'URL = "https://gitea.home.arpa"', f'URL = "{gitea["url"]}"'.encode(), 1)
+        dest.write_bytes(data)
+    for args in (["init", "-q"], ["add", "-A"], ["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "b"]):
+        subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True)
+    text = make_qfbg.render(repo)
+    user = subprocess.run(["id", "-un"], capture_output=True, text=True).stdout.strip()
+    text = text.replace("[[ $(id -un) == bill ]] || exit 1", f"[[ $(id -un) == {user} ]] || exit 1", 1)
+    text = text.replace("log=/home/bill/.local/state/quality-framework/william-run.log", f"log={tmp_path}/run.log", 1)
+    if user != "bill":   # qfbg.py itself refuses any local user but bill
+        pytest.skip("qfbg runs only as Unix user bill")
+    wrapper = tmp_path / "qfbg"
+    wrapper.write_text(text)
+    pr, head = _pr(gitea, "via-pty")
+    _call(gitea["url"], gitea["bill"], "POST", f"/repos/bill/r/pulls/{pr}/reviews",
+          {"event": "APPROVED", "body": "ok", "commit_id": head})
+    env = {"PATH": "/usr/bin:/bin", "HOME": str(tmp_path), "LANG": "C.UTF-8"}
+    pid, fd = pty.fork()
+    if pid == 0:
+        os.execve("/bin/bash", ["bash", str(wrapper), "bill/r", str(pr), "--head", head], env)
+    seen, answered = b"", set()
+    deadline = time.monotonic() + 120
+    while time.monotonic() < deadline:
+        if select.select([fd], [], [], 0.5)[0]:
+            try:
+                chunk = os.read(fd, 4096)
+            except OSError:
+                break
+            if not chunk:
+                break
+            seen += chunk
+        if b"Gitea password:" in seen and "pw" not in answered:
+            os.write(fd, gitea["password"].encode() + b"\n")
+            answered.add("pw")
+        if b"Enter if 2FA is off" in seen and "otp" not in answered:
+            os.write(fd, b"\n")
+            answered.add("otp")
+    _, status = os.waitpid(pid, 0)
+    out = seen.decode(errors="replace")
+    assert os.WEXITSTATUS(status) == 0, out
+    assert "=== DONE QFBG rc=0 (ok)" in out and "RESTORED OK" in out and "answers 401" in out, out
+    assert gitea["password"] not in out.split("Gitea password:", 1)[1], "password echoed on the terminal"
+    assert _call(gitea["url"], gitea["bill"], "GET", f"/repos/bill/r/pulls/{pr}")["merged"] is True
+    assert not [t for t in _tokens(gitea) if t.startswith("qf-bg-")]
