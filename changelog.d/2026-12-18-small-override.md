@@ -1,0 +1,1 @@
+- `just small` (scripts/small.sh) adds a host-only docker/llama-small/compose.override.yaml when one exists; before, the explicit -f skipped it and `just small up -d` fell back to the shared model.
