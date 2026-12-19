@@ -1,0 +1,1 @@
+- .quality/tier: the Refinery moves from `critical` to `tool` (X3/X5 decision, 2026-12-18). The merge bot merges green PRs without William's click. Protected files still need his break-glass.
