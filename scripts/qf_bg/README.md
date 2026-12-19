@@ -87,8 +87,13 @@ change to `break_glass.py`, `qfbg.py` or `qfmc.py`, or the wrapper refuses with 
 
 ### Configure
 
-Nothing to set. The Gitea URL is qfmc's (`https://gitea.home.arpa`). The token scopes are fixed
-(`write:repository`, `read:user`). The lock and break_glass state live under `~/.local/state/quality-framework/`.
+qfbg has no settings of its own. The Gitea URL is qfmc's `URL` (`https://gitea.home.arpa`), and qfbg forces
+`GITEA_URL` to it, so a stray value can't redirect the token. The token scopes are fixed (`write:repository`,
+`read:user`). Two break_glass environment settings pass through the wrapper:
+- `QF_BREAK_GLASS_LOCK_WAIT`: seconds to wait for its per-repo lock, default 600.
+- `QF_SCOPED_REQUIRED`: `<owner>=<glob>` scoped-workflow checks that must have passed.
+
+The qfbg lock and break_glass state live under `~/.local/state/quality-framework/`.
 
 ### Verify
 
