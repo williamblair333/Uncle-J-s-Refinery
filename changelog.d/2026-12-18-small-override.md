@@ -1,1 +1,2 @@
 - `just small` (scripts/small.sh) adds a host-only docker/llama-small/compose.override.yaml when one exists; before, the explicit -f skipped it and `just small up -d` fell back to the shared model.
+- dcup gets the compose files before `up` (`dcup -f a -f b up -d`); `dcup up -f a -f b` was rejected.

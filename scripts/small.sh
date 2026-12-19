@@ -18,6 +18,7 @@ DCUP_FALLBACK="${DCUP_FALLBACK:-/opt/lib/docker-port-registry/dcup}"
 
 if [[ "${1:-}" == up && -n "$DCUP" ]]; then
     shift
-    exec "$DCUP" up "${FILES[@]}" "$@"
+    # Files before `up`: dcup rejects a second -f after it ("unknown shorthand flag").
+    exec "$DCUP" "${FILES[@]}" up "$@"
 fi
 exec docker compose "${FILES[@]}" "$@"

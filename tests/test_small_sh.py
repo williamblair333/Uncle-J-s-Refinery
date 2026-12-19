@@ -38,14 +38,16 @@ def _run(tmp_path: Path, args: list[str], override: bool, dcup: bool = True) -> 
 def test_up_without_override_uses_base_only(tmp_path: Path) -> None:
     argv = _run(tmp_path, ["up", "-d"], override=False)
     base = str(tmp_path / "small" / "compose.yaml")
-    assert argv == ["dcup", "up", "-f", base, "-d"]
+    assert argv == ["dcup", "-f", base, "up", "-d"]
 
 
 def test_up_with_override_adds_it_after_base(tmp_path: Path) -> None:
     argv = _run(tmp_path, ["up", "-d"], override=True)
     base = str(tmp_path / "small" / "compose.yaml")
     ov = str(tmp_path / "small" / "compose.override.yaml")
-    assert argv == ["dcup", "up", "-f", base, "-f", ov, "-d"]
+    # dcup takes the files before `up`: `dcup up -f a -f b` fails live with
+    # "unknown shorthand flag: 'f'" (tc-vmh-01, 2026-12-18).
+    assert argv == ["dcup", "-f", base, "-f", ov, "up", "-d"]
 
 
 def test_other_subcommands_get_override_too(tmp_path: Path) -> None:
