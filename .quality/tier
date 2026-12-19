@@ -1,4 +1,5 @@
 # Uncle-J-s-Refinery quality tier (QF Stage 4 retrofit, 2026-12-14). Changing this needs its own PR approved by William.
 # Tags set the minimum tier: physical, destructive, money, legal and people mean at least `tool`.
-tier: critical
+# 2026-12-18: critical -> tool (X3/X5 decision): the merge bot merges on green CI; protected files still need William.
+tier: tool
 tags: [public, destructive, people]
