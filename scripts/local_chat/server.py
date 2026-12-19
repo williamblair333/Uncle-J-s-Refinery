@@ -8,6 +8,8 @@ Serves one page on 127.0.0.1 only. Conversations are saved as JSONL under
 state/local_chat/, one file per conversation. Backends:
 
 - heretic: llama-server at ASK_LOCAL_URL (default http://127.0.0.1:8090), full history sent;
+  replies capped at CHAT_MAX_TOKENS (default 8192), each backend call at CHAT_TIMEOUT s (600).
+  A slow CPU model that won't stop on its own wants a lower cap (tc-vmh-01: 1024);
 - claude:  `claude -p` on your login, with no tools, no hooks and no saved session;
 - agy:     scripts/ask_agy.py's ask() under its read-only allow list.
 
@@ -73,7 +75,8 @@ COMMAND = re.compile(r"^/(image|video|speak)\s+(.+)$", re.S)
 JOB_TIMEOUT = {"image": 900, "video": 3600}
 CHAT_ID = re.compile(r"^[0-9a-f]{32}$")
 ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")  # compose logs keep line-erase codes despite --no-color
-TIMEOUT = 600
+TIMEOUT = int(os.environ.get("CHAT_TIMEOUT", "600"))
+MAX_TOKENS = int(os.environ.get("CHAT_MAX_TOKENS", "8192"))
 HERETIC_WAKE_WAIT = 240   # max seconds to wait for Heretic reload after idle sleep (llama.cpp #30528)
 HERETIC_WAKE_POLL = 2     # seconds between /health polls
 # RAM a wake from sleep takes. Measured 2026-11-25: MemAvailable 21.77 → 19.65 GiB over a
@@ -282,7 +285,7 @@ def _ask_heretic(messages, think=False, sleep=None, clock=None):
         sleep = _sleep
     if clock is None:
         clock = _clock
-    body = json.dumps({"model": "heretic", "messages": messages, "max_tokens": 8192,
+    body = json.dumps({"model": "heretic", "messages": messages, "max_tokens": MAX_TOKENS,
                        "chat_template_kwargs": {"enable_thinking": bool(think)}}).encode()
 
     def _post():
