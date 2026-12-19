@@ -15,7 +15,9 @@ sys.dont_write_bytecode = True
 MANIFEST_FILES = (
     "config/qf-drift-repos.txt",
     "config/qf-gate-contexts.txt",
+    "config/qf-oauth-client.txt",
     "scripts/qf_merge/deploy/qf-merge.service",
+    "scripts/qf_merge/oauth_login.py",
     "scripts/qf_merge/deploy/qf-merge.timer",
     "scripts/qf_merge/qf_merge.py",
     "scripts/qf_merge/qfmc.py",

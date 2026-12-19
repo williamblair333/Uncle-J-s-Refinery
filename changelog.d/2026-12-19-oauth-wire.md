@@ -1,0 +1,5 @@
+- ~/qfmc, ~/qfbg, ~/qfx3 sign bill in through the browser (scripts/qf_merge/oauth_login.py: OAuth2 PKCE, public app qf-cli, 1-h access token kept in memory only). With WebAuthn keys enrolled, Gitea 28.4.0 refuses basic auth for bill, so the password + TOTP logins had stopped working.
+- Removed: bill's minted session tokens, the qf-bg-* and qfx3-* stale-token sweeps, every TOTP and cleanup-code prompt.
+- qfx3 revoke: William deletes `automation` by hand in the web UI (no CLI while WebAuthn is on). The run proves it with the backed-up stored credential: GET /user works as bill before, answers 401 after William types DONE; only then is the backup deleted. A credential already answering 401 stops revoke and keeps the backup.
+- q131: the qfmc and qfbg wrappers fix PATH and unset LD_PRELOAD/LD_LIBRARY_PATH/LD_AUDIT/BASH_ENV/ENV/PYTHON* as qfx3's did (desktop variables kept for the browser); qfmc calls /usr/bin/sudo and turns PR_SET_DUMPABLE off. Fake-binary red check over all three wrappers.
+- The qfmc wrapper reads each pinned file once and passes the bytes (PINNED), like qfbg and qfx3. oauth_login.py and config/qf-oauth-client.txt are in all three manifests.

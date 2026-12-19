@@ -3,7 +3,12 @@ set +x
 set -eu -o pipefail
 ulimit -c 0
 umask 077
-[[ $(id -un) == bill ]] || exit 1
+# A fixed PATH and no loader/startup hooks (q131, same as ~/qfx3): Debian puts ~/.local/bin first, where an agent
+# running as bill could drop a fake sudo. DISPLAY, WAYLAND_DISPLAY, DBUS_SESSION_BUS_ADDRESS and XDG_RUNTIME_DIR stay:
+# the browser sign-in needs them. python3 -I ignores every PYTHON* variable anyway.
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+unset LD_PRELOAD LD_LIBRARY_PATH LD_AUDIT BASH_ENV ENV PYTHONPATH PYTHONSTARTUP PYTHONHOME
+[[ $(/usr/bin/id -un) == bill ]] || exit 1
 log=/home/bill/.local/state/quality-framework/william-run.log
 mkdir -p "${log%/*}"
 exec > >(tee -a "$log") 2>&1
@@ -35,16 +40,20 @@ if status.returncode != 0:
 if status.stdout:
     dirty = [line[3:] if len(line) > 3 else line for line in status.stdout.splitlines()[:5]]
     sys.exit("QFMC checkout mismatch: dirty " + ", ".join(dirty))
+# Each pinned file is read ONCE here; qfmc compiles oauth_login.py and reads the client_id from these verified bytes.
+pinned = {}
 for line in """@MANIFEST@""".splitlines():
     expected, rel = line.split(" ", 1)
     fpath = root / rel
-    if not fpath.is_file() or hashlib.sha256(fpath.read_bytes()).hexdigest() != expected:
+    data = fpath.read_bytes() if fpath.is_file() else b""
+    if hashlib.sha256(data).hexdigest() != expected:
         sys.exit(f"QFMC checkout mismatch: {rel}")
+    pinned[rel] = data
 path = pathlib.Path("@SCRIPT@")
-data = path.read_bytes()
+data = pinned.get(str(path.relative_to(root)), b"")
 if hashlib.sha256(data).hexdigest() != "@SHA256@":
     sys.exit("QFMC hash mismatch")
 sys.argv[0] = str(path)
-exec(compile(data, str(path), "exec"), {"__name__":"__main__", "__file__":str(path)})
+exec(compile(data, str(path), "exec"), {"__name__": "__main__", "__file__": str(path), "PINNED": pinned})
 ' "$@"
 reason=ok

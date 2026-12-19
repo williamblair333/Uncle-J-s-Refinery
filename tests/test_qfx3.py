@@ -36,8 +36,7 @@ def test_a_step_3_cut_off_mid_run_is_journaled_and_undone(tmp_path, monkeypatch,
     could not find the backups. The run dir is journaled before the first install; undo uses it."""
     monkeypatch.setattr(qfx3.Path, "home", lambda: tmp_path)
     monkeypatch.setattr(qfx3, "preflight", lambda home: None)
-    monkeypatch.setattr(qfx3, "login", lambda q, tty: (None, [], None))
-    monkeypatch.setattr(qfx3, "end_session", lambda q, session: None)
+    monkeypatch.setattr(qfx3, "login", lambda q: None)   # step 1 is done already; nothing uses the session
     q = type("Q", (), {"report": staticmethod(print), "stamp": staticmethod(lambda: "20261219"),
                        "_secrets": set(), "ApplyError": RuntimeError})
     undone = []

@@ -5,11 +5,12 @@ protected_file_patterns with 405 "Changed protected files", even for the site ad
 (proven on the real image 12-19). So a protected-path PR merges only through docs/quality-framework/break_glass.py,
 run by William with his own login:
 
-1. Prompt on the terminal for bill's Gitea password and TOTP code.
-2. Delete any qf-bg-* token an earlier run left alive (a SIGKILL skips step 5).
-3. Mint qf-bg-<UTC stamp> with write:repository + read:user.
-4. Run break_glass.main() in this process with that token (never env, argv, a file or git credential fill).
-5. Finally delete the token with a fresh code and check that GET /user with it answers 401.
+1. William signs in in his browser with his security key and approves qf-cli (oauth_login.py through qfmc.authenticate;
+   since 12-19 WebAuthn makes Gitea refuse basic auth for bill, so there is no password, TOTP or minted token).
+2. Run break_glass.main() in this process with that access token (never env, argv, a file or git credential fill).
+   break_glass.py (protected, unchanged) sends "token <x>"; Gitea 28.4.0 accepts an OAuth access token in that form
+   (measured 12-19; tests/test_qfbg_real_gitea.py merges through it).
+3. Nothing to delete: the API can't delete an OAuth access token; it expires 1 h after the sign-in.
 
 Run only through the pinned wrapper built by make_qfbg.py. It reads every pinned file once, checks its sha256, and
 passes the verified bytes in PINNED, so nothing here loads code from the working tree.
@@ -17,21 +18,16 @@ passes the verified bytes in PINNED, so nothing here loads code from the working
 import argparse
 import ctypes
 import fcntl
-import getpass
 import os
 from pathlib import Path
 import pwd
 import re
 import signal
 import sys
-import time
 import types
-import warnings
 
 BREAK_GLASS = "docs/quality-framework/break_glass.py"
 QFMC = "scripts/qf_merge/qfmc.py"
-PREFIX = "qf-bg-"
-SCOPES = ["write:repository", "read:user"]
 REPO_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 PR_SET_DUMPABLE = 4
@@ -50,8 +46,8 @@ def lock_path():
 
 
 def run_lock():
-    """One qfbg at a time across all repos: the stale-token sweep deletes every qf-bg-* token, so a second run would
-    delete the first one's live token mid-merge and its protection restore would fail (review 12-19)."""
+    """One qfbg at a time: two runs on the same repo would lift and restore its branch protection over each other.
+    (It began as the guard for the qf-bg-* token sweep, gone since the OAuth login.)"""
     path = lock_path()
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     handle = open(path, "a")
@@ -92,60 +88,11 @@ def parse(argv):
     return args
 
 
-def login(q, tty):
-    """Prompt, sweep stale qf-bg-* tokens, mint this run's token. One fresh TOTP code per basic-auth request."""
-    user = "bill"   # qfmc.cleanup_session deletes under /users/bill/tokens; William's Gitea account is bill
-    password = q.remember(getpass.getpass(user + " Gitea password: ", stream=tty))
-    first = q.read_totp(tty, user + " TOTP code (6 digits; Enter if 2FA is off): ")
-    auth = q.basic(user, password)
-    state = {"first": first, "used_at": None}
-
-    def code(what):
-        if state["first"] is not None:   # the login code serves the first request
-            value, state["first"] = state["first"], None
-        elif not first:                   # 2FA off
-            return None
-        else:
-            q.wait_new_window(tty, state["used_at"])
-            value = q.read_totp(tty, f"{user} TOTP code to {what}: ")
-            if not value:
-                raise RuntimeError
-        if value:
-            state["used_at"] = time.time()
-        return value or None
-
-    base = f"/users/{user}/tokens"
-    # A run killed by SIGKILL never reaches its finally: delete what earlier runs left alive before minting. Safe
-    # only because the run lock (main) means no other qfbg is alive to own one of these.
-    stale, page = [], 1
-    while True:
-        batch = q.api(auth, "GET", f"{base}?limit=50&page={page}", otp=code(f"list tokens (page {page})")) or []
-        stale += [item for item in batch if item["name"].startswith(PREFIX)]
-        if len(batch) < 50:
-            break
-        page += 1
-    for item in stale:
-        q.api(auth, "DELETE", f"{base}/{item['id']}", missing=True, otp=code("delete stale " + item["name"]))
-        q.report("deleted stale token", item["name"])
-    name = PREFIX + q.stamp()
-    item = q.api(auth, "POST", base, {"name": name, "scopes": SCOPES}, otp=code("mint " + name))
-    token = q.remember(item["sha1"])
-    session = q.Session("token " + token, item["id"], name, auth)
-    session.otp_used = bool(first)
-    session.otp_at = state["used_at"]
-    return session, token
-
-
-def verify_gone(q, session):
-    if session is None or session.id is None:
-        return
-    try:
-        q.api(session.auth, "GET", "/user")
-    except Exception as exc:   # a network error must still reach the WARN below, never a traceback
-        if isinstance(exc, q.ApplyError) and str(exc) == "Gitea HTTP 401":
-            q.report(f"token {session.name} gone: GET /user with it answers 401")
-            return
-    q.report(f"WARN token {session.name} may still be live; the next bash ~/qfbg deletes every qf-bg-* token first")
+def login(q):
+    """William's browser sign-in; returns the raw access token (break_glass adds its own "token " prefix)."""
+    session = q.authenticate()
+    q.verify_admin(session)
+    return session.auth.split(" ", 1)[1]
 
 
 def main(argv, pinned, root):
@@ -154,6 +101,7 @@ def main(argv, pinned, root):
         print("qfbg: run as bill", file=sys.stderr)
         return 1
     q = load("qfmc", QFMC, pinned, root)
+    q.use_pinned(pinned, root)
     bg = load("break_glass", BREAK_GLASS, pinned, root)
     return run(args, q, bg)
 
@@ -165,30 +113,24 @@ def run(args, q, bg):
     no_dump()
     lock = run_lock()
     if lock is None:
-        print("qfbg: another qfbg run is in progress; wait for it (its token sweep would kill this one's)",
-              file=sys.stderr)
+        print("qfbg: another qfbg run is in progress; wait for it", file=sys.stderr)
         return 1
-    for signum in (signal.SIGTERM, signal.SIGHUP):   # a closed terminal still deletes the token
+    for signum in (signal.SIGTERM, signal.SIGHUP):   # a closed terminal still runs break_glass's protection restore
         signal.signal(signum, interrupt)
-    session = None
     try:
-        with warnings.catch_warnings(), q.open_tty() as tty:
-            warnings.simplefilter("error", getpass.GetPassWarning)
-            session, token = login(q, tty)
+        token = login(q)
         bg.get_token = lambda base_url: token
         os.environ["GITEA_URL"] = q.URL
         reason = f"William break-glass with his own login (qfbg): {args.repo}#{args.pr}"
         return bg.main([args.repo, str(args.pr), reason] + (["--head", args.head] if args.head else []))
     except (Exception, KeyboardInterrupt) as error:
-        q.report("qfbg failed:", type(error).__name__, str(error) if isinstance(error, q.ApplyError) else "")
+        # ApplyError and oauth_login's LoginError carry fixed, secret-free text; report() redacts anyway.
+        fixed = isinstance(error, q.ApplyError) or type(error).__name__ == "LoginError"
+        q.report("qfbg failed:", type(error).__name__, str(error) if fixed else "")
         return 1
     finally:
-        try:
-            q.cleanup_session(session)
-            verify_gone(q, session)
-        finally:
-            q._secrets.clear()
-            lock.close()
+        q._secrets.clear()
+        lock.close()
 
 
 if __name__ == "__main__":

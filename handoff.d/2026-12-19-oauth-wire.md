@@ -1,0 +1,4 @@
+- qfmc/qfbg/qfx3 now log bill in through oauth_login.py (browser + security key, 1-h token). break_glass.py unchanged: Gitea 28.4.0 accepts "token <oauth access token>" (measured; test_qfbg_real_gitea merges through it). qf_merge.py unchanged, so the live probe.json and the timer stay valid after a ~/qfmc rebuild.
+- NEXT (manager): rebuild ~/qfmc, ~/qfbg, ~/qfx3 from the merged commit (keep .bak copies); then William runs bash ~/qfx3; #823/#826 [hold] merge after it.
+- The OAuth token can't be listed or deleted through the API: qfx3 check no longer reports the `automation` token from a token list; it reports revoke's own proof from the journal.
+- Limit: bash sources BASH_ENV before the wrapper's first line; the wrapper can only keep it from children.

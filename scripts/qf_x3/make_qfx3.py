@@ -11,8 +11,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "qf_merge"))
 from make_qfmc import build  # noqa: E402  (the same clean-checkout + manifest checker as ~/qfmc and ~/qfbg)
 
 MANIFEST_FILES = (
+    "config/qf-oauth-client.txt",
     "scripts/gitea_pr.py",              # approval-watch imports it; check runs approval-watch from the checkout
     "scripts/qf_approval_watch.py",
+    "scripts/qf_merge/oauth_login.py",
     "scripts/qf_merge/qfmc.py",
     "scripts/qf_x3/cred_step.py",
     "scripts/qf_x3/qfx3.py",

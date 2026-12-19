@@ -15,7 +15,9 @@ TEMPLATE_REL = "scripts/qf_merge/qfmc-wrapper.sh"
 EXPECTED_MANIFEST_FILES = (
     "config/qf-drift-repos.txt",
     "config/qf-gate-contexts.txt",
+    "config/qf-oauth-client.txt",
     "scripts/qf_merge/deploy/qf-merge.service",
+    "scripts/qf_merge/oauth_login.py",
     "scripts/qf_merge/deploy/qf-merge.timer",
     "scripts/qf_merge/qf_merge.py",
     "scripts/qf_merge/qfmc.py",
@@ -55,11 +57,11 @@ def _build_wrapper(repo: Path, log_path: Path) -> Path:
     assert proc.returncode == 0, proc.stderr
     user = getpass.getuser()
     text = proc.stdout
-    bill_line = "[[ $(id -un) == bill ]] || exit 1"
+    bill_line = "[[ $(/usr/bin/id -un) == bill ]] || exit 1"
     log_line = "log=/home/bill/.local/state/quality-framework/william-run.log"
     assert bill_line in text
     assert log_line in text
-    text = text.replace(bill_line, f"[[ $(id -un) == {user} ]] || exit 1", 1)
+    text = text.replace(bill_line, f"[[ $(/usr/bin/id -un) == {user} ]] || exit 1", 1)
     text = text.replace(log_line, f"log={log_path}", 1)
     wrapper = repo.parent / "qfmc"
     wrapper.write_text(text, encoding="utf-8")
