@@ -3,6 +3,7 @@
 
 import argparse
 from datetime import datetime, timezone
+import fcntl
 from fnmatch import fnmatchcase
 import json
 import os
@@ -141,6 +142,32 @@ def _state_root() -> Path:
 def _ensure_private_dir(path: Path) -> None:
     path.mkdir(parents=True, exist_ok=True)
     os.chmod(path, 0o700)
+
+
+_LOCK = None  # the open lock file: flock is held while this process lives
+
+
+def _repo_lock(owner: str, repo: str):
+    """One break-glass per repo at a time, from the rule read to the restore (12-18): two overlapping runs let the
+    second save the first's relaxed rule as its "original" and restore protection off. Waits up to
+    QF_BREAK_GLASS_LOCK_WAIT seconds (default 600); None when it can't get the lock."""
+    root = _state_root()
+    _ensure_private_dir(root)
+    try:
+        wait = float(os.environ.get("QF_BREAK_GLASS_LOCK_WAIT") or 600)
+    except ValueError:
+        wait = 600.0
+    handle = open(root / f"break-glass-{owner}_{repo}.lock", "a")
+    end = time.monotonic() + wait
+    while True:
+        try:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return handle
+        except BlockingIOError:
+            if time.monotonic() >= end:
+                handle.close()
+                return None
+            time.sleep(1)
 
 
 def _save_rule(owner: str, repo: str, pr_number: int, rule: dict) -> Path:
@@ -300,11 +327,13 @@ def _parse_args(argv=None) -> argparse.Namespace:
     parser.add_argument("--scoped-required", action="append", type=_scoped_requirement, default=[],
                         metavar="<owner>=<glob>",
                         help="a Required scoped status glob; repeatable")  # also: QF_SCOPED_REQUIRED, ';'-separated
+    parser.add_argument("--head", metavar="SHA",
+                        help="the approved head: refuse unless the PR's head is exactly this commit")
     return parser.parse_args(argv)
 
 
 def main(argv=None) -> int:
-    global _BASE_URL, _TOKEN
+    global _BASE_URL, _TOKEN, _LOCK
 
     args = _parse_args(argv)
     parts = args.repo.split("/")
@@ -319,6 +348,13 @@ def main(argv=None) -> int:
     except argparse.ArgumentTypeError:
         print("Usage error: QF_SCOPED_REQUIRED takes '<owner>=<glob>' entries separated by ';' "
               "(use --scoped-required for a glob containing ';')", file=sys.stderr)
+        return 2
+
+    if _LOCK is not None:   # an earlier main() in this process (tests): flock is per open file, so release it first
+        _LOCK.close()
+    _LOCK = _repo_lock(owner, repo)
+    if _LOCK is None:
+        print(f"refused: another break-glass on {owner}/{repo} still holds the lock", file=sys.stderr)
         return 2
 
     _BASE_URL = get_base_url()
@@ -347,6 +383,10 @@ def main(argv=None) -> int:
     head_sha = (pr_data.get("head") or {}).get("sha")
     if not base_ref or not head_sha:
         print(f"PR #{pr_number} missing base.ref or head.sha", file=sys.stderr)
+        return 2
+    if args.head is not None and head_sha != args.head:
+        print(f"refused: PR #{pr_number} head is {head_sha[:12]}, not the approved {args.head[:12]}; "
+              "get approval on the new head", file=sys.stderr)
         return 2
 
     try:
@@ -429,7 +469,8 @@ def main(argv=None) -> int:
         "status_check_contexts": [],
         "protected_file_patterns": "",
     }
-    merge_body = {"Do": "merge", "MergeMessageField": "Merged-by: break_glass.py"}
+    # Pinned to the head read above: a push after that read gets 409 "head out of date", not merged (28.4.0, 12-18).
+    merge_body = {"Do": "merge", "head_commit_id": head_sha, "MergeMessageField": "Merged-by: break_glass.py"}
     restore_body = _build_restore_body(saved_rule)
 
     if args.dry_run:
@@ -527,6 +568,9 @@ def main(argv=None) -> int:
         return 3
     if merged:
         return 0
+    if last_http_code == 409 and "head out of date" in last_message.lower():   # 409 also means a merge conflict
+        print(f"not merged: the PR head moved after {head_sha[:12]} was read ({last_message}); "
+              "get approval on the new head", file=sys.stderr)
     if last_http_code == 405 and "required status checks" in last_message:
         # The rule's own checks were off, so something outside it still gates the merge.
         print("not merged: likely " + SCOPED_HINT, file=sys.stderr)

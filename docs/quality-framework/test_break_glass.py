@@ -80,6 +80,54 @@ class BreakGlassTests(unittest.TestCase):
         self.assertNotIn(FAKE_TOKEN, err)
         return rc, out, err, mock_sleep
 
+    def _pr_api(self, merge=(200, {"merged": True})):
+        def fake_api(method, path, body=None):
+            self.calls.append((method, path, body))
+            if method == "GET" and path == "/api/v1/repos/bill/demo/pulls/42":
+                return 200, {"state": "open", "merged": False, "base": {"ref": "main"}, "head": {"sha": "deadbeef"}}
+            if method == "GET" and path == "/api/v1/user":
+                return 200, {"login": "bill"}
+            if method == "GET" and path == "/api/v1/repos/bill/demo/branch_protections":
+                return 200, [_sample_rule()]
+            if method == "POST" and path.endswith("/statuses/deadbeef"):
+                return 201, {}
+            if method == "PATCH":
+                return 200, {}
+            if method == "POST" and path.endswith("/pulls/42/merge"):
+                return merge
+            raise AssertionError(f"Unexpected call: {method} {path}")
+        return fake_api
+
+    def test_head_other_than_the_approved_one_is_refused_before_any_write(self):
+        rc, _, err, _ = self._run_main(["bill/demo", "42", "approved", "--head", "cafef00d"], self._pr_api())
+        self.assertEqual(rc, 2)
+        self.assertIn("not the approved cafef00d", err)
+        self.assertFalse([c for c in self.calls if c[0] != "GET"])
+
+    def test_the_approved_head_goes_through(self):
+        rc, _, _, _ = self._run_main(["bill/demo", "42", "approved", "--head", "deadbeef"], self._pr_api())
+        self.assertEqual(rc, 0)
+
+    def test_a_head_that_moved_before_the_merge_is_not_merged_and_protection_is_restored(self):
+        moved = (409, {"message": "head out of date"})
+        rc, _, err, _ = self._run_main(["bill/demo", "42", "approved"], self._pr_api(merge=moved))
+        self.assertEqual(rc, 1)
+        self.assertIn("head moved", err)
+        self.assertIn("RESTORED OK", err)
+        self.assertEqual(len([c for c in self.calls if c[1].endswith("/merge")]), 1)   # 409 is not retried
+
+    def test_a_second_break_glass_on_the_same_repo_waits_then_refuses(self):
+        import fcntl
+        root = self.home_path / ".local" / "state" / "quality-framework"
+        root.mkdir(parents=True)
+        with open(root / "break-glass-bill_demo.lock", "a") as held:
+            fcntl.flock(held, fcntl.LOCK_EX)
+            with mock.patch.dict(os.environ, {"QF_BREAK_GLASS_LOCK_WAIT": "0"}):
+                rc, _, err, _ = self._run_main(["bill/demo", "42", "approved"], self._pr_api())
+        self.assertEqual(rc, 2)
+        self.assertIn("still holds the lock", err)
+        self.assertEqual(self.calls, [])   # nothing read or written while another run holds the repo
+
     def test_happy_path_status_before_relax_and_sorted_list_verify(self):
         saved_rule = _sample_rule()
         # Return status_check_contexts in reverse order on verify GET to test sorted-list comparison.
@@ -113,7 +161,7 @@ class BreakGlassTests(unittest.TestCase):
             if method == "POST" and path == "/api/v1/repos/bill/demo/pulls/42/merge"
         ]
         self.assertEqual(merge_payloads, [
-            {"Do": "merge", "MergeMessageField": "Merged-by: break_glass.py"},
+            {"Do": "merge", "head_commit_id": "deadbeef", "MergeMessageField": "Merged-by: break_glass.py"},
         ])
 
         post_status_idx = next(

@@ -10,8 +10,8 @@ A protected-path PR needs William's approval in the Gitea web page; the session 
   Gitea 28.4.0 has no PR field for this; the timeline carries pull_scheduled_merge / pull_cancel_scheduled_merge and a
   push does not cancel a schedule (both checked on a real 28.4.0 container).
 
-Then the head's combined status must be success; then break_glass.py runs under a per-repo lock, with a reason naming
-the approval. The head is pinned at start: any push, close, CI failure or the deadline ends the watch nonzero.
+Then the head's combined status must be success; then break_glass.py runs with `--head` (it takes the per-repo lock
+and merges only that commit) and a reason naming the approval. The head is pinned at start: any push, close, CI failure or the deadline ends the watch nonzero.
 Every state change is one stdout line, so a Monitor can follow it. The token comes from git credential fill (or
 GITEA_TOKEN) through gitea_pr.py and is never printed.
 
@@ -21,7 +21,6 @@ error, 9 merged but the merged head is not the approved one.
 """
 
 import argparse
-import fcntl
 import json
 import os
 from pathlib import Path
@@ -164,13 +163,6 @@ def ci_state(g: Gitea, head: str) -> str:
     return data.get("state") or "pending"
 
 
-def _lock_path(repo: str) -> Path:
-    root = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" / "state") / "quality-framework"
-    root.mkdir(parents=True, exist_ok=True)
-    os.chmod(root, 0o700)
-    return root / f"approval-watch-{repo.replace('/', '_')}.lock"
-
-
 def watch(args, g: Gitea, sleep=time.sleep, clock=time.monotonic) -> int:
     end = clock() + args.deadline_min * 60
     head = args.head or ((g.get(f"/pulls/{args.pr}") or {}).get("head") or {}).get("sha")
@@ -202,40 +194,38 @@ def watch(args, g: Gitea, sleep=time.sleep, clock=time.monotonic) -> int:
 
 
 def merge(args, g: Gitea, head: str) -> int:
-    with open(_lock_path(args.repo), "a") as lock:
-        say(f"taking the {args.repo} break-glass lock")
-        fcntl.flock(lock, fcntl.LOCK_EX)
-        pr_state(g, args.pr, head)  # re-read under the lock: merged elsewhere, closed or pushed meanwhile
-        how = approval(g, args.pr, head, args.approver)
-        if not how:
-            raise Stop("head_moved", "approval withdrawn before break-glass")
-        if ci_state(g, head) != "success":
-            raise Stop("ci_failed", "CI no longer green before break-glass")
-        reason = f"William approved {args.repo}#{args.pr} head {head[:12]} ({how}); CI green; via approval-watch"
-        if args.dry_run:
-            say(f"dry run: would run break_glass.py {args.repo} {args.pr} '{reason}'")
-            return 0
-        env = dict(os.environ, GITEA_URL=g.base)
-        say(f"running break_glass.py: {reason}")
-        rc = subprocess.run([sys.executable, str(BREAK_GLASS), args.repo, str(args.pr), reason],
-                            env=env).returncode
-        if rc == 3:
-            raise Stop("break_glass", "break_glass.py exited 3: BRANCH PROTECTION NOT RESTORED - restore it now")
-        if rc != 0:
-            raise Stop("break_glass", f"break_glass.py exited {rc}")
-        # break_glass.py reads the head itself and merges without pinning it; a push in that gap merges a head
-        # nobody approved. Say so loudly (pinning belongs in break_glass.py: protected, BACKLOG).
-        try:
-            merged = g.get(f"/pulls/{args.pr}")
-        except (gitea_pr.GiteaAPIError, ValueError) as e:
-            say(f"MERGED {args.repo}#{args.pr} by break-glass; head check unavailable ({type(e).__name__}): "
-                f"confirm the merged head is {head[:12]}")
-            return 0
-        if ((merged.get("head") or {}).get("sha")) != head:
-            raise Stop("wrong_head", f"MERGED A DIFFERENT HEAD than the approved {head[:12]}: "
-                                     f"{str((merged.get('head') or {}).get('sha'))[:12]} - check it now")
-        say(f"MERGED {args.repo}#{args.pr} by break-glass")
+    # break_glass.py holds the per-repo lock from its rule read to the restore and merges only `--head` (pinned
+    # with head_commit_id), so no lock here: a parent flock on the same repo would deadlock the child.
+    pr_state(g, args.pr, head)  # re-read just before: merged elsewhere, closed or pushed meanwhile
+    how = approval(g, args.pr, head, args.approver)
+    if not how:
+        raise Stop("head_moved", "approval withdrawn before break-glass")
+    if ci_state(g, head) != "success":
+        raise Stop("ci_failed", "CI no longer green before break-glass")
+    reason = f"William approved {args.repo}#{args.pr} head {head[:12]} ({how}); CI green; via approval-watch"
+    if args.dry_run:
+        say(f"dry run: would run break_glass.py {args.repo} {args.pr} '{reason}' --head {head}")
         return 0
+    env = dict(os.environ, GITEA_URL=g.base)
+    say(f"running break_glass.py: {reason}")
+    rc = subprocess.run([sys.executable, str(BREAK_GLASS), args.repo, str(args.pr), reason, "--head", head],
+                        env=env).returncode
+    if rc == 3:
+        raise Stop("break_glass", "break_glass.py exited 3: BRANCH PROTECTION NOT RESTORED - restore it now")
+    if rc != 0:
+        raise Stop("break_glass", f"break_glass.py exited {rc}")
+    # Belt and braces: break_glass.py pins the head, so this only fires if that pin is ever lost.
+    try:
+        merged = g.get(f"/pulls/{args.pr}")
+    except (gitea_pr.GiteaAPIError, ValueError) as e:
+        say(f"MERGED {args.repo}#{args.pr} by break-glass; head check unavailable ({type(e).__name__}): "
+            f"confirm the merged head is {head[:12]}")
+        return 0
+    if ((merged.get("head") or {}).get("sha")) != head:
+        raise Stop("wrong_head", f"MERGED A DIFFERENT HEAD than the approved {head[:12]}: "
+                                 f"{str((merged.get('head') or {}).get('sha'))[:12]} - check it now")
+    say(f"MERGED {args.repo}#{args.pr} by break-glass")
+    return 0
 
 
 def parse(argv=None):
