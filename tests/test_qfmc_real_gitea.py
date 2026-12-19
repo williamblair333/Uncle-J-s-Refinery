@@ -306,7 +306,8 @@ def _sqlite(url, sql):
     port = url.rsplit(":", 1)[1]
     name = next(line.split()[0] for line in _docker("ps", "--format", "{{.Names}} {{.Ports}}").stdout.splitlines()
                 if f":{port}->3000" in line)
-    _docker("exec", "-u", "git", name, "sqlite3", "/data/gitea/gitea.db", sql)
+    # A busy Gitea holds the DB lock for a moment (exit 1 "database is locked" in the full preflight run): wait for it.
+    _docker("exec", "-u", "git", name, "sqlite3", "-cmd", ".timeout 15000", "/data/gitea/gitea.db", sql)
 
 
 def _require_scoped(url, owner_id, source_repo_id, pattern):
