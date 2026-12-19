@@ -176,7 +176,8 @@ def discover_hosts(tty, address):
 
 def preflight(home):
     if not timer_active():
-        raise Refused(f"{TIMER} is not active: run bash ~/qfmc first (after X3 only the merge bot merges)")
+        raise Refused(f"{TIMER} is not active: run bash ~/qfmc probe-and-enable first (after X3 only the merge bot "
+                      "merges)")
     if not (home / "qfbg").is_file():
         raise Refused("~/qfbg is missing: it is how protected-path PRs merge after X3; ask the manager to build it")
 

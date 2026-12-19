@@ -17,7 +17,7 @@ Have these ready. The run asks for them in this order:
 5. Your sudo password, after the edit. sudo must now ask for it and accept it.
 
 Before any of that, the run checks that it runs as `bill` on a terminal, that `qf-merge.timer` is active (from
-`bash ~/qfmc`), and that `~/qfbg` exists. After X3 the merge bot merges, and `~/qfbg` is how protected-path PRs merge.
+`bash ~/qfmc probe-and-enable`), and that `~/qfbg` exists. After X3 the merge bot merges, and `~/qfbg` is how protected-path PRs merge.
 
 ## Install
 
