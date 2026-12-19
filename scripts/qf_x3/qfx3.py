@@ -18,7 +18,9 @@ undo: reverses steps 3, 2, 1 from the journal. After revoke the restored credent
 
 Gitea access is William's own login (password + TOTP, like ~/qfbg): a short-lived qfx3-<stamp> token, deleted at the
 end; a run killed before that leaves one, which the next run deletes first. Run only through the pinned wrapper built
-by make_qfx3.py: it verifies every pinned file and passes their bytes in PINNED, so nothing loads from the tree.
+by make_qfx3.py: it verifies every pinned file and passes their bytes in PINNED, so qfx3's own modules never load
+from the tree. One exception: check runs approval-watch (and gitea_pr) from the checkout as a subprocess; the wrapper
+verified those files at start, but a same-user process could change them during the run and fake that one check line.
 
 Exit codes: 0 ok, 1 not bill / another run holds the lock, 3 refused (nothing changed by this run), 4 failed,
 5 check failed.
@@ -52,6 +54,7 @@ PREFIX = "qfx3-"
 SCOPES = ["write:repository", "read:user"]
 AUTOMATION = "automation"
 REVOKE_AFTER = 12 * 3600
+CHECK_FRESH = 3600
 TIMER = "qf-merge.timer"
 ROOT_BACKUPS = "/var/backups/qfx3"
 HOST_RE = re.compile(r"^(?:[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?|\[[0-9A-Fa-f:.]+\])(?::[0-9]{1,5})?$")
@@ -257,23 +260,26 @@ def permission(q, auth, repo):
     return q.api(auth, "GET", f"/repos/{repo}/collaborators/{BOT}/permission")["permission"]
 
 
-def collaborator(q, auth, report):
+def collaborator(q, auth, report, progress=None, save=lambda: None):
+    """progress is the journal's record, updated and saved BEFORE each PUT: a run cut off between two repos still
+    knows what it changed, so undo removes it (review 12-19). A rerun keeps what an earlier attempt recorded."""
+    progress = {"added": [], "raised": {}} if progress is None else progress
     for repo in REPOS:
         if q.api(auth, "GET", f"/repos/{repo}", missing=True) is None:
             raise Refused(f"{repo} not found on Gitea; nothing changed")
-    added, raised = [], {}
     for repo in REPOS:
         before = permission(q, auth, repo)
         if before in WRITE:
             report(f"{repo}: {BOT} already has {before}; left as it was")
             continue
-        q.api(auth, "PUT", f"/repos/{repo}/collaborators/{BOT}", {"permission": "write"})
         if before is None:
-            added.append(repo)
+            progress["added"].append(repo)
         else:
-            raised[repo] = before
+            progress["raised"][repo] = before
+        save()
+        q.api(auth, "PUT", f"/repos/{repo}/collaborators/{BOT}", {"permission": "write"})
         report(f"{repo}: {BOT} {before or 'not a collaborator'} -> write")
-    return {"added": added, "raised": raised}
+    return progress
 
 
 def undo_collaborator(q, auth, entry, report):
@@ -340,6 +346,9 @@ def revoke_refusal(journal, now):
     checks = journal.data.get("checks", [])
     if not checks or not checks[-1]["ok"]:
         return "the last check did not pass; run bash ~/qfx3 check"
+    # The streak must also end now: one check 13 h ago proves nothing about today (review 12-19).
+    if now - checks[-1]["at"] > CHECK_FRESH:
+        return "the last check is over an hour old; run bash ~/qfx3 check, then bash ~/qfx3 revoke"
     streak = []
     for item in checks:
         streak = streak + [item] if item["ok"] else []
@@ -370,7 +379,8 @@ def mode_apply(q, cs, se, journal, home, root, tty_open, watch):
     try:
         if not journal.done("collaborator"):
             q.report("step 1: agent-bot write collaborator")
-            journal.record("collaborator", collaborator(q, session.auth, q.report))
+            progress = journal.data.setdefault("collaborator_progress", {"added": [], "raised": {}})
+            journal.record("collaborator", collaborator(q, session.auth, q.report, progress, journal.save))
         if not journal.done("credential"):
             q.report("step 2: stored Gitea credential")
             backup = state_dir() / f"credential-backup-{q.stamp()}.json"
@@ -423,7 +433,8 @@ def mode_revoke(q, journal, tty_open, now):
 
 def mode_undo(q, cs, se, journal, tty_open):
     steps = journal.data["steps"]
-    if not steps:
+    progress = journal.data.get("collaborator_progress", {})
+    if not steps and not (progress.get("added") or progress.get("raised")):
         raise Refused("nothing to undo: the journal has no finished step")
     if journal.data.get("revoked"):
         q.report(f"note: token {AUTOMATION} was revoked; the restored credential will not work.\n" + REMINT)
@@ -435,10 +446,14 @@ def mode_undo(q, cs, se, journal, tty_open):
     journal.save()
     if steps.get("credential", {}).get("backup"):
         back = cs.undo(Path(steps["credential"]["backup"]))
-        q.report("undo step 2: stored credential back for " + (", ".join(back) or "no host"))
+        missing = [h for h in steps["credential"]["removed"] if h not in back]
+        if missing:   # keep the journal entry and the backup pointer: a rerun of undo tries again
+            raise RuntimeError("stored credential not back for " + ", ".join(missing) + "; the backup is "
+                               + steps["credential"]["backup"])
+        q.report("undo step 2: stored credential back for " + ", ".join(back))
     steps.pop("credential", None)
     journal.save()
-    entry = steps.get("collaborator", {})
+    entry = steps.get("collaborator") or progress
     if entry.get("added") or entry.get("raised"):
         with tty_open() as tty:
             session, _, _ = login(q, tty)
@@ -447,6 +462,7 @@ def mode_undo(q, cs, se, journal, tty_open):
         finally:
             end_session(q, session)
     steps.pop("collaborator", None)
+    journal.data.pop("collaborator_progress", None)
     journal.data.pop("applied", None)
     journal.save()
     journal.path.replace(journal.path.with_name(f"journal.undone-{q.stamp()}.json"))
@@ -493,10 +509,15 @@ def main(argv, pinned, root):
     if pwd.getpwuid(os.getuid()).pw_name != USER:
         print("qfx3: run as bill", file=sys.stderr)
         return 1
-    q = load("qfmc", QFMC, pinned, root)
-    cs = load("cred_step", CRED, pinned, root)
-    se = load("sudoers_edit", SUDOERS, pinned, root)
-    no_dump()
+    try:
+        q = load("qfmc", QFMC, pinned, root)
+        cs = load("cred_step", CRED, pinned, root)
+        se = load("sudoers_edit", SUDOERS, pinned, root)
+        no_dump()
+        state_dir().mkdir(parents=True, exist_ok=True, mode=0o700)
+    except Exception as exc:   # before any change; no secret exists yet
+        print(f"qfx3: could not start: {type(exc).__name__}: {exc}", file=sys.stderr)
+        return 4
     return run(mode, q, cs, se, root)
 
 

@@ -55,9 +55,13 @@ def remove(hosts: list[str], backup: Path, report=print, env=None) -> dict:
     fd = os.open(backup, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     with os.fdopen(fd, "w") as f:
         json.dump(found, f)
-    for entry in found:
-        _git_credential("reject", entry, env)
-    left = [e["host"] for e in found if lookup(e["host"], env)]
+    try:
+        for entry in found:
+            _git_credential("reject", entry, env)
+    except BaseException:   # host 2 failing after host 1 was erased: put all back, so the journal stays true
+        undo(backup, env)
+        raise
+    left =[e["host"] for e in found if lookup(e["host"], env)]
     if left:
         undo(backup, env)
         raise RuntimeError(f"still stored after reject: {', '.join(left)}; restored from the backup")

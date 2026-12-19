@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import sys
 import textwrap
+import time
 from pathlib import Path
 
 import pytest
@@ -77,7 +78,8 @@ while time.monotonic() < deadline:
             break
         seen += chunk
         if b"password for bill" in chunk.lower() or seen.rstrip().endswith(b"Password:"):
-            os.write(fd, (answers.pop(0) if answers else "") .encode() + b"\n")
+            answer = answers.pop(0) if answers else ""
+            os.write(fd, b"\x03" if answer == "^C" else answer.encode() + b"\n")
 _, status = os.waitpid(pid, 0)
 sys.stdout.write(seen.decode(errors="replace"))
 sys.exit(os.WEXITSTATUS(status))
@@ -166,6 +168,60 @@ def test_a_foreign_nopasswd_line_refuses_and_stays(box):
     assert r.returncode == 3 and "not bill's: nobody" in r.stdout, r.stdout
     assert box.root("cat /etc/sudoers.d/90-bill").stdout == "bill ALL=(ALL) NOPASSWD: ALL\n"
     assert box.root("cat /etc/sudoers.d/50-other").stdout == "nobody ALL=(ALL) NOPASSWD: /bin/true\n"
+
+
+@real
+def test_ctrl_c_at_the_post_edit_prompt_restores(box):
+    """Review 12-19: an interrupt after the install used to leave the edit in place with no journal entry. The root
+    helper ignores SIGINT and restores on any exit without commit."""
+    r = box.as_bill(PW, "^C")
+    assert "KeyboardInterrupt" in r.stdout, r.stdout   # killed by SIGINT, so the pty driver sees status 0
+    deadline = time.monotonic() + 15
+    while time.monotonic() < deadline and box.root("cat /etc/sudoers.d/90-bill").stdout != \
+            "bill ALL=(ALL) NOPASSWD: ALL\n":
+        time.sleep(0.5)
+    assert box.root("cat /etc/sudoers.d/90-bill").stdout == "bill ALL=(ALL) NOPASSWD: ALL\n", r.stdout
+    assert box.root("visudo -c").returncode == 0
+    assert box.nopasswd_works()
+
+
+@real
+@pytest.mark.parametrize("setup, run_dir", [
+    # root-owned, but not under the backup dir
+    ("mkdir -p /tmp/forge && printf 'bill ALL=(ALL) NOPASSWD: /bin/forged\\n' > /tmp/forge/etc__sudoers.d__90-bill",
+     "/tmp/forge"),
+    # under the backup dir, but the backup targets a file that is not sudoers
+    ("mkdir -p -m 700 /var/backups/qfx3/X && printf 'x\\n' > /var/backups/qfx3/X/etc__passwd", "/var/backups/qfx3/X"),
+    # under the backup dir, but bill owns it (an agent session could have written it)
+    ("mkdir -p -m 700 /var/backups/qfx3/Y && printf 'bill ALL=(ALL) NOPASSWD: /bin/forged\\n' > "
+     "/var/backups/qfx3/Y/etc__sudoers.d__90-bill && chown -R bill /var/backups/qfx3/Y", "/var/backups/qfx3/Y"),
+])
+def test_undo_refuses_a_forged_journal_path(box, setup, run_dir):
+    box.root(setup)
+    before = box.root("cat /etc/passwd").stdout
+    out = box.root(f"cd /opt/qfx3 && python3 -c 'import sudoers_edit as s; print(s.undo(\"{run_dir}\", sudo=()))'")
+    assert out.stdout.strip() == "False", out.stderr
+    assert box.root("cat /etc/sudoers.d/90-bill").stdout == "bill ALL=(ALL) NOPASSWD: ALL\n"
+    assert box.root("cat /etc/passwd").stdout == before
+
+
+@real
+def test_a_caller_that_dies_before_commit_gets_the_files_restored(box):
+    """The helper restores on stdin EOF without a commit: a SIGKILLed qfx3 or a closed terminal after the install."""
+    code = ("import base64, os, sys; sys.path.insert(0, '/opt/qfx3'); import sudoers_edit as s\n"
+            "h = s.Helper('/var/backups/qfx3')\n"
+            "r = h.ask('install', path='/etc/sudoers.d/90-bill', "
+            "data=base64.b64encode(b'bill ALL=(ALL) PASSWD: ALL\\n').decode())\n"
+            "print('installed', r['ok'], flush=True)\nos._exit(0)\n")
+    out = subprocess.run(["docker", "exec", "-u", "bill", box.name, "python3", "-c", code], capture_output=True,
+                         text=True)
+    assert "installed True" in out.stdout, out.stdout + out.stderr
+    deadline = time.monotonic() + 15
+    while time.monotonic() < deadline and box.root("cat /etc/sudoers.d/90-bill").stdout != \
+            "bill ALL=(ALL) NOPASSWD: ALL\n":
+        time.sleep(0.5)
+    assert box.root("cat /etc/sudoers.d/90-bill").stdout == "bill ALL=(ALL) NOPASSWD: ALL\n"
+    assert box.root("visudo -c").returncode == 0
 
 
 def _left(box):

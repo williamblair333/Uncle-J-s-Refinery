@@ -28,7 +28,11 @@ _INCLUDE = re.compile(r"^\s*[#@]include(dir)?\s+(\S+)")
 
 # Runs as root. One JSON request per line on stdin, one JSON reply per line on stdout.
 HELPER = r'''
-import base64, fcntl, json, os, subprocess, sys, time
+import base64, fcntl, json, os, signal, subprocess, sys, time
+# Ctrl-C or a closed terminal reach this process too: ignore them, so it is always alive to restore. It restores on
+# every way out but an explicit "commit": "quit" without one, stdin EOF (the caller died), or a fatal error.
+for _sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+    signal.signal(_sig, signal.SIG_IGN)
 SUDOERS, SUDOERS_D, BACKUPS = sys.argv[1], sys.argv[2], sys.argv[3]
 os.makedirs(BACKUPS, mode=0o700, exist_ok=True)
 lock = open(os.path.join(BACKUPS, ".lock"), "a")
@@ -63,11 +67,23 @@ def restore():
     return visudo().returncode == 0
 
 print(json.dumps({"ok": True, "ready": True, "run_dir": run_dir}), flush=True)
+committed = False
 for line in sys.stdin:
-    req = json.loads(line)
-    op = req["op"]
     try:
-        if op == "passwd_status":
+        req = json.loads(line)
+        op = req["op"]
+    except Exception:
+        break
+    try:
+        if op == "commit":
+            committed = True
+            reply = {"ok": True}
+        elif op == "quit":
+            reply = {"ok": True, "restored": restore() if saved and not committed else None}
+            print(json.dumps(reply), flush=True)
+            saved.clear()
+            break
+        elif op == "passwd_status":
             out = subprocess.run(["passwd", "-S", req["user"]], capture_output=True, text=True)
             reply = {"ok": True, "status": (out.stdout.split() + ["?", "?"])[1]}
         elif op == "check":
@@ -103,14 +119,16 @@ for line in sys.stdin:
                     reply = {"ok": True, "backup": backup}
         elif op == "restore":
             reply = {"ok": restore(), "restored": sorted(saved)}
-        elif op == "quit":
-            print(json.dumps({"ok": True}), flush=True)
-            break
         else:
             reply = {"ok": False, "error": "unknown op"}
     except Exception as exc:
         reply = {"ok": False, "error": type(exc).__name__ + ": " + str(exc)[:200]}
-    print(json.dumps(reply), flush=True)
+    try:
+        print(json.dumps(reply), flush=True)
+    except OSError:   # the caller is gone
+        break
+if saved and not committed:   # stdin closed or the caller vanished mid-run: put every file back
+    restore()
 '''
 
 
@@ -264,19 +282,37 @@ def run(user: str, backups: str, report=print, sudo=("sudo",)) -> dict:
             restored = helper.ask("restore")
             raise RuntimeError("after the edit sudo did not behave (password refused or NOPASSWD still on); "
                                f"backups restored: {restored['ok']}")
+        # Until this commit, any way out (Ctrl-C at a sudo prompt, a closed terminal, a crash) makes the helper
+        # restore every file it changed (review 12-19: an interrupt used to leave the edit in place, unjournaled).
+        if not helper.ask("commit")["ok"]:
+            raise RuntimeError("root helper refused to commit; backups restored on its exit")
         return {"step": "sudoers", "changed": sorted(plan), "run_dir": helper.run_dir}
     finally:
         helper.close()
 
 
-def undo(run_dir: str, sudo=("sudo",)) -> bool:
+BACKUPS = "/var/backups/qfx3"   # a constant, never read from the journal
+
+
+def undo(run_dir: str, sudo=("sudo",), base: str = BACKUPS) -> bool:
     """Put back every backup of one run (needs William's sudo password: PASSWD is in force)."""
-    code = ("import os, sys\nd = sys.argv[1]\nfor n in sorted(os.listdir(d)):\n"
-            "    if n.startswith('.'):\n        continue\n"
-            "    p = '/' + n.replace('__', '/')\n    st = os.stat(p)\n"
-            "    t = p + '.qfx3-undo'\n    open(t, 'wb').write(open(os.path.join(d, n), 'rb').read())\n"
-            "    os.chmod(t, st.st_mode & 0o7777)\n    os.replace(t, p)\n")
-    ok = subprocess.run([*sudo, "/usr/bin/python3", "-I", "-S", "-c", code, run_dir]).returncode == 0
+    # Runs as root on a path from bill's journal, which any bill process can edit (review 12-19): every check is made
+    # here, in the root code. run_dir must be a root-owned dir directly under the helper's backup dir, each backup a
+    # root-owned regular file, each target /etc/sudoers or a file sudo reads in /etc/sudoers.d. All checked first.
+    code = ("import os, stat, sys\nd = os.path.realpath(sys.argv[1])\nbase = sys.argv[2]\n"
+            "ds = os.lstat(d)\n"
+            "if os.path.dirname(d) != base or not stat.S_ISDIR(ds.st_mode) or ds.st_uid != 0 or ds.st_mode & 0o022:\n"
+            "    sys.exit('qfx3 undo: refusing run dir ' + d)\n"
+            "plan = []\nfor n in sorted(os.listdir(d)):\n    if n.startswith('.'):\n        continue\n"
+            "    p, b = '/' + n.replace('__', '/'), os.path.join(d, n)\n    bs = os.lstat(b)\n"
+            "    ok = p == '/etc/sudoers' or (os.path.dirname(p) == '/etc/sudoers.d' and '.' not in os.path.basename(p)"
+            " and not p.endswith('~'))\n"
+            "    if not ok or not stat.S_ISREG(bs.st_mode) or bs.st_uid != 0:\n"
+            "        sys.exit('qfx3 undo: refusing backup ' + n)\n    plan.append((p, b))\n"
+            "for p, b in plan:\n    mode = os.stat(p).st_mode & 0o7777 if os.path.exists(p) else 0o440\n"
+            "    t = p + '.qfx3-undo'\n    open(t, 'wb').write(open(b, 'rb').read())\n"
+            "    os.chmod(t, mode)\n    os.replace(t, p)\n")
+    ok = subprocess.run([*sudo, "/usr/bin/python3", "-I", "-S", "-c", code, run_dir, base]).returncode == 0
     return ok and subprocess.run([*sudo, "visudo", "-c"], capture_output=True).returncode == 0
 
 

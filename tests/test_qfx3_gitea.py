@@ -198,15 +198,50 @@ def _journal(tmp_path, checks, applied=True):
     return j
 
 
+N = 100_000
+
+
 @pytest.mark.parametrize("checks, applied, why", [
     ([], False, "apply has not finished"),
     ([], True, "last check did not pass"),
-    ([{"at": 0, "ok": True}, {"at": 10, "ok": False}], True, "last check did not pass"),
-    ([{"at": 0, "ok": True}, {"at": 10, "ok": False}, {"at": 20, "ok": True}], True, "under 12 h"),
+    ([{"at": N - 50_000, "ok": True}, {"at": N - 100, "ok": False}], True, "last check did not pass"),
+    ([{"at": N - 50_000, "ok": True}, {"at": N - 40_000, "ok": False}, {"at": N - 100, "ok": True}], True,
+     "under 12 h"),
+    # review 12-19: one passing check 13 h ago, nothing since, is not enough
+    ([{"at": N - 50_000, "ok": True}], True, "over an hour old"),
+    ([{"at": N - 50_000, "ok": True}, {"at": N - 100, "ok": True}], True, None),
 ])
 def test_revoke_refusals(tmp_path, checks, applied, why):
-    now = 20 + 12 * 3600 - 1
-    assert why in qfx3.revoke_refusal(_journal(tmp_path, checks, applied), now)
+    got = qfx3.revoke_refusal(_journal(tmp_path, checks, applied), N)
+    assert got is None if why is None else why in got
+
+
+def test_a_collaborator_step_cut_off_between_repos_is_still_undone(repos, q, tmp_path, monkeypatch):
+    """Review 12-19: the step used to journal only at the end, so a grant made before a failure was never undone."""
+    g = repos
+    journal = qfx3.Journal(tmp_path / "journal.json")
+    progress = journal.data.setdefault("collaborator_progress", {"added": [], "raised": {}})
+    real_api = q.api
+
+    def flaky(auth, method, path, *args, **kwargs):
+        if method == "PUT" and "write_well" in path:
+            raise q.ApplyError("Gitea HTTP 500")
+        return real_api(auth, method, path, *args, **kwargs)
+
+    session, _, _ = qfx3.login(q, Tty([g["password"], ""]))
+    try:
+        monkeypatch.setattr(q, "api", flaky)
+        with pytest.raises(q.ApplyError):
+            qfx3.collaborator(q, session.auth, q.report, progress, journal.save)
+        monkeypatch.setattr(q, "api", real_api)
+        assert _perm(g, "bill/skillforge") == "write"
+        saved = qfx3.Journal(tmp_path / "journal.json").data["collaborator_progress"]
+        assert "bill/skillforge" in saved["added"]
+        qfx3.undo_collaborator(q, session.auth, saved, q.report)
+        assert _perm(g, "bill/skillforge") is None and _perm(g, "bill/write_well") == "read"
+    finally:
+        monkeypatch.setattr(q, "api", real_api)
+        qfx3.end_session(q, session)
 
 
 def test_revoke_deletes_automation_for_real_after_12_hours(repos, q, tmp_path, capsys):
