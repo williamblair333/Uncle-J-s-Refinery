@@ -1,0 +1,4 @@
+# Gitea OAuth2 app "qf-cli": public client (no secret), redirect http://127.0.0.1/callback, created by William in the
+# web UI 12-19 (Settings > Applications > "Create a new OAuth2 Application", Confidential Client unchecked).
+# Not a secret. Read by scripts/qf_merge/oauth_login.py.
+5f1936b8-ba12-4a59-a32a-c585483e35d0

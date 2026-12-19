@@ -1,0 +1,1 @@
+- scripts/qf_merge/oauth_login.py: bill's Gitea login after WebAuthn, OAuth2 authorization code + PKCE S256 with a one-shot 127.0.0.1 listener (wrong state refused, 5-min timeout, refresh token dropped). Pinned public client id in config/qf-oauth-client.txt. Tested on real Gitea 28.4.0 with WebAuthn enrolled.

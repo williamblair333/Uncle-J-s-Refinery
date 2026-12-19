@@ -1,0 +1,1 @@
+- oauth_login.py (library, no callers yet): OAuth2 PKCE loopback login for bill after WebAuthn. NEXT: wire into qfmc authenticate(), qfbg login(), qfx3 login(); drop session-token sweeps/cleanup codes; qfx3 revoke = by-hand delete + 401 verify; q131 PATH audit of qfmc/qfbg wrappers + absolute sudo in qfmc sudo().
