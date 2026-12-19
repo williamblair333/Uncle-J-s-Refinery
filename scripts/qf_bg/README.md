@@ -68,3 +68,40 @@ Any change to `break_glass.py` means a rebuild.
 
 Undo of a wrong merge: revert it through a normal PR. Undo of a half-done run: restore the rule from the saved JSON
 under `~/.local/state/quality-framework/break-glass/`, then delete any `qf-bg-*` token in Settings → Applications.
+
+## Runbook
+
+Entry points: `scripts/qf_bg/qfbg.py` (run only through `~/qfbg`), `scripts/qf_bg/qfbg-wrapper.sh` (the template),
+`scripts/qf_bg/make_qfbg.py` (renders `~/qfbg`).
+
+### Get inputs
+
+- bill's Gitea password and, if 2FA is on, the authenticator app. Each request after the first asks for a new code.
+- The repo (`bill/<repo>`), the PR number and its head sha, from the session that opened the PR.
+- William's Approve on that head in the Gitea web page. break_glass never relaxes required approvals.
+
+### Install
+
+The manager builds it from a clean detached worktree at the merged commit, as in "Build" above. Rebuild after any
+change to `break_glass.py`, `qfbg.py` or `qfmc.py`, or the wrapper refuses with `QFBG checkout mismatch`.
+
+### Configure
+
+Nothing to set. The Gitea URL is qfmc's (`https://gitea.home.arpa`). The token scopes are fixed
+(`write:repository`, `read:user`). The lock and break_glass state live under `~/.local/state/quality-framework/`.
+
+### Verify
+
+- `=== DONE QFBG rc=0 (ok)` in `~/.local/state/quality-framework/william-run.log`.
+- The PR shows merged.
+- The output says `RESTORED OK` and `token qf-bg-... gone: GET /user with it answers 401`.
+- In Gitea → Settings → Applications, no `qf-bg-*` token is listed. By curl:
+  `curl -u bill -H 'X-Gitea-OTP: <code>' https://gitea.home.arpa/api/v1/users/bill/tokens`.
+
+### Undo
+
+- A wrong merge: revert it through a normal PR, which needs another qfbg run if it touches protected files.
+- Protection left relaxed (break_glass exits 3, `RESTORE FAILED`): PATCH the rule back from the saved JSON it
+  printed, under `~/.local/state/quality-framework/break-glass/`.
+- A token left alive (WARN line): delete `qf-bg-*` in Settings → Applications, or run qfbg again, which sweeps it first.
+- Remove the tool: `rm ~/qfbg`.
