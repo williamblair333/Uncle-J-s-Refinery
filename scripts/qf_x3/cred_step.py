@@ -21,7 +21,8 @@ QUIET = {"GIT_TERMINAL_PROMPT": "0", "GIT_ASKPASS": "/bin/false", "SSH_ASKPASS":
 def _git_credential(action: str, fields: dict, env=None) -> dict:
     data = "".join(f"{k}={v}\n" for k, v in fields.items()) + "\n"
     run_env = dict(os.environ if env is None else env, **QUIET)
-    out = subprocess.run(["git", "credential", action], input=data, capture_output=True, text=True, env=run_env)
+    out = subprocess.run(["/usr/bin/git", "credential", action], input=data, capture_output=True, text=True,
+                         env=run_env)   # absolute: PATH may start with an agent-writable ~/.local/bin (review 12-19)
     if action != "fill":
         if out.returncode:
             raise RuntimeError(f"git credential {action} failed (exit {out.returncode})")

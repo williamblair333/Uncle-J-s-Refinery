@@ -3,7 +3,11 @@ set +x
 set -eu -o pipefail
 ulimit -c 0
 umask 077
-[[ $(id -un) == bill ]] || exit 1
+# A fixed PATH and no loader/startup hooks (review 12-19): Debian puts ~/.local/bin first, where an agent running as
+# bill could drop a fake su or sudo that captures William's password. The Python side also uses absolute paths.
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+unset LD_PRELOAD LD_LIBRARY_PATH LD_AUDIT BASH_ENV ENV PYTHONPATH PYTHONSTARTUP PYTHONHOME
+[[ $(/usr/bin/id -un) == bill ]] || exit 1
 log=/home/bill/.local/state/quality-framework/william-run.log
 mkdir -p "${log%/*}"
 exec > >(tee -a "$log") 2>&1

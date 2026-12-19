@@ -90,8 +90,10 @@ bash ~/qfx3 revoke
 
 revoke is refused unless apply finished, checks have passed with no failure for at least 12 hours, and the last check
 is under an hour old. You type `REVOKE` to go on. It deletes the Gitea token `automation`, then lists the tokens again
-to prove it is gone. **This can't be undone.** Afterwards, delete the credential backup in
-`~/.local/state/quality-framework/qfx3/`: it holds only the revoked token.
+to prove it is gone. **This can't be undone.** Then it deletes the credential backup in
+`~/.local/state/quality-framework/qfx3/` and checks it is gone. Until revoke, that backup holds the stored credential
+in plain text (mode 0600), and any process running as bill can read it, agent sessions included. Run revoke as soon
+as the 12 hours are up.
 
 To mint a replacement by hand, if something you rely on turns out to need it:
 

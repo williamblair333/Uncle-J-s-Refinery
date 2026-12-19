@@ -251,6 +251,10 @@ def test_revoke_deletes_automation_for_real_after_12_hours(repos, q, tmp_path, c
     assert _status(g["url"], "token " + token, "/user") == 200
     now = time.time()
     journal = _journal(tmp_path, [{"at": now - 13 * 3600, "ok": True}, {"at": now - 60, "ok": True}])
+    backup = tmp_path / "credential-backup.json"   # plaintext credential, readable by agents until revoke (review)
+    backup.write_text("[]")
+    journal.data["steps"]["credential"] = {"removed": ["gitea.home.arpa"], "backup": str(backup)}
+    journal.save()
     # Under 12 h: refused, token untouched.
     early = _journal(tmp_path / "e", [{"at": now - 11 * 3600, "ok": True}])
     with pytest.raises(qfx3.Refused):
@@ -264,7 +268,10 @@ def test_revoke_deletes_automation_for_real_after_12_hours(repos, q, tmp_path, c
     assert "automation" not in _tokens(g)
     assert _status(g["url"], "token " + token, "/user") == 401
     assert qfx3.Journal(tmp_path / "journal.json").data["revoked"]
+    assert not backup.exists(), "revoke deletes the credential backup"
+    assert qfx3.Journal(tmp_path / "journal.json").data["steps"]["credential"]["backup"] is None
     out = capsys.readouterr().out
+    assert "deleted the credential backup" in out
     assert "token automation revoked: no longer listed" in out and "Generate New Token" in out
     assert token not in out and g["password"] not in out
 
@@ -339,7 +346,9 @@ def test_the_built_wrapper_end_to_end(repos, tmp_path):
         root(f"/usr/sbin/useradd -m -s /bin/bash bill && echo 'bill:{UNIX_PW}' | /usr/sbin/chpasswd "
              "&& printf 'bill ALL=(ALL) NOPASSWD: ALL\\n' > /etc/sudoers.d/90-bill && chmod 0440 /etc/sudoers.d/90-bill"
              f" && echo '{gitea_ip} gitea.home.arpa' >> /etc/hosts"
-             " && printf '#!/bin/sh\\nexit 0\\n' > /usr/local/bin/systemctl && chmod 755 /usr/local/bin/systemctl")
+             # qfx3 calls /usr/bin/systemctl by absolute path under a fixed PATH (review 2): fake it in place, in this
+             # throwaway box only (no systemd in a container).
+             " && printf '#!/bin/sh\\nexit 0\\n' > /usr/bin/systemctl && chmod 755 /usr/bin/systemctl")
         for path in root("grep -rlE 'NOPASSWD' /etc/sudoers /etc/sudoers.d | grep -v 90-bill", check=False).stdout.split():
             root(f"sed -i 's/NOPASSWD://' {path}")
         assert root("visudo -c").returncode == 0
