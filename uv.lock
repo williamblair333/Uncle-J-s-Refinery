@@ -667,8 +667,8 @@ wheels = [
 
 [[package]]
 name = "jcodemunch-mcp"
-version = "1.108.535"
-source = { git = "https://github.com/jgravelle/jcodemunch-mcp.git#8ef85183c003172bee6bce3705b79893001cffce" }
+version = "1.108.558"
+source = { git = "https://github.com/jgravelle/jcodemunch-mcp.git#278faff961ed2829f9aba88a4f3c77256ca55d1d" }
 dependencies = [
     { name = "httpx" },
     { name = "mcp" },
@@ -699,8 +699,8 @@ openai = [
 
 [[package]]
 name = "jdatamunch-mcp"
-version = "1.33.4"
-source = { git = "https://github.com/jgravelle/jdatamunch-mcp.git#7262274fe47652fa5906b65aed518ef1dccf8eb8" }
+version = "1.33.5"
+source = { git = "https://github.com/jgravelle/jdatamunch-mcp.git#931608819f16a5f8acc28060d976063ef88b3cad" }
 dependencies = [
     { name = "charset-normalizer" },
     { name = "mcp" },
@@ -708,8 +708,8 @@ dependencies = [
 
 [[package]]
 name = "jdocmunch-mcp"
-version = "1.153.1"
-source = { git = "https://github.com/jgravelle/jdocmunch-mcp.git#a505a959fa70edb36d4d29173f77f2f66561372f" }
+version = "1.153.2"
+source = { git = "https://github.com/jgravelle/jdocmunch-mcp.git#144a4ba11e7462b887b90aba33cbe4c9a72246ed" }
 dependencies = [
     { name = "httpx" },
     { name = "mcp" },
