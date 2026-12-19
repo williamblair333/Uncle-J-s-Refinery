@@ -110,11 +110,15 @@ def find_config(cwd: str) -> tuple[Path, Path] | None:
         return None
     for p in (d, *d.parents):
         cand = p / CONFIG
-        if cand.is_file():
+        # os.path treats inaccessible candidates like missing paths.
+        if os.path.isfile(cand):
             return cand, p
-        if (p / ".git").exists():
-            main = main_checkout(p)
-            if main is not None and (main / CONFIG).is_file() and registered_worktree(p, main):
+        if os.path.exists(p / ".git"):
+            try:
+                main = main_checkout(p)
+            except OSError:
+                return None
+            if main is not None and os.path.isfile(main / CONFIG) and registered_worktree(p, main):
                 return main / CONFIG, p
             return None
     return None
