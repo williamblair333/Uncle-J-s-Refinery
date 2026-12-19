@@ -5,6 +5,9 @@ import os
 from pathlib import Path
 import sys
 
+# Importing make_qfmc would write scripts/qf_merge/__pycache__/*.pyc into the very checkout build() then refuses as
+# dirty (12-19: the first ~/qfbg build needed PYTHONDONTWRITEBYTECODE=1). Set before the import.
+sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "qf_merge"))
 from make_qfmc import build  # noqa: E402  (the same clean-checkout + manifest checker as ~/qfmc)
 

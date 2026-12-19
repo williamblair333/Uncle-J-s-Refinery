@@ -8,6 +8,10 @@ import re
 import subprocess
 import sys
 
+# A build must never write into the checkout it requires clean (12-19 ~/qfbg: an imported module's .pyc made the
+# fresh worktree "dirty"). This file imports no repo module today; the guard keeps it that way for make_* callers.
+sys.dont_write_bytecode = True
+
 MANIFEST_FILES = (
     "config/qf-drift-repos.txt",
     "config/qf-gate-contexts.txt",
