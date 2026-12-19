@@ -615,6 +615,42 @@ class Tests(unittest.TestCase):
         assert "password changed" not in out and "remove units" not in out and "bash ~/qfmc rollback" not in out
         assert "install is intact" in out and "bash ~/qfmc probe-and-enable" in out
 
+    def _rule_reads(self, after_delete=None, during=None):
+        """Wrap api so GET of the probe repo rule returns a chosen whitelist (Gitea drops users / answers null)."""
+        rule = "/repos/" + q.PROBE_REPO + "/branch_protections/" + q.PROBE_MAIN
+        collab = "/repos/" + q.PROBE_REPO + "/collaborators/" + q.USER
+        real, state = q.api, {"deleted": False}
+
+        def api(auth, method, path, body=None, **kwargs):
+            if method == "DELETE" and path == collab:
+                state["deleted"] = True
+            got = real(auth, method, path, body, **kwargs)
+            if method == "GET" and path == rule and got:
+                wanted = after_delete if state["deleted"] else during
+                if wanted != "real":
+                    got = dict(got, merge_whitelist_usernames=wanted)
+            return got
+        self.replace(q, "api", api)
+
+    def test_a_grant_that_fails_half_way_is_removed(self):
+        # Review 12-19: the grant ran outside the try; a whitelist readback without qf-merger left the collaborator.
+        f = self.fake
+        assert q.main([]) == 0
+        self._rule_reads(after_delete=["bill"], during=["bill"])
+        assert q.main(["probe"]) == 1
+        assert "probe repo whitelist did not take" in self.output.getvalue()
+        assert ("DELETE", "/repos/" + q.PROBE_REPO + "/collaborators/" + q.USER, None) in f.requests
+        assert "/repos/" + q.PROBE_REPO + "/collaborators/" + q.USER not in f.access and self.merges() == 0
+
+    def test_a_null_whitelist_after_removal_still_passes(self):
+        # Review 12-19: `USER in X.get(...) or []` raised TypeError on Gitea's null whitelist and failed a clean pass.
+        f = self.fake
+        f.results = [(405, "Changed protected files"), (405, "Changed protected files")]
+        assert q.main([]) == 0
+        self._rule_reads(after_delete=None, during="real")
+        assert q.main(["probe"]) == 0
+        assert q.STATE + "/" + q.PROOF in f.files
+
     def test_probe_and_enable_is_one_session(self):
         f = self.fake
         f.results = [(405, "Changed protected files"), (405, "Changed protected files")]
@@ -1103,7 +1139,7 @@ class Tests(unittest.TestCase):
         with patch.object(q, "api", fail_cleanup):
             assert q.main(["probe"]) == 1
         out = self.output.getvalue()
-        assert "unfinished canary probe" in out
+        assert "unfinished probe in " + q.PROBE_REPO in out
         assert "secret" not in out
         inventory = json.loads(f.files[q.STATE + "/inventory.json"])
         assert "user created" in inventory["journal"]

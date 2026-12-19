@@ -8,3 +8,4 @@
   only what that run changed and says the install is intact. The repo is created through the admin route (the session
   token lacks write:user), and qf-merger joins the whitelist only while it has access (28.4.0 drops it otherwise).
   tests/test_qfmc_real_gitea.py reproduces the canary 405 on the real image by seeding an owner-scoped required workflow.
+- Review fixes: a half-failed probe access grant is removed too; a null whitelist after removal no longer fails a clean pass.

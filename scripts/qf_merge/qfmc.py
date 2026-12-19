@@ -512,7 +512,8 @@ def probe_access(auth, grant, journal):
     api(auth, "DELETE", path, missing=True)
     if api(auth, "GET", path, missing=True) is not None:
         raise ApplyError("probe access still present")
-    if USER in (api(auth, "GET", rule, missing=True) or {}).get("merge_whitelist_usernames") or []:
+    users = (api(auth, "GET", rule, missing=True) or {}).get("merge_whitelist_usernames") or []   # null when empty
+    if USER in users:
         api(auth, "PATCH", rule, {"merge_whitelist_usernames": ["bill"]})
         if USER in (api(auth, "GET", rule).get("merge_whitelist_usernames") or []):
             raise ApplyError("probe repo whitelist still holds " + USER)
@@ -895,15 +896,15 @@ def run_probe(auth, journal):
     if api("token " + token, "GET", "/user")["login"] != USER:
         raise RuntimeError
     sha = installed_sha()
-    probe_access(auth, True, journal)
     try:
+        probe_access(auth, True, journal)   # inside the try: a grant that fails half-way is removed too (review)
         for filename in PROBE_FILES:
             probe(auth, token, filename, journal)
     except BaseException:
         failed_step = journal.step   # the report must name the step that failed, not this cleanup
         try:
             probe_access(auth, False, journal)
-        except Exception:
+        except BaseException:   # a second Ctrl-C here still prints the WARN
             report(f"WARN {USER} may still be a collaborator on {PROBE_REPO}: bash ~/qfmc rollback deletes the repo")
         journal.step = failed_step
         raise
@@ -978,7 +979,7 @@ def apply_failure(auth, journal, error):
                                                                    "probe access removed")))
         journal.inventory["cleanup"] = cleanup
         if journal.inventory.get("probe"):
-            remaining.append("unfinished canary probe")
+            remaining.append("unfinished probe in " + (journal.inventory["probe"].get("repo") or CANARY))
         try:
             journal.save()
         except Exception:
