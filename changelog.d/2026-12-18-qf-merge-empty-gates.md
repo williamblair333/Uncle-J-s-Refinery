@@ -1,0 +1,5 @@
+- scripts/qf_merge/qf_merge.py (2A, X3/X5 decision 2026-12-18): a governed repo with no required gate is no longer skipped. A tool or sketch PR merges when every latest status on its head is `success`. A head with no status at all waits 15 minutes after the PR's `updated_at`. Critical still needs bill's approval on the head.
+- qf_merge.py reads protection from `GET /branches/main` instead of `/branch_protections/main`. The second one needs repo admin, and qf-merger (write-only) got 403 from real Gitea 28.4.0, so the deployed bot would have errored on every repo.
+- Gitea 28.4.0's `{"statuses": null, "total_count": 0}` for a commit with no statuses is now read as an empty page, not an error.
+- New tests/test_qf_merge_real_gitea.py runs the merger against a throwaway Gitea 28.4.0 container.
+- The real-Gitea test also shows that a push to an open PR moves its `updated_at`, which the 15-minute quiet period counts from.

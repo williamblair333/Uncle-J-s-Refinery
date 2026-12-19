@@ -14,9 +14,13 @@ Config via constants plus env overrides for tests: GITEA base URL, token path, s
   `#` comments). Bare names mean owner `bill`. The deploy copies a pinned list next to the script; the merger never
   reads a PR's files from disk.
 - Required contexts: `status_check_contexts` from the repo's `main` branch protection rule
-  (`GET /repos/{o}/{r}/branch_protections/main`), used only when `enable_status_check` is true, plus any per-repo
+  (read from the Branch object `GET /repos/{o}/{r}/branches/main`, which a write collaborator may read;
+  `/branch_protections` needs repo admin and answers qf-merger 403 on Gitea 28.4.0), used only when `enable_status_check` is true, plus any per-repo
   extras from `config/qf-gate-contexts.txt` (same format and glob matching). A missing `main` protection rule is
-  SKIPPED ("no main protection"); an empty combined set is SKIPPED ("no required gates"), never merged.
+  SKIPPED ("no main protection"). An empty combined set (2A, X3/X5 2026-12-18; held for William's decision) merges
+  only when every latest status on the head is `success` (else "no required gates: <context> <state>"); a head
+  with no status at all must have PR `updated_at` at least QUIET_MINUTES (15) old (else "no required gates: quiet
+  period"). The tier rules below still apply: a critical repo needs bill's approval on the head either way.
 Order of checks each run:
 1. If `<state>/STOP` exists: log "STOP file present" and exit 0 before reading the token.
 2. Token file: must be a regular file, owner = the running uid, mode & 0o077 == 0, opened with O_NOFOLLOW;
