@@ -45,8 +45,19 @@ def _git(root: Path, *args: str) -> subprocess.CompletedProcess[str]:
     )
 
 
-def build(root: Path, template_path: Path | None = None) -> str:
-    """Render qfmc-wrapper.sh pinned to the clean git checkout at root."""
+def build(
+    root: Path,
+    template_path: Path | None = None,
+    *,
+    manifest_files: tuple[str, ...] = MANIFEST_FILES,
+    script_rel: str = "scripts/qf_merge/qfmc.py",
+    template_rel: str = "scripts/qf_merge/qfmc-wrapper.sh",
+) -> str:
+    """Render a wrapper (default qfmc-wrapper.sh) pinned to the clean git checkout at root.
+
+    The keyword defaults are qfmc's; make_qfbg.py passes its own so both wrappers share this one checker."""
+    if script_rel not in manifest_files:
+        raise ValueError(f"script {script_rel} must be in the manifest")
     root = root.resolve()
     root_str = str(root)
     if not _SAFE_ROOT_RE.fullmatch(root_str):
@@ -85,17 +96,17 @@ def build(root: Path, template_path: Path | None = None) -> str:
 
     manifest_lines: list[str] = []
     script_digest = ""
-    for rel in sorted(MANIFEST_FILES):
+    for rel in sorted(manifest_files):
         fpath = root / rel
         if not fpath.is_file():
             raise ValueError(f"missing required file: {rel}")
         digest = hashlib.sha256(fpath.read_bytes()).hexdigest()
         manifest_lines.append(f"{digest} {rel}")
-        if rel == "scripts/qf_merge/qfmc.py":
+        if rel == script_rel:
             script_digest = digest
 
     if template_path is None:
-        template_path = root / "scripts/qf_merge/qfmc-wrapper.sh"
+        template_path = root / template_rel
     if not template_path.is_file():
         raise ValueError(f"missing wrapper template: {template_path}")
     template = template_path.read_text(encoding="utf-8")
@@ -104,7 +115,7 @@ def build(root: Path, template_path: Path | None = None) -> str:
         "@ROOT@": root_str,
         "@HEAD@": head,
         "@MANIFEST@": "\n".join(manifest_lines),
-        "@SCRIPT@": str(root / "scripts/qf_merge/qfmc.py"),
+        "@SCRIPT@": str(root / script_rel),
         "@SHA256@": script_digest,
     }
     rendered = template
