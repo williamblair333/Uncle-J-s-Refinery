@@ -84,6 +84,12 @@ It prints `ok` or `FAIL` for each item, then `CHECK PASSED` or `CHECK FAILED`:
 Every check is recorded in the journal with its time. Run it again after a sudo upgrade: a new package can bring
 `NOPASSWD` back.
 
+The nightly drift audit (`scripts/qf-drift-audit.sh`, cron 05:30) also checks this once apply has run (q130): it runs
+`/usr/bin/sudo -n true` as bill and alerts if it succeeds. It also alerts if sudo fails without saying a password is
+required, since that proves nothing. It is silent before apply and after an undo. A machine that is off at 05:30
+skips a night. Each night leaves one "a password is required" line in the auth log; that is this check, not an
+attack. By hand: `sudo -n true; echo $?` must print 1 after `sudo: a password is required`.
+
 #### Revoke, 12 hours later
 
 ```bash

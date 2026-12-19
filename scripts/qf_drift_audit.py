@@ -492,6 +492,38 @@ def check_approver():
     return []
 
 
+SUDO = "/usr/bin/sudo"
+
+
+def check_sudo_password(run=subprocess.run):
+    """q130: once ~/qfx3 apply has run (X3/X5), sudo must ask bill for a password. A sudo upgrade or a new drop-in can
+    bring NOPASSWD back; `sudo -n true` then succeeds. Silent before X3 and after an undo (the journal is renamed)."""
+    journal = state_dir() / "qfx3" / "journal.json"
+    try:
+        applied = json.loads(journal.read_text()).get("applied")
+    except FileNotFoundError:
+        return []
+    except (OSError, ValueError, AttributeError):
+        return ["sudo check: qfx3 journal unreadable, can't tell whether sudo must ask for a password"]
+    if not applied:
+        return []
+    try:
+        out = run([SUDO, "-n", "true"], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=20,
+                  env={"PATH": "/usr/bin:/bin", "LC_ALL": "C"})
+    except FileNotFoundError:
+        return [f"sudo check: {SUDO} missing"]
+    except (OSError, subprocess.TimeoutExpired):
+        return ["sudo check: sudo -n true did not finish"]
+    if out.returncode == 0:
+        return ["sudo runs without a password again (X3/X5 undone: a NOPASSWD grant came back; "
+                "see scripts/qf_x3/README.md, bash ~/qfx3 check)"]
+    # Only sudo's own "a password is required" shows the grant is gone; any other refusal proves nothing.
+    if "password is required" not in out.stderr.lower():
+        return ["sudo check inconclusive: sudo -n true failed without asking for a password: "
+                + (out.stderr.strip().splitlines() or ["(no message)"])[0][:120]]
+    return []
+
+
 def handoff_dir():
     return Path(os.environ.get("QF_DRIFT_HANDOFF") or Path.home() / "qf-handoff")
 
@@ -771,6 +803,7 @@ def audit(update, token, vendored=()):
     findings.extend(check_approver())
     findings.extend(f for f in check_handoff() if f not in findings)
     findings.extend(check_risk_register())
+    findings.extend(check_sudo_password())
     findings.extend(check_toolcache(repos, token))
     findings.extend(gate_findings)
     findings.extend(compare_mirrors(configured_mirrors(), token))

@@ -1,0 +1,1 @@
+- Nightly drift audit: after ~/qfx3 apply, alert if `sudo -n true` succeeds for bill (NOPASSWD came back) or fails without "a password is required" (inconclusive); silent before X3 and after undo (q130). Tested against real sudo 1.9 in a container.
