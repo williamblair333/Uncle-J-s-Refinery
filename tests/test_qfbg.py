@@ -339,3 +339,26 @@ def test_network_error_on_the_check_still_warns(env):
     q.api = flaky
     assert qfbg.run(args("bill/r", "7", "--head", "a" * 40), q, env.bg) == 0
     assert any("may still be live; the next bash ~/qfbg deletes" in o for o in env.f.out)
+
+
+@pytest.mark.parametrize("script", ["scripts/qf_bg/make_qfbg.py", "scripts/qf_merge/make_qfmc.py"])
+def test_make_builds_in_a_fresh_checkout_without_the_env_var(tmp_path, script):
+    """12-19: make_qfbg imported make_qfmc, whose .pyc dirtied the fresh worktree, and build() then refused it."""
+    repo = tmp_path / "fresh"
+    rels = set(make_qfbg.MANIFEST_FILES) | set(make_qfmc.MANIFEST_FILES) | {
+        make_qfbg.TEMPLATE, "scripts/qf_merge/qfmc-wrapper.sh", "scripts/qf_bg/make_qfbg.py",
+        "scripts/qf_merge/make_qfmc.py"}
+    for rel in sorted(rels):
+        dest = repo / rel
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_bytes((ROOT / rel).read_bytes())
+    _git(repo, "init", "-q")
+    _git(repo, "add", "-A")
+    _git(repo, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "base")
+    env = {k: v for k, v in os.environ.items() if k not in ("PYTHONDONTWRITEBYTECODE", "PYTHONPYCACHEPREFIX")}
+    out = subprocess.run([sys.executable, script], cwd=repo, env=env, capture_output=True, text=True)
+    assert out.returncode == 0, out.stderr
+    assert str(repo) in out.stdout and "@ROOT@" not in out.stdout
+    status = subprocess.run(["git", "-C", str(repo), "status", "--porcelain", "--ignored"],
+                            capture_output=True, text=True).stdout
+    assert status == "", f"{script} left files in the checkout: {status}"
