@@ -134,6 +134,43 @@ def test_a_transient_error_mid_watch_is_retried(monkeypatch):
     assert stop.value.kind == "deadline"
 
 
+# ---- retired at X3 (12-19): no stored credential, or not bill's -> refuse up front, point to ~/qfbg ----------------
+
+def _no_watch(monkeypatch):
+    called = []
+    monkeypatch.setattr(aw, "watch", lambda args, g: called.append(g.token) or 0)
+    return called
+
+
+def test_no_credential_refuses_with_the_qfbg_step(monkeypatch, capsys):
+    called = _no_watch(monkeypatch)
+
+    def missing(base):
+        raise aw.gitea_pr.GiteaAPIError("Gitea token not found in GITEA_TOKEN or git credential fill")
+
+    monkeypatch.setattr(aw.gitea_pr, "resolve_token", missing)
+    assert aw.main(["bill/r", "7"]) == aw.EXIT["retired"] == 10
+    out = capsys.readouterr().out
+    assert "retired at X3" in out and "bash ~/qfbg bill/r 7 --head" in out and not called
+
+
+def test_an_agent_bot_credential_refuses_before_watching(monkeypatch, capsys):
+    called = _no_watch(monkeypatch)
+    monkeypatch.setattr(aw.gitea_pr, "resolve_token", lambda base: "agent-tok")
+    monkeypatch.setattr(aw.gitea_pr, "api_request", _Fake([(200, {"login": "agent-bot"})]))
+    assert aw.main(["bill/r", "7"]) == 10
+    out = capsys.readouterr().out
+    assert "credential is 'agent-bot'" in out and "agent-tok" not in out and not called
+
+
+@pytest.mark.parametrize("code, body", [(200, {"login": "bill"}), (403, None)])
+def test_bill_or_a_token_without_read_user_keeps_watching(monkeypatch, code, body):
+    called = _no_watch(monkeypatch)
+    monkeypatch.setattr(aw.gitea_pr, "resolve_token", lambda base: "bill-tok")
+    monkeypatch.setattr(aw.gitea_pr, "api_request", _Fake([(code, body)]))
+    assert aw.main(["bill/r", "7"]) == 0 and called == ["bill-tok"]
+
+
 # ---- real chain ----------------------------------------------------------------------------------------------------
 
 def _docker(*args, check=True):

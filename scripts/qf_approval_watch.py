@@ -17,7 +17,9 @@ GITEA_TOKEN) through gitea_pr.py and is never printed.
 
 Exit codes: 0 merged (by break-glass, or found merged), 2 usage, 3 closed, 4 head moved or approval withdrawn,
 5 CI failed, 6 deadline, 7 break-glass failed (says so loudly when protection was not restored), 8 Gitea auth/API
-error, 9 merged but the merged head is not the approved one.
+error, 9 merged but the merged head is not the approved one, 10 retired: no credential resolves, or it is not
+bill's (after X3 no stored credential can lift protection; protected-path PRs merge with William's web Approve and
+`bash ~/qfbg <owner>/<repo> <N> --head <sha>`).
 """
 
 import argparse
@@ -36,7 +38,10 @@ BREAK_GLASS = REPO_ROOT / "docs" / "quality-framework" / "break_glass.py"
 DEFAULT_URL = "https://gitea.home.arpa"
 CI_FAILED = ("failure", "error", "warning")
 EXIT = {"merged": 0, "usage": 2, "closed": 3, "head_moved": 4, "ci_failed": 5, "deadline": 6,
-        "break_glass": 7, "api": 8, "wrong_head": 9}
+        "break_glass": 7, "api": 8, "wrong_head": 9, "retired": 10}
+RETIRED = ("approval-watch is retired at X3: it needs bill's stored Gitea credential, which X3 removes. "
+           "Protected-path PR: William clicks Approve in the web page, then runs "
+           "bash ~/qfbg {repo} {pr} --head <the approved sha>")
 
 
 class Stop(Exception):
@@ -247,7 +252,18 @@ def main(argv=None) -> int:
     args = parse(argv)
     base = (os.environ.get("GITEA_URL") or DEFAULT_URL).rstrip("/")
     try:
-        g = Gitea(base, args.repo, gitea_pr.resolve_token(base))
+        token = gitea_pr.resolve_token(base)
+    except gitea_pr.GiteaAPIError:
+        say("STOP: " + RETIRED.format(repo=args.repo, pr=args.pr))
+        return EXIT["retired"]
+    try:
+        # After X3 a session's credential is agent-bot's, which can't lift protection: refuse up front instead of
+        # watching for hours and failing in break_glass. A 403 here (a token without read:user) keeps today's path.
+        code, me, _ = gitea_pr.api_request(base, token, "GET", "/api/v1/user", allow_error_status=True)
+        if code == 200 and isinstance(me, dict) and me.get("login") != "bill":
+            say("STOP: " + RETIRED.format(repo=args.repo, pr=args.pr) + f" (credential is {me.get('login')!r})")
+            return EXIT["retired"]
+        g = Gitea(base, args.repo, token)
         return watch(args, g)
     except Stop as stop:
         say(("DONE: " if stop.kind == "merged" else "STOP: ") + str(stop))
