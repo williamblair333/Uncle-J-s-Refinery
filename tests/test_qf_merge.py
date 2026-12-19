@@ -187,6 +187,17 @@ class Tests(unittest.TestCase):
     def test_skip_unmergeable(self):
         self.assert_skip("unmergeable")
 
+    def test_any_hold_bracket_title_is_held_but_holder_is_not(self):
+        # q129: #823 was titled "[hold until qfx3] ..." and slipped past startswith("[hold]").
+        for title in ("[hold until qfx3] rule text", "[HOLD: needs William] x", "  [Hold] spaced", "[hold-ci] y"):
+            self.fake.pr.update(title=title)
+            self.fake.posts.clear()
+            assert m.main() == 0 and not self.fake.posts, title
+        for title in ("[holder] a real change", "hold the line: plain title"):
+            self.fake.pr.update(title=title)
+            self.fake.posts.clear()
+            assert m.main() == 0 and self.fake.posts, f"{title} must still merge"
+
 
     def test_non_main_default(self):
         fake = self.fake

@@ -30,7 +30,8 @@ Order of checks each run:
    - base branch is `main` (exactly) and the repo default branch is `main`;
    - head repo is the same repo as base (no forks);
    - not a draft / WIP title (`WIP:`, `[WIP]`), no label named `hold` (case-insensitive) and title does not start
-     with `[hold]` (case-insensitive);
+     with a `[hold…]` bracket (`[hold]`, `[hold until X]`, `[HOLD: …]`; case-insensitive, word boundary after
+     `hold`, so `[holder]` is not a hold);
    - `mergeable` is true;
    - every required context for the repo is `success` on the PR head sha (combined status API, look at each
      context's latest state; a missing context is a skip);

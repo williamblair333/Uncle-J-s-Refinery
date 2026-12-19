@@ -151,7 +151,9 @@ def reason(pr, repo, level, patterns, get):
         return "fork"
     if pr.get("draft") or title.startswith(("wip:", "[wip]")):
         return "draft or WIP"
-    if title.startswith("[hold]") or any(
+    # Any "[hold…]" opener holds, e.g. "[hold until qfx3]" (q129: #823 was titled that way and slipped past
+    # startswith("[hold]")). The word boundary keeps "[holder]" mergeable.
+    if re.match(r"\[hold\b[^\]]*\]", title) or any(
             label["name"].lower() == "hold" for label in pr.get("labels") or []):
         return "hold"
     if pr.get("mergeable") is not True:
