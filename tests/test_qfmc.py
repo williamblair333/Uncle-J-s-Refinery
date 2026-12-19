@@ -175,6 +175,7 @@ class Tests(unittest.TestCase):
         f.result = (405, "Changed protected files")
         f.rules = {}
         f.access = {}
+        f.probe_repo = None
         f.override = {}
         f.existing = True
         f.timer_on = False
@@ -292,6 +293,24 @@ class Tests(unittest.TestCase):
                 assert auth == "token token-secret"
                 f.trace.append("verified")
                 return {"login": q.USER}
+            if path == "/user/repos" and method == "POST":   # the probe repo (12-19), created Actions-on like Gitea
+                f.probe_repo = {"private": body["private"], "has_actions": True}
+                f.trace.append("create probe repo")
+                return True
+            if path == "/repos/" + q.PROBE_REPO:
+                if method == "DELETE":   # like Gitea: the repo's rules and collaborators go with it
+                    f.probe_repo = None
+                    f.rules = {k: v for k, v in f.rules.items() if not k.startswith(path + "/")}
+                    f.access = {k: v for k, v in f.access.items() if not k.startswith(path + "/")}
+                    f.trace.append("delete probe repo")
+                    return True
+                if method == "PATCH":
+                    f.probe_repo.update(body)
+                    return True
+                if f.probe_repo is None:
+                    assert kwargs.get("missing")
+                    return None
+                return dict(f.probe_repo)
             if path.startswith("/repos/bill/") and path.count("/") == 3:
                 return {"default_branch": f.default}
             if path.startswith(q.TOKENS + "/"):
@@ -323,7 +342,8 @@ class Tests(unittest.TestCase):
                 f.trace.append("close")
             if "/branches/" in path and method == "DELETE":
                 f.trace.append("delete")
-            if path.endswith("/branch_protections/" + q.PROBE_BASE):
+            if path.endswith("/branch_protections/" + q.PROBE_BASE) or \
+                    path == "/repos/" + q.PROBE_REPO + "/branch_protections/" + q.PROBE_MAIN:
                 base = f.rules.get(path)
                 if base is None:
                     assert kwargs.get("missing") and method == "GET"
@@ -541,7 +561,7 @@ class Tests(unittest.TestCase):
         assert q.main(["probe"]) == 1
         assert len(f.tokens) == 1, "probe mode keeps the installed token; the timer stays off"
         assert q.STATE + "/" + q.PROOF not in f.files
-        assert f.trace == ["verified", "verified", ".quality/qfmc-probe", 405, "close", "delete",
+        assert [x for x in f.trace if x != "create probe repo"] == ["verified", "verified", ".quality/qfmc-probe", 405, "close", "delete",
                            ".gitea/workflows/qfmc-probe.yml", 403, "close", "delete"]
         assert q.main(["enable-timer"]) == 1 and "enable" not in f.trace
 
@@ -549,28 +569,74 @@ class Tests(unittest.TestCase):
         f = self.fake
         f.results = [(405, "Changed protected files"), (405, "Changed protected files")]
         assert q.main([]) == q.main(["probe"]) == q.main(["enable-timer"]) == 0
-        assert f.trace == ["verified", "verified", ".quality/qfmc-probe", 405, "close", "delete",
+        assert [x for x in f.trace if x != "create probe repo"] == ["verified", "verified", ".quality/qfmc-probe", 405, "close", "delete",
                            ".gitea/workflows/qfmc-probe.yml", 405, "close", "delete", "enable"]
 
-    def test_probe_runs_on_the_probe_base_branch(self):
-        # 12-18 14:12 (PR 24): the canary's own workflows posted pending/failure on main's required contexts while the
-        # probe ran. Probes now branch from and merge into PROBE_BASE, whose rule has no required checks.
+    def test_probe_runs_in_the_probe_repo_with_access_only_during_the_probe(self):
+        # 12-19: qf-canary's owner has required scoped workflows (Gitea 28.4.0 applies them whatever the branch rule
+        # says), so probes moved to PROBE_REPO, owner bill, Actions off; qf-merger is a collaborator only meanwhile.
         f = self.fake
-        canary = "/repos/" + q.CANARY
-        assert q.main([]) == q.main(["probe"]) == 0
-        branches = [b for m, p, b in f.requests if m == "POST" and p == canary + "/branches"]
-        pulls = [b for m, p, b in f.requests if m == "POST" and p == canary + "/pulls"]
-        assert [b["old_branch_name"] for b in branches if b["new_branch_name"].startswith("qfmc-probe-2")] \
-            == [q.PROBE_BASE] * 2
-        assert [b["base"] for b in pulls] == [q.PROBE_BASE] * 2
+        root = "/repos/" + q.PROBE_REPO
+        collab = root + "/collaborators/" + q.USER
+        assert q.main([]) == 0
+        assert f.probe_repo == {"private": True, "has_actions": False}
+        assert collab not in f.access, "no standing access after apply"
+        assert q.main(["probe"]) == 0
+        branches = [b for m, p, b in f.requests if m == "POST" and p == root + "/branches"]
+        pulls = [b for m, p, b in f.requests if m == "POST" and p == root + "/pulls"]
+        assert [b["old_branch_name"] for b in branches] == [q.PROBE_MAIN] * 2
+        assert [b["base"] for b in pulls] == [q.PROBE_MAIN] * 2
+        assert not any(p.startswith("/repos/" + q.CANARY + "/pulls") for _, p, _ in f.requests), "canary untouched"
         assert not any("/statuses/" in p for _, p, _ in f.requests), "no forged statuses"
-        rule = f.rules[canary + "/branch_protections/" + q.PROBE_BASE]
+        grants = [m for m, p, _ in f.requests if p == collab and m in ("PUT", "DELETE")]
+        assert grants == ["PUT", "DELETE"] and collab not in f.access
+        rule = f.rules[root + "/branch_protections/" + q.PROBE_MAIN]
         assert rule == {"protected_file_patterns": "keep", "enable_merge_whitelist": True,
                         "merge_whitelist_usernames": ["bill", q.USER], "enable_status_check": False,
                         "required_approvals": 0}
-        # rollback keeps the branch and rule, takes qf-merger out of its whitelist
         assert q.main(["rollback"]) == 0
-        assert f.rules[canary + "/branch_protections/" + q.PROBE_BASE]["merge_whitelist_usernames"] == ["bill"]
+        assert f.probe_repo is None and "delete probe repo" in f.trace
+
+    def test_a_failed_probe_still_removes_access_and_says_the_install_is_intact(self):
+        f = self.fake
+        f.result = (405, "Not all required status checks successful")
+        assert q.main([]) == 0
+        self.output.seek(0)
+        self.output.truncate()
+        assert q.main(["probe"]) == 1
+        out = self.output.getvalue()
+        assert "/repos/" + q.PROBE_REPO + "/collaborators/" + q.USER not in f.access
+        assert "required scoped workflow" in out
+        # 12-19: the Remaining line listed apply's steps after a probe-only failure
+        assert "password changed" not in out and "remove units" not in out and "bash ~/qfmc rollback" not in out
+        assert "install is intact" in out and "bash ~/qfmc probe-and-enable" in out
+
+    def test_probe_and_enable_is_one_session(self):
+        f = self.fake
+        f.results = [(405, "Changed protected files"), (405, "Changed protected files")]
+        assert q.main([]) == 0
+        calls = {"login": 0, "cleanup": 0}
+        login, cleanup = q.authenticate, q.cleanup_session
+
+        def counted_login():
+            calls["login"] += 1
+            return login()
+
+        def counted_cleanup(session):
+            calls["cleanup"] += 1
+            return cleanup(session)
+
+        with patch.object(q, "authenticate", counted_login), patch.object(q, "cleanup_session", counted_cleanup):
+            assert q.main(["probe-and-enable"]) == 0
+        assert calls == {"login": 1, "cleanup": 1}, "one password + code at login, one code at cleanup"
+        assert f.trace.count("enable") == 1
+
+    def test_probe_and_enable_does_not_enable_after_a_failed_probe(self):
+        f = self.fake
+        f.result = (403, "nope")
+        assert q.main([]) == 0
+        assert q.main(["probe-and-enable"]) == 1
+        assert "enable" not in f.trace and q.STATE + "/" + q.PROOF not in f.files
 
     def test_probe_retries_only_try_again_later(self):
         # Gitea 28.4.0 answers 405 "Please try again later" while a new PR's mergeability is computed.
@@ -592,11 +658,11 @@ class Tests(unittest.TestCase):
         assert sum(1 for _, p, _ in f.requests if p.endswith("/merge")) == q.MERGE_TRIES
         assert not any("enable" in c for c in f.commands)
 
-    def test_check_fails_when_probe_base_patterns_drift_from_main(self):
+    def test_check_fails_when_probe_repo_patterns_drift_from_canary_main(self):
         f = self.fake
-        line = f"{q.CANARY} {q.PROBE_BASE} matches main's protected files"
+        line = f"{q.PROBE_REPO} probe repo ready (private, Actions off, canary's protected files, no standing access)"
         assert q.main([]) == 0
-        q.main(["check"])   # other host checks fail in the fake; read the probe-base verdict
+        q.main(["check"])   # other host checks fail in the fake; read the probe-repo verdict
         assert line + " True" in self.output.getvalue()
         f.rules["/repos/" + q.CANARY + "/branch_protections/main"]["protected_file_patterns"] = "keep;more/**"
         assert q.main(["check"]) != 0
@@ -641,7 +707,7 @@ class Tests(unittest.TestCase):
         assert q.STATE + "/inventory.json" in self.fake.files
 
     def pending_probe(self):
-        self.fake.fail = ("PATCH", "/repos/" + q.CANARY + "/pulls/7")
+        self.fake.fail = ("PATCH", "/repos/" + q.PROBE_REPO + "/pulls/7")
         assert q.main([]) == 0
         assert q.main(["probe"]) == 1
         return q.STATE + "/inventory.json"
@@ -665,7 +731,7 @@ class Tests(unittest.TestCase):
         assert q.main(["rollback"]) == 1
         assert path in self.fake.files
         assert all(s in self.output.getvalue() for s in
-                   (q.CANARY, "PR 7", "abc123", "revert it on " + q.CANARY + " main by hand"))
+                   (q.PROBE_REPO, "PR 7", "abc123", "revert it on " + q.PROBE_REPO + " main by hand"))
 
     def test_rollback_merged_probe_empty_sha_no_double_space(self):
         self.pending_probe()
@@ -679,7 +745,7 @@ class Tests(unittest.TestCase):
 
         self.replace(q, "api", api)
         assert q.main(["rollback"]) == 1
-        expected = f"{q.CANARY} PR 7: revert it on {q.CANARY} main by hand"
+        expected = f"{q.PROBE_REPO} PR 7: revert it on {q.PROBE_REPO} main by hand"
         line = next(l for l in self.output.getvalue().splitlines() if "revert it on" in l)
         assert expected in line and "  " not in line
 
@@ -859,12 +925,14 @@ class Tests(unittest.TestCase):
         assert q.main(["probe"]) == 1
         assert "unfinished probe, run rollback" in self.output.getvalue() and self.merges() == 0
 
-    def test_probe_refuses_a_drifted_probe_base(self):
+    def test_probe_repairs_a_drifted_probe_repo_rule(self):
         f = self.fake
         assert q.main([]) == 0
-        f.rules["/repos/" + q.CANARY + "/branch_protections/" + q.PROBE_BASE]["protected_file_patterns"] = "other"
-        assert q.main(["probe"]) == 1
-        assert "probe base does not match, run apply" in self.output.getvalue() and self.merges() == 0
+        rule = "/repos/" + q.PROBE_REPO + "/branch_protections/" + q.PROBE_MAIN
+        f.rules[rule]["protected_file_patterns"] = "other"
+        f.results = [(405, "Changed protected files"), (405, "Changed protected files")]
+        assert q.main(["probe"]) == 0, "probe repairs a drifted probe repo rule before it probes"
+        assert f.rules[rule]["protected_file_patterns"] == "keep"
 
     def test_failed_probe_clears_an_earlier_pass(self):
         f = self.fake
@@ -885,7 +953,7 @@ class Tests(unittest.TestCase):
         assert "timer active True probe pass recorded True" in self.output.getvalue()
 
     def test_probe_mode_failure_at_each_step(self):
-        canary = "/repos/" + q.CANARY
+        canary = "/repos/" + q.PROBE_REPO
         for step, method, target in [
             ("read inventory", "test", q.INVENTORY),
             ("clear old probe pass", "rm", q.STATE + "/" + q.PROOF),
@@ -1037,7 +1105,7 @@ class Tests(unittest.TestCase):
         assert "user created" in inventory["journal"]
         branch = inventory["probe"]["branch"]
         assert q.main(["rollback"]) == 0
-        assert ("DELETE", "/repos/" + q.CANARY + "/branches/" + branch, None) in f.requests
+        assert ("DELETE", "/repos/" + q.PROBE_REPO + "/branches/" + branch, None) in f.requests
         assert not f.tokens and not f.access
 
     def test_apply_failure_summary(self):

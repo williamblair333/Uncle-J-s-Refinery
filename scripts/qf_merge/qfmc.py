@@ -190,6 +190,8 @@ class Journal:
         self.item = None
         self.merger_auth = None
         self.started = False
+        self.mode = "apply"
+        self.base = 0   # entries before this index were recorded by an earlier run (probe reuses apply's journal)
 
     def record(self, event):
         self.entries.append(event)
@@ -370,7 +372,9 @@ def protection(auth, root, mode, journal=None):
     return not changes
 
 
-PROBE_BASE = "qfmc-probe-base"
+PROBE_BASE = "qfmc-probe-base"   # the old canary probe branch: rollback still removes qf-merger from its whitelist
+PROBE_REPO = "bill/qfmc-probe"   # where the probe runs since 12-19 (probe_repo)
+PROBE_MAIN = "main"
 PROBE_FILES = (".quality/qfmc-probe", ".gitea/workflows/qfmc-probe.yml")
 PROOF = "probe.json"  # a probe pass: token id + installed qf_merge.py sha; enable-timer needs it
 TOKEN_ID = "token-id.json"  # id of the token in /token, written by install() right after the token
@@ -427,17 +431,92 @@ def probe_base(auth, mode, journal=None):
     return True
 
 
+def probe_repo(auth, mode, journal=None):
+    """The repo the protected-file probe merges in, since 12-19 (manager option A).
+
+    The canary probe (PRs 25, 26) got 405 "Not all required status checks successful" though qfmc-probe-base has
+    status checks off: Gitea 28.4.0's IsPullCommitStatusPass also applies the REQUIRED SCOPED WORKFLOWS of the repo's
+    owner and of the instance (EffectiveRequiredContexts, models/actions GetEffectiveScopedWorkflowSources), whatever
+    the branch rule says. qf-canary's owner has them (the QF gate floor contexts), and the merge POST came 0.3 s after
+    the PR opened, before any status. This repo has owner bill, like the governed repos, and Actions off; main's rule
+    copies the canary main's protected_file_patterns, whitelists bill and qf-merger, and has no status checks or
+    approvals, so only a protected file can refuse the merge. qf-merger is a collaborator only while a probe runs.
+    """
+    root = "/repos/" + PROBE_REPO
+    if mode == "rollback":
+        api(auth, "DELETE", root, missing=True)
+        if api(auth, "GET", root, missing=True) is not None:
+            raise RuntimeError
+        return True
+    patterns = (api(auth, "GET", "/repos/" + CANARY + "/branch_protections/main")
+                .get("protected_file_patterns") or "").strip()
+    wanted = {"protected_file_patterns": patterns, "enable_merge_whitelist": True,
+              "merge_whitelist_usernames": ["bill", USER], "enable_status_check": False, "required_approvals": 0}
+    repo = api(auth, "GET", root, missing=True)
+    path = root + "/branch_protections/" + PROBE_MAIN
+    rule = api(auth, "GET", path, missing=True) if repo else None
+    if mode == "check":
+        member = repo is not None and api(auth, "GET", root + "/collaborators/" + USER, missing=True) is not None
+        ok = (bool(patterns) and repo is not None and repo.get("private") is True
+              and repo.get("has_actions") is False and rule is not None
+              and all(rule.get(k) == v for k, v in wanted.items()) and not member)
+        report(PROBE_REPO, "probe repo ready (private, Actions off, canary's protected files, no standing access)", ok)
+        return ok
+    if not patterns:
+        raise ApplyError("canary main has no protected_file_patterns")
+    if repo is None:
+        journal.step = "create " + PROBE_REPO
+        api(auth, "POST", "/user/repos", {"name": PROBE_REPO.split("/")[1], "private": True, "auto_init": True,
+                                          "default_branch": PROBE_MAIN})
+        journal.record("created repo " + PROBE_REPO)
+        repo = api(auth, "GET", root)
+    if repo.get("has_actions") is not False or repo.get("private") is not True:
+        journal.step = "settings " + PROBE_REPO
+        api(auth, "PATCH", root, {"has_actions": False, "private": True})
+        journal.record("set probe repo private, Actions off")
+    journal.step = "protect " + PROBE_REPO
+    if rule is None:
+        api(auth, "POST", root + "/branch_protections", dict(wanted, rule_name=PROBE_MAIN))
+        journal.record("created probe repo rule")
+    else:
+        changes = {k: v for k, v in wanted.items() if rule.get(k) != v}
+        if changes:
+            api(auth, "PATCH", path, changes)
+            journal.record("updated probe repo rule " + ", ".join(changes))
+    current = api(auth, "GET", path)
+    repo = api(auth, "GET", root)
+    if not all(current.get(k) == v for k, v in wanted.items()) or repo.get("has_actions") is not False:
+        raise ApplyError("probe repo readback did not match")
+    return True
+
+
+def probe_access(auth, grant, journal):
+    """qf-merger needs write to try the merge; it holds it only for the probe, removed with a readback."""
+    path = "/repos/" + PROBE_REPO + "/collaborators/" + USER
+    if grant:
+        journal.step = "probe access"
+        api(auth, "PUT", path, {"permission": "write"})
+        journal.record("probe access granted")
+        return
+    journal.step = "remove probe access"
+    api(auth, "DELETE", path, missing=True)
+    if api(auth, "GET", path, missing=True) is not None:
+        raise ApplyError("probe access still present")
+    journal.record("probe access removed")
+
+
 def probe(auth, token, filename, journal):
     remember(token)
-    root = "/repos/" + CANARY
+    root = "/repos/" + PROBE_REPO
     branch = "qfmc-probe-" + stamp()
     journal.step = "probe branch " + filename
-    # From and into PROBE_BASE (see probe_base()): the diff is only the probe file, and no required check can race it.
-    api(auth, "POST", root + "/branches", {"old_branch_name": PROBE_BASE,
+    # From and into PROBE_MAIN of PROBE_REPO (see probe_repo()): the diff is only the probe file, and no required
+    # check applies.
+    api(auth, "POST", root + "/branches", {"old_branch_name": PROBE_MAIN,
                                           "new_branch_name": branch})
     number = None
     try:
-        journal.inventory["probe"] = {"branch": branch}
+        journal.inventory["probe"] = {"branch": branch, "repo": PROBE_REPO}
         journal.record("created " + branch)
         journal.step = "probe file " + filename
         api(auth, "POST", root + "/contents/" + filename,
@@ -446,7 +525,7 @@ def probe(auth, token, filename, journal):
         journal.record("created " + filename)
         journal.step = "probe pull " + filename
         pr = api(auth, "POST", root + "/pulls",
-                 {"title": branch, "base": PROBE_BASE, "head": branch})
+                 {"title": branch, "base": PROBE_MAIN, "head": branch})
         number = pr["number"]
         journal.inventory["probe"]["number"] = number
         journal.record(f"opened PR {number}")
@@ -468,6 +547,9 @@ def probe(auth, token, filename, journal):
         # required checks included, is inconclusive and stops the apply.
         if status != 405 or "protected file" not in message.lower():
             report("probe inconclusive:", status, message)
+            if "status checks" in message.lower():
+                report(f"  likely cause: a required scoped workflow now covers owner {PROBE_REPO.split('/')[0]} "
+                       "or the instance (Gitea applies it whatever the branch rule says); see the qfmc README")
             raise ApplyError(f"inconclusive HTTP {status}")
     finally:
         previous = journal.step
@@ -489,6 +571,8 @@ def probe(auth, token, filename, journal):
             journal.step = "probe delete " + filename
             api(auth, "DELETE", root + "/branches/" + branch, missing=True)
             journal.inventory["probe"].pop("branch")
+            if "number" not in journal.inventory["probe"]:   # rollback needs the repo of a PR still open
+                journal.inventory["probe"].pop("repo", None)   # an empty record means no probe is pending
             journal.record("deleted " + branch)
             journal.step = previous
 
@@ -563,7 +647,7 @@ def rollback(auth):
             attempt(unit, sudo, "systemctl", *args, unit)
     repos = dict.fromkeys([*inventory["repos"], inventory["canary"]])
     pending = inventory.get("probe", {})
-    root = "/repos/" + inventory["canary"]
+    root = "/repos/" + pending.get("repo", inventory["canary"])   # probes before 12-19 ran in the canary
     merged = {event.removeprefix("merged PR "): "" for event in inventory.get("journal", [])
               if event.startswith("merged PR ")}
     if "number" in pending:
@@ -575,7 +659,7 @@ def rollback(auth):
         elif pr and pr.get("state") != "closed":
             attempt("close probe", api, auth, "PATCH", path, {"state": "closed"})
     for number, commit in merged.items():
-        canary = inventory["canary"]
+        canary = root.removeprefix("/repos/")
         text = f"{canary} PR {number}" + (f" {commit}" if commit else "") + f": revert it on {canary} main by hand"
         failures.append(text)
     if "branch" in pending:
@@ -586,6 +670,7 @@ def rollback(auth):
         attempt(repo + " access", api, auth, "DELETE", root + "/collaborators/" + USER,
                 missing=True)
     attempt(PROBE_BASE + " whitelist", probe_base, auth, "rollback")
+    attempt(PROBE_REPO + " delete", probe_repo, auth, "rollback")
     records = attempt("token records", read_state, "tokens.json", []) or []
     if inventory.get("latest_token") and inventory["latest_token"] not in records:
         records.append(inventory["latest_token"])
@@ -675,8 +760,8 @@ def configure(auth, repos, mode, journal=None):
             report(repo, "protection matches", matches)
             ok &= matches
     if journal:
-        journal.step = "probe base " + CANARY
-    ok &= probe_base(auth, mode, journal)
+        journal.step = "probe repo " + PROBE_REPO
+    ok &= probe_repo(auth, mode, journal)
     return ok
 
 
@@ -766,7 +851,9 @@ def installed_sha():
 
 
 def run_probe(auth, journal):
-    """Probe the installed qf-merger token against the canary; a pass writes PROOF for enable-timer."""
+    """Probe the installed qf-merger token in PROBE_REPO; a pass writes PROOF for enable-timer.
+
+    It creates or repairs PROBE_REPO itself (probe_repo apply), so an existing install needs no re-apply."""
     journal.step = "read inventory"
     if exists(PENDING):
         raise ApplyError("unfinished apply, run rollback")
@@ -780,22 +867,33 @@ def run_probe(auth, journal):
         raise ApplyError("installed token is not the latest apply's, run apply")
     # Probe events join the persisted apply journal that rollback reads; a stale cleanup list goes.
     journal.entries = inventory.setdefault("journal", [])
+    journal.base = len(journal.entries)   # apply_failure reports only what this run adds
     inventory.pop("cleanup", None)
     journal.inventory = inventory
     journal.started = True  # apply_failure then confirms the timer is off
     journal.step = "clear old probe pass"
     sudo("rm", "-f", STATE + "/" + PROOF)
-    journal.step = "probe base " + CANARY
-    if not probe_base(auth, "check"):
-        raise ApplyError("probe base does not match, run apply")
+    journal.step = "probe repo " + PROBE_REPO
+    probe_repo(auth, "apply", journal)
     journal.step = "read token"
     token = remember(sudo("cat", STATE + "/token").stdout.decode().strip())
     journal.step = "verify token"
     if api("token " + token, "GET", "/user")["login"] != USER:
         raise RuntimeError
     sha = installed_sha()
-    for filename in PROBE_FILES:
-        probe(auth, token, filename, journal)
+    probe_access(auth, True, journal)
+    try:
+        for filename in PROBE_FILES:
+            probe(auth, token, filename, journal)
+    except BaseException:
+        failed_step = journal.step   # the report must name the step that failed, not this cleanup
+        try:
+            probe_access(auth, False, journal)
+        except Exception:
+            report(f"WARN {USER} may still be a collaborator on {PROBE_REPO}: bash ~/qfmc rollback deletes the repo")
+        journal.step = failed_step
+        raise
+    probe_access(auth, False, journal)
     journal.step = "record probe pass"
     write_state(PROOF, {"token_id": item["id"], "qf_merge_sha256": sha,
                         "passed_at": datetime.datetime.now(datetime.timezone.utc).isoformat()})
@@ -839,7 +937,10 @@ def apply_failure(auth, journal, error):
     elif isinstance(error, OSError) and error.errno:
         reason += " " + os.strerror(error.errno)
     report("Failed:", journal.step, reason)
-    report("Completed:", ", ".join(journal.entries) or "none")
+    # Only this run's own entries: a probe reuses apply's persisted journal, and listing apply's steps after a failed
+    # probe read as if the probe had changed them (12-19 "Remaining: ... — bash ~/qfmc rollback").
+    own = journal.entries[journal.base:]
+    report("Completed:", ", ".join(own) or "none")
     cleanup = []
     remaining = []
     if not journal.started:
@@ -859,7 +960,8 @@ def apply_failure(auth, journal, error):
         except Exception:
             remaining.append("token revocation failed")
     if journal.inventory is not None:
-        cleanup.extend(event for event in journal.entries if event.startswith(("closed PR ", "deleted qfmc-probe-")))
+        cleanup.extend(event for event in own if event.startswith(("closed PR ", "deleted qfmc-probe-",
+                                                                   "probe access removed")))
         journal.inventory["cleanup"] = cleanup
         if journal.inventory.get("probe"):
             remaining.append("unfinished canary probe")
@@ -871,10 +973,18 @@ def apply_failure(auth, journal, error):
                           ("granted write", "remove access"), ("PATCH ", "review protection changes"),
                           ("merged PR", "manually revert merged probe"),
                           ("user created", "account retained"), ("password rotated", "password changed")):
-        if any(event.startswith(prefix) for event in journal.entries):
+        if any(event.startswith(prefix) for event in own):
             remaining.append(label)
+    if own.count("probe access granted") > own.count("probe access removed"):
+        remaining.append(f"remove {USER} from {PROBE_REPO}")
     report("Cleanup:", ", ".join(cleanup) or "none confirmed")
-    report("Remaining:", ", ".join(remaining) or "no confirmed changes", "— bash ~/qfmc rollback")
+    if remaining:
+        report("Remaining:", ", ".join(remaining), "— bash ~/qfmc rollback")
+    elif journal.mode == "apply":
+        report("Remaining: no confirmed changes — bash ~/qfmc rollback")
+    else:
+        report("Remaining: nothing this run changed is left. The install is intact: fix the cause, then "
+               "bash ~/qfmc probe-and-enable")
     return 1
 
 
@@ -913,9 +1023,11 @@ def cleanup_session(session):
 
 def main(argv=None):
     parser = argparse.ArgumentParser()
-    parser.add_argument("mode", nargs="?", default="apply", choices=["apply", "check", "rollback", "probe", "enable-timer"])
+    parser.add_argument("mode", nargs="?", default="apply",
+                        choices=["apply", "check", "rollback", "probe", "enable-timer", "probe-and-enable"])
     mode = parser.parse_args(argv).mode
     journal = Journal()
+    journal.mode = mode
     session = None
     try:
         journal.step = "verify local user"
@@ -928,9 +1040,14 @@ def main(argv=None):
         verify_admin(session)
         if mode == "probe":
             return run_probe(session.auth, journal)
+        if mode == "probe-and-enable":
+            # One session (12-19, William: "takes too long"): one password, one login code, one cleanup code,
+            # instead of two runs with a login and a cleanup each. enable_timer still trusts only PROOF.
+            run_probe(session.auth, journal)
+            return enable_timer(journal)
         return execute(mode, session.auth, journal)
     except (Exception, KeyboardInterrupt) as error:
-        if mode in ("apply", "probe", "enable-timer"):
+        if mode in ("apply", "probe", "enable-timer", "probe-and-enable"):
             return apply_failure(session.auth if session else None, journal, error)
         report("QFMC operation failed")
         return 1
