@@ -9,8 +9,64 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts" / "qf_x3"))
 import cred_step as cs  # noqa: E402
+import qfx3  # noqa: E402
 
 FAKE = "fake-token-0123456789abcdef"
+
+
+class _Tty:
+    def write(self, text):
+        return len(text)
+
+    def flush(self):
+        pass
+
+    def readline(self):
+        return ""
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+
+def test_a_step_3_cut_off_mid_run_is_journaled_and_undone(tmp_path, monkeypatch, capsys):
+    """Review 12-19: a helper killed after the first install left sudoers changed with no journal entry, so undo
+    could not find the backups. The run dir is journaled before the first install; undo uses it."""
+    monkeypatch.setattr(qfx3.Path, "home", lambda: tmp_path)
+    monkeypatch.setattr(qfx3, "preflight", lambda home: None)
+    monkeypatch.setattr(qfx3, "login", lambda q, tty: (None, [], None))
+    monkeypatch.setattr(qfx3, "end_session", lambda q, session: None)
+    q = type("Q", (), {"report": staticmethod(print), "stamp": staticmethod(lambda: "20261219"),
+                       "_secrets": set(), "ApplyError": RuntimeError})
+    undone = []
+
+    class Se:
+        class Refused(Exception):
+            pass
+
+        @staticmethod
+        def run(user, backups, report, on_start):
+            on_start("/var/backups/qfx3/20261219T1", ["/etc/sudoers.d/90-bill"])
+            raise RuntimeError("root helper exited")   # SIGKILL of the helper after the install began
+
+        @staticmethod
+        def undo(run_dir):
+            undone.append(run_dir)
+            return True
+
+    journal = qfx3.Journal(qfx3.state_dir() / "journal.json")
+    journal.data.update(hosts=["gitea.home.arpa"], steps={"collaborator": {"added": [], "raised": {}},
+                                                          "credential": {"removed": [], "backup": None}})
+    journal.save()
+    with pytest.raises(RuntimeError):
+        qfx3.mode_apply(q, cs, Se, journal, tmp_path, ROOT, lambda: _Tty(), watch=lambda root: True)
+    saved = qfx3.Journal(qfx3.state_dir() / "journal.json").data
+    assert saved["sudoers_started"] == {"run_dir": "/var/backups/qfx3/20261219T1", "changed": ["/etc/sudoers.d/90-bill"]}
+    assert "sudoers MAY be modified" in capsys.readouterr().out
+    assert qfx3.mode_undo(q, cs, Se, qfx3.Journal(qfx3.state_dir() / "journal.json"), lambda: _Tty()) == 0
+    assert undone == ["/var/backups/qfx3/20261219T1"]
 
 
 @pytest.fixture

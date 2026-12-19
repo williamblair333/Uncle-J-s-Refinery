@@ -251,6 +251,10 @@ def test_revoke_deletes_automation_for_real_after_12_hours(repos, q, tmp_path, c
     assert _status(g["url"], "token " + token, "/user") == 200
     now = time.time()
     journal = _journal(tmp_path, [{"at": now - 13 * 3600, "ok": True}, {"at": now - 60, "ok": True}])
+    backup = tmp_path / "credential-backup.json"   # plaintext credential, readable by agents until revoke (review)
+    backup.write_text("[]")
+    journal.data["steps"]["credential"] = {"removed": ["gitea.home.arpa"], "backup": str(backup)}
+    journal.save()
     # Under 12 h: refused, token untouched.
     early = _journal(tmp_path / "e", [{"at": now - 11 * 3600, "ok": True}])
     with pytest.raises(qfx3.Refused):
@@ -264,7 +268,10 @@ def test_revoke_deletes_automation_for_real_after_12_hours(repos, q, tmp_path, c
     assert "automation" not in _tokens(g)
     assert _status(g["url"], "token " + token, "/user") == 401
     assert qfx3.Journal(tmp_path / "journal.json").data["revoked"]
+    assert not backup.exists(), "revoke deletes the credential backup"
+    assert qfx3.Journal(tmp_path / "journal.json").data["steps"]["credential"]["backup"] is None
     out = capsys.readouterr().out
+    assert "deleted the credential backup" in out
     assert "token automation revoked: no longer listed" in out and "Generate New Token" in out
     assert token not in out and g["password"] not in out
 
