@@ -285,7 +285,7 @@ def _ask_heretic(messages, think=False, sleep=None, clock=None):
         sleep = _sleep
     if clock is None:
         clock = _clock
-    body = json.dumps({"model": "heretic", "messages": messages, "max_tokens": MAX_TOKENS,
+    body = json.dumps({"model": "heretic", "messages": with_date(messages), "max_tokens": MAX_TOKENS,
                        "chat_template_kwargs": {"enable_thinking": bool(think)}}).encode()
 
     def _post():
@@ -327,8 +327,23 @@ def _ask_heretic(messages, think=False, sleep=None, clock=None):
     choice = data["choices"][0]
     text = (choice["message"].get("content") or "").strip()
     if not text:
-        return {"ok": False, "error": f"empty answer (finish_reason {choice.get('finish_reason')})"}
+        finish = choice.get("finish_reason")
+        if finish == "length" and (choice["message"].get("reasoning_content") or "").strip():
+            # Think first spent the whole cap reasoning before any answer (tc-vmh-01, 12-19).
+            return {"ok": False, "error": f"ran out of room while thinking (cap {MAX_TOKENS} tokens): "
+                                          "untick Think first, or raise CHAT_MAX_TOKENS"}
+        return {"ok": False, "error": f"empty answer (finish_reason {finish})"}
     return {"ok": True, "text": text, "usage": data.get("usage")}
+
+
+def with_date(messages, now=None):
+    """messages with the current date and time first, so the model can answer "what day is it".
+    Merged into a leading system message if there is one: templates reject a second."""
+    stamp = time.strftime("%A %Y-%m-%d %H:%M %Z", time.localtime(now))
+    line = f"Current date and time: {stamp}."
+    if messages and messages[0].get("role") == "system":
+        return [{**messages[0], "content": f"{line}\n\n{messages[0]['content']}"}, *messages[1:]]
+    return [{"role": "system", "content": line}, *messages]
 
 
 def ask_claude(messages):
