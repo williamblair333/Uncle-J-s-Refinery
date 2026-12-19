@@ -3,6 +3,7 @@ import argparse
 import base64
 import datetime
 import getpass
+import hashlib
 import io
 import json
 import math
@@ -304,6 +305,11 @@ def install(token, journal):
     sudo("install", *OWNER, "-m", "0600", "/dev/stdin", STATE + "/token",
          data=token.encode())
     journal.record("installed token")
+    # After the token, never before: probe trusts the id here to name the token in /token. A failure between the
+    # two leaves an older id, which no longer matches inventory latest_token, so probe refuses.
+    journal.step = "record token id"
+    write_state(TOKEN_ID, journal.item["id"])
+    journal.record("recorded token id")
     files = [HERE / "qf_merge.py", CONFIG / "qf-drift-repos.txt",
              CONFIG / "qf-gate-contexts.txt"]
     for source in files + [HERE / "deploy" / unit for unit in UNITS]:
@@ -365,6 +371,9 @@ def protection(auth, root, mode, journal=None):
 
 
 PROBE_BASE = "qfmc-probe-base"
+PROBE_FILES = (".quality/qfmc-probe", ".gitea/workflows/qfmc-probe.yml")
+PROOF = "probe.json"  # a probe pass: token id + installed qf_merge.py sha; enable-timer needs it
+TOKEN_ID = "token-id.json"  # id of the token in /token, written by install() right after the token
 MERGE_TRIES = 10
 
 
@@ -514,6 +523,8 @@ def rollback(auth):
         report("rollback failures", len(failures), *failures)
         return int(bool(failures))
 
+    # First, before any step can fail: a rollback that stops halfway must not leave a pass enable-timer accepts.
+    attempt("remove probe pass", sudo, "rm", "-f", STATE + "/" + PROOF)
     staged = exists(PENDING)
     try:
         inventory = read_state(PENDING if staged else INVENTORY, None)
@@ -623,7 +634,8 @@ def check_host():
     info = sudo("stat", "-c", "%U %a %F", STATE + "/token", optional=True)
     secure = info.stdout.strip() == b"ci-qfgate 600 regular file"
     active = sudo("systemctl", "is-active", "--quiet", UNITS[0], optional=True).returncode == 0
-    report("token owner/mode valid", secure, "timer active", active)
+    report("token owner/mode valid", secure, "timer active", active,
+           "probe pass recorded", exists(STATE + "/" + PROOF))
     report(sudo("tail", "-n", "5", STATE + "/merge.log", optional=True).stdout.decode())
     return secure and active
 
@@ -705,6 +717,8 @@ def execute(mode, auth, journal):
     journal.step = "state directory"
     prepare_state(journal)
     journal.record("state directory prepared")
+    journal.step = "clear old probe pass"
+    sudo("rm", "-f", STATE + "/" + PROOF)
     journal.step = "mint token"
     token, merger_password = mint(auth, existing, journal)
     merger_auth = basic(USER, merger_password)
@@ -737,14 +751,81 @@ def execute(mode, auth, journal):
     inventory["repos"] = repos
     journal.save()
     configure(auth, repos, mode, journal)
-    for filename in (".quality/qfmc-probe", ".gitea/workflows/qfmc-probe.yml"):
-        probe(auth, token, filename, journal)
     journal.step = "reload systemd"
     sudo("systemctl", "daemon-reload")
     journal.record("systemd reloaded")
+    # 12-18: four live probes inside apply failed with a 405 a 28.4.0 container never reproduces. Apply now stops
+    # here with the timer off; `probe` must pass, then `enable-timer` starts it (shrink scope, option a).
+    journal.record("probe not run")
+    report("probe not run, timer left off. Next: bash ~/qfmc probe, then bash ~/qfmc enable-timer")
+    return 0
+
+
+def installed_sha():
+    return hashlib.sha256(sudo("cat", STATE + "/qf_merge.py").stdout).hexdigest()
+
+
+def run_probe(auth, journal):
+    """Probe the installed qf-merger token against the canary; a pass writes PROOF for enable-timer."""
+    journal.step = "read inventory"
+    if exists(PENDING):
+        raise ApplyError("unfinished apply, run rollback")
+    inventory = read_state("inventory.json", None)
+    item = (inventory or {}).get("latest_token") or {}
+    if item.get("id") is None:
+        raise ApplyError("no apply recorded, run apply first")
+    if inventory.get("probe"):
+        raise ApplyError("unfinished probe, run rollback")
+    if read_state(TOKEN_ID, None) != item["id"]:
+        raise ApplyError("installed token is not the latest apply's, run apply")
+    # Probe events join the persisted apply journal that rollback reads; a stale cleanup list goes.
+    journal.entries = inventory.setdefault("journal", [])
+    inventory.pop("cleanup", None)
+    journal.inventory = inventory
+    journal.started = True  # apply_failure then confirms the timer is off
+    journal.step = "clear old probe pass"
+    sudo("rm", "-f", STATE + "/" + PROOF)
+    journal.step = "probe base " + CANARY
+    if not probe_base(auth, "check"):
+        raise ApplyError("probe base does not match, run apply")
+    journal.step = "read token"
+    token = remember(sudo("cat", STATE + "/token").stdout.decode().strip())
+    journal.step = "verify token"
+    if api("token " + token, "GET", "/user")["login"] != USER:
+        raise RuntimeError
+    sha = installed_sha()
+    for filename in PROBE_FILES:
+        probe(auth, token, filename, journal)
+    journal.step = "record probe pass"
+    write_state(PROOF, {"token_id": item["id"], "qf_merge_sha256": sha,
+                        "passed_at": datetime.datetime.now(datetime.timezone.utc).isoformat()})
+    journal.record("probe passed")
+    report("probe passed. Next: bash ~/qfmc enable-timer")
+    return 0
+
+
+def enable_timer(journal):
+    """Start qf-merge.timer only when PROOF matches the installed token and qf_merge.py."""
+    journal.step = "read probe pass"
+    if exists(PENDING):
+        raise ApplyError("unfinished apply, run rollback")
+    inventory = read_state("inventory.json", {})
+    proof = read_state(PROOF, None)
+    token_id = (inventory.get("latest_token") or {}).get("id")
+    if not proof:
+        raise ApplyError("no probe pass recorded, run probe")
+    if inventory.get("probe") or token_id is None or proof.get("token_id") != token_id:
+        raise ApplyError("probe pass is for another token, run probe")
+    if proof.get("qf_merge_sha256") != installed_sha():
+        raise ApplyError("qf_merge.py changed since the probe, run probe")
+    journal.started = True  # a failure from here on disables the timer again
+    journal.step = "reload systemd"
+    sudo("systemctl", "daemon-reload")
     journal.step = "enable timer"
     sudo("systemctl", "enable", "--now", UNITS[0])
     journal.record("timer enabled")
+    if not check_host():
+        raise ApplyError("timer or token check failed after enable")  # apply_failure turns the timer off
     return 0
 
 
@@ -832,7 +913,7 @@ def cleanup_session(session):
 
 def main(argv=None):
     parser = argparse.ArgumentParser()
-    parser.add_argument("mode", nargs="?", default="apply", choices=["apply", "check", "rollback"])
+    parser.add_argument("mode", nargs="?", default="apply", choices=["apply", "check", "rollback", "probe", "enable-timer"])
     mode = parser.parse_args(argv).mode
     journal = Journal()
     session = None
@@ -840,12 +921,16 @@ def main(argv=None):
         journal.step = "verify local user"
         if pwd.getpwuid(os.getuid()).pw_name != "bill":
             raise RuntimeError
+        if mode == "enable-timer":  # no Gitea call: trusts only PROOF and the installed files
+            return enable_timer(journal)
         journal.step = "authenticate"
         session = authenticate()
         verify_admin(session)
+        if mode == "probe":
+            return run_probe(session.auth, journal)
         return execute(mode, session.auth, journal)
     except (Exception, KeyboardInterrupt) as error:
-        if mode == "apply":
+        if mode in ("apply", "probe", "enable-timer"):
             return apply_failure(session.auth if session else None, journal, error)
         report("QFMC operation failed")
         return 1

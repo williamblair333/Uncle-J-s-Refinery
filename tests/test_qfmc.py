@@ -177,6 +177,7 @@ class Tests(unittest.TestCase):
         f.access = {}
         f.override = {}
         f.existing = True
+        f.timer_on = False
 
         def sudo(*args, **kwargs):
             f.commands.append(args)
@@ -198,7 +199,9 @@ class Tests(unittest.TestCase):
             if args[0] == "cat":
                 return SimpleNamespace(returncode=0, stdout=f.files[args[-1]])
             if args[:2] == ("systemctl", "is-active"):
-                return SimpleNamespace(returncode=getattr(f, "active_status", 3))
+                return SimpleNamespace(returncode=getattr(f, "active_status", 0 if f.timer_on else 3))
+            if args[0] == "stat" and args[-1] in f.files:
+                return SimpleNamespace(returncode=0, stdout=b"ci-qfgate 600 regular file\n")
             if args[0] == "test":
                 return SimpleNamespace(returncode=int(not (args[-1] in f.files or any(
                     p.startswith(args[-1] + "/") for p in f.files))))
@@ -207,6 +210,9 @@ class Tests(unittest.TestCase):
                     f.files.pop(path, None)
             if "enable" in args:
                 f.trace.append("enable")
+                f.timer_on = True
+            if args[:2] == ("systemctl", "disable"):
+                f.timer_on = False
             if args[-1] == q.STATE + "/token" and args[0] == "install":
                 assert kwargs["data"] == b"token-secret"
             return SimpleNamespace(returncode=0, stdout=b"")
@@ -367,7 +373,7 @@ class Tests(unittest.TestCase):
 
     def test_protection_patch_only_named_fields(self):
         fake = self.fake
-        assert q.main([]) == 0
+        assert q.main([]) == q.main(["probe"]) == q.main(["enable-timer"]) == 0
         patches = [body for method, path, body in fake.requests
                    if method == "PATCH" and "branch_protections" in path]
         assert patches == [dict(enable_merge_whitelist=True, merge_whitelist_usernames=["other", "bill", q.USER]),
@@ -378,7 +384,8 @@ class Tests(unittest.TestCase):
     def test_probe_merge_success_exit_1_timer_not_enabled(self):
         fake = self.fake
         fake.result = (204, "")
-        assert q.main(["apply"]) == 1
+        assert q.main(["apply"]) == 0
+        assert q.main(["probe"]) == 1
         assert "PROTECTED-FILE PROBE MERGED: do not enable" in self.output.getvalue()
         assert not any("enable" in cmd for cmd in fake.commands)
         assert any(method == "DELETE" and "/branches/" in path for method, path, _ in fake.requests)
@@ -389,13 +396,15 @@ class Tests(unittest.TestCase):
         for status, message in [(405, "Not all required status checks successful"), (403, "protected"),
                                 (409, "protected file"), (405, "branch is protected")]:
             self.fake.result = (status, message)
-            assert q.main([]) == 1
+            assert q.main([]) == 0
+            assert q.main(["probe"]) == 1
             assert f"probe inconclusive: {status} {message}" in self.output.getvalue()
             assert not any("enable" in cmd for cmd in self.fake.commands)
 
     def test_merged_on_readback(self):
         self.fake.merged = True
-        assert q.main([]) == 1
+        assert q.main([]) == 0
+        assert q.main(["probe"]) == 1
         assert "PROTECTED-FILE PROBE MERGED" in self.output.getvalue()
         assert not any("enable" in cmd for cmd in self.fake.commands)
         assert not any(body == {"state": "closed"} for _, _, body in self.fake.requests)
@@ -407,13 +416,14 @@ class Tests(unittest.TestCase):
         root = "/repos/" + q.CANARY
         path = root + "/collaborators/" + q.USER
         rule = root + "/branch_protections/main"
-        assert q.main([]) == 0
+        assert q.main([]) == q.main(["probe"]) == 0
         assert f.access[path] == {"permission": "write"}
         assert f.rules[rule]["merge_whitelist_usernames"] == ["other", q.USER]
         before = f.requests[:next(i for i, (_, p, _) in enumerate(f.requests)
                                   if p.endswith("/merge"))]
         assert ("GET", path + "/permission", None) in before
-        assert before.count(("GET", rule, None)) == 3   # protection(): read + readback; probe(): required checks
+        # protection(): read + readback; probe_base() in apply and again in probe mode: main's patterns
+        assert before.count(("GET", rule, None)) == 4
         assert q.main(["rollback"]) == 0
         assert path not in f.access
         assert f.rules[rule]["merge_whitelist_usernames"] == ["other"]
@@ -422,13 +432,15 @@ class Tests(unittest.TestCase):
         fake = self.fake
         assert q.main([]) == 0
         fake.files[q.STATE + "/merge.log"] = b"history"
+        start = len(fake.commands)
         assert q.main(["rollback"]) == 0
         [move] = [cmd for cmd in fake.commands if cmd[0] == "mv" and cmd[-2] == q.STATE]
         assert move[-2] == q.STATE
         self.assertRegex(move[-1], q.STATE + r"-removed-\d{20}$")
         assert fake.files[move[-1] + "/merge.log"] == b"history"
         assert q.STATE not in fake.files
-        assert not any(c[0] == "rm" and c[-1].startswith(q.STATE + "/") for c in fake.commands)
+        removed = [c for c in fake.commands[start:] if c[0] == "rm" and c[-1].startswith(q.STATE + "/")]
+        assert removed == [("rm", "-f", q.STATE + "/" + q.PROOF)], "rollback deletes only the probe pass"
         assert ("DELETE", q.TOKENS + "/1", None) in fake.requests
 
     def test_no_secret_in_output(self):
@@ -438,8 +450,10 @@ class Tests(unittest.TestCase):
         assert "secret" not in output + repr(fake.commands)
 
     def test_inconclusive_scrubs_all_secrets(self):
-        self.fake.result = (403, "token-secret password-secret admin-secret")
-        assert q.main([]) == 1
+        # probe mode never learns the merger password; it holds the merger token and bill's session token
+        self.fake.result = (403, "token-secret admin-secret")
+        assert q.main([]) == 0
+        assert q.main(["probe"]) == 1
         assert "probe inconclusive" in self.output.getvalue()
         assert "secret" not in self.output.getvalue()
 
@@ -447,7 +461,7 @@ class Tests(unittest.TestCase):
         f = self.fake
         assert q.main([]) == q.main([]) == 0
         assert len(f.tokens) == 1 and f.tokens[0]["id"] == 2
-        assert f.trace[-1] == "enable"
+        assert "enable" not in f.trace, "apply never starts the timer"
         assert [x for x in f.trace if x in ("verified", "revoke")] == ["verified"]*2 + ["revoke"]
         path = q.STATE + "/tokens.json"
         assert json.loads(f.files[path])[-1] == f.tokens[0]
@@ -520,19 +534,22 @@ class Tests(unittest.TestCase):
         assert out.count("not applicable (default branch next)") == 2
         assert "bill/demo protection matches True" not in out
 
-    def test_second_probe_failure_revokes(self):
+    def test_second_probe_failure_records_no_pass(self):
         f = self.fake
         f.results = [(405, "Changed protected files"), (403, "protected")]
-        assert q.main([]) == 1
-        assert not f.tokens and "revoked" in self.output.getvalue()
-        assert f.trace == ["verified", ".quality/qfmc-probe", 405, "close", "delete",
-                           ".gitea/workflows/qfmc-probe.yml", 403, "close", "delete", "revoke"]
+        assert q.main([]) == 0
+        assert q.main(["probe"]) == 1
+        assert len(f.tokens) == 1, "probe mode keeps the installed token; the timer stays off"
+        assert q.STATE + "/" + q.PROOF not in f.files
+        assert f.trace == ["verified", "verified", ".quality/qfmc-probe", 405, "close", "delete",
+                           ".gitea/workflows/qfmc-probe.yml", 403, "close", "delete"]
+        assert q.main(["enable-timer"]) == 1 and "enable" not in f.trace
 
     def test_ordered_probe_cleanup_before_timer(self):
         f = self.fake
         f.results = [(405, "Changed protected files"), (405, "Changed protected files")]
-        assert q.main([]) == 0
-        assert f.trace == ["verified", ".quality/qfmc-probe", 405, "close", "delete",
+        assert q.main([]) == q.main(["probe"]) == q.main(["enable-timer"]) == 0
+        assert f.trace == ["verified", "verified", ".quality/qfmc-probe", 405, "close", "delete",
                            ".gitea/workflows/qfmc-probe.yml", 405, "close", "delete", "enable"]
 
     def test_probe_runs_on_the_probe_base_branch(self):
@@ -540,7 +557,7 @@ class Tests(unittest.TestCase):
         # probe ran. Probes now branch from and merge into PROBE_BASE, whose rule has no required checks.
         f = self.fake
         canary = "/repos/" + q.CANARY
-        assert q.main([]) == 0
+        assert q.main([]) == q.main(["probe"]) == 0
         branches = [b for m, p, b in f.requests if m == "POST" and p == canary + "/branches"]
         pulls = [b for m, p, b in f.requests if m == "POST" and p == canary + "/pulls"]
         assert [b["old_branch_name"] for b in branches if b["new_branch_name"].startswith("qfmc-probe-2")] \
@@ -560,15 +577,17 @@ class Tests(unittest.TestCase):
         f = self.fake
         later = (405, "Please try again later")
         f.results = [later, later, (405, "Changed protected files"), later, (405, "Changed protected files")]
+        assert q.main([]) == 0
         with patch.object(q.time, "sleep") as sleep:
-            assert q.main([]) == 0
+            assert q.main(["probe"]) == 0
         assert [c.args for c in sleep.call_args_list if c.args == (2,)] == [(2,)] * 3
 
     def test_probe_gives_up_after_bounded_try_again_later(self):
         f = self.fake
         f.results = [(405, "Please try again later")] * q.MERGE_TRIES
+        assert q.main([]) == 0
         with patch.object(q.time, "sleep"):
-            assert q.main([]) == 1
+            assert q.main(["probe"]) == 1
         assert "probe inconclusive: 405 Please try again later" in self.output.getvalue()
         assert sum(1 for _, p, _ in f.requests if p.endswith("/merge")) == q.MERGE_TRIES
         assert not any("enable" in c for c in f.commands)
@@ -595,18 +614,18 @@ class Tests(unittest.TestCase):
         f = self.fake
         assert q.main(["rollback"]) == 0
         f.result = (405, "Not all required status checks successful")
-        assert q.main([]) == 1
-        assert not f.tokens and not any("enable" in c for c in f.commands)
+        assert q.main([]) == 0, "apply alone over the half state, no probe"
+        assert q.main(["probe"]) == 1
+        assert len(f.tokens) == 1 and not any("enable" in c for c in f.commands)
         f.result = (405, "Changed protected files")
-        assert q.main([]) == 0, "apply alone over the half state"
+        assert q.main(["probe"]) == 0, "a second probe over the same install"
+        assert q.main(["enable-timer"]) == 0
         assert len(f.tokens) == 1, "exactly one live merger token after the retry"
         assert ("systemctl", "enable", "--now", q.UNITS[0]) in f.commands
-        # ~/qfmcretry's path too: rollback, then apply, over the same half state
-        f.result = (405, "Not all required status checks successful")
-        assert q.main([]) == 1
-        f.result = (405, "Changed protected files")
+        # rollback, then apply, over the same state: one token, and the old pass no longer counts
         assert q.main(["rollback"]) == 0 and q.main([]) == 0
         assert len(f.tokens) == 1
+        assert q.main(["enable-timer"]) == 1
 
     def test_manual_probe_verdicts(self):
         doc = (q.HERE / "README.md").read_text()
@@ -623,7 +642,8 @@ class Tests(unittest.TestCase):
 
     def pending_probe(self):
         self.fake.fail = ("PATCH", "/repos/" + q.CANARY + "/pulls/7")
-        assert q.main([]) == 1
+        assert q.main([]) == 0
+        assert q.main(["probe"]) == 1
         return q.STATE + "/inventory.json"
 
     def test_rollback_probe_cleanup_fails_then_rerun_resumes(self):
@@ -718,7 +738,7 @@ class Tests(unittest.TestCase):
         assert ("systemctl", "is-active", "--quiet", q.UNITS[0]) in f.commands
         assert ("GET", q.TOKENS + "?limit=50&page=1", None) in f.requests
         assert all(m == "GET" or (m == "PATCH" and p == "/admin/users/" + q.USER) for m, p, _ in f.requests)
-        assert not any(c[0] in ("mv", "rm") for c in f.commands)
+        assert not any(c[0] == "mv" or (c[0] == "rm" and c[-1] != q.STATE + "/" + q.PROOF) for c in f.commands)
         f.active_status = 0
         assert q.main(["rollback"]) == 1
         f.active_status = 3
@@ -770,9 +790,199 @@ class Tests(unittest.TestCase):
                 assert "journal" in record and "cleanup" in record
                 assert q.main(["rollback"]) == 0
 
-    def test_failed_verification_preserves_old_token(self):
+    # ---- 12-19 option (a): apply never probes or starts the timer; probe records a pass; enable-timer needs it ----
+
+    def merges(self):
+        return sum(1 for _, path, _ in self.fake.requests if path.endswith("/merge"))
+
+    def test_apply_leaves_timer_off_and_says_probe_not_run(self):
         f = self.fake
         assert q.main([]) == 0
+        assert not any("enable" in c for c in f.commands) and self.merges() == 0
+        assert "probe not run, timer left off" in self.output.getvalue()
+        assert "probe not run" in json.loads(f.files[q.INVENTORY])["journal"]
+
+    def test_full_sequence_enables_once_with_a_matching_pass(self):
+        f = self.fake
+        assert q.main([]) == q.main(["probe"]) == 0
+        proof = json.loads(f.files[q.STATE + "/" + q.PROOF])
+        assert proof["token_id"] == f.tokens[0]["id"]
+        assert proof["qf_merge_sha256"] == q.hashlib.sha256(f.files[q.STATE + "/qf_merge.py"]).hexdigest()
+        assert "token-secret" not in json.dumps(proof)
+        assert q.main(["enable-timer"]) == 0
+        assert f.trace.count("enable") == 1
+
+    def test_enable_timer_refuses_without_a_probe_pass(self):
+        assert q.main([]) == 0
+        assert q.main(["enable-timer"]) == 1
+        out = self.output.getvalue()
+        assert "no probe pass recorded, run probe" in out and "enable" not in self.fake.trace
+
+    def test_enable_timer_needs_no_gitea_login(self):
+        f = self.fake
+        assert q.main([]) == q.main(["probe"]) == 0
+        before = len(f.requests)
+        self.replace(q, "authenticate", lambda: (_ for _ in ()).throw(AssertionError("no login")))
+        assert q.main(["enable-timer"]) == 0
+        assert len(f.requests) == before
+
+    def test_reapply_invalidates_the_probe_pass(self):
+        f = self.fake
+        assert q.main([]) == q.main(["probe"]) == 0
+        assert q.main([]) == 0
+        assert q.STATE + "/" + q.PROOF not in f.files
+        assert q.main(["enable-timer"]) == 1 and "enable" not in f.trace
+
+    def test_pass_for_another_token_is_refused(self):
+        f = self.fake
+        assert q.main([]) == q.main(["probe"]) == 0
+        path = q.STATE + "/" + q.PROOF
+        f.files[path] = json.dumps(dict(json.loads(f.files[path]), token_id=999)).encode()
+        assert q.main(["enable-timer"]) == 1
+        assert "probe pass is for another token" in self.output.getvalue() and "enable" not in f.trace
+
+    def test_changed_qf_merge_invalidates_the_pass(self):
+        f = self.fake
+        assert q.main([]) == q.main(["probe"]) == 0
+        f.files[q.STATE + "/qf_merge.py"] = b"changed"
+        assert q.main(["enable-timer"]) == 1
+        assert "qf_merge.py changed since the probe" in self.output.getvalue() and "enable" not in f.trace
+
+    def test_probe_refuses_before_any_apply(self):
+        assert q.main(["probe"]) == 1
+        assert "no apply recorded, run apply first" in self.output.getvalue() and self.merges() == 0
+
+    def test_probe_refuses_an_unfinished_probe(self):
+        f = self.fake
+        assert q.main([]) == 0
+        f.files[q.INVENTORY] = json.dumps(dict(json.loads(f.files[q.INVENTORY]), probe={"branch": "b"})).encode()
+        assert q.main(["probe"]) == 1
+        assert "unfinished probe, run rollback" in self.output.getvalue() and self.merges() == 0
+
+    def test_probe_refuses_a_drifted_probe_base(self):
+        f = self.fake
+        assert q.main([]) == 0
+        f.rules["/repos/" + q.CANARY + "/branch_protections/" + q.PROBE_BASE]["protected_file_patterns"] = "other"
+        assert q.main(["probe"]) == 1
+        assert "probe base does not match, run apply" in self.output.getvalue() and self.merges() == 0
+
+    def test_failed_probe_clears_an_earlier_pass(self):
+        f = self.fake
+        assert q.main([]) == q.main(["probe"]) == 0
+        f.result = (405, "Not all required status checks successful")
+        assert q.main(["probe"]) == 1
+        assert q.STATE + "/" + q.PROOF not in f.files
+        assert q.main(["enable-timer"]) == 1 and "enable" not in f.trace
+
+    def test_check_reports_the_probe_pass(self):
+        assert q.main([]) == 0
+        q.main(["check"])
+        assert "probe pass recorded False" in self.output.getvalue()
+        assert q.main(["probe"]) == q.main(["enable-timer"]) == 0
+        self.output.seek(0)
+        self.output.truncate()
+        q.main(["check"])
+        assert "timer active True probe pass recorded True" in self.output.getvalue()
+
+    def test_probe_mode_failure_at_each_step(self):
+        canary = "/repos/" + q.CANARY
+        for step, method, target in [
+            ("read inventory", "test", q.INVENTORY),
+            ("clear old probe pass", "rm", q.STATE + "/" + q.PROOF),
+            ("read token", "cat", q.STATE + "/token"),
+            ("verify token", "GET", "/user"),
+            ("probe branch", "POST", canary + "/branches"),
+            ("probe file", "POST", canary + "/contents/.quality/qfmc-probe"),
+            ("probe pull", "POST", canary + "/pulls"),
+            ("probe merge", "POST", canary + "/pulls/7/merge"),
+            ("probe close", "PATCH", canary + "/pulls/7"),
+            ("record probe pass", "mv", q.STATE + "/" + q.PROOF),
+        ]:
+            with self.subTest(step=step):
+                self.setUp()
+                f = self.fake
+                assert q.main([]) == 0
+                self.output.seek(0)
+                self.output.truncate()
+                original = q.sudo if method.islower() else q.api
+
+                def inject(*args, **kwargs):
+                    if (method, target) == args[1:3] or (args[0] == method and target in args):
+                        raise RuntimeError("injected admin-secret token-secret")
+                    return original(*args, **kwargs)
+
+                with patch.object(q, "sudo" if method.islower() else "api", inject):
+                    assert q.main(["probe"]) == 1
+                out = self.output.getvalue()
+                assert "Failed: " + step in out and "secret" not in out
+                assert ("timer unchanged" if step == "read inventory" else "timer left off") in out
+                assert "enable" not in f.trace and q.STATE + "/" + q.PROOF not in f.files
+                assert len(f.tokens) == 1, "probe mode never revokes the installed token"
+
+    # ---- review 12-19 ----
+
+    def test_probe_refuses_a_token_other_than_the_latest_apply(self):
+        # apply minted token 2 but failed before installing it: /token still holds token 1, which must not pass.
+        f = self.fake
+        assert q.main([]) == 0
+        f.files[q.INVENTORY] = json.dumps(dict(json.loads(f.files[q.INVENTORY]),
+                                               latest_token={"name": "qf-merge-new", "id": 2})).encode()
+        assert q.main(["probe"]) == 1
+        assert "installed token is not the latest apply's, run apply" in self.output.getvalue()
+        assert self.merges() == 0 and q.STATE + "/" + q.PROOF not in f.files
+
+    def test_token_id_is_recorded_after_the_token(self):
+        f = self.fake
+        assert q.main([]) == 0
+        installs = [c for c in f.commands if c[0] in ("install", "mv")]
+        token_at = installs.index(next(c for c in installs if c[-1] == q.STATE + "/token"))
+        marker_at = installs.index(next(c for c in installs if c[-1] == q.STATE + "/" + q.TOKEN_ID))
+        assert token_at < marker_at
+        assert json.loads(f.files[q.STATE + "/" + q.TOKEN_ID]) == f.tokens[0]["id"]
+
+    def test_half_failed_rollback_leaves_no_pass(self):
+        f = self.fake
+        assert q.main([]) == q.main(["probe"]) == 0
+        f.active_status = 0   # the units will not stop: rollback fails before archiving
+        assert q.main(["rollback"]) == 1
+        assert q.STATE + "/" + q.PROOF not in f.files
+        f.active_status = 3
+        assert q.main(["enable-timer"]) == 1 and "enable" not in f.trace
+
+    def test_failed_check_after_enable_turns_the_timer_off(self):
+        f = self.fake
+        assert q.main([]) == q.main(["probe"]) == 0
+        self.replace(q, "check_host", lambda: False)
+        assert q.main(["enable-timer"]) == 1
+        out = self.output.getvalue()
+        assert "timer or token check failed after enable" in out and "timer left off" in out and not f.timer_on
+
+    def test_probe_events_join_the_persisted_journal(self):
+        f = self.fake
+        assert q.main([]) == q.main(["probe"]) == 0
+        journal = json.loads(f.files[q.INVENTORY])["journal"]
+        assert "user created" in journal or "password rotated" in journal
+        assert "probe passed" in journal and any(e.startswith("closed PR ") for e in journal)
+
+    def test_enable_timer_failure_turns_the_timer_off(self):
+        f = self.fake
+        assert q.main([]) == q.main(["probe"]) == 0
+        original = q.sudo
+
+        def inject(*args, **kwargs):
+            if args[:2] == ("systemctl", "enable"):
+                f.timer_on = True
+                raise RuntimeError("injected")
+            return original(*args, **kwargs)
+
+        with patch.object(q, "sudo", inject):
+            assert q.main(["enable-timer"]) == 1
+        out = self.output.getvalue()
+        assert "Failed: enable timer" in out and "timer left off" in out and not f.timer_on
+
+    def test_failed_verification_preserves_old_token(self):
+        f = self.fake
+        assert q.main([]) == q.main(["probe"]) == q.main(["enable-timer"]) == 0
         f.fail = ("GET", "/user")
         assert q.main([]) == 1
         assert [t["id"] for t in f.tokens] == [1]
@@ -817,10 +1027,11 @@ class Tests(unittest.TestCase):
                 raise RuntimeError("token-secret")
             return original(auth, method, path, *args, **kwargs)
 
+        assert q.main([]) == 0
         with patch.object(q, "api", fail_cleanup):
-            assert q.main([]) == 1
+            assert q.main(["probe"]) == 1
         out = self.output.getvalue()
-        assert "token revocation failed" in out and "unfinished canary probe" in out
+        assert "unfinished canary probe" in out
         assert "secret" not in out
         inventory = json.loads(f.files[q.STATE + "/inventory.json"])
         assert "user created" in inventory["journal"]
@@ -859,13 +1070,7 @@ class Tests(unittest.TestCase):
             ("collaborator " + q.CANARY, "PUT", canary + "/collaborators/" + q.USER),
             ("verify collaborator", "GET", canary + "/collaborators/" + q.USER + "/permission"),
             ("protection " + q.CANARY, "PATCH", canary + "/branch_protections/main"),
-            ("probe", "POST", canary + "/branches"),
-            ("probe file", "POST", canary + "/contents/.quality/qfmc-probe"),
-            ("probe", "POST", canary + "/pulls"),
-            ("probe", "POST", canary + "/pulls/7/merge"),
-            ("probe close", "PATCH", canary + "/pulls/7"),
             ("reload", "systemctl", "daemon-reload"),
-            ("enable timer", "systemctl", "enable"),
         ]:
             with self.subTest(step=step, target=target):
                 f = self.fake
@@ -897,7 +1102,7 @@ class Tests(unittest.TestCase):
                 inventory = f.files.get(q.STATE + "/inventory.json", b"")
                 assert "secret" not in out + repr(inventory)
                 assert [t["id"] for t in f.tokens] == ([0] if step == "revoke old token" else [])
-                if step == "enable timer":
+                if step == "reload":
                     journal = json.loads(inventory)["journal"]
                     assert journal.index("password rotated") < journal.index("token minted")
                     assert "token revoked" in out and "timer left off" in out
