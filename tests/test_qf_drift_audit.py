@@ -980,3 +980,109 @@ def test_nightly_approver_alert(audit, nightly, monkeypatch, capsys):
     assert audit.alerted.read_text() == "approver log mismatch: head mismatch\n"
     assert drift.main() == 1
     assert capsys.readouterr().out.startswith("DRIFT persists:")
+
+
+# ---- q130: after X3, sudo must ask bill for a password ------------------------------------------------------------
+
+def _qfx3_journal(state, applied):
+    (state / "qfx3").mkdir(parents=True, exist_ok=True)
+    (state / "qfx3" / "journal.json").write_text(json.dumps({"applied": applied} if applied else {"steps": {}}))
+
+
+def _sudo(rc, stderr=""):
+    calls = []
+
+    def run(argv, **kw):
+        calls.append((argv, kw))
+        return SimpleNamespace(returncode=rc, stderr=stderr)
+    run.calls = calls
+    return run
+
+
+def test_sudo_check_is_silent_before_x3_and_after_undo(tmp_path, monkeypatch):
+    from scripts import qf_drift_audit as drift
+    monkeypatch.setenv("QF_DRIFT_STATE", str(tmp_path))
+    run = _sudo(0)   # NOPASSWD still there: fine before X3
+    assert drift.check_sudo_password(run) == []
+    _qfx3_journal(tmp_path, None)   # apply never finished, or undo renamed the journal away
+    assert drift.check_sudo_password(run) == [] and not run.calls
+
+
+@pytest.mark.parametrize("rc, stderr, want", [
+    (0, "", "sudo runs without a password again"),
+    (1, "sudo: a password is required\n", None),
+    (1, "sudo: A Password Is Required\n", None),
+    (1, "sudo: unable to resolve host x\nsudo: sorry, you must have a tty to run sudo\n", "inconclusive"),
+    (1, "", "inconclusive"),
+])
+def test_sudo_check_after_x3(tmp_path, monkeypatch, rc, stderr, want):
+    from scripts import qf_drift_audit as drift
+    monkeypatch.setenv("QF_DRIFT_STATE", str(tmp_path))
+    _qfx3_journal(tmp_path, 1766150000.0)
+    run = _sudo(rc, stderr)
+    got = drift.check_sudo_password(run)
+    assert (got == []) if want is None else (len(got) == 1 and want in got[0]), got
+    argv, kw = run.calls[0]
+    assert argv == ["/usr/bin/sudo", "-n", "true"] and kw["stdin"] == subprocess.DEVNULL
+    assert kw["env"] == {"PATH": "/usr/bin:/bin", "LC_ALL": "C"}, "untranslated message, fixed PATH"
+
+
+def test_sudo_check_failures_are_findings_not_silence(tmp_path, monkeypatch):
+    from scripts import qf_drift_audit as drift
+    monkeypatch.setenv("QF_DRIFT_STATE", str(tmp_path))
+    _qfx3_journal(tmp_path, 1766150000.0)
+
+    def missing(argv, **kw):
+        raise FileNotFoundError(argv[0])
+
+    def hangs(argv, **kw):
+        raise subprocess.TimeoutExpired(argv, 20)
+
+    assert drift.check_sudo_password(missing) == ["sudo check: /usr/bin/sudo missing"]
+    assert drift.check_sudo_password(hangs) == ["sudo check: sudo -n true did not finish"]
+    (tmp_path / "qfx3" / "journal.json").write_text("{broken")
+    assert "journal unreadable" in drift.check_sudo_password(_sudo(1, "a password is required"))[0]
+
+
+def test_nightly_audit_runs_the_sudo_check(nightly, monkeypatch):
+    monkeypatch.setattr(nightly, "check_toolcache", lambda repos, token: [], raising=False)
+    monkeypatch.setattr(nightly, "check_sudo_password", lambda: ["sudo runs without a password again (test)"])
+    findings, count, _, _ = nightly.audit(False, TOKEN)
+    assert "sudo runs without a password again (test)" in findings and count >= 1
+
+
+SUDO_IMAGE = "ghcr.io/catthehacker/ubuntu:act-24.04"
+
+
+@pytest.mark.skipif(not (shutil.which("docker") and subprocess.run(
+    ["docker", "image", "inspect", SUDO_IMAGE], capture_output=True).returncode == 0), reason=f"needs {SUDO_IMAGE}")
+def test_sudo_check_against_real_sudo_as_bill():
+    """The real interface: sudo 1.9 in a throwaway box, as bill, NOPASSWD then PASSWD, its real message."""
+    import secrets
+    box = "q130-box-" + secrets.token_hex(4)
+    subprocess.run(["docker", "run", "-d", "--rm", "--name", box, "--entrypoint", "sleep", SUDO_IMAGE, "300"],
+                   check=True, capture_output=True)
+    try:
+        def root(cmd):
+            return subprocess.run(["docker", "exec", box, "sh", "-c", cmd], capture_output=True, text=True, check=True)
+
+        root("/usr/sbin/useradd -m -s /bin/bash bill && echo 'bill:Unix-pw-1' | /usr/sbin/chpasswd && "
+             "grep -rlE 'NOPASSWD' /etc/sudoers /etc/sudoers.d | xargs -r sed -i 's/NOPASSWD://' && "
+             "printf 'bill ALL=(ALL) NOPASSWD: ALL\\n' > /etc/sudoers.d/90-bill && chmod 0440 /etc/sudoers.d/90-bill "
+             "&& mkdir -p /opt/q130 /home/bill/.local/state/quality-framework/qfx3 && "
+             "echo '{\"applied\": 1766150000.0}' > /home/bill/.local/state/quality-framework/qfx3/journal.json && "
+             "chown -R bill:bill /home/bill/.local")
+        subprocess.run(["docker", "cp", str(ROOT / "scripts" / "qf_drift_audit.py"), f"{box}:/opt/q130/"], check=True)
+        code = "import sys; sys.path.insert(0, '/opt/q130'); import qf_drift_audit as d; print(d.check_sudo_password())"
+
+        def check():
+            out = subprocess.run(["docker", "exec", "-u", "bill", "-e", "HOME=/home/bill", box, "python3", "-c", code],
+                                 capture_output=True, text=True, stdin=subprocess.DEVNULL)
+            assert out.returncode == 0, out.stderr
+            return out.stdout.strip()
+
+        assert "sudo runs without a password again" in check(), "NOPASSWD: the nightly check alerts"
+        root("printf 'bill ALL=(ALL) PASSWD: ALL\\n' > /etc/sudoers.d/90-bill && visudo -c")
+        assert check() == "[]", "PASSWD: sudo's real message is 'a password is required', so no finding"
+    finally:
+        subprocess.run(["docker", "rm", "-f", box], capture_output=True)

@@ -1,0 +1,1 @@
+- q130 done: qf_drift_audit.check_sudo_password() reads ~/.local/state/quality-framework/qfx3/journal.json ("applied"); live from the next 05:30 run after merge (the cron calls the checkout).
