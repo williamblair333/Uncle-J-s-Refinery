@@ -1,0 +1,275 @@
+"""qfx3 step 3: bill's sudoers lines go NOPASSWD: -> PASSWD:, through ONE root helper that can always restore.
+
+Rewritten, not deleted: if a NOPASSWD line is bill's only grant, deleting it would take sudo away entirely. With
+PASSWD he still has sudo, with his password. That only works if the password is usable, so the step refuses unless
+`passwd -S bill` says P and a fresh `sudo -k; sudo true` prompt succeeds first.
+
+The root helper is started once, while NOPASSWD still works, and holds a pipe to this process. It reads the files,
+makes the backups, installs each edit (visudo -cf on a temp copy, atomic mv, then visudo -c on the whole set), and
+restores the backups if anything after that fails. The restore needs no new sudo: after the edit a wrong or
+unusable password would otherwise lock William out of sudo on his own workstation (pre-mortem HIGH, 12-19).
+"""
+from __future__ import annotations
+
+import base64
+import grp
+import json
+import pwd
+import re
+import subprocess
+import sys
+
+SUDOERS = "/etc/sudoers"
+SUDOERS_D = "/etc/sudoers.d"
+NOPASSWD = re.compile(r"\bNOPASSWD(\s*:)")
+_SKIP = re.compile(r"^\s*(?:$|#(?!include)|Defaults|(?:User|Runas|Host|Cmnd|Cmd)_Alias\b)")
+_INCLUDE = re.compile(r"^\s*[#@]include(dir)?\s+(\S+)")
+
+# Runs as root. One JSON request per line on stdin, one JSON reply per line on stdout.
+HELPER = r'''
+import base64, fcntl, json, os, subprocess, sys, time
+SUDOERS, SUDOERS_D, BACKUPS = sys.argv[1], sys.argv[2], sys.argv[3]
+os.makedirs(BACKUPS, mode=0o700, exist_ok=True)
+lock = open(os.path.join(BACKUPS, ".lock"), "a")
+try:
+    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+except OSError:
+    print(json.dumps({"ok": False, "error": "another qfx3 sudoers run holds the lock"}), flush=True)
+    sys.exit(1)
+run_dir = os.path.join(BACKUPS, time.strftime("%Y%m%dT%H%M%SZ", time.gmtime()))
+os.makedirs(run_dir, mode=0o700, exist_ok=True)
+saved = {}
+
+def visudo(*args):
+    return subprocess.run(["visudo", "-c", *args], capture_output=True, text=True)
+
+def files():
+    out = [SUDOERS]
+    if os.path.isdir(SUDOERS_D):
+        for name in sorted(os.listdir(SUDOERS_D)):
+            path = os.path.join(SUDOERS_D, name)
+            if "." not in name and not name.endswith("~") and os.path.isfile(path):   # what sudo reads
+                out.append(path)
+    return out
+
+def restore():
+    for path, (data, mode) in saved.items():
+        tmp = path + ".qfx3-restore"
+        with open(tmp, "wb") as f:
+            f.write(data)
+        os.chmod(tmp, mode)
+        os.replace(tmp, path)
+    return visudo().returncode == 0
+
+print(json.dumps({"ok": True, "ready": True, "run_dir": run_dir}), flush=True)
+for line in sys.stdin:
+    req = json.loads(line)
+    op = req["op"]
+    try:
+        if op == "passwd_status":
+            out = subprocess.run(["passwd", "-S", req["user"]], capture_output=True, text=True)
+            reply = {"ok": True, "status": (out.stdout.split() + ["?", "?"])[1]}
+        elif op == "check":
+            r = visudo()
+            reply = {"ok": r.returncode == 0, "error": (r.stdout + r.stderr)[-500:]}
+        elif op == "read":
+            reply = {"ok": True, "files": {p: base64.b64encode(open(p, "rb").read()).decode() for p in files()}}
+        elif op == "install":
+            path, data = req["path"], base64.b64decode(req["data"])
+            if path not in files():
+                raise ValueError("not a sudoers file sudo reads: " + path)
+            st = os.stat(path)
+            old = open(path, "rb").read()
+            backup = os.path.join(run_dir, path.strip("/").replace("/", "__"))
+            with open(backup, "wb") as f:
+                f.write(old)
+            os.chmod(backup, 0o400)
+            saved.setdefault(path, (old, st.st_mode & 0o7777))
+            tmp = path + ".qfx3-new"   # the "." keeps sudo from reading it while it exists
+            with open(tmp, "wb") as f:
+                f.write(data)
+            os.chmod(tmp, st.st_mode & 0o7777)
+            os.chown(tmp, st.st_uid, st.st_gid)
+            r = visudo("-f", tmp)
+            if r.returncode:
+                os.unlink(tmp)
+                reply = {"ok": False, "error": "visudo -cf rejected the edit: " + (r.stdout + r.stderr)[-300:]}
+            else:
+                os.replace(tmp, path)
+                if visudo().returncode:
+                    reply = {"ok": False, "error": "visudo -c failed after install", "restored": restore()}
+                else:
+                    reply = {"ok": True, "backup": backup}
+        elif op == "restore":
+            reply = {"ok": restore(), "restored": sorted(saved)}
+        elif op == "quit":
+            print(json.dumps({"ok": True}), flush=True)
+            break
+        else:
+            reply = {"ok": False, "error": "unknown op"}
+    except Exception as exc:
+        reply = {"ok": False, "error": type(exc).__name__ + ": " + str(exc)[:200]}
+    print(json.dumps(reply), flush=True)
+'''
+
+
+class Refused(RuntimeError):
+    """A finding that stops the step before any change."""
+
+
+def classify(text: str, user: str, groups: set[str]) -> tuple[str, list[str], list[str]]:
+    """Return (new text, bill's rewritten lines, lines that block the step).
+
+    A NOPASSWD line is bill's when every name in its user list is bill or one of his groups (%group). Anything else
+    with NOPASSWD (another user, ALL, an alias, a uid) blocks: we never touch other users' grants. So do a NOPASSWD
+    line continued with a backslash and an include outside /etc/sudoers.d: both are left for a person to read.
+    """
+    out, mine, blocked = [], [], []
+    lines = text.split("\n")
+    i = 0
+    while i < len(lines):
+        line = lines[i]
+        if line.rstrip().endswith("\\"):
+            j = i
+            while j < len(lines) and lines[j].rstrip().endswith("\\"):
+                j += 1
+            chunk = lines[i:j + 1]
+            if any(NOPASSWD.search(x) for x in chunk):
+                blocked.append("continued line: " + " ".join(x.strip() for x in chunk)[:160])
+            out.extend(chunk)
+            i = j + 1
+            continue
+        inc = _INCLUDE.match(line)
+        if inc and not (inc.group(1) and inc.group(2).rstrip("/") == SUDOERS_D):
+            blocked.append("include outside " + SUDOERS_D + ": " + line.strip())
+        if _SKIP.match(line) or inc or not NOPASSWD.search(line):
+            out.append(line)
+            i += 1
+            continue
+        who = [w.strip() for w in line.split(None, 1)[0].split(",")]
+        if all(w == user or (w.startswith("%") and w[1:] in groups) for w in who):
+            new = NOPASSWD.sub(r"PASSWD\1", line)
+            out.append(new)
+            mine.append(line.strip())
+        else:
+            blocked.append("not " + user + "'s: " + line.strip())
+            out.append(line)
+        i += 1
+    return "\n".join(out), mine, blocked
+
+
+def user_groups(user: str) -> set[str]:
+    gid = pwd.getpwnam(user).pw_gid
+    return {g.gr_name for g in grp.getgrall() if user in g.gr_mem} | {grp.getgrgid(gid).gr_name}
+
+
+class Helper:
+    """The one root process. Start it while NOPASSWD still works; it outlives every later sudo prompt."""
+
+    def __init__(self, backups: str, sudo=("sudo",), python="/usr/bin/python3"):
+        self.proc = subprocess.Popen([*sudo, python, "-I", "-S", "-c", HELPER, SUDOERS, SUDOERS_D, backups],
+                                     stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+        first = self._reply()
+        if not first.get("ready"):
+            raise Refused(first.get("error") or "root helper did not start")
+        self.run_dir = first["run_dir"]
+
+    def _reply(self) -> dict:
+        line = self.proc.stdout.readline()
+        if not line:
+            raise Refused("root helper exited")
+        return json.loads(line)
+
+    def ask(self, op: str, **fields) -> dict:
+        self.proc.stdin.write(json.dumps(dict(fields, op=op)) + "\n")
+        self.proc.stdin.flush()
+        return self._reply()
+
+    def close(self):
+        try:
+            self.ask("quit")
+        except Exception:
+            pass
+        self.proc.wait(timeout=30)
+
+
+def password_works(sudo=("sudo",)) -> bool:
+    """After the edit: forget the cached credential, then sudo must ask for and accept William's password."""
+    subprocess.run([*sudo, "-k"], check=False)
+    return subprocess.run([*sudo, "true"], check=False).returncode == 0
+
+
+def password_accepted(user: str) -> bool:
+    """Before the edit. `sudo -k; sudo true` proves nothing while NOPASSWD is in force: it never asks (found by the
+    real-sudo container test 12-19). `su` always authenticates the password through PAM."""
+    return subprocess.run(["su", "-c", "true", user], check=False).returncode == 0
+
+
+def nopasswd_still_works(sudo=("sudo",)) -> bool:
+    subprocess.run([*sudo, "-k"], check=False)
+    return subprocess.run([*sudo, "-n", "true"], check=False, capture_output=True).returncode == 0
+
+
+def run(user: str, backups: str, report=print, sudo=("sudo",)) -> dict:
+    """Preflight, then rewrite. Returns a journal entry; raises Refused before any change."""
+    helper = Helper(backups, sudo=sudo)
+    try:
+        status = helper.ask("passwd_status", user=user)
+        if status.get("status") != "P":
+            raise Refused(f"{user} has no usable local password (passwd -S: {status.get('status')}); PASSWD would "
+                          "lock him out of sudo. Set one first (sudo passwd " + user + ").")
+        if not helper.ask("check")["ok"]:
+            raise Refused("visudo -c fails before any change; fix sudoers first")
+        report(f"type {user}'s password once, to prove it works before anything changes:")
+        if not password_accepted(user):
+            raise Refused("your password did not work; nothing changed")
+        files = {p: base64.b64decode(d).decode() for p, d in helper.ask("read")["files"].items()}
+        groups = user_groups(user)
+        plan, blocked = {}, []
+        for path, text in files.items():
+            new, mine, bad = classify(text, user, groups)
+            blocked += [f"{path}: {b}" for b in bad]
+            if mine:
+                plan[path] = (new, mine)
+        if blocked:
+            raise Refused("left untouched, needs a person:\n  " + "\n  ".join(blocked))
+        if not plan:
+            report("no NOPASSWD line for " + user + ": nothing to change")
+            return {"step": "sudoers", "changed": [], "run_dir": helper.run_dir}
+        for path, (new, mine) in plan.items():
+            for line in mine:
+                report(f"{path}: {line}  ->  PASSWD")
+            reply = helper.ask("install", path=path, data=base64.b64encode(new.encode()).decode())
+            if not reply["ok"]:
+                restored = helper.ask("restore")
+                raise RuntimeError(f"{path}: {reply['error']}; restored {restored['ok']}")
+        report("now sudo must ask for your password again (NOPASSWD is gone):")
+        if nopasswd_still_works(sudo) or not password_works(sudo):
+            restored = helper.ask("restore")
+            raise RuntimeError("after the edit sudo did not behave (password refused or NOPASSWD still on); "
+                               f"backups restored: {restored['ok']}")
+        return {"step": "sudoers", "changed": sorted(plan), "run_dir": helper.run_dir}
+    finally:
+        helper.close()
+
+
+def undo(run_dir: str, sudo=("sudo",)) -> bool:
+    """Put back every backup of one run (needs William's sudo password: PASSWD is in force)."""
+    code = ("import os, sys\nd = sys.argv[1]\nfor n in sorted(os.listdir(d)):\n"
+            "    if n.startswith('.'):\n        continue\n"
+            "    p = '/' + n.replace('__', '/')\n    st = os.stat(p)\n"
+            "    t = p + '.qfx3-undo'\n    open(t, 'wb').write(open(os.path.join(d, n), 'rb').read())\n"
+            "    os.chmod(t, st.st_mode & 0o7777)\n    os.replace(t, p)\n")
+    ok = subprocess.run([*sudo, "/usr/bin/python3", "-I", "-S", "-c", code, run_dir]).returncode == 0
+    return ok and subprocess.run([*sudo, "visudo", "-c"], capture_output=True).returncode == 0
+
+
+if __name__ == "__main__":   # test driver: python3 sudoers_edit.py <user> <backups>
+    try:
+        print(json.dumps(run(sys.argv[1], sys.argv[2])))
+    except Refused as exc:
+        print("REFUSED: " + str(exc))
+        sys.exit(3)
+    except RuntimeError as exc:
+        print("FAILED: " + str(exc))
+        sys.exit(4)

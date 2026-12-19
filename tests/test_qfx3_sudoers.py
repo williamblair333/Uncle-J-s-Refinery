@@ -1,0 +1,181 @@
+"""qfx3 step 3 (sudoers NOPASSWD -> PASSWD) against REAL sudo 1.9.15p5 + visudo in a throwaway container (12-19).
+
+The run happens as user bill behind a real pty, so sudo's own password prompts are answered as William would answer
+them. The pre-mortem HIGH: a wrong or unusable password after the edit would lock William out of sudo, so the one root
+helper must restore the backup without any new sudo. Skips when docker or the image is missing.
+"""
+import shutil
+import subprocess
+import sys
+import textwrap
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts" / "qf_x3"))
+import sudoers_edit as se  # noqa: E402
+
+IMAGE = "ghcr.io/catthehacker/ubuntu:act-24.04"
+PW = "Right-pw-1"
+
+
+# ---- classify(): pure -----------------------------------------------------------------------------------------------
+
+def test_bills_lines_and_his_groups_are_rewritten_others_block():
+    text = textwrap.dedent("""\
+        Defaults env_reset
+        # bill ALL=(ALL) NOPASSWD: ALL   (a comment is not a grant)
+        root ALL=(ALL:ALL) ALL
+        bill ALL=(ALL) NOPASSWD: ALL
+        %adm ALL=(ALL) NOPASSWD:/usr/bin/true
+        alice ALL=(ALL) NOPASSWD: ALL
+        ALL ALL=(ALL) NOPASSWD: /bin/ls
+        bill,alice ALL=(ALL) NOPASSWD: ALL
+        @includedir /etc/sudoers.d
+        """)
+    new, mine, blocked = se.classify(text, "bill", {"adm"})
+    assert mine == ["bill ALL=(ALL) NOPASSWD: ALL", "%adm ALL=(ALL) NOPASSWD:/usr/bin/true"]
+    assert "bill ALL=(ALL) PASSWD: ALL" in new and "%adm ALL=(ALL) PASSWD:/usr/bin/true" in new
+    assert [b.split(":")[0] for b in blocked] == ["not bill's"] * 3
+    assert "# bill ALL=(ALL) NOPASSWD: ALL" in new
+
+
+@pytest.mark.parametrize("text, why", [
+    ("bill ALL=(ALL) \\\n  NOPASSWD: ALL\n", "continued line"),
+    ("#includedir /etc/other.d\n", "include outside"),
+    ("@include /etc/sudoers.extra\n", "include outside"),
+])
+def test_what_a_person_must_read_blocks(text, why):
+    _, mine, blocked = se.classify(text, "bill", set())
+    assert not mine and blocked and blocked[0].startswith(why)
+
+
+# ---- the real thing ---------------------------------------------------------------------------------------------------
+
+def _have():
+    return bool(shutil.which("docker")) and subprocess.run(
+        ["docker", "image", "inspect", IMAGE], capture_output=True).returncode == 0
+
+
+real = pytest.mark.skipif(not _have(), reason=f"needs docker and {IMAGE}")
+
+DRIVE = r'''
+import os, pty, select, sys, time
+answers = sys.argv[1:]
+pid, fd = pty.fork()
+if pid == 0:
+    os.execv("/usr/bin/python3", ["python3", "/opt/qfx3/sudoers_edit.py", "bill", "/var/backups/qfx3"])
+seen, deadline = b"", time.monotonic() + 90
+while time.monotonic() < deadline:
+    if select.select([fd], [], [], 0.3)[0]:
+        try:
+            chunk = os.read(fd, 4096)
+        except OSError:
+            break
+        if not chunk:
+            break
+        seen += chunk
+        if b"password for bill" in chunk.lower() or seen.rstrip().endswith(b"Password:"):
+            os.write(fd, (answers.pop(0) if answers else "") .encode() + b"\n")
+_, status = os.waitpid(pid, 0)
+sys.stdout.write(seen.decode(errors="replace"))
+sys.exit(os.WEXITSTATUS(status))
+'''
+
+
+@pytest.fixture
+def box(tmp_path):
+    name = "qfx3-sudo-" + tmp_path.name[-8:].replace("_", "")
+    subprocess.run(["docker", "run", "-d", "--rm", "--name", name, "--entrypoint", "sleep", IMAGE, "600"],
+                   check=True, capture_output=True)
+
+    def root(cmd, check=True):
+        return subprocess.run(["docker", "exec", name, "sh", "-c", cmd], capture_output=True, text=True, check=check)
+
+    try:
+        root(f"/usr/sbin/useradd -m -s /bin/bash bill && echo 'bill:{PW}' | /usr/sbin/chpasswd "
+             "&& /usr/sbin/usermod -aG adm bill && mkdir -p /opt/qfx3 "
+             "&& printf 'bill ALL=(ALL) NOPASSWD: ALL\\n' > /etc/sudoers.d/90-bill && chmod 0440 /etc/sudoers.d/90-bill "
+             "&& rm -f /etc/sudoers.d/runner /etc/sudoers.d/*nopass* 2>/dev/null; true")
+        subprocess.run(["docker", "cp", str(ROOT / "scripts/qf_x3/sudoers_edit.py"), f"{name}:/opt/qfx3/"],
+                       check=True, capture_output=True)
+        root("cat > /opt/qfx3/drive.py <<'EOF'\n" + DRIVE + "\nEOF")
+        # The image may ship other NOPASSWD grants (runner users): start from a set that is bill's alone.
+        foreign = root("grep -rlE 'NOPASSWD' /etc/sudoers /etc/sudoers.d | grep -v 90-bill", check=False).stdout
+        for path in foreign.split():
+            root(f"sed -i 's/NOPASSWD://' {path}")
+        assert root("visudo -c").returncode == 0
+
+        def as_bill(*answers):
+            return subprocess.run(["docker", "exec", "-u", "bill", name, "python3", "/opt/qfx3/drive.py", *answers],
+                                  capture_output=True, text=True)
+
+        def nopasswd_works():
+            return subprocess.run(["docker", "exec", "-u", "bill", name, "sudo", "-n", "true"],
+                                  capture_output=True).returncode == 0
+
+        yield type("Box", (), {"root": staticmethod(root), "as_bill": staticmethod(as_bill),
+                               "nopasswd_works": staticmethod(nopasswd_works)})
+    finally:
+        subprocess.run(["docker", "rm", "-f", name], capture_output=True)
+
+
+@real
+def test_bill_ends_with_a_password_prompt_and_working_sudo(box):
+    r = box.as_bill(PW, PW)
+    assert r.returncode == 0, r.stdout
+    assert box.root("cat /etc/sudoers.d/90-bill").stdout == "bill ALL=(ALL) PASSWD: ALL\n"
+    assert box.root("visudo -c").returncode == 0
+    assert not box.nopasswd_works()
+    ok = box.root(f"echo '{PW}' | su bill -c 'sudo -S -k true'", check=False)
+    assert ok.returncode == 0, ok.stderr
+    assert box.root("ls /var/backups/qfx3/*/etc__sudoers.d__90-bill").returncode == 0
+
+
+@real
+def test_wrong_password_after_the_edit_restores_inside_the_root_helper(box):
+    # Preflight accepts the right password; after the install every answer is wrong (sudo allows 3 tries).
+    r = box.as_bill(PW, "wrong", "wrong", "wrong")
+    assert r.returncode == 4 and "backups restored: True" in r.stdout, r.stdout
+    assert box.root("cat /etc/sudoers.d/90-bill").stdout == "bill ALL=(ALL) NOPASSWD: ALL\n"
+    assert box.root("visudo -c").returncode == 0
+    assert box.nopasswd_works(), "the original NOPASSWD behaviour is back"
+
+
+@real
+def test_a_locked_password_refuses_before_any_change(box):
+    box.root("/usr/bin/passwd -l bill")
+    r = box.as_bill(PW, PW)
+    assert r.returncode == 3 and "no usable local password" in r.stdout, r.stdout
+    assert box.root("cat /etc/sudoers.d/90-bill").stdout == "bill ALL=(ALL) NOPASSWD: ALL\n"
+
+
+@real
+def test_a_wrong_password_in_preflight_changes_nothing(box):
+    r = box.as_bill("wrong", "wrong", "wrong")
+    assert r.returncode == 3 and "did not work; nothing changed" in r.stdout, r.stdout
+    assert box.nopasswd_works()
+
+
+@real
+def test_a_foreign_nopasswd_line_refuses_and_stays(box):
+    box.root("printf 'nobody ALL=(ALL) NOPASSWD: /bin/true\\n' > /etc/sudoers.d/50-other && chmod 0440 "
+             "/etc/sudoers.d/50-other")
+    r = box.as_bill(PW, PW)
+    assert r.returncode == 3 and "not bill's: nobody" in r.stdout, r.stdout
+    assert box.root("cat /etc/sudoers.d/90-bill").stdout == "bill ALL=(ALL) NOPASSWD: ALL\n"
+    assert box.root("cat /etc/sudoers.d/50-other").stdout == "nobody ALL=(ALL) NOPASSWD: /bin/true\n"
+
+
+@real
+def test_a_group_grant_is_rewritten_and_undo_puts_it_back(box):
+    box.root("printf '%%adm ALL=(ALL) NOPASSWD: ALL\\n' > /etc/sudoers.d/80-adm && chmod 0440 /etc/sudoers.d/80-adm")
+    r = box.as_bill(PW, PW)
+    assert r.returncode == 0, r.stdout
+    assert box.root("cat /etc/sudoers.d/80-adm").stdout == "%adm ALL=(ALL) PASSWD: ALL\n"
+    run_dir = box.root("ls -d /var/backups/qfx3/2*").stdout.split()[-1]
+    undo = box.root(f"cd /opt/qfx3 && python3 -c 'import sudoers_edit as s; print(s.undo(\"{run_dir}\", sudo=()))'")
+    assert undo.stdout.strip() == "True", undo.stderr
+    assert box.root("cat /etc/sudoers.d/80-adm").stdout == "%adm ALL=(ALL) NOPASSWD: ALL\n"
+    assert box.nopasswd_works()
