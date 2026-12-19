@@ -159,7 +159,50 @@ def _closed_and_deleted(url, auth, repo, journal):
     pulls = _call(url, auth, "GET", f"/repos/{repo}/pulls?state=all")
     assert pulls and all(p["state"] == "closed" and not p["merged"] for p in pulls)
     branches = [b["name"] for b in _call(url, auth, "GET", f"/repos/{repo}/branches")]
-    assert sorted(branches) == ["main", q.PROBE_BASE], branches   # probe branch gone, base kept
+    assert sorted(branches) == [q.PROBE_MAIN], branches   # probe branches gone
+
+
+PATTERNS = ".quality/**;.gitea/workflows/**"
+
+
+def _session(url, password):
+    """A token with the scopes qfmc's own login mints (authenticate()): the repo create must work with exactly these
+    (POST /user/repos answers 403 without write:user; the probe uses the admin route)."""
+    basic = "Basic " + base64.b64encode(f"bill:{password}".encode()).decode()
+    item = _call(url, basic, "POST", "/users/bill/tokens", {"name": "qfmc-session-" + secrets.token_hex(3),
+                                                           "scopes": ["write:admin", "write:repository", "read:user"]})
+    return "token " + item["sha1"]
+
+
+def _fresh_probe_repo(monkeypatch, url, password, canary):
+    monkeypatch.setattr(q, "URL", url)
+    monkeypatch.setattr(q, "CANARY", canary)
+    session = _session(url, password)
+    q.probe_repo(session, "rollback")   # the module's Gitea is shared: start each test without the repo
+    return session
+
+
+def _probe_in_repo(session, token):
+    """What run_probe does around the two probes: repo ready, access only meanwhile, removed with a readback."""
+    q.probe_repo(session, "apply", _Journal())
+    journal, done = _Journal(), []
+    q.probe_access(session, True, journal)
+    try:
+        for filename in q.PROBE_FILES:
+            done.append(_Journal())
+            q.probe(session, token, filename, done[-1])   # raises unless Gitea refused for the protected file
+    finally:
+        q.probe_access(session, False, journal)
+    return done
+
+
+def _settled(url, auth):
+    repo = _call(url, auth, "GET", "/repos/" + q.PROBE_REPO)
+    assert repo["private"] is True and repo["has_actions"] is False
+    assert _call(url, auth, "GET", f"/repos/{q.PROBE_REPO}/collaborators?limit=50") == [], "no standing access"
+    rule = _call(url, auth, "GET", f"/repos/{q.PROBE_REPO}/branch_protections/{q.PROBE_MAIN}")
+    assert rule["merge_whitelist_usernames"] == ["bill"] and rule["enable_status_check"] is False
+    assert q.probe_repo(auth, "check") is True
 
 
 RUNNER_IMAGE = "gitea/runner:2.2.0"
@@ -243,63 +286,113 @@ def racing_canary(tmp_path_factory):
         _docker("network", "rm", net, check=False)
 
 
-def test_probe_base_survives_a_racing_real_gate(racing_canary, monkeypatch):
+def test_probe_ignores_a_canary_with_a_real_gate(racing_canary, monkeypatch):
+    """The canary keeps its real gate and runners; the probe copies its patterns and runs in PROBE_REPO, where no
+    workflow runs (Actions off), so nothing can answer before Gitea's protected-file refusal."""
     url, auth, repo, token = racing_canary
     monkeypatch.setattr(q, "URL", url)
     monkeypatch.setattr(q, "CANARY", repo)
-    journal = _Journal()
-    assert q.probe_base(auth, "apply", journal) is True
-    assert q.probe_base(auth, "check") is True
-    for filename in (".quality/qfmc-probe", ".gitea/workflows/qfmc-probe.yml"):
-        journal = _Journal()
-        q.probe(auth, token, filename, journal)   # raises unless refused for the protected file
-    # The race was real: the gate workflow ran on the probe heads and reported on them.
-    deadline = time.time() + 90
-    seen = set()
-    while time.time() < deadline and "failure" not in seen:
-        for pr in _call(url, auth, "GET", f"/repos/{repo}/pulls?state=all"):
-            for s in _call(url, auth, "GET", f"/repos/{repo}/commits/{pr['head']['sha']}/statuses"):
-                if s["context"] == GATE_CONTEXT:
-                    seen.add(s["status"])
-        time.sleep(2)
-    assert "failure" in seen, f"the racing gate never reported on a probe head: {seen}"
-    pulls = _call(url, auth, "GET", f"/repos/{repo}/pulls?state=all")
-    assert pulls and all(p["base"]["ref"] == q.PROBE_BASE and not p["merged"] for p in pulls)
-    # rollback keeps the rule, drops qf-merger
-    q.probe_base(auth, "rollback")
-    rule = _call(url, auth, "GET", f"/repos/{repo}/branch_protections/{q.PROBE_BASE}")
-    assert rule["merge_whitelist_usernames"] == ["bill"]
+    q.probe_repo(auth, "rollback")
+    for journal in _probe_in_repo(auth, token):
+        _closed_and_deleted(url, auth, q.PROBE_REPO, journal)
+    for pr in _call(url, auth, "GET", f"/repos/{q.PROBE_REPO}/pulls?state=all"):
+        assert _call(url, auth, "GET", f"/repos/{q.PROBE_REPO}/commits/{pr['head']['sha']}/statuses") == []
+    assert _call(url, auth, "GET", f"/repos/{repo}/pulls?state=all") == []
+    q.probe_repo(auth, "rollback")
+
+
+def _sqlite(url, sql):
+    """Seed the throwaway Gitea's DB (no API exists for scoped workflow sources in 28.4.0)."""
+    port = url.rsplit(":", 1)[1]
+    name = next(line.split()[0] for line in _docker("ps", "--format", "{{.Names}} {{.Ports}}").stdout.splitlines()
+                if f":{port}->3000" in line)
+    # A busy Gitea holds the DB lock for a moment (exit 1 "database is locked" in the full preflight run): wait for it.
+    _docker("exec", "-u", "git", name, "sqlite3", "-cmd", ".timeout 15000", "/data/gitea/gitea.db", sql)
+
+
+def _require_scoped(url, owner_id, source_repo_id, pattern):
+    configs = json.dumps({"gates.yml": {"required": True, "patterns": [pattern]}}).replace("'", "''")
+    _sqlite(url, "INSERT INTO action_scoped_workflow_source (owner_id, source_repo_id, workflow_configs, created_unix,"
+                 f" updated_unix) VALUES ({owner_id}, {source_repo_id}, '{configs}', 0, 0)")
+
+
+def test_owner_scoped_required_workflows_explain_the_canary_405(gitea, monkeypatch, capsys):
+    """12-19 root cause, reproduced on the real image: an owner's REQUIRED scoped workflow refuses the merge with
+    'Not all required status checks successful' even on a branch whose rule has status checks off (PRs 25, 26). The
+    probe repo (owner bill) passes; a required workflow on owner bill turns the probe inconclusive, never a pass."""
+    url, auth, password = gitea
+    canary, token = _canary(url, auth, password, "scoped-canary", PATTERNS)
+    org = _call(url, auth, "GET", "/orgs/qf-canary")
+    _require_scoped(url, org["id"], _call(url, auth, "GET", "/repos/" + canary)["id"],
+                    "qf-canary/gates: QF gate / floor (pull_request)")
+    try:
+        # The old canary probe: a branch whose rule has checks off still answers "required status checks".
+        _call(url, auth, "POST", f"/repos/{canary}/branches", {"old_branch_name": "main", "new_branch_name": "nochecks"})
+        _call(url, auth, "POST", f"/repos/{canary}/branch_protections",
+              {"rule_name": "nochecks", "enable_status_check": False, "protected_file_patterns": PATTERNS,
+               "enable_merge_whitelist": True, "merge_whitelist_usernames": ["bill", q.USER]})
+        monkeypatch.setattr(q, "URL", url)
+        monkeypatch.setattr(q, "CANARY", canary)
+        monkeypatch.setattr(q, "PROBE_REPO", canary)
+        monkeypatch.setattr(q, "PROBE_MAIN", "nochecks")
+        with pytest.raises(q.ApplyError, match="inconclusive HTTP 405"):
+            q.probe(auth, token, ".quality/qfmc-probe", _Journal())
+        assert "Not all required status checks successful" in capsys.readouterr().out
+        monkeypatch.undo()
+        # The probe repo, owner bill, has no required scoped workflow: the protected-file refusal, twice.
+        session = _fresh_probe_repo(monkeypatch, url, password, canary)
+        _probe_in_repo(session, token)
+        _settled(url, auth)
+        # If owner bill ever gets one, the probe is inconclusive and names the likely cause.
+        bill = _call(url, auth, "GET", "/users/bill")
+        _require_scoped(url, bill["id"], _call(url, auth, "GET", "/repos/" + q.PROBE_REPO)["id"],
+                        "bill/gates: QF gate / floor (pull_request)")
+        with pytest.raises(q.ApplyError, match="inconclusive HTTP 405"):
+            _probe_in_repo(session, token)
+        out = capsys.readouterr().out
+        assert "required scoped workflow" in out
+        assert _call(url, auth, "GET", f"/repos/{q.PROBE_REPO}/collaborators?limit=50") == [], "access removed"
+    finally:
+        _sqlite(url, "DELETE FROM action_scoped_workflow_source")
+        q.probe_repo(_session(url, password), "rollback")
 
 
 def test_probe_passes_only_on_the_protected_file_refusal(gitea, monkeypatch):
     url, auth, password = gitea
-    repo, token = _canary(url, auth, password, "qf-restore-canary", ".quality/**;.gitea/workflows/**")
-    monkeypatch.setattr(q, "URL", url)
-    monkeypatch.setattr(q, "CANARY", repo)
-    assert q.probe_base(auth, "apply", _Journal()) is True
-    for filename in (".quality/qfmc-probe", ".gitea/workflows/qfmc-probe.yml"):
-        journal = _Journal()
-        q.probe(auth, token, filename, journal)   # raises ApplyError unless Gitea refused for the protected file
-        _closed_and_deleted(url, auth, repo, journal)
+    canary, token = _canary(url, auth, password, "qf-restore-canary", PATTERNS)
+    session = _fresh_probe_repo(monkeypatch, url, password, canary)
+    for journal in _probe_in_repo(session, token):
+        _closed_and_deleted(url, auth, q.PROBE_REPO, journal)
+    _settled(url, auth)
+    assert _call(url, auth, "GET", f"/repos/{canary}/pulls?state=all") == [], "the canary is not touched"
+    q.probe_repo(session, "rollback")
+    with pytest.raises(urllib.error.HTTPError):
+        _call(url, auth, "GET", "/repos/" + q.PROBE_REPO)
 
 
 def test_probe_fails_when_the_file_is_not_protected(gitea, monkeypatch):
     # Posting the required statuses must never turn a missing protected_file_patterns into a pass: the merge goes
     # through, and probe() says so.
     url, auth, password = gitea
-    repo, token = _canary(url, auth, password, "unprotected-canary", "")
-    monkeypatch.setattr(q, "URL", url)
-    monkeypatch.setattr(q, "CANARY", repo)
+    canary, token = _canary(url, auth, password, "unprotected-canary", "")
+    session = _fresh_probe_repo(monkeypatch, url, password, canary)
     with pytest.raises(q.ApplyError, match="no protected_file_patterns"):
-        q.probe_base(auth, "apply", _Journal())   # apply refuses a canary without protected files
-    # Build the base by hand without patterns: the probe must then merge and say so, never pass.
-    _call(url, auth, "POST", f"/repos/{repo}/branches", {"old_branch_name": "main", "new_branch_name": q.PROBE_BASE})
-    _call(url, auth, "POST", f"/repos/{repo}/branch_protections",
-          {"rule_name": q.PROBE_BASE, "enable_merge_whitelist": True, "merge_whitelist_usernames": ["bill", q.USER]})
-    with pytest.raises((RuntimeError, q.ApplyError)):
-        q.probe(auth, token, ".quality/qfmc-probe", _Journal())
-    pulls = _call(url, auth, "GET", f"/repos/{repo}/pulls?state=all")
+        q.probe_repo(session, "apply", _Journal())   # refuses to copy an empty pattern list
+    # Build the probe repo by hand without patterns: the probe must then merge and say so, never pass.
+    _call(url, session, "POST", "/admin/users/bill/repos", {"name": q.PROBE_REPO.split("/")[1], "private": True,
+                                                           "auto_init": True, "default_branch": q.PROBE_MAIN})
+    _call(url, session, "POST", f"/repos/{q.PROBE_REPO}/branch_protections",
+          {"rule_name": q.PROBE_MAIN, "enable_merge_whitelist": True, "merge_whitelist_usernames": ["bill"]})
+    journal = _Journal()
+    q.probe_access(session, True, journal)
+    try:
+        with pytest.raises((RuntimeError, q.ApplyError)):
+            q.probe(session, token, ".quality/qfmc-probe", _Journal())
+    finally:
+        q.probe_access(session, False, journal)
+    pulls = _call(url, auth, "GET", f"/repos/{q.PROBE_REPO}/pulls?state=all")
     assert any(p["merged"] for p in pulls), "the unprotected probe should have merged in the throwaway repo"
+    q.probe_repo(session, "rollback")
 
 
 # ---- 12-19 option (a): apply no longer probes; `probe` records a pass, `enable-timer` needs a matching one ----
@@ -332,7 +425,8 @@ def test_probe_mode_then_enable_timer_on_real_gitea(gitea, monkeypatch, tmp_path
     calls = []
     monkeypatch.setattr(q, "sudo", _local_sudo(calls))
     monkeypatch.setattr(q, "check_host", lambda: True)   # stat/is-active of the real host are not under test
-    assert q.probe_base(auth, "apply", _Journal()) is True
+    auth = _session(url, password)   # qfmc's own session scopes; run_probe creates the probe repo itself
+    q.probe_repo(auth, "rollback")
     # What apply leaves behind: the installed token and qf_merge.py, and the inventory naming the token.
     (state / "token").write_text(token)
     (state / q.TOKEN_ID).write_text("8")   # an older install's id: probe must refuse before touching Gitea
@@ -346,10 +440,13 @@ def test_probe_mode_then_enable_timer_on_real_gitea(gitea, monkeypatch, tmp_path
         q.run_probe(auth, q.Journal())
     assert _call(url, auth, "GET", f"/repos/{repo}/pulls?state=all") == []
     (state / q.TOKEN_ID).write_text("7")
+    with pytest.raises(urllib.error.HTTPError):   # a refused probe created nothing
+        _call(url, auth, "GET", "/repos/" + q.PROBE_REPO)
     assert q.run_probe(auth, q.Journal()) == 0   # the real protected-file refusal, twice
     proof_text = (state / q.PROOF).read_text()
     assert json.loads(proof_text)["token_id"] == 7 and token not in proof_text
-    _closed_and_deleted(url, auth, repo, SimpleNamespace(
+    _settled(url, auth)
+    _closed_and_deleted(url, auth, q.PROBE_REPO, SimpleNamespace(
         inventory=json.loads((state / "inventory.json").read_text())))
 
     (state / "qf_merge.py").write_bytes(b"# changed after the probe\n")
