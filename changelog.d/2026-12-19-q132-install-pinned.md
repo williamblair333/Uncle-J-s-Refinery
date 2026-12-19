@@ -1,0 +1,1 @@
+- qfmc apply installs qf_merge.py, the two configs and the units from the bytes the wrapper verified (sudo install /dev/stdin), and repositories() parses the pinned drift list: no second disk read between the sha256 check and the root install (q132, review 12-19). A file missing from the pins stops the run before any root install.

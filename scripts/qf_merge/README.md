@@ -70,7 +70,10 @@ verifying the new token. For a temporary pause create
    `sudo install -o ci-qfgate -g ci-qfgate -m 0600 /dev/stdin /var/lib/ci-qfgate/merge/token`.
    Install qf_merge.py, config/qf-drift-repos.txt and config/qf-gate-contexts.txt
    there and deploy/qf-merge.{service,timer} in /etc/systemd/system, all
-   root:root 0644. Undo after stopping by removing just those two units,
+   root:root 0644. (The script pipes the bytes the wrapper verified to
+   `sudo install ... /dev/stdin <dest>` and never reads those files again, q132;
+   by hand, `sudo install -o root -g root -m 0644 <file> <dest>` from a clean checkout.)
+   Undo after stopping by removing just those two units,
    reloading systemd and revoking tokens. Rename the entire state directory
    with `sudo mv -T /var/lib/ci-qfgate/merge /var/lib/ci-qfgate/merge-removed-$(date -u +%Y%m%d%H%M%S%6N)`.
    Keep all files including merge.log inside the archive.
