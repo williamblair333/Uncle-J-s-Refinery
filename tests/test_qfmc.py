@@ -1139,6 +1139,7 @@ class Tests(unittest.TestCase):
         logins = []
 
         def login(url, cid, out=print, **kwargs):
+            assert self.dumpable_off, "dumpable is turned off before the sign-in"
             logins.append((url, cid))
             out("Sign in to Gitea in your browser (use your security key) and approve qf-cli:\n  "
                 + url + "/login/oauth/authorize?state=s")
@@ -1225,11 +1226,12 @@ class Tests(unittest.TestCase):
     def test_use_pinned_compiles_oauth_login_from_the_given_bytes_only(self):
         root = Path(__file__).resolve().parents[1]
         pinned = {q.OAUTH: (root / q.OAUTH).read_bytes() + b"\nMARK = 'from pinned bytes'\n",
-                  q.CLIENT: b"# comment\n5f1936b8-ba12-4a59-a32a-c585483e35d0\n"}
+                  # not the id on disk: a read of config/qf-oauth-client.txt would fail this test
+                  q.CLIENT: b"# comment\n00000000-1111-2222-3333-444444444444\n"}
         with patch.dict(q._oauth, clear=True):
             module = q.use_pinned(pinned, root)
             assert module.MARK == "from pinned bytes"
-            assert q._oauth["client_id"] == "5f1936b8-ba12-4a59-a32a-c585483e35d0"
+            assert q._oauth["client_id"] == "00000000-1111-2222-3333-444444444444"
         for missing in (q.OAUTH, q.CLIENT):
             with patch.dict(q._oauth, clear=True), pytest.raises(RuntimeError, match="not pinned"):
                 q.use_pinned({k: v for k, v in pinned.items() if k != missing}, root)

@@ -2,3 +2,4 @@
 - NEXT (manager): rebuild ~/qfmc, ~/qfbg, ~/qfx3 from the merged commit (keep .bak copies); then William runs bash ~/qfx3; #823/#826 [hold] merge after it.
 - The OAuth token can't be listed or deleted through the API: qfx3 check no longer reports the `automation` token from a token list; it reports revoke's own proof from the journal.
 - Limit: bash sources BASH_ENV before the wrapper's first line; the wrapper can only keep it from children.
+- Pre-existing (not this PR): qfmc install() reads qf_merge.py, units and configs from disk for sudo install after the wrapper verified them; could feed the PINNED bytes via stdin instead. Proposed as BACKLOG to the manager.

@@ -376,8 +376,13 @@ def stored_secrets(entry):
     """The distinct stored credentials step 2 backed up (gitea.home.arpa and <IP>:3000 usually hold the same one)."""
     if not entry.get("backup"):
         return []
+    try:
+        items = json.loads(Path(entry["backup"]).read_text())
+    except (OSError, ValueError):
+        raise Refused(f"can't read the credential backup {entry['backup']}; nothing changed. If it is gone on "
+                      "purpose, ask the manager how to record the revoke") from None
     secrets_ = []
-    for item in json.loads(Path(entry["backup"]).read_text()):
+    for item in items:
         if item.get("password") and item["password"] not in secrets_:
             secrets_.append(item["password"])
     return secrets_
@@ -399,6 +404,11 @@ def mode_revoke(q, journal, tty_open, now):
         if status == 401:
             raise Refused("the backed-up stored credential already answers 401, so it can't prove that "
                           f"'{AUTOMATION}' is deleted. Nothing changed; the backup stays: {entry['backup']}")
+        # Only 200 (or 403: a live token without read:user) shows it is live. A 5xx, 429 or redirect proves nothing,
+        # and a dead credential would then "pass" with the 401 afterwards (review 12-19).
+        if status not in (200, 403):
+            raise Refused(f"the stored credential check answered {status}, which can't show it is live; nothing "
+                          f"changed, the backup stays. Try bash ~/qfx3 revoke again later")
         if login_name is not None and login_name != USER:
             raise Refused(f"the backed-up stored credential belongs to {login_name}, not {USER}; nothing changed")
         q.report(f"stored credential works now: GET /user answers {status}"
