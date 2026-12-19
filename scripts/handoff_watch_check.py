@@ -158,12 +158,14 @@ def _watch_armed(entries: list[dict], wanted=lambda text: LOG_NAME in text) -> b
     return any(w["task"] is None or w["task"] not in ended for w in watches)
 
 
-# A Gitea web approval handed to William (12-18: #796, #804, #809) must have `just approval-watch <repo> <N>` running,
-# or he has to come back and say "done" (14:31 miss). The ask: a .../pulls/<N> link plus the verb "approve"
-# ("approved"/"approval" alone is a report, not an ask).
+# A Gitea web approval handed to William (12-18: #796, #804, #809) must also hand him what merges it, or he has to
+# come back and say "done" (14:31 miss). Since X3 no stored credential can lift protection and approval-watch is
+# retired (rc 10): a protected-path ask carries the one command `bash ~/qfbg <owner>/<repo> <N> --head <sha>` (his own
+# login); a critical-tier ask needs nothing more, because the merge bot merges after his Approve. The ask: a
+# .../pulls/<N> link plus the verb "approve" ("approved"/"approval" alone is a report, not an ask).
 _PULL_LINK = re.compile(r"https?://[^\s)`>\"'\]]+/pulls/(\d+)")
 _APPROVE = re.compile(r"\bapprove\b", re.IGNORECASE)
-_WATCHER = re.compile(r"approval[-_]watch")
+_CRITICAL = re.compile(r"critical[- ]tier|tier[ :]+critical", re.IGNORECASE)
 
 
 def _approval_asks(text: str) -> list[str]:
@@ -178,26 +180,16 @@ def _approval_asks(text: str) -> list[str]:
     return sorted(found, key=int)
 
 
-def _watches_pr(text: str, number: str) -> bool:
-    return bool(_WATCHER.search(text) and re.search(rf"(?<![\d.]){number}(?!\d)", text))
-
-
-def _watcher_running(number: str) -> bool:
-    """A process on this host whose command line runs approval-watch for that PR (a watcher started outside this
-    session, or one whose Monitor this transcript can't show)."""
-    for cmdline in Path("/proc").glob("[0-9]*/cmdline"):
-        try:
-            text = cmdline.read_bytes().replace(b"\0", b" ").decode(errors="replace")
-        except OSError:
-            continue
-        if _watches_pr(text, number):
-            return True
-    return False
+def _qfbg_given(text: str, number: str) -> bool:
+    """The exact qfbg line for this PR, pinned to a full head sha."""
+    return bool(re.search(rf"~/qfbg\s+[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+\s+{number}\s+--head\s+[0-9a-f]{{40}}(?![0-9a-f])",
+                          text))
 
 
 def _unwatched_approvals(text: str, entries: list[dict]) -> list[str]:
-    return [n for n in _approval_asks(text)
-            if not _watch_armed(entries, lambda s, n=n: _watches_pr(s, n)) and not _watcher_running(n)]
+    if _CRITICAL.search(text):
+        return []   # the merge bot merges a critical-tier PR once William approves its head
+    return [n for n in _approval_asks(text) if not _qfbg_given(text, n)]
 
 
 # PR mechanics handed to William (open, click merge, rebase): sessions open and merge their own PRs with gitea_pr.py
@@ -278,13 +270,14 @@ def decide(hook: dict) -> dict | None:
         return {"decision": "block", "reason": "\n".join(
             [f"{name} writes {LOG_NAME}: arm a Monitor on {LOG_NAME} for its === marker "
              "before handing it over." for name in files]
-            + [f"PR {n}: you handed William a web approval with nothing watching for it. Run "
-               f"`just approval-watch <owner>/<repo> {n}` in the background (it merges by break-glass once he "
-               "approves and CI is green) before handing it over." for n in prs]
-            + ([f"\"{mechanics}\": open and merge the PR yourself with `python3 $STACK_ROOT/scripts/gitea_pr.py "
-                "open|merge-when-ready --repo bill/<repo>`. Ask William only for a protected-path approval in the "
-                "Gitea web page (then run `just approval-watch`) or a critical-tier \"approve N\"; never to open, "
-                "click merge or rebase."] if mechanics else []))}
+            + [f"PR {n}: you asked William for a web approval without what merges it. Give him the one command "
+               f"`bash ~/qfbg <owner>/<repo> {n} --head <the 40-hex sha he approves>` in the same message (his own "
+               "login; approval-watch is retired since X3), or say it is critical-tier (the merge bot merges after "
+               "his Approve)." for n in prs]
+            + ([f"\"{mechanics}\": open the PR yourself with `python3 $STACK_ROOT/scripts/gitea_pr.py open "
+                "--repo bill/<repo>`; the merge bot merges governed repos. Ask William only for a protected-path "
+                "web Approve plus `bash ~/qfbg <owner>/<repo> <N> --head <sha>`, or a critical-tier Approve; never "
+                "to open, click merge or rebase."] if mechanics else []))}
     except Exception as error:
         # Fail open, but leave a trace: a silently broken hook brings the old miss back.
         try:
