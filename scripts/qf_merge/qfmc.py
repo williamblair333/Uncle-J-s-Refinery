@@ -450,8 +450,10 @@ def probe_repo(auth, mode, journal=None):
         return True
     patterns = (api(auth, "GET", "/repos/" + CANARY + "/branch_protections/main")
                 .get("protected_file_patterns") or "").strip()
+    # Standing state whitelists bill only: Gitea 28.4.0 silently drops a whitelisted user without write access, and
+    # drops them again when the collaborator goes (real-image test 12-19). probe_access adds qf-merger for the probe.
     wanted = {"protected_file_patterns": patterns, "enable_merge_whitelist": True,
-              "merge_whitelist_usernames": ["bill", USER], "enable_status_check": False, "required_approvals": 0}
+              "merge_whitelist_usernames": ["bill"], "enable_status_check": False, "required_approvals": 0}
     repo = api(auth, "GET", root, missing=True)
     path = root + "/branch_protections/" + PROBE_MAIN
     rule = api(auth, "GET", path, missing=True) if repo else None
@@ -466,8 +468,11 @@ def probe_repo(auth, mode, journal=None):
         raise ApplyError("canary main has no protected_file_patterns")
     if repo is None:
         journal.step = "create " + PROBE_REPO
-        api(auth, "POST", "/user/repos", {"name": PROBE_REPO.split("/")[1], "private": True, "auto_init": True,
-                                          "default_branch": PROBE_MAIN})
+        # The admin route: the session token has write:admin but not write:user, and POST /user/repos needs it (403
+        # on the real image 12-19).
+        owner, name = PROBE_REPO.split("/")
+        api(auth, "POST", f"/admin/users/{owner}/repos", {"name": name, "private": True, "auto_init": True,
+                                                          "default_branch": PROBE_MAIN})
         journal.record("created repo " + PROBE_REPO)
         repo = api(auth, "GET", root)
     if repo.get("has_actions") is not False or repo.get("private") is not True:
@@ -493,15 +498,24 @@ def probe_repo(auth, mode, journal=None):
 def probe_access(auth, grant, journal):
     """qf-merger needs write to try the merge; it holds it only for the probe, removed with a readback."""
     path = "/repos/" + PROBE_REPO + "/collaborators/" + USER
+    rule = "/repos/" + PROBE_REPO + "/branch_protections/" + PROBE_MAIN
     if grant:
         journal.step = "probe access"
         api(auth, "PUT", path, {"permission": "write"})
         journal.record("probe access granted")
+        # Only now can the whitelist hold qf-merger (Gitea drops users without write); like the governed repos.
+        api(auth, "PATCH", rule, {"merge_whitelist_usernames": ["bill", USER]})
+        if USER not in (api(auth, "GET", rule).get("merge_whitelist_usernames") or []):
+            raise ApplyError("probe repo whitelist did not take " + USER)
         return
     journal.step = "remove probe access"
     api(auth, "DELETE", path, missing=True)
     if api(auth, "GET", path, missing=True) is not None:
         raise ApplyError("probe access still present")
+    if USER in (api(auth, "GET", rule, missing=True) or {}).get("merge_whitelist_usernames") or []:
+        api(auth, "PATCH", rule, {"merge_whitelist_usernames": ["bill"]})
+        if USER in (api(auth, "GET", rule).get("merge_whitelist_usernames") or []):
+            raise ApplyError("probe repo whitelist still holds " + USER)
     journal.record("probe access removed")
 
 

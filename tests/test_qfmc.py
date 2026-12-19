@@ -293,7 +293,7 @@ class Tests(unittest.TestCase):
                 assert auth == "token token-secret"
                 f.trace.append("verified")
                 return {"login": q.USER}
-            if path == "/user/repos" and method == "POST":   # the probe repo (12-19), created Actions-on like Gitea
+            if path == "/admin/users/bill/repos" and method == "POST":   # probe repo (12-19), Actions on like Gitea
                 f.probe_repo = {"private": body["private"], "has_actions": True}
                 f.trace.append("create probe repo")
                 return True
@@ -394,8 +394,8 @@ class Tests(unittest.TestCase):
     def test_protection_patch_only_named_fields(self):
         fake = self.fake
         assert q.main([]) == q.main(["probe"]) == q.main(["enable-timer"]) == 0
-        patches = [body for method, path, body in fake.requests
-                   if method == "PATCH" and "branch_protections" in path]
+        patches = [body for method, path, body in fake.requests   # the probe repo's own toggles: its own test
+                   if method == "PATCH" and "branch_protections" in path and q.PROBE_REPO not in path]
         assert patches == [dict(enable_merge_whitelist=True, merge_whitelist_usernames=["other", "bill", q.USER]),
                            dict(merge_whitelist_usernames=["other", q.USER])]
         assert sum(path.endswith("/merge") for _, path, _ in fake.requests) == 2
@@ -592,8 +592,12 @@ class Tests(unittest.TestCase):
         assert grants == ["PUT", "DELETE"] and collab not in f.access
         rule = f.rules[root + "/branch_protections/" + q.PROBE_MAIN]
         assert rule == {"protected_file_patterns": "keep", "enable_merge_whitelist": True,
-                        "merge_whitelist_usernames": ["bill", q.USER], "enable_status_check": False,
-                        "required_approvals": 0}
+                        "merge_whitelist_usernames": ["bill"], "enable_status_check": False,
+                        "required_approvals": 0}, "qf-merger leaves the whitelist with its access"
+        whitelists = [b["merge_whitelist_usernames"] for m, p, b in f.requests
+                      if m == "PATCH" and p == root + "/branch_protections/" + q.PROBE_MAIN
+                      and "merge_whitelist_usernames" in b]
+        assert whitelists == [["bill", q.USER], ["bill"]] * 1
         assert q.main(["rollback"]) == 0
         assert f.probe_repo is None and "delete probe repo" in f.trace
 
@@ -695,8 +699,8 @@ class Tests(unittest.TestCase):
 
     def test_manual_probe_verdicts(self):
         doc = (q.HERE / "README.md").read_text()
-        for phrase in ("Only HTTP 405", "protected file", "qfmc-probe-base", "COPIED", "try again later",
-                       "inconclusive", "2xx", "merged", "Write"):
+        for phrase in ("Only HTTP 405", "protected file", "bill/qfmc-probe", "COPIED", "try again later",
+                       "inconclusive", "2xx", "merged", "Write", "REQUIRED SCOPED WORKFLOWS", "probe-and-enable"):
             assert phrase in doc
 
     def test_rollback_detects_remaining_access(self):

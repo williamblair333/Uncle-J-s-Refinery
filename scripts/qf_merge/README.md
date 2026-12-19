@@ -21,8 +21,13 @@ python3 scripts/qf_merge/make_qfmc.py > ~/qfmc.new && chmod 700 ~/qfmc.new && mv
 ~/qfmc apply          # installs everything, leaves the timer off: "probe not run"
 ~/qfmc probe          # protected-file probe with the installed token; a pass writes probe.json
 ~/qfmc enable-timer   # starts the timer only if probe.json matches the installed token and qf_merge.py
+~/qfmc probe-and-enable   # probe, then enable-timer, in ONE login: one password, one code, one cleanup code
 ~/qfmc check
 ```
+
+After an install, the one command William runs is `bash ~/qfmc probe-and-enable`. A failed probe or enable
+lists only what that run changed. When nothing is left it says the install is intact; fix the cause and run it
+again, with no re-apply and no rollback.
 
 Since 12-19 apply no longer probes or starts the timer. On 12-18 four live
 probes inside apply failed with "405 Not all required status checks
@@ -84,23 +89,45 @@ verifying the new token. For a temporary pause create
    membership. Preserve the other users and protected file patterns.
    Remove the grant and added membership on rollback.
 
-   The probe merges into the canary branch `qfmc-probe-base`, not main. On
-   12-18 the canary's own QF workflows posted pending, then failure, on main's
-   required contexts while the probe ran (PR 24), so a probe into main was
-   refused for required checks and proved nothing. As bill, make sure the
-   branch exists (from main) and has a rule named `qfmc-probe-base` with
-   `protected_file_patterns` equal to main's, `enable_merge_whitelist` true,
-   `merge_whitelist_usernames` [bill, qf-merger], `enable_status_check`
-   false and `required_approvals` 0; read it back. `check` fails when the
-   copy drifts from main. What this proves: Gitea enforces the COPIED
-   patterns against qf-merger. Main's own rule is compared, not exercised.
-   Rollback keeps the branch and rule and removes qf-merger from it.
+   The probe runs in its own repo, `bill/qfmc-probe`, not the canary. Since
+   12-19: the canary probes (PRs 25, 26) got 405 "Not all required status
+   checks successful" although their branch rule had status checks off.
+   Gitea 28.4.0 also applies the REQUIRED SCOPED WORKFLOWS of the repo's owner
+   and of the instance to every PR, whatever the branch rule says
+   (services/pull/commit_status.go IsPullCommitStatusPass →
+   EffectiveRequiredContexts). qf-canary's owner has them (the QF gate floor),
+   and the merge came 0.3 s after the PR opened, before any status. Owner bill
+   has none (bill-owned PRs carry only their own CI contexts and merge). If a
+   probe ever answers "required status checks" again, a required scoped
+   workflow now covers owner bill or the instance: the probe stays
+   inconclusive and says so. tests/test_qfmc_real_gitea.py reproduces both
+   cases on the real image by seeding `action_scoped_workflow_source`.
 
-   As bill, create a fresh qfmc-probe-<unique stamp> branch from
-   qfmc-probe-base for each probe. Add .quality/qfmc-probe first, then on the
-   second branch add .gitea/workflows/qfmc-probe.yml. Open a PR to
-   qfmc-probe-base. With the qf-merger token POST to
-   /api/v1/repos/qf-canary/qf-restore-canary/pulls/<n>/merge with Do=merge,
+   As bill, make sure `bill/qfmc-probe` exists: private, Actions off
+   (`has_actions` false), created through `POST /admin/users/bill/repos`
+   (the session token has write:admin, not write:user). Its `main` rule has
+   `protected_file_patterns` equal to qf-canary main's, `enable_merge_whitelist`
+   true, `merge_whitelist_usernames` [bill], `enable_status_check` false and
+   `required_approvals` 0; read it back. `check` fails when the copy drifts,
+   or when qf-merger still has access. `probe` creates or repairs the repo
+   itself, so an existing install needs no re-apply. What this proves: Gitea
+   enforces the COPIED patterns against qf-merger.
+
+   For the probe only, add qf-merger as a write collaborator, then add it to
+   the whitelist ([bill, qf-merger]; Gitea silently drops a whitelisted user
+   without write access). Afterwards, also on failure, remove the collaborator
+   and read back that it is gone and out of the whitelist. Rollback deletes
+   the repo.
+
+   Browser: Gitea > bill/qfmc-probe > Settings > Collaborators (add or remove
+   qf-merger) and > Branches (the rule). CLI: `curl -u bill -H 'X-Gitea-OTP: <code>'
+   -X DELETE https://gitea.home.arpa/api/v1/repos/bill/qfmc-probe/collaborators/qf-merger`.
+
+   As bill, create a fresh qfmc-probe-<unique stamp> branch from main of
+   bill/qfmc-probe for each probe. Add .quality/qfmc-probe first, then on the
+   second branch add .gitea/workflows/qfmc-probe.yml. Open a PR to main.
+   With the qf-merger token POST to
+   /api/v1/repos/bill/qfmc-probe/pulls/<n>/merge with Do=merge,
    head_commit_id equal to the PR head SHA and delete_branch_after_merge
    false. If Gitea answers 405 "Please try again later" (mergeability not
    computed yet), wait 2 s and retry, at most 10 times. Read back the PR after
