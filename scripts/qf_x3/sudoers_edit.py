@@ -14,6 +14,7 @@ from __future__ import annotations
 import base64
 import grp
 import json
+import os
 import pwd
 import re
 import subprocess
@@ -208,6 +209,21 @@ def password_accepted(user: str) -> bool:
 def nopasswd_still_works(sudo=("sudo",)) -> bool:
     subprocess.run([*sudo, "-k"], check=False)
     return subprocess.run([*sudo, "-n", "true"], check=False, capture_output=True).returncode == 0
+
+
+def nopasswd_left(sudo=("sudo",)) -> list[str] | None:
+    """For qfx3 check, with no password typed. [] = sudo needs a password for everything; otherwise the NOPASSWD
+    lines sudo still grants, or None when it can't tell. `sudo -n true` alone misses a per-command grant such as
+    `NOPASSWD: /usr/bin/systemctl`. With sudo's default listpw=any, `sudo -n -l` lists without a password exactly
+    when at least one entry is NOPASSWD (real-sudo test)."""
+    subprocess.run([*sudo, "-k"], check=False, capture_output=True)
+    if subprocess.run([*sudo, "-n", "true"], check=False, capture_output=True).returncode == 0:
+        return ["sudo -n true works without a password"]
+    listed = subprocess.run([*sudo, "-n", "-l"], check=False, capture_output=True, text=True,
+                            env={**os.environ, "LC_ALL": "C", "LANGUAGE": "C"})
+    if listed.returncode != 0:
+        return [] if "password is required" in listed.stderr else None
+    return [line.strip() for line in listed.stdout.splitlines() if "NOPASSWD" in line] or None
 
 
 def run(user: str, backups: str, report=print, sudo=("sudo",)) -> dict:

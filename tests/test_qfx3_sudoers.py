@@ -115,7 +115,7 @@ def box(tmp_path):
             return subprocess.run(["docker", "exec", "-u", "bill", name, "sudo", "-n", "true"],
                                   capture_output=True).returncode == 0
 
-        yield type("Box", (), {"root": staticmethod(root), "as_bill": staticmethod(as_bill),
+        yield type("Box", (), {"name": name, "root": staticmethod(root), "as_bill": staticmethod(as_bill),
                                "nopasswd_works": staticmethod(nopasswd_works)})
     finally:
         subprocess.run(["docker", "rm", "-f", name], capture_output=True)
@@ -166,6 +166,26 @@ def test_a_foreign_nopasswd_line_refuses_and_stays(box):
     assert r.returncode == 3 and "not bill's: nobody" in r.stdout, r.stdout
     assert box.root("cat /etc/sudoers.d/90-bill").stdout == "bill ALL=(ALL) NOPASSWD: ALL\n"
     assert box.root("cat /etc/sudoers.d/50-other").stdout == "nobody ALL=(ALL) NOPASSWD: /bin/true\n"
+
+
+def _left(box):
+    code = "import sys; sys.path.insert(0, '/opt/qfx3'); import sudoers_edit as s; print(repr(s.nopasswd_left()))"
+    out = subprocess.run(["docker", "exec", "-u", "bill", box.name, "python3", "-c", code], capture_output=True,
+                         text=True)
+    return eval(out.stdout.strip()), out
+
+
+@real
+def test_check_sees_every_nopasswd_grant_on_real_sudo(box):
+    """qfx3 check: `sudo -n true` misses a per-command grant; `sudo -n -l` (listpw=any) catches it."""
+    left, out = _left(box)
+    assert left and "works without a password" in left[0], out
+    box.root("printf 'bill ALL=(ALL) PASSWD: ALL\\nbill ALL=(root) NOPASSWD: /usr/bin/id\\n' > /etc/sudoers.d/90-bill")
+    left, out = _left(box)
+    assert left and any("NOPASSWD: /usr/bin/id" in line for line in left), out
+    box.root("printf 'bill ALL=(ALL) PASSWD: ALL\\n' > /etc/sudoers.d/90-bill")
+    left, out = _left(box)
+    assert left == [], out
 
 
 @real
