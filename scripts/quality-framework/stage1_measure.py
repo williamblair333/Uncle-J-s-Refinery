@@ -21,11 +21,14 @@ id QFSPORE1), plus the "Image built in N min." line inside each, and spore's tim
 T4 proxy: William's minutes on QF steps from run-log START/DONE pairs per ISO week (spore build steps excluded).
 
 The token comes from QF_MEASURE_TOKEN, then --token-file, then `git credential fill` for the host. Only GET
-requests are sent. After X3 the credential helper holds no Gitea password, so pass a read-only token then.
+requests are sent, over https only, without following redirects. After X3 the credential helper holds no Gitea
+password, so pass a token then. It needs read access to the repos and to their branch protections, which Gitea
+may restrict to repo admins: a 403 there shows up as a per-repo pull error.
 """
 from __future__ import annotations
 
 import argparse
+import http.client
 import json
 import math
 import os
@@ -45,8 +48,9 @@ DEFAULT_SINCE = "2026-12-07T16:27:26Z"  # spore main started requiring the QF ga
 DEFAULT_CACHE_DIR = Path.home() / ".local/state/quality-framework/stage1-measure"
 DEFAULT_RUN_LOG = Path.home() / ".local/state/quality-framework/william-run.log"
 DEFAULT_TIMINGS = Path.home() / ".local/state/spore/builds/usb-mtw2-2026-11/timings.json"
-TERMINAL = {"success", "failure", "error"}
+TERMINAL = {"success", "failure", "error", "warning"}
 ALWAYS_PULL = ("bill/Uncle-J-s-Refinery",)
+TOKEN_SHAPE = re.compile(r"^[A-Za-z0-9._~+/=-]+$")
 
 
 class MeasureError(Exception):
@@ -116,8 +120,10 @@ def final_run(events: list[dict]) -> dict | None:
 def pr_wait(pr: dict) -> dict:
     """T3 figures for one merged PR from its head-commit statuses."""
     by_context: dict[str, list[dict]] = defaultdict(list)
+    merged_at = parse_ts(pr["merged_at"])
     for status in pr.get("statuses") or []:
-        by_context[status["context"]].append(status)
+        if parse_ts(status["created_at"]) <= merged_at:  # runs after the merge did not delay it
+            by_context[status["context"]].append(status)
     gate_runs, ci_runs, unfinished = {}, {}, []
     for context, events in by_context.items():
         if is_marker_context(context):
@@ -170,12 +176,17 @@ def t3_rows(cache: dict, since: datetime) -> dict[str, dict]:
         if not any(is_gate_context(c) for c in data.get("required_contexts") or []):
             continue
         rows = [pr_wait(pr) for pr in data.get("merged_prs") or [] if parse_ts(pr["merged_at"]) >= since]
-        measured = [r for r in rows if r["status"] == "measured"]
+        # A gate that ended red was bypassed (break-glass), not waited for: listed, not in the wait figures.
+        measured = [r for r in rows if r["status"] == "measured" and r["gate_state"] == "success"]
         out[repo] = {
             "rows": rows,
             "added_wait": summarize([r["added_wait_min"] for r in measured]),
             "gate_time": summarize([r["gate_time_min"] for r in measured]),
             "no_gate_status": [r["number"] for r in rows if r["status"] == "no_gate_status"],
+            "gate_not_green": [r["number"] for r in rows
+                               if r["status"] == "measured" and r["gate_state"] != "success"],
+            "break_glass": [r["number"] for r in rows if r["break_glass"]],
+            "reruns": sum(r["reruns"] for r in measured),
         }
     return out
 
@@ -189,7 +200,7 @@ RUN_LINE = re.compile(
 IMAGE_BUILT = re.compile(r"Image built in (?P<min>\d+(?:\.\d+)?) min")
 
 
-def parse_run_log(lines: Iterable[str], tz: tzinfo) -> list[dict]:
+def parse_run_log(lines: Iterable[str], tz: tzinfo | None = None) -> list[dict]:
     """START/DONE pairs (run-log times are local wall time in `tz`). A START with no DONE stays end=None."""
     steps: list[dict] = []
     current: dict[str, dict] = {}
@@ -203,7 +214,10 @@ def parse_run_log(lines: Iterable[str], tz: tzinfo) -> list[dict]:
                 last_step["image_built_min"] = float(built.group("min"))
             continue
         stamp = datetime.fromisoformat(match.group("ts").replace("Z", "+00:00"))
-        when = (stamp if stamp.tzinfo else stamp.replace(tzinfo=tz)).astimezone(timezone.utc)
+        if stamp.tzinfo is None:
+            # tz=None: the host's zone rules for that date (DST-correct); a fixed tz for tests.
+            stamp = stamp.astimezone() if tz is None else stamp.replace(tzinfo=tz)
+        when = stamp.astimezone(timezone.utc)
         step_id = match.group("id")
         if match.group("kind") == "START":
             step = {"id": step_id, "start": when, "end": None, "rc": None, "result": "open", "image_built_min": None}
@@ -238,15 +252,20 @@ def t5_attempts(steps: list[dict], since: datetime, build_id: str, budget_min: f
 
 
 def t5_timings(records: list[dict], since: datetime) -> list[dict]:
+    """`build` records in the window; malformed records are skipped, not fatal."""
     rows = []
-    for rec in records:
-        if rec.get("stage") != "build" or "finished" not in rec:
+    for rec in records if isinstance(records, list) else []:
+        if not isinstance(rec, dict) or rec.get("stage") != "build":
             continue
-        finished = parse_ts(rec["finished"])
+        try:
+            finished = parse_ts(rec["finished"])
+            build_min = round(float(rec["seconds"]) / 60.0, 1)
+        except (KeyError, TypeError, ValueError):
+            continue
         if finished < since:
             continue
-        rows.append({"finished": finished.isoformat(), "build_min": round(rec["seconds"] / 60.0, 1),
-                     "tool_commit": (rec.get("tool_commit") or "")[:12]})
+        rows.append({"finished": finished.isoformat(), "build_min": build_min,
+                     "tool_commit": str(rec.get("tool_commit") or "")[:12]})
     return rows
 
 
@@ -270,16 +289,21 @@ def t4_week_minutes(steps: list[dict], since: datetime, exclude: re.Pattern) -> 
 
 def resolve_token(token_file: Path | None, base_url: str) -> tuple[str, str]:
     """(token, source name). Raises MeasureError with a plain message when nothing resolves."""
+    def checked(token: str, source: str) -> tuple[str, str]:
+        if not TOKEN_SHAPE.match(token):
+            raise MeasureError(f"token from {source} is not a single printable line")
+        return token, source
+
     env = os.environ.get("QF_MEASURE_TOKEN", "").strip()
     if env:
-        return env, "QF_MEASURE_TOKEN"
+        return checked(env, "QF_MEASURE_TOKEN")
     if token_file:
         try:
             text = token_file.read_text().strip()
         except OSError as exc:
             raise MeasureError(f"cannot read --token-file {token_file}: {exc.strerror}") from None
         if text:
-            return text, f"--token-file {token_file}"
+            return checked(text, f"--token-file {token_file}")
     host = urllib.parse.urlsplit(base_url)
     try:
         proc = subprocess.run(
@@ -290,7 +314,7 @@ def resolve_token(token_file: Path | None, base_url: str) -> tuple[str, str]:
         )
         fields = dict(line.split("=", 1) for line in proc.stdout.splitlines() if "=" in line)
         if proc.returncode == 0 and fields.get("password"):
-            return fields["password"], "git credential fill"
+            return checked(fields["password"], "git credential fill")
     except (OSError, subprocess.TimeoutExpired):
         pass
     raise MeasureError(
@@ -299,8 +323,18 @@ def resolve_token(token_file: Path | None, base_url: str) -> tuple[str, str]:
     )
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):  # never resend the Authorization header elsewhere
+        return None
+
+
+_OPENER = urllib.request.build_opener(_NoRedirect)
+
+
 class Gitea:
     def __init__(self, base_url: str, token: str):
+        if urllib.parse.urlsplit(base_url).scheme != "https":
+            raise MeasureError(f"--base-url must be https (got {base_url})")
         self.base = base_url.rstrip("/") + "/api/v1"
         self.token = token
         self.calls = 0
@@ -309,15 +343,21 @@ class Gitea:
         req = urllib.request.Request(self.base + path, method="GET",
                                      headers={"Authorization": f"token {self.token}", "Accept": "application/json"})
         self.calls += 1
+        # Messages name the path and the error class only: an exception's text can quote request headers.
         try:
-            with urllib.request.urlopen(req, timeout=30) as resp:
+            with _OPENER.open(req, timeout=30) as resp:
                 return json.load(resp)
         except urllib.error.HTTPError as exc:
             raise MeasureError(f"GET {path}: HTTP {exc.code}") from None
-        except (urllib.error.URLError, TimeoutError) as exc:
-            raise MeasureError(f"GET {path}: {getattr(exc, 'reason', exc)}") from None
+        except urllib.error.URLError as exc:
+            reason = exc.reason if isinstance(exc.reason, str) else type(exc.reason).__name__
+            raise MeasureError(f"GET {path}: {reason}") from None
+        except (OSError, http.client.HTTPException, ValueError) as exc:
+            raise MeasureError(f"GET {path}: {type(exc).__name__}") from None
 
-    def pages(self, path: str, stop=None) -> list:
+    def pages(self, path: str) -> list:
+        """Every page. No early stop: an early stop trusts the server's sort order, and a wrong order would drop
+        in-window PRs silently. A few hundred closed PRs per repo cost a few dozen GETs."""
         out, page = [], 1
         sep = "&" if "?" in path else "?"
         while True:
@@ -325,8 +365,6 @@ class Gitea:
             if not batch:
                 return out
             out.extend(batch)
-            if stop and stop(batch):
-                return out
             page += 1
 
 
@@ -341,8 +379,7 @@ def pull(api: Gitea, since: datetime, repos: list[str] | None) -> dict:
                         for c in (p.get("status_check_contexts") or [])]
             if not required and name not in ALWAYS_PULL and not repos:
                 continue
-            prs = api.pages(f"/repos/{name}/pulls?state=closed&sort=recentupdate",
-                            stop=lambda b: all(parse_ts(p["updated_at"]) < since for p in b))
+            prs = api.pages(f"/repos/{name}/pulls?state=closed")
             merged = []
             for pr in prs:
                 if not pr.get("merged") or not pr.get("merged_at") or parse_ts(pr["merged_at"]) < since:
@@ -357,20 +394,26 @@ def pull(api: Gitea, since: datetime, repos: list[str] | None) -> dict:
                                  for s in statuses],
                 })
             cache["repos"][name] = {"required_contexts": required, "merged_prs": merged}
-        except MeasureError as exc:
-            cache["errors"][name] = str(exc)
+        except (MeasureError, KeyError, TypeError, AttributeError) as exc:
+            cache["errors"][name] = str(exc) if isinstance(exc, MeasureError) else f"bad API data: {type(exc).__name__}"
     return cache
 
 
 def write_cache(cache: dict, cache_dir: Path) -> Path:
-    """New timestamped 0600 file, written to a temp name then renamed; existing caches are never touched."""
-    cache_dir.mkdir(parents=True, exist_ok=True)
-    path = cache_dir / f"gitea-pull-{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}.json"
-    tmp = path.with_suffix(".tmp")
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w") as handle:
-        json.dump(cache, handle, indent=1)
-    os.replace(tmp, path)
+    """New timestamped 0600 file via a temp name; refuses to overwrite an existing cache."""
+    try:
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        path = cache_dir / f"gitea-pull-{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S.%fZ')}.json"
+        tmp = path.with_suffix(".tmp")
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "w") as handle:
+            json.dump(cache, handle, indent=1)
+        try:
+            os.link(tmp, path)  # fails if path exists, unlike os.replace
+        finally:
+            os.unlink(tmp)
+    except OSError as exc:
+        raise MeasureError(f"cannot write cache in {cache_dir}: {exc.strerror or type(exc).__name__}") from None
     return path
 
 
@@ -384,15 +427,25 @@ def render(cache: dict, cache_path: Path, since: datetime, steps: list[dict] | N
            timings: list[dict] | None, timings_path: Path, build_id: str, budget_min: float) -> str:
     out = [f"# Stage 1 measurements: window from {since.isoformat()}, cache pulled {cache.get('pulled_at', '?')}", ""]
     out += ["## T3 added wait per merged PR (threshold: under 10 min)", "",
-            f"Source: `{cache_path}` (Gitea commit statuses on each merged PR's head commit). Minutes.", "",
-            "| repo | merged | measured | added wait median | p90 | max | ≥10 min | gate time median | p90 "
-            "| no gate status |",
-            "|---|---|---|---|---|---|---|---|---|---|"]
+            f"Source: `{cache_path}` (Gitea commit statuses on each merged PR's head commit, up to its merge). "
+            "Minutes. Measured = final gate run green; reruns = earlier gate runs on that commit.", ""]
+    cache_since = cache.get("since")
+    if cache_since and since < parse_ts(cache_since):
+        out += [f"**Warning:** the cache holds PRs merged from {cache_since} only; the window asked for starts "
+                f"{since.isoformat()}, so T3 covers part of it.", ""]
+    out += ["| repo | merged | measured | added wait median | p90 | max | ≥10 min | gate time median | p90 "
+            "| reruns | no gate status | gate not green | break-glass |",
+            "|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
+
+    def nums(numbers: list[int]) -> str:
+        return ", ".join(f"#{n}" for n in numbers) or "—"
+
     for repo, data in t3_rows(cache, since).items():
         aw, gt = data["added_wait"], data["gate_time"]
         out.append(f"| {repo} | {len(data['rows'])} | {aw['count']} | {fmt(aw['median'])} | {fmt(aw['p90'])} | "
                    f"{fmt(aw['max'])} | {aw['over_10']} | {fmt(gt['median'])} | {fmt(gt['p90'])} | "
-                   f"{', '.join('#%d' % n for n in data['no_gate_status']) or '—'} |")
+                   f"{data['reruns']} | {nums(data['no_gate_status'])} | {nums(data['gate_not_green'])} | "
+                   f"{nums(data['break_glass'])} |")
     if cache.get("errors"):
         out += ["", "Pull errors: " + "; ".join(f"{k}: {v}" for k, v in sorted(cache["errors"].items()))]
     out += ["", f"## T5 spore build attempts (budget: {budget_min:g} min)", ""]
@@ -430,10 +483,6 @@ def latest_cache(cache_dir: Path) -> Path:
     return files[-1]
 
 
-def local_tz() -> tzinfo:
-    return datetime.now().astimezone().tzinfo or timezone.utc
-
-
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -457,17 +506,23 @@ def main(argv: list[str] | None = None) -> int:
             token, source = resolve_token(args.token_file, args.base_url)
             api = Gitea(args.base_url, token)
             cache = pull(api, since, args.repo)
+            if not cache["repos"]:
+                # Writing an empty cache would hide the last good one from `report`.
+                first = next(iter(cache["errors"].values()), "no repo with a required check")
+                raise MeasureError(f"pull got no repo ({len(cache['errors'])} errors, first: {first}); nothing written")
             path = write_cache(cache, args.cache_dir)
             print(f"wrote {path} ({api.calls} GET calls, token from {source}, "
                   f"{len(cache['repos'])} repos, {len(cache['errors'])} errors)")
-            return 1 if cache["errors"] and not cache["repos"] else 0
+            return 1 if cache["errors"] else 0
         cache_path = args.cache or latest_cache(args.cache_dir)
         try:
             cache = json.loads(cache_path.read_text())
         except (OSError, json.JSONDecodeError) as exc:
             raise MeasureError(f"cannot read cache {cache_path}: {exc}") from None
+        if not isinstance(cache, dict) or not isinstance(cache.get("repos"), dict):
+            raise MeasureError(f"cache {cache_path} has no 'repos' object")
         try:
-            steps = parse_run_log(args.run_log.read_text(errors="replace").splitlines(), local_tz())
+            steps = parse_run_log(args.run_log.read_text(errors="replace").splitlines())
         except OSError:
             steps = None
         try:
@@ -479,6 +534,9 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     except (MeasureError, ValueError) as exc:
         print(f"stage1_measure: {exc}", file=sys.stderr)
+        return 2
+    except (KeyError, TypeError, AttributeError) as exc:
+        print(f"stage1_measure: malformed cache or log data ({type(exc).__name__}: {exc})", file=sys.stderr)
         return 2
 
 
