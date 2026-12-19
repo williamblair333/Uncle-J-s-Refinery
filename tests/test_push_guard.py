@@ -209,6 +209,55 @@ def test_q92_real_pushes_to_main_stay_blocked(cmd):
     assert _blocked(cmd) is True, f"expected BLOCK: {cmd}"
 
 
+# ── AGit (2026-12-19): refs/for/<branch> opens a PR, it never writes the branch ──
+# Agent sessions open PRs only by `git push origin HEAD:refs/for/main`; the last-
+# component rule read that destination as `main` and blocked every one.
+
+AGIT_ALLOW = [
+    "git push origin HEAD:refs/for/main",
+    "git push origin HEAD:refs/for/main -o topic=push-guard-agit",
+    'git push origin HEAD:refs/for/main -o topic=x -o title="Fix push guard for main"',
+    "git push origin 4815b098cc05eba324c1fa7f612699b9b126745a:refs/for/main -o topic=s1",
+    "git push origin +HEAD:refs/for/main -o force-push=true",
+    "git push origin HEAD:refs/for/master",
+    "git push origin HEAD:refs/for/main/my-topic",
+    'git push origin "HEAD:refs/for/main"',
+]
+
+AGIT_STILL_BLOCKED = [
+    "git push origin main",
+    "git push origin HEAD:main",
+    "git push origin refs/heads/main",
+    "git push origin HEAD:refs/heads/main",
+    "git push origin refs/for/main:refs/heads/main",   # refs/for/ as SOURCE, main as dst
+    "git push origin HEAD:refs/for/main HEAD:main",    # a second refspec still lands on main
+    "git push origin HEAD:refs/FOR/main",              # not the AGit prefix
+    "git push origin HEAD:refs/for/main$(printf :refs/heads/main)",  # run-time suffix
+    "git push origin HEAD:refs/for/main`x`",
+]
+
+
+@pytest.mark.parametrize("cmd", AGIT_ALLOW)
+def test_agit_pr_push_is_allowed(cmd):
+    assert _blocked(cmd) is False, f"expected ALLOW: {cmd}"
+
+
+@pytest.mark.parametrize("cmd", AGIT_STILL_BLOCKED)
+def test_agit_exemption_does_not_open_main(cmd):
+    assert _blocked(cmd) is True, f"expected BLOCK: {cmd}"
+
+
+def test_agit_push_from_a_repo_on_main_is_allowed(tmp_path):
+    """The refspec names refs/for/main, so the current branch is irrelevant."""
+    repo = _repo(tmp_path / "m", "main")
+    assert _blocked("git push origin HEAD:refs/for/main -o topic=t", cwd=repo) is False
+    assert _blocked("git push origin HEAD", cwd=repo) is True
+
+
+def test_commit_message_quoting_git_push_main_is_not_a_push():
+    assert _blocked('git commit -m "never run git push main or git push origin main"') is False
+
+
 def test_q92_bare_push_on_a_branch_ending_in_main_is_allowed(tmp_path):
     """A bare `git push` pushes the current branch; `qf/x-origin-main` isn't main."""
     repo = _repo(tmp_path / "r", "qf/q91-prepush-origin-main")
