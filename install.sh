@@ -7,6 +7,7 @@
 #   ./install.sh --yes              # take defaults and run repairs unattended
 #   ./install.sh --skip-optional    # skip MotherDuck warm-cache
 #   ./install.sh --non-interactive  # skip all optional-feature prompts (CI/automation)
+#   MODEL_FIT=y ./install.sh        # also shortlist local LLMs that fit this machine (default n)
 #
 # --update flow: fetches origin/main, pulls if behind, re-execs the new script,
 #   then runs only the sections affected by what changed (skills, deps, docs, etc.).
@@ -754,6 +755,18 @@ step "Optional features"
 if [ ! -f "$STACK_ROOT/state/dreaming.env" ] &&
     ! grep -qxF dreaming "$STACK_ROOT/state/disabled-features" 2>/dev/null; then
     warn "dreaming not installed (optional nightly synthesis)" "bash \"$STACK_ROOT/features/dreaming/install.sh\"" --once
+fi
+# model-fit: shortlist local LLMs for this machine (whichllm, no download, no bench).
+# Default n, so CI, --yes and --non-interactive installs are unchanged.
+if (( ! SKIP_OPTIONAL )) &&
+    prompt_yes_no "Pick a local LLM that fits this machine (model-fit shortlist, no download)?" "${MODEL_FIT:-n}"; then
+    _mf_rc=0
+    "$VENV_BIN/python" "$STACK_ROOT/scripts/model_fit.py" --no-bench || _mf_rc=$?
+    case "$_mf_rc" in
+        0) ok "model-fit report written to state/model-fit/" ;;
+        1) warn "model-fit: no model fits this machine" "just model-fit" ;;
+        *) warn "model-fit failed (rc $_mf_rc)" "just model-fit" ;;
+    esac
 fi
 echo ""
 if [[ -d "$STACK_ROOT/.git" ]]; then
