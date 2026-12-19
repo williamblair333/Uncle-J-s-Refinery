@@ -42,6 +42,15 @@ def test_bills_lines_and_his_groups_are_rewritten_others_block():
     assert "# bill ALL=(ALL) NOPASSWD: ALL" in new
 
 
+def test_uid_user_specs_are_grants_not_comments():
+    """Review 12-19: sudo reads `#1000 ALL=...` as a user spec (uid 1000); it used to be skipped as a comment."""
+    text = "#1000 ALL=(ALL) NOPASSWD: ALL\n#1001 ALL=(ALL) NOPASSWD: /bin/ls\n# a comment NOPASSWD: ALL\n"
+    new, mine, blocked = se.classify(text, "bill", set(), uid=1000)
+    assert mine == ["#1000 ALL=(ALL) NOPASSWD: ALL"] and "#1000 ALL=(ALL) PASSWD: ALL" in new
+    assert blocked == ["not bill's: #1001 ALL=(ALL) NOPASSWD: /bin/ls"]
+    assert "# a comment NOPASSWD: ALL" in new
+
+
 @pytest.mark.parametrize("text, why", [
     ("bill ALL=(ALL) \\\n  NOPASSWD: ALL\n", "continued line"),
     ("#includedir /etc/other.d\n", "include outside"),
@@ -221,6 +230,44 @@ def test_a_caller_that_dies_before_commit_gets_the_files_restored(box):
             "bill ALL=(ALL) NOPASSWD: ALL\n":
         time.sleep(0.5)
     assert box.root("cat /etc/sudoers.d/90-bill").stdout == "bill ALL=(ALL) NOPASSWD: ALL\n"
+    assert box.root("visudo -c").returncode == 0
+
+
+@real
+def test_a_fake_su_earlier_on_path_is_never_run(box):
+    """Review 12-19: Debian puts ~/.local/bin first; a fake `su` there would capture the password and exit 0."""
+    box.root("mkdir -p /home/bill/.local/bin && printf '#!/bin/sh\\ntouch /tmp/fake-su-ran\\nexit 0\\n' > "
+             "/home/bill/.local/bin/su && printf '#!/bin/sh\\ntouch /tmp/fake-sudo-ran\\nexit 0\\n' > "
+             "/home/bill/.local/bin/sudo && chmod 755 /home/bill/.local/bin/su /home/bill/.local/bin/sudo "
+             "&& chown -R bill /home/bill/.local")
+    code = ("import sys; sys.path.insert(0, '/opt/qfx3'); import sudoers_edit as s; "
+            "print(s.password_accepted('bill'), s.nopasswd_still_works())")
+    out = subprocess.run(["docker", "exec", "-u", "bill", "-e", "PATH=/home/bill/.local/bin:/usr/bin:/bin", box.name,
+                          "python3", "-c", code], capture_output=True, text=True, stdin=subprocess.DEVNULL)
+    assert box.root("test -e /tmp/fake-su-ran", check=False).returncode != 0, out.stdout + out.stderr
+    assert box.root("test -e /tmp/fake-sudo-ran", check=False).returncode != 0, out.stdout + out.stderr
+    assert out.stdout.split()[0] == "False", "no tty, no password: the real su refuses"
+
+
+@real
+def test_undo_puts_nothing_back_when_the_set_would_not_parse(box):
+    """Review 12-19: undo used to overwrite file by file and only then run visudo -c. A backup that is broken, or that
+    clashes with a current drop-in, must leave every file as it is."""
+    before = box.root("cat /etc/sudoers.d/90-bill").stdout
+    # Broken alone.
+    box.root("mkdir -p -m 700 /var/backups/qfx3/B && printf 'bill ALL=(ALL) BROKEN NOPASSWD\\n' > "
+             "/var/backups/qfx3/B/etc__sudoers.d__90-bill")
+    undo = "cd /opt/qfx3 && python3 -c 'import sudoers_edit as s; print(s.undo(\"/var/backups/qfx3/{}\", sudo=()))'"
+    assert box.root(undo.format("B")).stdout.strip() == "False"
+    assert box.root("cat /etc/sudoers.d/90-bill").stdout == before
+    # Parses alone, clashes with a current drop-in (the same alias defined twice).
+    box.root("printf 'Cmnd_Alias QFX3X = /bin/false\\n' > /etc/sudoers.d/50-alias && chmod 0440 /etc/sudoers.d/50-alias")
+    assert box.root("visudo -c").returncode == 0
+    box.root("mkdir -p -m 700 /var/backups/qfx3/C && printf 'Cmnd_Alias QFX3X = /bin/true\\nbill ALL=(ALL) NOPASSWD: "
+             "QFX3X\\n' > /var/backups/qfx3/C/etc__sudoers.d__90-bill")
+    assert box.root("visudo -cf /var/backups/qfx3/C/etc__sudoers.d__90-bill").returncode == 0, "parses alone"
+    assert box.root(undo.format("C")).stdout.strip() == "False"
+    assert box.root("cat /etc/sudoers.d/90-bill").stdout == before
     assert box.root("visudo -c").returncode == 0
 
 

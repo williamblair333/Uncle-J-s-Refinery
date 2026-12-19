@@ -108,6 +108,11 @@ class Journal:
             handle.flush()
             os.fsync(handle.fileno())
         os.replace(tmp, self.path)
+        dfd = os.open(self.path.parent, os.O_RDONLY)   # the rename itself on disk too
+        try:
+            os.fsync(dfd)
+        finally:
+            os.close(dfd)
 
     def done(self, step):
         return step in self.data["steps"]
@@ -131,12 +136,12 @@ def run_lock(directory):
 # ---- step 0: preflight and hosts ------------------------------------------------------------------------------------
 
 def timer_active():
-    return subprocess.run(["systemctl", "is-active", "--quiet", TIMER], check=False).returncode == 0
+    return subprocess.run(["/usr/bin/systemctl", "is-active", "--quiet", TIMER], check=False).returncode == 0
 
 
 def resolve(name=NAME):
     """The first address getent gives for name, or None."""
-    out = subprocess.run(["getent", "hosts", name], capture_output=True, text=True, check=False)
+    out = subprocess.run(["/usr/bin/getent", "hosts", name], capture_output=True, text=True, check=False)
     for line in out.stdout.splitlines():
         try:
             return str(ipaddress.ip_address(line.split()[0]))
@@ -388,11 +393,24 @@ def mode_apply(q, cs, se, journal, home, root, tty_open, watch):
             journal.record("credential", cs.remove(journal.data["hosts"], backup, report=q.report))
         if not journal.done("sudoers"):
             q.report("step 3: sudo NOPASSWD -> PASSWD")
+            def started(run_dir, files):   # journaled BEFORE the first install (review 12-19)
+                journal.data["sudoers_started"] = {"run_dir": run_dir, "changed": files}
+                journal.save()
+
             try:
-                journal.record("sudoers", se.run(USER, ROOT_BACKUPS, report=q.report))
+                journal.record("sudoers", se.run(USER, ROOT_BACKUPS, report=q.report, on_start=started))
             except se.Refused as exc:
-                raise Refused(f"step 3 refused, steps 1-2 stay done: {exc}\nFix it, then bash ~/qfx3 again "
-                              "(it resumes at step 3), or bash ~/qfx3 undo") from None
+                if "sudoers_started" not in journal.data:
+                    raise Refused(f"step 3 refused, steps 1-2 stay done: {exc}\nFix it, then bash ~/qfx3 again "
+                                  "(it resumes at step 3), or bash ~/qfx3 undo") from None
+                raise RuntimeError(f"step 3 stopped after it began: {exc}") from None
+            except BaseException:
+                if "sudoers_started" in journal.data:
+                    q.report("step 3 stopped after the first install began: sudoers MAY be modified. Backups: "
+                             + journal.data["sudoers_started"]["run_dir"] + ". bash ~/qfx3 undo puts them back.")
+                raise
+            journal.data.pop("sudoers_started", None)
+            journal.save()
         journal.data["applied"] = time.time()
         journal.save()
         return 0 if check(q, session.auth, journal, cs, se, root, q.report, names, watch=watch) else 5
@@ -427,23 +445,36 @@ def mode_revoke(q, journal, tty_open, now):
             q.report(f"token {AUTOMATION} revoked: no longer listed")
     journal.data["revoked"] = time.time()
     journal.save()
-    q.report("Delete the credential backup in ~/.local/state/quality-framework/qfx3/ now: it holds only the revoked "
-             "token.\n" + REMINT)
+    # The backup is the stored credential in plain text, readable by any bill process (agents included) until now
+    # (review 12-19): revoke deletes it and proves it is gone.
+    entry = journal.data["steps"].get("credential") or {}
+    if entry.get("backup"):
+        backup = Path(entry["backup"])
+        backup.unlink(missing_ok=True)
+        if backup.exists():
+            raise RuntimeError("could not delete the credential backup " + str(backup))
+        entry["backup"] = None
+        entry["backup_deleted"] = time.time()
+        journal.save()
+        q.report("deleted the credential backup " + str(backup))
+    q.report(REMINT)
     return 0
 
 
 def mode_undo(q, cs, se, journal, tty_open):
     steps = journal.data["steps"]
     progress = journal.data.get("collaborator_progress", {})
-    if not steps and not (progress.get("added") or progress.get("raised")):
+    if not steps and not (progress.get("added") or progress.get("raised")) and "sudoers_started" not in journal.data:
         raise Refused("nothing to undo: the journal has no finished step")
     if journal.data.get("revoked"):
         q.report(f"note: token {AUTOMATION} was revoked; the restored credential will not work.\n" + REMINT)
-    if steps.get("sudoers", {}).get("changed"):
+    sudoers = steps.get("sudoers") or journal.data.get("sudoers_started") or {}   # a step 3 cut off mid-run too
+    if sudoers.get("changed"):
         q.report("undo step 3: sudo asks for your password to put the sudoers backups back")
-        if not se.undo(steps["sudoers"]["run_dir"]):
+        if not se.undo(sudoers["run_dir"]):
             raise RuntimeError("sudoers undo failed; see the README Undo section for the by-hand steps")
     steps.pop("sudoers", None)
+    journal.data.pop("sudoers_started", None)
     journal.save()
     if steps.get("credential", {}).get("backup"):
         back = cs.undo(Path(steps["credential"]["backup"]))
