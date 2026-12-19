@@ -41,6 +41,39 @@ def test_exit_code_passes_through(tmp_path):
     assert run(tmp_path, "sh", "-c", "exit 7").returncode == 7
 
 
+def _fake_home(tmp_path, layout):
+    """A HOME whose only uv is a stub, installed standalone or as a pipx-style venv."""
+    home = tmp_path / "home"
+    (home / ".local" / "bin").mkdir(parents=True)
+    (home / ".local" / "state").mkdir()
+    (home / ".local" / "state" / "secret.log").write_text("TOPSECRET")
+    if layout == "standalone":
+        uv = home / ".local" / "bin" / "uv"
+    else:
+        uv = home / ".local" / "share" / "pipx" / "venvs" / "uv" / "bin" / "uv"
+        uv.parent.mkdir(parents=True)
+        (home / ".local" / "bin" / "uv").symlink_to(uv)
+    uv.write_text("#!/bin/sh\necho stub-uv\n")
+    uv.chmod(0o755)
+    work = tmp_path / "work"
+    work.mkdir()
+    return home, work
+
+
+# tc-vmh-01 2026-12-19: uv is a plain file at ~/.local/bin/uv; sandbox-run symlinked onto it
+# (bwrap: "destination exists and is not a symlink") and bound all of ~/.local as uv's tool dir.
+@pytest.mark.parametrize("layout", ["standalone", "pipx"])
+def test_uv_runs_and_local_state_stays_hidden(tmp_path, layout):
+    home, work = _fake_home(tmp_path, layout)
+    env = {**os.environ, "HOME": str(home), "PATH": "/usr/bin:/bin"}
+    out = subprocess.run(["bash", str(SCRIPT), "sh", "-c",
+                          f"uv; cat {home}/.local/state/secret.log 2>/dev/null; echo done"],
+                         cwd=work, env=env, capture_output=True, text=True, timeout=60)
+    assert out.returncode == 0, out.stderr
+    assert "stub-uv" in out.stdout and "done" in out.stdout
+    assert "TOPSECRET" not in out.stdout
+
+
 SHIMS = SCRIPT.parent / "shims"
 
 

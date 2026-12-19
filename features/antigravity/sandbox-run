@@ -24,9 +24,12 @@ if uv="$(PATH="$HOME/.local/bin:$HOME/.cargo/bin:/usr/local/bin:/usr/bin:/bin" c
     # Resolve uv outside the shim PATH. The inner sandbox cannot execute the outer shim.
     real="$(PATH=/usr/bin:/bin readlink -f "$uv")"
     tool="$(PATH=/usr/bin:/bin dirname "$(PATH=/usr/bin:/bin dirname "$real")")"        # .../venvs/uv for a pipx install
-    case "$tool" in "$HOME"/*) args+=(--ro-bind "$tool" "$tool") ;; esac
+    # Bind the tool dir only for a pipx-style venv. A standalone uv (~/.local/bin/uv, tc-vmh-01)
+    # gives tool=~/.local, which would expose all of ~/.local (state, logs) to the job.
+    case "$tool" in "$HOME"/*/venvs/*) args+=(--ro-bind "$tool" "$tool") ;; esac
     case "$real" in "$HOME"/*) args+=(--ro-bind "$real" "$real") ;; esac
-    args+=(--symlink "$real" "$HOME/.local/bin/uv")
+    # A standalone uv is already bound at ~/.local/bin/uv; bwrap refuses a symlink on top of it.
+    if [[ "$real" != "$HOME/.local/bin/uv" ]]; then args+=(--symlink "$real" "$HOME/.local/bin/uv"); fi
 fi
 for d in "$HOME/.local/share/uv"; do [[ -d "$d" ]] && args+=(--dir "$HOME/.local/share" --ro-bind "$d" "$d"); done
 [[ -d "$HOME/.cache/uv" ]] && args+=(--bind "$HOME/.cache/uv" "$HOME/.cache/uv")
