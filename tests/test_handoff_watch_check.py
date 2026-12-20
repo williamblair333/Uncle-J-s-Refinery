@@ -19,6 +19,7 @@ def checker(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
     monkeypatch.setenv("HANDOFF_WATCH_LOG", str(tmp_path / "log.jsonl"))
     monkeypatch.delenv("HANDOFF_WATCH_CHECK", raising=False)
+    monkeypatch.delenv("PR_HANDOFF_CHECK", raising=False)
     monkeypatch.setenv("CLAUDE_CODE_ENTRYPOINT", "cli")
     (tmp_path / "home").mkdir()
     return importlib.import_module("handoff_watch_check")
@@ -64,6 +65,38 @@ def hook(tmp_path, entries, message):
 
 
 HANDOFF = "Run this:\n```\nbash ~/qfrun\n```\nSay done when it ends."
+INCIDENT = ("Run this and paste what it prints:\n```\n"
+            "sudo journalctl -u qf-merge.service --since -3min | grep Refinery\n```")
+
+
+def test_journalctl_incident_blocks_once(checker, tmp_path):
+    payload = hook(tmp_path, [prompt()], INCIDENT)
+    verdict = checker.decide(payload)
+    assert verdict and verdict["decision"] == "block"
+    assert verdict["reason"] == (
+        "Don't hand William a raw sudo command or ask him to paste output: get it yourself "
+        "(agent worker, DB, logs), or wrap it in a ~/qf* script that writes === markers "
+        "to william-run.log and arm a Monitor on that log.")
+    assert checker.decide(dict(payload, stop_hook_active=True)) is None
+
+
+@pytest.mark.parametrize("text", [
+    "Run `sudo journalctl`", "```bash\necho hello\n  ! sudo journalctl\n```",
+    "paste what it prints", "PASTE THE OUTPUT", "paste it here", "Run and paste", "Send me the output",
+])
+def test_raw_sudo_or_output_request_blocks(checker, tmp_path, text):
+    assert checker.decide(hook(tmp_path, [prompt()], text))["decision"] == "block"
+
+
+@pytest.mark.parametrize("text", ["Run `bash ~/qfx3 check`", "the bot log is root-only (needs sudo)"])
+def test_wrapper_or_sudo_prose_passes(checker, tmp_path, text):
+    run_file(tmp_path, "qfx3")
+    assert checker.decide(hook(tmp_path, [prompt(), MONITOR, MONITOR_STARTED], text)) is None
+
+
+def test_pr_switch_disables_raw_sudo_and_output_check(checker, tmp_path, monkeypatch):
+    monkeypatch.setenv("PR_HANDOFF_CHECK", "off")
+    assert checker.decide(hook(tmp_path, [prompt()], INCIDENT)) is None
 
 
 def test_handoff_without_watch_blocks_and_logs(checker, tmp_path):
