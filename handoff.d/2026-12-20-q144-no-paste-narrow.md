@@ -1,0 +1,1 @@
+- q144 narrows `_OUTPUT_ASK` in `scripts/handoff_watch_check.py`. Regression tests cover the December 20 qf-drift-ro prompt and requests to return command output. The separate watch requirement still applies to logged scripts.

@@ -1,0 +1,1 @@
+- Handoff checks now allow instructions to paste a token at a hidden prompt while still blocking requests to paste command output back into chat.

@@ -22,7 +22,9 @@ _FENCE = re.compile(r"^\s*(```|~~~)")
 _INLINE = re.compile(r"`([^`\n]+)`")
 _RAW_SUDO = re.compile(r"^\s*(?:!\s*)?sudo\s+")
 _OUTPUT_ASK = re.compile(
-    r"\b(?:paste what it prints|paste the output|paste it here|and paste|send me the output)\b",
+    r"\b(?:send me the output|paste it here|"
+    r"(?:paste (?:what it prints|the output)|and paste (?:it|the result|what (?:it|you) (?:see|get)))"
+    r"(?! (?:back )?(?:at|into|in (?:the |a )?(?:prompt|terminal|script))\b))\b",
     re.IGNORECASE,
 )
 _COMMAND = re.compile(
