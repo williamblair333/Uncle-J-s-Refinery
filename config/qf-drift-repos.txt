@@ -38,3 +38,24 @@ qr-forge
 rhcsa-lab
 spore-profiles
 voice-line
+# 2026-12-20 qfonboard: active repos protected by ~/qfonboard apply (manifest drift_list_add, 20)
+M2TWEOP-library
+channelengine
+dfir
+dfir-casebook
+faserip-100
+free-energy
+hermetic_magic
+host-status
+immortality
+jaredrhod
+larder
+me
+rclone-autark
+reciepts
+ser2net
+skillforge
+tao-intel
+theory-lab
+wine
+write_well

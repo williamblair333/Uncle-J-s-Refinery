@@ -1,0 +1,1 @@
+- Enrolled the 20 active repos protected by William's 2026-12-20 `qfonboard apply` in the nightly drift list, and exempted the empty `physical_security_project` from onboarding.
