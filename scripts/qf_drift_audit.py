@@ -26,6 +26,7 @@ LOG = ROOT / "state/qf-drift-audit.log"
 REFINERY = "Uncle-J-s-Refinery"
 REQUIRED_PATTERNS = {".gitea/workflows/**", ".github/workflows/**", ".quality/**"}
 TARGETS = ("main", "master", "trunk")
+WRITE_PERMISSIONS = ("write", "admin", "owner")
 SET_KEYS = {"status_check_contexts", "merge_whitelist_usernames", "protected_file_patterns"}
 DEFAULT_VALUES = (False, None, "", [], 0)
 RUNNERS_CMD = [
@@ -161,6 +162,19 @@ def exempt(repo, config):
     return repo["name"] in config["exempt"] or any(repo.get(k) for k in ("archived", "mirror", "fork"))
 
 
+def push_whitelist_changes(rule):
+    changes = {}
+    users = rule.get("push_whitelist_usernames") or []
+    allowed = [user for user in users if user.casefold() != "agent-bot"]
+    if allowed != users:
+        changes["push_whitelist_usernames"] = allowed
+    if rule.get("push_whitelist_teams"):
+        changes["push_whitelist_teams"] = []
+    if rule.get("push_whitelist_deploy_keys"):
+        changes["push_whitelist_deploy_keys"] = False
+    return changes
+
+
 def protection_changes(name, rule):
     key = "protected_file_patterns"
     patterns = set_value(key, rule.get(key))
@@ -169,6 +183,7 @@ def protection_changes(name, rule):
                   enable_merge_whitelist=True)
     if rule.get("enable_push") and rule.get("enable_push_whitelist"):
         del wanted["enable_push"]
+    wanted.update(push_whitelist_changes(rule))
     if needed - patterns:
         wanted[key] = ";".join(sorted(patterns | needed))
     users = rule.get("merge_whitelist_usernames") or []
@@ -176,7 +191,16 @@ def protection_changes(name, rule):
     return {k: v for k, v in wanted.items() if rule.get(k) != v}
 
 
-def discovery(live, token, info=None):
+def protected_rule(rules, branch):
+    for name in ((branch,) if branch else TARGETS):
+        rule = rules.get(name) or next(
+            (rule for rule in rules.values() if rule.get("branch_name") == name), None)
+        if rule is not None:
+            return name, rule
+    return branch or TARGETS[0], None
+
+
+def discovery(live, token, info=None, defaults=None):
     try:
         manifest = state_dir() / "qfonboard-tiers.json"
         pending = json.loads(manifest.read_text()).get("drift_list_add", []) if manifest.exists() else []
@@ -194,14 +218,28 @@ def discovery(live, token, info=None):
                 continue
             name = repo["name"]
             key = name.casefold()
+            branch = repo.get("default_branch")
+            if defaults is not None:
+                defaults[key] = branch
+            if key in live:
+                section = f"{name} agent-bot permission unreadable"
+                try:
+                    access = gitea_json(f"{default_owner()}/{name}", "collaborators/agent-bot/permission",
+                                        token, section)
+                    if access["permission"] not in WRITE_PERMISSIONS:
+                        yield f"AGENT CANNOT PUSH: {name}"
+                except GiteaHTTPError as error:
+                    yield f"AGENT CANNOT PUSH: {name}" if error.code == 404 else str(error)
+                except (AuditError, KeyError, TypeError):
+                    yield section
             waiting = key not in live and key in pending
             try:
                 rules = live_rules(name, token) if waiting else live.get(key, {})
             except AuditError:
                 yield f"{name} protections unreadable"
                 continue
-            rule = rules.get(repo["default_branch"], {})
-            if protection_changes(name, rule):
+            _, rule = protected_rule(rules, branch)
+            if protection_changes(name, rule or {}):
                 if key not in live and name not in config.get("archive", []):
                     root = f"/repos/{default_owner()}/{name}"
                     if dormancy(lambda path: inventory_get(token, path), root, config["cutoff"]):
@@ -333,7 +371,7 @@ def live_runners():
         raise AuditError("runners unreadable") from None
 
 
-def compare_rules(repo, baseline, live):
+def compare_rules(repo, baseline, live, default_branch=None):
     for name in sorted(baseline.keys() | live.keys()):
         label = f"{repo} {name}"
         if name not in baseline:
@@ -356,17 +394,10 @@ def compare_rules(repo, baseline, live):
             if changed:
                 yield f"{label}: changed keys: {', '.join(changed)}"
 
-    # The protected trunk: main, else master, else trunk (the same order as qf-drop/council/forge-locks.sh,
-    # which names each rule after its branch). Matched by rule name, then by branch name.
-    target, main = None, None
-    for name in TARGETS:
-        main = live.get(name) or next(
-            (rule for rule in live.values() if rule.get("branch_name") == name), None)
-        if main is not None:
-            target = name
-            break
+    target, main = protected_rule(live, default_branch)
     if main is None:
-        yield f"{repo} main: missing protection rule (looked for {', '.join(TARGETS)})"
+        looked_for = default_branch or ", ".join(TARGETS)
+        yield f"{repo} {target}: missing protection rule (looked for {looked_for})"
         return
 
     label = f"{repo} {target}"
@@ -376,6 +407,8 @@ def compare_rules(repo, baseline, live):
         yield f"{label}: protected_file_patterns missing {len(missing)} required entries"
     if main.get("enable_push") and not main.get("enable_push_whitelist"):
         yield f"{label}: unrestricted push (enable_push, enable_push_whitelist)"
+    for key in push_whitelist_changes(main):
+        yield f"{label}: unsafe push whitelist ({key})"
     if main.get("enable_force_push"):
         yield f"{label}: force push permitted (enable_force_push)"
     if not main.get("block_admin_merge_override"):
@@ -906,9 +939,11 @@ def audit(update, token, vendored=()):
             raise AuditError("baseline could not be saved") from None
         return [f"saved {path.relative_to(baseline)}" for path in files], 0, 0, 0
 
-    findings = [line for repo in repos for line in compare_rules(repo, prior[repo], live[repo])]
-    discovery_info = []
-    findings.extend(discovery(live, token, discovery_info))
+    discovery_info, defaults = [], {}
+    discovered = list(discovery(live, token, discovery_info, defaults))
+    findings = [line for repo in repos for line in compare_rules(
+        repo, prior[repo], live[repo], defaults.get(repo.casefold()))]
+    findings.extend(discovered)
     added, removed = runners - prior_runners, prior_runners - runners
     if added or removed:
         names = sorted({line.split("|", 2)[1].strip() for line in added | removed

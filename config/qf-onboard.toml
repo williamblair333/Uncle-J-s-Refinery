@@ -1,3 +1,4 @@
+collaborators = ["qf-merger", "agent-bot"]
 cutoff = 2026-07-24T23:59:59Z
 exempt = [
   "qfmc-probe",

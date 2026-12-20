@@ -49,13 +49,23 @@ Review [qf-onboard.toml](../../config/qf-onboard.toml) before apply.
   opening tier PRs.
 
 For active repos the plan shows the actual default branch and API changes.
-Apply grants missing qf-merger write access before whitelisting bill and
+Apply grants each account in `collaborators` (qf-merger and agent-bot) missing
+write access, even on listed repos. It journals and verifies each grant
+before whitelisting bill and
 qf-merger, as in qfmc.configure and qfmc.protection. Gitea drops users
 without write access. Apply preserves whitelist-only pushes, disables
 unrestricted and force pushes, blocks admin
 override and adds [audit-required paths](../qf_drift_audit.py) including
 the Refinery's extra docs path. Existing whitelist users and extra patterns
 remain. Gate statuses, approvals and repository contents are left alone.
+
+Discovery reports `AGENT CANNOT PUSH` when agent-bot lacks write access on a
+listed repo. Gitea accepts [read scope for GET](https://github.com/go-gitea/gitea/blob/main/routers/api/v1/api.go#L278-L284).
+The [permission handler](https://github.com/go-gitea/gitea/blob/main/routers/api/v1/repo/collaborators.go#L245-L248)
+requires a repository or site admin to inspect another user. The audit checks
+the default branch from inventory and falls back to main, master, then trunk
+when the branch is unavailable.
+
 See [PLAN lines 30–79](../../docs/quality-framework/PLAN.md#L30-L79)
 and [rollout scope](../../docs/quality-framework/PLAN.md#L221-L226).
 

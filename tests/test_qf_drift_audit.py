@@ -1019,6 +1019,40 @@ def test_dormant_discovery(nightly, monkeypatch):
         "DORMANT REPO NOT GOVERNED: old — add to archive list in config/qf-onboard.toml or exempt it"]
 
 
+def test_default_branch_fallback(nightly):
+    rules = {"master": {"rule_name": "master"}}
+    assert nightly.protected_rule(rules, None) == ("master", rules["master"])
+    assert nightly.protected_rule(rules, "skillforge-v04") == ("skillforge-v04", None)
+
+
+@pytest.mark.parametrize("key,unsafe,safe", [
+    ("push_whitelist_usernames", ["alice", "Agent-Bot"], ["alice"]),
+    ("push_whitelist_teams", ["writers"], []),
+    ("push_whitelist_deploy_keys", True, False),
+])
+def test_push_exceptions(nightly, key, unsafe, safe):
+    rule = nightly.protection_changes("fresh", {})
+    rule.update(enable_push=True, enable_push_whitelist=True)
+    rules = {"main": rule}
+    rule[key] = unsafe
+    assert any(key in line for line in nightly.compare_rules("fresh", rules, rules, "main"))
+    assert nightly.protection_changes("fresh", rule) == {key: safe}
+    rule[key] = safe
+    assert not list(nightly.compare_rules("fresh", rules, rules, "main"))
+    assert not nightly.protection_changes("fresh", rule)
+
+
+def test_custom_default_branch(nightly, monkeypatch):
+    monkeypatch.setattr(nightly, "check_toolcache", lambda *_: [])
+    monkeypatch.setattr(nightly, "inventory", lambda token: [
+        dict(name="spore", default_branch="skillforge-v04")])
+    monkeypatch.setattr(nightly, "gitea_json", lambda *_: {"permission": "write"})
+    monkeypatch.setattr(nightly, "live_rules", lambda *_: {
+        "skillforge-v04": dict(enable_force_push=True), "main": dict(enable_force_push=False)})
+    findings, *_ = nightly.audit(False, TOKEN)
+    assert "spore skillforge-v04: force push permitted (enable_force_push)" in findings
+
+
 def test_nightly_discovery(nightly, monkeypatch):
     monkeypatch.setattr(nightly, "check_toolcache", lambda *_: [])
     repos = [dict(name=name, default_branch="main", **flags) for name, flags in [
@@ -1029,6 +1063,14 @@ def test_nightly_discovery(nightly, monkeypatch):
                 protected_file_patterns=PATTERNS, enable_merge_whitelist=True,
                 merge_whitelist_usernames=["bill", "qf-merger"])
     live = {"spore": {"main": rule}}
+
+    def permission(repo, path, token, section):
+        assert (repo, path, token) == ("bill/spore", "collaborators/agent-bot/permission", TOKEN)
+        return {"permission": "read"}
+
+    monkeypatch.setattr(nightly, "gitea_json", permission)
+    assert "AGENT CANNOT PUSH: spore" in list(nightly.discovery(live, TOKEN))
+    monkeypatch.setattr(nightly, "gitea_json", lambda *_: {"permission": "write"})
     assert list(nightly.discovery({"SPORE": live["spore"]}, TOKEN)) == [
         "NEW REPO NOT GOVERNED: fresh — run bash ~/qfonboard apply"]
     assert list(nightly.discovery(live, TOKEN)) == [
