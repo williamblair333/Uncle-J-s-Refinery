@@ -3,6 +3,7 @@ import importlib.util
 import io
 import json
 import os
+import re
 import subprocess
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -91,6 +92,7 @@ def test_pace_rejects_gap_beyond_wait_budget(pace, monkeypatch):
     assert run()["ok"]
     monkeypatch.setenv("AGY_PACE_MAX_WAIT_S", "59")
     out = run()
+    assert re.fullmatch(r"[0-9a-f]{12}", out.pop("call_id"))
     assert out == {"ok": False, "error": "agy_paced", "retry_after": 60,
                    "reason": "agy minimum start gap exceeds remaining wait budget",
                    "hint": "use ask_codex, or retry after retry_after"}
@@ -153,6 +155,7 @@ def test_explicit_model_returns_capacity_result(pace):
     run, calls, _ = pace
     failure = {"ok": False, "error": "status ERROR", "detail": "No capacity available"}
     out = run(model="one", ask=lambda: failure)
+    assert re.fullmatch(r"[0-9a-f]{12}", out.pop("call_id"))
     assert out == {**failure, "model": "one", "hint": d._STATUS_ERROR_HINT}
     assert calls == ["one"]
     assert not d.QUOTA_PATH.exists()
@@ -299,6 +302,34 @@ def test_agy_passes_model_and_logs(tmp_path, monkeypatch):
     assert out["ok"] is False and "quota" in out["hint"] and "response" not in out
     rec = json.loads((tmp_path / "log.jsonl").read_text())
     assert rec["backend"] == "agy" and rec["ok"] is False and "hi" not in json.dumps(rec)
+    assert re.fullmatch(r"[0-9a-f]{12}", out["call_id"])
+    assert rec["call_id"] == out["call_id"]
+
+
+def test_delegate_verdict(tmp_path, monkeypatch):
+    path = tmp_path / "state" / "verdicts.jsonl"
+    monkeypatch.setenv("DELEGATE_VERDICT_LOG", str(path))
+    server = load()
+    call_id = "012345abcdef"
+    for bad in ("short", call_id.upper(), call_id + "\n", "g" * 12):
+        assert server.delegate_verdict(bad, True) == {"ok": False, "error": "bad call_id"}
+    assert not path.exists()
+    for passed, check in ((True, "pytest tests/x.py"), (False, "x" * 201)):
+        assert server.delegate_verdict(call_id, passed, check) == {"ok": True, "call_id": call_id}
+    first, second = map(json.loads, path.read_text().splitlines())
+    assert first.pop("ts") > 0 and second.pop("ts") > 0
+    assert first == {"call_id": call_id, "passed": True, "check": "pytest tests/x.py"}
+    assert second == {"call_id": call_id, "passed": False, "check": "x" * 200}
+
+
+def test_delegate_verdict_disabled(tmp_path, monkeypatch):
+    monkeypatch.setenv("DELEGATE_VERDICT_LOG", "")
+    monkeypatch.chdir(tmp_path)
+    before = set(tmp_path.iterdir())
+    server = load()
+    assert server.VERDICT_LOG_PATH is None
+    assert server.delegate_verdict("012345abcdef", True)["ok"]
+    assert set(tmp_path.iterdir()) == before
 
 
 def test_openai_not_configured(monkeypatch):
@@ -326,6 +357,7 @@ def test_openai_success(tmp_path, monkeypatch):
         return Resp(json.dumps({"choices": [{"message": {"content": " yes "}}]}).encode())
 
     out = d.run_openai("hi", system="s", model="m", cwd=str(tmp_path), opener=opener)
+    assert re.fullmatch(r"[0-9a-f]{12}", out.pop("call_id"))
     assert out == {"ok": True, "text": "yes", "usage": None, "model": "m"}
     assert sent["auth"] == "Bearer k" and sent["body"]["messages"][0]["role"] == "system"
 
@@ -490,6 +522,7 @@ def test_light_tries_heretic_first(routing, monkeypatch, tmp_path):
     calls, agy = with_locals(routing, monkeypatch, tmp_path)
     out = d.run_agy("hi", task="light", cwd=str(tmp_path), ask=agy,
                     local=locals_({"ok": True, "text": " yes "}, {"text": "no"}))
+    assert re.fullmatch(r"[0-9a-f]{12}", out.pop("call_id"))
     assert out == {"ok": True, "response": "yes", "model": "local:heretic"} and not calls
 
 
@@ -963,6 +996,7 @@ def test_agy_tool_marks_clamp_and_missing_token():
 def test_agy_tools_hide_ctx_from_the_schema():
     import asyncio
     tools = {t.name: t for t in asyncio.run(d.build_server().list_tools())}
+    assert set(tools["delegate_verdict"].inputSchema["properties"]) == {"call_id", "passed", "check"}
     for name in ("ask_agy", "ask_agy_packet", "ask_codex"):
         props = tools[name].inputSchema["properties"]
         assert "ctx" not in props and "prompt" in props and "timeout" in props

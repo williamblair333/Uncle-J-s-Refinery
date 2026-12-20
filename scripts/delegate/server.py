@@ -54,6 +54,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
+import uuid
 from pathlib import Path
 
 _REPO = Path(__file__).resolve().parents[2]
@@ -129,6 +130,9 @@ _TRY_AT_RE = re.compile(
 _MAX_AT_SECONDS = 8 * 86400
 _log_env = os.environ.get("DELEGATE_LOG")
 LOG_PATH = None if _log_env == "" else Path(_log_env or _REPO / "state" / "delegate.jsonl")
+_verdict_env = os.environ.get("DELEGATE_VERDICT_LOG")
+VERDICT_LOG_PATH = None if _verdict_env == "" else Path(
+    _verdict_env or _REPO / "state" / "delegate-verdicts.jsonl")
 _PATHLIKE = re.compile(r"(?:~|/)[^\s'\"`<>|;,)]+")
 LOCAL_PREFIX = "local:"
 _REVIEW_HINT = ("a review must read every existing file its brief names; rerun it, or accept the response "
@@ -217,12 +221,13 @@ def local_only_block(cwd: str, prompt: str = "", roots: list[Path] | None = None
 
 
 def _log(backend: str, model: str | None, started: float, out: dict, cwd: str | None = None) -> None:
+    out["call_id"] = uuid.uuid4().hex[:12]
     if LOG_PATH is None:
         return
     call_cwd = cwd or os.getcwd()
     project = os.path.basename(os.path.normpath(call_cwd))
     rec = {"ts": round(time.time(), 1), "backend": backend, "model": model,
-           "project": project,
+           "project": project, "call_id": out["call_id"],
            "seconds": round(time.time() - started, 1), "ok": bool(out.get("ok"))}
     if not out.get("ok"):
         rec["error"] = str(out.get("error", ""))[:200]
@@ -234,6 +239,21 @@ def _log(backend: str, model: str | None, started: float, out: dict, cwd: str | 
             f.write(json.dumps(rec) + "\n")
     except OSError:
         pass
+
+
+def delegate_verdict(call_id: str, passed: bool, check: str = "") -> dict:
+    """Record whether a delegated answer passed the check you ran on it (verifiable-task). Call once per checked answer, with the call_id the delegate tool returned. No content is stored."""
+    if not isinstance(call_id, str) or not re.fullmatch(r"[0-9a-f]{12}", call_id):
+        return {"ok": False, "error": "bad call_id"}
+    if VERDICT_LOG_PATH is not None:
+        rec = {"ts": round(time.time(), 1), "call_id": call_id, "passed": passed, "check": check[:200]}
+        try:
+            VERDICT_LOG_PATH.parent.mkdir(parents=True, exist_ok=True)
+            with VERDICT_LOG_PATH.open("a") as f:
+                f.write(json.dumps(rec) + "\n")
+        except OSError:
+            pass
+    return {"ok": True, "call_id": call_id}
 
 
 def _refused(cwd: str, prompt: str) -> dict | None:
@@ -1315,6 +1335,8 @@ def build_server():
         "configured, and local image/video/speech. Decide the check before delegating and run "
         "it on what comes back (verifiable-task skill); a helper's own 'done' is not evidence. "
         "agy/codex/openai refuse inside local-only repos."))
+
+    mcp.tool(name="delegate_verdict")(delegate_verdict)
 
     @mcp.tool(name="delegate_status")
     def _status() -> dict:
