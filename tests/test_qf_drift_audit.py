@@ -62,6 +62,7 @@ def audit(tmp_path):
 
     config = tmp_path / "config"
     config.mkdir()
+    shutil.copy(ROOT / "config/qf-onboard.toml", config)
     (config / "qf-drift-vendored.txt").touch()
     (config / "qf-drift-mirrors.txt").touch()
     requests = []
@@ -133,6 +134,12 @@ def gitea(audit):
 
         def handle_request(self):
             audit.requests.append((self.command, self.path, self.headers.get("Authorization")))
+            if self.path.startswith("/api/v1/user/repos?"):
+                api[self.path] = []
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(b"[]")
+                return
             repo = self.path.split("/")[5]
             base = f"/api/v1/repos/bill/{repo}"
             api[base] = {"default_branch": "main"}
@@ -276,7 +283,7 @@ def test_update_then_no_drift(audit, gitea):
     audit.rules["spore"][0]["updated_at"] = "new"
     result = audit.run()
     assert result.returncode == 0 and "no drift" in result.stdout
-    assert len(audit.requests) == 8
+    assert len(audit.requests) == 9
     assert len(audit.log.read_text().splitlines()) == 2
     assert "OK findings=0" in audit.log.read_text()
 
@@ -437,7 +444,48 @@ def test_empty_token_and_usage(audit):
     assert not audit.requests
 
 
-def test_wrapper_alerts_once_and_check_and_update_are_quiet(audit, gitea):
+def test_token_file(audit):
+    (audit.root / "scripts/qf_drift_audit.py").write_text(
+        f"import os, sys\nsys.exit(os.environ.get('GITEA_TOKEN') != {TOKEN!r})\n")
+    del audit.env["GITEA_TOKEN"]
+    path = audit.root / ".config/quality-framework/drift-token"
+    path.parent.mkdir(parents=True)
+    path.write_text(TOKEN + "\n")
+    path.chmod(0o600)
+    assert audit.run("--check", wrapper=True).returncode == 0
+    custom = audit.root / "custom token"
+    path.rename(custom)
+    (audit.root / "config/qf-onboard.toml").write_text(f'drift_token = "{custom}"\n')
+    assert audit.run("--check", wrapper=True).returncode == 0
+    custom.write_text("wrong")
+    audit.env["GITEA_TOKEN"] = TOKEN
+    assert audit.run("--check", wrapper=True).returncode == 0
+    del audit.env["GITEA_TOKEN"]
+    custom.unlink()
+    git = audit.root / "git"
+    git.write_text(f"#!/bin/sh\necho password={TOKEN}\n")
+    git.chmod(0o700)
+    audit.env["PATH"] = str(audit.root) + ":" + audit.env["PATH"]
+    result = audit.run(wrapper=True)
+    assert result.returncode == 1 and "drift token missing" in result.stdout
+    (audit.root / "config/qf-onboard.toml").write_text("")
+    assert audit.run("--check", wrapper=True).returncode == 0
+
+
+def test_failure_alert(audit):
+    audit.env["GITEA_TOKEN"] = ""
+    for args in [(), ("--check",)]:
+        assert audit.run(*args, wrapper=True).returncode == 1
+    assert len(read_alerts(audit)) == 2
+    assert all("FAIL" in msg and "GITEA_TOKEN is required" in msg for msg in read_alerts(audit))
+
+
+def test_failure_delivery_error(audit):
+    audit.env.update(GITEA_TOKEN="", QF_DRIFT_ALERT="false")
+    assert "alert delivery failed" in audit.run(wrapper=True).stderr
+
+
+def test_wrapper_alerts_once_and_check_and_update_drift_are_quiet(audit, gitea):
     audit.seed()
     audit.rules["spore"][0].update({f"changed_{i:04}": True for i in range(100)})
     result = audit.run(wrapper=True)
@@ -449,7 +497,8 @@ def test_wrapper_alerts_once_and_check_and_update_are_quiet(audit, gitea):
     assert audit.run("--check", wrapper=True).returncode == 1
     audit.failures["spore"] = 401
     assert audit.run("--update-baseline", wrapper=True).returncode == 1
-    assert audit.alerts.read_text() == message + "\0"
+    assert len(read_alerts(audit)) == 2
+    assert "401" in read_alerts(audit)[1]
 
 
 def read_alerts(audit):
@@ -674,6 +723,7 @@ def test_vendored_gates(audit, monkeypatch, capsys, vendor, expected, code):
     script = audit.root / "scripts/qf_drift_audit.py"
     main = runpy.run_path(str(script))["main"]
     monkeypatch.setitem(main.__globals__, "check_toolcache", lambda repos, token: [])
+    monkeypatch.setitem(main.__globals__, "inventory", lambda token: [])
     monkeypatch.setitem(main.__globals__, "build_opener", lambda _: SimpleNamespace(open=open_request))
     monkeypatch.setattr(sys, "argv", [str(script), "--update-baseline"])
     assert main() == 0
@@ -773,6 +823,7 @@ def mirrors(audit, monkeypatch, capsys):
     script = audit.root / "scripts/qf_drift_audit.py"
     main = runpy.run_path(str(script))["main"]
     monkeypatch.setitem(main.__globals__, "check_toolcache", lambda repos, token: [])
+    monkeypatch.setitem(main.__globals__, "inventory", lambda token: [])
     api = {f"/api/v1/repos/bill/{repo}/branch_protections": rules
            for repo, rules in audit.rules.items()}
 
@@ -943,18 +994,66 @@ def test_approver_anchors(tmp_path, monkeypatch):
 def nightly(audit, monkeypatch, capsys):
     from scripts import qf_drift_audit as drift
 
+    monkeypatch.setattr(drift, "inventory_get", lambda token, path:
+                        [{"name": "main", "commit": {"id": "abc"}}] if "/branches?" in path else [{}])
     for key, value in audit.env.items():
         monkeypatch.setenv(key, value)
     monkeypatch.setattr(drift, "LOG", audit.log)
     monkeypatch.setattr(drift, "configured_vendored", lambda: {})
     monkeypatch.setattr(drift, "configured_mirrors", lambda: [])
     monkeypatch.setattr(drift, "configured_repos", lambda: ["spore"])
+    monkeypatch.setattr(drift, "inventory", lambda token: [])
     monkeypatch.setattr(drift, "live_rules", lambda repo, token: drift.parse_rules(audit.rules[repo]))
     monkeypatch.setattr(sys, "argv", ["audit", "--update-baseline"])
     assert drift.main() == 0
     capsys.readouterr()
     monkeypatch.setattr(sys, "argv", ["audit"])
     return drift
+
+
+def test_dormant_discovery(nightly, monkeypatch):
+    monkeypatch.setattr(nightly, "inventory", lambda token: [dict(name="old", default_branch="main")])
+    monkeypatch.setattr(nightly, "inventory_get", lambda token, path:
+                        [{"name": "main", "commit": {"id": "abc"}}] if path.endswith("page=1") else [])
+    assert list(nightly.discovery({}, TOKEN)) == [
+        "DORMANT REPO NOT GOVERNED: old — add to archive list in config/qf-onboard.toml or exempt it"]
+
+
+def test_nightly_discovery(nightly, monkeypatch):
+    monkeypatch.setattr(nightly, "check_toolcache", lambda *_: [])
+    repos = [dict(name=name, default_branch="main", **flags) for name, flags in [
+        ("spore", {}), ("fresh", {}), ("old", {"archived": True}),
+        ("mirror", {"mirror": True}), ("upstream", {"fork": True}), ("qfmc-probe", {})]]
+    monkeypatch.setattr(nightly, "inventory", lambda token: repos)
+    rule = dict(enable_push=False, enable_force_push=False, block_admin_merge_override=True,
+                protected_file_patterns=PATTERNS, enable_merge_whitelist=True,
+                merge_whitelist_usernames=["bill", "qf-merger"])
+    live = {"spore": {"main": rule}}
+    assert list(nightly.discovery({"SPORE": live["spore"]}, TOKEN)) == [
+        "NEW REPO NOT GOVERNED: fresh — run bash ~/qfonboard apply"]
+    assert list(nightly.discovery(live, TOKEN)) == [
+        "NEW REPO NOT GOVERNED: fresh — run bash ~/qfonboard apply"]
+    monkeypatch.setattr(nightly, "live_rules", lambda repo, token: live[repo])
+    findings, count, *_ = nightly.audit(False, TOKEN)
+    assert "NEW: NEW REPO NOT GOVERNED: fresh — run bash ~/qfonboard apply" in nightly.mark_new(
+        findings, count, TOKEN)
+    live["spore"].clear()
+    assert len(list(nightly.discovery(live, TOKEN))) == 2
+
+
+def test_pending_list_pr_requires_live_protection(nightly, monkeypatch):
+    monkeypatch.setattr(nightly, "check_toolcache", lambda *_: [])
+    monkeypatch.setattr(nightly, "inventory", lambda token: [dict(name="fresh", default_branch="trunk")])
+    (nightly.state_dir() / "qfonboard-tiers.json").write_text(json.dumps({"drift_list_add": ["fresh"]}))
+    listed = nightly.live_rules
+    rules = {"trunk": nightly.protection_changes("fresh", {})}
+    monkeypatch.setattr(nightly, "live_rules", lambda repo, token: rules if repo == "fresh" else listed(repo, token))
+    report, count, *_ = nightly.audit(False, TOKEN)
+    assert report[count:].count("INFO: fresh pending list PR") == 1
+    assert not any("fresh" in line for line in report[:count])
+    rules.clear()
+    assert list(nightly.discovery({"spore": {}}, TOKEN)) == [
+        "NEW REPO NOT GOVERNED: fresh — run bash ~/qfonboard apply"]
 
 
 def test_audit_toolcache_configured_repos(nightly, monkeypatch):

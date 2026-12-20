@@ -15,6 +15,7 @@ import shlex
 import stat
 import subprocess
 import tempfile
+import tomllib
 from urllib.error import HTTPError
 from urllib.parse import quote, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
@@ -87,6 +88,10 @@ def gitea_json(repo, path, token, section):
     owner, name = repo.split("/", 1)
     qualified = f"{quote(owner, safe='')}/{quote(name, safe='')}"
     endpoint = f"{base}/api/v1/repos/{qualified}" + (f"/{path}" if path else "")
+    return read_json(endpoint, token, section)
+
+
+def read_json(endpoint, token, section):
     try:
         req = Request(endpoint, headers={"Authorization": f"token {token}"}, method="GET")
         with build_opener(NoRedirect()).open(req, timeout=20) as response:
@@ -100,6 +105,114 @@ def gitea_json(repo, path, token, section):
 
 def default_owner():
     return os.environ.get("QF_DRIFT_OWNER") or "bill"
+
+
+def pages(get, path):
+    page = 1
+    seen = set()
+    while True:
+        rows = get(f"{path}?limit=50&page={page}")
+        if not isinstance(rows, list):
+            raise ValueError("invalid inventory")
+        if not rows:
+            return
+        for row in rows:
+            key = row.get("full_name") or row["name"]
+            if key in seen:
+                raise ValueError("duplicate inventory entry")
+            seen.add(key)
+            yield row
+        page += 1
+
+
+def owned(get, owner="bill"):
+    for repo in pages(get, "/user/repos"):
+        if repo["owner"]["login"] == owner:
+            if not re.fullmatch(r"[A-Za-z0-9_.-]+", repo["name"]) or repo["name"] in (".", ".."):
+                raise ValueError("unsafe repo name")
+            yield repo
+
+
+def dormancy(get, root, cutoff):
+    # Check history, including non-default branches. Never infer inactivity from updated_at.
+    since = quote(cutoff.isoformat(), safe="")
+    label = "dormant (empty)"
+    for branch in pages(get, root + "/branches"):
+        label = "dormant"
+        sha = quote(branch["commit"]["id"], safe="")
+        commits = get(f"{root}/commits?sha={sha}&since={since}&limit=1")
+        if not isinstance(commits, list):
+            raise ValueError("invalid commit response")
+        if commits:
+            return None
+    return label
+
+
+def inventory_get(token, path):
+    base = (os.environ.get("QF_DRIFT_GITEA") or "https://gitea.home.arpa").rstrip("/")
+    return read_json(base + "/api/v1" + path, token, "repo inventory")
+
+
+def inventory(token):
+    return owned(lambda path: inventory_get(token, path), default_owner())
+
+
+def exempt(repo, config):
+    return repo["name"] in config["exempt"] or any(repo.get(k) for k in ("archived", "mirror", "fork"))
+
+
+def protection_changes(name, rule):
+    key = "protected_file_patterns"
+    patterns = set_value(key, rule.get(key))
+    needed = REQUIRED_PATTERNS | ({"docs/quality-framework/**"} if name == REFINERY else set())
+    wanted = dict(enable_push=False, enable_force_push=False, block_admin_merge_override=True,
+                  enable_merge_whitelist=True)
+    if rule.get("enable_push") and rule.get("enable_push_whitelist"):
+        del wanted["enable_push"]
+    if needed - patterns:
+        wanted[key] = ";".join(sorted(patterns | needed))
+    users = rule.get("merge_whitelist_usernames") or []
+    wanted["merge_whitelist_usernames"] = list(dict.fromkeys(users + ["bill", "qf-merger"]))
+    return {k: v for k, v in wanted.items() if rule.get(k) != v}
+
+
+def discovery(live, token, info=None):
+    try:
+        manifest = state_dir() / "qfonboard-tiers.json"
+        pending = json.loads(manifest.read_text()).get("drift_list_add", []) if manifest.exists() else []
+        if not isinstance(pending, list) or not all(isinstance(name, str) for name in pending):
+            raise ValueError
+        pending = {name.casefold() for name in pending}
+    except (OSError, ValueError, AttributeError):
+        yield "qfonboard manifest unreadable"
+        pending = []
+    try:
+        config = tomllib.loads((ROOT / "config/qf-onboard.toml").read_text())
+        live = {name.casefold(): rules for name, rules in live.items()}
+        for repo in inventory(token):
+            if exempt(repo, config):
+                continue
+            name = repo["name"]
+            key = name.casefold()
+            waiting = key not in live and key in pending
+            try:
+                rules = live_rules(name, token) if waiting else live.get(key, {})
+            except AuditError:
+                yield f"{name} protections unreadable"
+                continue
+            rule = rules.get(repo["default_branch"], {})
+            if protection_changes(name, rule):
+                if key not in live and name not in config.get("archive", []):
+                    root = f"/repos/{default_owner()}/{name}"
+                    if dormancy(lambda path: inventory_get(token, path), root, config["cutoff"]):
+                        yield (f"DORMANT REPO NOT GOVERNED: {name} — add to archive list "
+                               "in config/qf-onboard.toml or exempt it")
+                        continue
+                yield f"NEW REPO NOT GOVERNED: {name} — run bash ~/qfonboard apply"
+            elif waiting and info is not None:
+                info.append(f"INFO: {name} pending list PR")
+    except (AuditError, OSError, ValueError, KeyError, TypeError, AttributeError):
+        yield "repo discovery failed: check inventory access and qf-onboard.toml"
 
 
 def live_rules(repo, token):
@@ -794,6 +907,8 @@ def audit(update, token, vendored=()):
         return [f"saved {path.relative_to(baseline)}" for path in files], 0, 0, 0
 
     findings = [line for repo in repos for line in compare_rules(repo, prior[repo], live[repo])]
+    discovery_info = []
+    findings.extend(discovery(live, token, discovery_info))
     added, removed = runners - prior_runners, prior_runners - runners
     if added or removed:
         names = sorted({line.split("|", 2)[1].strip() for line in added | removed
@@ -809,7 +924,7 @@ def audit(update, token, vendored=()):
     findings.extend(compare_mirrors(configured_mirrors(), token))
     public_findings, public_info = check_public_heads(configured_public_mirrors())
     findings.extend(public_findings)
-    info = list(info) + public_info
+    info = list(info) + public_info + discovery_info
     return findings + info, len(findings), len(added), len(removed)
 
 
@@ -854,6 +969,8 @@ def main():
     for line in report or ["no drift"]:
         line = " ".join(line.splitlines())
         print(line.replace(token, "[redacted]") if token else line)
+    if result == "FAIL" and os.environ.get("QF_DRIFT_WRAPPER") == "1":
+        return 3  # Distinguish errors from findings without parsing user-controlled text.
     return int(result != "OK")
 
 
