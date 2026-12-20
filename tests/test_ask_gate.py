@@ -28,6 +28,13 @@ ASKS = [
     "I can add the bench too. Let me know if you'd like that.",
     "The next step is the bench. Say the word and I'll start.",
     "If you want, I can write the test.",
+    # Refinery 2026-12-20: asked William to confirm the reply's own pick; he answered "follow your
+    # recommendations... didn't I tell you that already".
+    "**Questions for you:**\n"
+    "1. Code maps: run the test first and decide after (my pick), or lean rebuild vs. use?\n"
+    "2. Router: is logging pass/fail on each delegated answer the right first step?",
+    "I recommend the replay bench first. Does that sequence work for you?",
+    "My recommendation is option B. Agree?",
 ]
 # William's to decide, or no ask at all.
 QUIET = [
@@ -44,6 +51,12 @@ QUIET = [
     "Bench is green.\n\n```\nWant me to retry?\n```",
     # an earlier sentence asked, but the turn went on and did the work
     "Want me to fix it? Doing it now since it's cheap. Fixed, tests pass.",
+    # a recommendation that needs William's outward-facing OK still passes
+    "My recommendation is to merge #41 first. OK to merge it?",
+    # a recommendation stated as a plain sentence, no question
+    "My pick is the replay bench; starting it now.",
+    # a question with no recommendation of mine in it is about what he wants
+    "Which one do you mean, the wife offer or the suitor offer?",
 ]
 
 
