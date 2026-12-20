@@ -75,6 +75,8 @@ class Tests(unittest.TestCase):
                 return f.code, {"message": "protected " + SECRET}
             # qf-merger is write-only: Gitea answers 403 on /branch_protections (admin), so it must never be asked.
             assert "/branch_protections" not in path
+            repo = "/".join(path.split("/")[2:4])
+            assert repo == REPO or repo in f.repos
             if path.endswith("/branches/main"):
                 return 200, {"name": "main", "protected": f.protection is not None, **(f.protection or {})}
             if path.endswith("?ref=main"):
@@ -83,17 +85,19 @@ class Tests(unittest.TestCase):
                     return 404, {}
                 return 200, {"content": base64.b64encode(("# tier\n" + f.level).encode())}
             if "/pulls?" in path:
-                return 200, f.pulls if path.endswith("page=1") else []
+                pulls = f.pulls if repo == REPO else f.repos[repo]
+                return 200, pulls if path.endswith("page=1") else []
             if "/status?" in path:
-                assert path.partition("?")[0] == f"/repos/{REPO}/commits/{f.pr['head']['sha']}/status"
+                assert path.partition("?")[0] == f"/repos/{repo}/commits/{f.pr['head']['sha']}/status"
                 start = (int(path.split("page=")[1]) - 1) * 30
                 return 200, {"statuses": f.statuses[start:start+30],
                              "total_count": getattr(f, "total", len(f.statuses))}
             if "/reviews?" in path:
                 return 200, f.reviews if path.endswith("page=1") else []
-            assert path == "/repos/" + REPO
+            assert path == "/repos/" + repo
             return 200, {"default_branch": f.default}
 
+        f.repos = {}
         self.replace(m, "http", http)
         self.fake = f
 
@@ -125,7 +129,7 @@ class Tests(unittest.TestCase):
         output = self.output.getvalue()
         assert output == (m.STATE / "merge.log").read_text()
         assert SECRET not in output
-        result = "merged gates passed" if code == 204 else f"refused {code} protected [redacted]"
+        result = f"refused {code} protected [redacted]"
         assert len(output.splitlines()) == 5
         for number, line in enumerate(output.splitlines(), 1):
             stamp = line.split()[0]
@@ -245,8 +249,38 @@ class Tests(unittest.TestCase):
         assert m.main() == 0
         assert fake.posts == [{"Do": "merge", "head_commit_id": SHA, "delete_branch_after_merge": False}]
 
-    def test_max_3_refusals_logged_and_counted_204(self):
-        self.assert_limit(204)
+    def test_sibling_retried_next_run(self):
+        f = self.fake
+        f.pulls.append(dict(f.pr, number=2))
+        f.code = 200
+        assert m.main() == 0
+        assert [p for p in f.calls if p.endswith("/merge")] == [f"/repos/{REPO}/pulls/1/merge"]
+        assert f"{REPO}#2 {SHA[:12]} tool skip main moved, retry next run" in self.output.getvalue()
+        path = m.STATE / "refused.json"
+        assert not path.exists() or json.loads(path.read_text()) == {}
+
+        f.pulls.pop(0)
+        f.calls.clear()
+        assert m.main() == 0
+        assert [p for p in f.calls if p.endswith("/merge")] == [f"/repos/{REPO}/pulls/2/merge"]
+        assert f"{REPO}#2 {SHA[:12]} tool merged gates passed" in self.output.getvalue()
+
+    def check_repo_merges(self, names):
+        f = self.fake
+        m.REPOS.write_text("\n".join(names))
+        for name in names[1:]:
+            repo = "bill/" + name
+            f.repos[repo] = [dict(f.pr, head=dict(sha=SHA, repo={"full_name": repo}))]
+        assert m.main() == 0
+        assert len(f.posts) == min(3, len(names))
+        assert self.output.getvalue().count("merged gates passed") == len(f.posts)
+
+    def test_merge_in_each_repo(self):
+        self.check_repo_merges(["demo", "other"])
+
+    def test_merge_limit_across_repos(self):
+        self.check_repo_merges(["demo", "other", "third", "fourth"])
+        assert "skip merge limit reached" in self.output.getvalue()
 
 
     def test_max_3_refusals_logged_and_counted_405(self):

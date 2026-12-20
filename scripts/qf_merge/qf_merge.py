@@ -231,6 +231,7 @@ def run(token, repos, gates, log):
         return data
 
     refused = Refusals()
+    merged_repos = set()
     attempts = errors = 0
     for repo in repos:
         root = "/repos/" + repo
@@ -259,7 +260,9 @@ def run(token, repos, gates, log):
                     sha = pr["head"]["sha"]
                     prefix = f"{repo}#{number} {sha[:12]} {level}"
                     key = f"{repo}#{number}"
-                    if refused.active(key, sha):
+                    if repo in merged_repos:
+                        why = "main moved, retry next run"
+                    elif refused.active(key, sha):
                         why = "cooldown"
                     elif default != "main":
                         why = "non-main default"
@@ -275,6 +278,7 @@ def run(token, repos, gates, log):
                                       {"Do": "merge", "head_commit_id": sha,
                                        "delete_branch_after_merge": False})
                     if 200 <= code < 300:
+                        merged_repos.add(repo)
                         log(prefix + " merged gates passed")
                     else:
                         message = data.get("message", "") if isinstance(data, dict) else ""
