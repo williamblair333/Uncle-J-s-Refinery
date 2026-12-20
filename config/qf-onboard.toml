@@ -1,5 +1,8 @@
 cutoff = 2026-07-24T23:59:59Z
-exempt = ["qfmc-probe"]
+exempt = [
+  "qfmc-probe",
+  "physical_security_project",  # empty repo (skipped by the archive re-check, 2026-12-20 qfonboard)
+]
 archive = [
   "bin", "campaign-forge", "gurl", "windows-howto-guides", "networking",
   "ai_foundations", "decatur", "son_of_light", "write_system", "wx_weather",
