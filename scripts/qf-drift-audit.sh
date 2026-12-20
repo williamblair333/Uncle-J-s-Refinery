@@ -86,7 +86,7 @@ import pathlib, sys, tomllib
 config = pathlib.Path(sys.argv[1])
 settings = tomllib.loads(config.read_text()) if config.exists() else {}
 print(pathlib.Path(settings["drift_token"]).expanduser() if "drift_token" in settings else "")
-' "$ROOT/config/qf-onboard.toml") || fail "invalid drift token configuration"
+' "${QF_ONBOARD_CONFIG:-$ROOT/config/qf-onboard.toml}") || fail "invalid drift token configuration"
   if [[ -n "$token_file" ]]; then
     [[ -f "$token_file" && -r "$token_file" ]] || fail "drift token missing"
     IFS= read -r GITEA_TOKEN < "$token_file" || :
