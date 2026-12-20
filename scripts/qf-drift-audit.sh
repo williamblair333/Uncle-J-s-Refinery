@@ -60,14 +60,15 @@ alert() {
   local summary prefix="QF drift audit: " suffix="… Log: state/qf-drift-audit.log"
   summary=$(head -n 5 <<<"$1")
   summary=${summary:0:$((1000 - ${#prefix} - ${#suffix}))}
-  (unset GITEA_TOKEN; "${ALERT[@]}" "$prefix$summary$suffix") >/dev/null 2>&1 || true
+  (unset GITEA_TOKEN; "${ALERT[@]}" "$prefix$summary$suffix") >/dev/null 2>&1 ||
+    echo "QF drift audit: alert delivery failed: $summary" >&2
 }
 
 fail() {
   mkdir -p "$ROOT/state" && printf '%s FAIL findings=0 runners_added=0 runners_removed=0 errors=1\n' \
     "$(date '+%FT%T%:z')" >> "$LOG"
   show_report "$1"
-  if (( $# == 1 )); then alert "$1"; fi
+  alert "FAIL: $1"
   exit 1
 }
 
@@ -80,8 +81,19 @@ if (( lock_status == 75 )); then exit 0; fi
 if (( lock_status != 0 )); then fail "audit lock unavailable" "$@"; fi
 
 if [[ ! -v GITEA_TOKEN ]]; then
-  # The store key follows the URL the audit talks to (QF_DRIFT_GITEA, as in qf_drift_audit.py); bill's
-  # gitea.home.arpa entry answers 200 since cred-fqdn (2026-12-18).
+  token_file=$(python3 -I -c '
+import pathlib, sys, tomllib
+config = pathlib.Path(sys.argv[1])
+settings = tomllib.loads(config.read_text()) if config.exists() else {}
+print(pathlib.Path(settings["drift_token"]).expanduser() if "drift_token" in settings else "")
+' "${QF_ONBOARD_CONFIG:-$ROOT/config/qf-onboard.toml}") || fail "invalid drift token configuration"
+  if [[ -n "$token_file" ]]; then
+    [[ -f "$token_file" && -r "$token_file" ]] || fail "drift token missing"
+    IFS= read -r GITEA_TOKEN < "$token_file" || :
+    [[ -n "${GITEA_TOKEN:-}" ]] || fail "drift token missing"
+  fi
+fi
+if [[ ! -v GITEA_TOKEN ]]; then
   gitea=${QF_DRIFT_GITEA:-https://gitea.home.arpa}
   proto=${gitea%%://*}; host=${gitea#*://}; host=${host%%/*}; host=${host##*@}
   GITEA_TOKEN=$(printf 'protocol=%s\nhost=%s\n\n' "$proto" "$host" |
@@ -89,10 +101,14 @@ if [[ ! -v GITEA_TOKEN ]]; then
 fi
 export GITEA_TOKEN
 
-report=$(python3 -E -s "$ROOT/scripts/qf_drift_audit.py" "$@")
+report=$(QF_DRIFT_WRAPPER=1 python3 -E -s "$ROOT/scripts/qf_drift_audit.py" "$@")
 rc=$?
 if [[ -n "$report" ]]; then show_report "$report"; fi
-# Nightly: one alert per NEW finding (at most 10, then a count); persistent drift or an error alerts once.
+if (( rc == 3 )); then
+  alert "FAIL: $report"
+  exit 1
+fi
+# Nightly: one alert per NEW finding (at most 10, then a count).
 if (( rc == 1 && $# == 0 )); then
   new=$(grep '^NEW: ' <<<"$report" || true)
   if [[ -n "$new" ]]; then

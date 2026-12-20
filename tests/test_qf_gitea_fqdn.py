@@ -55,13 +55,26 @@ def test_break_glass_audit_token_key_follows_the_url(tmp_path, url, expected):
 ], ids=["default-name", "override-url", "userinfo"])
 def test_drift_audit_token_key_follows_the_url(tmp_path, url, expected):
     # The real shell script; the fake git only records what credential fill was asked for.
+    config = tmp_path / "onboard.toml"
+    config.touch()
     env = {"PATH": f"{fake_git(tmp_path)}:/usr/bin:/bin", "HOME": str(tmp_path), "CRED_IN": str(tmp_path / "cred-in"),
+           "QF_ONBOARD_CONFIG": str(config),
            "QF_DRIFT_STATE": str(tmp_path / "state"), "QF_DRIFT_ALERT": "true"}
     if url:
         env["QF_DRIFT_GITEA"] = url
     subprocess.run(["bash", str(ROOT / "scripts/qf-drift-audit.sh"), "--check"], env=env,
                    capture_output=True, text=True, timeout=60)
     assert (tmp_path / "cred-in").read_text() == expected
+
+
+def test_drift_audit_missing_configured_token_fails(tmp_path):
+    env = {"PATH": f"{fake_git(tmp_path)}:/usr/bin:/bin", "HOME": str(tmp_path), "CRED_IN": str(tmp_path / "cred-in"),
+           "QF_DRIFT_STATE": str(tmp_path / "state"), "QF_DRIFT_ALERT": "true"}
+    result = subprocess.run(["bash", str(ROOT / "scripts/qf-drift-audit.sh"), "--check"], env=env,
+                            capture_output=True, text=True, timeout=60)
+    assert result.returncode == 1
+    assert "drift token missing" in result.stdout + result.stderr
+    assert not (tmp_path / "cred-in").exists()
 
 
 def test_retired_overrides_are_gone():

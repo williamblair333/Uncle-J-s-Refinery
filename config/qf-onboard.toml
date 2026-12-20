@@ -1,0 +1,14 @@
+cutoff = 2026-07-24T23:59:59Z
+exempt = ["qfmc-probe"]
+archive = [
+  "bin", "campaign-forge", "gurl", "windows-howto-guides", "networking",
+  "ai_foundations", "decatur", "son_of_light", "write_system", "wx_weather",
+  "Bash-Libs", "Kronos-Nationwide", "usb-eth-discovery-forwarding",
+  "world-great-lake", "python_functions", "vba_functions", "simple-help",
+  "PCEP", "SDEV140", "physical_security_project",
+]
+default_tier = "sketch"
+drift_token = "~/.config/quality-framework/drift-token"
+
+[tiers]
+# repo-name = "tool"
