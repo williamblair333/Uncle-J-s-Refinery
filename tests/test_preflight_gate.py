@@ -1,6 +1,7 @@
 """scripts/preflight_gate.py: a trusted repo's declared checks run before matching Bash commands."""
 import io
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -111,6 +112,18 @@ def test_config_above_git_root_is_ignored(tmp_path, capsys):
     inner = outer / "inner"
     (inner / ".git").mkdir(parents=True)
     assert pg.find_config(str(inner)) is None
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root can traverse mode 000 directories")
+def test_find_config_skips_inaccessible_directory(tmp_path):
+    (tmp_path / ".git").mkdir()
+    locked = tmp_path / "locked"
+    locked.mkdir()
+    locked.chmod(0o000)
+    try:
+        assert pg.find_config(str(locked / "child")) is None
+    finally:
+        locked.chmod(0o700)
 
 
 def test_broken_config_denies_every_command(tmp_path, capsys):
