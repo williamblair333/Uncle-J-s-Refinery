@@ -82,10 +82,25 @@ def test_journalctl_incident_blocks_once(checker, tmp_path):
 
 @pytest.mark.parametrize("text", [
     "Run `sudo journalctl`", "```bash\necho hello\n  ! sudo journalctl\n```",
-    "paste what it prints", "PASTE THE OUTPUT", "paste it here", "Run and paste", "Send me the output",
+    "paste what it prints", "PASTE THE OUTPUT", "paste it here", "Send me the output",
+    "run X and paste what it prints", "run this and paste it back here",
+    "run X and paste the result", "run X and paste what you see",
+    "run X and paste the output in your reply",
 ])
 def test_raw_sudo_or_output_request_blocks(checker, tmp_path, text):
     assert checker.decide(hook(tmp_path, [prompt()], text))["decision"] == "block"
+
+
+@pytest.mark.parametrize("text", [
+    "Run and paste",
+    "Generate a token in the web UI and paste it at a hidden prompt",
+    "Generate a token and paste it at the `Paste qf-drift-ro:` prompt",
+    "Generate a token and paste it at the ~/qfonboard hidden prompt",
+    "Copy the value and paste it into the terminal",
+    "Copy and paste the output in the script",
+])
+def test_paste_without_output_request_passes(checker, tmp_path, text):
+    assert checker.decide(hook(tmp_path, [prompt()], text)) is None
 
 
 @pytest.mark.parametrize("text", ["Run `bash ~/qfx3 check`", "the bot log is root-only (needs sudo)"])
