@@ -20,6 +20,11 @@ LOG_NAME = "william-run.log"
 MAX_BYTES = 1_000_000
 _FENCE = re.compile(r"^\s*(```|~~~)")
 _INLINE = re.compile(r"`([^`\n]+)`")
+_RAW_SUDO = re.compile(r"^\s*(?:!\s*)?sudo\s+")
+_OUTPUT_ASK = re.compile(
+    r"\b(?:paste what it prints|paste the output|paste it here|and paste|send me the output)\b",
+    re.IGNORECASE,
+)
 _COMMAND = re.compile(
     r"(?:^|[\s;&|(])(?:sudo\s+(?:-\S+\s+)*)?bash\s+(?:-\S+\s+)*"
     r"((?:~|\$HOME|\$\{HOME\}|/home/[^/\s]+)/[^\s;&|)<>`'\"]+)"
@@ -263,10 +268,15 @@ def decide(hook: dict) -> dict | None:
         if files and _watch_armed(entries):
             files = []
         prs = _unwatched_approvals(text, entries)
-        mechanics = None if os.environ.get("PR_HANDOFF_CHECK") == "off" else _pr_handoff(text)
-        if not files and not prs and not mechanics:
+        check_handoff = os.environ.get("PR_HANDOFF_CHECK") != "off"
+        mechanics = _pr_handoff(text) if check_handoff else None
+        manual_output = check_handoff and (
+            bool(_OUTPUT_ASK.search(" ".join(text.split())))
+            or any(_RAW_SUDO.match(line) for line in _code_spans(text))
+        )
+        if not files and not prs and not mechanics and not manual_output:
             return None
-        _log(hook, files=files, prs=prs, pr_handoff=mechanics)
+        _log(hook, files=files, prs=prs, pr_handoff=mechanics, manual_output=manual_output)
         return {"decision": "block", "reason": "\n".join(
             [f"{name} writes {LOG_NAME}: arm a Monitor on {LOG_NAME} for its === marker "
              "before handing it over." for name in files]
@@ -277,7 +287,10 @@ def decide(hook: dict) -> dict | None:
             + ([f"\"{mechanics}\": open the PR yourself with `python3 $STACK_ROOT/scripts/gitea_pr.py open "
                 "--repo bill/<repo>`; the merge bot merges governed repos. Ask William only for a protected-path "
                 "web Approve plus `bash ~/qfbg <owner>/<repo> <N> --head <sha>`, or a critical-tier Approve; never "
-                "to open, click merge or rebase."] if mechanics else []))}
+                "to open, click merge or rebase."] if mechanics else [])
+            + (["Don't hand William a raw sudo command or ask him to paste output: get it yourself "
+                "(agent worker, DB, logs), or wrap it in a ~/qf* script that writes === markers "
+                "to william-run.log and arm a Monitor on that log."] if manual_output else []))}
     except Exception as error:
         # Fail open, but leave a trace: a silently broken hook brings the old miss back.
         try:
