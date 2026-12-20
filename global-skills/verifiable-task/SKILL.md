@@ -43,3 +43,11 @@ copied from the brief as `brief_echoes`.
 Report what the check measured, not what the helper said: "4,012 rows in, 3,640 out,
 372 merged, 0 phone values fail E.164", not "agy says it's done". If the check didn't run,
 the task isn't done. Say that.
+
+Then record the result. Delegate tools (ask_agy, ask_codex, ask_heretic, ask_openai, the
+local backends) return a `call_id`. After your check runs, call
+`delegate_verdict(call_id, passed, check)`: `passed` is whether the answer was right, `check`
+is a short label such as `pytest tests/x.py`, never the prompt or the answer. The delegate
+log's `ok` only says a reply came back. Verdicts say which helper gets things right, and
+routing can only improve once they exist. If `delegate_verdict` isn't in your tool list, the
+session started before it existed; skip it.
