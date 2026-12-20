@@ -58,7 +58,6 @@ def git(repo, *args, timeout=None, input_bytes=None, allowed=(0,), failure=None)
 def gitea_settings(repo, upstream_repo=None):
     api = os.environ.get("GITEA_API")
     token = os.environ.get("GITEA_TOKEN")
-    fork_repo = None
     if upstream_repo or not api or not token:
         origin_args = ("config", "--get", "remote.origin.url") if upstream_repo else (
             "remote", "get-url", "origin",
@@ -69,7 +68,6 @@ def gitea_settings(repo, upstream_repo=None):
         host = origin.netloc.rsplit("@", 1)[-1]
         slug = origin.path.strip("/").removesuffix(".git")
         if upstream_repo:
-            fork_repo = slug
             slug_pattern = r"[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+"
             if not re.fullmatch(slug_pattern, slug) or not re.fullmatch(slug_pattern, upstream_repo):
                 raise Failure("origin and upstream must identify an owner and repository")
@@ -88,7 +86,7 @@ def gitea_settings(repo, upstream_repo=None):
                           if line.startswith("password=")), "")
             if not token:
                 raise Failure("git credential fill returned no password")
-    return api.rstrip("/"), token, fork_repo
+    return api.rstrip("/"), token
 
 
 def gitea_request(api, token, endpoint, payload=None):
@@ -115,7 +113,7 @@ def pr_url(pr):
     return url
 
 
-def push_lock(repo, content, base, branch, title):
+def push_lock(repo, content, base, branch, title, remote, description=None):
     worktree = Path(tempfile.mkdtemp(prefix="uv-lock-pr-"))
     added = False
     try:
@@ -129,10 +127,11 @@ def push_lock(repo, content, base, branch, title):
             "merge by hand after CI is green.",
             "--", LOCKFILE,
         )
-        git(
-            worktree, "push", "origin", f"HEAD:refs/heads/{branch}",
-            timeout=30, failure="push rejected",
-        )
+        args = [f"HEAD:refs/heads/{branch}"]
+        if description is not None:
+            args = ["HEAD:refs/for/main", "-o", f"topic={branch}", "-o", f"title={title}",
+                    "-o", "description=" + " ".join(description.splitlines())]
+        git(worktree, "push", remote, *args, timeout=30, failure="push rejected")
     finally:
         if added:
             git(repo, "worktree", "remove", "--force", str(worktree))
@@ -140,24 +139,47 @@ def push_lock(repo, content, base, branch, title):
             worktree.rmdir()
 
 
-def open_pr(repo, content, dry_run, base_ref, upstream_repo):
-    api, token, fork_repo = gitea_settings(repo, upstream_repo)
+def find_pr(api, token, upstream_repo, topic=None):
     prs = gitea_request(api, token, "?state=open&limit=50")
     if not isinstance(prs, list):
         raise Failure("invalid Gitea pull request list")
-    pr = next((pr for pr in prs
-               if pr["head"]["ref"].startswith(BRANCH_PREFIX)
-               and (pr.get("base") or {}).get("ref") == "main"
-               and (not fork_repo or
-                    ((pr["head"].get("repo") or {}).get("full_name") or "").casefold()
-                    == fork_repo.casefold())), None)
+    for pr in prs:
+        if (pr.get("base") or {}).get("ref") != "main":
+            continue
+        head = pr["head"]
+        ref = head["ref"]
+        if upstream_repo:
+            slug = (head.get("repo") or {}).get("full_name") or ""
+            if slug.casefold() != upstream_repo.casefold():
+                continue
+            # Gitea reports an AGit PR's head ref as "<pusher>/<topic>", e.g. agent-bot/uv-lock-20261220 (#845).
+            name = ref.rsplit("/", 1)[-1]
+            if re.fullmatch(r"(?:[^/]+/)?uv-lock-\d{8}", ref) and (topic is None or name == topic):
+                return pr
+        elif ref.startswith(BRANCH_PREFIX):
+            return pr
+    return None
+
+
+def open_pr(repo, content, dry_run, base_ref, upstream_repo):
+    api, token = gitea_settings(repo, upstream_repo)
+    pr = find_pr(api, token, upstream_repo)
     today = date.today()
     title = f"chore(deps): uv.lock from auto-maintain {today}"
     branch = pr["head"]["ref"] if pr is not None else f"{BRANCH_PREFIX}{today:%Y%m%d}"
     url = pr_url(pr) if pr is not None else None
-    # A branch can exist without a PR: an earlier run pushed it and then the POST
-    # failed. Build on it, or the retry's sibling commit is rejected as non-fast-forward.
-    base = remote_branch(repo, branch) or base_ref
+    remote = base_ref.split("/", 1)[0]
+    if upstream_repo:
+        branch = branch.rsplit("/", 1)[-1]  # topic: auto/uv-lock-X or agent-bot/uv-lock-X -> uv-lock-X
+        base = base_ref
+        if pr is not None:
+            # AGit topics have no refs/heads branch. Build on the actual PR tip.
+            git(repo, "fetch", "-q", "--refmap=", remote,
+                f"refs/pull/{int(pr['number'])}/head", timeout=30)
+            base = git(repo, "rev-parse", "FETCH_HEAD").stdout.decode().strip()
+    else:
+        # Reuse a branch left behind by a failed POST so retries fast-forward.
+        base = remote_branch(repo, branch) or base_ref
     needs_push = content != git(repo, "show", f"{base}:{LOCKFILE}").stdout
     if pr is not None and not needs_push:
         print(f"OK no lock change vs PR branch {url}")
@@ -170,22 +192,25 @@ def open_pr(repo, content, dry_run, base_ref, upstream_repo):
             print(f"DRY RUN would push {branch} and update {url}")
         return
 
-    if needs_push:
-        push_lock(repo, content, base, branch, title)
-    if pr is not None:
-        print(f"UPDATED {url}")
-        return
-
     body = (
         "This uv.lock update came from the nightly auto-maintain upgrade. "
         "Merge it by hand once CI is green.\n\n"
         "After merge, `uv-lock-pr.py heal` runs during auto-maintain and at "
         "session start. It restores the main checkout's dirty uv.lock so pulls work."
     )
-    head = f"{fork_repo.partition('/')[0]}:{branch}" if fork_repo else branch
-    created = gitea_request(
-        api, token, "", {"title": title, "body": body, "head": head, "base": "main"},
-    )
+    if needs_push:
+        push_lock(repo, content, base, branch, title, remote, body if upstream_repo else None)
+    if pr is not None:
+        print(f"UPDATED {url}")
+        return
+    if upstream_repo:
+        created = find_pr(api, token, upstream_repo, branch)
+        if created is None:
+            raise Failure(f"AGit push succeeded but no open PR found for {branch}")
+    else:
+        created = gitea_request(
+            api, token, "", {"title": title, "body": body, "head": branch, "base": "main"},
+        )
     print(f"OPENED {pr_url(created)}")
 
 
@@ -211,7 +236,12 @@ def run(repo, action, dry_run, upstream_repo=None):
     if not lock_changed(repo):
         print("OK uv.lock clean")
         return
-    base_remote = "upstream" if upstream_repo else "origin"
+    base_remote = "origin"
+    if upstream_repo:
+        origin = git(repo, "config", "--get", "remote.origin.url").stdout.decode().strip()
+        slug = urlsplit(origin).path.strip("/").removesuffix(".git")
+        if slug.casefold() != upstream_repo.casefold():
+            base_remote = "upstream"
     base_ref = f"{base_remote}/main"
     if upstream_repo:
         main_ref = f"+refs/heads/main:refs/remotes/{base_ref}"

@@ -347,7 +347,8 @@ def test_lock_pr_against_another_base_is_ignored(repo, gitea):
     assert gitea["posts"][0][1]["base"] == "main"
 
 
-def test_open_targets_upstream_and_updates_only_its_fork_pr(repo, tmp_path, monkeypatch, capsys):
+@pytest.mark.parametrize("remote", ["upstream", "origin"])
+def test_open_upstream_agit(repo, tmp_path, monkeypatch, capsys, remote):
     root, fork = repo
     upstream = tmp_path / "base.git"
     git(tmp_path, "clone", "--bare", str(fork), str(upstream))
@@ -357,53 +358,71 @@ def test_open_targets_upstream_and_updates_only_its_fork_pr(repo, tmp_path, monk
     # Use the bare fork for transport while keeping the HTTP identity for the API.
     git(root, "config", f"url.{fork}.insteadOf", fork_url)
     git(root, "remote", "add", "upstream", str(upstream))
-    url = "http://example.test/fork-pr"
+    if remote == "origin":
+        origin_url = "https://git.example.test/base/repo.git"
+        git(root, "remote", "set-url", "origin", origin_url)
+        git(root, "config", f"url.{upstream}.insteadOf", origin_url)
+        git(root, "remote", "remove", "upstream")
+    git(upstream, "config", "receive.advertisePushOptions", "true")
+    url = "http://example.test/base/repo/pulls/42"
     pulls = [{
-        "head": {"ref": "auto/uv-lock-other", "repo": {"full_name": "owner/repo"}},
+        "head": {"ref": "agent-bot/uv-lock-20260101", "repo": {"full_name": "owner/repo"}},
         "base": {"ref": "main"},
         "html_url": "http://example.test/other-pr",
     }]
-    posts = []
+    pushes = []
 
     def api_request(api, token, endpoint, payload=None):
         assert api == "https://api.example.test/api/v1/repos/base/repo"
         assert token == TOKEN
-        if payload is None:
-            assert endpoint == "?state=open&limit=50"
-            return pulls
-        assert endpoint == ""
-        posts.append(payload)
-        owner, branch = payload["head"].split(":")
-        pulls.append({
-            "head": {"ref": branch, "repo": {"full_name": f"{owner}/repo"}},
-            "base": {"ref": payload["base"]},
-            "html_url": url,
-        })
-        return {"html_url": url}
+        assert payload is None
+        assert endpoint == "?state=open&limit=50"
+        return pulls
 
     cli = runpy.run_path(str(SCRIPT))["main"]
+    real_git = cli.__globals__["git"]
+
+    def agit(path, *args, **kwargs):
+        if args[0] != "push":
+            return real_git(path, *args, **kwargs)
+        assert args[:3] == ("push", remote, "HEAD:refs/for/main")
+        assert args[3::2] == ("-o", "-o", "-o")
+        topic, title, description = args[4::2]
+        assert topic.startswith("topic=uv-lock-")
+        assert title == "title=" + git(path, "log", "-1", "--format=%s")
+        assert description.startswith("description=This uv.lock update")
+        assert "\n" not in description
+        result = real_git(path, *args, **kwargs)
+        git(upstream, "update-ref", "refs/pull/42/head", "refs/for/main")
+        if not pushes:
+            pulls.append({"number": 42, "html_url": url, "base": {"ref": "main"},
+                          # Real Gitea shape for an AGit PR: "<pusher>/<topic>" (#845: agent-bot/uv-lock-20261220).
+                          "head": {"ref": "agent-bot/" + topic[6:], "repo": {"full_name": "base/repo"}}})
+        else:
+            assert topic == pushes[0]
+        pushes.append(topic)
+        return result
+
+    monkeypatch.setitem(cli.__globals__, "git", agit)
     monkeypatch.setitem(cli.__globals__, "gitea_request", api_request)
     monkeypatch.setenv("GITEA_API", "https://api.example.test/api/v1/repos/agent-bot/repo")
     monkeypatch.setenv("GITEA_TOKEN", TOKEN)
     upstream_args = ["--upstream-repo", "base/repo"]
     monkeypatch.setattr(sys, "argv", [str(SCRIPT), "open", "--repo", str(root), *upstream_args])
 
-    dirty(root, b"fork upgrade\n")
+    dirty(root, b"upgrade\n")
     assert cli() == 0
     assert capsys.readouterr().out.strip() == f"OPENED {url}"
-    [payload] = posts
-    owner, branch = payload["head"].split(":")
-    assert owner == "agent-bot"
-    assert payload["base"] == "main"
-    assert git(fork, "rev-parse", f"{branch}^") == git(upstream, "rev-parse", "main")
-    assert git(upstream, "branch", "--list") == "* main"
-    assert git(fork, "show", f"{branch}:uv.lock") == "fork upgrade"
+    assert git(upstream, "rev-parse", "refs/for/main^") == git(upstream, "rev-parse", "main")
+    assert cli() == 0
+    assert capsys.readouterr().out.strip() == f"OK no lock change vs PR branch {url}"
+    assert len(pushes) == 1
 
-    dirty(root, b"new fork upgrade\n")
+    dirty(root, b"new upgrade\n")
     assert cli() == 0
     assert capsys.readouterr().out.strip() == f"UPDATED {url}"
-    assert len(posts) == 1
-    assert git(fork, "show", f"{branch}:uv.lock") == "new fork upgrade"
+    assert len(pushes) == 2
+    assert git(upstream, "show", "refs/for/main:uv.lock") == "new upgrade"
 
 
 def test_open_without_upstream_uses_existing_repo_and_plain_head(repo, monkeypatch):
