@@ -102,7 +102,27 @@ def final_ask(text: str) -> str | None:
             if BILLS_CALL.search(shown) or LIVE_CHANGE.search(_last_paragraph(_BLOCK.sub(" ", text))):
                 return None
             return shown
-    return None
+    return own_pick_ask(text)
+
+
+# Refinery 2026-12-20: a reply made its recommendation ("(my pick)") and then ended on a question list
+# asking William to confirm it. He: "follow your recommendations... didn't I tell you that already".
+# None of ASK's phrasings matched. A closing paragraph that both recommends and asks is asking him to
+# OK the reply's own pick.
+OWN_PICK = re.compile(
+    r"\(\s*my\s+pick\s*\)|\bmy\s+(?:pick|recommendation|vote)\b|\bi(?:['’]d|\s+would)?\s+recommend\b"
+    r"|\(\s*recommended\s*\)", re.I)
+
+
+def own_pick_ask(text: str) -> str | None:
+    """The closing paragraph, when it both states the reply's own pick and asks a question."""
+    para = _last_paragraph(_MENTION.sub(" ", text))
+    if "?" not in para or not OWN_PICK.search(para):
+        return None
+    kept = _last_paragraph(_BLOCK.sub(" ", text))
+    if BILLS_CALL.search(kept) or LIVE_CHANGE.search(kept):
+        return None
+    return " ".join(kept.split())
 
 
 def _last_paragraph(text: str) -> str:
