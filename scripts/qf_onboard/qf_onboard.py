@@ -16,7 +16,6 @@ import warnings
 from urllib.parse import quote, urlsplit
 
 CONFIG = "config/qf-onboard.toml"
-ACCESS = "/collaborators/qf-merger"
 RULES = "/branch_protections"
 ARCHIVE = {"archived": True}
 
@@ -108,14 +107,20 @@ def classify(api, drift, repo, listed, config):
     path = root + RULES + "/" + quote(branch, safe="")
     rule = api("GET", path, missing=True)
     changes = drift.protection_changes(name, rule or {})
-    access = api("GET", root + ACCESS + "/permission", missing=True)
     steps = []
-    if not access or access["permission"] not in ("write", "admin", "owner"):
-        steps.append(("PUT", root + ACCESS, {"permission": "write"}, access or {}))
+    after_protection = []
+    for user in config["collaborators"]:
+        target = root + "/collaborators/" + quote(user, safe="")
+        access = api("GET", target + "/permission", missing=True)
+        if not access or access["permission"] not in drift.WRITE_PERMISSIONS:
+            # Gitea requires merge-whitelisted users to have write access first.
+            grants = after_protection if user.casefold() == "agent-bot" else steps
+            grants.append(("PUT", target, {"permission": "write"}, access or {}))
     if rule is None:
         steps.append(("POST", root + RULES, dict(changes, rule_name=branch), {}))
     elif changes:
         steps.append(("PATCH", path, changes, rule))
+    steps.extend(after_protection)
     return ("needs-onboard" if steps else "governed"), steps
 
 
@@ -174,7 +179,7 @@ def run(mode, api, drift, config, listed, state):
             journal(current, repo["default_branch"], kind)
             category = "skipped" if kind.startswith("archive skipped") else kind.split()[0]
             counts[category] = counts.get(category, 0) + 1
-            enqueue = kind == "needs-onboard" or (kind == "governed" and current.casefold() not in listed)
+            enqueue = kind in ("needs-onboard", "governed") and current.casefold() not in listed
             if enqueue:
                 tier = config["tiers"].get(current, config["default_tier"])
                 journal(current, "tier PR", tier)
@@ -203,8 +208,7 @@ def run(mode, api, drift, config, listed, state):
                 journal(current, "verified", path)
             if enqueue and mode == "apply":
                 tiers[current] = tier
-                if current.casefold() not in listed:
-                    pending.add(current)
+                pending.add(current)
                 save_manifest(manifest, {"tiers": tiers, "drift_list_add": sorted(pending)})
                 journal(current, "manifest", tier)
             if steps and mode == "apply":

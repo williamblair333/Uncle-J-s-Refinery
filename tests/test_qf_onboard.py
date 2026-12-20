@@ -74,7 +74,9 @@ class Forge:
         self.repos = {name: dict(name=name, default_branch=branch, owner={"login": "bill"}, archived=False)
                       for name, branch in [("new", "trunk"), ("old", "main"), ("listed", "main")]}
         self.rules = {"listed": RULE.copy()}
-        self.access = {"listed": {"permission": "write"}}
+        self.access = {f"/repos/bill/listed/collaborators/{user}": {"permission": "write"}
+                       for user in ("qf-merger", "agent-bot")}
+        self.readbacks = []
         self.writes = []
 
     def __call__(self, method, path, body=None, missing=False):
@@ -87,7 +89,7 @@ class Forge:
         if method != "GET":
             self.writes.append((method, path, body))
             if method == "PUT":
-                self.access[name] = body
+                self.access[path] = body
             elif path == root:
                 repo.update(body)
             else:
@@ -104,7 +106,10 @@ class Forge:
             assert "since=2026-07-24T23%3A59%3A59%2B00%3A00" in path
             return [{}] if "sha=new2" in path else []
         elif path.endswith("/permission"):
-            return self.access.get(name)
+            target = path.removesuffix("/permission")
+            if not missing:
+                self.readbacks.append(target)
+            return self.access.get(target)
         elif path.endswith("/branch_protections/" + repo["default_branch"]):
             return self.rules.get(name)
         else:
@@ -155,7 +160,7 @@ def test_push_whitelist(tmp_path, restricted):
     api = Forge()
     api.repos = {"listed": api.repos["listed"]}
     previous = dict(enable_push=True, enable_push_whitelist=restricted,
-                    push_whitelist_deploy_keys=True, push_whitelist_usernames=["alice"])
+                    push_whitelist_deploy_keys=False, push_whitelist_usernames=["alice"])
     api.rules["listed"].update(previous)
     execute(api, tmp_path)
     if restricted:
@@ -184,6 +189,36 @@ def test_empty_and_archive_summary(tmp_path, capsys):
         "Archive: empty, old"]
 
 
+def test_listed_missing_agent(tmp_path):
+    api = Forge()
+    path = "/repos/bill/listed/collaborators/agent-bot"
+    del api.access[path]
+    assert onboard.classify(api, drift, api.repos["listed"], {"listed"}, CONFIG) == (
+        "needs-onboard", [("PUT", path, {"permission": "write"}, {})])
+    onboard.run("apply", api, drift, CONFIG, {"LISTED"}, tmp_path)
+    assert api.access[path] == {"permission": "write"}
+    manifest = json.loads((tmp_path / "qfonboard-tiers.json").read_text())
+    assert "listed" not in manifest["tiers"]
+    assert "listed" not in manifest["drift_list_add"]
+
+
+def test_patch_verified_before_agent_grant(tmp_path):
+    api = Forge()
+    api.repos = {"listed": api.repos["listed"]}
+    api.access.clear()
+    api.rules["listed"]["merge_whitelist_usernames"] = ["bill"]
+    events = []
+
+    def record(method, path, *args, **kwargs):
+        if method != "GET" or ("/branch_protections/" in path and not kwargs.get("missing")):
+            events.append((method, path.split("/")[-1]))
+        return api(method, path, *args, **kwargs)
+
+    execute(record, tmp_path)
+    assert events == [("PUT", "qf-merger"), ("PATCH", "main"),
+                      ("GET", "main"), ("PUT", "agent-bot")]
+
+
 def test_plan_apply_and_repeat(tmp_path, capsys):
     api = Forge()
     execute(api, tmp_path, "plan")
@@ -197,7 +232,9 @@ def test_plan_apply_and_repeat(tmp_path, capsys):
     assert api.writes == [
         ("PUT", "/repos/bill/new/collaborators/qf-merger", {"permission": "write"}),
         ("POST", "/repos/bill/new/branch_protections", dict(RULE, rule_name="trunk")),
+        ("PUT", "/repos/bill/new/collaborators/agent-bot", {"permission": "write"}),
         ("PATCH", "/repos/bill/old", {"archived": True})]
+    assert api.readbacks == [path for method, path, _ in api.writes if method == "PUT"]
     manifest = tmp_path / "qfonboard-tiers.json"
     expected = {"tiers": {"new": "tool"}, "drift_list_add": ["new"]}
     assert json.loads(manifest.read_text()) == expected
@@ -260,6 +297,7 @@ def test_readback_failure_stops_before_archive(tmp_path):
     with pytest.raises(RuntimeError, match="readback"):
         execute(drop_user, tmp_path)
     assert not api.repos["old"]["archived"]
+    assert "/repos/bill/new/collaborators/agent-bot" not in api.access
 
 
 def test_wrapper_keeps_checkout_guards(tmp_path):

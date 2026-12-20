@@ -1,0 +1,1 @@
+- Onboarding grants write access to qf-merger and agent-bot on active governed repos. Drift discovery flags missing agent-bot access and checks protection on the default branch, including `skillforge-v04`.
