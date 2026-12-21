@@ -15,7 +15,7 @@ resolve_write_path() {
 references_guard_switch() {
   local remaining=$1 raw word path switch_dir quote char i
   local token_re="^([^[:space:];|&()<>'\"\\\\]+|'[^']*'|\"([^\"\\\\]|\\\\.)*\"|\\\\.)+"
-  switch_dir=$(realpath -m -- "$HOME/.config/uj-guards/disabled") || return 1
+  switch_dir=$(realpath -m -- "$HOME/.config/uj-guards/disabled" 2>/dev/null) || fail_closed "cannot resolve guard switches"
   while [[ -n "$remaining" ]]; do
     if [[ ! "$remaining" =~ $token_re ]]; then
       remaining=${remaining:1}
@@ -98,6 +98,34 @@ wrote=0
 # clearance_target: a target is the pre-mortem clearance file, which no clearance covers.
 clearance_target=0
 
+# Match the destination even when no token exists to expand a glob against.
+clearance_destination() {
+  local pattern example="$write_tmp/premortem-cleared-${SESSION_ID:-session}"
+  pattern=$(resolve_write_path "$1") || fail_closed "cannot resolve destination"
+  # shellcheck disable=SC2053
+  [[ "$pattern" == "$write_tmp"/premortem-cleared-* || "$example" == $pattern ]]
+}
+
+# Only treat computed names as writes when the text also shows a write operation.
+computed_clearance_write() {
+  local text joined statement
+  text=$(printf '%s' "$1" | tr -d "\042\047\134") || fail_closed "cannot normalize command"
+  if [[ "$text" =~ (base64|base32)[[:space:]][^\|]*(-d|--decode|-D)[^\|]*\|[[:space:]]*(/[^[:space:]]*/)?(ba|da|z|k)?sh([[:space:]\;]|$) ]]; then
+    return 0
+  fi
+  [[ "$text" =~ printf[[:space:]]+-v|python[0-9.]*[[:space:]] ]] || return 1
+  joined=$(printf '%s' "$text" | tr -d '+,[:space:]') || fail_closed "cannot inspect computed name"
+  [[ "$text" =~ (\>|(tee|touch|mv|cp|ln|install|dd)[[:space:]]|open\(.*,[[:space:]]*[wax]|write_(text|bytes)\() ]] || return 1
+  [[ "$joined" == *premortem-cleared-* && "$1" != *premortem-cleared-* ]] && return 0
+  # printf format substitutions can reverse the order of the name fragments.
+  while IFS= read -r statement; do
+    [[ "$statement" =~ printf[[:space:]]+-v(.*) ]] || continue
+    statement=${BASH_REMATCH[1]}
+    [[ "$statement" == *premortem* && "$statement" == *cleared* ]] && return 0
+  done <<< "${text//[;|&]/$'\n'}"
+  return 1
+}
+
 # Record one link: $1 the link's path as written, $2 its resolved target.
 add_link() {
   local entry=$1 parent
@@ -150,6 +178,9 @@ parse_links() {
     if [[ -n "$write_home" && "$word" =~ ^\$(HOME|\{HOME\})(/.*)?$ ]]; then
       word="$write_home${BASH_REMATCH[2]}"
     fi
+    if (( ! $# )) && [[ -z "$dir" ]] && clearance_destination "$word"; then
+      clearance_target=1
+    fi
     [[ "$word" != *['$`*?[]{}']* && "$word" != *[[:cntrl:]]* && -n "$word" ]] || return 1
     files+=("$word")
   done
@@ -176,6 +207,7 @@ parse_links() {
     [[ -z "$dir" ]] || link="${dir%/}/${src##*/}"
     link=${link/#\~\//$write_home/}
     [[ "$link" == /* ]] || link="$write_cwd/$link"
+    clearance_destination "$link" && clearance_target=1
     base=$write_cwd
     # A relative symlink target is read from the link's own directory.
     (( symbolic && ! relative )) && base=${link%/*}
@@ -325,6 +357,12 @@ finish_write_segment() {
       case $? in 4) return 4 ;; 0) ;; *) complete=0 ;; esac ;;
   esac
   (( ${#targets[@]} )) && wrote=1
+  for word in "${targets[@]}"; do
+    if [[ "$word" == *['*?[']* || "$word" == *premortem-cleared-* ]] && clearance_destination "$word"; then
+      clearance_target=1
+      return 4
+    fi
+  done
   for word in "${targets[@]}"; do
     [[ "$word" != *['$`*?[]{}']* && "$word" != *[[:cntrl:]]* && -n "$word" ]] || return 2
     classify_write_target "$word"
@@ -668,6 +706,11 @@ command_write_targets() {
         case "$word" in of=*) targets+=("${word#of=}") ;; *=*) ;; *) return 1 ;; esac
       done ;;
     cp|mv|install|rsync)
+      # Inspect the final operand even if an unfamiliar option stops parsing.
+      if (( $# >= 2 )) && clearance_destination "${!#}"; then
+        clearance_target=1
+        return 4
+      fi
       while (( $# )); do
         word=$1
         shift
@@ -777,6 +820,7 @@ scan_write_targets() {
   local -a args=() raw_args=() targets=() temporary_dirs=()
   local -A bindings=()
   local token_re="^('[^']*'|\"[^\"]*\"|[^\"'[:space:];&|<>()]+)"
+  local dd_output_re="^of=('[^']*'|\"[^\"]*\")"
   local operator_re='^(&>>?|>>|>\||>&|>|<<-|<<|<|&&|\|\||[;|&])'
   local boundary_re='^([[:space:];&|<>]|$)'
   local assignment_re="^([a-zA-Z_][a-zA-Z0-9_]*)=('[^']*'|\"[^\"]*\"|[^\"'[:space:];&|<>()]+)"
@@ -898,10 +942,19 @@ scan_write_targets() {
           [[ "$stripped_heredoc" == 1 && "${args[0]-}" == cat && "$raw" =~ ^(\'[a-zA-Z_][a-zA-Z0-9_]*\'|\"[a-zA-Z_][a-zA-Z0-9_]*\")$ ]] || return 1 ;;
         '>'*|'&>'*)
           if [[ "$op" == '>&' && ( "$raw" =~ ^[0-9]+$ || "$raw" == - ) ]]; then continue; fi
-          write_context_word "$raw" || return 2
+          if ! write_context_word "$raw"; then
+            [[ "$raw" == *['*?[']* ]] && clearance_destination "$raw" && { clearance_target=1; return 4; }
+            return 2
+          fi
           targets+=("$REPLY") ;;
         *) return 1 ;;
       esac
+    elif [[ "${args[0]-}" == dd && "$remaining" =~ $dd_output_re ]]; then
+      raw=${BASH_REMATCH[1]}
+      remaining=${remaining:${#BASH_REMATCH[0]}}
+      [[ "$remaining" =~ $boundary_re ]] && write_context_word "$raw" || return 2
+      args+=("of=$REPLY")
+      raw_args+=("of=$raw")
     elif [[ "$remaining" =~ $token_re ]]; then
       raw=${BASH_REMATCH[1]}
       remaining=${remaining:${#raw}}

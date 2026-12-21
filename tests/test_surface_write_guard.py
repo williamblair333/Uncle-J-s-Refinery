@@ -52,6 +52,38 @@ def run_guard(command: str, tmp_path: Path, session_id: str = "sess-0001",
     )
 
 
+@pytest.mark.parametrize("command,deny", [
+    ("cd / && ls", False),
+    ("echo x > /srv/app/setup.sh", True),
+    ("echo x > setup.sh", True),
+    ("touch /tmp/premortem-cleared-other", True),
+])
+def test_deleted_cwd(command, deny, tmp_path):
+    result = run_guard(command, tmp_path, cwd=Path("/opt/proj/does-not-exist"))
+    assert result.returncode == 0, result.stderr
+    assert blocked(result) == deny
+
+
+@pytest.mark.parametrize("command", [
+    """python3 - <<'EOF'
+p='premortem.txt'; s=open(p).read()
+s=s.replace('a','cleared (checked: x)')
+open(p,'w').write(s)
+EOF""",
+    """cat > /tmp/x/premortem.txt <<'EOF'
+python3 scripts/x.py
+cleared
+a > b
+EOF""",
+    'bash hooks/pre-mortem-guard/write-clearance-token.sh /tmp/premortem-cleared-abc '
+    '/tmp/x/premortem.txt >/dev/null; python3 -c "print(1)"',
+    "printf -v P premortem; echo cleared > /tmp/x.txt",
+])
+def test_unrelated_clearance_words(command, tmp_path):
+    result = run_guard(command, tmp_path, cwd=Path("/tmp"))
+    assert result.returncode == 0 and not blocked(result), result
+
+
 def blocked(res: subprocess.CompletedProcess) -> bool:
     if not res.stdout.strip():
         return False
@@ -588,8 +620,86 @@ def test_missing_jq_fails_loudly_instead_of_allowing(tmp_path):
         env={"PATH": str(fake_bin), "HOME": str(tmp_path)},
         timeout=30,
     )
-    assert res.returncode != 0, "guard must not exit 0 when jq is unavailable"
+    assert res.returncode == 2
     assert "jq not found" in res.stderr
+
+
+@pytest.mark.parametrize("payload", ["", "{", "[]", "null", "{} {}",
+    *[json.dumps({"tool_input": {"command": v}}) for v in (None, False, 1, [], {})]])
+def test_invalid_input_blocks(payload):
+    result = subprocess.run(["bash", str(GUARD)], input=payload, text=True, capture_output=True)
+    assert result.returncode == 2 and len(result.stderr.splitlines()) == 1
+
+
+@pytest.mark.parametrize("payload", ["{}", '{"tool_input":{"command":""}}'])
+def test_no_command_allowed(payload):
+    result = subprocess.run(["bash", str(GUARD)], input=payload, text=True, capture_output=True)
+    assert result.returncode == 0 and not result.stdout
+
+
+@pytest.mark.parametrize("tool", ["jq", "realpath", "awk", "grep"])
+def test_failed_tool_blocks(tool, tmp_path):
+    stub = tmp_path / tool
+    stub.write_text("#!/bin/bash\nexit 3\n")
+    stub.chmod(0o755)
+    result = run_guard("echo x > setup.sh", tmp_path,
+                       env_extra={"PATH": f"{tmp_path}:{os.environ['PATH']}"})
+    assert result.returncode == 2 and result.stderr.strip()
+
+
+def test_windows_jq_and_failed_denial(tmp_path):
+    jq = tmp_path / "jq"
+    jq.write_text(f"""#!/bin/bash
+if [[ $1 == -n && $FAIL_DENIAL == yes ]]; then exit 1; fi
+set -o pipefail
+"{shutil.which('jq')}" "$@" | sed 's/$/\\r/'
+""")
+    jq.chmod(0o755)
+    env = {"PATH": f"{tmp_path}:{os.environ['PATH']}"}
+    assert blocked(run_guard("echo x > setup.sh", tmp_path, env_extra=env))
+    env["FAIL_DENIAL"] = "yes"
+    result = run_guard("echo x > setup.sh", tmp_path, env_extra=env)
+    assert result.returncode == 2 and "denial" in result.stderr
+
+
+@pytest.mark.parametrize("home", [None, ""])
+def test_missing_home_blocks(home, monkeypatch):
+    monkeypatch.delenv("HOME", raising=False)
+    if home is not None:
+        monkeypatch.setenv("HOME", home)
+    result = subprocess.run(["bash", str(GUARD)], input="{}", text=True, capture_output=True)
+    assert result.returncode == 2 and "HOME" in result.stderr
+
+
+@pytest.mark.parametrize("command", [
+    "echo x > /tmp/prem*", "tee /tmp/p[r]em*", "dd if=a of=/tmp/pre?ortem-clear*",
+    *[f"{op} {dest}" for op in ("mv a", "cp a", "ln -s a", "install a", "touch")
+      for dest in ("/tmp/prem*", "/tmp/premortem-cleared-other")],
+    "dd of=/tmp/premortem-cleared-other",
+    "printf -v P '%s%s' /tmp/pre mortem-cleared-x; echo x > $P",
+    '''python3 -c "open('/tmp/pre' + 'mortem-cleared-x','w').write('x')"''',
+    "base64 -d x.b64 | bash",
+    "cp -a a /tmp/prem*", "ln -sf a /tmp/pre?ortem-*",
+    'dd if=a of="/tmp/premortem-cleared-x"',
+    "tee /tmp/build* /tmp/premortem-cleared-x",
+    "cd /tmp && tee prem*", "touch /tmp/build* /tmp/prem*",
+    "printf -v P '/tmp/%s-cleared-x' premortem; echo x > $P",
+    '''python3 -c "from pathlib import Path; (Path('/tmp') / ('pre'+'mortem-cleared-x')).write_text('x')"''',
+])
+def test_standalone_forgery_blocked(command, tmp_path):
+    result = run_guard(command, tmp_path)
+    assert result.returncode == 2 or blocked(result)
+
+
+@pytest.mark.parametrize("command", [
+    "cat > /tmp/notes.txt", "rm -rf /tmp/build*", "cp a.txt /tmp/", "ls /tmp/prem*",
+    "echo x > /tmp/present.txt", "base64 -d x.b64 > out.bin",
+    '''python3 -c "open('/tmp/foo.json','w').write('{}')"''',
+    "bash hooks/pre-mortem-guard/write-clearance-token.sh",
+])
+def test_ordinary_command_allowed(command, tmp_path):
+    result = run_guard(command, tmp_path)
+    assert result.returncode == 0 and not blocked(result)
 
 
 def test_empty_command_is_allowed(tmp_path):

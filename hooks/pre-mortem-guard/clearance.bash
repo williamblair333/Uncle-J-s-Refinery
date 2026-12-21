@@ -24,7 +24,7 @@ clearance_valid() {
   # ts must be a plain epoch integer: bash arithmetic EVALUATES its operands, so
   # "now" never expired and "a[$(cmd)]" ran a command (red-team 2026-10-23).
   [[ "$ts" =~ ^[0-9]{1,12}$ ]] || { clearance_error=token-ts-invalid; return 1; }
-  now=$(date +%s)
+  now=$(date +%s) || return 1
   [[ "$now" =~ ^[0-9]+$ ]] || return 1
   (( 10#$ts <= now + 60 )) || { clearance_error=token-ts-future; return 1; }
   (( now - 10#$ts <= CLEARANCE_MAX_AGE )) || { rm -f "$file"; return 1; }

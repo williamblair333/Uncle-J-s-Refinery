@@ -7,6 +7,10 @@
 # FAIL CLOSED: parse errors → deny (never fall back to "unknown")
 # Missing jq makes the guard fail closed with a blocking PreToolUse exit 2.
 set -uo pipefail
+fail_closed() { echo "edit-surface-guard: $1" >&2; exit 2; }
+[[ -n "${HOME:-}" ]] || fail_closed "HOME is unset or empty"
+# Unexpected shell failures (including nounset) must block PreToolUse.
+trap 'case $? in 0|2) ;; *) fail_closed "unexpected guard failure" ;; esac' EXIT
 
 # See grep-guard.sh: projects root is /opt/proj on Linux, /c/opt/proj under MSYS.
 _PROJ_ROOT="${UNCLE_J_PROJ_ROOT:-}"
@@ -42,7 +46,7 @@ emit_deny() {
 }
 
 if ! INPUT=$(cat) || ! input_type=$(jq -e 'type=="object"' <<< "$INPUT" 2>/dev/null) \
-    || [[ "$input_type" != true ]]; then
+    || [[ "${input_type%$'\r'}" != true ]]; then
   echo "edit-surface-guard: cannot validate input as a single JSON object with jq" >&2
   exit 2
 fi
@@ -51,6 +55,8 @@ if ! FILE_PATH=$(jq -r '.tool_input.file_path // .tool_input.notebook_path // em
   echo "edit-surface-guard: jq failed to read input fields" >&2
   exit 2
 fi
+FILE_PATH=${FILE_PATH%$'\r'}
+SESSION_ID=${SESSION_ID%$'\r'}
 BYPASS_FILE="${BYPASS_PREFIX}-${SESSION_ID}"
 
 # >>> hook_log_append — keep byte-identical in every hook that writes hook-blocks.log
@@ -115,16 +121,13 @@ fi
 #     command entry point), *.service / *.timer (systemd: scheduled tasks).
 #   * extensions compare case-insensitively (`deploy.SH` is still a script).
 # Resolve the installed hook symlink to locate the shared rule in the checkout.
-guard_path=$(realpath -- "${BASH_SOURCE[0]}" 2>/dev/null) || guard_path=""
-is_test_module() { return 1; }
-if [[ -n "$guard_path" && -r "${guard_path%/*}/test-module.bash" ]]; then
-  source "${guard_path%/*}/test-module.bash"
-fi
+guard_path=$(realpath -- "${BASH_SOURCE[0]}" 2>/dev/null) || fail_closed "cannot locate guard"
+source "${guard_path%/*}/test-module.bash" 2>/dev/null || fail_closed "cannot load test-module.bash"
 
 is_surface() {
   local f="$1" b
   f="${f,,}"                    # lower-case: extension/name checks are case-blind
-  b="$(basename "$f")"
+  b=${f##*/}
   [[ "$b" == .mcp.json ]]       && return 0
   [[ "$b" == settings.local.json ]] && return 0
   [[ "$b" == justfile || "$b" == .justfile ]] && return 0
@@ -158,13 +161,15 @@ case "$_target" in
   '~/'*) _target="$HOME/${_target:2}" ;;
   /*) ;;
   *)
-    _cwd=$(jq -r '.cwd // empty' <<< "$INPUT")
+    _cwd=$(jq -r '.cwd // empty' <<< "$INPUT" 2>/dev/null) || fail_closed "cannot read cwd"
+    _cwd=${_cwd%$'\r'}
+    [[ -n "${_cwd:-${PWD:-}}" ]] || fail_closed "cannot determine cwd"
     _target="${_cwd:-$PWD}/$_target"
     ;;
 esac
-_resolved=$(realpath -m -- "$_target" 2>/dev/null) || _resolved=""
+_resolved=$(realpath -m -- "$_target" 2>/dev/null) || fail_closed "cannot resolve path"
 
-_switch_dir=$(realpath -m -- "$HOME/.config/uj-guards/disabled" 2>/dev/null) || _switch_dir=""
+_switch_dir=$(realpath -m -- "$HOME/.config/uj-guards/disabled" 2>/dev/null) || fail_closed "cannot resolve path"
 if [[ -n "$_switch_dir" && ( "$_resolved" == "$_switch_dir" || "$_resolved" == "$_switch_dir/"* ) ]]; then
   log_entry "BLOCKED guard-switch-write file=$FILE_PATH session=$SESSION_ID"
   emit_deny "BLOCKED: Direct write to the guard off-switch directory."
@@ -201,7 +206,7 @@ fi
 clearance_error=""
 clearance_valid() { return 1; }
 _clearance_lib="${guard_path%/*}/../pre-mortem-guard/clearance.bash"
-[[ -n "$guard_path" && -r "$_clearance_lib" ]] && source "$_clearance_lib"
+source "$_clearance_lib" 2>/dev/null || fail_closed "cannot load clearance.bash"
 
 if clearance_valid "$SESSION_ID"; then
   log_entry "ALLOWED edit-surface-guard file=$FILE_PATH session=$SESSION_ID"
@@ -210,7 +215,7 @@ fi
 
 log_entry "BLOCKED edit-surface-guard${clearance_error:+ $clearance_error} file=$FILE_PATH session=$SESSION_ID"
 
-REASON="PRE-MORTEM REQUIRED before editing: $(basename "$FILE_PATH")
+REASON="PRE-MORTEM REQUIRED before editing: ${FILE_PATH##*/}
 
 Surface matched: $FILE_PATH
 

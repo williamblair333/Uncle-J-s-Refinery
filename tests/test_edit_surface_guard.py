@@ -23,9 +23,26 @@ GUARD = REPO_ROOT / "hooks" / "discipline" / "edit-surface-guard.sh"
 SESSION = "test-edit-surface-no-token"
 
 
-def denied(file_path: str, tmp_path: Path) -> bool:
+@pytest.mark.parametrize("home", [None, ""])
+def test_missing_home_blocks(home, monkeypatch):
+    monkeypatch.delenv("HOME", raising=False)
+    if home is not None:
+        monkeypatch.setenv("HOME", home)
+    result = subprocess.run(["bash", str(GUARD)], input="{}", text=True, capture_output=True)
+    assert result.returncode == 2 and "HOME" in result.stderr
+
+
+def test_deleted_cwd_absolute_paths(tmp_path):
+    cwd = "/opt/proj/does-not-exist"
+    assert not denied("/tmp/x/notes.txt", tmp_path, cwd=cwd)
+    assert denied("/srv/app/setup.sh", tmp_path, cwd=cwd)
+
+
+def denied(file_path: str, tmp_path: Path, *, cwd=None) -> bool:
     payload = {"tool_name": "Write", "tool_input": {"file_path": file_path, "content": "x"},
                "session_id": SESSION}
+    if cwd is not None:
+        payload["cwd"] = cwd
     env = {**os.environ, "UNCLE_J_PROJ_ROOT": str(tmp_path / "noproj")}
     r = subprocess.run(["bash", str(GUARD)], input=json.dumps(payload),
                        capture_output=True, text=True, env=env, timeout=30)

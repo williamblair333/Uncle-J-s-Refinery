@@ -22,33 +22,45 @@
 
 set -uo pipefail
 
-# jq is required. Without it the parse below yields an empty CMD and the guard
-# exits 0 — allowing every command it exists to screen. Fail loudly instead.
-# (PreToolUse blocks on exit 2; exit 1 surfaces the error without trapping the
-# call. Same posture as grep-guard.sh.)
-if ! command -v jq >/dev/null 2>&1; then
-  echo "surface-write-guard: jq not found on PATH — guard cannot evaluate commands" >&2
-  exit 1
-fi
+fail_closed() { echo "surface-write-guard: $1" >&2; exit 2; }
+[[ -n "${HOME:-}" ]] || fail_closed "HOME is unset or empty"
+command -v jq >/dev/null || fail_closed "jq not found on PATH"
 
-INPUT=$(cat)
-CMD=$(echo "$INPUT" | jq -r '.tool_input.command // empty' 2>/dev/null || echo "")
+# Unexpected shell failures (including nounset) must block PreToolUse.
+trap 'case $? in 0|2) ;; *) fail_closed "unexpected guard failure" ;; esac' EXIT
+for dependency in tr grep awk sed wc realpath; do
+  command -v "$dependency" >/dev/null || fail_closed "$dependency not found on PATH"
+done
+INPUT=$(cat) || fail_closed "cannot read input"
+CMD=$(jq -ers '
+  if length == 1 and (.[0] | type == "object") then .[0].tool_input
+  else error("expected one object") end
+  | if . == null or (has("command") | not) then ""
+    elif (.command | type) == "string" then .command
+    else error("expected string") end' <<< "$INPUT" 2>/dev/null) ||
+  fail_closed "expected one JSON object with an optional string command"
+CMD=${CMD%$'\r'}
 [[ -z "$CMD" ]] && exit 0
 
 # Off switches are outside the clearance-token workflow.
-stripped=$(printf '%s' "$CMD" | tr -d "\042\047\134")
+stripped=$(printf '%s' "$CMD" | tr -d "\042\047\134") || fail_closed "cannot normalize command"
 if [[ "$stripped" == *uj-guards* ]]; then
   echo "BLOCKED: Bash command references the guard off switches." >&2
   exit 2
 fi
 
-guard_path=$(realpath -- "${BASH_SOURCE[0]}" 2>/dev/null) || exit 2
-source "${guard_path%/*}/write-targets.bash" || exit 2
-write_cwd=$(jq -r '.cwd // empty' <<< "$INPUT")
+guard_path=$(realpath -- "${BASH_SOURCE[0]}" 2>/dev/null) || fail_closed "cannot locate guard"
+source "${guard_path%/*}/write-targets.bash" 2>/dev/null || fail_closed "cannot load write-targets.bash"
+write_cwd=$(jq -r '.cwd // empty' <<< "$INPUT" 2>/dev/null) || fail_closed "cannot read cwd"
+write_cwd=${write_cwd%$'\r'}
+SESSION_ID=$(jq -r '.session_id // "unknown"' <<< "$INPUT" 2>/dev/null) || fail_closed "cannot read session"
+SESSION_ID=${SESSION_ID%$'\r'}
 if [[ -n "$write_cwd" && "$write_cwd" != /* ]] && command -v cygpath >/dev/null 2>&1; then
-  write_cwd=$(cygpath -u "$write_cwd" 2>/dev/null) || write_cwd=""
+  write_cwd=$(cygpath -u "$write_cwd" 2>/dev/null) || write_cwd=/
 fi
-[[ -n "$write_cwd" ]] || write_cwd="$PWD"
+[[ -n "$write_cwd" ]] || write_cwd="${PWD:-}"
+# Keep scanning relative writes even when a deleted worktree requires recovery via cd.
+[[ "$write_cwd" == /* && -d "$write_cwd" ]] || write_cwd=/
 if references_guard_switch "$CMD"; then
   echo "BLOCKED: Bash command references the guard off switches." >&2
   exit 2
@@ -369,30 +381,38 @@ fi
 # legacy patterns miss it), or 1/2/3 (unsupported, unresolvable, or context the scan
 # can't follow: the legacy scan below decides, exactly as before this scan existed).
 target_status=1
+# Standalone installations without the optional test rule grant no test exemptions.
+is_test_module() { return 1; }
 if [[ -r "${guard_path%/*}/../discipline/test-module.bash" ]]; then
-  source "${guard_path%/*}/../discipline/test-module.bash"
-  write_tmp=$(realpath -m -- /tmp 2>/dev/null) || write_tmp=/tmp
-  write_home=""
-  if [[ "${HOME:-}" == /* ]]; then
-    write_home=$(realpath -m -- "$HOME" 2>/dev/null) || write_home=""
+  source "${guard_path%/*}/../discipline/test-module.bash" 2>/dev/null || fail_closed "cannot load test-module.bash"
+fi
+write_tmp=$(realpath -m -- /tmp 2>/dev/null) || fail_closed "cannot resolve /tmp"
+write_home=""
+if [[ "${HOME:-}" == /* ]]; then
+  write_home=$(realpath -m -- "$HOME" 2>/dev/null) || fail_closed "cannot resolve HOME"
+fi
+if [[ -n "$write_tmp" && -n "$write_home" ]]; then
+  scan_write_targets "$TARGET_SCAN"
+  target_status=$?
+  # q88: python reading its program from a heredoc on stdin (`python3 - <<'PY'`) is code, not data:
+  # parse it like `python3 -c` and deny a surface write the line scan can't see.
+  if (( target_status != 4 )); then
+    python_heredoc_status "$CMD"
+    [[ $? == 4 ]] && target_status=4
   fi
-  if [[ "$write_cwd" == /* && -d "$write_cwd" ]]; then
-    scan_write_targets "$TARGET_SCAN"
-    target_status=$?
-    # q88: python reading its program from a heredoc on stdin (`python3 - <<'PY'`) is code, not data:
-    # parse it like `python3 -c` and deny a surface write the line scan can't see.
-    if (( target_status != 4 )); then
-      python_heredoc_status "$CMD"
-      [[ $? == 4 ]] && target_status=4
-    fi
-    # q74: the command links to a surface and the scan stopped before its end, so a
-    # write through that link may be in the part it couldn't read; or it makes a link
-    # the scan can't read (globs, $(...), odd options) and also writes: deny.
-    if (( (surface_link && ! scan_finished) ||
-          (link_unknown && (wrote || ! scan_finished)) )); then
-      target_status=4
-    fi
+  # q74: the command links to a surface and the scan stopped before its end, so a
+  # write through that link may be in the part it couldn't read; or it makes a link
+  # the scan can't read (globs, $(...), odd options) and also writes: deny.
+  if (( (surface_link && ! scan_finished) ||
+        (link_unknown && (wrote || ! scan_finished)) )); then
+    target_status=4
   fi
+else
+  fail_closed "cannot resolve HOME or /tmp"
+fi
+if (( clearance_target )) || computed_clearance_write "$TARGET_SCAN"; then
+  clearance_target=1
+  target_status=4
 fi
 [[ "$target_status" -eq 0 ]] && exit 0
 
@@ -433,23 +453,25 @@ SEGS=$(printf '%s\n' "$SCAN" | awk '
       out = out c
     }
     print out
-  }')
+  }') || fail_closed "cannot split command"
 
 HIT=0
 [[ "$target_status" -eq 4 ]] && HIT=1
-echo "$SCAN" | grep -qE "$REDIR_RE" && HIT=1
-[[ $HIT -eq 0 ]] && printf '%s\n' "$SEGS" | grep -E "$SED_RE" | grep -qE "$SURF_TOKEN_RE" && HIT=1
-[[ $HIT -eq 0 ]] && echo "$SCAN" | grep -qE "$PY_RE" && HIT=1
-[[ $HIT -eq 0 ]] && echo "$SCAN" | grep -qE "$PERL_RE" && HIT=1
-[[ $HIT -eq 0 ]] && echo "$SCAN" | grep -qE "$RUBY_RE" && HIT=1
-[[ $HIT -eq 0 ]] && echo "$SCAN" | grep -qE "$NODE_RE" && HIT=1
-[[ $HIT -eq 0 ]] && echo "$SCAN" | grep -qE "$AWK_RE" && HIT=1
-[[ $HIT -eq 0 ]] && printf '%s\n' "$SEGS" | grep -qE "$CP_RE" && HIT=1
+# Only status 1 means no match. A failed grep cannot authorize a write.
+guard_matches() {
+  grep -qE "$1" <<< "$2" 2>/dev/null && return 0
+  [[ $? == 1 ]] || fail_closed "cannot match write patterns"
+  return 1
+}
+for pattern in "$REDIR_RE" "$PY_RE" "$PERL_RE" "$RUBY_RE" "$NODE_RE" "$AWK_RE"; do
+  guard_matches "$pattern" "$SCAN" && HIT=1
+done
+guard_matches "$CP_RE" "$SEGS" && HIT=1
+sed_segments=$(grep -E "$SED_RE" <<< "$SEGS" 2>/dev/null) ||
+  [[ $? == 1 ]] || fail_closed "cannot inspect sed commands"
+guard_matches "$SURF_TOKEN_RE" "$sed_segments" && HIT=1
 
 [[ $HIT -eq 0 ]] && exit 0
-
-SESSION_ID=$(echo "$INPUT" | jq -r '.session_id // "unknown"' 2>/dev/null || echo "unknown")
-
 # LOG must point at a directory that exists, so pick the root actually present.
 LOG_ROOT=/opt/proj
 for _cand in /opt/proj /c/opt/proj; do
@@ -539,11 +561,13 @@ fi
 
 hook_log_append "$LOG" "$(date '+%Y-%m-%d %H:%M:%S') BLOCKED surface-write-guard${clearance_error:+ $clearance_error} $LOG_TAIL"
 
-jq -n '{
+decision=$(jq -n '{
   "hookSpecificOutput": {
     "hookEventName": "PreToolUse",
     "permissionDecision": "deny",
     "permissionDecisionReason": "BLOCKED: Bash write to surface file detected.\n\nSurface files (scripts, hooks, config) need a pre-mortem first. Run the /pre-mortem skill, then retry this command: the clearance covers Bash, Edit and Write in this session for two hours.\n\nFor a scratch file, use the Write tool with a path under /tmp: that needs no clearance."
   }
-}'
+}') || fail_closed "cannot emit denial"
+[[ -n "$decision" ]] || fail_closed "empty denial"
+(printf '%s\n' "$decision") || fail_closed "cannot print denial"
 exit 0
