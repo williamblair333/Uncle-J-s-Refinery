@@ -63,3 +63,9 @@ pysqlite3 = [
 dev = [
     "pytest>=9.0.3",
 ]
+
+# One full run makes about 167,000 files. By default pytest keeps the last three runs in /tmp, where on 2026-12-21
+# they helped use up every inode. Keep only failed tests' folders, from the last run.
+[tool.pytest.ini_options]
+tmp_path_retention_count = 1
+tmp_path_retention_policy = "failed"

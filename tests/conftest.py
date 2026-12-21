@@ -1,6 +1,7 @@
 """Shared test setup."""
 import os
 import shutil
+import stat
 import tempfile
 from pathlib import Path
 
@@ -27,6 +28,26 @@ _GUARD_DIR = Path(tempfile.mkdtemp(prefix="refinery-test-crontab-guard-"))
 os.environ["PATH"] = f"{_GUARD_DIR}{os.pathsep}{os.environ.get('PATH', '')}"
 CRONTAB_GUARD = _GUARD_DIR / "crontab"
 
+
+def pytest_unconfigure(config):
+    shutil.rmtree(_GUARD_DIR, ignore_errors=True)
+
+
+@pytest.fixture(autouse=True)
+def _deletable_tmp_path(tmp_path):
+    # pytest can't delete a folder it may not write to, so a test that seals one left its files in /tmp for good.
+    # On 2026-12-21 those leftovers helped use up every inode there. Listed first, so it runs after other clean-up.
+    yield
+    if not tmp_path.is_dir():
+        return
+    tmp_path.chmod(0o700)
+    for folder, names, _ in os.walk(tmp_path):
+        for name in names:
+            path = os.path.join(folder, name)
+            mode = os.lstat(path).st_mode
+            if stat.S_ISDIR(mode) and mode & 0o700 != 0o700:
+                os.chmod(path, 0o700)
+
 # An agent session's settings.json points the hooks at its own log and state. Inherited here, every guard a test
 # runs wrote its fake blocks into that live log, and the tests that read the log found nothing (q145, 2026-12-21:
 # 22 failures, 312 fake lines). Dropped at import, before any module copies os.environ.
@@ -52,6 +73,8 @@ def _private_agy_logs(tmp_path_factory, monkeypatch):
     (logs / "src").mkdir()
     monkeypatch.setenv("DELEGATE_AGY_LOG_SRC", str(logs / "src"))
     monkeypatch.setenv("DELEGATE_AGY_LOG_DIR", str(logs / "copies"))
+    yield
+    shutil.rmtree(logs, ignore_errors=True)     # the retention policy only covers tmp_path
 
 
 # Modules whose GPU tests assume no freeplay game session is open on the host.

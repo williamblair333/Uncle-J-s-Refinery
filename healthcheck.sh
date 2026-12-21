@@ -1786,8 +1786,40 @@ else:
         fi
     done
     if [ "$found" -eq 0 ]; then
-        na "host drift: no reports (run python3 scripts/host_report.py on each host)"
+        na "host drift: no reports (on the main PC, run python3 scripts/host_report.py --fetch --collect)"
     fi
+}
+
+# ----- /tmp space: inodes run out before bytes do (advisory only) -------------
+# On 2026-12-21 old test runs used up every inode of a /tmp with 87% of its bytes free: no session could start a
+# command and CI failed in clean-up. The folder count runs only when /tmp is filling up, under a timeout, because
+# counting a million files is the slow part. A /tmp on the root volume is skipped: its numbers are the whole disk's.
+check_tmp_space() {
+    step "/tmp space"
+    local target="" inodes="" bytes="" raw rc top note=""
+    read -r target inodes bytes < <(timeout 2 df --output=target,ipcent,pcent /tmp 2>/dev/null | tail -n1)
+    if [ "$target" != "/tmp" ]; then
+        na "/tmp space: /tmp isn't its own volume here"
+        return
+    fi
+    inodes="${inodes%\%}"; bytes="${bytes%\%}"
+    [[ "$inodes" =~ ^[0-9]+$ ]] || inodes=0      # "-": this filesystem has no inode limit
+    [[ "$bytes" =~ ^[0-9]+$ ]] || bytes=0
+    if [ "$inodes" -lt 80 ] && [ "$bytes" -lt 80 ]; then
+        ok "/tmp: ${inodes}% of inodes and ${bytes}% of bytes used"
+        return
+    fi
+    warn "/tmp is filling up: ${inodes}% of inodes and ${bytes}% of bytes used"
+    raw=$(find /tmp -mindepth 1 -maxdepth 1 -type d -print0 2>/dev/null \
+          | timeout 1.5 du -x --inodes -s --files0-from=- 2>/dev/null)
+    rc=$?
+    top=$(sort -rn <<<"$raw" | head -n3 | awk -F'\t' 'NF > 1 { printf "%s%s (%s files)", s, $2, $1; s = ", " }')
+    case "$rc" in
+        0) ;;
+        124) note=" (stopped counting after 1.5 s, so a larger one may be missing)" ;;
+        *) note=" (folders this account can't read aren't counted)" ;;
+    esac
+    hint "largest folders by file count: ${top:-none counted}$note"
 }
 
 # ===== main =================================================================
@@ -1839,6 +1871,7 @@ check_gpu_mode
 check_ram_revisit
 check_host_drift
 check_login_path
+check_tmp_space
 if [ "$MODE" = "full" ]; then
     check_verify
     check_smoke_hook
