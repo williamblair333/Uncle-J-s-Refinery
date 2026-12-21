@@ -160,6 +160,13 @@ if [[ -f "$EXTRA" ]]; then
             if [[ -n "$lit" ]] && { under "$lit" "$x" || under "$x" "$lit"; }; then blocked=1; fi
         done
         [[ -n "$blocked" ]] && { echo "agy-jail: skipping extra $e: it overlaps a local-only path" >&2; continue; }
+        # --ro-bind-try forgives a missing path, not one in a folder closed to this account: bwrap then
+        # refuses to start at all (the agent account, 2026-12-21). Leave that one out and name it. Only
+        # "Permission denied" counts; a missing path, or any other error, goes to bwrap as before.
+        if ! why="$(LC_ALL=C stat -L -- "$e" 2>&1 >/dev/null)" && [[ "$why" == *": Permission denied" ]]; then
+            echo "agy-jail: skipping extra $e: this account can't look at it (permission denied)" >&2
+            continue
+        fi
         a+=(--ro-bind-try "$e" "$e")
         mounted_src+=("$e") mounted_extras+=("$e")
         if [[ -n "$lit" && "$lit" != "$e" && -d "$e" ]] && under "$lit" "$HOME"; then
