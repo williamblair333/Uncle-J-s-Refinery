@@ -213,21 +213,39 @@ def test_missing_roots(layout, path, denied):
         assert reason is None
 
 
-def test_latency(layout):
+LATENCY_LIMIT_MS = 5
+
+
+def p95_cpu_ms(layout, decide, calls=200):
+    """CPU time, not wall time: a busy CI runner must not fail this, only a slower guard."""
     roots = guard.load_roots(layout[0])
     cases = [(*case, True) for case in DENIES]
     cases.extend((*case, None, False) for case in ALLOWS)
     times = []
-    for index in range(200):
+    for index in range(calls):
         name, inputs, cwd, rule, denied = cases[index % len(cases)]
         call = payload(layout, name, inputs, cwd)
-        started = time.perf_counter()
-        decision = guard.decide(call, roots)
-        times.append((time.perf_counter() - started) * 1000)
+        started = time.process_time()
+        decision = decide(call, roots)
+        times.append((time.process_time() - started) * 1000)
         assert decision[:2] == (denied, rule)
     p95 = sorted(times)[math.ceil(len(times) * 0.95) - 1]
-    print(f"In-process latency (n=200): p50={median(times):.3f} ms p95={p95:.3f} ms")
-    assert p95 < 5
+    print(f"In-process CPU time (n={calls}): p50={median(times):.3f} ms p95={p95:.3f} ms")
+    return p95
+
+
+def test_latency(layout):
+    assert p95_cpu_ms(layout, guard.decide) < LATENCY_LIMIT_MS
+
+
+def test_latency_limit_catches_a_slow_guard(layout):
+    def slowed(call, roots):
+        until = time.process_time() + 0.010
+        while time.process_time() < until:
+            pass
+        return guard.decide(call, roots)
+
+    assert p95_cpu_ms(layout, slowed, calls=40) > LATENCY_LIMIT_MS
 
 
 LAB = "/opt/proj/anatomy-lab"
