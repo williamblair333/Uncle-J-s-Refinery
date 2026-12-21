@@ -47,6 +47,11 @@ PUBLIC_KEY = re.compile(
     r"|sk-ecdsa-sha2-nistp256@openssh\.com)"
     r" ([A-Za-z0-9+/=]+)"
 )
+# Length-prefixed fields in each public key blob, counting the key type itself.
+PUBLIC_KEY_FIELDS = {"ssh-ed25519": 2, "ssh-rsa": 3, "sk-ssh-ed25519@openssh.com": 3,
+                     "sk-ecdsa-sha2-nistp256@openssh.com": 4}
+# One harmless part of an option list: a bare word, or name=value with a short, plain, lower-case value.
+PLAIN_OPTION = re.compile(r"\s*[a-z0-9_.-]{1,23}(=[a-z0-9_.:/-]{0,23})?")
 REPLACEMENT_FIELD = re.compile(r"\{[^{}]*\}")
 # Punctuation that wraps a token inside prose: (token), 'token', "token", token, token; token.
 WRAPPERS = "()[]{}<>\"'`,;:.!?"
@@ -91,12 +96,20 @@ def added_lines(diff):
 
 
 def strip_public_key(match):
-    kind = match[1].encode()
+    # The whole blob must parse as that key type: a secret behind or inside a key header is still scored.
     try:
         blob = base64.b64decode(match[2], validate=True)
     except ValueError:
         return match[0]
-    return "" if blob.startswith(len(kind).to_bytes(4, "big") + kind) else match[0]
+    fields = []
+    while blob:
+        end = 4 + int.from_bytes(blob[:4], "big")
+        if len(blob) < end or end == 4:
+            return match[0]
+        fields.append(blob[4:end])
+        blob = blob[end:]
+    valid = len(fields) == PUBLIC_KEY_FIELDS.get(match[1], 3) and fields[0] == match[1].encode()
+    return "" if valid else match[0]
 
 
 def high_entropy(line):
@@ -116,16 +129,13 @@ def high_entropy(line):
             # f29 (2026-12-12): an f-string or format template is code, not a value. Its {...} replacement
             # fields are dropped from the whole-segment score only; every word, braces stripped, is still
             # scored below, so a token placed inside braces is still found.
-            # q153 (2026-12-21): an option list (a=1,b=2) is several values, so each part is scored, not the whole.
-            # Prose that mentions options stays prose.
-            parts = segment.split(",")
-            options = sum(bool(re.match(r"\s*[\w.-]+=", part)) for part in parts) >= 2
-            if options and not prose and not credential:
-                candidates = parts + [part.partition("=")[2] for part in parts]
-                # A list without spaces would otherwise be scored again as one word.
-                words = [word for part in parts for word in part.split()]
-            else:
-                candidates = [] if prose else [REPLACEMENT_FIELD.sub("", segment)]
+            template = REPLACEMENT_FIELD.sub("", segment)
+            candidates = [] if prose else [template]
+            # q153 (2026-12-21): a list of plain options (net=192.0.2.0/24,model=virtio) isn't one value. Every
+            # part must be plain; one capital, symbol or long value and the whole is scored as before.
+            if (not credential and template.count("=") >= 2
+                    and all(PLAIN_OPTION.fullmatch(part) for part in template.split(","))):
+                candidates, words = [], segment.split(",")
             for word in words:
                 candidates += [word, word.strip(WRAPPERS)]
             if any(random_looking(candidate) for candidate in candidates):

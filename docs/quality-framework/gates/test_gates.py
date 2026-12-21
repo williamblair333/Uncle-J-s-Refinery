@@ -681,6 +681,23 @@ class SecretScanTests(GateTestCase):
         self.assertEqual(self.findings(f'command[index:index + 2] = ["-nic", f"{options}"]'), [])
         self.assertEqual(self.findings(f'password = "{options}"'), ["high entropy"])
 
+    def test_secrets_near_keys_and_options_still_found(self):
+        # Independent review of q153 (2026-12-21): lines a looser first version missed. Built at run time so this
+        # file passes the scanner.
+        token = self.random_token(32)
+        kind, blob = self.public_key().split(" ")
+        hexes = "9f4e2a8c1b7d6e0f3a5c" + "8b2d4e6f1a9c3b7d5e2a"
+        for line in (
+            'DB = "host=prod-db.internal,port=5432,user=svc_billing,' + "pwd=r9X!vK2mQ7pL" + ',zN4wT8bY3cF6"',
+            f'CFG = "env=Prod,host=hooks.acme.io,ver=2,hmac={hexes}"',
+            f'CFG = "env=prod,retries=3,https://hooks.internal.example/v1/notify/{token}"',
+            f'PUB = "{kind} {blob.rstrip("=")}{token}"',
+            f'PUB = "{kind} {blob[:20]}{token}"',
+            f'opts = "a=1,b=2,c={{{token}}}"',
+        ):
+            with self.subTest(line=line[:24]):
+                self.assertEqual(self.findings(line), ["high entropy"])
+
     def test_prose_that_mentions_options_stays_prose(self):
         # Replay over spore's history (2026-12-21): STANDARDS.md evidence lines list settings inside a sentence.
         line = ('evidence: "none; settings to prove: Bootloader=grub-signed, ShimBootloader=signed, '
