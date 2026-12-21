@@ -504,13 +504,46 @@ hook_log_append() {
 # "fired but logged nothing". Same defect fixed in grep-guard.sh by PR #106.
 # tr first, then truncate the now-single line. hook_log_append then strips any other
 # control byte and the UTF-8 fragment `head -c` can leave, and rotates the log.
-hook_log_append "$LOG" "$(date '+%Y-%m-%d %H:%M:%S') BLOCKED surface-write-guard bash-writes-surface cmd=$(printf '%s' "$CMD" | tr '\n\r\t' ' ' | head -c 200) session=$SESSION_ID"
+LOG_TAIL="bash-writes-surface cmd=$(printf '%s' "$CMD" | tr '\n\r\t' ' ' | head -c 200) session=$SESSION_ID"
+
+# (2026-12-21) A session with valid pre-mortem clearance may write surface files from
+# Bash, as edit-surface-guard.sh already lets it from Edit/Write. Clearance never covers
+# the clearance file itself (or a session could extend its own) nor the off switches,
+# which exit above. No clearance.bash → no clearance: stay blocked.
+#
+# may_name_clearance: could this command name the clearance file? The scan stops at the
+# first surface target, so this reads the whole text: the word itself, also when joined
+# from pieces ('/tmp/pre'+'mortem'); a glob or brace word that would match the file; a
+# link the scan couldn't read; and text built by escapes, printf -v or a decoder.
+may_name_clearance() {
+  local joined word file="/tmp/premortem-cleared-$SESSION_ID"
+  (( clearance_target || link_unknown )) && return 0
+  joined=$(printf '%s' "$stripped" | tr -d '+ \t\n')
+  [[ "$joined" == *premortem* ]] && return 0
+  [[ "$CMD" == *"\$'"*\\* || "$CMD" =~ printf[[:space:]]+-v || "$CMD" =~ (base64|base32|xxd|openssl)[[:space:]] ]] && return 0
+  while IFS= read -r word || [[ -n "$word" ]]; do
+    [[ "$word" == *['*?[{']* ]] || continue
+    # Braces: treat {a,b} as "anything". Unquoted right side: match as a glob.
+    word=$(printf '%s' "$word" | sed -E 's/\{[^}]*\}/*/g')
+    # shellcheck disable=SC2053
+    [[ "$file" == $word || ( "$word" == [p*?[]*?* && "${file##*/}" == $word ) ]] && return 0
+  done < <(printf '%s' "$stripped" | tr -s ' \t\n;&|<>()=' '\n')
+  return 1
+}
+clearance_error=""
+if [[ -r "${guard_path%/*}/clearance.bash" ]] && source "${guard_path%/*}/clearance.bash" &&
+   [[ "$SESSION_ID" != unknown ]] && ! may_name_clearance && clearance_valid "$SESSION_ID"; then
+  hook_log_append "$LOG" "$(date '+%Y-%m-%d %H:%M:%S') ALLOWED surface-write-guard $LOG_TAIL"
+  exit 0
+fi
+
+hook_log_append "$LOG" "$(date '+%Y-%m-%d %H:%M:%S') BLOCKED surface-write-guard${clearance_error:+ $clearance_error} $LOG_TAIL"
 
 jq -n '{
   "hookSpecificOutput": {
     "hookEventName": "PreToolUse",
     "permissionDecision": "deny",
-    "permissionDecisionReason": "BLOCKED: Bash write to surface file detected.\n\nThis bypasses the Edit/Write tool guard. Use the Edit or Write Claude tools instead — they enforce the pre-mortem requirement.\n\nIf this is a legitimate authorized operation (e.g., bootstrap security fix), state so explicitly and confirm pre-mortem was completed for this task."
+    "permissionDecisionReason": "BLOCKED: Bash write to surface file detected.\n\nSurface files (scripts, hooks, config) need a pre-mortem first. Run the /pre-mortem skill, then retry this command: the clearance covers Bash, Edit and Write in this session for two hours.\n\nFor a scratch file, use the Write tool with a path under /tmp: that needs no clearance."
   }
 }'
 exit 0

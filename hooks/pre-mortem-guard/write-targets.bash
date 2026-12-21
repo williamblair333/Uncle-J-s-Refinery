@@ -95,6 +95,8 @@ surface_link=0
 scan_finished=0
 link_unknown=0
 wrote=0
+# clearance_target: a target is the pre-mortem clearance file, which no clearance covers.
+clearance_target=0
 
 # Record one link: $1 the link's path as written, $2 its resolved target.
 add_link() {
@@ -248,7 +250,7 @@ classify_one_write_target() {
     case "$parent/" in */hooks/*|*/scripts/*|*/features/*) return 4 ;; esac
   fi
   case "$word:$path" in
-    /tmp/premortem-cleared-*:*|*:"$write_tmp"/premortem-cleared-*) return 4 ;;
+    /tmp/premortem-cleared-*:*|*:"$write_tmp"/premortem-cleared-*) clearance_target=1; return 4 ;;
   esac
   case "$path" in
     "$write_tmp"/?*) return 0 ;;
