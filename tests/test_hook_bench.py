@@ -1,6 +1,7 @@
 """hook_bench: settings parsing, event extraction, fire classification, sandboxing."""
 import json
 import os
+import runpy
 import shutil
 import subprocess
 import sys
@@ -15,6 +16,181 @@ import hook_bench as hb  # noqa: E402
 CFG = {"skip": ["jcodemunch-mcp"], "live_state": {"pr-check.sh": "reads PRs"},
        "leaks_state": {"token-guard.sh": "hardcoded log"},
        "names": {"rm\\s+-": "rm-guard"}}
+
+
+@pytest.fixture(autouse=True)
+def isolated_home(tmp_path, monkeypatch):
+    home = tmp_path / "isolated-home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setattr(hb, "PROJECTS", home / ".claude/projects")
+    monkeypatch.setattr(hb, "SETTINGS", [("global", home / ".claude/settings.json")])
+
+
+@pytest.fixture
+def comparison(tmp_path, monkeypatch):
+    repo = tmp_path / "main"
+    (repo / "hooks").mkdir(parents=True)
+    (repo / "scripts").mkdir()
+    (repo / "hooks/check.sh").write_text("""
+source "$(dirname "$(realpath "$0")")/../scripts/rule.sh" || exit 1
+input=$(cat)
+[[ $input == *crash* && $rule == new ]] && exit 1
+if [[ $input == *"$rule"* || $input == *both* ]]; then
+    echo "$rule" >&2
+    exit 2
+fi
+exit 0
+""")
+    (repo / "scripts/rule.sh").write_text("rule=old")
+    tree = tmp_path / "checkout"
+    for args in (["init", "-q"], ["add", "."],
+                 ["-c", "user.name=test", "-c", "user.email=test@example.org", "commit", "-qm", "old"],
+                 ["worktree", "add", "-q", "--detach", str(tree)]):
+        subprocess.run(["git", *args], cwd=repo, check=True)
+    monkeypatch.setattr(hb, "REPO", tree)
+    (tree / "scripts/rule.sh").write_text("rule=new")
+    link = Path.home() / ".claude/hooks/check.sh"
+    link.parent.mkdir(parents=True)
+    link.symlink_to(repo / "hooks/check.sh")
+    _settings(link.parent.parent, {"PreToolUse": [{"matcher": "Bash", "hooks": [
+        {"command": "bash ~/.claude/hooks/check.sh"}]}]})
+    folder = hb.PROJECTS / "fake"
+    folder.mkdir(parents=True)
+
+    def replay(commands, *args):
+        (folder / "session.jsonl").write_text("\n".join(json.dumps({
+            "type": "assistant", "sessionId": "fake", "cwd": str(tree / "gone"),
+            "message": {"content": [{"type": "tool_use", "name": "Bash",
+                                     "input": {"command": command}}]}})
+            for command in commands))
+        return hb.main(["--against", "HEAD", "--hook", "check.sh", "--json", *args])
+    return replay
+
+
+@pytest.mark.parametrize("form", [
+    "push-guard.sh", "credential-guard.sh", "delegate-trouble.sh",
+    "delegate-trouble.sh --recovered", "action", "invention", "isolated", "home",
+])
+def test_against_installed_commands(comparison, tmp_path, form):
+    import hooks_fail_closed
+
+    base = Path.home() / ".claude"
+    if form.endswith((".sh", "--recovered")):
+        installer = (REPO / "scripts/install-discipline-hooks.sh").read_text()
+        command = next(line.split('"command":"')[1].split('"')[0]
+                       for line in installer.splitlines() if "/discipline/" + form + '"' in line
+                       or "/discipline/" + form + ' ||' in line)
+        name = Path(command.split()[1]).name
+        link = base / "hooks/discipline" / name
+        if name == "push-guard.sh":
+            command = hooks_fail_closed.prefix("push-guard", None) + command
+        body = 'echo "$(realpath "$0"):$1"; exit 2'
+        expected = 1 if "exit 1" in command else 0 if "|| exit 0" in command else 2
+    else:
+        installer = runpy.run_path(str(REPO / "scripts" / (
+            "invention_guard_install.py" if form == "invention" else "action_guard_install.py")))
+        link = installer["link_path"](base)
+        command = installer["command"](base)
+        if form == "isolated":
+            command = command.replace("python3 ", "python3 -I ").replace(str(base), "~/.claude")
+        if form == "home":
+            command = command.replace(str(link), '"$HOME/.claude/hooks/guardrails/action-guard.py"')
+        body = 'import pathlib, sys; print(str(pathlib.Path(__file__).resolve()) + ":" + str(sys.flags.isolated))'
+        expected = 0
+    switch = Path.home() / ".config/uj-guards/disabled" / link.stem
+    switch.parent.mkdir(parents=True)
+    switch.touch()
+    relative = link.relative_to(base)
+    link.parent.mkdir(parents=True, exist_ok=True)
+    link.symlink_to(tmp_path / "main" / relative)
+    for tree in (tmp_path / "main", hb.REPO):
+        (tree / relative).parent.mkdir(parents=True, exist_ok=True)
+        (tree / relative).write_text(body)
+    links = hb.comparison_links(command)
+    with hb.ExitStack() as stack:
+        for tree in (tmp_path / "main", hb.REPO):
+            hook, env = hb.comparison_side(stack, tree, {"command": command}, links, None)
+            result = subprocess.run(["bash", "-c", hook["command"]], env=env,
+                                    text=True, capture_output=True)
+            assert result.returncode == expected
+            arg = "--recovered" if "--recovered" in form else ""
+            if link.suffix == ".py":
+                arg = str(int(form == "isolated"))
+            assert result.stdout.strip() == f"{tree / relative}:{arg}"
+    assert switch.exists()
+
+
+def test_against_checks_all_paths(comparison, tmp_path):
+    command = 'bash ~/.claude/hooks/check.sh; bash "$HOME/.claude/hooks/other.sh"'
+    other = Path.home() / ".claude/hooks/other.sh"
+    other.symlink_to(tmp_path / "main/scripts/rule.sh")
+    assert len(hb.comparison_links(command)) == 2
+    (hb.REPO / "scripts/rule.sh").unlink()
+    with hb.ExitStack() as stack, pytest.raises(ValueError, match="rule.sh missing"):
+        hb.comparison_side(stack, hb.REPO, {"command": command}, hb.comparison_links(command), None)
+    absolute = tmp_path / "main/hooks/check.sh"
+    with pytest.raises(ValueError, match=str(absolute)):
+        hb.comparison_links(f'{command}; bash "{absolute}"')
+    with pytest.raises(ValueError, match="linked"):
+        hb.comparison_links("true")
+
+
+def test_against_realpath_helper(comparison, capsys):
+    assert comparison(["new", "old", "same", "both"]) == 3
+    data = json.loads(capsys.readouterr().out)
+    assert data["events"] == data["missing_cwd"] == 4
+    assert data["newly_blocked"] == data["newly_allowed"] == 1
+    assert data["unchanged"] == data["message_changed"] == 1
+    assert [c["new"] for c in data["changes"]] == ["block", "pass", "block"]
+    assert comparison(["same"]) == 0
+    assert comparison(["crash", "new"]) == 1
+
+
+def test_against_sample(comparison, capsys):
+    def sample(seed):
+        assert comparison([f"new {i}" for i in range(25)], "--max-events", "5",
+                          "--seed", seed, "--jobs", "2") == 3
+        data = json.loads(capsys.readouterr().out)
+        assert data["events"] == 5 and data["omitted"] == 2
+        return data["changes"]
+    assert sample("42") == sample("42") != sample("7")
+
+
+def test_against_bundle_and_text(comparison, tmp_path, capsys):
+    comparison(["new", "old"])
+    capsys.readouterr()
+    bundle = tmp_path / "saved"
+    hb.export_bundle(bundle, projects_root=hb.PROJECTS, repo=tmp_path / "main")
+    assert comparison(["same"], "--from", str(bundle)) == 3
+    assert json.loads(capsys.readouterr().out)["events"] == 2
+    assert hb.main(["--against", "HEAD", "--hook", "check.sh", "--from", str(bundle),
+                    "--samples", "1"]) == 3
+    counts, change = capsys.readouterr().out.splitlines()
+    assert "omitted: 1" in counts
+    assert "pass => block" in change and "Bash: new" in change
+
+
+def test_against_refuses_missing_worktree_script(comparison, capsys):
+    (hb.REPO / "hooks/check.sh").unlink()
+    with pytest.raises(SystemExit) as exc:
+        comparison(["new"])
+    assert exc.value.code == 2 and "missing" in capsys.readouterr().err
+
+
+def test_against_requires_link(comparison, capsys):
+    link = Path.home() / ".claude/hooks/check.sh"
+    link.unlink()
+    link.write_text("exit 0")
+    with pytest.raises(SystemExit) as exc:
+        comparison(["new"])
+    assert exc.value.code == 2 and "link" in capsys.readouterr().err
+
+
+def test_against_requires_hook(capsys):
+    with pytest.raises(SystemExit) as exc:
+        hb.main(["--against", "HEAD"])
+    assert exc.value.code == 2 and "--hook" in capsys.readouterr().err
 
 
 def test_export_dest_must_be_ignored_or_outside_repo(tmp_path):
