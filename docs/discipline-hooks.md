@@ -22,6 +22,10 @@ or wired while the doctor said OK; this check closes that (q116).
   event), or list it in `config/discipline-hooks-unwired.txt` with the reason. `tests/test_doctor_discipline_hooks.py`
   fails until one of the two is done.
 - `CLAUDE_HOME` points both the installer and the check at another `~/.claude` (tests use this).
+- `self-check.sh` counts characters written since its last check, code blocks excluded. It runs at
+  `SELF_CHECK_MIN_CHARS` (1500) after a prompt William typed, and at `SELF_CHECK_WOKEN_MIN_CHARS` (2500) when
+  another session, a notice or a heartbeat woke the turn. `SELF_CHECK=off` turns it off. Set them under `env`
+  in `~/.claude/settings.json`.
 
 ### Verify
 - Terminal: `bash scripts/refinery-doctor.sh --check discipline-hooks` (or `just doctor`) prints `OK  all

@@ -5,7 +5,7 @@ From two weeks of transcripts (2026-12-07 to 12-21). William approved the list o
 1. **Sessions ignore William mid-task:** the `answer-first` hook, this change. After merge, run `scripts/install-discipline-hooks.sh` on each host.
 2. **Sessions run too long:** 80% of usage came from steps with over 200,000 tokens loaded. Save a handoff and restart around there.
 3. **Background notices wake long sessions:** 47% of usage. Let scripts do the watching.
-4. **The self-check runs too often:** 21% of usage; 63% of 1,090 checks found nothing to correct. Narrow when it runs, and keep its known-error cases passing.
+4. **The self-check runs too often:** fixed in its own PR (`changelog.d/2026-12-21-self-check-once.md`): 42% fewer checks in replay, known-error turns caught 11 of 13 (was 10).
 5. **The delegation block:** now a reminder, in its own PR.
 6. **The file-write guard's false blocks:** open. A 200-line parser fix changed 3 of 317 real blocked commands and none of the target cases, so it was dropped. Next idea: let the guard accept the session's pre-mortem clearance, as the edit guard does.
 7. **The code-search guard:** open. Allow small reads, block large ones.
