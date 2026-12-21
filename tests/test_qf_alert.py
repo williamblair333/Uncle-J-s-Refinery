@@ -101,6 +101,27 @@ def test_network_failure_reports_the_curl_code(tmp_path):
     assert (root / "state" / "qf-alert.log").read_text().endswith("\tFAIL\tcurl-7\thello\tvoice=off\n")
 
 
+@pytest.mark.parametrize("arg", ["--help", "-h"])
+def test_an_option_prints_usage_and_sends_nothing(tmp_path, arg):
+    root, rec, env = make(tmp_path)
+    spoken = tmp_path / "spoken"
+    for name in ("qf-voice", "pw-play", "spd-say"):
+        (tmp_path / "bin" / name).write_text(f"#!/bin/sh\ntouch {spoken}\n")
+        (tmp_path / "bin" / name).chmod(0o755)
+    env.update(QF_ALERT_VOICE="1", QF_ALERT_QUIET="off")
+    r = run(env, arg)
+    time.sleep(0.3)      # speech runs in the background
+    assert r.returncode == 2 and r.stdout == "" and r.stderr.startswith("usage: qf-alert.sh")
+    assert not spoken.exists() and not (rec / "argv").exists()
+    assert not (root / "state" / "qf-alert.log").exists()
+
+
+def test_a_dash_inside_the_text_is_sent(tmp_path):
+    _, rec, env = make(tmp_path)
+    assert run(env, "backup --help - done").returncode == 0
+    assert json.loads((rec / "body").read_text())["text"] == "backup --help - done"
+
+
 def test_missing_creds_fail_without_calling_curl(tmp_path):
     root, rec, env = make(tmp_path, env_text="OTHER=1\n")
     r = run(env, "hello")
