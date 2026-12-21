@@ -72,10 +72,11 @@ Steps, each idempotent, all output free of secrets:
    into /etc/systemd/system (0644 root).
 5. Add qf-merger as `write` collaborator on each governed repo.
 6. Branch protection on each governed repo's default branch (not `main`: only with a rule of the branch's own name that
-   has `protected_file_patterns`, else "not applicable"): add `qf-merger` to merge_whitelist_usernames (keep `bill`);
-   for repos whose main has no `.quality/tier` or tier `critical`: required_approvals >= 1 and
-   approvals_whitelist_usernames ["bill"], enable_approvals_whitelist true. Change nothing else (read the rule,
-   PATCH only these fields, print a before/after diff of these fields only).
+   has `protected_file_patterns`, else "not applicable"): turn the merge whitelist on and add `qf-merger` to
+   merge_whitelist_usernames (keep `bill`). Change nothing else: read the rule, PATCH only the fields that differ, and
+   print those before and after. The approval fields are never sent, on any tier (William, 2026-12-18): for critical
+   repos the merge bot itself checks bill's approval on the exact head (qf_merge.py step 4), and
+   `protected_file_patterns` holds protected files. Then read the rule back and fail if an approval field changed.
 7. Real-Gitea protected-file test on `qf-canary/qf-restore-canary` BEFORE enabling the timer: as bill, create a
    branch `qfmc-probe-<stamp>` adding `.quality/qfmc-probe` and open a PR; set required statuses? (no: just call
    merge as qf-merger with head_commit_id) and expect a refusal (non-2xx); then a second probe PR touching
