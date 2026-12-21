@@ -91,7 +91,7 @@ verify:
   run: python3 features/product-quality/first_run_gate.py --check features/product-quality/fixtures/good-project
   expect:
     - stdout_contains: "brief is runnable"
-    - file: /tmp/first-run-gate-check.json
+    - file: /tmp/first-run-gate-check-0.json   # one per user; the container runs as root, uid 0
     - exit_code: 0
   time_target_seconds: 300
 ```

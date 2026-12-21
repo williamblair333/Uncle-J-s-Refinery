@@ -557,7 +557,8 @@ def write_report(project: Path, report: dict) -> Path:
     return out_dir / "report.json"
 
 
-CHECK_OUTPUT = Path("/tmp/first-run-gate-check.json")
+# One file per user: with a shared name, whoever ran --check first locked every other account out (q145, 2026-12-21).
+CHECK_OUTPUT = Path(f"/tmp/first-run-gate-check-{getattr(os, 'getuid', lambda: 0)()}.json")
 
 
 def check_brief(project: Path, as_json: bool = False) -> int:

@@ -10,6 +10,10 @@ _spec = importlib.util.spec_from_file_location(
     "standards_check", REPO / "features" / "product-quality" / "standards_check.py")
 sc = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(sc)
+# The hook and the printed command run plain `python3`, not the venv's.
+needs_host_yaml = pytest.mark.skipif(
+    subprocess.run(["python3", "-c", "import yaml"], capture_output=True).returncode != 0,
+    reason="python3 on PATH can't import yaml (PyYAML)")
 HOOK = REPO / "features" / "product-quality" / "hooks" / "product-md-check.sh"
 
 GOOD = """# Standards — demo
@@ -228,12 +232,14 @@ def _git_project(tmp_path, with_standards, with_product=True):
     return tmp_path
 
 
+@needs_host_yaml
 def test_session_start_hook_prints_gaps_and_never_fails(tmp_path):
     p = _git_project(tmp_path, with_standards=True)
     r = subprocess.run(["bash", str(HOOK)], cwd=p, capture_output=True, text=True)
     assert r.returncode == 0 and "bench-per-system" in r.stdout
 
 
+@needs_host_yaml
 def test_session_start_hook_prints_gaps_without_product_md(tmp_path):
     # mtw2 (2026-10-31): STANDARDS.md but no PRODUCT.md; its gaps must still open the session
     p = _git_project(tmp_path, with_standards=True, with_product=False)
@@ -256,6 +262,7 @@ def test_repo_standards_md_parses_and_validates():
 
 # q63 item 5: the SessionStart notice was ~1 KB in 88% of sessions (#564). It is now one line, with the
 # full list one command away, and that command is in the line itself.
+@needs_host_yaml
 def test_oneline_is_one_line_with_top_three_and_the_full_list_command(tmp_path):
     out = sc.oneline(project(tmp_path))
     assert "\n" not in out

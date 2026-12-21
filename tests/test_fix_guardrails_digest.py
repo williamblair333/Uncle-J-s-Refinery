@@ -39,6 +39,11 @@ def _sandbox(tmp_path):
     return hook
 
 
+def _exempt_upstream(hook):
+    """The installed hook already allows sha256 digests, so the fix has nothing to add."""
+    return "<sha256>" in hook.read_text()
+
+
 def _commit_rc(hook, tmp_path, text):
     repo = tmp_path / "r"
     repo.mkdir(exist_ok=True)
@@ -53,6 +58,10 @@ def _commit_rc(hook, tmp_path, text):
 def test_upstream_blocks_digest_and_fix_allows_it(tmp_path):
     hook = _sandbox(tmp_path)
     pin = f"image: binwiederhier/ntfy@sha256:{HEX}\n"
+    if _exempt_upstream(hook):
+        assert _commit_rc(hook, tmp_path, pin) == 0
+        assert subprocess.run(["bash", str(FIX), "--check", str(hook)]).returncode == 0
+        pytest.skip("installed scan-commit.sh already exempts sha256 digests: no blocking baseline to repair")
     assert _commit_rc(hook, tmp_path, pin) == 2, "baseline: upstream should block a digest"
     assert subprocess.run(["bash", str(FIX), "--check", str(hook)]).returncode == 1
     subprocess.run(["bash", str(FIX), str(hook)], check=True)
@@ -66,5 +75,5 @@ def test_bare_hex_still_blocked_and_fix_idempotent(tmp_path):
     once = hook.read_text()
     subprocess.run(["bash", str(FIX), str(hook)], check=True)
     assert hook.read_text() == once
-    assert once.count("fix-guardrails-digest") == 1
+    assert once.count("fix-guardrails-digest") == (0 if _exempt_upstream(hook) else 1)
     assert _commit_rc(hook, tmp_path, f"token = {HEX}\n") == 2

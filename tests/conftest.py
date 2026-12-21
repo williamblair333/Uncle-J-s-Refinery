@@ -27,6 +27,12 @@ _GUARD_DIR = Path(tempfile.mkdtemp(prefix="refinery-test-crontab-guard-"))
 os.environ["PATH"] = f"{_GUARD_DIR}{os.pathsep}{os.environ.get('PATH', '')}"
 CRONTAB_GUARD = _GUARD_DIR / "crontab"
 
+# An agent session's settings.json points the hooks at its own log and state. Inherited here, every guard a test
+# runs wrote its fake blocks into that live log, and the tests that read the log found nothing (q145, 2026-12-21:
+# 22 failures, 312 fake lines). Dropped at import, before any module copies os.environ.
+for _name in ("UJ_HOOK_LOG", "UJ_HOOK_STATE_DIR", "DELEGATE_LOG_FILE"):
+    os.environ.pop(_name, None)
+
 
 @pytest.fixture(autouse=True)
 def _private_agy_pace(tmp_path, monkeypatch):

@@ -2,6 +2,7 @@
 never leave a half-written or unparsable hook behind."""
 import importlib.util
 import json
+import os
 import random
 import shutil
 from pathlib import Path
@@ -138,10 +139,11 @@ TEMPLATE = ROOT / "claude-code-langfuse-template" / "hooks" / "langfuse_hook.py"
 MAIN_TEMPLATE = Path("/opt/proj/Uncle-J-s-Refinery/claude-code-langfuse-template/hooks/langfuse_hook.py")
 
 
-@pytest.mark.skipif(not (TEMPLATE.exists() or MAIN_TEMPLATE.exists()),
-                    reason="upstream template not cloned on this host")
+# os.access, not Path.exists(): exists() raises when a parent folder is closed to this account.
+@pytest.mark.skipif(not any(os.access(p, os.R_OK) for p in (TEMPLATE, MAIN_TEMPLATE)),
+                    reason=f"upstream template missing or unreadable: {TEMPLATE}, {MAIN_TEMPLATE}")
 def test_real_template_patches_cleanly(tmp_path):
-    src = TEMPLATE if TEMPLATE.exists() else MAIN_TEMPLATE
+    src = TEMPLATE if os.access(TEMPLATE, os.R_OK) else MAIN_TEMPLATE
     hook = tmp_path / "langfuse_hook.py"
     shutil.copy(src, hook)
     assert plh.main([str(hook)]) == 0
