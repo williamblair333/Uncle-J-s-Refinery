@@ -42,11 +42,23 @@ def box(tmp_path):
     return {"home": home, "job": job, "secret": secret, "tmp": tmp_path}
 
 
-def run(box, script, job=None, **env_extra):
+RAN = "JAIL-RAN-7f3a"
+
+
+def proves(r, refused):
+    """"X is not visible" is also true when the jail never started: six of these tests passed that way on the agent
+    account (q145, 2026-12-21). So every run says from inside that it ran, and a refused one that it didn't."""
+    ran = RAN in r.stderr.splitlines()
+    assert ran != refused, f"the jail {'ran, but should have refused' if ran else 'never started'}: {r.stderr}"
+    return r
+
+
+def run(box, script, job=None, refused=False, **env_extra):
     env = {"HOME": str(box["home"]), "PATH": os.environ["PATH"], "TOKEN_IN_PARENT": "abc",
            "DELEGATE_LOCAL_ONLY": "", "AGY_JAIL_EXTRA": "", **env_extra}
-    return subprocess.run([str(JAIL), str(job or box["job"]), "bash", "-c", script],
-                          capture_output=True, text=True, env=env, timeout=60)
+    r = subprocess.run([str(JAIL), str(job or box["job"]), "bash", "-c", f"echo {RAN} >&2\n{script}"],
+                       capture_output=True, text=True, env=env, timeout=60)
+    return proves(r, refused)
 
 
 def git(cwd, *args):
@@ -85,7 +97,7 @@ def test_caller_environment_stays_out(box):
 
 
 def test_a_job_folder_under_local_only_is_refused(box):
-    r = run(box, "echo RAN", DELEGATE_LOCAL_ONLY=str(box["job"]))
+    r = run(box, "echo RAN", refused=True, DELEGATE_LOCAL_ONLY=str(box["job"]))
     assert r.returncode == 126
     assert "local-only" in r.stderr
     assert "RAN" not in r.stdout
@@ -94,7 +106,7 @@ def test_a_job_folder_under_local_only_is_refused(box):
 def test_a_job_folder_inside_a_local_only_repo_is_refused(box):
     inner = box["job"] / "sub"
     inner.mkdir()
-    r = run(box, "echo RAN", job=inner, DELEGATE_LOCAL_ONLY=str(box["job"]))
+    r = run(box, "echo RAN", job=inner, refused=True, DELEGATE_LOCAL_ONLY=str(box["job"]))
     assert r.returncode == 126
     assert "RAN" not in r.stdout
 
@@ -103,25 +115,25 @@ def test_a_git_repo_inside_a_local_only_tree_is_refused_from_a_subfolder(box):
     git(box["job"], "init", "-q")
     inner = box["job"] / "sub"
     inner.mkdir()
-    r = run(box, "echo RAN", job=inner, DELEGATE_LOCAL_ONLY=str(box["job"] / "sub"))
+    r = run(box, "echo RAN", job=inner, refused=True, DELEGATE_LOCAL_ONLY=str(box["job"] / "sub"))
     assert r.returncode == 126
 
 
 def test_home_and_root_are_refused(box):
     for bad in (box["home"], Path("/")):
-        r = run(box, "echo RAN", job=bad)
+        r = run(box, "echo RAN", job=bad, refused=True)
         assert r.returncode == 126, bad
         assert "RAN" not in r.stdout
 
 
 def test_a_home_parent_is_refused(box):
-    r = run(box, "echo RAN", job=box["tmp"])
+    r = run(box, "echo RAN", job=box["tmp"], refused=True)
     assert r.returncode == 126
     assert "RAN" not in r.stdout
 
 
 def test_a_missing_job_folder_is_refused(box):
-    r = run(box, "echo RAN", job=box["tmp"] / "gone")
+    r = run(box, "echo RAN", job=box["tmp"] / "gone", refused=True)
     assert r.returncode != 0
     assert "RAN" not in r.stdout
 
@@ -168,8 +180,9 @@ def run_codex(box, script):
     fake.chmod(0o755)
     env = {"HOME": str(box["home"]), "PATH": os.environ["PATH"], "DELEGATE_LOCAL_ONLY": "",
            "AGY_JAIL_EXTRA": ""}
-    return subprocess.run([str(JAIL), str(box["job"]), str(fake), script],
-                          capture_output=True, text=True, env=env, timeout=60)
+    r = subprocess.run([str(JAIL), str(box["job"]), str(fake), f"echo {RAN} >&2\n{script}"],
+                       capture_output=True, text=True, env=env, timeout=60)
+    return proves(r, refused=False)
 
 
 def test_each_cli_sees_only_its_own_login(box):
@@ -241,6 +254,44 @@ def test_extra_paths_are_read_only_and_never_override_local_only(box):
     assert "skipping extra" in r.stderr
 
 
+@pytest.fixture
+def closed(box):
+    """An extra in a folder this account may not enter, as /opt/proj/partikus is for the agent account."""
+    folder = box["tmp"] / "closed"
+    extra = folder / "tool"
+    extra.mkdir(parents=True)
+    (extra / "code.txt").write_text("CLOSEDFILE")
+    folder.chmod(0)
+    try:
+        os.stat(extra)
+    except PermissionError:
+        yield extra
+    else:
+        pytest.skip("this account can look inside a mode-000 folder (root?)")
+    finally:
+        folder.chmod(0o700)
+
+
+def test_an_extra_this_account_cant_look_at_is_left_out_and_named(box, closed):
+    game = box["tmp"] / "extra"
+    game.mkdir()
+    (game / "game.txt").write_text("GAMEFILE")
+    r = run(box, f"cat {game}/game.txt; ls {closed.parent}; cat {closed}/code.txt; echo \"ro=[$AGY_JAIL_RO]\"; "
+                 f"{SANDBOX_RUN} cat {game}/game.txt", AGY_JAIL_EXTRA=f"{closed}:{game}")
+    assert f"skipping extra {closed}: this account can't look at it" in r.stderr
+    assert r.stdout.count("GAMEFILE") == 2, r.stderr      # the extras after it still mount
+    assert "CLOSEDFILE" not in r.stdout
+    assert str(closed) not in r.stdout.split("ro=[")[1].split("]")[0]
+    assert f"cannot access '{closed.parent}': No such file" in r.stderr   # not even the folder's name appears
+
+
+def test_a_missing_extra_is_still_harmless_and_unmentioned(box):
+    gone = box["tmp"] / "gone"
+    r = run(box, f"[ -e {gone} ] || echo absent", AGY_JAIL_EXTRA=str(gone))
+    assert r.returncode == 0 and "absent" in r.stdout
+    assert str(gone) not in r.stderr
+
+
 # 2026-11-30: agy's settings no longer carry the ** read_file globs (its sandbox refuses them), so
 # the jail's mask is the only thing hiding secret-named files, in extras as well as the job repo.
 @pytest.mark.parametrize("name", [".env", "prod.env", "id_rsa", "aws_creds.json", "deep/my-secret.txt"])
@@ -285,7 +336,8 @@ def test_an_extra_inside_the_job_stays_read_only_under_sandbox_run(box):
 
 def test_sandbox_run_sees_no_extra_the_jail_did_not_mount(box):
     (box["secret"] / "canary.txt").write_text("TOPSECRET")
-    r = run(box, f"AGY_JAIL_RO='{box['secret']}' {SANDBOX_RUN} cat {box['secret']}/canary.txt")
+    r = run(box, f"AGY_JAIL_RO='{box['secret']}' {SANDBOX_RUN} sh -c 'echo inner-ran; cat {box['secret']}/canary.txt'")
+    assert "inner-ran" in r.stdout, r.stderr
     assert "TOPSECRET" not in r.stdout
 
 
@@ -330,7 +382,7 @@ def test_the_scratch_folder_is_writable_and_outlives_the_job(box):
 def test_a_scratch_folder_outside_the_scratch_root_is_refused(box, where):
     bad = {"job_parent": str(box["tmp"]), "secret": str(box["secret"]),
            "dotdot": str(box["home"] / ".cache" / "agy-scratch" / ".." / "uv")}[where]
-    r = run(box, f"touch {bad}/planted", AGY_SCRATCH=bad)
+    r = run(box, f"touch {bad}/planted", refused=True, AGY_SCRATCH=bad)
     assert r.returncode != 0
     assert "scratch" in r.stderr
     assert not (Path(bad) / "planted").exists()
@@ -506,7 +558,7 @@ def test_a_worktree_under_a_path_with_spaces_keeps_its_walls(box):
     r = run(box, f'echo evil > "{hooks}/pre-commit"; git status -s >/dev/null && echo git-ok', job=wt)
     assert "git-ok" in r.stdout, r.stderr
     assert not (hooks / "pre-commit").exists()
-    refused = run(box, "echo RAN", job=wt, DELEGATE_LOCAL_ONLY=str(spaced))
+    refused = run(box, "echo RAN", job=wt, refused=True, DELEGATE_LOCAL_ONLY=str(spaced))
     assert refused.returncode == 126
 
 
@@ -528,7 +580,7 @@ def test_broken_shims_on_path_cant_make_the_walls_fail_open(box):
         (shims / tool).write_text("#!/bin/sh\nexit 1\n")
         (shims / tool).chmod(0o755)
     path = f"{shims}:{os.environ['PATH']}"
-    refused = run(box, "echo RAN", PATH=path, DELEGATE_LOCAL_ONLY=str(box["job"]))
+    refused = run(box, "echo RAN", refused=True, PATH=path, DELEGATE_LOCAL_ONLY=str(box["job"]))
     assert refused.returncode == 126
     assert "RAN" not in refused.stdout
     (box["job"] / "my-secret.txt").write_text("TOPSECRET")

@@ -1,6 +1,7 @@
 # Extra paths agy jobs may read, beyond their own repo (features/antigravity/agy-jail). Read-only.
 # One path per line; ~ is expanded; a path that doesn't exist on this host is harmless; a path that
-# overlaps config/delegate-local-only.txt is skipped. Add more per host with AGY_JAIL_EXTRA.
+# overlaps config/delegate-local-only.txt, or that this account isn't allowed to look at, is skipped with
+# a message. Add more per host with AGY_JAIL_EXTRA.
 # A path written through a link under ~ is also mounted at that link path, showing only the named
 # folder there. Code run through sandbox-run (the python/pytest shims) sees these paths too.
 /opt/proj/partikus/partikus_mcp                                  # the partikus MCP server's code
