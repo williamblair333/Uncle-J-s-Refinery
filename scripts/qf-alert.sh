@@ -35,7 +35,8 @@ fi
 LOG="$ROOT/state/qf-alert.log"
 MAX=4000   # Telegram's limit is 4096 characters
 
-if [ $# -ne 1 ] || [ -z "$1" ]; then echo "usage: qf-alert.sh \"<text>\"" >&2; exit 2; fi
+# An argument starting with "-" is a mistyped option, not a message: `--help` once went to William (2026-12-21, q180).
+if [ $# -ne 1 ] || [ -z "$1" ] || [[ "$1" == -* ]]; then echo "usage: qf-alert.sh \"<text>\"" >&2; exit 2; fi
 text=$1
 [ "${#text}" -le $MAX ] || text="${text:0:$MAX}…"
 
