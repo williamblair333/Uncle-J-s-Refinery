@@ -13,7 +13,8 @@ import pytest
 
 HOOK = os.path.join(os.path.dirname(__file__), "..", "hooks", "discipline", "grep-guard.sh")
 # Denials log to a throwaway root, never the live state/hook-blocks.log.
-ENV = {**os.environ, "UNCLE_J_PROJ_ROOT": tempfile.mkdtemp(prefix="grep-guard-ign-test-")}
+ENV = {**os.environ, "UNCLE_J_PROJ_ROOT": tempfile.mkdtemp(prefix="grep-guard-ign-test-"),
+       "GREP_GUARD_SMALL_READ": "0"}
 
 
 def _decide(cmd, cwd, env=None):

@@ -1054,6 +1054,78 @@ def parse_rg(words, tool):
     return paths, globs, pfiles
 
 
+# ── Small reads (2026-12-21) ──────────────────────────────────────────────────
+LINE_BYTES = 80
+MATCH_LINES = 40                    # what a search of one named file is taken to print
+
+
+def read_estimate(tool, args):
+    """Bytes the tool will print PER FILE, as a string; "" = the whole file. The caller
+    caps it at the file's size. A guess for searches, close for line ranges. An option
+    this doesn't read (a unit suffix, an odd sed address) means the whole file."""
+    num = r"([0-9]{1,9})"
+    lines = None
+    if tool in ("head", "tail"):
+        total, k = 10 * LINE_BYTES, 0
+        while k < len(args):
+            a = args[k]; k += 1
+            if a in ("-n", "-c", "--lines", "--bytes"):
+                a = ("-c" if a in ("-c", "--bytes") else "-n") + (args[k] if k < len(args) else ""); k += 1
+            a = re.sub(r"^--(line|byte)s=", lambda m: "-n" if m[1] == "line" else "-c", a)
+            m = re.match(r"-([nc]?)([+-]?[0-9].*)$", a)
+            if not m:
+                continue
+            # `tail -n +5` and `head -n -5` print most of the file; `tail -n -5` is five lines.
+            v = re.fullmatch((r"-?" if tool == "tail" else "") + num, m[2])
+            if not v:
+                return ""
+            total = int(v[1]) * (1 if m[1] == "c" else LINE_BYTES)
+        return str(total)
+    if tool == "sed":
+        if not any(re.fullmatch(r"-[A-Za-z]*n[A-Za-z]*|--quiet|--silent", a) for a in args):
+            return ""
+        lines = 0
+        words = [a for a in args if not re.fullmatch(r"-[A-Za-z]+|--quiet|--silent", a)]
+        given = [b for a, b in zip(args, args[1:]) if re.fullmatch(r"-[A-Za-z]*e", a)]
+        for part in re.split(r"[;\n]", ";".join(given or words[:1])):
+            m = re.fullmatch(r"\s*" + num + r"(?:,(\+?)" + num + r")?\s*p\s*", part)
+            if m:
+                a, b = int(m[1]), int(m[3] or m[1])
+                lines += b + 1 if m[2] else max(1, b - a + 1)
+            elif re.fullmatch(r"\s*\$p\s*|\s*=\s*", part):
+                lines += 1
+            elif re.fullmatch(r"\s*/.*/I?(,(/.*/I?|\+?[0-9]{1,3}))?\s*p\s*", part):
+                lines += MATCH_LINES
+            elif part.strip():
+                return ""
+    elif tool in ("grep", "egrep", "fgrep", "rg", "ag", "ack"):
+        lines, context, k = MATCH_LINES, 0, 0
+        while k < len(args):
+            a = args[k]; k += 1
+            if a in ("-e", "-f", "--regexp", "--file"):
+                k += 1; continue                 # its value is a pattern, not an option
+            if a == "--":
+                break
+            if a in ("--count", "--files-with-matches", "--files-without-match", "--quiet") or \
+                    re.fullmatch(r"-[A-Za-z]*[clLq][A-Za-z]*", a):
+                return str(LINE_BYTES)
+            m = re.fullmatch(r"-[A-Za-z]*([ABCm])([0-9]*)", a) or re.fullmatch(r"-()([0-9]+)", a) or \
+                re.fullmatch(r"--(after-context|before-context|context|max-count)(?:=([0-9]+))?", a)
+            if not m:
+                continue
+            v = m[2]
+            if not v:
+                v = args[k] if k < len(args) else ""; k += 1
+            if not re.fullmatch(num, v):
+                return ""
+            if m[1] in ("m", "max-count"):
+                lines = int(v)                   # asking for 2,000 matches means expecting them
+            else:
+                context += int(v) * (1 if m[1] in ("A", "B", "after-context", "before-context") else 2)
+        lines *= 1 + context
+    return "" if lines is None else str(lines * LINE_BYTES)
+
+
 # ── Wrappers ──────────────────────────────────────────────────────────────────
 def unwrap(words, cmd_cwds):
     """Strip command-position wrappers. Returns (words, flags, cwds) where flags may
@@ -1297,6 +1369,7 @@ class Analyzer:
         self.records = []
         self.text_all = cmd
         self.path_lists = {}
+        self.est = ""                  # read_estimate() of the tool being judged
 
     def path_list(self, paths, cwds, fallback, unresolved=False):
         paths = set(paths)
@@ -1373,7 +1446,7 @@ class Analyzer:
             if path.startswith(("/", "~")):
                 cwds = {""}
         for c in sorted(cwds):
-            self.records.append((kind, c, "" if path is None else path))
+            self.records.append((kind, c, "" if path is None else path, self.est))
 
     def judge_tool(self, tool, args, cwds, piped_in, flags, dynamic_tool):
         if "xargs" in flags:
@@ -1384,6 +1457,9 @@ class Analyzer:
             self.emit("C", cwds)
             return
         if dynamic_tool:
+            # `$PY -m pytest tests/x.py` runs a module; no read tool takes a name after -m.
+            if len(args) > 1 and args[0] == "-m" and re.fullmatch(r"[A-Za-z_][\w.]*", args[1]):
+                return
             recursive = any(re.fullmatch(r"-[A-Za-z]*[rR][A-Za-z]*|--recursive|--dereference-recursive", a)
                             for a in args)
             for a in args:
@@ -1708,7 +1784,9 @@ class Analyzer:
             elif not static or base(static) in READ_TOOLS:
                 dynamic_tool = True
         if dynamic_tool or b0 in READ_TOOLS:
+            self.est = "" if dynamic_tool else read_estimate(b0, args)
             self.judge_tool(b0, args, cwds, piped_in, flags, dynamic_tool)
+            self.est = ""
         elif b0 == "find":
             self.find_exec(inner, cwds)
         elif b0 in SHELLS:
@@ -1751,7 +1829,7 @@ try:
     seen = set()
     out = []
     for r in a.records:
-        if r not in seen:
+        if r not in seen or r[0] in ("F", "R"):      # reading a file twice costs twice
             seen.add(r)
             out.append("\x1f".join(r))
     sys.stdout.write("\n".join(out) + ("\n" if out else ""))
@@ -1848,6 +1926,37 @@ dir_has_no_source() {
   [[ $(find "$d" -type f 2>/dev/null | head -n 2001 | wc -l) -le 2000 && "$n" -eq 0 ]]
 }
 
+# A blocked call costs the session a whole extra step, which is worth it for a tree
+# search or a big dump and not for `grep -n "def test" one_file.py` (2026-12-21: 275
+# blocks in 15 days, 109 followed by jcodemunch within three calls). So named files may
+# be read while the command's estimated output stays under SMALL_MAX bytes in total.
+# $1 = operand, $2 = bytes per file from read_estimate(), empty = whole file. Anything
+# that isn't an existing regular file, or can't be sized, is not a small read.
+# GREP_GUARD_SMALL_READ=0 turns this off.
+SMALL_MAX="${GREP_GUARD_SMALL_READ:-16000}"
+[[ "$SMALL_MAX" =~ ^[0-9]{1,9}$ ]] || SMALL_MAX=0
+SMALL_TOTAL=0
+small_read() {
+  local tok="$1" est="$2" gm f size files=()
+  (( SMALL_MAX > 0 )) || return 1
+  [[ -z "$est" || "$est" =~ ^[0-9]{1,15}$ ]] || return 1
+  gm=$(glob_matches "$tok") || return 1
+  [[ -n "$gm" ]] || gm=$(abs_of "$tok")
+  [[ -n "$gm" ]] || return 1
+  while IFS= read -r f; do
+    [[ -z "$f" ]] && continue
+    [[ -f "$f" && -r "$f" ]] || return 1
+    files+=("$f")
+  done <<< "$gm"
+  # One wc for the lot; with several files it ends with a total line, which is skipped.
+  size=$(wc -c -- "${files[@]}" 2>/dev/null |
+    awk -v est="$est" -v n="${#files[@]}" 'NR <= n { s = $1 + 0; if (est != "" && est + 0 < s) s = est + 0; t += s }
+      END { if (NR < n) exit 1; printf "%d", t }') || return 1
+  [[ "$size" =~ ^[0-9]+$ ]] || return 1
+  SMALL_TOTAL=$((SMALL_TOTAL + size))
+  (( SMALL_TOTAL <= SMALL_MAX ))
+}
+
 deny=0
 USE_LEGACY=1
 if command -v python3 >/dev/null 2>&1; then
@@ -1860,13 +1969,13 @@ if command -v python3 >/dev/null 2>&1; then
   elif [[ $prc -eq 0 ]]; then
     USE_LEGACY=0
     SESSION_CWD_REAL="$CWD_REAL"
-    while IFS=$'\x1f' read -r r_kind r_cwd r_path; do
+    while IFS=$'\x1f' read -r r_kind r_cwd r_path r_est; do
       [[ -z "$r_kind" ]] && continue
       CWD_REAL="$r_cwd"
       case "$r_kind" in
         D) deny=1 ;;
-        F) judge_file "$r_path" && deny=1 ;;
-        R) judge_recursive "$r_path" && deny=1 ;;
+        F) judge_file "$r_path" && ! small_read "$r_path" "$r_est" && deny=1 ;;
+        R) judge_recursive "$r_path" && ! small_read "$r_path" "$r_est" && deny=1 ;;
         C) judge_cwd && deny=1 ;;
         P) judge_prefix "$r_path" && deny=1 ;;
         *) deny=1 ;;                         # unknown record: fail closed
@@ -2127,13 +2236,14 @@ fi   # USE_LEGACY
 # lines were continuation junk). tr first, then truncate the now-single line.
 log_entry "BLOCKED grep-guard cmd=$(printf '%s' "$CMD" | tr '\n\r\t' ' ' | head -c 120) session=$SESSION_ID"
 
-REASON="Reading/searching repo source via shell is blocked — use jcodemunch (saves tokens, returns ranked structured results):
+REASON="Reading/searching repo source via shell is blocked for tree searches and for more than about $((SMALL_MAX / 1000)) KB of source per command — use jcodemunch (saves tokens, returns ranked structured results):
 
   • content/regex search  → mcp__jcodemunch__search_text(query=\"...\", repo=<repo>)
   • read a function/symbol → mcp__jcodemunch__get_symbol_source / get_context_bundle
   • read/outline a file    → mcp__jcodemunch__get_file_outline / get_file_content
 
-Allowed without jcode: stdin pipes (… | grep), logs/state/tmp/proc targets, non-source
+Allowed without jcode: small reads of named files (grep -n, sed -n 10,60p, head), stdin
+pipes (… | grep), logs/state/tmp/proc targets, non-source
 files, gitignored files, source outside this repo, and writes (redirects/heredocs/sed -i).
 
 Find the repo id with mcp__jcodemunch__list_repos(). Logged to state/hook-blocks.log"

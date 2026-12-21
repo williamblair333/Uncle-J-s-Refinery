@@ -26,6 +26,8 @@ or wired while the doctor said OK; this check closes that (q116).
   `SELF_CHECK_MIN_CHARS` (1500) after a prompt William typed, and at `SELF_CHECK_WOKEN_MIN_CHARS` (2500) when
   another session, a notice or a heartbeat woke the turn. `SELF_CHECK=off` turns it off. Set them under `env`
   in `~/.claude/settings.json`.
+- `grep-guard.sh` lets one command read up to `GREP_GUARD_SMALL_READ` bytes (16000) of named source files, by
+  its own estimate. `0` blocks every source read. Tree searches are always blocked.
 
 ### Verify
 - Terminal: `bash scripts/refinery-doctor.sh --check discipline-hooks` (or `just doctor`) prints `OK  all
