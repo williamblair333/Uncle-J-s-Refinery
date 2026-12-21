@@ -672,13 +672,11 @@ Nothing installed; delete any captured stdout if you want. The scanner writes no
 
 #### Get inputs
 
-Use a Refinery checkout with Python 3, Git, and a user crontab. Fetch needs access to the configured origin. Push and fleet reads need access to the private Gitea repository `bill/host-status` through the Git credential helper or `GITEA_TOKEN`. Confirm the credential is available to the account that runs cron.
+The main PC needs a user crontab and noninteractive SSH access to each host. Each host needs Python 3, Git, access to origin and a checkout at `/opt/proj/Uncle-J-s-Refinery` supporting `--print --fetch`.
 
 #### Install
 
-On dma64 first, run `python3 scripts/host_report.py --print-cron` from the checkout. Check the checkout path, the daily 03:17 entry, and the reboot entry with its three-minute delay. Then run `python3 scripts/host_report.py --install-cron`. Both jobs use the absolute path to the Python interpreter used for installation, fetch and push, and append output to `state/host-report.log`. The reboot job uses an absolute `sleep` path. Run the installer from the checkout's `scripts/host_report.py`.
-
-After `git pull`, have William run these two commands by hand from the checkout on lvo-330, tc-vmh-03, and any other host with a Refinery checkout. Check the printed entries before running the second command. The installer creates or replaces the block between `# >>> uncle-j-host-report` and `# <<< uncle-j-host-report`.
+Run these commands only on the main PC. Check the printed checkout and interpreter paths before installing. Installation replaces the marked host-report block in place, including older jobs. Both jobs run `--fetch --collect` and append to `state/host-report.log` daily at 03:17 and three minutes after reboot. Remove any obsolete host-report jobs on other hosts.
 
 ```sh
 python3 scripts/host_report.py --print-cron
@@ -687,16 +685,15 @@ python3 scripts/host_report.py --install-cron
 
 #### Configure
 
-- Set `HOST_STATUS_REPO` to override `bill/host-status` and `GITEA_URL` to override the base URL derived from Git origin. Make any overrides available in the cron environment for scheduled runs.
-- Edit `config/hosts.txt` to set the fleet read list. Use one hostname per line and `#` for comments.
-- Add the `host-report` off-switch tag to `state/disabled-features` to skip runs, including Gitea requests. Remove it before verifying.
+- List one SSH name per line in `config/hosts.txt`. Use `#` for comments. Names must match `[A-Za-z0-9][A-Za-z0-9.-]{0,62}`. Aliases share one file under the reported hostname.
+- Add `host-report` to `state/disabled-features` to skip runs. Remove it before verifying.
 - Use `--fetch` to refresh `origin/main` with a 20-second timeout and `--print` to inspect JSON without writing it. `HOST_REPORT_ROOT` overrides the default checkout root. The `just host-report` recipe passes flags through to the script.
 - **Managed config drift (q82).** Each run hashes the entries in `config/host-managed-config.txt` (paths under
   `~`, and `crontab` for `crontab -l`) and compares them with this host's baseline,
   `state/host-config-baseline/<host>.json` (gitignored, 0600). The first run that writes creates the baseline
   (`"config_baseline": "created"`); `--print` never writes one. A changed, missing or newly unreadable entry is
-  listed by name in the report's `config_drift`, and both `--read-all` and the healthcheck host drift step warn
-  `config changed: …`. The hashes never leave the host: the pushed report carries only the entry names and a count.
+  listed by name in `config_drift`. Healthcheck warns about these entries. Hashes stay local.
+  On remote hosts, establish the baseline once by running the script locally without flags.
   After an intended change (install.sh, `refinery-doctor.sh --fix`, a cron install), run
   `python3 scripts/host_report.py --accept-config`. By hand: `sha256sum ~/.claude/CLAUDE.md ~/.claude/settings.json`
   and `crontab -l | sha256sum`, then compare the first 12 hex digits with the baseline file. To re-baseline from
@@ -704,11 +701,11 @@ python3 scripts/host_report.py --install-cron
 
 #### Verify
 
-On each host, run `python3 scripts/host_report.py --push` to save `state/host-reports/<host>.json` and publish it. Then run `python3 scripts/host_report.py --read-all` and check that the host shows `OK`. Fleet warnings, including individual unreadable host reports, are advisory and exit 0. An unreadable repository exits 2. A missing `config/hosts.txt` exits 1. A failed push exits 1 and keeps the local report.
+Run `python3 scripts/host_report.py --fetch --collect` on the main PC. Check the summaries and `state/host-reports/<host>.json`. The collector saves its own report first, then requests remote reports in parallel with a 40-second timeout and a 64 KiB limit per host. A local report failure exits 1. Remote failures leave previous files intact and exit 0. Check the log for hosts that have never reported. Healthcheck warns when a saved report is over seven days old, more than five commits behind, dirty or has unpushed commits.
 
 #### Undo
 
-Use `crontab -e` to remove the host-report block, including its begin and end markers. If wanted, delete the host's JSON file in `bill/host-status` and its local copy in `state/host-reports/`.
+Use `crontab -e` on the main PC to remove the host-report block including both markers. Remove unwanted reports from `state/host-reports/`.
 
 ## Offline smoke
 

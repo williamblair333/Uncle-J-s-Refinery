@@ -35,3 +35,8 @@ def test_changed_config_warns_by_name(tmp_path):
 def test_no_config_drift_is_ok(tmp_path):
     assert _run(tmp_path, _report(config_drift=[])).startswith("OK h1:")
     assert _run(tmp_path / "b", _report()).startswith("OK h1:")
+
+
+def test_remote_checkout_warning_names_reported_host(tmp_path):
+    report = _report(host="remote-2", behind=9, dirty=1, unpushed=2)
+    assert _run(tmp_path, report) == "WARN remote-2: behind=9, unpushed=2, dirty=1"
