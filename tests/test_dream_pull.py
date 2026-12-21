@@ -33,6 +33,7 @@ class Pull:
         self.state = root / "state"
         self.pending = self.state / "dream-pending-review"
         self.log = self.state / "dream-pull.log"
+        self.last_run = self.state / "dreaming-last-run.txt"
         self.dreams.mkdir(parents=True)
         self.held.mkdir(parents=True)
         self.alerts = root / "alerts"
@@ -69,6 +70,31 @@ class Pull:
 @pytest.fixture
 def pull(tmp_path):
     return Pull(tmp_path)
+
+
+@pytest.mark.parametrize("days", [0, 1])
+def test_last_run_uses_source_time_even_for_identical_copy(pull, days):
+    pull.env["DREAM_PULL_STALE_HOURS"] = "72"
+    source = pull.dreams / f"dream-{TODAY - timedelta(days=days)}.md"
+    source.write_text("Dream")
+    stamp = int(time.time()) - days * 86400 - 7200
+    os.utime(source, (stamp, stamp))
+    for _ in range(2):
+        pull.run()
+        assert pull.last_run.read_text() == time.strftime("%Y-%m-%dT%H:%M:%SZ\n", time.gmtime(stamp))
+        # Same age input as check_dreaming_runtime in healthcheck.sh.
+        assert int(subprocess.check_output(["stat", "-c", "%Y", pull.last_run])) == stamp
+        pull.last_run.unlink()
+
+
+def test_last_run_never_regresses(pull):
+    source = pull.dreams / DREAM
+    source.write_text("Dream")
+    pull.run()
+    before = pull.last_run.read_bytes(), pull.last_run.stat().st_mtime_ns
+    os.utime(source, (1, 1))
+    pull.run()
+    assert (pull.last_run.read_bytes(), pull.last_run.stat().st_mtime_ns) == before
 
 
 def test_pull_and_idempotence(pull):
@@ -134,6 +160,9 @@ def test_refusal_alerts_and_keeps_copying(pull, kind, name, reason):
 
 @pytest.mark.parametrize("missing", [False, True])
 def test_stale_or_missing_alert_once_per_day(pull, missing):
+    pull.state.mkdir()
+    pull.last_run.write_text("1970-01-01T00:00:01Z\n")
+    os.utime(pull.last_run, (1, 1))
     if missing:
         pull.dreams.rmdir()
     else:
@@ -144,6 +173,8 @@ def test_stale_or_missing_alert_once_per_day(pull, missing):
     pull.run(status=1)
 
     assert pull.alerts.read_text().splitlines() == ["dream output missing or stale"]
+    assert pull.last_run.stat().st_mtime == 1
+    assert pull.last_run.read_text() == "1970-01-01T00:00:01Z\n"
     assert len(pull.log.read_text().splitlines()) == 2
 
 
@@ -362,6 +393,7 @@ def test_different_old_destination_is_immutable(pull):
         os.utime(path, (old, old))
     pull.run()
     assert (pull.out / DREAM).read_text() == "old"
+    assert not pull.last_run.exists()
     assert pull.alerts.read_text().splitlines() == [REFUSAL.format(1)]
     assert DREAM in pull.log.read_text()
 
