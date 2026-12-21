@@ -4,21 +4,21 @@
 from __future__ import annotations
 
 import argparse
-import base64
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
-from datetime import datetime, timedelta, timezone
-from http.client import HTTPException
+from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
 import re
+import selectors
 import shlex
 import shutil
 import socket
 import subprocess
 import sys
 import tempfile
-from urllib.parse import quote
+import time
 
 try:
     from qf_switch import is_off as _qf_is_off
@@ -30,7 +30,6 @@ except ImportError:
     else:
         _qf_is_off = None
 
-from gitea_pr import GiteaAPIError, GiteaTransientError, _parse_remote_url, api_request, resolve_token
 
 CRON_MARKER = "# uncle-j-host-report"
 CRON_BEGIN = b"# >>> uncle-j-host-report"
@@ -248,7 +247,7 @@ def cron_lines(root: Path) -> list[str]:
     python = shlex.quote(os.path.abspath(sys.executable)).replace("%", r"\%")
     sleep = shlex.quote(os.path.abspath(shutil.which("sleep") or "/bin/sleep")).replace("%", r"\%")
     command = (
-        f"cd {checkout} && {python} scripts/host_report.py --fetch --push "
+        f"cd {checkout} && {python} scripts/host_report.py --fetch --collect "
         f">> state/host-report.log 2>&1 {CRON_MARKER}"
     )
     return [f"17 3 * * * {command}", f"@reboot {sleep} 180 && {command}"]
@@ -282,109 +281,130 @@ def install_cron(entries: list[str]) -> None:
     print("cron lines installed")
 
 
-def gitea_location(root: Path) -> tuple[str, str]:
-    base_url = os.environ.get("GITEA_URL", "").strip().rstrip("/")
-    if not base_url:
-        origin = _run_git(root, "remote", "get-url", "origin")
-        if origin.returncode or not origin.stdout.strip():
-            raise GiteaAPIError("unable to determine Gitea URL from git remote origin")
-        base_url, _ = _parse_remote_url(origin.stdout)
-    repo = os.environ.get("HOST_STATUS_REPO", "").strip() or "bill/host-status"
-    return base_url, f"/api/v1/repos/{quote(repo)}"
+HOST_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9.-]{0,62}")
+SSH_TIMEOUT = 40
+MAX_REPORT = 64 * 1024
+REMOTE_COMMAND = "cd /opt/proj/Uncle-J-s-Refinery && python3 scripts/host_report.py --print --fetch"
 
 
-def push_report(base_url: str, token: str, repo_path: str, report: dict[str, object], payload: str) -> None:
-    host = str(report["host"])
-    path = f"{repo_path}/contents/{quote(host, safe='')}.json"
-    content = payload.encode("utf-8")
-    for attempt in range(2):
-        status, existing, _ = api_request(base_url, token, "GET", path, allow_error_status=True)
-        body = {
-            "content": base64.b64encode(content).decode("ascii"),
-            "message": f"host-report: {host} {report['time']}",
-        }
-        if status == 404:
-            method = "POST"
-        elif status == 200:
-            method = "PUT"
-            sha = existing.get("sha") if isinstance(existing, dict) else None
-            if not isinstance(sha, str) or not sha:
-                raise GiteaAPIError("existing report has no sha")
-            body["sha"] = sha
-        else:
-            raise GiteaAPIError(f"HTTP {status} while reading report")
+def read_remote(name: str) -> bytes:
+    command = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", "--", name, REMOTE_COMMAND]
+    deadline = time.monotonic() + SSH_TIMEOUT
+    data = bytearray()
+    with subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                          stderr=subprocess.DEVNULL) as proc:
         try:
-            status, _, _ = api_request(base_url, token, method, path, body, allow_error_status=True)
-        except (GiteaTransientError, OSError, HTTPException):
-            status, stored, _ = api_request(base_url, token, "GET", path, allow_error_status=True)
-            encoded = stored.get("content") if isinstance(stored, dict) else None
-            if status == 200 and isinstance(encoded, str):
-                try:
-                    if base64.b64decode("".join(encoded.split()), validate=True) == content:
-                        return
-                except ValueError:
-                    pass
-            raise
-        if 200 <= status < 300:
-            return
-        if status not in (409, 422) or attempt == 1:
-            raise GiteaAPIError(f"HTTP {status} while writing report")
+            with selectors.DefaultSelector() as selector:
+                selector.register(proc.stdout, selectors.EVENT_READ)
+                while True:
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0 or not selector.select(remaining):
+                        raise TimeoutError("SSH timeout")
+                    chunk = os.read(proc.stdout.fileno(), MAX_REPORT + 1 - len(data))
+                    if not chunk:
+                        break
+                    data.extend(chunk)
+                    if len(data) > MAX_REPORT:
+                        raise ValueError("output exceeds 64 KiB")
+            status = proc.wait(timeout=max(0, deadline - time.monotonic()))
+        except subprocess.TimeoutExpired:
+            raise TimeoutError("SSH timeout") from None
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+    if status:
+        reason = {
+            255: "SSH connection failed",
+            1: "checkout unavailable or report failed",
+            2: "missing checkout, missing script or unsupported flags",
+            127: "remote command unavailable",
+        }.get(status, "remote command failed")
+        raise ValueError(f"{reason} (exit {status})")
+    return bytes(data)
 
 
-def report_reasons(data: dict[str, str], now: datetime) -> list[str]:
+def validate_report(raw: bytes, local: str) -> dict:
     try:
-        report = json.loads(base64.b64decode(data["content"]))
-        timestamp = datetime.fromisoformat(report["time"])
-        if timestamp.utcoffset() is None:
-            raise ValueError("report timestamp has no timezone")
-        reasons = []
-        if report["behind"] is not None and report["behind"] > 5:
-            reasons.append(f"behind origin/main by {report['behind']}")
-        for field in ("unpushed", "dirty"):
-            if report[field] > 0:
-                reasons.append(f"{field} {report[field]}")
-        if now - timestamp > timedelta(days=7):
-            reasons.append("report older than 7 days")
-        changed = report.get("config_drift") or []
-        if not isinstance(changed, list):
-            raise TypeError("config_drift is not a list")
-        if changed:
-            reasons.append(f"config changed: {', '.join(map(str, changed))}")
-        return reasons
-    except (KeyError, TypeError, ValueError):
-        return ["invalid report"]
+        data = json.loads(raw.decode("utf-8"))
+    except (ValueError, RecursionError):
+        raise ValueError("invalid JSON from remote script") from None
+    if not isinstance(data, dict):
+        raise ValueError("expected one JSON object")
+    host = data.get("host")
+    if not isinstance(host, str) or not HOST_NAME.fullmatch(host):
+        raise ValueError("invalid reported hostname")
+    if host.lower() == local.lower():
+        raise ValueError("report claims local hostname")
 
+    def valid_text(value, limit):
+        return isinstance(value, str) and len(value) <= limit and value.isprintable()
 
-def read_all(hosts: list[str], base_url: str, token: str, repo_path: str) -> None:
-    now = datetime.now(timezone.utc)
-    repo_checked = False
-    for line in hosts:
-        host = line.partition("#")[0].strip()
-        if not host:
+    result = {"host": host}
+    for key, limit in (("head", 64), ("branch", 256), ("time", 48), ("origin_main_as_of", 48)):
+        if key == "origin_main_as_of" and key not in data:
             continue
-        path = f"{repo_path}/contents/{quote(host, safe='')}.json"
-        try:
-            status, data, _ = api_request(base_url, token, "GET", path, allow_error_status=True)
-        except Exception as exc:
-            message = " ".join((str(exc) or type(exc).__name__).splitlines())
-            print(f"WARN {host} unreadable: {message}".replace(token, "[redacted]"))
+        value = data.get(key)
+        if not (key == "origin_main_as_of" and value is None) and not valid_text(value, limit):
+            raise ValueError(f"invalid {key}")
+        result[key] = value
+    try:
+        datetime.fromisoformat(result["time"].replace("Z", "+00:00"))
+    except ValueError:
+        raise ValueError("invalid report time") from None
+    for key in ("behind", "ahead", "dirty", "unpushed", "config_checked"):
+        if key in ("ahead", "config_checked") and key not in data:
             continue
-        if status in (401, 403, 404) and not repo_checked:
-            # Gitea can return 404 for a private repo the token cannot see.
-            repo_status, _, _ = api_request(
-                base_url, token, "GET", repo_path, allow_error_status=True
-            )
-            if repo_status != 200:
-                raise GiteaAPIError(f"HTTP {repo_status} while reading repository")
-            repo_checked = True
-        if status == 200:
-            reasons = report_reasons(data, now)
-            summary = f"{host} WARN {', '.join(reasons)}" if reasons else f"{host} OK"
-        elif status == 404:
-            summary = f"{host} WARN missing"
+        value = data.get(key)
+        if key in ("behind", "ahead") and key in data and value is None:
+            result[key] = None
+        elif type(value) is int and 0 <= value <= 2**31 - 1:
+            result[key] = value
         else:
-            summary = f"WARN {host} unreadable: HTTP {status}"
-        print(summary.replace(token, "[redacted]"))
+            raise ValueError(f"invalid {key}")
+    for key, choices in (("fetch", ("ok", "failed")), ("config_baseline", ("none", "created", "accepted"))):
+        if key in data and data[key] in choices:
+            result[key] = data[key]
+    drift = data.get("config_drift")
+    if isinstance(drift, list) and len(drift) <= 128 and all(valid_text(s, 256) for s in drift):
+        result["config_drift"] = drift
+    return result
+
+
+def summarize(report: dict) -> None:
+    print("{host} {head} behind={behind} dirty={dirty} unpushed={unpushed}".format_map(report))
+
+
+def collect_hosts(root: Path, local: str) -> None:
+    try:
+        lines = (root / "config/hosts.txt").read_text(encoding="utf-8").splitlines()
+    except (OSError, UnicodeError) as exc:
+        print(f"WARN config/hosts.txt: {exc}")
+        return
+    saved = {}
+    with ThreadPoolExecutor() as pool:
+        pending = {}
+        for line in lines:
+            name = line.partition("#")[0].strip()
+            if not name or name.lower() == local.lower() or name in pending:
+                continue
+            if not HOST_NAME.fullmatch(name):
+                print(f"WARN {name[:80]!a}: invalid SSH hostname")
+                continue
+            pending[name] = pool.submit(read_remote, name)
+
+        # Serialize writes in config order so the first successful alias wins.
+        for name, future in pending.items():
+            try:
+                report = validate_report(future.result(), local)
+                host = report["host"]
+                if host.lower() in saved:
+                    print(f"{name} alias for {host}, already collected via {saved[host.lower()]}")
+                    continue
+                write_report_atomic(root, host, json.dumps(report, indent=2) + "\n")
+                saved[host.lower()] = name
+                summarize(report)
+            except (OSError, ValueError) as exc:
+                print(f"WARN {name}: {exc}")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -392,10 +412,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--fetch", action="store_true", help="Run git fetch -q origin main (20s timeout) first.")
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--print", dest="print_only", action="store_true", help="Print JSON only; write nothing.")
-    modes.add_argument("--push", action="store_true", help="Save the report locally and upload it to Gitea.")
+    modes.add_argument("--collect", action="store_true", help="Save local and remote reports over SSH.")
     modes.add_argument("--print-cron", action="store_true", help="Print the daily and reboot cron entries.")
     modes.add_argument("--install-cron", action="store_true", help="Install the daily and reboot cron entries.")
-    modes.add_argument("--read-all", action="store_true", help="Summarize Gitea reports for config/hosts.txt.")
     modes.add_argument("--accept-config", action="store_true",
                        help="Accept this host's current managed-config hashes as its baseline, then report.")
     args = parser.parse_args(argv)
@@ -424,50 +443,26 @@ def main(argv: list[str] | None = None) -> int:
             return 1
         return 0
 
-    if args.read_all:
-        try:
-            hosts = (root / "config/hosts.txt").read_text(encoding="utf-8").splitlines()
-        except FileNotFoundError:
-            print("host-report: config/hosts.txt not found", file=sys.stderr)
-            return 1
-        except (OSError, UnicodeError) as exc:
-            print(f"host-report: could not read config/hosts.txt: {exc}", file=sys.stderr)
-            return 1
-
-    token = os.environ.get("GITEA_TOKEN", "").strip() if args.push or args.read_all else ""
     try:
-        if not args.read_all:
-            if not _is_git_repo(root):
-                if args.push:
-                    raise ValueError(f"not a git repo: {root}")
-                print(f"not a git repo: {root}", file=sys.stderr)
-                return 2
-            report = collect_report(root, do_fetch=args.fetch)
-            drift = config_drift(root, str(report["host"]), accept=args.accept_config,
-                                 write=not args.print_only)
-            if drift is not None:
-                report.update(drift)
-            payload = json.dumps(report, indent=2) + "\n"
-            if not args.print_only:
-                write_report_atomic(root, str(report["host"]), payload)
-        if args.push or args.read_all:
-            base_url, repo_path = gitea_location(root)
-            token = resolve_token(base_url)
-            if args.read_all:
-                read_all(hosts, base_url, token, repo_path)
-                return 0
-            push_report(base_url, token, repo_path, report, payload)
-    except Exception as exc:
-        if not (args.push or args.read_all):
-            raise
-        message = str(exc) or type(exc).__name__
-        if token:
-            message = message.replace(token, "[redacted]")
-        print(f"host-report: {' '.join(message.splitlines())}", file=sys.stderr)
-        return 2 if args.read_all else 1
-    if token:
-        payload = payload.replace(token, "[redacted]")
-    sys.stdout.write(payload)
+        if not _is_git_repo(root):
+            print(f"not a git repo: {root}", file=sys.stderr)
+            return 1 if args.collect else 2
+        report = collect_report(root, do_fetch=args.fetch)
+        local = str(report["host"])
+        drift = config_drift(root, local, accept=args.accept_config, write=not args.print_only)
+        if drift is not None:
+            report.update(drift)
+        payload = json.dumps(report, indent=2) + "\n"
+        if not args.print_only:
+            write_report_atomic(root, local, payload)
+    except (OSError, ValueError, subprocess.SubprocessError) as exc:
+        print(f"host-report: {exc}", file=sys.stderr)
+        return 1
+    if args.collect:
+        summarize(report)
+        collect_hosts(root, local)
+    else:
+        sys.stdout.write(payload)
     return 0
 
 
