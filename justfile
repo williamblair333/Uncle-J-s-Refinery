@@ -374,6 +374,12 @@ recall-seed *args:
 pr-open *args:
     python3 scripts/gitea_pr.py open "$@"
 
+# hand a branch to agent for an AGit PR (--title T [--body-file F] [--dry-run])
+[no-cd]
+[positional-arguments]
+agit-handoff *args:
+    python3 "{{justfile_directory()}}/scripts/agit_handoff.py" "$@"
+
 # merge a PR with its head commit pinned; exit 0 only when it really merged
 [positional-arguments]
 pr-merge pr *args:
