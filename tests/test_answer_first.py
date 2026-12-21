@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import time
 
 import pytest
 
@@ -178,3 +179,49 @@ def test_message_is_found_behind_a_long_transcript(run):
     big = {"type": "user", "message": {"role": "user", "content": [
         {"type": "tool_result", "tool_use_id": "t0", "content": "x" * 5_000_000}]}}
     assert run([big, human(), assistant(TOOL), RESULT]).returncode == 2
+
+
+# Claude Code writes a message's records about 90 ms after its PreToolUse hooks start (q163).
+
+@pytest.fixture
+def run_late(tmp_path):
+    def _run(*batches):
+        """Start the hook for call t1 on an unanswered message, then append each batch 0.3 s apart."""
+        transcript = tmp_path / "t.jsonl"
+        transcript.write_text(json.dumps(human()) + "\n")
+        call = {"session_id": "s1", "transcript_path": str(transcript), "tool_name": "Bash", "tool_use_id": "t1"}
+        p = subprocess.Popen(["bash", str(HOOKS / "answer-first.sh")], stdin=subprocess.PIPE, text=True,
+                             stderr=subprocess.PIPE,
+                             env={**os.environ, "ANSWER_FIRST_STATE": str(tmp_path / "state"),
+                                  "ANSWER_FIRST_LOG": str(tmp_path / "log")})
+        p.stdin.write(json.dumps(call))
+        p.stdin.close()
+        for batch in batches:
+            time.sleep(0.3)
+            with open(transcript, "a") as f:
+                f.write("".join(json.dumps(r) + "\n" for r in batch))
+        err = p.stderr.read()
+        return p.wait(timeout=20), err
+    return _run
+
+
+def test_a_reply_written_after_the_hook_starts_counts(run_late, tmp_path):
+    assert run_late([assistant(say()), assistant(TOOL)])[0] == 0
+    assert not (tmp_path / "state").exists()  # and it uses up none of the six refusals
+
+
+def test_a_late_call_without_a_reply_is_still_held(run_late):
+    code, err = run_late([assistant(THINK), assistant(TOOL)])
+    assert code == 2 and "not in the transcript" not in err
+
+
+def test_only_this_calls_own_record_ends_the_wait(run_late):
+    other = {**TOOL, "id": "t0", "input": {"command": "echo t1"}}
+    assert run_late([assistant(other)], [assistant(say()), assistant(TOOL)])[0] == 0
+
+
+def test_a_call_that_is_never_recorded_is_held_and_says_so(run_late):
+    start = time.monotonic()
+    code, err = run_late()
+    assert code == 2 and "not in the transcript" in err
+    assert time.monotonic() - start < 8  # the installer gives the hook 10 s
