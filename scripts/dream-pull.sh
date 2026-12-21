@@ -244,11 +244,15 @@ def name_timestamp(name, pattern, now):
         raise ValueError("unexpected filename")
     if pattern is dream_name:
         stamp = datetime.strptime(name[6:-3], "%Y-%m-%d")
-        recent = 0 <= (now.date() - stamp.date()).days <= 3
+        age = (now.date() - stamp.date()).days
+        window = 3
     else:
         stamp = datetime.strptime(name[5:-3], "%Y-%m-%dT%H%M")
-        recent = 0 <= now.timestamp() - stamp.timestamp() <= 3 * 86400
-    if not recent:
+        age = now.timestamp() - stamp.timestamp()
+        window = 3 * 86400
+    if age > window:
+        return None
+    if age < 0:
         raise ValueError("filename date is outside the last 3 days")
     return stamp.timestamp()
 
@@ -256,6 +260,7 @@ def name_timestamp(name, pattern, now):
 def pull(path, pattern, destinations, limit, uid, now, budget, notes):
     copied = 0
     refused = 0
+    skipped = 0
     newest = None
     latest_run = None
     copy_failed = False
@@ -268,6 +273,9 @@ def pull(path, pattern, destinations, limit, uid, now, budget, notes):
         for name in names:
             try:
                 stamp = name_timestamp(name, pattern, now)
+                if stamp is None:
+                    skipped += 1
+                    continue
                 data, mtime_ns = read_source(directory, name, limit, uid, now_seconds)
             except (OSError, ValueError, OverflowError) as exc:
                 notes.append(f"refused {name!r}: {exc}")
@@ -301,7 +309,7 @@ def pull(path, pattern, destinations, limit, uid, now, budget, notes):
             os.close(parent)
     if latest_run is not None:
         advance_last_run(latest_run)
-    return copied, refused, newest, copy_failed
+    return copied, refused, newest, copy_failed, skipped
 
 
 def run(notes):
@@ -328,15 +336,18 @@ def run(notes):
 
     now = datetime.now()
     budget = {"files": max_files, "bytes": max_run_bytes}
-    dreams, dream_refused, newest, dream_failed = pull(
+    dreams, dream_refused, newest, dream_failed, dream_skipped = pull(
         src_home / ".claude/dreaming-output", dream_name, (out_dir, memweave),
         limit, uid, now, budget, notes,
     )
-    held, held_refused, _, held_failed = pull(
+    held, held_refused, _, held_failed, held_skipped = pull(
         src_state / "dream-pending-review", held_name, (pending,),
         limit, uid, now, budget, notes,
     )
     notes.insert(0, f"copied={dreams + held}")
+    skipped = dream_skipped + held_skipped
+    if skipped:
+        notes.append(f"skipped {skipped} old notes")
     refused = dream_refused + held_refused
     if refused:
         alert(f"dream-pull: refused {refused} entries; see state/dream-pull.log", notes)
