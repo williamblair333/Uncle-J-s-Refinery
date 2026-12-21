@@ -132,6 +132,15 @@ def test_txt_docs_and_relative_paths_are_read(tmp_path, monkeypatch):
     assert "red-team" in [s for s, _ in sr.route("review rollout.txt", str(tmp_path))]
 
 
+def test_a_long_path_is_read(tmp_path):
+    """The 80-character limit is on the words before the path, not on the path."""
+    folder = tmp_path / ("a" * 100) / ("b" * 100)
+    folder.mkdir(parents=True)
+    (folder / "rollout.txt").write_text("Scrape the public feeds nightly.")
+    assert "red-team" in [s for s, _ in sr.route(f"audit {folder}/rollout.txt")]
+    assert sr.route(f"audit {'word ' * 20}{folder}/rollout.txt") == []
+
+
 def test_doc_scan_skips_quiet_docs_and_non_files(tmp_path):
     quiet = tmp_path / "notes-plan.md"
     quiet.write_text("Rename two buttons.")
