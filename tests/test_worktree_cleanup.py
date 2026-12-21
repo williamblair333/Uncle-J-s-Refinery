@@ -193,7 +193,11 @@ def test_live_sessions_and_apply_recheck(checkout, tmp_path, capsys, monkeypatch
     assert "in use by pid 505" in captured.err
 
 
-@pytest.mark.parametrize("uid,refused", [(4242, True), (1002, True), (0, False), (999, False), (65534, False)])
+# A second login user, never the one running the tests (the agent account is uid 1002 itself).
+OTHER_UID = 1002 if os.getuid() != 1002 else 1003
+
+
+@pytest.mark.parametrize("uid,refused", [(4242, True), (OTHER_UID, True), (0, False), (999, False), (65534, False)])
 def test_apply_refuses_when_other_users_processes_cant_be_inspected(checkout, tmp_path, capsys, uid, refused):
     # Since the Stage 1 cutover agent sessions run as another user, whose /proc/PID/cwd this
     # user can't read: their worktrees would look unused. /proc/PID/status stays readable.

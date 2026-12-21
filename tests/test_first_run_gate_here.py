@@ -117,6 +117,13 @@ def test_gate_runs_without_pyyaml(tmp_path):
     assert "brief is runnable" in result.stdout
 
 
+def test_check_output_is_per_user_and_the_brief_names_roots(gate):
+    # /tmp/first-run-gate-check.json belonged to bill, so --check crashed for every other account (2026-12-21).
+    assert gate.CHECK_OUTPUT == Path(f"/tmp/first-run-gate-check-{os.getuid()}.json")
+    files = [e["value"] for e in gate.validate(gate.load_verify(ROOT))[2] if e["kind"] == "file"]
+    assert files == ["/tmp/first-run-gate-check-0.json"]   # the brief's container runs as root
+
+
 def test_cli_here_outside_ci_is_blocked(tmp_path):
     proj = project(tmp_path, "printf 'count %s\\n' ok\n")
     env = {k: v for k, v in os.environ.items() if k not in ("CI", "FIRST_RUN_GATE_THROWAWAY")}
