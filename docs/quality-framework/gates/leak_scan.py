@@ -4,6 +4,7 @@ Named leak_scan.py because the repo's .gitignore ignores *secret* paths.
 """
 
 import ast
+import base64
 from collections import Counter
 from fnmatch import fnmatchcase
 from math import log2
@@ -39,6 +40,13 @@ PATTERNS = tuple((name, re.compile(pattern)) for name, pattern in (
 HUNK = re.compile(r"^@@ -\d+(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 CANDIDATE = re.compile(r"""(["'])([^"'\r\n]{24,})\1|\b[\w.-]+\s*[:=]\s*([^\s'"]{24,})""")
 HEX = re.compile(r"[0-9a-fA-F]+")
+PUBLIC_KEY = re.compile(
+    r"(?<![\w@.-])(ssh-ed25519|ssh-rsa"
+    r"|ecdsa-sha2-nistp(?:256|384|521)"
+    r"|sk-ssh-ed25519@openssh\.com"
+    r"|sk-ecdsa-sha2-nistp256@openssh\.com)"
+    r" ([A-Za-z0-9+/=]+)"
+)
 REPLACEMENT_FIELD = re.compile(r"\{[^{}]*\}")
 # Punctuation that wraps a token inside prose: (token), 'token', "token", token, token; token.
 WRAPPERS = "()[]{}<>\"'`,;:.!?"
@@ -82,22 +90,42 @@ def added_lines(diff):
             number = int(start)
 
 
+def strip_public_key(match):
+    kind = match[1].encode()
+    try:
+        blob = base64.b64decode(match[2], validate=True)
+    except ValueError:
+        return match[0]
+    return "" if blob.startswith(len(kind).to_bytes(4, "big") + kind) else match[0]
+
+
 def high_entropy(line):
+    credential = CREDENTIAL_CONTEXT.search(line)
     for match in CANDIDATE.finditer(line):
         value = match[2] if match[2] is not None else match[3].rstrip(",;)]}")
         # Source strings can encode several separate lines of fixture or config data.
         for segment in re.split(r"\\[nr]", value):
+            segment = PUBLIC_KEY.sub(strip_public_key, segment)
             # A sentence or f-string mixes enough distinct characters to pass 4.5 bits as a whole though none
             # of its words does (Stage 1 false blocks, 2026-12-10). Prose (two or more plain words and no
-            # credential word) is scored word by word; everything else is still scored whole as well.
+            # credential word) is scored word by word.
             words = segment.split()
             plain = sum(1 for word in words if PLAIN_WORD.fullmatch(word.strip(WRAPPERS)))
             # The whole line counts, so a label outside the quotes (PASSWORD = "...") is seen too.
-            prose = plain >= 2 and not CREDENTIAL_CONTEXT.search(line)
+            prose = plain >= 2 and not credential
             # f29 (2026-12-12): an f-string or format template is code, not a value. Its {...} replacement
             # fields are dropped from the whole-segment score only; every word, braces stripped, is still
             # scored below, so a token placed inside braces is still found.
-            candidates = [] if prose else [REPLACEMENT_FIELD.sub("", segment)]
+            # q153 (2026-12-21): an option list (a=1,b=2) is several values, so each part is scored, not the whole.
+            # Prose that mentions options stays prose.
+            parts = segment.split(",")
+            options = sum(bool(re.match(r"\s*[\w.-]+=", part)) for part in parts) >= 2
+            if options and not prose and not credential:
+                candidates = parts + [part.partition("=")[2] for part in parts]
+                # A list without spaces would otherwise be scored again as one word.
+                words = [word for part in parts for word in part.split()]
+            else:
+                candidates = [] if prose else [REPLACEMENT_FIELD.sub("", segment)]
             for word in words:
                 candidates += [word, word.strip(WRAPPERS)]
             if any(random_looking(candidate) for candidate in candidates):
