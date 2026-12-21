@@ -16,10 +16,15 @@ PER_HOOK = {
     "pipe-to-shell-guard": "PIPE_GUARD_LOG",
 }
 COMMANDS = {
-    "surface-write-guard": "echo hi > CLAUDE.md",
+    "surface-write-guard": "echo hi > /example/CLAUDE.md",
     "token-guard": "rm /example/hooks/example.sh",
     "credential-guard": "ls /root",
     "grep-guard": "rg -g '*.py' foo .",
+}
+# The guards refuse to run without the files they load, so the checkout needs them too.
+LIBRARIES = {
+    "surface-write-guard": ["pre-mortem-guard/write-targets.bash"],
+    "edit-surface-guard": ["discipline/test-module.bash", "pre-mortem-guard/clearance.bash"],
 }
 PYTHON = {
     "session_edit_guard": "import session_edit_guard as g; g.decide = lambda *a: 'deny'; g.main()",
@@ -43,7 +48,10 @@ def prepare(repo, name):
     if name == "surface-write-guard":
         # This guard alone probes fixed roots even when UNCLE_J_PROJ_ROOT is set.
         source = source.replace("for _cand in /opt/proj /c/opt/proj", f'for _cand in "{repo.parent}"')
-        script.with_name("write-targets.bash").symlink_to((ROOT / rel).with_name("write-targets.bash"))
+    for library in LIBRARIES.get(name, []):
+        link = repo / "hooks" / library
+        link.parent.mkdir(exist_ok=True)
+        link.symlink_to(ROOT / "hooks" / library)
     script.write_text(source)
     if name in PYTHON:
         return [sys.executable, "-c", PYTHON[name]], script.parent
