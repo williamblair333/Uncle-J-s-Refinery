@@ -561,6 +561,18 @@ def test_review_calls_never_shows_zero_local_on_repo_error(sandbox):
     assert "| Stage 2 review calls | counts unavailable |" in markdown
 
 
+TASKS = "/api/v1/repos/o/r/actions/tasks"
+
+
+def failed_task(number, sha, day=26, event="pull_request"):
+    return dict(event=event, status="failure", head_branch=f"#{number}",
+                head_sha=sha, created_at=gitea_ts(day))
+
+
+def task_page(*tasks):
+    return dict(workflow_runs=list(tasks), total_count=len(tasks))
+
+
 def configure_gates(sandbox, *repos):
     config = sandbox[0] / "config"
     config.mkdir(exist_ok=True)
@@ -579,19 +591,22 @@ def gitea():
         return dict(context=context, status=state, created_at=timestamp(day))
 
     routes = {
+        TASKS: task_page(failed_task(1, "a" * 40), failed_task(2, "b" * 40)),
         "/api/v1/repos/o/r/pulls": [
-            dict(head={"sha": "abc"}, updated_at=timestamp(27)),
-            dict(head={"sha": "def"}, updated_at=timestamp(26)),
+            dict(number=1, head={"sha": "a" * 40}, updated_at=timestamp(27)),
+            dict(number=2, head={"sha": "b" * 40}, updated_at=timestamp(26)),
             dict(head={"sha": "old"}, updated_at=timestamp(22)),
         ],
-        "/api/v1/repos/o/r/commits/abc/statuses": [
+        f"/api/v1/repos/o/r/commits/{'a' * 40}/statuses": [
             status("gate/build", "success", 26),
+            status("gate/build", "failure", 25),
+            status("gate/build", "failure", 24),
             status("gate/build", "pending", 24),
             status("other/build", "failure", 25),
             status("gate/early", "failure", 22),
             status("gate/late", "failure", 30),
         ],
-        "/api/v1/repos/o/r/commits/def/statuses": [
+        f"/api/v1/repos/o/r/commits/{'b' * 40}/statuses": [
             status("gate/build", "failure", 25),
         ],
     }
@@ -624,6 +639,124 @@ def gitea():
             thread.join()
 
 
+@pytest.mark.parametrize("case", ["replaced", "cap", "malformed", "read_error"])
+def test_gate_task_history(sandbox, monkeypatch, case):
+    configure_gates(sandbox, "o/r")
+    monkeypatch.setenv("QF_DIGEST_GITEA_URL", "http://127.0.0.1")
+    monkeypatch.setenv("QF_DIGEST_GITEA_TOKEN", "T")
+    gate_runs = runpy.run_path(str(SCRIPT))["gate_runs"]
+    old, new, other = ("a" * 40, "b" * 40, "c" * 40)
+    paths = []
+
+    def get(base, token, path):
+        paths.append(path)
+        if "/pulls?" in path:
+            return [dict(number=61, head={"sha": new}, updated_at=gitea_ts(27))]
+        if "/actions/tasks?" in path:
+            if path.endswith("&page=1"):
+                tasks = [failed_task(62, other), failed_task(63, "d" * 40, event="push")]
+                tasks.extend([failed_task(61, old, 22)] * 48)
+                return dict(workflow_runs=tasks, total_count=150)
+            if case == "malformed":
+                return dict(workflow_runs={}, total_count=150)
+            if case == "read_error":
+                raise OSError
+            return dict(workflow_runs=[failed_task(61, old, 21)] * 50, total_count=150)
+        context, state = {new: ("gate/build", "success"), old: ("gate/build", "failure"),
+                          other: ("lint", "failure")}[path.split("/")[-2]]
+        return [dict(context=context, status=state, created_at=gitea_ts(23))]
+
+    monkeypatch.setitem(gate_runs.__globals__, "gitea_get", get)
+    monkeypatch.setitem(gate_runs.__globals__, "MAX_GITEA_PAGES", 1 if case == "cap" else 3)
+    notes = []
+    rows = gate_runs(sandbox[0], datetime(2026, 11, 23).timestamp(), datetime(2026, 11, 30).timestamp(), notes)
+    if case == "replaced":
+        assert rows == [
+            ("Gate runs (o/r)", "1 runs: 1 success"),
+            ("Gate failures (o/r)", "1 failed heads: 0 real, 0 false (0 PRs), 0 test, 1 UNCLASSIFIED"),
+        ]
+        assert notes == ["Unclassified gate failure: o/r#61 aaaaaaaaaaaa (gate/build)"]
+        assert len(paths) == 6
+        assert all("d" * 40 not in path for path in paths)
+    else:
+        assert rows == [("Gate runs (o/r)", "N/A (no data)")]
+        assert "Gitea API failed" in notes[0]
+    assert [p for p in paths if "/actions/tasks?" in p] == [
+        f"/repos/o/r/actions/tasks?limit=50&page={n}" for n in range(1, 2 if case == "cap" else 3)
+    ]
+
+
+def test_shared_gate_head_read_once(sandbox, monkeypatch):
+    configure_gates(sandbox, "o/r")
+    root = sandbox[0]
+    (root / "state/qf-gate-failures.tsv").write_text("bad\no/r\taaaaaaaaaaaa\tfalse\tprivate\n")
+    monkeypatch.setenv("QF_DIGEST_GITEA_URL", "http://127.0.0.1")
+    monkeypatch.setenv("QF_DIGEST_GITEA_TOKEN", "T")
+    gate_runs = runpy.run_path(str(SCRIPT))["gate_runs"]
+    responses = iter([
+        [dict(number=n, head={"sha": "a" * 40}, updated_at=gitea_ts(26)) for n in (1, 2)],
+        task_page(*(failed_task(n, "a" * 40) for n in (1, 2))),
+        [dict(context="gate/build", status=s, created_at=gitea_ts(d))
+         for s, d in [("success", 27), ("failure", 26), ("error", 25)]],
+    ])
+    monkeypatch.setitem(gate_runs.__globals__, "gitea_get", lambda *args: next(responses))
+    notes = []
+    rows = gate_runs(root, datetime(2026, 11, 23).timestamp(), datetime(2026, 11, 30).timestamp(), notes)
+    assert rows == [
+        ("Gate runs (o/r)", "1 runs: 1 success"),
+        ("Gate failures (o/r)", "2 failed heads: 0 real, 2 false (2 PRs), 0 test, 0 UNCLASSIFIED"),
+    ]
+    assert notes == ["Invalid gate classification on line 1."]
+
+
+def test_gate_failure_classes(sandbox):
+    configure_gates(sandbox, "o/r")
+    pulls = []
+    routes = {"/api/v1/repos/o/r/pulls": pulls}
+    lines = ["# classifications", "", "private", "o/r\tffffffffffff\tunknown\tprivate"]
+    for digit, number, kind in [("a", 1, "false"), ("b", 1, "false"), ("c", 2, "real"), ("d", 3, "test")]:
+        sha = digit * 40
+        pulls.append(dict(number=number, head={"sha": sha}, updated_at=gitea_ts(26), title="private"))
+        routes[f"/api/v1/repos/o/r/commits/{sha}/statuses"] = [
+            dict(context="gate/build", status="error", created_at=gitea_ts(25), description="private")
+        ]
+        lines.append(f"o/r\t{sha[:12]}\t{kind}\tprivate")
+    routes[TASKS] = task_page(*(failed_task(p["number"], p["head"]["sha"]) for p in pulls))
+    (sandbox[0] / "state/qf-gate-failures.tsv").write_text("\n".join(lines))
+    with gitea_server(routes) as (env, requests):
+        markdown = digest_markdown(sandbox, env)
+    assert len(requests) == len(routes)
+    assert "| Gate failures (o/r) | 4 failed heads: 1 real, 2 false (1 PRs), 1 test, 0 UNCLASSIFIED |" in markdown
+    assert "line 3." in markdown and "line 4." in markdown
+    assert "private" not in markdown and "unknown" not in markdown
+
+
+@pytest.mark.parametrize("partial", [False, True])
+def test_unclassified_gate_failures(sandbox, partial):
+    configure_gates(sandbox, "o/r")
+    sha = "a" * 40
+    pulls = [dict(number=7, head={"sha": sha}, updated_at=gitea_ts(26))]
+    if partial:
+        pulls.append(dict(number=8, head={"sha": "b" * 40}, updated_at=gitea_ts(26)))
+    routes = {
+        TASKS: task_page(failed_task(7, sha)),
+        "/api/v1/repos/o/r/pulls": pulls,
+        f"/api/v1/repos/o/r/commits/{sha}/statuses": [
+            dict(context=f"gate/{i:02}", status="failure", created_at=gitea_ts(25)) for i in range(22)
+        ],
+    }
+    with gitea_server(routes) as (env, _):
+        markdown = digest_markdown(sandbox, env)
+    if partial:
+        assert "| Gate runs (o/r) | N/A (no data) |" in markdown
+        assert "Gate failures (o/r)" not in markdown and "Unclassified gate failure:" not in markdown
+    else:
+        assert "22 UNCLASSIFIED" in markdown
+        assert markdown.count("Unclassified gate failure:") == 20
+        assert "Unclassified gate failure: o/r#7 aaaaaaaaaaaa (gate/00)" in markdown
+        assert "and 2 more" in markdown
+
+
 @pytest.mark.parametrize("broken", [False, True])
 def test_gate_runs(sandbox, gitea, broken):
     env, requests = gitea
@@ -633,6 +766,8 @@ def test_gate_runs(sandbox, gitea, broken):
     configure_gates(sandbox, *repos)
     markdown = digest_markdown(sandbox, env)
     assert "| Gate runs (o/r) | 2 runs: 1 success, 1 failure |" in markdown
+    assert "| Gate failures (o/r) | 2 failed heads: 0 real, 0 false (0 PRs), 0 test, 2 UNCLASSIFIED |" in markdown
+    assert "Unclassified gate failure: o/r#1 aaaaaaaaaaaa (gate/build)" in markdown
     assert "/api/v1/repos/o/r/commits/old/statuses" not in requests
     if broken:
         assert "/api/v1/repos/o/broken/pulls" in requests
@@ -685,6 +820,7 @@ def test_pulls_pagination_across_two_pages_review_and_gate(sandbox):
     prs_p1 = [{"head": {"sha": f"sha{i:02d}"}, "updated_at": gitea_ts(26)} for i in range(50)]
     prs_p2 = [{"head": {"sha": "sha50"}, "updated_at": gitea_ts(26)}]
     routes = {
+        TASKS: task_page(),
         "/api/v1/repos/o/r/pulls": paged_route({1: prs_p1, 2: prs_p2}),
         "/api/v1/repos/o/r/commits/sha50/statuses": [
             review_status("QF review / design", 26, 501),
@@ -720,8 +856,9 @@ def test_statuses_pagination_across_two_pages(sandbox):
         for i in range(50, 58)
     ]
     routes = {
-        "/api/v1/repos/o/r/pulls": [{"head": {"sha": "abc"}, "updated_at": gitea_ts(26)}],
-        "/api/v1/repos/o/r/commits/abc/statuses": paged_route({1: statuses_p1, 2: statuses_p2}),
+        TASKS: task_page(failed_task(1, "a" * 40)),
+        "/api/v1/repos/o/r/pulls": [{"number": 1, "head": {"sha": "a" * 40}, "updated_at": gitea_ts(26)}],
+        f"/api/v1/repos/o/r/commits/{'a' * 40}/statuses": paged_route({1: statuses_p1, 2: statuses_p2}),
         "/api/v1/repos/o/r/actions/jobs/601/logs": job_step(
             [REVIEW_EXEC],
             ["QF-COUNT v1 gate=design reviewer=cloud"],
@@ -741,6 +878,7 @@ def test_pulls_pagination_stops_when_last_pr_older_than_window(sandbox):
     prs_p2 = [{"head": {"sha": f"old{i:02d}"}, "updated_at": gitea_ts(22)} for i in range(50)]
     prs_p3 = [{"head": {"sha": "never"}, "updated_at": gitea_ts(20)}]
     routes = {
+        TASKS: task_page(),
         "/api/v1/repos/o/r/pulls": paged_route({1: prs_p1, 2: prs_p2, 3: prs_p3}, seen=seen_pages),
     }
     for i in range(50):

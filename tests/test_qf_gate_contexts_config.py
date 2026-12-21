@@ -30,7 +30,8 @@ def test_refinery_not_listed_without_its_own_qf_gate_workflow():
 def test_digest_has_no_refinery_gate_row(monkeypatch):
     digest = load_digest()
     monkeypatch.setattr(digest, "gitea_settings", lambda root: ("http://127.0.0.1:9", "t"))
-    monkeypatch.setattr(digest, "gitea_get", lambda *args: [])
+    no_tasks = {"workflow_runs": [], "total_count": 0}
+    monkeypatch.setattr(digest, "gitea_get", lambda *args: no_tasks if "/actions/tasks?" in args[-1] else [])
     notes = []
     rows = digest.gate_runs(ROOT, 0, 1, notes)
     labels = [label for label, _ in rows]

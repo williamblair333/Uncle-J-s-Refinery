@@ -434,8 +434,70 @@ def parse_when(value):
     return datetime.fromisoformat(value.replace("Z", "+00:00")).timestamp()
 
 
+def gate_classifications(root, notes):
+    classes = {}
+    for number, line in enumerate(read_lines(root / "state/qf-gate-failures.tsv"), 1):
+        if not line.strip() or line.startswith("#"):
+            continue
+        fields = line.split("\t")
+        if (len(fields) != 4 or not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", fields[0])
+                or not re.fullmatch(r"[a-fA-F0-9]{12}", fields[1])
+                or fields[2] not in ("real", "false", "test") or not fields[3].strip()):
+            notes.append(f"Invalid gate classification on line {number}.")
+            continue
+        classes[fields[0], fields[1].lower()] = fields[2]
+    return classes
+
+
+def gate_failure_counts(repo, failures, classes, notes):
+    tally, false_prs = Counter(), set()
+    for number, sha, context in sorted(failures):
+        kind = classes.get((repo, sha))
+        tally[kind] += 1
+        if kind == "false":
+            false_prs.add(number)
+        elif kind is None and tally[None] <= 20:
+            notes.append(f"Unclassified gate failure: {repo}#{number} {sha} ({context})")
+    if tally[None] > 20:
+        notes.append(f"and {tally[None] - 20} more")
+    return (f"{len(failures)} failed heads: {tally['real']} real, {tally['false']} false "
+            f"({len(false_prs)} PRs), {tally['test']} test, {tally[None]} UNCLASSIFIED")
+
+
+def failed_task_heads(base, token, repo, start):
+    """Find candidate PR heads, allowing a day for jobs to finish."""
+    path = f"/repos/{repo}/actions/tasks"
+    heads = defaultdict(set)
+    seen = 0
+    for page in range(1, MAX_GITEA_PAGES + 1):
+        data = gitea_get(base, token, f"{path}?limit={GITEA_PAGE_LIMIT}&page={page}")
+        tasks, total = data["workflow_runs"], data["total_count"]
+        if not isinstance(tasks, list) or type(total) is not int or total < 0:
+            raise TypeError("invalid Actions task page")
+        seen += len(tasks)
+        if seen > total or (not tasks and seen < total):
+            raise ValueError("incomplete Actions task page")
+        if not tasks:
+            return heads
+        for task in tasks:
+            event, state = task["event"], task["status"]
+            if not isinstance(event, str) or not isinstance(state, str):
+                raise TypeError("invalid Actions task")
+            created = parse_when(task["created_at"])
+            if event == "pull_request" and state == "failure":
+                match = re.fullmatch(r"#([0-9]+)", task["head_branch"])
+                if match:
+                    sha = task["head_sha"]
+                    if not isinstance(sha, str) or not re.fullmatch(r"[0-9a-fA-F]{40}", sha):
+                        raise ValueError("invalid task SHA")
+                    heads[sha].add(int(match[1]))
+        if seen == total or created < start - 86400:
+            return heads
+    raise ValueError(f"pagination cap ({MAX_GITEA_PAGES} pages) reached for {path}")
+
+
 def gate_runs(root, start, end, notes):
-    """One row per gated repo: the latest status of each gate context on each PR head updated this week."""
+    """Count latest gate statuses and retain failures even when a later run passes."""
     repos = gate_contexts(root)
     if repos is None:
         return [("Gate runs", f"not configured ({GATE_CONTEXTS} not found)")]
@@ -443,9 +505,11 @@ def gate_runs(root, start, end, notes):
     if settings is None:
         notes.append("Gate runs: no Gitea URL or token.")
         return [("Gate runs", NA)]
+    classes = gate_classifications(root, notes)
     rows = []
     for repo, patterns in sorted(repos.items()):
         tally = Counter()
+        failures = set()
         try:
             pulls = gitea_pages(
                 *settings,
@@ -453,21 +517,31 @@ def gate_runs(root, start, end, notes):
                 stop=lambda page: parse_when(page[-1]["updated_at"]) < start,
             )
             heads = {pr["head"]["sha"] for pr in pulls if parse_when(pr["updated_at"]) >= start}
-            for sha in sorted(heads):
+            candidates = failed_task_heads(*settings, repo, start)
+            for sha in sorted(heads | candidates.keys()):
                 latest = {}
                 for status in gitea_pages(*settings, f"/repos/{repo}/commits/{sha}/statuses?limit={GITEA_PAGE_LIMIT}"):
                     context, when = status["context"], parse_when(status["created_at"])
-                    if (start <= when < end and any(fnmatch.fnmatchcase(context, p) for p in patterns)
-                            and (context not in latest or when > latest[context][0])):
+                    if not isinstance(context, str) or not isinstance(status["status"], str):
+                        raise TypeError("invalid commit status")
+                    if not (start <= when < end and any(fnmatch.fnmatchcase(context, p) for p in patterns)):
+                        continue
+                    if status["status"] in ("failure", "error"):
+                        for number in candidates.get(sha, ()):
+                            failures.add((number, sha[:12].lower(), context))
+                    if context not in latest or when > latest[context][0]:
                         latest[context] = (when, status["status"])
-                tally.update(state for _, state in latest.values())
-        except (OSError, ValueError, KeyError, TypeError) as error:
+                if sha in heads:
+                    tally.update(state for _, state in latest.values())
+        except (OSError, ValueError, KeyError, TypeError, AttributeError, OverflowError) as error:
             notes.append(f"Gate runs ({repo}): Gitea API failed ({type(error).__name__}).")
             rows.append((f"Gate runs ({repo})", NA))
             continue
         total = sum(tally.values())
         parts = ", ".join(f"{tally[s]} {s}" for s in GATE_STATES if tally[s])
         rows.append((f"Gate runs ({repo})", f"{total} runs" + (f": {parts}" if parts else "")))
+        if failures:
+            rows.append((f"Gate failures ({repo})", gate_failure_counts(repo, failures, classes, notes)))
     return rows
 
 
