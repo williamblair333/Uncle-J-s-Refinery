@@ -132,3 +132,65 @@ def test_block_writes_log_without_reply_text(tmp_path, monkeypatch, capsys):
     assert rec["chars"] == len(reply)
     assert "ts" in rec
     assert secret_marker not in content
+
+
+CLAIM = "This is a factual claim to check. "
+
+
+def meta(text):
+    return {"type": "user", "isMeta": True, "message": {"role": "user", "content": text}}
+
+
+def peer():
+    return meta('Another Claude session sent a message:\n<cross-session-message from="x">hi</cross-session-message>')
+
+
+def checked():
+    return [meta("Stop hook feedback:\n" + sc.REASON), say("Checked: nothing to correct.")]
+
+
+def test_text_already_checked_is_not_checked_again(tmp_path):
+    """The 12-21 finding: a one-line reply to a peer re-fired the check on old text."""
+    entries = [prompt("go"), say(CLAIM * 100), *checked(), peer(), say("Noted, nothing changes.")]
+    assert sc.decide(transcript(tmp_path, entries)) is None
+
+
+def test_new_text_after_a_check_is_still_checked(tmp_path):
+    entries = [prompt("go"), say(CLAIM * 100), *checked(), peer(), say(CLAIM * 100)]
+    assert sc.decide(transcript(tmp_path, entries)) is not None
+
+
+@pytest.mark.parametrize("wake", [peer(), prompt("<task-notification> <task-id>1</task-id>")])
+def test_short_woken_replies_add_up_to_a_check(tmp_path, wake):
+    entries = [prompt("go"), say("ok")]
+    for _ in range(6):
+        entries += [wake, say(CLAIM * 16)]
+    assert sc.decide(transcript(tmp_path, entries)) is not None
+
+
+@pytest.mark.parametrize("wake", [
+    peer(), meta("QF manager heartbeat: ListAgents"), prompt("<task-notification> <task-id>1</task-id>")])
+def test_woken_turn_has_the_higher_bar(tmp_path, wake):
+    """About 2,000 characters: under the woken bar, over the bar for a turn William started."""
+    assert sc.decide(transcript(tmp_path, [prompt("go"), wake, say(CLAIM * 60)])) is None
+    assert sc.decide(transcript(tmp_path, [prompt("go"), say(CLAIM * 60)])) is not None
+
+
+@pytest.mark.parametrize("note", ["Base directory for this skill: /x", "Stop hook feedback:\nother hook"])
+def test_skill_load_or_hook_feedback_is_not_a_wake(tmp_path, note):
+    assert sc.decide(transcript(tmp_path, [prompt("go"), meta(note), say(CLAIM * 60)])) is not None
+
+
+def test_typed_prompt_after_a_wake_restores_the_normal_bar(tmp_path):
+    assert sc.decide(transcript(tmp_path, [peer(), say("ok"), prompt("so?"), say(CLAIM * 60)])) is not None
+
+
+def test_woken_bar_is_configurable(tmp_path, monkeypatch):
+    monkeypatch.setenv("SELF_CHECK_WOKEN_MIN_CHARS", "100")
+    assert sc.decide(transcript(tmp_path, [prompt("go"), peer(), say(CLAIM * 10)])) is not None
+
+
+def test_a_peer_quoting_the_check_does_not_mark_text_as_checked(tmp_path):
+    quote = meta("Another Claude session sent a message: it printed 'Self-check before stopping' again")
+    entries = [prompt("go"), say(CLAIM * 100), quote, say("ok")]
+    assert sc.decide(transcript(tmp_path, entries)) is not None
