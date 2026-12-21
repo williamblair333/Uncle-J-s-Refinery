@@ -77,13 +77,16 @@ class Tests(unittest.TestCase):
             assert "/branch_protections" not in path
             repo = "/".join(path.split("/")[2:4])
             assert repo == REPO or repo in f.repos
-            if path.endswith("/branches/main"):
-                return 200, {"name": "main", "protected": f.protection is not None, **(f.protection or {})}
-            if path.endswith("?ref=main"):
-                assert path.endswith("/contents/.quality/tier?ref=main")
-                if not f.level:
+            if "/branches/" in path:
+                name = path.split("/branches/")[1]
+                on = name in f.protected and f.protection is not None
+                return 200, {"name": name, "protected": on, **(f.protection if on else {})}
+            if "?ref=" in path:
+                assert "/contents/.quality/tier?ref=" in path
+                level = f.level if path.endswith("?ref=main") else f.levels.get(path.split("?ref=")[1])
+                if not level:
                     return 404, {}
-                return 200, {"content": base64.b64encode(("# tier\n" + f.level).encode())}
+                return 200, {"content": base64.b64encode(("# tier\n" + level).encode())}
             if "/pulls?" in path:
                 pulls = f.pulls if repo == REPO else f.repos[repo]
                 return 200, pulls if path.endswith("page=1") else []
@@ -98,6 +101,8 @@ class Tests(unittest.TestCase):
             return 200, {"default_branch": f.default}
 
         f.repos = {}
+        f.protected = {"main"}
+        f.levels = {}
         self.replace(m, "http", http)
         self.fake = f
 
@@ -525,3 +530,209 @@ class Tests(unittest.TestCase):
         f.protection = None
         assert m.main() == 0 and not f.posts
         assert "no main protection" in self.output.getvalue()
+
+    # ---- q172: the default branch, whatever it's called (gitea-infra trunk, M2TWEOP-library master, ...) ----
+
+    def trunk(self, name="trunk", setup=True, level="tool"):
+        f = self.fake
+        f.default = name
+        f.protected = {name}
+        f.levels = {name: level}
+        f.pr["base"] = {"ref": name}
+        if setup:
+            (m.STATE / "branches.json").write_text(json.dumps({REPO: name}))
+        return f
+
+    def test_default_branch_not_called_main_merges_once_set_up(self):
+        for name in ("trunk", "master", "skillforge-v04", "release/v4"):
+            f = self.trunk(name)
+            f.posts.clear()
+            assert m.main() == 0 and len(f.posts) == 1, name
+
+    def test_tier_is_read_from_the_default_branch_not_main(self):
+        f = self.trunk(level=None)
+        f.level = "tool"   # main says tool; trunk has no tier file, so critical
+        assert m.main() == 0 and not f.posts
+        assert "critical skip bill approval required" in self.output.getvalue()
+        f.reviews = [review("b" * 40)]
+        assert m.main() == 0 and not f.posts, "an approval on another head doesn't count"
+        f.reviews = [review()]
+        assert m.main() == 0 and len(f.posts) == 1
+
+    def test_required_contexts_come_from_the_default_branch(self):
+        f = self.trunk()
+        f.protection = {"enable_status_check": True, "status_check_contexts": ["ci / trunk only"]}
+        assert m.main() == 0 and not f.posts
+        assert "missing context ci / trunk only" in self.output.getvalue()
+
+    def test_unprotected_default_branch_never_merges(self):
+        f = self.trunk()
+        f.protected = {"main"}
+        f.reviews = [review()]
+        assert m.main() == 0 and not f.posts
+        assert "skip no trunk protection" in self.output.getvalue()
+
+    def test_a_branch_qfmc_never_set_up_never_merges(self):
+        f = self.trunk(setup=False)
+        f.reviews = [review()]
+        assert m.main() == 0 and not f.posts
+        assert "skip default branch trunk not set up by qfmc" in self.output.getvalue()
+
+    def test_default_branch_changed_since_qfmc_never_merges(self):
+        for recorded, now in (("trunk", "main"), ("main", "trunk"), ("trunk", "Trunk")):
+            f = self.trunk(now)
+            f.level = "tool"
+            (m.STATE / "branches.json").write_text(json.dumps({REPO: recorded}))
+            assert m.main() == 0 and not f.posts, (recorded, now)
+            assert f"skip default branch {now} not set up by qfmc" in self.output.getvalue()
+
+    def test_pr_into_main_is_skipped_when_the_default_is_another_branch(self):
+        f = self.trunk()
+        f.protected = {"main", "trunk"}
+        f.pr["base"] = {"ref": "main"}
+        assert m.main() == 0 and not f.posts
+        assert "skip non-default base" in self.output.getvalue()
+
+    def test_a_repo_missing_from_an_existing_list_never_merges_not_even_into_main(self):
+        # qfmc left it out on purpose, or is halfway through an apply ({}): only an absent file means "all main".
+        for listed in ({}, {"bill/other": "main"}):
+            (m.STATE / "branches.json").write_text(json.dumps(listed))
+            assert m.main() == 0 and not self.fake.posts, listed
+            assert "skip default branch main not set up by qfmc" in self.output.getvalue()
+        (m.STATE / "branches.json").unlink()
+        assert m.main() == 0 and len(self.fake.posts) == 1
+
+    def test_unreadable_branch_list_stops_the_run(self):
+        for text in ("{", "[]", '{"bill/demo": 1}'):
+            (m.STATE / "branches.json").write_text(text)
+            assert m.main() == 2 and not self.fake.calls, text
+
+    # ---- q172: say so, once a day, when a green PR has sat for 3 days ----
+
+    def observe(self, start, hours, step=0.5):
+        """Run the bot every `step` hours; return the stuck lines it logged."""
+        mark = len(self.output.getvalue())
+        for i in range(int(hours / step) + 1):
+            with patch("time.time", return_value=start + i * step * 3600):
+                m.main()
+        return [line for line in self.output.getvalue()[mark:].splitlines() if " stuck: " in line]
+
+    def test_stuck_pr_logged_after_3_days_then_once_a_day(self):
+        self.fake.level = "critical"
+        assert self.observe(1e9, 71.5) == []
+        lines = self.observe(1e9 + 72 * 3600, 23.5)
+        assert len(lines) == 1, lines
+        assert lines[0].endswith(
+            f"{REPO}#1 {SHA[:12]} critical stuck: mergeable and green for 3 days, skip bill approval required")
+        assert len(self.observe(1e9 + 96 * 3600, 23.5)) == 1
+        assert not self.fake.posts
+
+    def test_stuck_covers_prs_skipped_before_their_gates_are_read(self):
+        f = self.fake
+        cases = {
+            "non-default base": lambda: f.pr.update(base={"ref": "next"}),
+            "fork": lambda: f.pr.update(head={"sha": SHA, "repo": {"full_name": "other/demo"}}),
+            "no main protection": lambda: setattr(f, "protected", set()),
+            "default branch trunk not set up by qfmc": lambda: self.trunk(setup=False),
+        }
+        for why, change in cases.items():
+            pr, protected, default = dict(f.pr), f.protected, f.default
+            change()
+            (m.STATE / "stuck.json").unlink(missing_ok=True)
+            lines = self.observe(1e9, 73)
+            assert len(lines) == 1 and lines[0].endswith("skip " + why), (why, lines)
+            f.pr.clear()
+            f.pr.update(pr)
+            f.protected, f.default = protected, default
+
+    def test_stuck_names_a_refusal_not_just_cooldown(self):
+        self.fake.code = 405
+        lines = self.observe(1e9, 73)
+        assert len(lines) == 1 and lines[0].endswith("skip cooldown (Gitea refused this head: see its refused line)")
+
+    def test_stuck_ignores_held_draft_red_and_unmergeable(self):
+        f = self.fake
+        f.level = "critical"
+        for change in (dict(title="[hold until X] y"), dict(labels=[{"name": "hold"}]), dict(draft=True),
+                       dict(title="WIP: y"), dict(mergeable=False)):
+            pr = dict(f.pr)
+            f.pr.update(change)
+            assert self.observe(1e9, 73, 0.9) == [], change
+            f.pr.clear()
+            f.pr.update(pr)
+        f.statuses[0]["status"] = "failure"
+        assert self.observe(1e9, 73, 0.9) == []
+
+    def test_stuck_counts_a_head_with_no_status_even_after_comments(self):
+        # gitea-infra has no CI, and a comment moves updated_at, which only the quiet period may care about.
+        f = self.fake
+        m.CONTEXTS.write_text("")
+        f.statuses = []
+        f.pr["updated_at"] = datetime.datetime.now(datetime.timezone.utc).isoformat()
+        assert len(self.observe(1e9, 73)) == 1
+
+    def test_stuck_clock_restarts_on_a_new_head_or_a_long_gap_not_on_a_blip(self):
+        f = self.fake
+        f.level = "critical"
+        assert self.observe(1e9, 70) == []
+        f.pr["mergeable"] = False   # Gitea rechecks mergeability whenever the base moves
+        assert self.observe(1e9 + 70.5 * 3600, 0) == []
+        f.pr["mergeable"] = True
+        assert len(self.observe(1e9 + 71 * 3600, 2)) == 1
+        f.pr["head"]["sha"] = "b" * 40
+        assert self.observe(1e9 + 73.5 * 3600, 71) == []
+        assert self.observe(1e9 + 150 * 3600, 71) == []   # 5.5 h unseen: not known to be green all along
+
+    def test_a_broken_stuck_file_or_check_never_stops_a_merge(self):
+        f = self.fake
+        for text in ("{", "[]", '{"bill/demo#2": 1}'):
+            (m.STATE / "stuck.json").write_text(text)
+            f.posts.clear()
+            f.pulls = [dict(f.pr, number=2, base={"ref": "next"}), f.pr]
+            assert m.main() == 0 and len(f.posts) == 1, text
+        self.replace(m, "contexts", lambda *a: (_ for _ in ()).throw(RuntimeError(SECRET)))
+        f.pulls = [dict(f.pr, number=2, base={"ref": "next"})]
+        assert m.main() == 0
+        assert "stuck check failed" in self.output.getvalue() and SECRET not in self.output.getvalue()
+
+    def test_stuck_uses_the_statuses_the_gate_check_fetched(self):
+        self.fake.level = "critical"
+        assert m.main() == 0
+        assert sum("/status?" in path for path in self.fake.calls) == 1
+
+    def test_one_damaged_stuck_record_leaves_the_others(self):
+        self.fake.level = "critical"
+        start = 1e9
+        assert self.observe(start, 71.5) == []
+        path = m.STATE / "stuck.json"
+        good = json.loads(path.read_text())
+        now = start + 72 * 3600
+        entry = good[f"{REPO}#1"]
+        for bad in (1, None, {}, {"sha": SHA}, {**entry, "since": "x"}, {**entry, "since": float("nan")},
+                    {**entry, "seen": now * 2}):
+            path.write_text(json.dumps({"bill/demo#0": bad, **good}))
+            assert len(self.observe(now, 0)) == 1, bad
+            assert list(json.loads(path.read_text())) == [f"{REPO}#1"], bad
+
+    def test_a_new_head_restarts_the_clock_even_while_it_is_red_or_held(self):
+        f = self.fake
+        f.level = "critical"
+        for hide in (lambda: f.statuses[0].update(status="pending"), lambda: f.pr.update(title="[hold] x"),
+                     lambda: f.pr.update(mergeable=False)):
+            (m.STATE / "stuck.json").unlink(missing_ok=True)
+            assert self.observe(1e9, 71.5) == []
+            f.pr["head"]["sha"] = "b" * 40
+            hide()
+            assert self.observe(1e9 + 71.6 * 3600, 0) == []
+            f.pr["head"]["sha"] = SHA   # pushed back within the hour
+            f.statuses[0]["status"] = "success"
+            f.pr.update(title="change", mergeable=True)
+            assert self.observe(1e9 + 72 * 3600, 3) == []
+
+    def test_stuck_file_forgets_closed_prs(self):
+        self.fake.level = "critical"
+        self.observe(1e9, 1)
+        assert json.loads((m.STATE / "stuck.json").read_text())
+        self.fake.pulls = []
+        self.observe(1e9 + 3 * 3600, 0)
+        assert json.loads((m.STATE / "stuck.json").read_text()) == {}

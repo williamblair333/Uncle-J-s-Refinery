@@ -147,3 +147,40 @@ def test_push_moves_pr_updated_at_on_real_gitea(gitea):
             break
         time.sleep(1)
     assert after > before, (before, after)
+
+
+@pytest.mark.parametrize("branch", ["trunk", "release/v4"])
+def test_default_branch_with_another_name_on_real_gitea(gitea, monkeypatch, tmp_path, branch):
+    """q172: protection, tier and merge work on the default branch, whatever it's called, but only once qfmc has set
+    it up. This rule has no merge whitelist, so real Gitea alone would let qf-merger merge."""
+    url, auth, token = gitea
+    name = "other-" + branch.replace("/", "-")
+    root = f"/repos/bill/{name}"
+    _call(url, auth, "POST", "/user/repos", {"name": name, "auto_init": True, "default_branch": branch})
+    _call(url, auth, "PUT", root + "/collaborators/qf-merger", {"permission": "write"})
+    _call(url, auth, "POST", root + "/contents/.quality/tier",
+          {"branch": branch, "message": "tier", "content": base64.b64encode(b"tier: tool\n").decode()})
+    _call(url, auth, "POST", root + "/branches", {"old_branch_name": branch, "new_branch_name": "change"})
+    _call(url, auth, "POST", root + "/contents/x.txt",
+          {"branch": "change", "message": "x", "content": base64.b64encode(b"x\n").decode()})
+    pr = _call(url, auth, "POST", root + "/pulls", {"title": "x", "base": branch, "head": "change"})
+    _call(url, auth, "POST", root + f"/statuses/{pr['head']['sha']}", {"state": "success", "context": "ci / test"})
+    for _ in range(30):
+        if _call(url, auth, "GET", root + f"/pulls/{pr['number']}").get("mergeable"):
+            break
+        time.sleep(1)
+    monkeypatch.setattr(m, "URL", url)
+    monkeypatch.setattr(m, "STATE", tmp_path)
+
+    def run(branches):
+        lines = []
+        assert m.run(token, ["bill/" + name], {}, lines.append, branches) == 0, lines
+        return "\n".join(lines), _call(url, auth, "GET", root + f"/pulls/{pr['number']}")["merged"]
+
+    log, merged = run({"bill/" + name: branch})
+    assert f"skip no {branch} protection" in log and not merged
+    _call(url, auth, "POST", root + "/branch_protections", {"rule_name": branch, "enable_status_check": False})
+    log, merged = run({})
+    assert f"skip default branch {branch} not set up by qfmc" in log and not merged
+    log, merged = run({"bill/" + name: branch})
+    assert "tool merged gates passed" in log and merged

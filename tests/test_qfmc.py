@@ -292,6 +292,15 @@ class Tests(unittest.TestCase):
             if path.endswith("/branch_protections") and method == "POST":
                 f.rules[path + "/" + body["rule_name"]] = {k: v for k, v in body.items() if k != "rule_name"}
                 return True
+            if "/branch_protections/" in path and not path.endswith("/main"):   # a default branch with another name
+                rule = f.rules.get(path)
+                if rule is None:
+                    assert kwargs.get("missing") and method == "GET"
+                    return None
+                if method == "PATCH":
+                    rule.update(body)
+                    rule.update(f.override)
+                return rule.copy()
             if path.endswith("/branch_protections/main"):
                 if getattr(f, "missing_rule", False):
                     return None
@@ -517,11 +526,215 @@ class Tests(unittest.TestCase):
     def test_non_main_not_applicable(self):
         self.fake.default = "next"
         assert q.main([]) == 0
-        assert not any("/bill/demo/" in p for p in self.fake.rules)
+        assert not any("/bill/demo/" in p and method not in ("GET", "PUT") for method, p, _ in self.fake.requests)
         q.main(["check"])
         out = self.output.getvalue()
         assert out.count("not applicable (default branch next)") == 2
         assert "bill/demo protection matches True" not in out
+
+    # ---- q172: a default branch with another name (gitea-infra trunk, M2TWEOP-library master, skillforge) ----
+
+    def trunk(self, name="trunk", **rule):
+        self.fake.default = name
+        path = "/repos/bill/demo/branch_protections/" + name.replace("/", "%2F")
+        self.fake.rules[path] = dict(merge_whitelist_usernames=["other"], required_approvals=2,
+                                     protected_file_patterns=".quality/**", enable_push=False, **rule)
+        return path
+
+    def bot_branches(self):
+        return json.loads(self.fake.files[q.STATE + "/branches.json"])
+
+    def test_other_default_branch_is_set_up_and_told_to_the_bot(self):
+        f = self.fake
+        for name in ("trunk", "release/v4"):
+            path = self.trunk(name)
+            assert q.main([]) == 0
+            assert f.rules[path] == dict(merge_whitelist_usernames=["other", "bill", q.USER], required_approvals=2,
+                                         protected_file_patterns=".quality/**", enable_push=False,
+                                         enable_merge_whitelist=True)
+            assert self.bot_branches() == {"bill/demo": name}
+            assert f.rules["/repos/bill/demo/branch_protections/main"]["merge_whitelist_usernames"] == ["other"]
+
+    def list_writes(self):
+        """(mode, content) of each write of branches.json, asserting that it only ever appears by rename."""
+        path = q.STATE + "/branches.json"
+        assert not [a for a, _ in self.fake.installs if a[-1] == path], "written in place, not by rename"
+        moves = [c for c in self.fake.commands if c[0] == "mv" and c[-1] == path]
+        writes = [(a[a.index("-m") + 1], json.loads(data)) for a, data in self.fake.installs
+                  if a[-1].startswith(path + ".")]
+        assert len(moves) == len(writes)
+        return writes
+
+    def test_the_bot_list_is_emptied_before_the_first_change_and_published_last(self):
+        f = self.fake
+        assert q.main([]) == 0
+        # 0644: ci-qfgate must be able to read it
+        assert self.list_writes() == [("0644", {}), ("0644", {"bill/demo": "main"})]
+        temp = q.STATE + "/branches.json."
+        order = [a[-1] for a, _ in f.installs]
+        first = next(i for i, p in enumerate(order) if p.startswith(temp))
+        assert first < order.index(q.STATE + "/token") and first < order.index(q.STATE + "/qf_merge.py")
+
+    def test_nothing_after_the_published_list_can_fail(self):
+        f = self.fake
+        assert q.main([]) == 0
+        last = max(i for i, c in enumerate(f.commands) if c[0] == "mv" and c[-1] == q.STATE + "/branches.json")
+        assert ("systemctl", "daemon-reload") in f.commands[:last]
+        # What follows is the rename's own directory sync and the inventory, which holds the journal.
+        after = {c[-1].partition(".json")[0] for c in f.commands[last + 1:]}
+        assert after <= {q.STATE, q.STATE + "/inventory"}, after
+
+    def test_a_rule_that_never_named_the_merger_is_not_patched(self):
+        path = "/repos/bill/demo/branch_protections/main"
+        for users in (None, [], ["other"]):
+            self.fake.rules[path] = dict(merge_whitelist_usernames=users, protected_file_patterns="keep")
+            self.trunk()
+            self.fake.fail = ("PATCH", path)
+            assert q.main([]) == 0, users
+            assert self.fake.rules[path]["merge_whitelist_usernames"] == users
+            assert self.bot_branches() == {"bill/demo": "trunk"}
+
+    def test_a_failed_apply_leaves_a_list_that_allows_no_merge(self):
+        f = self.fake
+        assert q.main([]) == 0
+        assert self.bot_branches() == {"bill/demo": "main"}
+        for fail in (("PATCH", "/admin/users/" + q.USER),
+                     ("GET", "/repos/bill/demo/branch_protections/main"),
+                     ("GET", "/repos/" + q.PROBE_REPO)):
+            f.files[q.STATE + "/branches.json"] = b'{"bill/demo": "main"}'
+            f.fail = fail
+            assert q.main([]) == 1, fail
+            assert self.bot_branches() == {}, fail
+            f.fail = None
+
+    def test_main_is_told_to_the_bot_too(self):
+        assert q.main([]) == 0
+        assert self.bot_branches() == {"bill/demo": "main"}
+
+    def test_other_default_branch_without_protected_files_is_left_alone(self):
+        # On a governed repo William's gate is the rule's protected_file_patterns: without them the bot could merge a
+        # PR that lowers .quality/tier.
+        path = self.trunk()
+        self.fake.rules[path]["protected_file_patterns"] = " "
+        before = dict(self.fake.rules[path])
+        assert q.main([]) == 0
+        assert self.fake.rules[path] == before and self.bot_branches() == {}
+        assert "not applicable (default branch trunk): no protected_file_patterns" in self.output.getvalue()
+
+    def test_unprotected_other_default_branch_is_not_told_to_the_bot(self):
+        self.fake.default = "trunk"
+        assert q.main([]) == 0
+        assert self.bot_branches() == {}
+        assert "not applicable (default branch trunk): no protection rule" in self.output.getvalue()
+
+    def test_failed_readback_on_other_branch_never_tells_the_bot(self):
+        self.trunk()
+        self.fake.override = dict(merge_whitelist_usernames=["other", "bill"])
+        assert q.main([]) == 1
+        assert self.bot_branches() == {}
+
+    def test_readback_without_protected_files_on_other_branch_fails(self):
+        for value in ("", " ", None):
+            self.trunk()
+            self.fake.override = dict(protected_file_patterns=value)
+            assert q.main([]) == 1, value
+            assert self.bot_branches() == {}
+            assert "protection verification failed" in self.output.getvalue()
+            self.fake.files.clear()
+
+    def test_default_moved_to_a_branch_left_alone_cleans_the_old_one(self):
+        f = self.fake
+        for old_name in ("trunk", "main"):
+            old = "/repos/bill/demo/branch_protections/main"
+            f.default = "main"
+            if old_name != "main":
+                old = self.trunk(old_name)
+            assert q.main([]) == 0
+            assert q.USER in f.rules[old]["merge_whitelist_usernames"]
+            f.default = "develop"   # no rule
+            assert q.main(["check"]) == 1
+            assert f"{old_name} still names {q.USER}: run apply" in self.output.getvalue()
+            assert q.main([]) == 0
+            assert q.USER not in f.rules[old]["merge_whitelist_usernames"]
+            assert self.bot_branches() == {}
+            assert json.loads(f.files[q.INVENTORY])["branches"] == {}
+
+    def test_default_that_loses_its_protected_files_loses_the_merger_too(self):
+        path = self.trunk()
+        assert q.main([]) == 0
+        self.fake.rules[path]["protected_file_patterns"] = ""
+        assert q.main(["check"]) == 1
+        assert f"trunk still names {q.USER}: run apply" in self.output.getvalue()
+        assert q.main([]) == 0
+        assert q.USER not in self.fake.rules[path]["merge_whitelist_usernames"]
+        assert self.bot_branches() == {}
+
+    def test_an_old_branch_that_cannot_be_cleaned_keeps_its_record(self):
+        old = self.trunk()
+        assert q.main([]) == 0
+        self.fake.default = "develop"
+        self.fake.fail = ("PATCH", old)
+        assert q.main([]) == 1
+        assert json.loads(self.fake.files[q.INVENTORY])["branches"] == {"bill/demo": "trunk"}
+
+    def test_an_install_from_before_the_record_is_cleaned_on_main(self):
+        f = self.fake
+        assert q.main([]) == 0
+        inventory = json.loads(f.files[q.INVENTORY])
+        del inventory["branches"]
+        f.files[q.INVENTORY] = json.dumps(inventory).encode()
+        self.trunk()
+        assert q.main([]) == 0
+        assert q.USER not in f.rules["/repos/bill/demo/branch_protections/main"]["merge_whitelist_usernames"]
+        assert self.bot_branches() == {"bill/demo": "trunk"}
+
+    def test_rollback_takes_the_merger_out_of_the_other_branch(self):
+        path = self.trunk()
+        assert q.main([]) == 0
+        self.fake.default = "main"   # the default moved since: rollback goes by its own record
+        assert q.main(["rollback"]) == 0
+        assert self.fake.rules[path]["merge_whitelist_usernames"] == ["other", "bill"]
+
+    def test_moved_default_branch_loses_the_merger_on_the_next_apply(self):
+        old = self.trunk()
+        assert q.main([]) == 0
+        new = self.trunk("next")
+        assert q.main([]) == 0
+        assert self.fake.rules[old]["merge_whitelist_usernames"] == ["other", "bill"]
+        assert q.USER in self.fake.rules[new]["merge_whitelist_usernames"]
+        assert self.bot_branches() == {"bill/demo": "next"}
+
+    def test_dropped_repo_with_other_default_branch_is_cleaned(self):
+        path = self.trunk()
+        assert q.main([]) == 0
+        (self.config / "qf-drift-repos.txt").write_text("second\n")
+        self.fake.default = "main"
+        assert q.main([]) == 0
+        assert self.fake.rules[path]["merge_whitelist_usernames"] == ["other", "bill"]
+        assert self.bot_branches() == {"bill/second": "main"}
+
+    def test_check_flags_a_bot_list_that_lacks_the_branch(self):
+        self.trunk()
+        assert q.main([]) == 0
+        q.main(["check"])
+        assert "bot merges into" not in self.output.getvalue()
+        for listed, message in (
+                ({}, "bill/demo bot merges into nothing, not trunk: run apply"),
+                ({"bill/demo": "main"}, "bill/demo bot merges into main, not trunk: run apply"),
+                ({"bill/demo": "trunk", "bill/gone": "main"}, "bill/gone bot merges into main, not nothing: run apply")):
+            self.fake.files[q.STATE + "/branches.json"] = json.dumps(listed).encode()
+            assert q.main(["check"]) == 1
+            assert message in self.output.getvalue()
+        del self.fake.files[q.STATE + "/branches.json"]
+        assert q.main(["check"]) == 1
+        assert "no branches.json: run apply" in self.output.getvalue()
+
+    def test_check_flags_a_listed_repo_that_is_no_longer_applicable(self):
+        self.trunk()
+        assert q.main([]) == 0
+        self.fake.default = "develop"
+        assert q.main(["check"]) == 1
+        assert "bill/demo bot merges into trunk, not nothing: run apply" in self.output.getvalue()
 
     def test_second_probe_failure_records_no_pass(self):
         f = self.fake

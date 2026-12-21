@@ -3,6 +3,7 @@ import base64
 import datetime
 import fcntl
 import fnmatch
+import functools
 import json
 import os
 from pathlib import Path
@@ -10,6 +11,7 @@ import re
 import stat
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 
 STATE = Path(os.getenv("QF_MERGE_STATE", "/var/lib/ci-qfgate/merge"))
@@ -21,6 +23,11 @@ MAX_MERGES_PER_RUN = 3
 # A repo with no required gate (2A, X3/X5 2026-12-18) merges only when every status on the head is success; a head
 # with no status at all must sit this long first, so a just-opened PR can't beat its own CI.
 QUIET_MINUTES = 15
+# An open, unheld PR that has been mergeable and green this long without merging gets one log line a day (q172).
+STUCK_SECONDS = 3 * 86400
+# Longer than this without seeing a PR mergeable and green restarts its clock. A shorter blip doesn't: Gitea
+# answers mergeable=false for a moment each time the base branch moves.
+STUCK_GAP_SECONDS = 3600
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -93,8 +100,21 @@ def tier_of(text):
     return "critical"
 
 
-def tier(get, root):
-    item = get(root + "/contents/.quality/tier?ref=main", missing=True)
+def setup_branches():
+    """{repo: branch} as qfmc last set it up and verified (root-owned). None without a file: qfmc has never written
+    one, so every repo counts as main. An empty list is an unfinished apply: nothing may merge."""
+    try:
+        text = (STATE / "branches.json").read_text()
+    except FileNotFoundError:
+        return None
+    data = json.loads(text)
+    if not isinstance(data, dict) or not all(isinstance(v, str) for v in data.values()):
+        raise ValueError
+    return data
+
+
+def tier(get, root, branch="main"):
+    item = get(root + "/contents/.quality/tier?ref=" + urllib.parse.quote(branch), missing=True)
     if item:
         return tier_of(base64.b64decode(item["content"]).decode(errors="replace"))
     return "critical"
@@ -140,15 +160,9 @@ def chronology(row, field):
     return when, int(row.get("id", 0))
 
 
-def reason(pr, repo, level, patterns, get):
-    root = "/repos/" + repo
-    head = pr["head"]
-    sha = head["sha"]
+def parked(pr):
+    """Its author or William is keeping it open on purpose."""
     title = pr["title"].strip().lower()
-    if pr["base"]["ref"] != "main":
-        return "non-main base"
-    if (head.get("repo") or {}).get("full_name") != repo:
-        return "fork"
     if pr.get("draft") or title.startswith(("wip:", "[wip]")):
         return "draft or WIP"
     # Any "[hold…]" opener holds, e.g. "[hold until qfx3]" (q129: #823 was titled that way and slipped past
@@ -156,15 +170,19 @@ def reason(pr, repo, level, patterns, get):
     if re.match(r"\[hold\b[^\]]*\]", title) or any(
             label["name"].lower() == "hold" for label in pr.get("labels") or []):
         return "hold"
-    if pr.get("mergeable") is not True:
-        return "unmergeable"
-    if not re.fullmatch("[0-9a-f]{40,64}", sha):
-        return "invalid head"
+
+
+def head_statuses(get, root, sha):
     statuses = pages(get, root + f"/commits/{sha}/status", "statuses")
     latest = {}
     for row in sorted(statuses, key=lambda s: chronology(s, "created_at"),
                       reverse=True):
         latest.setdefault(row["context"], row["status"])
+    return latest
+
+
+def contexts(latest, patterns):
+    """Why these statuses don't pass, or None. No status at all passes here; reason() adds the quiet period."""
     for pattern in patterns:
         matches = fnmatch.filter(latest, pattern)
         if not matches:
@@ -175,11 +193,30 @@ def reason(pr, repo, level, patterns, get):
         for name in sorted(latest):
             if latest[name] != "success":
                 return f"no required gates: {name} {latest[name]}"
-        if not latest:
-            quiet = datetime.timedelta(minutes=QUIET_MINUTES)
-            now = datetime.datetime.now(datetime.timezone.utc)
-            if not pr.get("updated_at") or now - chronology(pr, "updated_at")[0] < quiet:
-                return "no required gates: quiet period"
+
+
+def reason(pr, repo, level, patterns, get, default, statuses):
+    root = "/repos/" + repo
+    head = pr["head"]
+    sha = head["sha"]
+    if pr["base"]["ref"] != default:
+        return "non-default base"
+    if (head.get("repo") or {}).get("full_name") != repo:
+        return "fork"
+    if why := parked(pr):
+        return why
+    if pr.get("mergeable") is not True:
+        return "unmergeable"
+    if not re.fullmatch("[0-9a-f]{40,64}", sha):
+        return "invalid head"
+    latest = statuses()
+    if why := contexts(latest, patterns):
+        return why
+    if not patterns and not latest:
+        quiet = datetime.timedelta(minutes=QUIET_MINUTES)
+        now = datetime.datetime.now(datetime.timezone.utc)
+        if not pr.get("updated_at") or now - chronology(pr, "updated_at")[0] < quiet:
+            return "no required gates: quiet period"
     if level == "critical":
         reviews = pages(get, root + f"/pulls/{pr['number']}/reviews")
         approved = False
@@ -221,7 +258,52 @@ class Refusals:
         return False
 
 
-def run(token, repos, gates, log):
+class Stuck:
+    """Since when each skipped PR has been seen mergeable and green. Only ever logs: no fault here may stop a merge."""
+
+    def __init__(self):
+        self.path = STATE / "stuck.json"
+        self.seen = {}
+        try:
+            rows = list(json.loads(self.path.read_text()).items())
+        except Exception:   # absent or damaged: start counting again
+            rows = []
+        now = time.time()
+        for key, row in rows:
+            try:
+                entry = {"sha": str(row["sha"]), **{f: float(row[f]) for f in ("since", "seen", "logged")}}
+            except Exception:   # one damaged record restarts only its own clock
+                continue
+            if all(0 <= entry[f] <= now for f in ("since", "seen", "logged")):   # false for NaN too
+                self.seen[key] = entry
+
+    def check(self, key, pr, patterns, statuses):
+        """True when this PR's daily line is due. statuses() is the run's one fetch for this head."""
+        sha = pr["head"]["sha"]
+        if key in self.seen and self.seen[key]["sha"] != sha:
+            del self.seen[key]   # at once, green or not: the old head coming back starts over too
+        if (parked(pr) or pr.get("mergeable") is not True or not re.fullmatch("[0-9a-f]{40,64}", sha)
+                or contexts(statuses(), patterns)):
+            return False
+        now = time.time()
+        entry = self.seen.get(key)
+        if not entry or now - entry["seen"] > STUCK_GAP_SECONDS:
+            entry = self.seen[key] = {"sha": sha, "since": now, "logged": 0.0}
+        entry["seen"] = now
+        if now - entry["since"] < STUCK_SECONDS or now - entry["logged"] < 86400:
+            return False
+        entry["logged"] = now
+        return True
+
+    def save(self):
+        now = time.time()
+        data = {k: v for k, v in self.seen.items() if now - v["seen"] <= STUCK_GAP_SECONDS}
+        tmp = self.path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(data))
+        tmp.replace(self.path)
+
+
+def run(token, repos, gates, log, branches=None):
     def get(path, missing=False):
         code, data = http(token, "GET", path)
         if missing and code == 404:
@@ -231,22 +313,29 @@ def run(token, repos, gates, log):
         return data
 
     refused = Refusals()
+    stuck = Stuck()
     merged_repos = set()
     attempts = errors = 0
     for repo in repos:
         root = "/repos/" + repo
         prefix = repo + "#- - -"
         try:
-            # The Branch object, not /branch_protections/main: that one needs repo admin, and qf-merger has write
+            default = get(root)["default_branch"]
+            # The Branch object, not /branch_protections/<name>: that one needs repo admin, and qf-merger has write
             # only (403 on real Gitea 28.4.0, tests/test_qf_merge_real_gitea.py). Branch carries the same fields.
-            rule = get(root + "/branches/main", missing=True)
-            if rule is None or not rule.get("protected"):
-                log(prefix + " skip no main protection")
-                continue
+            rule = get(root + "/branches/" + urllib.parse.quote(default), missing=True) or {}
+            blocked = ""
+            if not rule.get("protected"):
+                blocked = f"no {default} protection"
+                log(f"{prefix} skip {blocked}")
+            elif default != ("main" if branches is None else branches.get(repo)):
+                # qf-merger can write to every governed repo, so a protected branch without a merge whitelist would
+                # let it merge. Only qfmc adds that whitelist: no branch it hasn't set up, and none it set up before
+                # the default moved.
+                blocked = f"default branch {default} not set up by qfmc"
             patterns = list(rule.get("status_check_contexts") or []) if rule.get("enable_status_check") else []
             patterns = list(dict.fromkeys([*patterns, *(gates.get(repo) or ())]))
-            default = get(root)["default_branch"]
-            level = tier(get, root) if default == "main" else "critical"
+            level = "critical" if blocked else tier(get, root, default)
             # Snapshot before merging so closing PRs cannot shift page boundaries.
             pulls = list(pages(get, root + "/pulls?state=open"))
             seen = set()
@@ -260,18 +349,29 @@ def run(token, repos, gates, log):
                     sha = pr["head"]["sha"]
                     prefix = f"{repo}#{number} {sha[:12]} {level}"
                     key = f"{repo}#{number}"
-                    if repo in merged_repos:
-                        why = "main moved, retry next run"
+                    # One fetch per PR, shared by the gate check and the stuck check.
+                    statuses = functools.cache(functools.partial(head_statuses, get, root, sha))
+                    if blocked:
+                        why = blocked
+                    elif repo in merged_repos:
+                        why = f"{default} moved, retry next run"
                     elif refused.active(key, sha):
                         why = "cooldown"
-                    elif default != "main":
-                        why = "non-main default"
                     elif attempts >= MAX_MERGES_PER_RUN:
                         why = "merge limit reached"
                     else:
-                        why = reason(pr, repo, level, patterns, get)
+                        why = reason(pr, repo, level, patterns, get, default, statuses)
                     if why:
-                        log(f"{prefix} skip {why}")
+                        if rule.get("protected"):   # else one line for the whole repo, above
+                            log(f"{prefix} skip {why}")
+                        try:
+                            if stuck.check(key, pr, patterns, statuses):
+                                if why == "cooldown":
+                                    why += " (Gitea refused this head: see its refused line)"
+                                log(f"{prefix} stuck: mergeable and green for {STUCK_SECONDS // 86400} days, "
+                                    f"skip {why}")
+                        except Exception:
+                            log(prefix + " stuck check failed")
                         continue
                     attempts += 1
                     code, data = http(token, "POST", root + f"/pulls/{number}/merge",
@@ -298,6 +398,10 @@ def run(token, repos, gates, log):
         except Exception:
             log(prefix + " error unexpected API failure")
             errors = 1
+    try:
+        stuck.save()
+    except OSError:
+        log("stuck.json not saved")
     return errors
 
 
@@ -323,7 +427,7 @@ def main():
             except BlockingIOError:
                 log("previous run still active")
                 return 0
-            return run(token, *configuration(), log)
+            return run(token, *configuration(), log, setup_branches())
     except (OSError, ValueError):
         print("configuration or token error")
         return 2

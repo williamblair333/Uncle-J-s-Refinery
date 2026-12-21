@@ -13,11 +13,11 @@ Config via constants plus env overrides for tests: GITEA base URL, token path, s
 - Repo list: the governed list (same format as config/qf-drift-repos.txt: one `owner/name` or `name` per line,
   `#` comments). Bare names mean owner `bill`. The deploy copies a pinned list next to the script; the merger never
   reads a PR's files from disk.
-- Required contexts: `status_check_contexts` from the repo's `main` branch protection rule
-  (read from the Branch object `GET /repos/{o}/{r}/branches/main`, which a write collaborator may read;
+- Required contexts: `status_check_contexts` from the protection rule of the repo's default branch
+  (read from the Branch object `GET /repos/{o}/{r}/branches/{default}`, which a write collaborator may read;
   `/branch_protections` needs repo admin and answers qf-merger 403 on Gitea 28.4.0), used only when `enable_status_check` is true, plus any per-repo
-  extras from `config/qf-gate-contexts.txt` (same format and glob matching). A missing `main` protection rule is
-  SKIPPED ("no main protection"). An empty combined set (2A, X3/X5 2026-12-18; held for William's decision) merges
+  extras from `config/qf-gate-contexts.txt` (same format and glob matching). An unprotected default branch is
+  SKIPPED ("no <branch> protection"). An empty combined set (2A, X3/X5 2026-12-18; held for William's decision) merges
   only when every latest status on the head is `success` (else "no required gates: <context> <state>"); a head
   with no status at all must have PR `updated_at` at least QUIET_MINUTES (15) old (else "no required gates: quiet
   period"). The tier rules below still apply: a critical repo needs bill's approval on the head either way.
@@ -27,7 +27,9 @@ Order of checks each run:
    else exit 2. The token is never printed or logged; any exception text is scrubbed of it.
 3. flock on `<state>/lock` (non-blocking; if held, exit 0 "previous run still active").
 4. For each repo, list open PRs (paginate). For each PR, skip with a logged reason unless ALL of:
-   - base branch is `main` (exactly) and the repo default branch is `main`;
+   - base branch is the repo's default branch, and `<state>/branches.json` (written by qfmc after it verified the
+     branch's rule) names that branch; a repo missing from the file is skipped, and only without any
+     file does every repo count as `main` (q172);
    - head repo is the same repo as base (no forks);
    - not a draft / WIP title (`WIP:`, `[WIP]`), no label named `hold` (case-insensitive) and title does not start
      with a `[hold…]` bracket (`[hold]`, `[hold until X]`, `[HOLD: …]`; case-insensitive, word boundary after
@@ -35,7 +37,7 @@ Order of checks each run:
    - `mergeable` is true;
    - every required context for the repo is `success` on the PR head sha (combined status API, look at each
      context's latest state; a missing context is a skip);
-   - tier: read `.quality/tier` from the BASE branch `main` via the contents API (never from the PR). First
+   - tier: read `.quality/tier` from the BASE branch (the default branch) via the contents API (never from the PR). First
      non-comment token is the tier. Missing file or unknown value = `critical`. For `critical`: require at least
      one APPROVED review by `bill` whose commit_id == head sha and no later REQUEST_CHANGES by bill; else skip.
      `sketch` and `tool` need no approval.
@@ -43,6 +45,9 @@ Order of checks each run:
    "delete_branch_after_merge": false}. Treat any non-2xx as "refused" (log status code and Gitea's message,
    skip the same head for 24 hours). 405/409 from protected files is the expected refusal for workflow/.quality PRs.
 6. At most MAX_MERGES_PER_RUN = 3 merges per run (attempts that Gitea refuses count too).
+7. A skipped PR that is not held or a draft and has been seen mergeable and green for 3 days gets one extra line per
+   day, "stuck: mergeable and green for 3 days, skip <reason>" (`stuck.json` keeps the clock; q172). A fault in this
+   check is logged and never stops a merge.
 Logging: one line per PR decision, `ISO8601 repo#n sha12 tier action reason`, to stdout (journal) and appended to
 `<state>/merge.log`. Exit 0 when the run completed, 1 when any API call failed unexpectedly, 2 on config/token error.
 HTTP: urllib, timeout 20 s, token in `Authorization: token ...` header only, no redirects followed.
@@ -66,7 +71,8 @@ Steps, each idempotent, all output free of secrets:
    Also install qf_merge.py, the repo list and contexts file (0644 root, dir stays 0700 ci-qfgate) and the units
    into /etc/systemd/system (0644 root).
 5. Add qf-merger as `write` collaborator on each governed repo.
-6. Branch protection on each governed repo's `main`: add `qf-merger` to merge_whitelist_usernames (keep `bill`);
+6. Branch protection on each governed repo's default branch (not `main`: only with a rule of the branch's own name that
+   has `protected_file_patterns`, else "not applicable"): add `qf-merger` to merge_whitelist_usernames (keep `bill`);
    for repos whose main has no `.quality/tier` or tier `critical`: required_approvals >= 1 and
    approvals_whitelist_usernames ["bill"], enable_approvals_whitelist true. Change nothing else (read the rule,
    PATCH only these fields, print a before/after diff of these fields only).
