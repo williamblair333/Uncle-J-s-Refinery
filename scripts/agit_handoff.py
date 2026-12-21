@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Hand a verified branch bundle to agent for one AGit PR.
+"""Hand a verified branch bundle to agent, to open one AGit PR or update one (--update N).
 
 QF_AGIT_MAILDIR and QF_AGIT_QFMAIL override local delivery paths for tests only.
 """
@@ -55,6 +55,12 @@ def publish(bundle, destination):
         Path(tmp).unlink(missing_ok=True)
 
 
+def pr_number(text):
+    if not re.fullmatch(r"#?[1-9][0-9]*", text, re.ASCII):
+        raise argparse.ArgumentTypeError("expected a PR number")
+    return int(text.lstrip("#"))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--title", required=True)
@@ -64,6 +70,9 @@ def main():
     parser.add_argument("--repo")
     parser.add_argument("--from", dest="sender")
     parser.add_argument("--note", default="")
+    parser.add_argument("--topic", help="AGit topic (default: the branch slug)")
+    parser.add_argument("--update", type=pr_number, metavar="PR",
+                        help="update this PR; its topic must be the one it was opened with")
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args()
     maildir = Path(os.getenv("QF_AGIT_MAILDIR", "/srv/qf-mail/to-agent")).absolute()
@@ -102,6 +111,14 @@ def main():
         raise ValueError("no commits ahead of base")
     stat = git("diff", "--shortstat", f"{base}...{head}", "--").strip() or "0 files changed"
     slug = re.sub("[^a-z0-9]+", "-", branch.lower()).strip("-")[:41] or "branch"
+    topic = slug if args.topic is None else args.topic
+    if not re.fullmatch(r"[a-z0-9][a-z0-9-]*", topic, re.ASCII):
+        raise ValueError("topic must be lowercase letters, digits and dashes")
+    if args.update:
+        request = f"""Please update AGit PR #{args.update} on {repo}. Don't open a new one.
+Check first that the PR is open and that its topic is the one below. If not, report to the manager."""
+    else:
+        request = f"Please open one AGit PR on {repo}."
     stamp = datetime.now().strftime("%Y%m%dT%H%M%S")
     dest = maildir / f"{repo.split('/')[1]}-{slug}-{stamp}.bundle"
     sender = args.sender or f"a bill session in {git('rev-parse', '--show-toplevel')}"
@@ -115,7 +132,7 @@ def main():
             raise ValueError("branch changed during bundling")
         with bundle.open("rb") as source:
             digest = hashlib.file_digest(source, "sha256").hexdigest()
-        message = f"""Please open one AGit PR on {repo}.
+        message = f"""{request}
 Verify the bundle and read the diff first. Report a refusal to the manager.
 Report the PR number and later the merge, both with the head SHA.
 
@@ -126,6 +143,7 @@ Head: {head}
 Base: {args.base} {base}
 Commits: {count}
 Diff: {stat}
+Topic: {topic}
 Title: {args.title}
 Requested by: {sender}
 Note: {args.note}

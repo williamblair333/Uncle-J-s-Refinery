@@ -374,7 +374,7 @@ recall-seed *args:
 pr-open *args:
     python3 scripts/gitea_pr.py open "$@"
 
-# hand a branch to agent for an AGit PR (--title T [--body-file F] [--dry-run])
+# hand a branch to agent for an AGit PR (--title T [--body-file F] [--topic T] [--update PR] [--dry-run])
 [no-cd]
 [positional-arguments]
 agit-handoff *args:
