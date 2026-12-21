@@ -155,6 +155,37 @@ def test_stale_dry_run(repo, url):
     assert not (repo / "letter").exists()
 
 
+def test_topic_defaults_to_the_branch_slug_and_can_be_set(repo):
+    out = run("--repo", "Owner/Repo", "--dry-run").stdout.splitlines()
+    assert out[0] == "Please open one AGit PR on Owner/Repo."
+    assert "Topic: feature-big-change" in out
+    assert "Topic: q168-topic" in run("--repo", "Owner/Repo", "--dry-run", "--topic", "q168-topic").stdout.splitlines()
+
+
+@pytest.mark.parametrize("topic", ["", "Upper", "two words", "-o", "a\nHead: x", "a/b"])
+def test_bad_topic_is_refused(repo, topic):
+    assert "topic must" in run("--repo", "Owner/Repo", f"--topic={topic}", ok=False).stderr
+    assert not list((repo / "mail").iterdir()) and not (repo / "letter").exists()
+
+
+@pytest.mark.parametrize("number", ["871", "#871"])
+def test_update_names_the_pr_and_never_asks_for_a_new_one(repo, number):
+    run("--repo", "Owner/Repo", "--update", number, "--topic", "q168-topic")
+    letter = (repo / "letter").read_text()
+    assert letter.startswith("Please update AGit PR #871 on Owner/Repo. Don't open a new one.\n")
+    assert "Please open" not in letter
+    assert "Topic: q168-topic" in letter.splitlines()
+    assert "Verify the bundle and read the diff first." in letter
+
+
+@pytest.mark.parametrize("number", ["0", "-1", "x", "", "8 71", "#"])
+def test_bad_pr_number_is_refused(repo, number):
+    r = subprocess.run([sys.executable, SCRIPT, "--title", "T", "--repo", "Owner/Repo", f"--update={number}"],
+                       text=True, capture_output=True)
+    assert r.returncode == 2 and "expected a PR number" in r.stderr
+    assert not list((repo / "mail").iterdir()) and not (repo / "letter").exists()
+
+
 def test_fetch_updates_base(repo):
     git("-C", "../upstream", "commit", "--allow-empty", "-m", "advance main")
     updated = git("-C", "../upstream", "rev-parse", "HEAD")
