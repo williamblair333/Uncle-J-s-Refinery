@@ -353,11 +353,11 @@ def test_run_budget_counts_destination_writes(pull, kind):
         "dream-2025-02-29.md",
         "held-2025-02-29T0000.md",
         f"held-{TODAY}T2460.md",
-        f"dream-{TODAY - timedelta(days=4)}.md",
-        "held-" + str(TODAY - timedelta(days=4)) + "T2359.md",
+        f"dream-{TODAY + timedelta(days=1)}.md",
+        f"held-{TODAY + timedelta(days=1)}T0000.md",
     ],
 )
-def test_invalid_or_old_name(pull, name):
+def test_invalid_or_future_name(pull, name):
     (pull.dreams / DREAM).write_text("dream")
     directory, destination = (pull.dreams, pull.out) if name.startswith("dream") else (
         pull.held, pull.pending
@@ -366,6 +366,34 @@ def test_invalid_or_old_name(pull, name):
     pull.run()
     assert not (destination / name).exists()
     assert pull.alerts.read_text().splitlines() == [REFUSAL.format(1)]
+
+
+def test_old_notes_share_one_log_note(pull):
+    (pull.dreams / DREAM).write_text("fresh")
+    old = TODAY - timedelta(days=4)
+    (pull.dreams / f"dream-{old}.md").touch()
+    (pull.dreams / f"dream-{old - timedelta(days=1)}.md").touch()
+    (pull.held / f"held-{old}T2359.md").touch()
+
+    pull.run()
+
+    assert not pull.alerts.exists()
+    assert pull.log.read_text().split(" | ")[1:] == ["skipped 3 old notes\n"]
+    for directory in (pull.out, pull.memory):
+        assert list(directory.iterdir()) == [directory / DREAM]
+        assert (directory / DREAM).read_text() == "fresh"
+    assert not pull.pending.exists()
+
+
+def test_old_note_does_not_count_toward_symlink_alert(pull):
+    (pull.dreams / DREAM).write_text("fresh")
+    (pull.dreams / f"dream-{TODAY - timedelta(days=4)}.md").touch()
+    (pull.held / HELD).symlink_to(pull.dreams / DREAM)
+
+    pull.run()
+
+    assert pull.alerts.read_text().splitlines() == [REFUSAL.format(1)]
+    assert f"refused {HELD!r}: expected a regular file" in pull.log.read_text()
 
 
 @pytest.mark.parametrize("kind", ["hardlink", "future mtime", "invalid UTF-8", "NUL"])
