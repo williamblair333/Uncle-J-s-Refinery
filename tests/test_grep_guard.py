@@ -26,7 +26,9 @@ LIVE_LOG = "/opt/proj/Uncle-J-s-Refinery/state/hook-blocks.log"
 # fails silently (`|| true`). The extra root only widens the fallback in-repo set
 # with a dir no test path lives under.
 _LOG_SINK = tempfile.mkdtemp(prefix="grep-guard-test-")
-ENV = {**os.environ, "UNCLE_J_PROJ_ROOT": _LOG_SINK}
+# This file pins what counts as a source read, so the small-read allowance is off here;
+# tests/test_grep_guard_small_reads.py covers it.
+ENV = {**os.environ, "UNCLE_J_PROJ_ROOT": _LOG_SINK, "GREP_GUARD_SMALL_READ": "0"}
 
 
 def _denied(cmd: str, session: str = "test") -> bool:

@@ -327,7 +327,7 @@ def test_labels_roundtrip_and_precision(tmp_path):
 
 @pytest.mark.parametrize("name,command,bash_cmd", [
     ("grep-guard.sh", f"bash {REPO / 'hooks/discipline/grep-guard.sh'}",
-     "grep -n def scripts/hook_bench.py"),
+     "grep -rn def scripts/"),
     # dcup_guard wrote bench- lines into the real log until it honoured UNCLE_J_PROJ_ROOT (10-31)
     ("dcup:guard", f"python3 {REPO / 'features/dcup/dcup_guard.py'}",
      "docker run -d -p 8123:80 nginx"),

@@ -77,7 +77,7 @@ def run_without_jq(hook, payload, tmp_path):
 
 
 GUARD_DENIALS = [
-    ("grep-guard.sh", {"tool_name": "Bash", "tool_input": {"command": "cat scripts/referee.py"},
+    ("grep-guard.sh", {"tool_name": "Bash", "tool_input": {"command": "grep -rn foo scripts/"},
                        "cwd": str(REPO), "session_id": "incident-test"}),
     ("edit-surface-guard.sh", {"tool_name": "Write", "cwd": str(REPO), "session_id": "incident-test",
                                "tool_input": {"file_path": str(REPO / "hooks/discipline/x.sh"), "content": "x"}}),
