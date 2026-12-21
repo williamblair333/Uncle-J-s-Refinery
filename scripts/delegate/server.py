@@ -15,7 +15,7 @@ Backends, one tool each:
                (Heretic, the ask_local Ollama model) tried in order; it is skipped for
                edits=True or a prompt naming a path, since it cannot read files or run tools.
                DELEGATE_AGY_TIMEOUT defaults to 300 s; DELEGATE_AGY_REVIEW_TIMEOUT defaults
-               to 600 s for task="review". DELEGATE_AGY_REVIEW_MAX_STEPS defaults to 25.
+               to 600 s for task="review". DELEGATE_AGY_REVIEW_MAX_STEPS defaults to 45.
                A timeout or step limit may include partial_response.
 - ask_codex:   OpenAI Codex CLI (`codex exec --json --ephemeral`) on the ChatGPT login in
                ~/.codex, run inside the agy jail (features/antigravity/agy-jail) with Codex's
@@ -35,7 +35,7 @@ the prompt, is under a root listed in config/delegate-local-only.txt or DELEGATE
 (os.pathsep separated). Claude Code starts stdio servers in the session's project
 directory, so a session inside a local-only repo can't ship it to Google or OpenAI.
 
-Every call is logged to state/delegate.jsonl (backend, model, seconds, ok; no content).
+Every call is logged to state/delegate.jsonl (backend, model, seconds, ok, and task for agy; no content).
 """
 import datetime
 import difflib
@@ -80,7 +80,7 @@ SERVER_BRANCH = _git_at_load("branch", "--show-current")
 
 AGY_MODEL = os.environ.get("DELEGATE_AGY_MODEL", "gemini-4-hydrogen-medium")
 AGY_TIMEOUT = int(os.environ.get("DELEGATE_AGY_TIMEOUT", "300"))
-AGY_REVIEW_MAX_STEPS = int(os.environ.get("DELEGATE_AGY_REVIEW_MAX_STEPS", "25"))
+AGY_REVIEW_MAX_STEPS = int(os.environ.get("DELEGATE_AGY_REVIEW_MAX_STEPS", "45"))
 AGY_REVIEW_TIMEOUT = int(os.environ.get("DELEGATE_AGY_REVIEW_TIMEOUT", "600"))
 # Claude Code aborts an MCP call that sends "no response or progress for 1800s" (two mtw2 edit jobs
 # lost that way on 2026-11-20). The agy tools ping progress every PING_S while agy runs; when the
@@ -220,7 +220,8 @@ def local_only_block(cwd: str, prompt: str = "", roots: list[Path] | None = None
     return None
 
 
-def _log(backend: str, model: str | None, started: float, out: dict, cwd: str | None = None) -> None:
+def _log(backend: str, model: str | None, started: float, out: dict, cwd: str | None = None,
+         task: str | None = None) -> None:
     out["call_id"] = uuid.uuid4().hex[:12]
     if LOG_PATH is None:
         return
@@ -229,6 +230,8 @@ def _log(backend: str, model: str | None, started: float, out: dict, cwd: str | 
     rec = {"ts": round(time.time(), 1), "backend": backend, "model": model,
            "project": project, "call_id": out["call_id"],
            "seconds": round(time.time() - started, 1), "ok": bool(out.get("ok"))}
+    if backend == "agy":
+        rec["task"] = task
     if not out.get("ok"):
         rec["error"] = str(out.get("error", ""))[:200]
     if out.get("tools"):
@@ -657,14 +660,15 @@ def run_agy(prompt: str, cwd: str | None = None, model: str | None = None,
     if local is None:
         local = {"local:heretic": _heretic_raw, "local:ask_local": run_ask_local}
     refused = _refused(cwd, prompt)
+    routing = load_routing()
+    log_task = task if task in {*routing["tiers"], "review"} else None   # a made-up task could hold prompt text
     if problems := brief_lint.lint(prompt, cwd):
         # agy would hit these denials mid-run and burn quota (2 failed jobs, 11-01); say so now
         out = {"ok": False, "error": "brief_lint", "problems": problems,
                "hint": "rewrite the brief: bare commands, no branching, paste out-of-repo content; "
                        "have agy read checks and run them yourself"}
-        _log("agy", model, time.time(), out, cwd=cwd)
+        _log("agy", model, time.time(), out, cwd=cwd, task=log_task)
         return out
-    routing = load_routing()
     tier = task or routing["default"]
     if model:
         if refused and not model.startswith(LOCAL_PREFIX):
@@ -717,7 +721,7 @@ def run_agy(prompt: str, cwd: str | None = None, model: str | None = None,
             # Injected ask callables stand in for an actual launch.
             out = _reserve_agy_start() or ask(prompt, **kwargs)
         if out.get("error") == "agy_paced":
-            _log("agy", m, started, out, cwd=cwd)
+            _log("agy", m, started, out, cwd=cwd, task=log_task)
             return out
         if isinstance(out, dict):
             ask_agy.log_denials(out, os.path.basename(os.path.normpath(cwd or os.getcwd())))
@@ -734,7 +738,7 @@ def run_agy(prompt: str, cwd: str | None = None, model: str | None = None,
             out["hint"] = _AUTH_HINT
         if out["ok"] and tier == "review" and (unread := review_unread(prompt, cwd, out.get("read_paths"))):
             out.update(ok=False, error="review_skipped_files", unread=unread, hint=_REVIEW_HINT)
-        _log("agy", m, started, out, cwd=cwd)
+        _log("agy", m, started, out, cwd=cwd, task=log_task)
         if capacity_failure:
             if not model:
                 exhausted_starts += 1

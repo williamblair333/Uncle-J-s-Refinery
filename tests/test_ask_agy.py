@@ -910,6 +910,7 @@ def test_cli_success_is_logged(tmp_path, _temp_delegate_log):
     script, _ = fake_agy(tmp_path, [result("fine")])
     ask.main(["--agy-bin", str(script), "--cwd", str(tmp_path), "--model", "m1", "q"])
     (rec,) = read_log(_temp_delegate_log)
+    assert rec["task"] is None   # the CLI has no --task
     assert rec["backend"] == "agy" and rec["model"] == "m1" and rec["ok"] is True
     assert rec["via"] == "cli" and rec["project"] == tmp_path.name
     assert isinstance(rec["seconds"], float) and "error" not in rec
