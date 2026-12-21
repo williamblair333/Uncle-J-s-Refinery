@@ -144,6 +144,15 @@ def test_apply_sets_up_a_default_branch_with_another_name_on_real_gitea(gitea, m
     assert rule["protected_file_patterns"] == ".quality/**"
     q.protection(auth, root, "rollback", None, branch)
     assert _call(url, auth, "GET", path)["merge_whitelist_usernames"] == ["bill"]
+    # The default moves to a branch without a rule: the old branch is cleaned and its record dropped.
+    journal = SimpleNamespace(inventory={}, step="", save=lambda: None, record=lambda event: None)
+    q.protection(auth, root, "apply", journal)
+    assert journal.inventory["branches"] == {"bill/" + name: branch}
+    assert q.USER in _call(url, auth, "GET", path)["merge_whitelist_usernames"]
+    _call(url, auth, "POST", root + "/branches", {"old_branch_name": branch, "new_branch_name": "develop"})
+    _call(url, auth, "PATCH", root, {"default_branch": "develop"})
+    assert q.protection(auth, root, "apply", journal) is None and journal.inventory["branches"] == {}
+    assert _call(url, auth, "GET", path)["merge_whitelist_usernames"] == ["bill"]
 
 
 # ---- protected-file probe (12-18 13:40: the live canary's REQUIRED STATUS CHECKS refused the probe merge with

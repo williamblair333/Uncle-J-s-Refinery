@@ -3,6 +3,7 @@ import base64
 import datetime
 import fcntl
 import fnmatch
+import functools
 import json
 import os
 from pathlib import Path
@@ -100,11 +101,13 @@ def tier_of(text):
 
 
 def setup_branches():
-    """{repo: branch} as qfmc last set it up and verified (root-owned; no file before the first such apply)."""
-    path = STATE / "branches.json"
-    if not path.exists():
-        return {}
-    data = json.loads(path.read_text())
+    """{repo: branch} as qfmc last set it up and verified (root-owned). None without a file: qfmc has never written
+    one, so every repo counts as main. An empty list is an unfinished apply: nothing may merge."""
+    try:
+        text = (STATE / "branches.json").read_text()
+    except FileNotFoundError:
+        return None
+    data = json.loads(text)
     if not isinstance(data, dict) or not all(isinstance(v, str) for v in data.values()):
         raise ValueError
     return data
@@ -192,7 +195,7 @@ def contexts(latest, patterns):
                 return f"no required gates: {name} {latest[name]}"
 
 
-def reason(pr, repo, level, patterns, get, default):
+def reason(pr, repo, level, patterns, get, default, statuses):
     root = "/repos/" + repo
     head = pr["head"]
     sha = head["sha"]
@@ -206,7 +209,7 @@ def reason(pr, repo, level, patterns, get, default):
         return "unmergeable"
     if not re.fullmatch("[0-9a-f]{40,64}", sha):
         return "invalid head"
-    latest = head_statuses(get, root, sha)
+    latest = statuses()
     if why := contexts(latest, patterns):
         return why
     if not patterns and not latest:
@@ -260,22 +263,31 @@ class Stuck:
 
     def __init__(self):
         self.path = STATE / "stuck.json"
+        self.seen = {}
         try:
-            data = json.loads(self.path.read_text())
-            self.seen = {k: {"sha": str(v["sha"]), **{f: float(v[f]) for f in ("since", "seen", "logged")}}
-                         for k, v in data.items()}
+            rows = list(json.loads(self.path.read_text()).items())
         except Exception:   # absent or damaged: start counting again
-            self.seen = {}
+            rows = []
+        now = time.time()
+        for key, row in rows:
+            try:
+                entry = {"sha": str(row["sha"]), **{f: float(row[f]) for f in ("since", "seen", "logged")}}
+            except Exception:   # one damaged record restarts only its own clock
+                continue
+            if all(0 <= entry[f] <= now for f in ("since", "seen", "logged")):   # false for NaN too
+                self.seen[key] = entry
 
-    def check(self, key, pr, patterns, get, root):
-        """True when this PR's daily line is due."""
+    def check(self, key, pr, patterns, statuses):
+        """True when this PR's daily line is due. statuses() is the run's one fetch for this head."""
         sha = pr["head"]["sha"]
+        if key in self.seen and self.seen[key]["sha"] != sha:
+            del self.seen[key]   # at once, green or not: the old head coming back starts over too
         if (parked(pr) or pr.get("mergeable") is not True or not re.fullmatch("[0-9a-f]{40,64}", sha)
-                or contexts(head_statuses(get, root, sha), patterns)):
+                or contexts(statuses(), patterns)):
             return False
         now = time.time()
         entry = self.seen.get(key)
-        if not entry or entry["sha"] != sha or now - entry["seen"] > STUCK_GAP_SECONDS:
+        if not entry or now - entry["seen"] > STUCK_GAP_SECONDS:
             entry = self.seen[key] = {"sha": sha, "since": now, "logged": 0.0}
         entry["seen"] = now
         if now - entry["since"] < STUCK_SECONDS or now - entry["logged"] < 86400:
@@ -300,7 +312,6 @@ def run(token, repos, gates, log, branches=None):
             raise RuntimeError
         return data
 
-    branches = branches or {}
     refused = Refusals()
     stuck = Stuck()
     merged_repos = set()
@@ -317,7 +328,7 @@ def run(token, repos, gates, log, branches=None):
             if not rule.get("protected"):
                 blocked = f"no {default} protection"
                 log(f"{prefix} skip {blocked}")
-            elif default != branches.get(repo, "main"):
+            elif default != ("main" if branches is None else branches.get(repo)):
                 # qf-merger can write to every governed repo, so a protected branch without a merge whitelist would
                 # let it merge. Only qfmc adds that whitelist: no branch it hasn't set up, and none it set up before
                 # the default moved.
@@ -338,6 +349,8 @@ def run(token, repos, gates, log, branches=None):
                     sha = pr["head"]["sha"]
                     prefix = f"{repo}#{number} {sha[:12]} {level}"
                     key = f"{repo}#{number}"
+                    # One fetch per PR, shared by the gate check and the stuck check.
+                    statuses = functools.cache(functools.partial(head_statuses, get, root, sha))
                     if blocked:
                         why = blocked
                     elif repo in merged_repos:
@@ -347,12 +360,12 @@ def run(token, repos, gates, log, branches=None):
                     elif attempts >= MAX_MERGES_PER_RUN:
                         why = "merge limit reached"
                     else:
-                        why = reason(pr, repo, level, patterns, get, default)
+                        why = reason(pr, repo, level, patterns, get, default, statuses)
                     if why:
                         if rule.get("protected"):   # else one line for the whole repo, above
                             log(f"{prefix} skip {why}")
                         try:
-                            if stuck.check(key, pr, patterns, get, root):
+                            if stuck.check(key, pr, patterns, statuses):
                                 if why == "cooldown":
                                     why += " (Gitea refused this head: see its refused line)"
                                 log(f"{prefix} stuck: mergeable and green for {STUCK_SECONDS // 86400} days, "

@@ -593,6 +593,15 @@ class Tests(unittest.TestCase):
         assert m.main() == 0 and not f.posts
         assert "skip non-default base" in self.output.getvalue()
 
+    def test_a_repo_missing_from_an_existing_list_never_merges_not_even_into_main(self):
+        # qfmc left it out on purpose, or is halfway through an apply ({}): only an absent file means "all main".
+        for listed in ({}, {"bill/other": "main"}):
+            (m.STATE / "branches.json").write_text(json.dumps(listed))
+            assert m.main() == 0 and not self.fake.posts, listed
+            assert "skip default branch main not set up by qfmc" in self.output.getvalue()
+        (m.STATE / "branches.json").unlink()
+        assert m.main() == 0 and len(self.fake.posts) == 1
+
     def test_unreadable_branch_list_stops_the_run(self):
         for text in ("{", "[]", '{"bill/demo": 1}'):
             (m.STATE / "branches.json").write_text(text)
@@ -685,6 +694,40 @@ class Tests(unittest.TestCase):
         f.pulls = [dict(f.pr, number=2, base={"ref": "next"})]
         assert m.main() == 0
         assert "stuck check failed" in self.output.getvalue() and SECRET not in self.output.getvalue()
+
+    def test_stuck_uses_the_statuses_the_gate_check_fetched(self):
+        self.fake.level = "critical"
+        assert m.main() == 0
+        assert sum("/status?" in path for path in self.fake.calls) == 1
+
+    def test_one_damaged_stuck_record_leaves_the_others(self):
+        self.fake.level = "critical"
+        start = 1e9
+        assert self.observe(start, 71.5) == []
+        path = m.STATE / "stuck.json"
+        good = json.loads(path.read_text())
+        now = start + 72 * 3600
+        entry = good[f"{REPO}#1"]
+        for bad in (1, None, {}, {"sha": SHA}, {**entry, "since": "x"}, {**entry, "since": float("nan")},
+                    {**entry, "seen": now * 2}):
+            path.write_text(json.dumps({"bill/demo#0": bad, **good}))
+            assert len(self.observe(now, 0)) == 1, bad
+            assert list(json.loads(path.read_text())) == [f"{REPO}#1"], bad
+
+    def test_a_new_head_restarts_the_clock_even_while_it_is_red_or_held(self):
+        f = self.fake
+        f.level = "critical"
+        for hide in (lambda: f.statuses[0].update(status="pending"), lambda: f.pr.update(title="[hold] x"),
+                     lambda: f.pr.update(mergeable=False)):
+            (m.STATE / "stuck.json").unlink(missing_ok=True)
+            assert self.observe(1e9, 71.5) == []
+            f.pr["head"]["sha"] = "b" * 40
+            hide()
+            assert self.observe(1e9 + 71.6 * 3600, 0) == []
+            f.pr["head"]["sha"] = SHA   # pushed back within the hour
+            f.statuses[0]["status"] = "success"
+            f.pr.update(title="change", mergeable=True)
+            assert self.observe(1e9 + 72 * 3600, 3) == []
 
     def test_stuck_file_forgets_closed_prs(self):
         self.fake.level = "critical"

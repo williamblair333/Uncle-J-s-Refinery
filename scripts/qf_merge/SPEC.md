@@ -28,7 +28,8 @@ Order of checks each run:
 3. flock on `<state>/lock` (non-blocking; if held, exit 0 "previous run still active").
 4. For each repo, list open PRs (paginate). For each PR, skip with a logged reason unless ALL of:
    - base branch is the repo's default branch, and `<state>/branches.json` (written by qfmc after it verified the
-     branch's rule) names that branch; a repo missing from the file counts as `main` (q172);
+     branch's rule) names that branch; a repo missing from the file is skipped, and only without any
+     file does every repo count as `main` (q172);
    - head repo is the same repo as base (no forks);
    - not a draft / WIP title (`WIP:`, `[WIP]`), no label named `hold` (case-insensitive) and title does not start
      with a `[hold…]` bracket (`[hold]`, `[hold until X]`, `[HOLD: …]`; case-insensitive, word boundary after

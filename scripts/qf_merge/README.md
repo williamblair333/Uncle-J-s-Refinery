@@ -85,8 +85,10 @@ verifying the new token. For a temporary pause create
    and qf-merger. Unless main's .quality/tier says tool or sketch, require
    at least one approval and enable the approval whitelist with bill alone.
    Use the repo's default branch, whatever it's called. If that isn't main, skip the repo when the branch has
-   no rule of its own name or the rule has no protected_file_patterns. Write each verified repo and branch to
-   branches.json (root, 0644): qf_merge.py merges into no other default branch.
+   no rule of its own name or the rule has no protected_file_patterns. Take
+   qf-merger off any branch it worked on before. When every repo is verified, write each repo and branch to
+   branches.json (root, 0644): qf_merge.py merges into no other default branch. Apply empties the file before its
+   first change, so nothing merges until an apply has finished.
    Read back each changed rule and verify both whitelist settings as
    applicable before proceeding. Restore saved fields to undo.
 7. On qf-canary/qf-restore-canary grant and verify Write access for
@@ -198,8 +200,10 @@ probe and records a pass, and `bash ~/qfmc enable-timer` starts the timer only f
 - Kill switch: create `/var/lib/ci-qfgate/merge/STOP`; the next run exits before it reads the token.
 - `MAX_MERGES_PER_RUN` is 3. The cooldown for a refused, unchanged head is 24 h.
 - The bot works on each repo's default branch, whatever it's called, and only if `branches.json` names it. qfmc writes
-  that file after it has set up and read back the branch's rule. A repo not in the file counts as `main`. If a default
-  branch is renamed or changed, the bot skips the repo until the next `bash ~/qfmc`.
+  that file after it has set up and read back the branch's rule. A repo not in the file is skipped, even on
+  `main`. Only when there is no file at all, because qfmc has never written one, does every repo count as `main`. An
+  unfinished apply leaves the list empty, so nothing merges. If a default branch is renamed or changed, the bot skips
+  the repo until the next `bash ~/qfmc`.
 - Tier comes from that branch's `.quality/tier`. A missing or unknown tier counts as critical and needs bill's approval on
   the head sha.
 - Required contexts come from that branch's protection (`status_check_contexts` when `enable_status_check`

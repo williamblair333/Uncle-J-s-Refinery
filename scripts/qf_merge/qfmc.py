@@ -270,12 +270,12 @@ def read_state(name, default):
     return json.loads(sudo("cat", path).stdout)
 
 
-def write_state(name, data):
+def write_state(name, data, mode="0600"):
     path = os.path.join(STATE, name)
     directory = os.path.dirname(path)
     temp = sudo("mktemp", path + ".XXXXXX").stdout.decode().strip()
     try:
-        sudo("install", "-o", "root", "-g", "root", "-m", "0600", "/dev/stdin",
+        sudo("install", "-o", "root", "-g", "root", "-m", mode, "/dev/stdin",
              temp, data=json.dumps(data).encode())
         # GNU sync with a file operand calls fsync on that file descriptor.
         sudo("sync", temp)
@@ -346,16 +346,29 @@ def protection(auth, root, mode, journal=None, branch="main", setup=None):
         branch = api(auth, "GET", root)["default_branch"]
     path = rule_path(root, branch)
     rule = api(auth, "GET", path, missing=True)
+    lacks = ""
     if branch != "main" and mode != "rollback":
         # No rule to extend, or one that would let the bot merge a change to .quality/ or a workflow: leave the
         # branch alone. It stays off the bot's list, so the bot never merges into it.
         lacks = ("protection rule" if rule is None else
                  "" if (rule.get("protected_file_patterns") or "").strip() else "protected_file_patterns")
+    if mode == "apply" and journal and not canary:
+        # First take qf-merger off every branch it no longer works on, then record the new one before its PATCH: a
+        # rollback after a failure at any point here still knows which branches to clean.
+        recorded = journal.inventory.setdefault("branches", {})
+        for old in merger_branches(repo, journal.inventory):
+            if lacks or old != branch:
+                protection(auth, root, "rollback", journal, old)
         if lacks:
-            report(root, f"not applicable (default branch {branch}): no {lacks}")
-            return None
+            recorded.pop(repo, None)
+        else:
+            recorded[repo] = branch
+        journal.save()
+    if lacks:
+        report(root, f"not applicable (default branch {branch}): no {lacks}")
+        return None
     if rule is None:
-        report(root, "no main protection")
+        report(root, f"no {branch} protection")
         if mode == "apply":
             raise RuntimeError
         return False
@@ -368,13 +381,6 @@ def protection(auth, root, mode, journal=None, branch="main", setup=None):
         wanted = {"enable_merge_whitelist": True,
                   "merge_whitelist_usernames": list(dict.fromkeys(users + ["bill", USER]))}
     changes = {k: v for k, v in wanted.items() if rule.get(k) != v}
-    if mode == "apply" and journal and not canary:
-        # Recorded before the PATCH: a rollback after a failure here must know which branch to clean.
-        recorded = journal.inventory.setdefault("branches", {})
-        if recorded.get(repo, branch) != branch:
-            protection(auth, root, "rollback", journal, recorded[repo])
-        recorded[repo] = branch
-        journal.save()
     if changes:
         report(root, "before", {k: rule.get(k) for k in changes}, "after", changes)
         if mode != "check":
@@ -396,6 +402,8 @@ def protection(auth, root, mode, journal=None, branch="main", setup=None):
         # + break-glass). Prove the PATCH left them as they were. Gitea's field is singular
         # (approvals_whitelist_username); the plural qfmc sent on 12-18 was silently ignored.
         valid &= all(current.get(k) == rule.get(k) for k in APPROVAL_FIELDS)
+        if branch != "main":
+            valid &= bool((current.get("protected_file_patterns") or "").strip())
         if not valid:
             report(root, "protection verification failed")
             raise ApplyError("protection readback did not match")
@@ -414,7 +422,9 @@ PROBE_REPO = "bill/qfmc-probe"   # where the probe runs since 12-19 (probe_repo)
 PROBE_MAIN = "main"
 PROBE_FILES = (".quality/qfmc-probe", ".gitea/workflows/qfmc-probe.yml")
 PROOF = "probe.json"  # a probe pass: token id + installed qf_merge.py sha; enable-timer needs it
-BRANCHES = "branches.json"  # {repo: default branch set up and verified}; qf_merge.py reads it (0644, no secret)
+# {repo: default branch set up and verified}; qf_merge.py reads it (0644, no secret) and merges into nothing else. {}
+# while an apply is unfinished, so nothing merges. No file at all (never applied) makes it fall back to main.
+BRANCHES = "branches.json"
 TOKEN_ID = "token-id.json"  # id of the token in /token, written by install() right after the token
 MERGE_TRIES = 10
 
@@ -793,7 +803,7 @@ def repositories():
 def configure(auth, repos, mode, journal=None):
     ok = True
     setup = {}
-    listed = read_state(BRANCHES, {}) if mode == "check" else {}
+    inventory = read_state("inventory.json", {}) if mode == "check" else {}
     for repo in dict.fromkeys([*repos, CANARY]):
         root = "/repos/" + repo
         path = root + "/collaborators/" + USER
@@ -815,19 +825,31 @@ def configure(auth, repos, mode, journal=None):
         if mode == "check" and matches is not None:
             report(repo, "protection matches", matches)
             ok &= matches
-            branch, bots = setup.get(repo, "main"), listed.get(repo, "main")
-            if bots != branch:
-                report(repo, f"bot merges into {bots}, not {branch}: run apply")
-                ok = False
-    if mode == "apply":
-        # Every branch in setup was read back above. qf_merge.py merges into no other default branch.
-        journal.step = "install " + BRANCHES
-        sudo("install", "-o", "root", "-g", "root", "-m", "0644", "/dev/stdin", STATE + "/" + BRANCHES,
-             data=json.dumps(setup, sort_keys=True).encode())
-        journal.record("installed " + BRANCHES)
+        if mode == "check" and repo != CANARY:
+            for old in merger_branches(repo, inventory):
+                rule = api(auth, "GET", rule_path(root, old), missing=True) if old != setup.get(repo) else None
+                if rule and USER in (rule.get("merge_whitelist_usernames") or []):
+                    report(repo, f"{old} still names {USER}: run apply")
+                    ok = False
+    if mode == "check":
+        listed = read_state(BRANCHES, None)
+        if listed is None:
+            report(f"no {BRANCHES}: run apply")
+            ok = False
+        else:
+            for repo in sorted({*setup, *listed}):
+                if listed.get(repo) != setup.get(repo):
+                    report(repo, f"bot merges into {listed.get(repo, 'nothing')}, "
+                                 f"not {setup.get(repo, 'nothing')}: run apply")
+                    ok = False
     if journal:
         journal.step = "probe repo " + PROBE_REPO
     ok &= probe_repo(auth, mode, journal)
+    if mode == "apply":
+        # Last: every branch in setup was read back above.
+        journal.step = "publish " + BRANCHES
+        write_state(BRANCHES, setup, "0644")
+        journal.record("published " + BRANCHES)
     return ok
 
 
@@ -868,6 +890,8 @@ def execute(mode, auth, journal):
     journal.step = "state directory"
     prepare_state(journal)
     journal.record("state directory prepared")
+    journal.step = "empty " + BRANCHES
+    write_state(BRANCHES, {}, "0644")   # until configure() publishes the new list, the bot merges nothing
     journal.step = "clear old probe pass"
     sudo("rm", "-f", STATE + "/" + PROOF)
     journal.step = "mint token"

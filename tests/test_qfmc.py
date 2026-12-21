@@ -526,7 +526,7 @@ class Tests(unittest.TestCase):
     def test_non_main_not_applicable(self):
         self.fake.default = "next"
         assert q.main([]) == 0
-        assert not any("/bill/demo/" in p for p in self.fake.rules)
+        assert not any("/bill/demo/" in p and method not in ("GET", "PUT") for method, p, _ in self.fake.requests)
         q.main(["check"])
         out = self.output.getvalue()
         assert out.count("not applicable (default branch next)") == 2
@@ -553,9 +553,40 @@ class Tests(unittest.TestCase):
                                          protected_file_patterns=".quality/**", enable_push=False,
                                          enable_merge_whitelist=True)
             assert self.bot_branches() == {"bill/demo": name}
-            assert "/repos/bill/demo/branch_protections/main" not in f.rules
-        [args] = [a for a, _ in f.installs if a[-1] == q.STATE + "/branches.json"][-1:]
-        assert args[:7] == ("install", "-o", "root", "-g", "root", "-m", "0644"), "ci-qfgate must be able to read it"
+            assert f.rules["/repos/bill/demo/branch_protections/main"]["merge_whitelist_usernames"] == ["other"]
+
+    def list_writes(self):
+        """(mode, content) of each write of branches.json, asserting that it only ever appears by rename."""
+        path = q.STATE + "/branches.json"
+        assert not [a for a, _ in self.fake.installs if a[-1] == path], "written in place, not by rename"
+        moves = [c for c in self.fake.commands if c[0] == "mv" and c[-1] == path]
+        writes = [(a[a.index("-m") + 1], json.loads(data)) for a, data in self.fake.installs
+                  if a[-1].startswith(path + ".")]
+        assert len(moves) == len(writes)
+        return writes
+
+    def test_the_bot_list_is_emptied_before_the_first_change_and_published_last(self):
+        f = self.fake
+        assert q.main([]) == 0
+        # 0644: ci-qfgate must be able to read it
+        assert self.list_writes() == [("0644", {}), ("0644", {"bill/demo": "main"})]
+        temp = q.STATE + "/branches.json."
+        order = [a[-1] for a, _ in f.installs]
+        first = next(i for i, p in enumerate(order) if p.startswith(temp))
+        assert first < order.index(q.STATE + "/token") and first < order.index(q.STATE + "/qf_merge.py")
+
+    def test_a_failed_apply_leaves_a_list_that_allows_no_merge(self):
+        f = self.fake
+        assert q.main([]) == 0
+        assert self.bot_branches() == {"bill/demo": "main"}
+        for fail in (("PATCH", "/admin/users/" + q.USER),
+                     ("GET", "/repos/bill/demo/branch_protections/main"),
+                     ("GET", "/repos/" + q.PROBE_REPO)):
+            f.files[q.STATE + "/branches.json"] = b'{"bill/demo": "main"}'
+            f.fail = fail
+            assert q.main([]) == 1, fail
+            assert self.bot_branches() == {}, fail
+            f.fail = None
 
     def test_main_is_told_to_the_bot_too(self):
         assert q.main([]) == 0
@@ -581,7 +612,62 @@ class Tests(unittest.TestCase):
         self.trunk()
         self.fake.override = dict(merge_whitelist_usernames=["other", "bill"])
         assert q.main([]) == 1
-        assert q.STATE + "/branches.json" not in self.fake.files
+        assert self.bot_branches() == {}
+
+    def test_readback_without_protected_files_on_other_branch_fails(self):
+        for value in ("", " ", None):
+            self.trunk()
+            self.fake.override = dict(protected_file_patterns=value)
+            assert q.main([]) == 1, value
+            assert self.bot_branches() == {}
+            assert "protection verification failed" in self.output.getvalue()
+            self.fake.files.clear()
+
+    def test_default_moved_to_a_branch_left_alone_cleans_the_old_one(self):
+        f = self.fake
+        for old_name in ("trunk", "main"):
+            old = "/repos/bill/demo/branch_protections/main"
+            f.default = "main"
+            if old_name != "main":
+                old = self.trunk(old_name)
+            assert q.main([]) == 0
+            assert q.USER in f.rules[old]["merge_whitelist_usernames"]
+            f.default = "develop"   # no rule
+            assert q.main(["check"]) == 1
+            assert f"{old_name} still names {q.USER}: run apply" in self.output.getvalue()
+            assert q.main([]) == 0
+            assert q.USER not in f.rules[old]["merge_whitelist_usernames"]
+            assert self.bot_branches() == {}
+            assert json.loads(f.files[q.INVENTORY])["branches"] == {}
+
+    def test_default_that_loses_its_protected_files_loses_the_merger_too(self):
+        path = self.trunk()
+        assert q.main([]) == 0
+        self.fake.rules[path]["protected_file_patterns"] = ""
+        assert q.main(["check"]) == 1
+        assert f"trunk still names {q.USER}: run apply" in self.output.getvalue()
+        assert q.main([]) == 0
+        assert q.USER not in self.fake.rules[path]["merge_whitelist_usernames"]
+        assert self.bot_branches() == {}
+
+    def test_an_old_branch_that_cannot_be_cleaned_keeps_its_record(self):
+        old = self.trunk()
+        assert q.main([]) == 0
+        self.fake.default = "develop"
+        self.fake.fail = ("PATCH", old)
+        assert q.main([]) == 1
+        assert json.loads(self.fake.files[q.INVENTORY])["branches"] == {"bill/demo": "trunk"}
+
+    def test_an_install_from_before_the_record_is_cleaned_on_main(self):
+        f = self.fake
+        assert q.main([]) == 0
+        inventory = json.loads(f.files[q.INVENTORY])
+        del inventory["branches"]
+        f.files[q.INVENTORY] = json.dumps(inventory).encode()
+        self.trunk()
+        assert q.main([]) == 0
+        assert q.USER not in f.rules["/repos/bill/demo/branch_protections/main"]["merge_whitelist_usernames"]
+        assert self.bot_branches() == {"bill/demo": "trunk"}
 
     def test_rollback_takes_the_merger_out_of_the_other_branch(self):
         path = self.trunk()
@@ -613,9 +699,23 @@ class Tests(unittest.TestCase):
         assert q.main([]) == 0
         q.main(["check"])
         assert "bot merges into" not in self.output.getvalue()
-        self.fake.files[q.STATE + "/branches.json"] = b"{}"
+        for listed, message in (
+                ({}, "bill/demo bot merges into nothing, not trunk: run apply"),
+                ({"bill/demo": "main"}, "bill/demo bot merges into main, not trunk: run apply"),
+                ({"bill/demo": "trunk", "bill/gone": "main"}, "bill/gone bot merges into main, not nothing: run apply")):
+            self.fake.files[q.STATE + "/branches.json"] = json.dumps(listed).encode()
+            assert q.main(["check"]) == 1
+            assert message in self.output.getvalue()
+        del self.fake.files[q.STATE + "/branches.json"]
         assert q.main(["check"]) == 1
-        assert "bill/demo bot merges into main, not trunk: run apply" in self.output.getvalue()
+        assert "no branches.json: run apply" in self.output.getvalue()
+
+    def test_check_flags_a_listed_repo_that_is_no_longer_applicable(self):
+        self.trunk()
+        assert q.main([]) == 0
+        self.fake.default = "develop"
+        assert q.main(["check"]) == 1
+        assert "bill/demo bot merges into trunk, not nothing: run apply" in self.output.getvalue()
 
     def test_second_probe_failure_records_no_pass(self):
         f = self.fake
