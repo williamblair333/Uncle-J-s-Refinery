@@ -12,6 +12,10 @@ It reads the transcript: a `queued_command` attachment with origin "human" opens
 the next assistant text or the next normal prompt closes it. Messages from other sessions and
 background notices don't count.
 
+Claude Code writes a message's records together, about 90 ms after its PreToolUse hooks start
+(13 of 13 calls, 2.1.353), even text that streamed seconds earlier. So before refusing, the hook
+waits for this call's own record and judges again; otherwise it refuses sessions that did answer.
+
 It fails open: no transcript, an unknown format or any error lets the call through, and one
 message can refuse at most MAX_DENIALS calls. Off switch: ANSWER_FIRST=off.
 
@@ -30,6 +34,7 @@ from pathlib import Path
 TAIL_BYTES = 16 * 1024 * 1024  # a pasted picture sits inside the message's own record
 MAX_DENIALS = 6
 STATE_KEEP_DAYS = 7
+RECORD_WAIT_SECONDS = 2  # the installer gives the hook 10
 ASKS_WILLIAM = {"AskUserQuestion"}  # already a visible reply
 
 
@@ -82,11 +87,41 @@ def records(lines):
             yield record
 
 
-def waiting_message(transcript: str) -> dict | None:
+def read_tail(transcript: str) -> bytes:
     with open(transcript, "rb") as f:
         size = f.seek(0, os.SEEK_END)
         f.seek(max(0, size - TAIL_BYTES))
-        tail = f.read()
+        return f.read()
+
+
+def has_call(transcript: str, call_id: str) -> bool:
+    lines = (line for line in read_tail(transcript).split(b"\n") if call_id.encode() in line)
+    for record in records(lines):
+        message = record.get("message")
+        content = message.get("content") if isinstance(message, dict) else None
+        if isinstance(content, list) and any(
+                isinstance(b, dict) and b.get("type") == "tool_use" and b.get("id") == call_id for b in content):
+            return True
+    return False
+
+
+def wait_for_call(transcript: str, call_id: str) -> bool:
+    """Wait until this call's own record is written; any text before it is then written too."""
+    deadline = time.monotonic() + RECORD_WAIT_SECONDS
+    seen = -1
+    while True:
+        size = os.path.getsize(transcript)
+        if size != seen:
+            seen = size
+            if has_call(transcript, call_id):
+                return True
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(0.05)
+
+
+def waiting_message(transcript: str) -> dict | None:
+    tail = read_tail(transcript)
     # Nothing before the first queued message can matter, so most calls parse no JSON at all.
     first = tail.find(b'"queued_command"')
     if first < 0:
@@ -129,13 +164,19 @@ def hook() -> int:
     if not session or not transcript or call.get("agent_id") or call.get("tool_name") in ASKS_WILLIAM:
         return 0
     waiting = waiting_message(transcript)
+    call_id, late = call.get("tool_use_id"), False
+    if waiting and call_id:
+        late = not wait_for_call(transcript, call_id)
+        waiting = waiting_message(transcript)
     if not waiting or count_denial(session, waiting["id"]) > MAX_DENIALS:
         return 0
     quote = " ".join(waiting["text"].split())
     quote = quote[:300] + ("…" if len(quote) > 300 else "")
     print(f"answer-first: William wrote while you were working and hasn't had a reply: \"{quote}\" "
           "Write him a visible answer now, before any tool call. If he is correcting you, say what "
-          "you'll do differently and do that. If he said stop, stop.", file=sys.stderr)
+          "you'll do differently and do that. If he said stop, stop."
+          + (f" (This call was not in the transcript after {RECORD_WAIT_SECONDS} s, so a reply written "
+             "just before it may have been missed.)" if late else ""), file=sys.stderr)
     return 2
 
 
