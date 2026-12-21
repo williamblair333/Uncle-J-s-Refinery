@@ -63,7 +63,15 @@ def read_logs(tmp_path, log_path: Path | None = None):
     return [json.loads(line) for line in target.read_text().splitlines() if line.strip()]
 
 
-def test_budget_exceeded_denies_once_then_allows(tmp_path):
+def _reminded(proc) -> bool:
+    if not proc.stdout.strip():
+        return False
+    out = json.loads(proc.stdout)["hookSpecificOutput"]
+    assert "permissionDecision" not in out, "the budget must never decide the call"
+    return "Self-work budget" in out["additionalContext"]
+
+
+def test_budget_exceeded_reminds_once_and_never_blocks(tmp_path):
     env = {"SELF_WORK_BUDGET": "2"}
     session_id = "test-session-12345678"
     cwd = "/opt/proj/my-project"
@@ -80,13 +88,14 @@ def test_budget_exceeded_denies_once_then_allows(tmp_path):
     assert proc2.returncode == 0
     assert proc2.stdout.strip() == ""
 
-    # Call 3: Read -> count 3 exceeds budget 2 -> deny once
+    # Call 3: Read -> count 3 exceeds budget 2 -> remind once
     payload3 = {"tool_name": "Read", "session_id": session_id, "cwd": cwd}
     proc3 = run_hook(tmp_path, payload3, env)
     assert proc3.returncode == 0
-    data = json.loads(proc3.stdout)
-    assert data["hookSpecificOutput"]["permissionDecision"] == "deny"
-    reason = data["hookSpecificOutput"]["permissionDecisionReason"]
+    # 12-21: a deny here made sessions resend the same command (531 of 856). No decision at all:
+    # "allow" would skip the permission prompt for the call.
+    assert _reminded(proc3)
+    reason = json.loads(proc3.stdout)["hookSpecificOutput"]["additionalContext"]
     assert "Self-work budget: 3 tool calls without delegating" in reason
     # William, 2026-11-30: work a local model can do goes local first (it came last before, so
     # 7 days saw 13 local calls vs 435 agy+Codex); the rest keeps 11-29's agy, then Codex order.
@@ -94,22 +103,22 @@ def test_budget_exceeded_denies_once_then_allows(tmp_path):
     assert reason.index("ask_local") < reason.index("ask_agy")
     assert "check it before acting" in reason and "never for code changes, review or a final answer" in reason
     assert "ask_agy(task=code|hard|review), then ask_codex when agy is paced or exhausted" in reason
-    assert "Retry to continue if this genuinely needs Claude." in reason
+    assert "nothing to retry" in reason
 
-    # Call 4: Retry of Read -> count reset to 0 so next call is 1 <= 2 -> allow
+    # Call 4: count reset to 0 so next call is 1 <= 2 -> silent
     proc4 = run_hook(tmp_path, payload3, env)
     assert proc4.returncode == 0
     assert proc4.stdout.strip() == ""
 
     logs = read_logs(tmp_path)
     assert len(logs) == 4
-    assert [log["decision"] for log in logs] == ["allow", "allow", "deny", "allow"]
+    assert [log["decision"] for log in logs] == ["allow", "allow", "remind", "allow"]
     assert [log["tool"] for log in logs] == ["Read", "Write", "Read", "Read"]
 
 
 @pytest.mark.parametrize("edit_tool", ["Edit", "Write", "MultiEdit", "NotebookEdit"])
-def test_edits_over_budget_never_denied_deny_carries_over(tmp_path, edit_tool):
-    """A parallel batch of edits must apply whole: denying one leaves a file half-edited."""
+def test_edits_over_budget_stay_silent_reminder_carries_over(tmp_path, edit_tool):
+    """Mid-edit is the wrong moment to hand work off, so the reminder waits for the next read."""
     env = {"SELF_WORK_BUDGET": "2"}
     session_id = "edit-batch-session"
     cwd = "/opt/proj/my-project"
@@ -122,16 +131,15 @@ def test_edits_over_budget_never_denied_deny_carries_over(tmp_path, edit_tool):
         assert proc.stdout.strip() == ""
     assert count_file.read_text().strip() == "4"
 
-    # The next non-edit self-work call takes the deny and resets the counter
+    # The next non-edit self-work call carries the reminder and resets the counter
     proc = run_hook(tmp_path, {"tool_name": "Bash", "session_id": session_id, "cwd": cwd,
                                "tool_input": {"command": "ls"}}, env)
-    data = json.loads(proc.stdout)
-    assert data["hookSpecificOutput"]["permissionDecision"] == "deny"
-    assert "Self-work budget: 5 tool calls" in data["hookSpecificOutput"]["permissionDecisionReason"]
+    assert _reminded(proc)
+    assert "Self-work budget: 5 tool calls" in proc.stdout
     assert count_file.read_text().strip() == "0"
 
     logs = read_logs(tmp_path)
-    assert [log["decision"] for log in logs] == ["allow"] * 4 + ["deny"]
+    assert [log["decision"] for log in logs] == ["allow"] * 4 + ["remind"]
 
 
 @pytest.mark.parametrize("delegate_tool", [
@@ -263,15 +271,15 @@ def test_per_session_isolation(tmp_path):
     assert proc2.returncode == 0
     assert proc2.stdout.strip() == ""
 
-    # Session 1 makes 2nd call -> denied
-    proc1_denied = run_hook(tmp_path, {"tool_name": "Read", "session_id": "sess-one-1111", "cwd": cwd}, env)
-    assert proc1_denied.returncode == 0
-    assert "deny" in proc1_denied.stdout
+    # Session 1 makes 2nd call -> reminded
+    proc1_over = run_hook(tmp_path, {"tool_name": "Read", "session_id": "sess-one-1111", "cwd": cwd}, env)
+    assert proc1_over.returncode == 0
+    assert _reminded(proc1_over)
 
-    # Session 2 makes its 1st retry / check: it hasn't exceeded yet, so 2nd call is denied only now
-    proc2_denied = run_hook(tmp_path, {"tool_name": "Read", "session_id": "sess-two-2222", "cwd": cwd}, env)
-    assert proc2_denied.returncode == 0
-    assert "deny" in proc2_denied.stdout
+    # Session 2 makes its 1st retry / check: it hasn't exceeded yet, so its 2nd call is reminded only now
+    proc2_over = run_hook(tmp_path, {"tool_name": "Read", "session_id": "sess-two-2222", "cwd": cwd}, env)
+    assert proc2_over.returncode == 0
+    assert _reminded(proc2_over)
 
 
 def test_bad_json_fails_open(tmp_path):
@@ -506,19 +514,18 @@ def test_bash_unrelated_commands_stay_self_work(tmp_path, bash_cmd):
     assert proc2.stdout.strip() == ""
     assert count_file.read_text().strip() == "2"
 
-    # 3. Third self-work call exceeds budget 2 -> denied
+    # 3. Third self-work call exceeds budget 2 -> reminded
     proc3 = run_hook(
         tmp_path,
         {"tool_name": "Bash", "session_id": session_id, "cwd": cwd, "tool_input": {"command": bash_cmd}},
         env,
     )
     assert proc3.returncode == 0
-    data = json.loads(proc3.stdout)
-    assert data["hookSpecificOutput"]["permissionDecision"] == "deny"
+    assert _reminded(proc3)
 
     logs = read_logs(tmp_path)
     assert len(logs) == 3
-    assert [l["decision"] for l in logs] == ["allow", "allow", "deny"]
+    assert [l["decision"] for l in logs] == ["allow", "allow", "remind"]
     assert all(l["tool"] == "Bash" for l in logs)
 
 
@@ -530,16 +537,12 @@ def _local_only_env(tmp_path, budget="1"):
     return {"SELF_WORK_BUDGET": budget, "SELF_WORK_LOCAL_ONLY_FILE": str(roots)}
 
 
-def _denied(proc):
-    return proc.stdout.strip() != "" and json.loads(proc.stdout)["hookSpecificOutput"]["permissionDecision"] == "deny"
-
-
 def test_packet_tool_counts_as_delegation(tmp_path):
     env = {"SELF_WORK_BUDGET": "1"}
     base = {"session_id": "pkt-session-1", "cwd": "/opt/proj/x"}
     run_hook(tmp_path, {**base, "tool_name": "Read"}, env)
     run_hook(tmp_path, {**base, "tool_name": "mcp__delegate__ask_agy_packet"}, env)
-    assert not _denied(run_hook(tmp_path, {**base, "tool_name": "Read"}, env))
+    assert not _reminded(run_hook(tmp_path, {**base, "tool_name": "Read"}, env))
     assert [r["decision"] for r in read_logs(tmp_path)][1] == "delegate"
 
 
@@ -549,7 +552,7 @@ def test_local_only_file_path_never_counted(tmp_path):
     for _ in range(5):
         proc = run_hook(tmp_path, {**base, "tool_name": "Read",
                                    "tool_input": {"file_path": "/opt/proj/secret-biz/clients/a.md"}}, env)
-        assert not _denied(proc)
+        assert not _reminded(proc)
     assert {r["decision"] for r in read_logs(tmp_path)} == {"local_only"}
 
 
@@ -557,11 +560,11 @@ def test_local_only_cwd_relative_path_and_tilde(tmp_path):
     env = _local_only_env(tmp_path)
     base = {"session_id": "lo-session-2", "cwd": "/opt/proj/secret-biz"}
     for _ in range(3):
-        assert not _denied(run_hook(tmp_path, {**base, "tool_name": "Grep", "tool_input": {"path": "clients"}}, env))
+        assert not _reminded(run_hook(tmp_path, {**base, "tool_name": "Grep", "tool_input": {"path": "clients"}}, env))
     tilde = {"session_id": "lo-session-3", "cwd": "/opt/proj/x", "tool_name": "Read",
              "tool_input": {"file_path": str(tmp_path / "private-notes" / "n.md")}}
     for _ in range(3):
-        assert not _denied(run_hook(tmp_path, tilde, env))
+        assert not _reminded(run_hook(tmp_path, tilde, env))
 
 
 def test_local_only_named_in_bash_command(tmp_path):
@@ -569,7 +572,7 @@ def test_local_only_named_in_bash_command(tmp_path):
     base = {"session_id": "lo-session-4", "cwd": "/opt/proj/x", "tool_name": "Bash",
             "tool_input": {"command": "ls\nwc -l /opt/proj/secret-biz/notes.md"}}
     for _ in range(3):
-        assert not _denied(run_hook(tmp_path, base, env))
+        assert not _reminded(run_hook(tmp_path, base, env))
 
 
 def test_sibling_prefix_is_not_local_only(tmp_path):
@@ -577,7 +580,7 @@ def test_sibling_prefix_is_not_local_only(tmp_path):
     base = {"session_id": "lo-session-5", "cwd": "/opt/proj/x", "tool_name": "Read",
             "tool_input": {"file_path": "/opt/proj/secret-biz2/a.md"}}
     run_hook(tmp_path, base, env)
-    assert _denied(run_hook(tmp_path, base, env))
+    assert _reminded(run_hook(tmp_path, base, env))
 
 
 def test_missing_local_only_list_keeps_old_behaviour(tmp_path):
@@ -585,4 +588,4 @@ def test_missing_local_only_list_keeps_old_behaviour(tmp_path):
     base = {"session_id": "lo-session-6", "cwd": "/opt/proj/secret-biz", "tool_name": "Read",
             "tool_input": {"file_path": "/opt/proj/secret-biz/a.md"}}
     run_hook(tmp_path, base, env)
-    assert _denied(run_hook(tmp_path, base, env))
+    assert _reminded(run_hook(tmp_path, base, env))

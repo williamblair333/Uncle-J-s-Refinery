@@ -149,7 +149,7 @@ if [ "$TOOL_NAME" = "Bash" ] && [ "$HAS_CLAUDE_ONLY" = "1" ]; then
   exit 0
 fi
 
-# 3. Self-work tools: increment count. When count exceeds BUDGET: deny once, reset to 0
+# 3. Self-work tools: increment count. When count exceeds BUDGET: remind once, reset to 0
 case "$TOOL_NAME" in
   Read|Edit|Write|MultiEdit|NotebookEdit|Bash|Grep|Glob)
     # Local-only work is not counted: it can't legally be handed to agy.
@@ -165,9 +165,9 @@ case "$TOOL_NAME" in
       fi
     fi
     count=$((current + 1))
-    # Edit-family calls count but are never denied: they often arrive in a
-    # parallel batch, and denying one while the rest apply leaves a file
-    # half-edited. The over-budget count carries to the next Read/Bash/Grep/Glob.
+    # Edit-family calls count but don't carry the reminder: mid-edit is the wrong
+    # moment to hand work off. The over-budget count carries to the next
+    # Read/Bash/Grep/Glob.
     case "$TOOL_NAME" in
       Edit|Write|MultiEdit|NotebookEdit) is_edit=1 ;;
       *) is_edit=0 ;;
@@ -177,8 +177,11 @@ case "$TOOL_NAME" in
         log_decision allow
         exit 0
       fi
-      log_decision deny
-      printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"Self-work budget: %d tool calls without delegating. Hand the next bounded piece off, picked by its shape. Local first (free, private, no quota): skim or summarize a file with summarize_local(path=) instead of reading it, pull fields or lists out as JSON with extract_local, classify/label/triage or first-draft prose (commit/PR text, notes) with ask_local; local output is a draft, so check it before acting, and never for code changes, review or a final answer. Everything else: ask_agy(task=code|hard|review), then ask_codex when agy is paced or exhausted. Keep only review and edits mid-conversation. Retry to continue if this genuinely needs Claude."}}\n' "$count"
+      # A reminder, not a deny (2026-12-21). Over 12-07..21 the deny fired 856 times: 531 times the
+      # session resent the same command and 56 times it delegated next. No permissionDecision here:
+      # "allow" would skip the permission prompt for whatever command this call happens to be.
+      log_decision remind
+      printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","additionalContext":"Self-work budget: %d tool calls without delegating. This call went through; nothing to retry. If a bounded piece is coming up, hand it off. Local first (free, private): summarize_local(path=) to skim a file, extract_local for fields, ask_local to classify or draft; check it before acting, and never for code changes, review or a final answer. Everything else: ask_agy(task=code|hard|review), then ask_codex when agy is paced or exhausted."}}\n' "$count"
       exit 0
     fi
 
