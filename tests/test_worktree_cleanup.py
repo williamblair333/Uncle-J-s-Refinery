@@ -12,6 +12,11 @@ sys.path.insert(0, str(SCRIPT.parent))
 import worktree_cleanup
 
 
+@pytest.fixture(autouse=True)
+def temporary_home(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+
+
 def git(repo, *args):
     return subprocess.run(
         ["git", "-C", repo, *args], check=True, capture_output=True, text=True,
@@ -100,7 +105,61 @@ def test_dry_run(checkout):
     assert f"KEEP {paths['clean']} qf/clean current checkout" in from_linked.stdout
 
 
-def test_apply(checkout):
+def test_launcher_pins(checkout, tmp_path):
+    repo, paths = checkout
+    (tmp_path / "qfdir").mkdir()
+    (tmp_path / "qfbg").write_text(
+        f'root = pathlib.Path("{paths["detached"]}")\n{paths["clean"]}2\n'
+        f'{paths["leftovers"]}/scripts/x'
+    )
+    result = cleanup(repo, "--apply")
+    assert result.returncode == 0, result.stderr
+    assert f"KEEP {paths['detached']} (detached) pinned by qfbg sha=" in result.stdout
+    assert f"KEEP {paths['leftovers']} qf/leftovers pinned by qfbg" in result.stdout
+    assert paths["detached"].exists() and paths["leftovers"].exists()
+    assert not paths["clean"].exists()
+
+
+def test_pin_globs_and_alias(checkout, tmp_path):
+    repo, paths = checkout
+    alias = tmp_path / "alias"
+    alias.symlink_to(paths["clean"])
+    (tmp_path / "one").write_text(str(alias / "scripts"))
+    (tmp_path / "two").write_text(str(paths["clean"]))
+    result = cleanup(repo, "--pins", str(tmp_path / "two"), "--pins", str(tmp_path / "o*"))
+    assert "qf/clean pinned by one, two sha=" in result.stdout
+
+
+def test_pin_read_limit(checkout, tmp_path):
+    repo, paths = checkout
+    (tmp_path / "qfbig").write_bytes(b" " * (1024 * 1024) + os.fsencode(paths["clean"]))
+    result = cleanup(repo)
+    assert f"REMOVE {paths['clean']} qf/clean merged" in result.stdout
+
+
+def test_unreadable_pin(checkout, tmp_path, monkeypatch, capsys):
+    repo, _ = checkout
+    pin = tmp_path / "qfblocked"
+    pin.touch()
+    original = Path.open
+
+    def deny(path, *args, **kwargs):
+        if path == pin:
+            raise PermissionError("denied")
+        return original(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", deny)
+    before = git(repo, "worktree", "list", "--porcelain")
+    args = ["--repo", str(repo)]
+    assert worktree_cleanup.main(args, proc_root=tmp_path) == 0
+    captured = capsys.readouterr()
+    assert "WARNING" in captured.out + captured.err and str(pin) in captured.out + captured.err
+    assert worktree_cleanup.main(args + ["--apply"], proc_root=tmp_path) != 0
+    assert str(pin) in capsys.readouterr().err
+    assert git(repo, "worktree", "list", "--porcelain") == before
+
+
+def test_apply_without_pins(checkout):
     repo, paths = checkout
     result = cleanup(repo, "--apply")
     assert result.returncode == 0, result.stdout + result.stderr
@@ -180,6 +239,7 @@ def test_live_sessions_and_apply_recheck(checkout, tmp_path, capsys, monkeypatch
 
     def remove_and_occupy(r, path, exclusions):
         if Path(path) == paths["clean"]:
+            (tmp_path / "qflate").write_text(str(paths["detached"]))
             (fake_proc2 / "505").mkdir(exist_ok=True)
             (fake_proc2 / "505" / "cwd").symlink_to(paths["leftovers"])
         return real_remove(r, path, exclusions)
@@ -191,6 +251,8 @@ def test_live_sessions_and_apply_recheck(checkout, tmp_path, capsys, monkeypatch
     assert not paths["clean"].exists()
     assert paths["leftovers"].is_dir()
     assert "in use by pid 505" in captured.err
+    assert paths["detached"].is_dir()
+    assert "pinned by qflate" in captured.err
 
 
 # A second login user, never the one running the tests (the agent account is uid 1002 itself).
@@ -310,6 +372,7 @@ def test_git_identity_for_apply(checkout, tmp_path, monkeypatch, entry, euid):
     proc_root.mkdir()
     home = tmp_path / "owner-home"
     home.mkdir()
+    (home / "qfbg").write_text(str(paths["detached"]))
     monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)
     monkeypatch.setattr(os, "geteuid", lambda: euid)
     mock_git_dir_owner(monkeypatch, repo / ".git", 4242)
@@ -333,6 +396,7 @@ def test_git_identity_for_apply(checkout, tmp_path, monkeypatch, entry, euid):
     ) == 0
     assert {"rev-parse", "fetch", "worktree", "status", "merge-base", "for-each-ref",
             "branch", "config", "-c"} <= {args[0] for args, _ in git_calls}
+    assert paths["detached"].exists() == (euid == 0)
     for _, kwargs in git_calls:
         if euid == 0:
             assert kwargs.get("user") == 4242

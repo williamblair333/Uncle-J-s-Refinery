@@ -1047,9 +1047,13 @@ Run `just worktree-cleanup` or `python3 scripts/worktree_cleanup.py` from the ch
 
 `--base` selects the commit or ref that must contain each candidate's tip and defaults to `origin/main`. `--repo` selects the checkout and defaults to the current directory. The script protects the main worktree and the selected checkout.
 
+Launcher files matching `~/qf*` protect worktrees they reference by absolute path, including paths to files inside the tree. Under sudo, `~` uses the repository owner's home. Repeat `--pins` to replace the default with one or more quoted globs, such as `--pins '~/qf*' --pins '~/bin/start-*'`. Cleanup scans the first 1 MiB of each matching regular file and reports `KEEP` with `pinned by` and the file names.
+
 #### Verify
 
 Review the dry run's `KEEP` and `REMOVE` lines and save the printed tip SHAs. Pass `--apply` to fetch from origin and perform cleanup. A fetch failure stops cleanup before any removal. Review the results and confirm the remaining checkouts with `git worktree list`.
+
+An unreadable pin file triggers a preview warning and blocks cleanup during the initial apply scan. Cleanup checks pins again before each removal. A new pin protects that tree, and a read failure stops further removals.
 
 `--apply` refuses while other login users' processes can't be inspected. Running with `sudo` is supported. The `/proc` scan runs as root, and Git runs as the owner of the repository's common Git directory.
 
