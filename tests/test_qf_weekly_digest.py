@@ -4,6 +4,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 from pathlib import Path
+import runpy
 import subprocess
 import sys
 from threading import Thread
@@ -36,6 +37,7 @@ def digest_env(sandbox):
                 "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT", "GIT_CONFIG"):
         env.pop(key, None)
     env.update(GIT_CEILING_DIRECTORIES=str(root.parent), GIT_CONFIG_GLOBAL=os.devnull,
+               QF_ONBOARD_CONFIG=str(root / "onboard.toml"),
                GIT_CONFIG_NOSYSTEM="1", no_proxy="127.0.0.1")
     return env
 
@@ -640,11 +642,31 @@ def test_gate_runs(sandbox, gitea, broken):
         assert "Gitea API failed" not in markdown
 
 
+@pytest.mark.parametrize("contents", ["T\n", "", None])
+def test_gitea_settings_with_drift_token(sandbox, monkeypatch, contents):
+    root, _, _ = sandbox
+    monkeypatch.delenv("QF_DIGEST_GITEA_URL", raising=False)
+    monkeypatch.delenv("QF_DIGEST_GITEA_TOKEN", raising=False)
+    monkeypatch.setenv("QF_ONBOARD_CONFIG", str(root / "onboard.toml"))
+    token = root / "token"
+    if contents is not None:
+        token.write_text(contents)
+    (root / "onboard.toml").write_text(f'drift_token = "{token}"')
+
+    def git(args, **kwargs):
+        assert args == ["git", "-C", str(root), "config", "--get", "remote.origin.url"]
+        return subprocess.CompletedProcess(args, 0, stdout="https://example.test/o/r\n")
+
+    monkeypatch.setattr(subprocess, "run", git)
+    settings = runpy.run_path(str(SCRIPT))["gitea_settings"](root)
+    assert settings == (("https://example.test", "T") if contents else None)
+
+
 def test_gate_runs_without_settings(sandbox):
     configure_gates(sandbox, "o/r")
     markdown = digest_markdown(sandbox)
     assert "| Gate runs | N/A (no data) |" in markdown
-    assert "Gate runs: no Gitea URL or token (git credential fill gave none)." in markdown
+    assert "Gate runs: no Gitea URL or token." in markdown
 
 
 def paged_route(pages, seen=None):

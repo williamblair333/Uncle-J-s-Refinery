@@ -9,6 +9,8 @@ import pathlib
 import subprocess
 from datetime import date, timedelta
 
+import pytest
+
 REPO = pathlib.Path(__file__).resolve().parents[1]
 SCRIPT = REPO / "scripts" / "qf-break-glass-audit.sh"
 KEY = "bill/spore#5"
@@ -27,6 +29,7 @@ FLAGGED = [{
 def make(tmp_path, flagged=FLAGGED, audit_exit=0, alert_result="SENT", canary_flagged=()):
     audit = tmp_path / "audit.sh"
     audit.write_text("""printf '%s\\0' "$@" > "$AUDIT_ARGV-$2"
+if [ -n "$EXPECTED_TOKEN" ] && [ "$GITEA_TOKEN" != "$EXPECTED_TOKEN" ]; then exit 97; fi
 if [ "$2" = qf-canary ]; then AUDIT_JSON=$CANARY_JSON; fi
 while [ "$#" -gt 0 ]; do
     if [ "$1" = --json ]; then
@@ -45,6 +48,7 @@ printf '%s\\n' "$ALERT_RESULT"
     env = dict(
         PATH=os.environ["PATH"],
         HOME=str(tmp_path),
+        QF_ONBOARD_CONFIG=str(tmp_path / "onboard.toml"),
         QF_AUDIT_STATE=str(tmp_path / "state"),
         QF_AUDIT_CMD=f"bash {audit}",
         QF_AUDIT_ALERT=f"bash {alert}",
@@ -125,6 +129,51 @@ def test_seed_marks_merge_seen_without_alerting(tmp_path):
     assert r.returncode == 0, r.stdout + r.stderr
     assert alerts(tmp_path) == []
     assert SEEN_KEY in seen(tmp_path)
+
+
+def token_env(tmp_path, config):
+    env = make(tmp_path)
+    pathlib.Path(env["QF_ONBOARD_CONFIG"]).write_text(config)
+    gitconfig = tmp_path / "gitconfig"
+    gitconfig.write_text('[credential]\n    helper = "!echo username=test && echo password=from-helper; :"\n')
+    env.update(GITEA_TOKEN="", GIT_CONFIG_GLOBAL=str(gitconfig), GIT_CONFIG_NOSYSTEM="1")
+    return env
+
+
+def test_drift_token_in_audit_environment_only(tmp_path):
+    token = tmp_path / "token"
+    token.write_text("from-file")
+    env = token_env(tmp_path, f'drift_token = "{token}"')
+    env["EXPECTED_TOKEN"] = "from-file"
+    r = run(tmp_path, env)
+    assert r.returncode == 0, r.stdout + r.stderr
+    message, = alerts(tmp_path)
+    assert "from-file" not in r.stdout + r.stderr + message
+    for argv in tmp_path.glob("audit-argv-*"):
+        assert "from-file" not in argv.read_text()
+
+
+@pytest.mark.parametrize("case, reason", [
+    ("missing", "no Gitea token: the drift_token file is missing"),
+    ("empty", "no Gitea token: the drift_token file is empty"),
+    ("invalid", "invalid drift_token configuration"),
+])
+def test_bad_drift_token_alerts_before_audit(tmp_path, case, reason):
+    token = tmp_path / "token"
+    if case == "empty":
+        token.touch()
+    env = token_env(tmp_path, "[" if case == "invalid" else f'drift_token = "{token}"')
+    r = run(tmp_path, env)
+    assert r.returncode == 1
+    message, = alerts(tmp_path)
+    assert reason in message
+    assert not list(tmp_path.glob("audit-argv-*"))
+
+
+def test_absent_drift_token_uses_git_helper(tmp_path):
+    env = token_env(tmp_path, "other = true")
+    env["EXPECTED_TOKEN"] = "from-helper"
+    assert run(tmp_path, env).returncode == 0
 
 
 def test_missing_gitea_token_alerts_failure(tmp_path):

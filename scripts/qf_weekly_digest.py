@@ -16,6 +16,7 @@ import shlex
 import subprocess
 import sys
 import tempfile
+import tomllib
 import urllib.request
 
 try:
@@ -318,7 +319,7 @@ def review_calls(root, start, end, notes):
         return "counts not started"
     settings = gitea_settings(root)
     if settings is None:
-        notes.append("Stage 2 review calls: no Gitea URL or token (git credential fill gave none).")
+        notes.append("Stage 2 review calls: no Gitea URL or token.")
         return "counts unavailable"
     jobs = []
     for repo, since in sorted(started.items()):
@@ -371,11 +372,23 @@ def gitea_settings(root):
         match = re.match(r"(https?)://(?:[^@/]+@)?([^/]+)/", url)
         if not match:
             return None
+        config = Path(os.environ.get("QF_ONBOARD_CONFIG") or root / "config/qf-onboard.toml")
+        try:
+            settings = tomllib.loads(config.read_text())
+        except FileNotFoundError:
+            settings = {}
+        if "drift_token" in settings:
+            token_file = Path(settings["drift_token"]).expanduser()
+            if not token_file.is_file():
+                return None
+            with token_file.open() as stream:
+                token = stream.readline().strip()
+            return (f"{match[1]}://{match[2]}", token) if token else None
         fill = subprocess.run(["git", "credential", "fill"], capture_output=True, text=True, timeout=10,
                               input=f"protocol={match[1]}\nhost={match[2]}\n\n",
                               env=dict(os.environ, GIT_TERMINAL_PROMPT="0"))
         token = next((line[9:] for line in fill.stdout.splitlines() if line.startswith("password=")), "")
-    except (OSError, subprocess.SubprocessError):
+    except (OSError, subprocess.SubprocessError, ValueError, TypeError, RuntimeError):
         return None
     return (f"{match[1]}://{match[2]}", token) if token else None
 
@@ -428,7 +441,7 @@ def gate_runs(root, start, end, notes):
         return [("Gate runs", f"not configured ({GATE_CONTEXTS} not found)")]
     settings = gitea_settings(root)
     if settings is None:
-        notes.append("Gate runs: no Gitea URL or token (git credential fill gave none).")
+        notes.append("Gate runs: no Gitea URL or token.")
         return [("Gate runs", NA)]
     rows = []
     for repo, patterns in sorted(repos.items()):
