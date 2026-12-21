@@ -374,6 +374,8 @@ def protection(auth, root, mode, journal=None, branch="main", setup=None):
         return False
     users = rule.get("merge_whitelist_usernames") or []
     if mode == "rollback":
+        if USER not in users:   # Gitea may send null for an empty list: nothing to take out, so no PATCH
+            return True
         wanted = {"merge_whitelist_usernames": [u for u in users if u != USER]}
     elif canary:
         wanted = {"merge_whitelist_usernames": list(dict.fromkeys(users + [USER]))}
@@ -927,10 +929,10 @@ def execute(mode, auth, journal):
         report("removed", USER, "from", repo)
     inventory["repos"] = repos
     journal.save()
-    configure(auth, repos, mode, journal)
     journal.step = "reload systemd"
     sudo("systemctl", "daemon-reload")
     journal.record("systemd reloaded")
+    configure(auth, repos, mode, journal)   # last: it ends by publishing the bot's list
     # 12-18: four live probes inside apply failed with a 405 a 28.4.0 container never reproduces. Apply now stops
     # here with the timer off; `probe` must pass, then `enable-timer` starts it (shrink scope, option a).
     journal.record("probe not run")

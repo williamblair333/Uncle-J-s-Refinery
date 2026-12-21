@@ -575,6 +575,25 @@ class Tests(unittest.TestCase):
         first = next(i for i, p in enumerate(order) if p.startswith(temp))
         assert first < order.index(q.STATE + "/token") and first < order.index(q.STATE + "/qf_merge.py")
 
+    def test_nothing_after_the_published_list_can_fail(self):
+        f = self.fake
+        assert q.main([]) == 0
+        last = max(i for i, c in enumerate(f.commands) if c[0] == "mv" and c[-1] == q.STATE + "/branches.json")
+        assert ("systemctl", "daemon-reload") in f.commands[:last]
+        # What follows is the rename's own directory sync and the inventory, which holds the journal.
+        after = {c[-1].partition(".json")[0] for c in f.commands[last + 1:]}
+        assert after <= {q.STATE, q.STATE + "/inventory"}, after
+
+    def test_a_rule_that_never_named_the_merger_is_not_patched(self):
+        path = "/repos/bill/demo/branch_protections/main"
+        for users in (None, [], ["other"]):
+            self.fake.rules[path] = dict(merge_whitelist_usernames=users, protected_file_patterns="keep")
+            self.trunk()
+            self.fake.fail = ("PATCH", path)
+            assert q.main([]) == 0, users
+            assert self.fake.rules[path]["merge_whitelist_usernames"] == users
+            assert self.bot_branches() == {"bill/demo": "trunk"}
+
     def test_a_failed_apply_leaves_a_list_that_allows_no_merge(self):
         f = self.fake
         assert q.main([]) == 0
