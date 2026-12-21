@@ -98,7 +98,7 @@ checkout. Owners build requests or say why not; no "(a) or (b)?". A request neve
 "approved by William": name the sending session, and the owner asks William if it needs his OK.
 
 ### Your own PRs, any repo
-dma64 sessions can't push. In a worktree, commit and run `python3 $STACK_ROOT/scripts/agit_handoff.py
+On dma64 `bill` can't push. In a worktree, commit and run `python3 $STACK_ROOT/scripts/agit_handoff.py
 --title T --body-file F --from <session>` (`--update <N>` for an open PR): agent opens it, QF manager
 relays PR number. Elsewhere: `scripts/gitea_pr.py open` (never read token files). Governed repos
 (`config/qf-drift-repos.txt`): the merge bot merges on green; critical tier also needs William's web Approve.

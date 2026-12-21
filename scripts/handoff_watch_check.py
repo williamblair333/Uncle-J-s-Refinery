@@ -287,7 +287,7 @@ def decide(hook: dict) -> dict | None:
                "login; approval-watch is retired since X3), or say it is critical-tier (the merge bot merges after "
                "his Approve)." for n in prs]
             + ([f"\"{mechanics}\": hand the branch over yourself with "
-                "`python3 $STACK_ROOT/scripts/agit_handoff.py --title T --body-file F` on dma64 "
+                "`python3 $STACK_ROOT/scripts/agit_handoff.py --title T --body-file F` as bill on dma64 "
                 "(elsewhere `python3 $STACK_ROOT/scripts/gitea_pr.py open --repo bill/<repo>`); "
                 "the merge bot merges governed repos. Ask William only for a protected-path "
                 "web Approve plus `bash ~/qfbg <owner>/<repo> <N> --head <sha>`, or a critical-tier Approve; never "
