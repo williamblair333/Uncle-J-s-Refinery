@@ -109,9 +109,22 @@ def test_revoke_before_check_needs_a_live_answer_not_any_non_401(tmp_path, befor
         qfx3.mode_revoke(q, journal, lambda: _Tty(), now)
 
 
+@pytest.fixture(autouse=True)
+def _own_folder(tmp_path, monkeypatch):
+    """git also reads the config of the repo it runs in. From a checkout with its own credential.helper, these tests
+    copied the real login into a backup and asked the real helper to erase it (q145, 2026-12-21)."""
+    monkeypatch.chdir(tmp_path)
+    for name in [n for n in os.environ if n.startswith("GIT_")]:   # GIT_DIR would point back at a checkout
+        monkeypatch.delenv(name)
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(tmp_path / ".gitconfig"))
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+    monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path.parent))
+
+
 @pytest.fixture
 def home(tmp_path):
-    env = {"HOME": str(tmp_path), "PATH": "/usr/bin:/bin", "GIT_CONFIG_NOSYSTEM": "1"}
+    env = {"HOME": str(tmp_path), "PATH": "/usr/bin:/bin", "GIT_CONFIG_NOSYSTEM": "1",
+           "GIT_CONFIG_GLOBAL": str(tmp_path / ".gitconfig"), "GIT_CEILING_DIRECTORIES": str(tmp_path.parent)}
     subprocess.run(["git", "config", "--global", "credential.helper", "store"], env=env, check=True)
     for host, user in (("gitea.home.arpa", "bill"), ("192.0.2.10:3000", "bill"), ("github.com", "someone")):
         subprocess.run(["git", "credential", "approve"], env=env, check=True, text=True,
@@ -153,3 +166,24 @@ def test_lookup_never_prompts(home):
                            "print(c.lookup('nothing.example'))", str(ROOT / "scripts/qf_x3")],
                           env=env, capture_output=True, text=True, timeout=20, stdin=subprocess.DEVNULL)
     assert proc.stdout.strip() == "{}"
+
+
+def test_these_tests_never_call_the_checkouts_own_helper(tmp_path):
+    """Run every other test here from a checkout whose own config names a decoy helper: it must stay uncalled."""
+    checkout, calls = tmp_path / "checkout", tmp_path / "calls"
+    decoy = tmp_path / "decoy"
+    decoy.write_text(f'#!/bin/sh\necho "$1" >> "{calls}"\n')
+    decoy.chmod(0o755)
+    subprocess.run(["git", "init", "-q", str(checkout)], check=True)
+    subprocess.run(["git", "-C", str(checkout), "config", "credential.helper", str(decoy)], check=True)
+    env = {"HOME": str(tmp_path), "PATH": "/usr/bin:/bin", "GIT_CONFIG_NOSYSTEM": "1"}
+    # The decoy works: a plain lookup from that checkout does reach it.
+    subprocess.run(["git", "credential", "fill"], cwd=checkout, input="protocol=https\nhost=gitea.home.arpa\n\n",
+                   env={**env, **cs.QUIET}, text=True, capture_output=True)
+    assert calls.read_text() == "get\n"
+    calls.unlink()
+    r = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", str(Path(__file__).resolve()),
+                        "--basetemp", str(tmp_path / "inner"), "-k", "not checkouts_own_helper"],
+                       cwd=checkout, env={**os.environ, **env}, capture_output=True, text=True, timeout=120)
+    assert not calls.exists(), f"the checkout's helper was asked to: {calls.read_text().split()}"
+    assert r.returncode == 0, r.stdout + r.stderr
