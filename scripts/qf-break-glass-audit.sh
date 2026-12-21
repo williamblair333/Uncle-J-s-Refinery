@@ -11,8 +11,8 @@
 # prints SENT so an unsent alert is retried. --seed marks current findings as seen without alerting.
 # QF_AUDIT_ACKS overrides the audit acknowledgment file.
 #
-# The token comes from `git credential fill` (helper `store` on dma64) and reaches python only through GITEA_TOKEN in
-# the environment, never argv. An empty token is a FAIL with an alert, never a silent skip.
+# The read-only token named by drift_token is shared with qf-drift-audit.sh and qf_weekly_digest.py.
+# Keep it if the drift audit is retired. It reaches Python only through GITEA_TOKEN, never argv.
 #
 # Env (tests only): QF_AUDIT_STATE, QF_AUDIT_CMD (audit command), QF_AUDIT_ALERT (alert command).
 # Exit: 0 ok (flags alerted or none), 1 failure (alerted if possible), 2 usage.
@@ -60,6 +60,23 @@ mkdir -p "$STATE" || fail "can't create $STATE"
 touch "$SEEN" || fail "can't write $SEEN"
 exec 9>"$STATE/break-glass-audit.lock"
 flock -n 9 || { echo "$(ts) another run holds the lock; exiting"; exit 0; }
+
+if [ -z "${GITEA_TOKEN:-}" ]; then
+  token_file=$(python3 -I -c '
+import pathlib, sys, tomllib
+try:
+    settings = tomllib.loads(pathlib.Path(sys.argv[1]).read_text())
+except FileNotFoundError:
+    settings = {}
+if "drift_token" in settings:
+    print(pathlib.Path(settings["drift_token"]).expanduser())
+' "${QF_ONBOARD_CONFIG:-$ROOT/config/qf-onboard.toml}" 2>/dev/null) || fail "invalid drift_token configuration"
+  if [[ -n "$token_file" ]]; then
+    [[ -f "$token_file" && -r "$token_file" ]] || fail "no Gitea token: the drift_token file is missing"
+    IFS= read -r GITEA_TOKEN < "$token_file" || :
+    [[ -n "${GITEA_TOKEN:-}" ]] || fail "no Gitea token: the drift_token file is empty"
+  fi
+fi
 
 if [ -z "${GITEA_TOKEN:-}" ]; then
   # The store key follows $GITEA (bill's gitea.home.arpa entry answers 200 since cred-fqdn, 2026-12-18).
