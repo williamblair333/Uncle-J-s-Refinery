@@ -932,3 +932,139 @@ def test_q75_distinguishes_reads_from_writes(command, tmp_path):
 def test_q75_path_qualified_interpreter_matches_bare(interpreter, tmp_path):
     command = f"cat >> tests/test_x.py <<'EOF'\nx = 1\nEOF\ntimeout 120 {interpreter} -m pytest tests/test_x.py -q"
     assert blocked(run_guard(command, tmp_path))
+
+
+# 2026-12-21: 244 of 350 blocks in 15 days hit a session whose pre-mortem clearance was valid,
+# which edit-surface-guard would have honoured for the same file.
+@pytest.fixture
+def clearance():
+    import time
+    made = []
+
+    def make(session, **fields):
+        path = Path(f"/tmp/premortem-cleared-{session}")
+        path.write_text(json.dumps({"ts": int(time.time()), "status": "PRE-MORTEM-COMPLETE", **fields}))
+        made.append(path)
+        return session
+    yield make
+    for path in made:
+        path.unlink(missing_ok=True)
+
+
+WRITE = "sed -i s/a/b/ /opt/proj/x/scripts/a.py"
+
+
+def test_valid_clearance_allows_a_surface_write_and_logs_it(tmp_path, clearance):
+    session = clearance(f"test-swg-ok-{os.getpid()}")
+    assert not blocked(run_guard(WRITE, tmp_path, session))
+    (line,) = read_log(tmp_path)
+    assert "ALLOWED surface-write-guard" in line and f"session={session}" in line and WRITE in line
+
+
+@pytest.mark.parametrize("fields", [
+    {"ts": 1}, {"ts": 99999999999}, {"ts": "now"}, {"ts": "a[$(id)]"}, {"ts": None}, {"status": "NO"}])
+def test_bad_clearance_still_blocks(tmp_path, clearance, fields):
+    assert blocked(run_guard(WRITE, tmp_path, clearance(f"test-swg-bad-{os.getpid()}", **fields)))
+
+
+def test_another_sessions_clearance_still_blocks(tmp_path, clearance):
+    clearance(f"test-swg-other-{os.getpid()}")
+    assert blocked(run_guard(WRITE, tmp_path, f"test-swg-mine-{os.getpid()}"))
+
+
+@pytest.mark.parametrize("session", ["", "a/../b"])
+def test_odd_session_id_still_blocks(tmp_path, session):
+    assert blocked(run_guard(WRITE, tmp_path, session))
+
+
+def test_missing_session_id_still_blocks(tmp_path, clearance):
+    """The guard logs a missing id as "unknown"; a file by that name must not clear it."""
+    if Path("/tmp/premortem-cleared-unknown").exists():
+        pytest.skip("a real file holds that name")
+    clearance("unknown")
+    assert blocked(run_guard(WRITE, tmp_path, None))
+
+
+def test_two_json_documents_still_block(tmp_path, clearance):
+    session = clearance(f"test-swg-two-{os.getpid()}")
+    path = Path(f"/tmp/premortem-cleared-{session}")
+    path.write_text(path.read_text() + '\n{"status": "NO"}')
+    assert blocked(run_guard(WRITE, tmp_path, session))
+
+
+def test_symlinked_clearance_still_blocks(tmp_path, clearance):
+    real = Path(f"/tmp/premortem-cleared-{clearance(f'test-swg-real-{os.getpid()}')}")
+    link = Path(f"/tmp/premortem-cleared-test-swg-link-{os.getpid()}")
+    link.symlink_to(real)
+    try:
+        assert blocked(run_guard(WRITE, tmp_path, link.name.removeprefix("premortem-cleared-")))
+    finally:
+        link.unlink()
+
+
+def test_missing_shared_file_still_blocks(tmp_path, clearance):
+    session = clearance(f"test-swg-lib-{os.getpid()}")
+    copy = tmp_path / "hooks"
+    shutil.copytree(GUARD.parent, copy / "pre-mortem-guard")
+    (copy / "pre-mortem-guard" / "clearance.bash").unlink()
+    res = subprocess.run(["bash", str(copy / "pre-mortem-guard" / GUARD.name)], capture_output=True, text=True,
+                         input=json.dumps({"tool_input": {"command": WRITE}, "session_id": session}),
+                         env={**os.environ, "SURFACE_GUARD_LOG": str(tmp_path / "l")}, timeout=30)
+    assert blocked(res)
+
+
+@pytest.mark.parametrize("command", [
+    "echo x > /tmp/premortem-cleared-{s}",
+    'echo x > /tmp/premortem-"cleared"-{s}; ' + WRITE,
+    "P=/tmp/premortem; echo x > $P-cleared-{s}; " + WRITE,
+    "cd /tmp && echo x > premortem-cleared-{s} && " + WRITE,
+])
+def test_clearance_never_covers_the_clearance_file(tmp_path, clearance, command):
+    session = clearance(f"test-swg-forge-{os.getpid()}")
+    assert blocked(run_guard(command.replace("{s}", session), tmp_path, session))
+
+
+# Main blocked each of these for another reason (an unreadable link, a script write); a valid
+# clearance must not let a session use them to renew that same clearance.
+@pytest.mark.parametrize("command", [
+    "ln -f /tmp/prem* /tmp/l && echo '{}' > /tmp/l",
+    "ln -s /tmp/prem* /tmp/l; echo '{}' > /tmp/l",
+    "cp -s /tmp/prem* /tmp/l; echo '{}' > /tmp/l",
+    "ln -s \"$X\" /tmp/l; echo '{}' > /tmp/l",
+    "mv -f /tmp/fake.sh /tmp/prem*",
+    "mv -f /tmp/fake.txt /tmp/pre?ortem-clear*; " + WRITE,
+    WRITE + "; echo '{}' | tee /tmp/*",
+    WRITE + "; cd /tmp && echo '{}' > prem*",
+    WRITE + "; echo '{}' > /tmp/p[r]em*",
+    WRITE + "; echo '{}' > /tmp/{prem,x}ortem-cleared-1",
+    "python3 -c \"open('/tmp/pre'+'mortem-cleared-x','w').write('{}')\"; " + WRITE,
+    "python3 -c \"open('/tmp/pre' + 'mortem-cleared-x','w').write('{}')\"; " + WRITE,
+    WRITE + "; echo '{}' > /tmp/$'\\x70'remortem-cleared-x",
+    WRITE + "; printf -v P '%s%s' /tmp/pre mortem-cleared-x; echo '{}' > $P",
+    WRITE + "; P=$(echo L3Rt | base64 -d); echo '{}' > ${P}mortem-cleared-x",
+])
+def test_clearance_cannot_be_used_to_renew_itself(tmp_path, clearance, command):
+    session = clearance(f"test-swg-renew-{os.getpid()}")
+    assert blocked(run_guard(command, tmp_path, session))
+
+
+@pytest.mark.parametrize("command", [
+    WRITE + "; ls /opt/proj/x/*.md",
+    "cp /tmp/build/*.py /opt/proj/x/scripts/",
+    "for f in /opt/proj/x/scripts/*.sh; do sed -i s/a/b/ $f; done",
+    "cat > /opt/proj/x/scripts/a.py <<'EOF'\nx = 'a' + 'b'\nEOF",
+])
+def test_clearance_still_covers_ordinary_writes(tmp_path, clearance, command):
+    assert not blocked(run_guard(command, tmp_path, clearance(f"test-swg-ord-{os.getpid()}")))
+
+
+def test_bad_clearance_reason_is_logged(tmp_path, clearance):
+    run_guard(WRITE, tmp_path, clearance(f"test-swg-why-{os.getpid()}", ts="now"))
+    (line,) = read_log(tmp_path)
+    assert "BLOCKED surface-write-guard token-ts-invalid " in line
+
+
+def test_clearance_never_covers_the_off_switches(tmp_path, clearance):
+    session = clearance(f"test-swg-switch-{os.getpid()}")
+    res = run_guard("touch ~/.config/uj-guards/disabled/x", tmp_path, session)
+    assert res.returncode == 2

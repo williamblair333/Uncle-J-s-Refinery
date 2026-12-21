@@ -17,7 +17,6 @@ if [ -z "$_PROJ_ROOT" ]; then
 fi
 LOG="${UJ_HOOK_LOG:-${_PROJ_ROOT:-/opt/proj}/Uncle-J-s-Refinery/state/hook-blocks.log}"
 BYPASS_PREFIX="/tmp/premortem-cleared"
-TOKEN_MAX_AGE=7200
 
 # Claude Code blocks the tool call and shows stderr on PreToolUse exit 2.
 if ! command -v jq >/dev/null 2>&1; then
@@ -53,17 +52,6 @@ if ! FILE_PATH=$(jq -r '.tool_input.file_path // .tool_input.notebook_path // em
   exit 2
 fi
 BYPASS_FILE="${BYPASS_PREFIX}-${SESSION_ID}"
-
-# python3 below is a Windows interpreter under Git Bash and cannot open an MSYS
-# path such as /tmp/premortem-cleared-... — json.load then raises, token_valid()
-# returns 1, and the guard denies every surface edit with no way to clear it.
-# Hand the interpreter a native path. cygpath -m yields C:/... (forward slashes),
-# which is safe to embed in the Python string literals below; -w would emit
-# backslashes and break them.
-BYPASS_FILE_PY="$BYPASS_FILE"
-if command -v cygpath >/dev/null 2>&1; then
-  BYPASS_FILE_PY="$(cygpath -m "$BYPASS_FILE" 2>/dev/null || printf '%s' "$BYPASS_FILE")"
-fi
 
 # >>> hook_log_append — keep byte-identical in every hook that writes hook-blocks.log
 #     (tests/test_hook_log.py compares the copies). Inline, not sourced: a hook whose
@@ -208,45 +196,19 @@ if [[ "$_resolved" == /tmp/?* && "$_resolved" != "${BYPASS_PREFIX}"* \
   exit 0
 fi
 
-# Validate token: must be a regular file (not symlink), JSON {ts, status}, correct status, not expired.
-# FAIL CLOSED: any parse error or unexpected condition → deny.
-token_valid() {
-  [[ -f "$BYPASS_FILE" ]] || return 1
-  [[ -s "$BYPASS_FILE" ]] || return 1
-  # Block symlink bypass: token must be a real file, not a symlink
-  if [[ -L "$BYPASS_FILE" ]]; then
-    log_entry "BLOCKED symlink-at-token-path file=$BYPASS_FILE session=$SESSION_ID"
-    return 1
-  fi
-  if ! command -v python3 &>/dev/null; then
-    log_entry "BLOCKED python3-unavailable — cannot validate JSON token (fail closed)"
-    return 1
-  fi
-  local ts status now
-  ts=$(python3 -c "import json; d=json.load(open('$BYPASS_FILE_PY')); print(d['ts'])" 2>/dev/null) || {
-    log_entry "BLOCKED token-parse-failed file=$BYPASS_FILE — denying (fail closed)"
-    return 1
-  }
-  status=$(python3 -c "import json; d=json.load(open('$BYPASS_FILE_PY')); print(d['status'])" 2>/dev/null) || return 1
-  [[ "$status" == "PRE-MORTEM-COMPLETE" ]] || return 1
-  # ts must be a plain epoch integer. It reached `(( ))` raw, and bash arithmetic
-  # EVALUATES its operands: ts="now" made now-now=0 (a token that never expires),
-  # ts="a[\$(cmd)]" ran a command, and a future ts gave a negative age that also
-  # never expired (red-team 2026-10-23). Reject all three.
-  [[ "$ts" =~ ^[0-9]{1,12}$ ]] || { log_entry "BLOCKED token-ts-invalid file=$BYPASS_FILE session=$SESSION_ID"; return 1; }
-  now=$(date +%s)
-  [[ "$now" =~ ^[0-9]+$ ]] || return 1
-  (( 10#$ts <= now + 60 )) || { log_entry "BLOCKED token-ts-future file=$BYPASS_FILE session=$SESSION_ID"; return 1; }
-  (( now - 10#$ts <= TOKEN_MAX_AGE )) || { rm -f "$BYPASS_FILE"; return 1; }
-  return 0
-}
+# The clearance rules live in one file shared with surface-write-guard.sh.
+# FAIL CLOSED: a missing file or any unexpected condition → deny.
+clearance_error=""
+clearance_valid() { return 1; }
+_clearance_lib="${guard_path%/*}/../pre-mortem-guard/clearance.bash"
+[[ -n "$guard_path" && -r "$_clearance_lib" ]] && source "$_clearance_lib"
 
-if token_valid; then
+if clearance_valid "$SESSION_ID"; then
   log_entry "ALLOWED edit-surface-guard file=$FILE_PATH session=$SESSION_ID"
   exit 0
 fi
 
-log_entry "BLOCKED edit-surface-guard file=$FILE_PATH session=$SESSION_ID"
+log_entry "BLOCKED edit-surface-guard${clearance_error:+ $clearance_error} file=$FILE_PATH session=$SESSION_ID"
 
 REASON="PRE-MORTEM REQUIRED before editing: $(basename "$FILE_PATH")
 

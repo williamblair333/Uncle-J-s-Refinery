@@ -7,7 +7,7 @@ From two weeks of transcripts (2026-12-07 to 12-21). William approved the list o
 3. **Background notices wake long sessions:** 47% of usage. Let scripts do the watching.
 4. **The self-check runs too often:** 21% of usage; 63% of 1,090 checks found nothing to correct. Narrow when it runs, and keep its known-error cases passing.
 5. **The delegation block:** now a reminder, in its own PR.
-6. **The file-write guard's false blocks:** open. A 200-line parser fix changed 3 of 317 real blocked commands and none of the target cases, so it was dropped. Next idea: let the guard accept the session's pre-mortem clearance, as the edit guard does.
+6. **The file-write guard's false blocks:** fixed in its own PR (`changelog.d/2026-12-21-surface-guard-clearance.md`): it accepts pre-mortem clearance, and 203 of 344 replayed blocks go away.
 7. **The code-search guard:** open. Allow small reads, block large ones.
 8. **Unused skills and long rules:** open.
 9. **With-and-without test of the whole stack:** open. Run after the quota resets on 2026-12-23.
