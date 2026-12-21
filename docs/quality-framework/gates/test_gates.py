@@ -658,6 +658,52 @@ class SecretScanTests(GateTestCase):
     def findings(self, *lines):
         return [finding.split(" ", 1)[1] for finding in secret_scan.scan(self.diff("x.py", *lines))]
 
+    @staticmethod
+    def public_key():
+        import base64
+        blob = b"\x00\x00\x00\x0bssh-ed25519\x00\x00\x00\x20" + bytes(range(32))
+        return "ssh-ed25519 " + base64.b64encode(blob).decode()
+
+    def test_openssh_public_key(self):
+        self.assertEqual(self.findings(f'KEY = "{self.public_key()} example"'), [])
+
+    def test_tokens_and_private_keys_still_found(self):
+        token = self.random_token(32)
+        for line in (f'KEY = "ssh-ed25519 {token}"',
+                     f'KEY = "{self.public_key()} {token}"',
+                     f'opts = "a=1,b={token}"'):
+            with self.subTest(line=line):
+                self.assertEqual(self.findings(line), ["high entropy"])
+        self.assertIn("PEM private key header", self.findings("-----BEGIN " + "OPENSSH PRIVATE KEY-----"))
+
+    def test_network_options(self):
+        options = "user,net=192.0.2.0/24," + "model=virtio-net-pci," + "hostfwd=tcp:{host}:{port}-:22"
+        self.assertEqual(self.findings(f'command[index:index + 2] = ["-nic", f"{options}"]'), [])
+        self.assertEqual(self.findings(f'password = "{options}"'), ["high entropy"])
+
+    def test_secrets_near_keys_and_options_still_found(self):
+        # Independent review of q153 (2026-12-21): lines a looser first version missed. Built at run time so this
+        # file passes the scanner.
+        token = self.random_token(32)
+        kind, blob = self.public_key().split(" ")
+        hexes = "9f4e2a8c1b7d6e0f3a5c" + "8b2d4e6f1a9c3b7d5e2a"
+        for line in (
+            'DB = "host=prod-db.internal,port=5432,user=svc_billing,' + "pwd=r9X!vK2mQ7pL" + ',zN4wT8bY3cF6"',
+            f'CFG = "env=Prod,host=hooks.acme.io,ver=2,hmac={hexes}"',
+            f'CFG = "env=prod,retries=3,https://hooks.internal.example/v1/notify/{token}"',
+            f'PUB = "{kind} {blob.rstrip("=")}{token}"',
+            f'PUB = "{kind} {blob[:20]}{token}"',
+            f'opts = "a=1,b=2,c={{{token}}}"',
+        ):
+            with self.subTest(line=line[:24]):
+                self.assertEqual(self.findings(line), ["high entropy"])
+
+    def test_prose_that_mentions_options_stays_prose(self):
+        # Replay over spore's history (2026-12-21): STANDARDS.md evidence lines list settings inside a sentence.
+        line = ('evidence: "none; settings to prove: Bootloader=grub-signed, ShimBootloader=signed, '
+                'UnifiedKernelImages=none (docs/research-2026-11-29.md)"')
+        self.assertEqual(self.findings(line), [])
+
     def test_prose_and_code_strings_are_not_entropy_findings(self):
         # Stage 1 false blocks 1 and 2 (2026-12-10, spore #53 job 7268, #54 job 7270): a quoted sentence or
         # f-string mixes enough distinct characters to pass 4.5 bits/char as a whole, though no word in it does.

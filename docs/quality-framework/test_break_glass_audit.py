@@ -356,7 +356,23 @@ class BreakGlassAuditTests(unittest.TestCase):
         )
         self.assertEqual(flags, [])
 
-    def canary_audit(self, *, owner="qf-canary", success_at=None, bootstrap=False):
+    def test_unmarked_merger(self):
+        for login, required, expected in (("qf-merger", [], []), ("qf-merger", ["ci"], ["missing_status"]),
+                                          ("bill", [], ["raw_merge"])):
+            with self.subTest(login=login, required=required):
+                pr = self.pr(2, merged_by={"login": login}, merge_commit_sha="merge2")
+                rule = {"enable_status_check": True, "status_check_contexts": required}
+                def get(path):
+                    return {"message": "Merge by qf-merger"} if path.endswith("/merge2") else []
+                self.assertEqual(break_glass_audit.flags_for(
+                    get, "/repo", pr, rule, break_glass_audit.RAW_MERGE_CUTOFF, set()), expected)
+
+    def test_unmarked_merger_from_details(self):
+        self.assertEqual(self.canary_audit(owner="bill", details={"login": "qf-merger"}), [])
+        entry, = self.canary_audit(owner="bill", details={})
+        self.assertIn("raw_merge", entry["flags"])
+
+    def canary_audit(self, *, owner="qf-canary", success_at=None, bootstrap=False, details=None):
         self.merged_at = "2026-12-07T14:00:00Z"
         repo = "qf-a2-canary-gates"
         context = f"qf-canary/{repo}: QF gate / floor (pull_request)"
@@ -376,6 +392,10 @@ class BreakGlassAuditTests(unittest.TestCase):
                            if bootstrap else "Merged-by: gitea_pr.py"}
             },
         }
+        if details is not None:
+            pr["merged_by"] = None
+            responses[f"{endpoint}/pulls/2"] = {"merged_by": details}
+            responses[f"{endpoint}/git/commits/merge2"] = {"message": "Merge pull request"}
         if owner == "qf-canary":
             responses[f"{endpoint}/commits/sha2/statuses?limit=50&page=1"] = statuses
             responses[f"{endpoint}/commits/sha2/statuses?limit=50&page=2"] = []

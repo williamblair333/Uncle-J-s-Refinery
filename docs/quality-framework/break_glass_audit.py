@@ -16,6 +16,7 @@ else:
 
 
 BOOTSTRAP_MARKER = "Merged-by: gate_bootstrap.py"
+MERGE_BOTS = {"qf-merger"}
 MERGE_MARKERS = {"Merged-by: gitea_pr.py", "Merged-by: break_glass.py"}
 ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_GATE_CONTEXTS = ROOT / "config/qf-gate-contexts.txt"
@@ -128,7 +129,8 @@ def flags_for(get, endpoint, pr, rule, merged_at, records, scoped_required=(),
     if BOOTSTRAP_MARKER in message:
         flags.append("gate_bootstrap")
     elif (pr.get("base") or {}).get("ref") == "main" and merged_at >= RAW_MERGE_CUTOFF:
-        if MERGE_MARKERS.isdisjoint(line.strip() for line in message.splitlines()):
+        if ((pr.get("merged_by") or {}).get("login") not in MERGE_BOTS
+                and MERGE_MARKERS.isdisjoint(line.strip() for line in message.splitlines())):
             flags.append("raw_merge")
     return flags
 
@@ -246,24 +248,23 @@ def audit(args, get, headers):
             rule = next((rule for rule in rules
                          if branch in (rule.get("rule_name"), rule.get("branch_name"))), {})
             files, file_total = list_with_total(get, f"{endpoint}/pulls/{number}/files", headers)
+            # The PR list can leave merged_by empty, while the single-PR GET fills it.
+            merged_by = (pr.get("merged_by") or {}).get("login")
+            count = pr.get("changed_files")
+            if count is None or not merged_by:
+                single = get(f"{endpoint}/pulls/{number}") or {}
+                if count is None:
+                    count = single.get("changed_files")
+                if not merged_by:
+                    pr = {**pr, "merged_by": single.get("merged_by")}
+                    merged_by = (pr.get("merged_by") or {}).get("login")
             flags = flags_for(get, endpoint, pr, rule, merged_at, records, scoped_required,
                               gate_contexts, files=files, approved=(qualified, number) in approved)
-            count = pr.get("changed_files")
-            single = None
-            if count is None:
-                single = get(f"{endpoint}/pulls/{number}") or {}
-                count = single.get("changed_files")
             if count is None:
                 count = file_total
             if count is not None and len(files) != count:
                 flags.append(coverage_message("changed-file listing", len(files), count))
             if flags:
-                # The PR list can leave merged_by empty, while the single-PR GET fills it.
-                merged_by = (pr.get("merged_by") or {}).get("login")
-                if not merged_by:
-                    if single is None:
-                        single = get(f"{endpoint}/pulls/{number}") or {}
-                    merged_by = (single.get("merged_by") or {}).get("login")
                 entry = {
                     "repo": qualified,
                     "pr": number,
