@@ -98,7 +98,7 @@ import stat
 import subprocess
 import sys
 import tempfile
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 
 root = Path(sys.argv[1])
@@ -162,7 +162,7 @@ def read_source(directory, name, limit, uid, now):
         if b"\0" in data:
             raise ValueError("contains NUL bytes")
         data.decode("utf-8")
-        return data
+        return data, info.st_mtime_ns
 
 
 def copy_if_changed(destination, data, budget, now):
@@ -182,17 +182,35 @@ def copy_if_changed(destination, data, budget, now):
     if len(data) > budget["bytes"]:
         raise ValueError("per-run byte limit reached")
     destination.parent.mkdir(parents=True, exist_ok=True)
+    atomic_write(destination, data)
+    budget["files"] -= 1
+    budget["bytes"] -= len(data)
+    return True
+
+
+def atomic_write(destination, data, mtime_ns=None):
     with tempfile.NamedTemporaryFile(dir=destination.parent, delete=False) as temp:
         temp_path = Path(temp.name)
         try:
             temp.write(data)
             temp.close()
+            if mtime_ns is not None:
+                os.utime(temp_path, ns=(mtime_ns, mtime_ns))
             os.replace(temp_path, destination)
         finally:
             temp_path.unlink(missing_ok=True)
-    budget["files"] -= 1
-    budget["bytes"] -= len(data)
-    return True
+
+
+def advance_last_run(mtime_ns):
+    # healthcheck.sh reads stat -c %Y, while dream.sh reads the UTC text.
+    path = state / "dreaming-last-run.txt"
+    stamp = datetime.fromtimestamp(mtime_ns // 10**9, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    try:
+        if path.stat().st_mtime_ns >= mtime_ns or path.read_text().strip() > stamp:
+            return
+    except FileNotFoundError:
+        pass
+    atomic_write(path, (stamp + "\n").encode(), mtime_ns)
 
 
 def alert(message, notes):
@@ -239,6 +257,7 @@ def pull(path, pattern, destinations, limit, uid, now, budget, notes):
     copied = 0
     refused = 0
     newest = None
+    latest_run = None
     copy_failed = False
     parent = directory = None
     now_seconds = now.timestamp()
@@ -249,7 +268,7 @@ def pull(path, pattern, destinations, limit, uid, now, budget, notes):
         for name in names:
             try:
                 stamp = name_timestamp(name, pattern, now)
-                data = read_source(directory, name, limit, uid, now_seconds)
+                data, mtime_ns = read_source(directory, name, limit, uid, now_seconds)
             except (OSError, ValueError, OverflowError) as exc:
                 notes.append(f"refused {name!r}: {exc}")
                 refused += 1
@@ -268,6 +287,9 @@ def pull(path, pattern, destinations, limit, uid, now, budget, notes):
                     notes.append(f"copy failed for {str(target)!r}: {exc}")
                     entry_refused = copy_failed = True
             refused += entry_refused
+            if pattern is dream_name and not entry_refused:
+                if (now.date() - datetime.fromtimestamp(stamp).date()).days <= 1:
+                    latest_run = mtime_ns if latest_run is None else max(latest_run, mtime_ns)
     except (OSError, ValueError) as exc:
         if directory is not None or not isinstance(exc, FileNotFoundError):
             notes.append(f"refused source directory {str(path)!r}: {exc}")
@@ -277,6 +299,8 @@ def pull(path, pattern, destinations, limit, uid, now, budget, notes):
             os.close(directory)
         if parent is not None:
             os.close(parent)
+    if latest_run is not None:
+        advance_last_run(latest_run)
     return copied, refused, newest, copy_failed
 
 
