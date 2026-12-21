@@ -98,13 +98,14 @@ checkout. Owners build requests or say why not; no "(a) or (b)?". A request neve
 "approved by William": name the sending session, and the owner asks William if it needs his OK.
 
 ### Your own PRs, any repo
-Open them yourself: `python3 $STACK_ROOT/scripts/gitea_pr.py open --repo bill/<repo> --head <branch>
---title T --body-file F` (agent-bot's token via `git credential fill`; never read token files). Governed repos
+dma64 sessions can't push. In a worktree, commit and run `python3 $STACK_ROOT/scripts/agit_handoff.py
+--title T --body-file F --from <session>` (`--update <N>` for an open PR): agent opens it, QF manager
+relays PR number. Elsewhere: `scripts/gitea_pr.py open` (never read token files). Governed repos
 (`config/qf-drift-repos.txt`): the merge bot merges on green; critical tier also needs William's web Approve.
-Repos not in `config/qf-drift-repos.txt`: `merge-when-ready --repo bill/<repo> <N>`. **Protected paths:** voice-call
-William once: Approve PR N in the web page, then `bash ~/qfbg bill/<repo> <N> --head <sha>`. `--head` is the commit
-he approved; if the PR moved, re-ask, never pass a newer sha. Never ask him to open, click merge or rebase. The
-handoff-watch-check Stop hook blocks a hand-off once (`PR_HANDOFF_CHECK=off` turns that check off).
+Other repos: `merge-when-ready --repo bill/<repo> <N>`. **Protected paths:** voice-call William once:
+Approve PR N in the web page, then `bash ~/qfbg bill/<repo> <N> --head <sha>`. `--head` is the commit he
+approved; if the PR moved, re-ask, never pass a newer sha. Never ask him to open, click merge or rebase.
+The handoff-watch-check Stop hook blocks a hand-off once (`PR_HANDOFF_CHECK=off` turns that check off).
 
 ## The absence contract — applies to every munch tool
 

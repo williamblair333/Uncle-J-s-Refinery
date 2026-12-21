@@ -589,7 +589,12 @@ Have Python 3, Git, and a Gitea API token with access to the target repo and ope
 
 There is no installer. Run the subcommand for the operation, substituting your branch, title, PR number or commit SHA.
 
+On dma64, sessions running as `bill` can't push. Commit in a worktree and run
+`python3 $STACK_ROOT/scripts/agit_handoff.py --title T --body-file F --from <session>` there.
+Add `--update <N>` for an open PR. The agent opens the PR and the QF manager relays its number.
+
 ```sh
+# Open directly on other hosts only
 python3 scripts/gitea_pr.py open --head "<branch>" --title "<title>" --body-file "<file.md>"
 python3 scripts/gitea_pr.py wait-ci "<sha>"
 python3 scripts/gitea_pr.py merge "<pr>"
