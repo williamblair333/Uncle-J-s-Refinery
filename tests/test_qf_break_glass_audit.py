@@ -52,6 +52,7 @@ printf '%s\\n' "$ALERT_RESULT"
         QF_AUDIT_STATE=str(tmp_path / "state"),
         QF_AUDIT_CMD=f"bash {audit}",
         QF_AUDIT_ALERT=f"bash {alert}",
+        QF_AUDIT_RETRY_WAITS="0 0",
         GITEA_TOKEN="dummy",
         AUDIT_ARGV=str(tmp_path / "audit-argv"),
         AUDIT_JSON=json.dumps(flagged),
@@ -106,6 +107,36 @@ def test_audit_nonzero_exit_alerts_failure(tmp_path):
     assert r.returncode == 1, r.stdout + r.stderr
     message, = alerts(tmp_path)
     assert "FAILED" in message and "exit 2" in message
+
+
+def flaky_audit(tmp_path, env, failures):
+    """Fail the first N audit calls, then hand over to the normal stub."""
+    flaky = tmp_path / "flaky.sh"
+    flaky.write_text(f"""echo call >> "{tmp_path}/calls"
+if [ "$(wc -l < "{tmp_path}/calls")" -le {failures} ]; then
+    echo "Audit failed: URLError"; exit 2
+fi
+exec {env["QF_AUDIT_CMD"]} "$@"
+""")
+    env["QF_AUDIT_CMD"] = f"bash {flaky}"
+
+
+def test_audit_that_recovers_on_retry_does_not_alert(tmp_path):
+    env = make(tmp_path, flagged=[])
+    flaky_audit(tmp_path, env, failures=2)
+    r = run(tmp_path, env)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert alerts(tmp_path) == []
+    assert r.stdout.count("URLError); retrying in 0s") == 2
+
+
+def test_audit_that_keeps_failing_alerts_once_after_three_tries(tmp_path):
+    env = make(tmp_path, flagged=[])
+    flaky_audit(tmp_path, env, failures=99)
+    r = run(tmp_path, env)
+    assert r.returncode == 1, r.stdout + r.stderr
+    assert len(alerts(tmp_path)) == 1
+    assert len((tmp_path / "calls").read_text().splitlines()) == 3
 
 
 def test_failed_alert_leaves_merge_unseen_and_retries(tmp_path):
