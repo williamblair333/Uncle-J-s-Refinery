@@ -24,6 +24,9 @@ fi
 
 source "$PROJ_ROOT/lib/notify.sh"
 
+# cron's PATH has no ~/.local/bin, where claude is installed; without it both MCP checks fail every morning.
+[[ -d "${HOME:-}/.local/bin" ]] && PATH="$PATH:$HOME/.local/bin"
+
 log "Running healthcheck..."
 # Capture stdout+stderr merged; healthcheck exits 1 on failure
 FULL_OUTPUT=$(bash "$PROJ_ROOT/healthcheck.sh" 2>&1) && HC_EXIT=0 || HC_EXIT=$?

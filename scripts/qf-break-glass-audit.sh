@@ -14,7 +14,8 @@
 # The read-only token named by drift_token is shared with qf-drift-audit.sh and qf_weekly_digest.py.
 # Keep it if the drift audit is retired. It reaches Python only through GITEA_TOKEN, never argv.
 #
-# Env (tests only): QF_AUDIT_STATE, QF_AUDIT_CMD (audit command), QF_AUDIT_ALERT (alert command).
+# Env (tests only): QF_AUDIT_STATE, QF_AUDIT_CMD (audit command), QF_AUDIT_ALERT (alert command),
+# QF_AUDIT_RETRY_WAITS (seconds before each retry, default "20 60").
 # Exit: 0 ok (flags alerted or none), 1 failure (alerted if possible), 2 usage.
 set -uo pipefail
 
@@ -98,12 +99,18 @@ audit_owner() {
     [[ "$acks" = /* ]] || acks="$PWD/$acks"
     set -- "$@" --acks "$acks"
   fi
-  (cd / && $AUDIT --owner "$owner" --repos "$repos" --since "$since" \
-    --json "$work/$owner.json" "$@") > "$work/out.txt" 2>&1
-  local rc=$?
-  if [ "$rc" -ne 0 ]; then
-    fail "$owner exit $rc ($(tail -n1 "$work/out.txt" | cut -c1-200))"
-  fi
+  # A few seconds of Gitea or proxy downtime isn't his to act on: two retries, then the alert.
+  local rc wait_s reason
+  for wait_s in ${QF_AUDIT_RETRY_WAITS:-20 60} last; do
+    (cd / && $AUDIT --owner "$owner" --repos "$repos" --since "$since" \
+      --json "$work/$owner.json" "$@") > "$work/out.txt" 2>&1
+    rc=$?
+    [ "$rc" -eq 0 ] && return 0
+    reason="$owner exit $rc ($(tail -n1 "$work/out.txt" | cut -c1-200))"
+    [ "$wait_s" = last ] && fail "$reason"
+    echo "$(ts) $reason; retrying in ${wait_s}s"
+    sleep "$wait_s"
+  done
 }
 
 [[ -f "$REPOS_FILE" ]] && repo_config=$(cat -- "$REPOS_FILE") || fail "can't read repo config $REPOS_FILE"
