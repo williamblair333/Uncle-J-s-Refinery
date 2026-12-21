@@ -3,9 +3,12 @@
 
 import argparse
 from contextvars import ContextVar
+import glob
 import os
 from pathlib import Path
 import pwd
+import re
+import stat
 import subprocess
 import sys
 import tempfile
@@ -239,7 +242,48 @@ def remove_worktree(repo, path, exclusions):
         return git(repo, "-c", f"core.excludesFile={ignore_file}", "worktree", "remove", "--", path)
 
 
-def apply(repo, checkout, base, candidates, proc_root="/proc"):
+def read_pins(patterns, *, strict):
+    files = {Path(name) for pattern in patterns for name in glob.iglob(pattern)}
+    pins = {}
+    for file in sorted(files):
+        try:
+            if not stat.S_ISREG(file.stat().st_mode):
+                continue
+            with file.open("rb") as stream:
+                content = os.fsdecode(stream.read(1024 * 1024))
+        except OSError as exc:
+            message = f"Cannot read pin file {file}: {exc}"
+            if strict:
+                raise OSError(message) from exc
+            print(f"WARNING: {message}", file=sys.stderr)
+            continue
+
+        # Keep the literal text for paths containing spaces. Resolve simple
+        # absolute path tokens once per scan to recognize symlink aliases.
+        targets = set()
+        for token in re.finditer(r"""(?<![\w./+-])/[^\s"'\x60();,:\x00]+""", content):
+            try:
+                targets.add(Path(token.group()).resolve())
+            except (OSError, RuntimeError):
+                continue
+        pins[file] = content, targets
+    return pins
+
+
+def pin_reason(path, pins):
+    if not pins:
+        return None
+    resolved = Path(path).resolve()
+    names = "|".join(map(re.escape, {path, str(resolved)}))
+    direct = re.compile(r"""(?<![\w./+-])(?:""" + names + r""")(?=$|[/\s"'\x60);,:\]}\x00])""")
+    files = sorted({
+        file.name for file, (content, targets) in pins.items()
+        if direct.search(content) or any(t == resolved or resolved in t.parents for t in targets)
+    })
+    return "pinned by " + ", ".join(files) if files else None
+
+
+def apply(repo, checkout, base, candidates, pin_patterns, proc_root="/proc"):
     failed = False
     for tree in candidates:
         path = tree["worktree"]
@@ -252,6 +296,8 @@ def apply(repo, checkout, base, candidates, proc_root="/proc"):
             failed = True
             continue
         reason, exclusions = classify(current, repo, checkout, base, main=False, proc_root=proc_root)
+        if reason.startswith("merged"):
+            reason = pin_reason(path, read_pins(pin_patterns, strict=True)) or reason
         if not reason.startswith("merged"):
             print(f"Skipped {path!r}: {reason}", file=sys.stderr)
             failed = True
@@ -286,6 +332,8 @@ def apply(repo, checkout, base, candidates, proc_root="/proc"):
 def main(argv=None, proc_root="/proc"):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--apply", action="store_true", help="fetch origin and perform cleanup")
+    parser.add_argument("--pins", action="append", metavar="GLOB",
+                        help="launcher files to check (repeatable, default: ~/qf*)")
     parser.add_argument("--base", default="origin/main", help="base ref (default: origin/main)")
     parser.add_argument("--repo", default=".", help="checkout to inspect (default: current directory)")
     args = parser.parse_args(argv)
@@ -295,6 +343,13 @@ def main(argv=None, proc_root="/proc"):
     identity_token = None
     try:
         identity_token = _git_identity.set(git_identity(args.repo))
+        identity = git_options(args.repo)
+        home = identity["env"]["HOME"] if identity else str(Path.home())
+        pin_patterns = [
+            glob.escape(home) + pattern[1:] if pattern.startswith("~/") else os.path.expanduser(pattern)
+            for pattern in args.pins or ["~/qf*"]
+        ]
+        pins = read_pins(pin_patterns, strict=args.apply)
         root = git(args.repo, "rev-parse", "--show-toplevel")
         root.check_returncode()
         checkout = Path(root.stdout.removesuffix("\n")).resolve()
@@ -307,7 +362,9 @@ def main(argv=None, proc_root="/proc"):
         candidates = []
         kept = 0
         for index, tree in enumerate(worktrees(args.repo)):
-            reason, _ = classify(tree, args.repo, checkout, base_tip, main=index == 0, proc_root=proc_root)
+            reason = pin_reason(tree["worktree"], pins)
+            if not reason:
+                reason, _ = classify(tree, args.repo, checkout, base_tip, main=index == 0, proc_root=proc_root)
             if reason.startswith("merged"):
                 action = "REMOVE"
                 candidates.append(tree)
@@ -327,7 +384,9 @@ def main(argv=None, proc_root="/proc"):
                 print("Refusing --apply: a worktree in use by those processes can't be detected.",
                       file=sys.stderr)
                 return 2
-        return apply(args.repo, checkout, base_tip, candidates, proc_root=proc_root) if args.apply else 0
+        if args.apply:
+            return apply(args.repo, checkout, base_tip, candidates, pin_patterns, proc_root=proc_root)
+        return 0
     except RootOwnedRepository as exc:
         print(exc, file=sys.stderr)
         return 2
