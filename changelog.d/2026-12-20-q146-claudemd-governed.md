@@ -1,0 +1,1 @@
+- Updated the PR merge instructions in `CLAUDE.md` to use `config/qf-drift-repos.txt` instead of outdated examples.
