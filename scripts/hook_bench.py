@@ -38,15 +38,19 @@ import argparse
 import hashlib
 import json
 import os
+import random
 import re
+import shlex
 import shutil
 import statistics
 import subprocess
 import sys
+import tarfile
 import tempfile
 import time
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
@@ -822,12 +826,143 @@ def render(rows: list[dict], skipped: list[dict], skills: list[dict], prompts: i
     return "\n".join(out)
 
 
+def comparison_links(command: str) -> dict[Path, Path]:
+    """Map installed hook names to repository paths without rebuilding shell syntax."""
+    installed = Path.home() / ".claude/hooks"
+    common = subprocess.check_output(
+        ["git", "rev-parse", "--path-format=absolute", "--git-common-dir"], cwd=REPO, text=True)
+    roots = (REPO.resolve(), Path(common.strip()).resolve().parent)
+    lexer = shlex.shlex(command, posix=True, punctuation_chars=True)
+    lexer.whitespace_split = True
+    links = {}
+    for word in lexer:
+        for prefix in ("~", "$HOME", "${HOME}", str(Path.home())):
+            if word.startswith(prefix + "/.claude/hooks/"):
+                break
+        else:
+            path = Path(re.sub(r"^[\w-]+=", "", word))
+            if path.is_absolute() and any(path.is_relative_to(root) for root in roots):
+                raise ValueError(f"--against cannot redirect absolute checkout path: {path}")
+            continue
+        name = Path(word.removeprefix(prefix + "/.claude/hooks/"))
+        path = installed / name
+        if (name.is_absolute() or ".." in name.parts or not name.parts or
+                not any(p.is_symlink() for p in (path, *path.parents) if p.is_relative_to(installed))):
+            raise ValueError(f"expected a repository hook link: {path}")
+        target = path.resolve(strict=True)
+        for root in roots:
+            if target.is_relative_to(root / "hooks") or target.is_relative_to(root / "scripts"):
+                links[name] = target.relative_to(root)
+                break
+        else:
+            raise ValueError(f"hook link points outside this repository: {target}")
+    if not links:
+        raise ValueError("expected a command linked through ~/.claude/hooks")
+    return links
+
+
+def comparison_side(stack, tree, hook, links, bundle):
+    box, env = make_sandbox(bundle=bundle)
+    stack.callback(shutil.rmtree, box)
+    # Keep real off-switches out of the replay, preserving unrelated config.
+    (box / ".config").unlink(missing_ok=True)
+    for directory, excluded in ((Path(".config"), "uj-guards"),
+                                (Path(".config/uj-guards"), "disabled")):
+        source = Path.home() / directory
+        (box / directory).mkdir()
+        if source.is_dir():
+            for entry in source.iterdir():
+                if entry.name != excluded:
+                    (box / directory / entry.name).symlink_to(entry)
+    hooks = box / ".claude/hooks"
+    hooks.unlink()  # remove only the sandbox mirror
+    for installed, relative in links.items():
+        script = hooks / installed
+        script.parent.mkdir(parents=True, exist_ok=True)
+        script.symlink_to(tree / relative)
+        if not script.is_file() or not script.resolve(strict=True).is_relative_to(tree.resolve()):
+            raise ValueError(f"{relative} missing or resolves outside {tree}")
+    # Doctor's Python installers embed the absolute installed directory.
+    command = hook["command"].replace(str(Path.home() / ".claude/hooks") + "/", str(hooks) + "/")
+    return dict(hook, command=command), env
+
+
+def extract_hook_tree(ref: str, dest: Path) -> None:
+    revision = subprocess.check_output(
+        ["git", "rev-parse", "--verify", "--end-of-options", ref + "^{tree}"],
+        cwd=REPO, text=True).strip()
+    paths = subprocess.check_output(
+        ["git", "ls-tree", "-d", "--name-only", revision, "--", "hooks", "scripts"],
+        cwd=REPO, text=True).splitlines()
+    if not paths:
+        raise ValueError(f"no hooks/ or scripts/ at {ref}")
+    with tempfile.TemporaryFile() as archive:
+        subprocess.run(["git", "archive", "--format=tar", revision, *paths],
+                       cwd=REPO, stdout=archive, check=True)
+        archive.seek(0)
+        with tarfile.open(fileobj=archive) as tar:
+            tar.extractall(dest, filter="data")
+
+
+def compare_hook(a, hook, events, bundle):
+    links = comparison_links(hook["command"])
+    selected = [ev for ev in events if applies(hook, ev)]
+    if 0 < a.max_events < len(selected):
+        selected = random.Random(a.seed).sample(selected, a.max_events)
+    counts = dict(events=len(selected), unchanged=0, newly_blocked=0, newly_allowed=0,
+                  message_changed=0, errors=0, old_errors=0, new_errors=0, missing_cwd=0)
+    changes = []
+    regression = False
+    with ExitStack() as stack:
+        old = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="bench-old-")))
+        extract_hook_tree(a.against, old)
+        sides = [comparison_side(stack, tree, hook, links, bundle) for tree in (old, REPO)]
+        pool = stack.enter_context(ThreadPoolExecutor(max_workers=a.jobs))
+        # Interleave sides in one bounded pool. Consume in sample order regardless of timing.
+        results = pool.map(lambda task: run_one(*task),
+                           ((h, ev, env) for ev in selected for h, env in sides))
+        for ev in selected:
+            before, after = next(results), next(results)
+            left, right = before[0], after[0]
+            counts["missing_cwd"] += not ev["cwd"] or not os.path.isdir(ev["cwd"])
+            counts["old_errors"] += left == "error"
+            counts["new_errors"] += right == "error"
+            counts["errors"] += "error" in (left, right)
+            regression |= right == "error" and left != "error"
+            if before == after:
+                counts["unchanged"] += 1
+                continue
+            if "error" not in (left, right):
+                if left != right and "block" in (left, right):
+                    counts["newly_blocked" if right == "block" else "newly_allowed"] += 1
+                else:
+                    counts["message_changed"] += 1
+            changes.append(dict(key=event_key(hook["name"], ev), old=left, new=right,
+                                old_message=before[1], new_message=after[1], event=snippet(ev, 200)))
+    shown = changes[:a.samples]
+    counts["omitted"] = len(changes) - len(shown)
+    if a.json:
+        print(json.dumps(dict(counts, changes=shown), indent=1))
+    else:
+        print("  ".join(f"{k.replace('_', ' ')}: {v}" for k, v in counts.items()))
+        for row in shown:
+            def decision(side):
+                message = _prefix(row[side + "_message"])
+                return row[side] + (f" ({message})" if message else "")
+            print(f"{row['key']}  {decision('old')} => {decision('new')}  {row['event']}")
+    return 1 if regression else 3 if changes else 0
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--days", type=float, default=7)
     ap.add_argument("--max-events", type=int, default=800,
                     help="most recent matching events per hook (0 = all)")
     ap.add_argument("--hook", help="only hooks whose name contains this")
+    ap.add_argument("--against", metavar="REF", help="compare one linked --hook with a git revision")
+    ap.add_argument("--seed", type=int, default=0, help="--against sampling seed (default 0)")
+    ap.add_argument("--jobs", type=int, default=max(1, (os.cpu_count() or 1) // 2),
+                    help="--against parallel runs (default half the CPUs)")
     ap.add_argument("--event", choices=(*REPLAYED, SESSION_START), help="only replay this hook event")
     ap.add_argument("--skill", help="only skills whose name contains this (and no hooks)")
     ap.add_argument("--samples", type=int, default=3, help="maximum samples per hook")
@@ -840,6 +975,11 @@ def main(argv=None) -> int:
     ap.add_argument("--with-responses", action="store_true",
                     help="--export: include PostToolUse events, which carry tool output")
     a = ap.parse_args(argv)
+    if a.against is not None:
+        if not a.hook:
+            ap.error("--against requires --hook NAME")
+        if a.export or a.label or a.skill or a.samples_out or a.jobs < 1 or a.max_events < 0:
+            ap.error("--against requires replay mode, positive --jobs and non-negative --max-events")
 
     samples_out = None
     if a.samples_out is not None:
@@ -868,7 +1008,7 @@ def main(argv=None) -> int:
         if not export_dest_ok(dest):
             ap.error(f"--export {dest}: inside the repo but not git-ignored. The bundle holds "
                      "private transcript text; use state/… (ignored) or a path outside the repo")
-        n_events, n_hooks = export_bundle(dest, a.days, hook_filter=a.hook,
+        n_events, n_hooks = export_bundle(dest, a.days, hook_filter=a.hook, projects_root=PROJECTS,
                                           with_responses=a.with_responses)
         print(f"exported {n_events} events, {n_hooks} hooks to {dest}")
         return 0
@@ -878,14 +1018,18 @@ def main(argv=None) -> int:
         from_dir = Path(a.from_dir)
         if not from_dir.is_dir():
             ap.error(f"--from directory does not exist: {from_dir}")
-        settings = load_bundle_settings(from_dir)
+        # Export may have replaced links with absolute paths. Compare the installed
+        # hook on the saved events so both sides have a verifiable link.
+        settings = SETTINGS if a.against is not None else load_bundle_settings(from_dir)
+        if a.against is not None and not (from_dir / "events.jsonl").is_file():
+            ap.error("--against requires events.jsonl in the --from directory")
         hooks = load_hooks(cfg, settings=settings)
         events = load_events(from_dir / "events.jsonl")
     else:
         from_dir = None
         hooks = load_hooks(cfg, settings=SETTINGS)
         events = (collect_events(a.days, root=PROJECTS, event=a.event)
-                  if a.event == SESSION_START else collect_events(a.days))
+                  if a.event == SESSION_START or a.against else collect_events(a.days))
 
     if a.event:
         hooks = [h for h in hooks if h["event"] == a.event]
@@ -897,6 +1041,13 @@ def main(argv=None) -> int:
     if a.skill:
         hooks = []
     runnable = [h for h in hooks if h["status"] == "run"]
+    if a.against is not None:
+        if len(runnable) != 1:
+            ap.error("--against requires exactly one runnable hook matching --hook")
+        try:
+            return compare_hook(a, runnable[0], events, from_dir)
+        except (ValueError, OSError, subprocess.CalledProcessError, tarfile.TarError) as exc:
+            ap.error(f"--against {a.against}: {exc}")
     skipped = [h for h in hooks if h["status"] in ("leaks_state", "live_state", "not_replayed")
                or (a.event == SESSION_START and h["status"] == "skip")]
     labels = load_labels()
