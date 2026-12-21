@@ -32,7 +32,10 @@ _VERB = (r"(?<!\bfor )(?<!\bunder )\b(?:review|analy[sz]e|evaluate|assess|critiq
          r"|look\s+over|go\s+over|thoughts\s+on)\b(?![-./])")   # not "audit-baselines.md"
 _DOC = r"(?:\b(?:handoff|plan|proposal|design|spec|prd|brief|roadmap)\b|[\w-]\.(?:md|txt)\b)"
 _PATH = r"[\w-]\.(?:md|txt)\b"
-PLAN_REVIEW = re.compile(rf"{_VERB}.{{0,80}}?{_DOC}|{_PATH}.{{0,160}}?{_VERB}", re.I | re.S)
+# A path has to start within 80 characters of the verb, not end there: "review" plus an 85-character
+# path matched nothing (2026-12-21, found when pytest-xdist made tmp_path longer).
+_LONG_PATH = rf"/\S{{0,400}}{_PATH}"
+PLAN_REVIEW = re.compile(rf"{_VERB}.{{0,80}}?(?:{_DOC}|{_LONG_PATH})|{_PATH}.{{0,160}}?{_VERB}", re.I | re.S)
 HANDOFF_REVIEW = re.compile(r"(?=.*?(?:\bhandoff\b|\b(?:status|todo|notes)\.md\b))" + PLAN_REVIEW.pattern,
                             re.I | re.S)
 
