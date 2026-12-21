@@ -134,6 +134,25 @@ else
             ok "stall-guard PreToolUse hook already wired in settings.json"
         fi
 
+        # Wire answer-first (every tool) on its own key, same shape as stall-guard: it blocks with
+        # exit 2 and fails open itself. After William writes mid-turn, the session answers him
+        # before its next tool call (hooks/discipline/answer_first.py).
+        _answer_already=$(jq '[.hooks.PreToolUse[]?.hooks[]?.command // ""] | map(select(contains("answer-first"))) | length' "$_settings" 2>/dev/null || echo 0)
+        if [ "$_answer_already" -eq 0 ]; then
+            _tmp=$(mktemp "$(dirname "$_settings")/.settings.json.XXXXXX")
+            jq '
+              .hooks.PreToolUse += [
+                {"matcher":"*","hooks":[{"type":"command","command":"bash ~/.claude/hooks/discipline/answer-first.sh","timeout":10}]}
+              ]
+            ' "$_settings" > "$_tmp" \
+              && jq -e '.hooks.PreToolUse | length > 0' "$_tmp" >/dev/null \
+              && mv "$_tmp" "$_settings" \
+              && ok "answer-first PreToolUse hook wired into settings.json" \
+              || { warn "jq transform failed — settings.json unchanged"; rm -f "$_tmp"; }
+        else
+            ok "answer-first PreToolUse hook already wired in settings.json"
+        fi
+
         # Wire ram-gate (Bash) on its own key, same shape as stall-guard: it blocks with exit 2
         # and fails open itself. 15 s: it may ask `virsh dominfo` (5 s cap) for a domain's size.
         _ramgate_already=$(jq '[.hooks.PreToolUse[]?.hooks[]?.command // ""] | map(select(contains("ram-gate"))) | length' "$_settings" 2>/dev/null || echo 0)
