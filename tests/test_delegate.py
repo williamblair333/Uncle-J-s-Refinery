@@ -5,6 +5,7 @@ import json
 import os
 import re
 import subprocess
+import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier
@@ -1444,6 +1445,38 @@ def test_agy_tool_limit_review_only(tmp_path, monkeypatch, task):
         assert options["max_tool_steps"] == 7
     else:
         assert "max_tool_steps" not in options
+
+
+def test_agy_review_step_cap_defaults_to_45():
+    env = {k: v for k, v in os.environ.items() if k != "DELEGATE_AGY_REVIEW_MAX_STEPS"}
+    code = ("import importlib.util, sys; spec = importlib.util.spec_from_file_location('s', sys.argv[1]); "
+            "m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m); print(m.AGY_REVIEW_MAX_STEPS)")
+    out = subprocess.run([sys.executable, "-c", code, d.__file__], env=env, capture_output=True, text=True, timeout=60)
+    assert out.stdout.strip() == "45", out.stderr
+
+
+@pytest.mark.parametrize("task", ["light", "code", "hard", "review", None])
+def test_agy_log_records_the_task(tmp_path, monkeypatch, task):
+    monkeypatch.setattr(d, "LOG_PATH", tmp_path / "log.jsonl")
+    d.run_agy("hi", cwd=str(tmp_path), model=d.AGY_MODEL, task=task, ask=lambda *a, **k: {"ok": True})
+    [rec] = [json.loads(line) for line in d.LOG_PATH.read_text().splitlines()]
+    assert "task" in rec and rec["task"] == task
+
+
+def test_agy_log_never_records_free_text_as_the_task(tmp_path, monkeypatch):
+    monkeypatch.setattr(d, "LOG_PATH", tmp_path / "log.jsonl")
+    monkeypatch.setattr(d.brief_lint, "lint", lambda prompt, cwd: ["bad"])
+    d.run_agy("hi", cwd=str(tmp_path), task="review this private thing")
+    d.run_agy("hi", cwd=str(tmp_path), task="review")
+    text = d.LOG_PATH.read_text()
+    assert [json.loads(line)["task"] for line in text.splitlines()] == [None, "review"]
+    assert "private" not in text
+
+
+def test_other_backends_log_no_task(tmp_path, monkeypatch):
+    monkeypatch.setattr(d, "LOG_PATH", tmp_path / "log.jsonl")
+    d._log("codex", "m", time.time(), {"ok": True})
+    assert "task" not in json.loads(d.LOG_PATH.read_text())
 
 
 def test_codex_edits_job_gets_its_own_surface_clearance_and_cleans_it(tmp_path, codex, monkeypatch):

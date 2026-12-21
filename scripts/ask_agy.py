@@ -776,7 +776,7 @@ def _log(args, out: dict, elapsed: float) -> None:
     log_path = Path(log_env) if log_env else _REPO / "state" / "delegate.jsonl"
     project = os.path.basename(os.path.normpath(args.cwd))
     rec = {"ts": round(time.time(), 1), "backend": "agy", "model": args.model or "agy-default",
-           "project": project, "via": "cli",
+           "project": project, "via": "cli", "task": None,
            "seconds": round(elapsed, 1), "ok": bool(out["ok"])}
     if not out.get("ok"):
         rec["error"] = str(out.get("error", ""))[:200]
