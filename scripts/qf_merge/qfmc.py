@@ -14,6 +14,7 @@ import subprocess
 import time
 import types
 import urllib.error
+import urllib.parse
 import urllib.request
 
 HERE = Path(__file__).resolve().parent
@@ -332,15 +333,27 @@ def install(token, journal):
         journal.record("installed " + name)
 
 
-def protection(auth, root, mode, journal=None):
+def rule_path(root, branch):
+    return root + "/branch_protections/" + urllib.parse.quote(branch, safe="")
+
+
+def protection(auth, root, mode, journal=None, branch="main", setup=None):
+    """apply/check work on the repo's default branch, whatever it's called (q172), and add {repo: branch} to setup
+    once its rule is known. rollback works on the branch it is given."""
     canary = root == "/repos/" + CANARY
+    repo = root.removeprefix("/repos/")
     if not canary and mode != "rollback":
-        default = api(auth, "GET", root)["default_branch"]
-        if default != "main":
-            report(root, f"not applicable (default branch {default})")
-            return None
-    path = root + "/branch_protections/main"
+        branch = api(auth, "GET", root)["default_branch"]
+    path = rule_path(root, branch)
     rule = api(auth, "GET", path, missing=True)
+    if branch != "main" and mode != "rollback":
+        # No rule to extend, or one that would let the bot merge a change to .quality/ or a workflow: leave the
+        # branch alone. It stays off the bot's list, so the bot never merges into it.
+        lacks = ("protection rule" if rule is None else
+                 "" if (rule.get("protected_file_patterns") or "").strip() else "protected_file_patterns")
+        if lacks:
+            report(root, f"not applicable (default branch {branch}): no {lacks}")
+            return None
     if rule is None:
         report(root, "no main protection")
         if mode == "apply":
@@ -355,6 +368,13 @@ def protection(auth, root, mode, journal=None):
         wanted = {"enable_merge_whitelist": True,
                   "merge_whitelist_usernames": list(dict.fromkeys(users + ["bill", USER]))}
     changes = {k: v for k, v in wanted.items() if rule.get(k) != v}
+    if mode == "apply" and journal and not canary:
+        # Recorded before the PATCH: a rollback after a failure here must know which branch to clean.
+        recorded = journal.inventory.setdefault("branches", {})
+        if recorded.get(repo, branch) != branch:
+            protection(auth, root, "rollback", journal, recorded[repo])
+        recorded[repo] = branch
+        journal.save()
     if changes:
         report(root, "before", {k: rule.get(k) for k in changes}, "after", changes)
         if mode != "check":
@@ -379,7 +399,14 @@ def protection(auth, root, mode, journal=None):
         if not valid:
             report(root, "protection verification failed")
             raise ApplyError("protection readback did not match")
+    if setup is not None and not canary:
+        setup[repo] = branch
     return not changes
+
+
+def merger_branches(repo, inventory):
+    """Every branch of repo whose rule may name qf-merger: main (installs before q172 kept no record) and the record."""
+    return dict.fromkeys(["main", inventory.get("branches", {}).get(repo, "main")])
 
 
 PROBE_BASE = "qfmc-probe-base"   # the old canary probe branch: rollback still removes qf-merger from its whitelist
@@ -387,6 +414,7 @@ PROBE_REPO = "bill/qfmc-probe"   # where the probe runs since 12-19 (probe_repo)
 PROBE_MAIN = "main"
 PROBE_FILES = (".quality/qfmc-probe", ".gitea/workflows/qfmc-probe.yml")
 PROOF = "probe.json"  # a probe pass: token id + installed qf_merge.py sha; enable-timer needs it
+BRANCHES = "branches.json"  # {repo: default branch set up and verified}; qf_merge.py reads it (0644, no secret)
 TOKEN_ID = "token-id.json"  # id of the token in /token, written by install() right after the token
 MERGE_TRIES = 10
 
@@ -691,7 +719,8 @@ def rollback(auth):
         attempt("delete probe", api, auth, "DELETE", root + "/branches/" + pending["branch"], missing=True)
     for repo in repos:
         root = "/repos/" + repo
-        attempt(repo + " protection", protection, auth, root, "rollback")
+        for branch in merger_branches(repo, inventory):
+            attempt(f"{repo} {branch} protection", protection, auth, root, "rollback", None, branch)
         attempt(repo + " access", api, auth, "DELETE", root + "/collaborators/" + USER,
                 missing=True)
     attempt(PROBE_BASE + " whitelist", probe_base, auth, "rollback")
@@ -716,10 +745,10 @@ def rollback(auth):
 
     for repo in repos:
         root = "/repos/" + repo
-        rule = attempt(repo + " verify rule", api, auth, "GET",
-                       root + "/branch_protections/main", missing=True)
-        if rule and USER in (rule.get("merge_whitelist_usernames") or []):
-            failures.append(repo + " still whitelisted")
+        for branch in merger_branches(repo, inventory):
+            rule = attempt(repo + " verify rule", api, auth, "GET", rule_path(root, branch), missing=True)
+            if rule and USER in (rule.get("merge_whitelist_usernames") or []):
+                failures.append(f"{repo} {branch} still whitelisted")
         if attempt(repo + " verify access", api, auth, "GET",
                    root + "/collaborators/" + USER, missing=True) is not None:
             failures.append(repo + " still collaborator")
@@ -763,6 +792,8 @@ def repositories():
 
 def configure(auth, repos, mode, journal=None):
     ok = True
+    setup = {}
+    listed = read_state(BRANCHES, {}) if mode == "check" else {}
     for repo in dict.fromkeys([*repos, CANARY]):
         root = "/repos/" + repo
         path = root + "/collaborators/" + USER
@@ -780,10 +811,20 @@ def configure(auth, repos, mode, journal=None):
             ok &= write
         if journal:
             journal.step = "protection " + repo
-        matches = protection(auth, root, mode, journal)
+        matches = protection(auth, root, mode, journal, setup=setup)
         if mode == "check" and matches is not None:
             report(repo, "protection matches", matches)
             ok &= matches
+            branch, bots = setup.get(repo, "main"), listed.get(repo, "main")
+            if bots != branch:
+                report(repo, f"bot merges into {bots}, not {branch}: run apply")
+                ok = False
+    if mode == "apply":
+        # Every branch in setup was read back above. qf_merge.py merges into no other default branch.
+        journal.step = "install " + BRANCHES
+        sudo("install", "-o", "root", "-g", "root", "-m", "0644", "/dev/stdin", STATE + "/" + BRANCHES,
+             data=json.dumps(setup, sort_keys=True).encode())
+        journal.record("installed " + BRANCHES)
     if journal:
         journal.step = "probe repo " + PROBE_REPO
     ok &= probe_repo(auth, mode, journal)
@@ -850,7 +891,9 @@ def execute(mode, auth, journal):
     for repo in dropped:
         root = "/repos/" + repo
         journal.step = "remove protection membership " + repo
-        protection(auth, root, "rollback", journal)
+        for branch in merger_branches(repo, inventory):
+            protection(auth, root, "rollback", journal, branch)
+        inventory.get("branches", {}).pop(repo, None)
         journal.step = "remove collaborator " + repo
         path = root + "/collaborators/" + USER
         api(auth, "DELETE", path, missing=True)

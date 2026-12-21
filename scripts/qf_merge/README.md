@@ -84,7 +84,9 @@ verifying the new token. For a temporary pause create
 6. Save each main protection rule. Enable the merge whitelist, keep existing users and add bill
    and qf-merger. Unless main's .quality/tier says tool or sketch, require
    at least one approval and enable the approval whitelist with bill alone.
-   Skip protection changes when the default branch differs from main.
+   Use the repo's default branch, whatever it's called. If that isn't main, skip the repo when the branch has
+   no rule of its own name or the rule has no protected_file_patterns. Write each verified repo and branch to
+   branches.json (root, 0644): qf_merge.py merges into no other default branch.
    Read back each changed rule and verify both whitelist settings as
    applicable before proceeding. Restore saved fields to undo.
 7. On qf-canary/qf-restore-canary grant and verify Write access for
@@ -195,11 +197,18 @@ probe and records a pass, and `bash ~/qfmc enable-timer` starts the timer only f
 
 - Kill switch: create `/var/lib/ci-qfgate/merge/STOP`; the next run exits before it reads the token.
 - `MAX_MERGES_PER_RUN` is 3. The cooldown for a refused, unchanged head is 24 h.
-- Tier comes from main's `.quality/tier`. A missing or unknown tier counts as critical and needs bill's approval on
+- The bot works on each repo's default branch, whatever it's called, and only if `branches.json` names it. qfmc writes
+  that file after it has set up and read back the branch's rule. A repo not in the file counts as `main`. If a default
+  branch is renamed or changed, the bot skips the repo until the next `bash ~/qfmc`.
+- Tier comes from that branch's `.quality/tier`. A missing or unknown tier counts as critical and needs bill's approval on
   the head sha.
-- Required contexts come from the repo's `main` branch protection (`status_check_contexts` when `enable_status_check`
-  is true) plus any per-repo extras in `config/qf-gate-contexts.txt`. A repo with no `main` protection rule or an
-  empty combined set is skipped and never merged.
+- Required contexts come from that branch's protection (`status_check_contexts` when `enable_status_check`
+  is true) plus any per-repo extras in `config/qf-gate-contexts.txt`. A repo whose default branch isn't protected
+  is skipped. With an empty combined set, a PR merges only when every status on its head is green, or when the head has
+  no status at all and the PR has been quiet for 15 minutes.
+- A PR that is open, not held and not a draft, and has been mergeable and green for 3 days without merging, gets one line
+  a day in `merge.log`: `stuck: mergeable and green for 3 days, skip <reason>`. Log only. The clock is kept in
+  `stuck.json`; it restarts on a new head, or after an hour in which the bot didn't see the PR mergeable and green.
 - To add or remove a governed repo, commit and merge the list change, check out a fresh clean detached worktree at the new commit, rebuild `~/qfmc` with `make_qfmc.py`, and then run `bash ~/qfmc`.
 
 ### Verify

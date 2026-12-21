@@ -123,6 +123,29 @@ def test_apply_adds_merger_and_leaves_approvals_on_real_gitea(gitea, monkeypatch
     assert {k: after[k] for k in q.APPROVAL_FIELDS} == {k: before[k] for k in q.APPROVAL_FIELDS}
 
 
+@pytest.mark.parametrize("branch", ["trunk", "release/v4"])
+def test_apply_sets_up_a_default_branch_with_another_name_on_real_gitea(gitea, monkeypatch, branch):
+    url, auth, _ = gitea
+    name = "other-" + branch.replace("/", "-")
+    root = f"/repos/bill/{name}"
+    monkeypatch.setattr(q, "URL", url)
+    _call(url, auth, "POST", "/user/repos", {"name": name, "auto_init": True, "default_branch": branch})
+    _call(url, auth, "PUT", root + f"/collaborators/{q.USER}", {"permission": "write"})
+    setup = {}
+    assert q.protection(auth, root, "apply", setup=setup) is None and setup == {}   # no rule: left alone
+    _call(url, auth, "POST", root + "/branch_protections", {"rule_name": branch, "required_approvals": 0})
+    assert q.protection(auth, root, "apply", setup=setup) is None and setup == {}   # no protected files: left alone
+    path = q.rule_path(root, branch)
+    _call(url, auth, "PATCH", path, {"protected_file_patterns": ".quality/**"})
+    q.protection(auth, root, "apply", setup=setup)
+    assert setup == {"bill/" + name: branch}
+    rule = _call(url, auth, "GET", path)
+    assert rule["enable_merge_whitelist"] is True and set(rule["merge_whitelist_usernames"]) == {"bill", q.USER}
+    assert rule["protected_file_patterns"] == ".quality/**"
+    q.protection(auth, root, "rollback", None, branch)
+    assert _call(url, auth, "GET", path)["merge_whitelist_usernames"] == ["bill"]
+
+
 # ---- protected-file probe (12-18 13:40: the live canary's REQUIRED STATUS CHECKS refused the probe merge with
 # "Not all required status checks successful", so the probe never reached the protected-file check) ----
 
