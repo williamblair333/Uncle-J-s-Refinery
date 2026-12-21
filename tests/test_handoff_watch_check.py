@@ -411,7 +411,9 @@ def test_run_file_and_approval_ask_both_named(checker, tmp_path):
 def test_pr_mechanics_handoff_blocks_and_logs(checker, tmp_path, text):
     verdict = checker.decide(hook(tmp_path, [prompt()], text))
     assert verdict["decision"] == "block"
-    assert "gitea_pr.py" in verdict["reason"] and "never to open, click merge or rebase" in verdict["reason"]
+    assert "`python3 $STACK_ROOT/scripts/agit_handoff.py --title T --body-file F` as bill on dma64" in verdict["reason"]
+    assert "elsewhere `python3 $STACK_ROOT/scripts/gitea_pr.py open --repo bill/<repo>`" in verdict["reason"]
+    assert "never to open, click merge or rebase" in verdict["reason"]
     logged = [json.loads(x) for x in (tmp_path / "log.jsonl").read_text().splitlines()]
     assert logged[0]["pr_handoff"]
 
