@@ -130,65 +130,44 @@ New repos get a justfile: one-line recipes over scripts, never logic in the just
 ### 1. Code work — jCodeMunch first, Serena for LSP-hard questions
 
 **Setup & orientation**
-- `list_repos` / `resolve_repo` before any search; on a miss `index_folder`. `resolve_repo`
-  stops at a nested independent clone — pass `repo` explicitly for the outer one. A git
-  worktree nested in an indexed checkout resolves `indexed: false` with
-  `canonical_candidates`; `index_folder` the worktree, don't borrow the checkout's index.
-  `CODE_INDEX_PATH` moves the whole index root; an index built under another value is
-  simply not found (`degraded`, never `absent`).
-- Two repo ids that sanitise to one `<owner>-<name>` slot: the second is refused
-  (`IndexIdentityConflict`, load status `identity_conflict`). That's a collision, not
-  `absent` — re-index under another `CODE_INDEX_PATH`.
-- `list_repos` lists only indexes in the server's working directory by default
-  (`repo_visibility`). A top-level `visibility` block with `hidden_count` means other indexes
-  exist; a miss isn't grounds to re-index. Pass the exact repo id, or set
-  `JCODEMUNCH_REPO_VISIBILITY=all`.
-- Project `.jcodemunch.jsonc` can only tighten settings.
+- `list_repos` / `resolve_repo` before any search; on a miss `index_folder`. An index can exist
+  and not be found (`degraded`, never `absent`): `resolve_repo` stops at a nested clone (pass
+  `repo`), a git worktree needs its own `index_folder`, `CODE_INDEX_PATH` moves the root, and
+  `list_repos` shows only the working directory's indexes (`hidden_count`: pass the exact repo id).
 - Unfamiliar repo: `plan_turn`, then `get_repo_map` / `suggest_queries`. Familiar repo:
   `digest`. Analysis session: `get_repo_health` first.
 - Never `Read` a source file to "see what's in it" — `get_file_outline`, `search_symbols`,
   `get_file_content`, `get_symbol_source` (one id or an array), `get_context_bundle`,
   `get_ranked_context` ("how does X work" in one budgeted call), `assemble_task_context`.
 - `search_text` for strings/comments/config (`context_lines` like `grep -C`); `winnow_symbols`
-  for multi-constraint queries. Small matches come back with code in `sources` (no follow-up
-  fetch needed); fetch any counted in `sources_omitted`.
+  for multi-constraint queries. Small matches bring their code
+  in `sources`; fetch the rest yourself when `sources_omitted` (a count) is nonzero.
 - `file_pattern` with `/` is root-anchored (any depth: `**/src/*.py`); bare `*.py` isn't.
-- Also: `index_file` (re-index one edited file; an excluded file gets `success: false`,
-  reason in `skipped`), `get_session_snapshot` (after
-  compaction), `index_dependency` (the *installed* version's source — prefer over context7
-  when the exact API matters), `check_embedding_drift`.
-- `_meta` reaches you here (`meta_fields: null`); a default install (`[]`) strips it.
-- Schemas are compact: a param absent from one (e.g. `format`) still works.
-- **Freshness:** `get_watch_status` `index_freshness`: `fresh`/`stale`/`unknown`/`not_tracked`/
-  `incomplete` (holds a small part of the tree — re-index). Gate on `any_stale is False`
-  **and** `any_freshness_unknown is False`. `index_stale` is gone (missing reads as fresh).
-  Watch service: read `status`; `active: None` means it couldn't ask, not stopped.
-  `refresh_on_read` (default on) re-indexes ≤50 changed files before reads answer; a body
-  block with a `reason` means it served stale.
-- **After a stack upgrade, re-index in full** (`invalidate_cache` then `index_folder`; over
-  `max_folder_files` (2,000), only `jcodemunch-mcp index` — a capped call keeps old parses)
-  before trusting symbol counts, `parent`, member lists or stored ids. A symbol-count jump
-  or a file-count drop (`discovery_skip_counts`) after re-index is the fix, not a regression.
-  A not-found error may carry `near_miss_ids`; re-issue with one.
-  `index_warning`: capped index or `max_file_size` skips; hits aren't the whole repo.
-- If `JCODEMUNCH_EMBED_MODEL` ever changes, re-embed every repo (`embed_repo`); a mixed-width
-  store silently drops vectors. `embed_repo` returning `all_batches_failed: true` embedded nothing.
+- Also: `index_file` (one edited file; read `success`), `get_session_snapshot` (after compaction),
+  `index_dependency` (the *installed* version's source; prefer over context7 when the exact API
+  matters), `check_embedding_drift`. A param absent from a schema (e.g. `format`) still works.
+- **Freshness:** `get_watch_status`: gate on `any_stale is False` **and**
+  `any_freshness_unknown is False`; `incomplete` means re-index. `index_stale` is gone (missing
+  reads as fresh). Watch service: read `status`; `active: None` means it couldn't ask, not stopped.
+- **After a stack upgrade, re-index in full** (`invalidate_cache` then `index_folder`; over 2,000
+  files only `jcodemunch-mcp index`) before trusting symbol counts, `parent`, member lists or
+  stored ids. If `JCODEMUNCH_EMBED_MODEL` changes, `embed_repo` every repo
+  (`all_batches_failed: true` = nothing was embedded).
 
 **Reading results**
-- `identity_type` grades `exact` / `normalized` / `prefix` / `segment` — accept `normalized`
-  too; filtering on `exact` drops real hits.
+- `identity_type`: accept `normalized` as well as `exact`, or you drop real hits.
 - A `language`/`kind`/`decorator` filter refuses `absent`; drop it before an absence claim.
-- `search_symbols` cuts `signature` at 200 chars (1.108.470+); full: `get_symbol_source`.
-- Lexical ranking scores test-file symbols ×0.25 unless the query mentions tests, fixtures
-  or mocks. Confidence and absence verdicts use the unreduced score.
+- `search_symbols` cuts `signature` at 200 chars; full: `get_symbol_source`. Lexical
+  ranking scores test-file symbols ×0.25 unless the query mentions tests, fixtures or mocks;
+  confidence and absence verdicts don't.
 - `kind` enum: `function`, `class`, `method`, `constant`, `type`, `template`, `import`,
   `field`, `property`, `variable`. Mutable state is never `constant`.
-- Semantic/hybrid search: a nonzero `skipped_dim_mismatch` means a partial corpus; a
-  `semantic_topup` block means part of the ranking is lexical-only; a semantic channel of
-  `unavailable` (with `semantic_channel_error`) is a failure, not "no embeddings".
-  A `semantic_store_mismatch` body block (`reason`: model/task-type change,
-  `embedding_metadata_missing`, `embedding_dimension_mismatch`) means the stored vectors were
-  skipped — the ranking is lexical-only and `semantic_only` returns no rows. Run `embed_repo`.
+- **These keys in a response qualify the answer; look them up in the reference before relying on
+  it:** nonzero `skipped_dim_mismatch` (partial corpus), `semantic_topup` (partly word-only),
+  `semantic_channel_error` (semantic search failed), `semantic_store_mismatch` (word-only, and
+  `semantic_only` returns nothing: run `embed_repo`),
+  `index_warning`, `discovery_skip_counts`, `near_miss_ids`, `identity_conflict`, `visibility`,
+  a freshness block with a `reason`.
 
 **References & call graph**
 - "Where is this name used?" → `check_references` (every use: imports + content mentions;
@@ -196,10 +175,8 @@ New repos get a justfile: one-line recipes over scripts, never logic in the just
   `find_references` answers only who imports/re-exports it. `find_importers` — which files
   import a file. `get_call_hierarchy` (one hop unless `depth=`), `get_impact_preview`,
   `get_blast_radius`.
-- Long lists arrive capped and say so (1.108.498+): `check_references` 50 importing files
-  per name; `get_call_hierarchy` 100 callers + 100 callees; `get_blast_radius` /
-  `get_endpoint_impact` 100 callers. A capped list isn't the whole set — use serena for all.
-  `get_impact_preview` on a hub symbol (1.108.540+) returns a capped result, not an error.
+- Long lists arrive capped and say so (50 importing files, 100 callers or callees). A capped
+  list isn't the whole set; use serena for all.
 - Type resolution, interface dispatch, "all callers across files" → **serena**.
 - An empty `find_importers` / blast radius carrying `dynamic_import_boundary` or
   `dynamic_imports_unfollowed` is **not** evidence nothing loads the file.
@@ -220,11 +197,10 @@ multi-file moves, `register_edit` after edits. Verdicts that are **not** green l
 `search_ast`, architecture tools — catalog in the reference)
 - **An empty `find_dead_code` is often a refusal**: gate on `signal_warning` and the
   `corpus_adequacy` block; fix by re-indexing, not by lowering `min_confidence`.
-- `get_repo_health` `radar.composite`/`grade` and `get_architecture_metrics`
-  `bytes_per_file` can be `null` — None-check before comparing. So can
-  `get_group_contracts` stability when churn went unmeasured (1.108.539+).
-- `get_churn_rate`: a missing target is an `error`; check it before reading `commits`.
-  Shallow clones: `churn_measurable: false` means the churn number is not real.
+- `null` means unmeasured: None-check `get_repo_health` `composite`/`grade`,
+  `get_architecture_metrics` `bytes_per_file` and `get_group_contracts` stability.
+- `get_churn_rate`: check `error` before `commits`; `churn_measurable: false` (shallow clone)
+  means the number is not real.
 - `get_untested_symbols.untested_count` is repo-wide; the page length is `returned_count`.
 - Pre-merge gate: `search_ast(category="security")` + `get_dead_code_v2` +
   `get_untested_symbols`.
@@ -235,7 +211,6 @@ an audit; it validates every evidence ref against what this session retrieved.
 
 ### 2. Data work — jDataMunch for CSVs, DuckDB for real SQL
 - CSV/TSV: `describe_dataset` → `get_rows` → `aggregate`; never dump the file.
-  Rows are arrays (`row_format="objects"` = dicts); profiles: `detail="full"`.
   `plan_query`+`run_sql` for one-dataset SQL; `get_dataset_health` before deep work.
   Over-budget rows may end in `...` (cut strings): check `_meta.truncation`.
 - Parquet, JSON, remote data, or joins across sources → **duckdb**.
@@ -246,18 +221,12 @@ an audit; it validates every evidence ref against what this session retrieved.
 ### 3. Docs work — jDocMunch (mine), Context7 (theirs)
 - Ask for sections by heading, not whole files: `search_sections`, `search_titles`,
   `get_section`, `get_document_outline`, `describe_section`, `get_section_context`.
-- **`index_local`: `path=` (root) is required; add `paths=[…]`** or new directories are missed.
-  **`truncated: false` ≠ everything indexed — read `coverage_complete`** and `skip_counts`.
-  The `changes` list is capped; the `deleted` count is the authority. Check
-  `corpus_selection_changed` (a shrunk corpus looks like success). Unnamed calls
-  may refresh the root's named index or refuse: pass `name=`.
-- Installing `fastembed` switches an unconfigured host's embedder; a model other than
-  `all-MiniLM-L6-v2` forces a full re-embed.
-- `verify_index`: gate on `drift_count == 0` **and** `skipped_count == 0`; default
-  `source="cache"` doesn't prove the source is current (use `source="live"`).
+- **`index_local`: `path=` (root) is required; add `paths=[…]`** or new directories are missed;
+  pass `name=`. **`truncated: false` ≠ everything indexed: read `coverage_complete`**,
+  `skip_counts` and `corpus_selection_changed` (a shrunk corpus looks like success).
+- `verify_index`: gate on `drift_count == 0` **and** `skipped_count == 0`; only
+  `source="live"` proves the source is current.
 - Missing from `doc_list_repos` = `degraded`, not absent; `has_embeddings: false` = word-only.
-- `get_toc`/`get_toc_tree`/`list_docs` **refuse** (an `error`) past
-  `JDOCMUNCH_RESPONSE_MAX_BYTES` (1 MiB): retry with `path_glob=`/`limit=`, page on `next_offset`.
 - Dotted dirs under the root are skipped (not `.github`); opt in via `include_dot_dirs=`.
 - Third-party library docs → **context7**, whenever a named library is involved.
 - **Vendor GUI steps** (console, settings, app menu): fetch the current page that turn and cite
