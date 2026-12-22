@@ -5,8 +5,13 @@ tool calls, and the model often keeps working: over 2026-12-07..21, 93 of 152 su
 more tool calls before any visible text (autark 95221db9 worked through "why are you defying me?").
 
 The rule: after a human mid-turn message, tool calls are refused until the session has written
-visible text. A reply in the same response as the tool call counts. Any text counts: this can't
-judge whether the answer is a good one, only that he got one.
+visible text. A reply in the same response as the tool call counts if its text was kept. Any text
+counts: this can't judge whether the answer is a good one, only that he got one.
+
+Claude Code sometimes keeps only a one-line summary of text written next to a tool call: a
+`thinking` block in a record with thinkingDisplay "updates", and no `text` block (seen 2026-12-22,
+2.1.354; how often is not known, ordinary progress notes look the same). The summary drops commands
+and details, so it doesn't count, and the refusal asks for a reply without a tool call.
 
 It reads the transcript: a `queued_command` attachment with origin "human" opens the wait, and
 the next assistant text or the next normal prompt closes it. Messages from other sessions and
@@ -173,7 +178,8 @@ def hook() -> int:
     quote = " ".join(waiting["text"].split())
     quote = quote[:300] + ("…" if len(quote) > 300 else "")
     print(f"answer-first: William wrote while you were working and hasn't had a reply: \"{quote}\" "
-          "Write him a visible answer now, before any tool call. If he is correcting you, say what "
+          "Write him a visible answer now, in a response with no tool call: text next to a tool call "
+          "can be cut to a one-line summary, so he may not have seen it. If he is correcting you, say what "
           "you'll do differently and do that. If he said stop, stop."
           + (f" (This call was not in the transcript after {RECORD_WAIT_SECONDS} s, so a reply written "
              "just before it may have been missed.)" if late else ""), file=sys.stderr)

@@ -66,6 +66,14 @@ def test_thinking_and_tool_calls_are_not_an_answer(run):
     assert run([human(), assistant(THINK), assistant(TOOL), RESULT]).returncode == 2
 
 
+def test_a_reply_cut_to_a_summary_is_not_an_answer_and_the_refusal_says_how_to_reply(run):
+    # Claude Code 2.1.354 stored a reply written next to a tool call like this, without its text (2026-12-22).
+    cut = {**assistant({"type": "thinking", "thinking": "The worker is stopped, so I'm re-checking."}),
+           "thinkingDisplay": "updates"}
+    r = run([human("how to start worker"), cut, assistant(TOOL)])
+    assert r.returncode == 2 and "no tool call" in r.stderr
+
+
 @pytest.mark.parametrize("after", [
     [assistant(say())],
     [assistant(say(), TOOL)],
