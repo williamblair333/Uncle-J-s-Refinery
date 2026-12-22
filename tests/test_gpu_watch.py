@@ -9,6 +9,8 @@ import json
 import sys
 from pathlib import Path
 
+import pytest
+
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "gpu_watch.py"
 sys.path.insert(0, str(SCRIPT.parent))
 spec = importlib.util.spec_from_file_location("gpu_watch", SCRIPT)
@@ -193,6 +195,8 @@ assert gpu.busy()
     monkeypatch.setattr(gpu, "docker", lambda *args: calls.append(args))
     monkeypatch.setattr(gw, "check", lambda: gw.Result())
     monkeypatch.setattr(gw, "alert_on_change", lambda *args: False)
+    monkeypatch.setattr(gw, "restart_heretic", lambda: None)
+    monkeypatch.setenv("PATH", os.environ["PATH"])       # --cron extends PATH; undo it after
 
     with subprocess.Popen([sys.executable, "-c", holder], cwd=checkout_a, text=True,
                           stdin=subprocess.PIPE, stdout=subprocess.PIPE,
@@ -216,3 +220,95 @@ assert gpu.busy()
     assert "restarted llama-heretic after an interrupted render" in capsys.readouterr().out
     assert gw.main(["--cron"]) == 0
     assert len(calls) == 2
+
+
+class CrashedHeretic:
+    """llama-heretic as `docker inspect` reports it, and the starts tried on it."""
+    def __init__(self, boot):
+        self.state, self.start_rc, self.starts, self.boot = "exited 255", 0, 0, boot
+
+    def run(self, cmd, timeout=30):
+        if cmd[:2] == ["docker", "inspect"]:
+            assert cmd[-1] == "llama-heretic"
+            return (0, self.state) if self.state else (1, "No such object")
+        assert cmd == ["bash", str(gw.ROOT / "scripts" / "heretic.sh"), "up", "-d"]
+        self.starts += 1
+        if self.start_rc == 0:
+            self.state = "running 0"
+        return self.start_rc, "could not select device driver"
+
+
+@pytest.fixture
+def heretic(tmp_path, monkeypatch):
+    boot = tmp_path / "boot_id"
+    boot.write_text("boot-a\n")
+    monkeypatch.setattr(gw, "BOOT_ID", boot)
+    monkeypatch.setattr(gw, "HERETIC_TRIES", tmp_path / "state" / "heretic-boot.json")
+    monkeypatch.setattr(gw.render_gpu, "game_session_open", lambda: False)
+    monkeypatch.setattr(gw.render_gpu, "busy", lambda: False)
+    return CrashedHeretic(boot)
+
+
+@pytest.mark.parametrize("state", ["exited 255", "exited 128"])
+def test_crashed_heretic_is_started_once(heretic, state, capsys):
+    heretic.state = state
+    assert gw.restart_heretic(heretic.run) is None
+    assert gw.restart_heretic(heretic.run) is None       # running now
+    assert heretic.starts == 1
+    assert "started llama-heretic after a crash" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("state", ["exited 0", "exited 137", "exited 143", "running 0", None])
+def test_deliberate_stop_or_no_container_is_left_alone(heretic, state):
+    heretic.state = state
+    assert gw.restart_heretic(heretic.run) is None
+    assert heretic.starts == 0
+
+
+def test_three_failed_starts_a_boot_then_a_problem(heretic):
+    heretic.start_rc = 1
+    results = [gw.restart_heretic(heretic.run) for _ in range(5)]
+    assert results[:2] == [None, None] and all(results[2:])
+    assert heretic.starts == 3
+    heretic.boot.write_text("boot-b\n")
+    assert gw.restart_heretic(heretic.run) is None       # a new boot starts the count over
+    assert heretic.starts == 4
+
+
+@pytest.mark.parametrize("taken", ["game_session_open", "busy"])
+def test_gpu_in_use_waits_without_using_a_try(heretic, monkeypatch, taken):
+    monkeypatch.setattr(gw.render_gpu, taken, lambda: True)
+    for _ in range(5):
+        assert gw.restart_heretic(heretic.run) is None
+    assert heretic.starts == 0 and not gw.HERETIC_TRIES.exists()
+
+
+def test_damaged_counter_starts_over(heretic):
+    gw.HERETIC_TRIES.parent.mkdir()
+    gw.HERETIC_TRIES.write_text("[]")
+    assert gw.restart_heretic(heretic.run) is None
+    assert heretic.starts == 1
+
+
+def test_cron_finds_freeplay_and_reports_heretic_down(tmp_path, monkeypatch):
+    freeplay = tmp_path / ".local" / "bin" / "freeplay"
+    freeplay.parent.mkdir(parents=True)
+    freeplay.write_text("#!/bin/sh\nexit 0\n")
+    freeplay.chmod(0o755)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("PATH", "/usr/bin:/bin")          # what cron gives us
+    monkeypatch.delenv("FREEPLAY_IGNORE", raising=False)
+    monkeypatch.setattr(gw.render_gpu, "recover", lambda: False)
+    game_seen, sent = [], []
+
+    def down():
+        game_seen.append(gw.render_gpu.game_session_open())
+        return "llama-heretic is down after a crash"
+    monkeypatch.setattr(gw, "restart_heretic", down)
+    monkeypatch.setattr(gw, "check", lambda: gw.Result())
+    monkeypatch.setattr(gw, "STATE", tmp_path / "gpu-watch.json")
+    monkeypatch.setattr(gw, "telegram", _sender(sent))
+    assert gw.main(["--cron"]) == 1
+    assert game_seen == [True]
+    assert len(sent) == 1
+    assert "just heretic up -d" in sent[0] and "off the GPU" not in sent[0]

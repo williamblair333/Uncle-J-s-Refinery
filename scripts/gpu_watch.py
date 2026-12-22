@@ -8,6 +8,9 @@ The containers now use CDI, which survives a daemon-reload; this catches a relap
   gpu_watch.py --check   print findings; exit 0 ok/na, 1 problem, 2 couldn't check
   gpu_watch.py --cron    same, plus one Telegram message when the problems change
                          (and one on recovery). State: state/gpu-watch.json.
+                         Also starts llama-heretic again when a crash or power cut took it
+                         down: Docker's own restart can run before the GPU is ready, and then
+                         gives up (exit 128, 40 hours unnoticed in 2026-12). Three tries a boot.
 """
 from __future__ import annotations
 
@@ -30,6 +33,12 @@ except ImportError:
 
 ROOT = Path(os.environ.get("QF_GPU_WATCH_ROOT") or Path(__file__).resolve().parents[1])
 STATE = ROOT / "state" / "gpu-watch.json"
+HERETIC_TRIES = ROOT / "state" / "heretic-boot.json"
+BOOT_ID = Path("/proc/sys/kernel/random/boot_id")
+MAX_TRIES = 3
+# 255: the machine or dockerd died under it. 128: Docker couldn't start it (GPU not ready).
+# A deliberate stop leaves 0, 137 or 143, and `just heretic down` removes the container.
+CRASHED = ("exited 255", "exited 128")
 
 
 @dataclass
@@ -40,9 +49,9 @@ class Result:
     restart: list[str] = field(default_factory=list)   # containers to restart
 
 
-def run_cmd(cmd: list[str]) -> tuple[int, str]:
+def run_cmd(cmd: list[str], timeout: int = 30) -> tuple[int, str]:
     try:
-        p = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
+        p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
     except (OSError, subprocess.TimeoutExpired) as e:
         return 127, str(e)
     return p.returncode, (p.stdout + p.stderr).strip()
@@ -118,11 +127,63 @@ def check(run=run_cmd) -> Result:
     return res
 
 
+def add_user_bin() -> None:
+    """Cron's PATH lacks ~/.local/bin. Without it `freeplay` isn't found, so the game checks
+    in render_gpu.py and heretic.sh say "no game" and load 9 GB onto the card mid-game."""
+    user_bin = str(Path.home() / ".local" / "bin")
+    path = os.environ.get("PATH", "")
+    if user_bin not in path.split(os.pathsep):
+        os.environ["PATH"] = f"{path}{os.pathsep}{user_bin}" if path else user_bin
+
+
+def _tries(boot: str) -> int:
+    try:
+        saved = json.loads(HERETIC_TRIES.read_text())
+        return int(saved["tries"]) if saved["boot"] == boot else 0
+    except (OSError, ValueError, KeyError, TypeError):
+        return 0
+
+
+def restart_heretic(run=run_cmd) -> str | None:
+    """Start llama-heretic if a crash took it down. Returns a problem once the tries run out."""
+    rc, state = run(["docker", "inspect", "-f", "{{.State.Status}} {{.State.ExitCode}}",
+                     render_gpu.HERETIC])
+    if rc != 0 or state not in CRASHED:
+        return None                  # not installed here, running, or stopped on purpose
+    boot = BOOT_ID.read_text().strip()
+    tries = _tries(boot)
+    if tries < MAX_TRIES:
+        if render_gpu.game_session_open() or render_gpu.busy():
+            return None              # the GPU is taken: wait, and don't use up a try
+        tries += 1
+        HERETIC_TRIES.parent.mkdir(parents=True, exist_ok=True)
+        tmp = HERETIC_TRIES.with_suffix(".tmp")
+        tmp.write_text(json.dumps({"boot": boot, "tries": tries}))
+        tmp.replace(HERETIC_TRIES)
+        rc, out = run(["bash", str(ROOT / "scripts" / "heretic.sh"), "up", "-d"], timeout=180)
+        now = time.strftime("%F %T")
+        if rc == 0:
+            print(f"{now} gpu-watch: started llama-heretic after a crash ({state})")
+            return None
+        last = (out.splitlines() or ["no output"])[-1][:200]
+        print(f"{now} gpu-watch: llama-heretic start {tries}/{MAX_TRIES} failed: {last}",
+              file=sys.stderr)
+        if tries < MAX_TRIES:
+            return None
+    return f"llama-heretic is down after a crash and {MAX_TRIES} starts didn't bring it back"
+
+
 def _message(res: Result) -> str:
-    lines = ["dma64 GPU watch: a model is off the GPU — host RAM can run out (11-24 freeze)."]
+    down = [p for p in res.problems if p.startswith("llama-heretic is down")]
+    if len(down) == len(res.problems):
+        lines = ["dma64 GPU watch: the local model isn't running."]
+    else:
+        lines = ["dma64 GPU watch: a model is off the GPU — host RAM can run out (11-24 freeze)."]
     lines += [f"- {p}" for p in res.problems]
     for name in res.restart:
         lines.append(f"Fix: docker restart {name}")
+    if down:
+        lines.append("Fix: just heretic up -d (the reason is in state/gpu-watch.log)")
     if any("ollama runs" in p for p in res.problems):
         lines.append("Fix: docker exec ollama ollama stop MODEL, then docker restart ollama")
     return "\n".join(lines)
@@ -172,13 +233,22 @@ def main(argv=None) -> int:
     if args.cron and is_off("uncle-j-gpu-watch", ROOT):
         print("switched off by state/disabled-features (uncle-j-gpu-watch)")
         return 0
+    down = None
     if args.cron:
+        add_user_bin()
         try:
             if render_gpu.recover():
                 print("gpu-watch: restarted llama-heretic after an interrupted render")
         except (render_gpu.GPUError, OSError) as exc:
             print(f"gpu-watch: render recovery failed: {exc}", file=sys.stderr)
+        try:
+            down = restart_heretic()
+        except OSError as exc:
+            print(f"gpu-watch: llama-heretic restart failed: {exc}", file=sys.stderr)
     res = check()
+    if down and res.state in ("ok", "problem"):
+        res.problems.append(down)
+        res.state = "problem"
     # Under cron, log only when something changed (it runs 288 times a day).
     if args.cron and not alert_on_change(res, STATE, telegram):
         return {"ok": 0, "na": 0, "problem": 1}.get(res.state, 2)
