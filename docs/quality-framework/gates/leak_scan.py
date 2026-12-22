@@ -5,6 +5,7 @@ Named leak_scan.py because the repo's .gitignore ignores *secret* paths.
 
 import ast
 import base64
+from bisect import bisect_left
 from collections import Counter
 from fnmatch import fnmatchcase
 from math import log2
@@ -62,6 +63,34 @@ CREDENTIAL_WORDS = ("authorization", "bearer", "basic", "token", "password", "pa
                     "api[_-]?key", "apikey", "auth", "credentials?", "private", "key")
 CREDENTIAL_CONTEXT = re.compile("(?i)(?<![a-z0-9])(" + "|".join(CREDENTIAL_WORDS) + ")(?![a-z0-9])"
                                 + r"|://[^\s/@]*:[^\s/@]*@")
+# A credential name directly in front of a value: PASSWORD = "...", client_secret: ..., DB_PASSWORD_PROD := "...",
+# password: str = b"...", environ["DB_PASSWORD"] = "...". Not sudo's NOPASSWD and not a shell default
+# (${PASSWORD:-...}).
+LABEL_NAMES = ("token", "password", "(?<!no)passwd", "passphrase", "secret", "credentials?", "(?<![a-z])pwd",
+               "api[_-]?key", "private[_-]?key", "_key")
+LABEL = re.compile(
+    "(?i)(?:" + "|".join(LABEL_NAMES) + ")"
+    r"""(?:[_-]\w{1,20})?["'\]]{0,2}\s{0,4}"""
+    r"(?::\s{0,4}\w{1,20}\s{0,4}=|:=|:(?!-)|=)"
+    r"""\s{0,4}(?:[rbuf]{1,2}(?=["']))?(["']?)"""
+)
+# The value of an HTTP Authorization header: one word after its scheme name.
+AUTH_VALUE = re.compile(r"(?i)\b(?:bearer|basic)\s{1,4}([^\s\"'`]{24,200})")
+# A labelled value that is code fetching the secret, not the secret: $VAR, ${VAR}, $(command), {field}, and,
+# outside quotes, call(...) or name.attribute. A regex that starts with a (?...) group is code too.
+FETCHED = re.compile(r"\$[({]|\$\w+(?=[\"'/\s]|$)|\{\w*\}|\(\?")
+FETCHED_BARE = re.compile(r"[$({\[]|\w+[.(\[]")
+# A replacement field that is plainly code: {name}, {a.b[0]!r:>10}. {k!x#y$z} isn't.
+CODE_FIELD = re.compile(r"\{[\w.\[\]'\"()]*(?:![rsa])?(?::[\w.<>^+, -]*)?\}")
+# A symbol wedged against a letter or digit, as in Amber!9@Quartz#7.
+WEDGED = re.compile(r"(?<=[A-Za-z0-9])[!@#$%^&*?~+]")
+# Where text changes kind between small letters, capitals and digits. A capital starting a word (Path) isn't one.
+KIND_CHANGE = re.compile(r"(?<=[a-z])(?=[A-Z0-9])|(?<=[A-Z])(?=[0-9])|(?<=[0-9])(?=[A-Za-z])")
+ADJACENT = re.compile(r"(?<=[A-Za-z0-9])(?=[A-Za-z0-9])")
+UNBROKEN = re.compile(r"[A-Za-z0-9]{24,}")
+# HandleLidSwitchExternalPower: words of three to fourteen letters, each starting with its capital.
+CAMEL_CASE = re.compile(r"[a-z]{0,14}(?:[A-Z][a-z]{2,13})+")
+TOKEN_SHAPED = re.compile(r"[A-Za-z0-9+/_-]{24,}")
 PATH_OR_URL = re.compile(
     r"(?:[a-zA-Z][a-zA-Z0-9+.-]*://|(?:[a-zA-Z]:)?[/\\]|(?:\.{1,2}|~)[/\\])\S+"
     r"|[\w.-]+(?:[/\\][\w.-]+){2,}|[\w.-]+[/\\][\w.-]+\.[a-zA-Z0-9]{1,10}"
@@ -112,10 +141,31 @@ def strip_public_key(match):
     return "" if valid else match[0]
 
 
+def fetched_or_empty(line, label):
+    quote, end = label[1], label.end()
+    if not quote:
+        return FETCHED_BARE.match(line, end)
+    # Two quotes are an empty value; three open a long string.
+    empty = line.startswith(quote, end) and not line.startswith(quote * 2, end)
+    return empty or FETCHED.match(line, end)
+
+
 def high_entropy(line):
+    for header in AUTH_VALUE.finditer(line):
+        if not FETCHED_BARE.match(header[1]) and varied(CODE_FIELD.sub("", header[1]), 4.0):
+            return True
     credential = CREDENTIAL_CONTEXT.search(line)
+    labels = [label.end() for label in LABEL.finditer(line) if not fetched_or_empty(line, label)]
     for match in CANDIDATE.finditer(line):
         value = match[2] if match[2] is not None else match[3].rstrip(",;)]}")
+        # A value right after a credential name can be a passphrase, so variety alone is enough there.
+        start = match.start(2) if match[2] is not None else match.start(3)
+        for begin in labels[bisect_left(labels, match.start()):bisect_left(labels, start + len(value))]:
+            # The first 200 characters decide: a long line with thousands of labels stays quick to scan.
+            begin = max(start, begin)
+            labelled = PUBLIC_KEY.sub(strip_public_key, line[begin:min(begin + 200, start + len(value))])
+            if any(varied(CODE_FIELD.sub("", part), 4.3) for part in re.split(r"\\[nr]", labelled)):
+                return True
         # Source strings can encode several separate lines of fixture or config data.
         for segment in re.split(r"\\[nr]", value):
             segment = PUBLIC_KEY.sub(strip_public_key, segment)
@@ -143,13 +193,42 @@ def high_entropy(line):
     return False
 
 
-def random_looking(text):
+def entropy(text):
+    return -sum(n / len(text) * log2(n / len(text)) for n in Counter(text).values())
+
+
+def eligible(text):
     # Same 24-character minimum as before; below ~23 characters nothing can reach 4.5 bits.
-    if len(text) < 24 or HEX.fullmatch(text) or PATH_OR_URL.fullmatch(text):
+    return len(text) >= 24 and not HEX.fullmatch(text) and not PATH_OR_URL.fullmatch(text)
+
+
+def varied(text, bits=4.5):
+    return eligible(text) and entropy(text) >= bits
+
+
+def scrambled(text, share):
+    # Random text changes kind about every other character; words, names and code rarely do.
+    changes = len(KIND_CHANGE.findall(text))
+    return changes >= 3 and changes >= share * len(ADJACENT.findall(text))
+
+
+def random_looking(text):
+    # 2026-12-22: variety alone can't tell a secret from code, where quotes, $, braces and capitals add up to 4.5 bits
+    # too. What sets a secret apart is how often it changes kind, or a long run with no word breaks.
+    if not eligible(text):
         return False
-    counts = Counter(text)
-    probabilities = (count / len(text) for count in counts.values())
-    return -sum(p * log2(p) for p in probabilities) >= 4.5
+    if any(entropy(run) >= 3.8 for run in UNBROKEN.findall(text)
+           if not HEX.fullmatch(run) and not CAMEL_CASE.fullmatch(run)):
+        return True
+    if any(entropy(run) >= 3.9 and scrambled(run, 0.25) for run in TOKEN_SHAPED.findall(text)
+           if not HEX.fullmatch(run)):
+        return True
+    if not varied(text):
+        return False
+    # A password with symbols: at least three different ones wedged between letters or digits, and no spaces.
+    if " " not in text and len(set(WEDGED.findall(text))) >= 3:
+        return True
+    return any(scrambled(text[i:i + 24], 0.15) for i in range(len(text) - 23))
 
 
 def scan(diff, paths=(), regexes=()):
