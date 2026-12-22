@@ -774,6 +774,85 @@ class SecretScanTests(GateTestCase):
             with self.subTest(line=line[:16]):
                 self.assertEqual(self.findings(line), ["high entropy"])
 
+    def test_random_values_are_found_whatever_the_alphabet(self):
+        kinds = {"letters and digits": string.ascii_letters + string.digits,
+                 "letters": string.ascii_letters,
+                 "base32": string.ascii_uppercase + "234567",
+                 "small letters and digits": string.ascii_lowercase + string.digits}
+        for name, alphabet in kinds.items():
+            for form in ('password = "{}"', "key={}", 'msg = "use {} to log in"', '{{"thing": "{}", "n": 1}}'):
+                found = sum(bool(self.findings(form.format(self.random_token(32, alphabet, seed=seed))))
+                            for seed in range(100))
+                with self.subTest(kind=name, form=form):
+                    self.assertGreaterEqual(found, 95)
+
+    def test_ordinary_code_is_not_an_entropy_finding(self):
+        # Real merged lines that the variety score alone took for secrets. Split at spaces and joined at run time,
+        # so the older scanner that judges this file sees no whole line.
+        for words in (
+            ["assert", "_run(tmp_path,", "report)", "==", '"WARN', "remote-2:", "behind=9,", "unpushed=2,", 'dirty=1"'],
+            ['LOG="${ANSWER_LOG:-', "${UJ_HOOK_LOG:-", '$DIR/../../state/hook-blocks.log}}"'],
+            ['"HandleLid', "SwitchExternal", 'Power=ignore",'],
+            ["ap", "=", "ArgumentParser(formatter_class=argparse.", "RawDescription", "HelpFormatter)"],
+            ["default=${default:-", "${INSTALL_DEFAULT_", "PASSWORD:-}}"],
+            ['assert mine == ["bill', "ALL=(ALL)", "NOPASSWD:", 'ALL",', '"%adm', "ALL=(ALL)", 'NOPASSWD:/usr/bin/true"]'],
+            ["env.update(GITEA_TOKEN=" + '"",', "GIT_CONFIG_GLOBAL=str(gitconfig),", 'GIT_CONFIG_NOSYSTEM="1")'],
+            ['r"^=== (?P<kind>START|DONE)', "(?P<id>[A-Z][A-Z0-9_]*)", '(?P<rest>.*?) ?"'],
+            ['git show "$BASE_SHA:figures/', '$name/evidence.toml" >', '"../manifests/$name.toml"'],
+        ):
+            glue = "" if words[0].endswith((":-", "Lid")) else " "
+            line = glue.join(words)
+            with self.subTest(line=line[:30]):
+                self.assertEqual(self.findings(line), [])
+
+    def test_many_labels_in_one_line_stay_quick(self):
+        import time
+        for line in ('x = "' + " ".join(f"token=ab{number % 7}" for number in range(6000)) + '"',
+                     ('{"token":"' + "a" * 24 + '"}') * 10000):
+            started = time.monotonic()
+            self.assertEqual(self.findings(line), [])
+            self.assertLess(time.monotonic() - started, 3)
+
+    def test_labels_and_symbol_passwords_from_review_are_found(self):
+        # Independent review, 2026-12-22. Joined at run time so this file carries no password-shaped literal.
+        words = ["Quartz!", "Velvet#", "Cipher$", "Fjord%", "Glyph&", "Waltz?"]
+        phrase, solid = " ".join(words), "".join(words)
+        small = solid.lower()
+        for line in (f'password: str = "{phrase}"', f'password := "{phrase}"', f'password = b"{phrase}"',
+                     f'os.environ["DB_PASSWORD"] = "{phrase}"', f'DB_PASSWORD_PROD = "{phrase}"',
+                     f'c = "Driver=x;Uid=sa;Pwd={phrase}"', f'password = "${phrase}"',
+                     f'password = "prod.{small}"', f'password = "k{{{small}}}"',
+                     f'encryption_key = "{solid}"', f'APP_THING = "{solid}"',
+                     'APP_KEY = "' + "".join(["obyk_qa7-^7hez!fm", "l)oxeibo%p!e@c&7i", "rv5*e%ju+nt&$6$f"]) + '"',
+                     'encryption_key = "' + "".join(["Amber!9@", "Quartz#7$", "Velvet%4^", "Cipher&2*", "Fjord"]) + '"',
+                     'vault_key = "' + " ".join(["Жёлтый", "Фьорд", "Кварц", "Шифр", "Шлюз", "Бюро",
+                                                "Эхо", "Цикл", "Путь", "Глыба"]) + '"',
+                     'master_key = "' + "".join(["Backflip", "Quartzite", "Jukebox", "Xylophone", "Wizards"]) + '"'):
+            with self.subTest(line=line[:24]):
+                self.assertEqual(self.findings(line), ["high entropy"])
+
+    def test_word_passphrase_in_an_authorization_header_is_found(self):
+        phrase = "-".join(["Quartzy", "Velvets", "Fjordin", "Glyphom", "417"])
+        for line in (f'h = "Authorization: Bearer {phrase}"', f"curl -H 'Authorization: Basic {phrase}' $URL"):
+            with self.subTest(line=line[:12]):
+                self.assertEqual(self.findings(line), ["high entropy"])
+        self.assertEqual(self.findings('h = f"Authorization: Bearer {read_token(CONFIG_PATH, kind)}"'), [])
+
+    def test_code_that_fetches_a_secret_is_not_a_finding(self):
+        # "~" stands for a space, so the older scanner that judges this file sees no whole line.
+        for parts in (['"$(cat~~/.config', '/QFX/Bot-7.pass~|', '~head~-1)"'], ['"${MAIL_', 'FILE:-', '/run/Q7/xyz}"'],
+                      ['os.environ.get(', '"QF_DRIFT_', 'VAULT_JKZ")'], ['"$HOME/.config', '/Bqz/vault-7.txt"'],
+                      ['load_all(path,~', 'KIND_XYZ,~97)'], ['r"(?=[A-Z0-9~-]{0,9}', '\\d)(?:[A-Z]{1,3}-)?', '\\d{4,8}"']):
+            value = "".join(parts).replace("~", " ")
+            with self.subTest(value=value[:20]):
+                self.assertEqual(self.findings("PASSWORD=" + value), [])
+
+    def test_labelled_passphrase_is_found(self):
+        phrase = " ".join(["quartz", "Fjord", "waxy", "Nymph", "6789#%"])
+        for line in (f'PASSWORD = "{phrase}"', f'cfg = "client_secret: {phrase}"', f'{{"password": "{phrase}"}}'):
+            with self.subTest(line=line[:14]):
+                self.assertEqual(self.findings(line), ["high entropy"])
+
     def test_per_token_scoring_keeps_the_minimum_length(self):
         # 24 characters is still enough for a token on its own or inside prose; 23 never was (log2 23 < 4.53).
         import random

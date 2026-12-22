@@ -1,7 +1,7 @@
 # Quality framework: the plan
 
-Status: **approved 2026-12-03 (two rounds of edits). Stage 1 in progress: items 1, 2 and 4 done (item 4's required statuses come with the runner in item 6);
-item 3 done except its parked backlog (sandbox layer, more repos, the headless jobs); item 5 next.**
+Status: **finished 2026-12-22.** Approved 2026-12-03 (two rounds of edits). William signed off Stages 1 and 2 on 2026-12-22;
+Stage 3 was closed on 2026-12-20 and Stage 4 finished on 2026-12-21.
 Written 2026-12-03. Supersedes the research synthesis and gap list (kept in the gitignored `review/quality-framework/`).
 
 ## The ask
