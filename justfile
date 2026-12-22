@@ -380,6 +380,12 @@ pr-open *args:
 agit-handoff *args:
     python3 "{{justfile_directory()}}/scripts/agit_handoff.py" "$@"
 
+# update a private repo's origin/main from the local Gitea, read-only: just private-fetch [DIR] [BRANCH]
+[no-cd]
+[positional-arguments]
+private-fetch *args:
+    bash "{{justfile_directory()}}/scripts/private_fetch.sh" "$@"
+
 # merge a PR with its head commit pinned; exit 0 only when it really merged
 [positional-arguments]
 pr-merge pr *args:
