@@ -597,6 +597,22 @@ def test_agy_scratch_root_stays_a_surface_without_clearance(tmp_path, monkeypatc
     assert guard.evaluate(_surface_payload("run_command", {"CommandLine": f"echo x > {scratch / 'run.sh'}"}), REPO_PERMS)["decision"] == "deny"
 
 
+def test_block_message_says_tmp_is_open_and_it_is(monkeypatch):
+    """2026-12-22: inline Python that only read a script was blocked, and nothing told agy
+    that a check script under /tmp is allowed."""
+    inline = "python3 -c '\nprint(open(\"docs/gates/leak_scan.py\").read())\n'"
+    out = guard.evaluate(_payload("run_command", {"CommandLine": inline}, cwd="/home/user/repo"), REPO_PERMS)
+    assert out["decision"] == "deny"
+    assert "under /tmp and run it from there" in out["reason"]
+    for tool, args in (("write_file", {"Path": "/tmp/check.py"}),
+                       ("run_command", {"CommandLine": "python3 /tmp/check.py"})):
+        assert guard.evaluate(_payload(tool, args, cwd="/home/user/repo"), REPO_PERMS)["decision"] == "allow"
+
+    monkeypatch.setattr(guard, "TMP_SCRATCH_ROOT", "")   # allowance off: no hint
+    out = guard.evaluate(_payload("run_command", {"CommandLine": inline}, cwd="/home/user/repo"), REPO_PERMS)
+    assert "Throwaway" not in out["reason"]
+
+
 @pytest.mark.parametrize(
     "token_target",
     [

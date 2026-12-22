@@ -354,7 +354,11 @@ def _surface_deny_reason(raw_path: str, conversation_id: str, target_real: str =
     why = _headless_clearance_miss(target_real, time.time()) if target_real else None
     return (
         f"Blocked write to surface {raw_path!r} without clearance. "
-        f"Interactive: run /pre-mortem to write {INTERACTIVE_TOKEN_PREFIX}{cid} (valid 2h). "
+        # Inline Python that names a script counts as a write; on 2026-12-22 a review job lost
+        # four checks to that and never learned that /tmp was open to it.
+        + (f"Throwaway check script? Write it to a file under {TMP_SCRATCH_ROOT} and run it from there. "
+           if TMP_SCRATCH_ROOT else "")
+        + f"Interactive: run /pre-mortem to write {INTERACTIVE_TOKEN_PREFIX}{cid} (valid 2h). "
         f"Headless: run via ask_agy(..., edits=True) with {HEADLESS_TOKEN_PATH} bound."
         + (f" Headless check: {why}." if why else "")
     )
