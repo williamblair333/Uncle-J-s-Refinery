@@ -593,6 +593,11 @@ On dma64, sessions running as `bill` can't push. Commit in a worktree and run
 `python3 $STACK_ROOT/scripts/agit_handoff.py --title T --body-file F --from <session>` there.
 Add `--update <N>` for an open PR. The agent opens the PR and the QF manager relays its number.
 
+To update a private repo's `origin/main` there, run `just private-fetch <checkout> [branch]`. It reads through the
+Gitea container on the same machine, needs no login, and never moves your branch: it says how far behind you are and
+prints the merge command. `PRIVATE_FETCH_CONTAINER`, `PRIVATE_FETCH_ROOT` and `PRIVATE_FETCH_USER` change the
+container name, repository folder and container user.
+
 ```sh
 # Open directly on other hosts only
 python3 scripts/gitea_pr.py open --head "<branch>" --title "<title>" --body-file "<file.md>"
