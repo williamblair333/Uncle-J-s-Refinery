@@ -17,7 +17,7 @@ runs when you type `/name`.
 (AskUserQuestion, hooks, ~/.claude paths), so another agent can follow it with those steps
 adapted; `Refinery stack`: also needs this stack's MCP servers. Heuristic, from the text.
 
-Totals: 95 repo, 1 workflows.
+Totals: 96 repo, 1 workflows.
 
 
 ## In this repo (backed up)
@@ -74,6 +74,7 @@ Totals: 95 repo, 1 workflows.
 | `occams-razor` | Use when diagnosing a bug/failure or choosing between competing explanations, hypotheses, or root causes — especially when an exotic, elaborate, or "interestin… | auto | any agent | repo |
 | `orchestrator` | Decompose a PRD or task into a structured JSON task manifest of parallelizable subtasks for multi-agent execution | auto | Refinery stack | repo |
 | `outcomes` | Rubric-aware grader agent — evaluates working agent output against a rubric in a fresh context and produces a structured gap report | auto | any agent | repo |
+| `paste-ready` | Use when giving the user text they will paste outside the terminal, such as an email, reply, ticket, form field or post. | auto | Claude Code | repo |
 | `patch-upstream-hook-durably` | Make a local fix to a hook or script owned by an upstream installer (e.g. claude-guardrails scan-commit.sh) survive reinstalls. | auto | Claude Code | repo |
 | `per-task-review-cycle` | Implement → spec review → quality review → targeted fix → re-review cycle for multi-task subagent development. | auto | Claude Code | repo |
 | `pin-upstream-gpu-tool` | Add an upstream GPU tool (e.g. a trainer like ai-toolkit) to the stack as a pinned Docker service with a template config, wrapper script, just recipe and docs. | auto | Refinery stack | repo |
