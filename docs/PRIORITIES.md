@@ -1,9 +1,9 @@
 # Priorities: what to research and build next
 
 This is the order of work outside the quality framework (QF). It covers every open item in
-`ROADMAP.md` (In Progress and Planned) and `docs/research-later.md`. QF has its own plan and
-backlog (`docs/quality-framework/PLAN.md`) and runs first, in its own sessions. The items
-below fill the time around it.
+`ROADMAP.md` (In Progress and Planned) and `docs/research-later.md`. QF was finished on
+2026-12-22 (`docs/quality-framework/PLAN.md`), so this list now comes first. QF's follow-up work,
+starting with secret scanner tuning, runs beside it.
 
 Last ranked: 2026-12-12 (William and Claude).
 

@@ -9,10 +9,6 @@ Rank a new item there when you add it here.
 
 ## In Progress
 
-- **Quality framework, Stage 1** (opened 2026-12-03). Plan, status and build order: `docs/quality-framework/PLAN.md`.
-  Items 1-5 done (item 3's backlog parked); item 6 (trusted runner, floor gates, required statuses) is planned and
-  waits for William's approval. Then the cutover (PLAN.md "Cutover").
-
 - **Live Partikus build demo, with William watching** (opened 2026-10-17). live_preview and the
   `partikus` MCP server shipped, but William hasn't seen a part being built: the only session
   was a batch published after the fact. Open `partikus_watch` first, give the URL alone,
@@ -870,6 +866,7 @@ William's call). See HANDOFF + `project_memweave-migration-done`.
 
 | Date | Item |
 |------|------|
+| 2026-12-22 | Quality framework, Stages 1 to 4 — 1 and 2 signed off by William, 3 and 4 closed 2026-12-20; plan in `docs/quality-framework/PLAN.md` |
 | 2026-07-30 | **Stack ported to Windows 11 + Git Bash** (uncommitted). All three jMunch servers `√ Connected` via project-scoped `.mcp.json` (their CLIs are *not* uniform — jdatamunch takes no args, jdocmunch has no `--transport`); hooks routed through `scripts/win/hook.sh` because `bash` is off-PATH and direct invocation drops shell redirection; `.venv/bin`→`Scripts` compat symlink self-healed on SessionStart since `uv sync` destroys it. `healthcheck.sh --quick` 21 → 8 fails. **Three latent non-Windows bugs found:** `flock` absence made five lock guards fail *open* (reindex logged `OK` while indexing nothing; Telegram gateway never polled), the checkpoint hook's hardcoded root comparison meant it never fired on any platform, and `check_sqlite_version` asserted an exact version so a newer/safer SQLite failed. `tg_security.py`'s module-scope `import fcntl` had been breaking `pytest` collection for the whole suite (+71 tests). Remaining 8: 7 crons (no `crontab`), `features/` extras, serena/context7/duckdb. See `docs/WINDOWS-PORT.md`. |
 | 2026-07-05 | **grep-guard false positives narrowed** (PR #89). Three over-broad patterns fixed from real `hook-blocks.log` entries: hyphenated words (`-MORTEM`, `-opt-proj-…`) matched as `-r` flags → token-anchored flag detection; grep pattern args (`"ytd\.sh"`) matched as file operands → pattern/flag tokens skipped; recursive branch ignored the out-of-repo allowance → path-operand walk. Closes the `~/.uncle-j-memory/` reads item. +13 test regressions (40/40); code-reviewer caught a numeric-pattern MEDIUM pre-merge. |
 | 2026-06-13 | **pysqlite3 3.51.3 wheel vendored + "duckdb" healthcheck bug root-caused** (PR #65). The recurring `mcp-servers-down(duckdb)` fail was a checkmark codepoint bug (`✓` U+2713 grep vs `✔` U+2714 output) matching zero servers → headlined `missing[0]`=duckdb; fixed to `[✓✔]`. Vendored the pysqlite3-3.51.3 wheel (`scripts/build-vendored-pysqlite3.sh` → `vendor/wheels/`), marker-conditional pin in `pyproject.toml` (PyPI fallback off-platform), `check_sqlite_version` healthcheck assert. Ends the `uv sync` clobber dance permanently. |
