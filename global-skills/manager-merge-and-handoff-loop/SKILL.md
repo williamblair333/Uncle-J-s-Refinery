@@ -50,17 +50,19 @@ Use this when a manager session oversees a worker and a queue of PRs, and some s
 ## 5. Hand privileged steps to the user one at a time
 
 - Number each step (`#1`, `#2a`...) and put one full command per code block, restated inline every time.
-- Append output and an `rc=$?` marker to the shared run log so you can check it without asking:
+- Run it through `scripts/watched-run.sh` in the stack checkout. It keeps the output and exit code, so nobody pastes anything, and gives the command a real terminal. Write the absolute path, because the user may be in any folder:
   ```
-  <command> >> ~/.local/state/quality-framework/william-run.log 2>&1; echo "=== <TAG> rc=$?" >> ~/.local/state/quality-framework/william-run.log
+  bash <stack checkout>/scripts/watched-run.sh run <TAG> <command>
   ```
+- Before you hand it over, start `bash scripts/watched-run.sh wait <TAG>` as a background command. It prints the end of the log and `rc=N` when the run ends (exit 124: no result within two hours, start it again). After a restart, add `--last` to read a result that is already there.
+- Put more than one command in a script: `run <TAG> bash ~/<script>`. The log keeps everything printed, so don't use it for commands that print secrets.
 - State your assumptions in the command (checkout path, passwordless SSH). Say the log will show it if either is wrong.
 - Ask the user to say "done". Send the next step only after verifying this one.
 - For multi-host installs, send one host at a time and verify each one (e.g. the report reached the status page) before the next.
 
 ## 6. Verify the user's step yourself
 
-- While it runs, follow the log. Report progress such as "50 marked for removal, 56 kept". Confirm it spares live work, such as the worker's in-use worktree.
+- While it runs, follow the log (`~/.local/state/watched-run/<TAG>.log`). Report progress such as "50 marked for removal, 56 kept". Confirm it spares live work, such as the worker's in-use worktree.
 - When it finishes, check four things:
   - the rc line is 0
   - there are no errors in the log

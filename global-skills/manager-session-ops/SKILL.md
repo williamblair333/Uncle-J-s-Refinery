@@ -54,13 +54,16 @@ description: Run a manager session that supervises a worker, keeps PRs moving an
    - `#N what it does`, then a short plain-language explanation.
    - A single code block.
    - Restate the full command; never "see above".
-3. Every command redirects its output to the shared run log and writes an rc marker:
+3. Every command goes through `scripts/watched-run.sh` in the stack checkout, which keeps its output and exit code and gives it a real terminal:
    ```
-   <cmd> >> ~/.local/state/quality-framework/william-run.log 2>&1; echo "=== TAG rc=$?" >> ~/.local/state/quality-framework/william-run.log
+   bash <stack checkout>/scripts/watched-run.sh run TAG <cmd>
    ```
-   You can skip the redirect when the script already logs itself.
+   - Write the absolute path.
+   - Before you hand it over, start `bash scripts/watched-run.sh wait TAG` as a background command. It prints the end of the log and `rc=N` when the run ends. After a restart, add `--last`.
+   - Don't use it for commands that print secrets.
+   - A script that already writes to `william-run.log` can keep doing so; the log Monitor covers it.
 4. State your assumptions up front, such as the checkout path on a remote host or passwordless SSH. Say that the log will show it if they're wrong.
-5. Ask the user to say "done". Meanwhile, watch the run log live and narrate progress briefly, for example "50 marked for removal, 56 kept".
+5. Ask the user to say "done". Meanwhile, watch `~/.local/state/watched-run/TAG.log` live and narrate progress briefly, for example "50 marked for removal, 56 kept".
 6. After it finishes, verify from the log and the live system before sending the next command:
    - rc=0 and no errors.
    - Things that should survive did survive. Examples: the worker's live worktree, a repo-wide git stash, file ownership under `.git` after sudo.
