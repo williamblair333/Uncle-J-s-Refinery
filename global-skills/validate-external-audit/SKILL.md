@@ -15,7 +15,7 @@ Before accepting or rejecting any external critique point, ground each claim in 
 - Stakeholder or tool has flagged N issues and wants a response
 - Being asked "is this critique accurate?"
 
-**Not for:** Internal self-review mid-implementation (use `judge` instead), or handoff doc staleness (use `verify-handoff-claims`).
+**Not for:** Internal self-review mid-implementation (that's `/judge`, which only the user can start), or handoff doc staleness (use `verify-handoff-claims`).
 
 ## Core Pattern
 
