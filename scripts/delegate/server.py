@@ -499,7 +499,10 @@ def _heretic_raw(prompt: str, system: str | None = None, think: bool = False) ->
         [{"role": "user", "content": prompt}]
     lc = local_chat()
     out = lc.ask_heretic(messages, think=think)
-    if not out["ok"] and "unreachable" in out.get("error", ""):
+    if not out["ok"] and "HTTP Error 400" in out.get("error", ""):
+        out["error"] = "heretic refused the request (HTTP 400): the prompt is probably too long for its context"
+        out["hint"] = "send less text, or cut the files with just delegate-plan"
+    elif not out["ok"] and "unreachable" in out.get("error", ""):
         try:
             game_open = lc.render_gpu.game_session_open()
         except Exception:  # noqa: BLE001 — a broken check must not hide the plain hint
@@ -1178,9 +1181,30 @@ def run_codex(prompt: str, cwd: str | None = None, model: str | None = None,
     return out
 
 
-def run_heretic(prompt: str, system: str | None = None, think: bool = False, cwd: str | None = None) -> dict:
+def _with_files(prompt: str, files: list[str]) -> tuple[str, dict | None]:
+    """The files' text, then the prompt; or an error. Credential-like paths are refused."""
+    al = ask_local_mod()
+    parts, size = [], 0
+    for name in files:
+        if not Path(name).expanduser().is_absolute():
+            return "", {"ok": False, "error": f"path_not_absolute: {name}"}
+        text, err = al._read_input(name, None)
+        if err:
+            return "", {"ok": False, "error": f"{err['error']}: {err['detail']} ({name})"}
+        size += len(text.encode())
+        if size > al.MAX_INPUT_BYTES:
+            return "", {"ok": False, "error": f"input_too_large: limit {al.MAX_INPUT_BYTES} bytes for all files"}
+        parts.append(f"=== FILE {name} ===\n{text}\n=== END {name} ===")
+    return "\n\n".join([*parts, prompt]), None
+
+
+def run_heretic(prompt: str, system: str | None = None, think: bool = False, cwd: str | None = None,
+                files: list[str] | None = None) -> dict:
     started = time.time()
-    out = _heretic_raw(prompt, system, think)
+    err = None
+    if files:
+        prompt, err = _with_files(prompt, files)
+    out = err or _heretic_raw(prompt, system, think)
     _log("heretic", "heretic", started, out, cwd=cwd)
     return out
 
@@ -1398,10 +1422,12 @@ def build_server():
                                branch=branch, task=task, lock=_CODEX_LOCK, label="codex")
 
     @mcp.tool(name="ask_heretic")
-    def _heretic(prompt: str, system: str | None = None, think: bool = False) -> dict:
+    def _heretic(prompt: str, system: str | None = None, think: bool = False,
+                 files: list[str] | None = None) -> dict:
         """Ask the local Heretic model. Nothing leaves this machine; use for private or
-        local-only material. think=True is much slower."""
-        return run_heretic(prompt, system, think)
+        local-only material. think=True is much slower. files: absolute paths whose text goes
+        in front of the prompt, so you don't paste it; `just delegate-plan` says what fits."""
+        return run_heretic(prompt, system, think, files=files)
 
     @mcp.tool(name="ask_openai")
     def _openai(prompt: str, system: str | None = None, model: str | None = None,

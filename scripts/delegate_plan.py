@@ -165,7 +165,7 @@ def main(argv=None):
         for i, b in enumerate(p["batches"], 1):
             print(f"  piece {i} of {len(p['batches'])}: {' '.join(b)}")
     if p["call"] == "ask_heretic":
-        print("  It can't open files: put the text in the brief.")
+        print("  It can't open files itself: pass them as files=[absolute paths].")
     print("  Check the answer yourself. If it fails, cut the piece smaller, or rerun with "
           f"--failed {p['model']}.")
     return 0
