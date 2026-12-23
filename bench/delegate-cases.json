@@ -1,0 +1,402 @@
+[
+  {
+    "id": "crates",
+    "kind": "extract",
+    "level": 1,
+    "prompt": "Extract lot, crates (integer), tint from the nonvoid record. Ignore label. Return only a JSON object.\nVOID lot Z5: 80 crates // lot Q7: 014 crates; tint=plum (label reads 'lime')",
+    "check": {
+      "type": "json",
+      "expected": {
+        "lot": "Q7",
+        "crates": 14,
+        "tint": "plum"
+      }
+    },
+    "good": "{\"lot\":\"Q7\",\"crates\":14,\"tint\":\"plum\"}",
+    "bad": "{\"lot\":\"Q7\",\"crates\":14,\"tint\":\"lime\"}"
+  },
+  {
+    "id": "patches",
+    "kind": "extract",
+    "level": 2,
+    "prompt": "For T4 apply nonvoid patches by increasing numeric suffix, retaining omitted fields. Give qty (integer) and zone. Return only a JSON object.\nT4/08 qty=9 zone=oak; T3/13 qty=55 zone=tan; T4/12 zone=ash; T4/10 qty=0; T4/15 qty=6 [void]; T4/09 zone=fir",
+    "check": {
+      "type": "json",
+      "expected": {
+        "qty": 0,
+        "zone": "ash"
+      }
+    },
+    "good": "{\"qty\":0,\"zone\":\"ash\"}",
+    "bad": "{\"qty\":6,\"zone\":\"ash\"}"
+  },
+  {
+    "id": "voids",
+    "kind": "extract",
+    "level": 2,
+    "prompt": "Count each ID once. Cancellation removes all copies permanently. Give ids (surviving IDs in first appearance order) and total (signed sum as integer). Return only a JSON object.\nv1:+12 | v2:-7 | v1:+12 | v3:+05 | v4:-1 | cancel v3 | v5:+7 | cancel v2 | v3:+05",
+    "check": {
+      "type": "json",
+      "expected": {
+        "ids": [
+          "v1",
+          "v4",
+          "v5"
+        ],
+        "total": 18
+      }
+    },
+    "good": "{\"ids\":[\"v1\",\"v4\",\"v5\"],\"total\":18}",
+    "bad": "{\"ids\":[\"v1\",\"v4\",\"v5\"],\"total\":23}"
+  },
+  {
+    "id": "quoted",
+    "kind": "extract",
+    "level": 3,
+    "prompt": "Pipe rows are key, revision, quoted name (double quotes doubled), amount, optional VOID. For x give latest nonvoid name by revision, rev as string, and cents as integer sum of ALL nonvoid x amounts in hundredths. Return only a JSON object.\nx|02|\"rust|bay\"|1.25\ny|08|\"fog\"|7.00\nx|05|\"a \"\"blue\"\"|jar\"|-0.08\nx|03|\"ice\"|0.10\nx|06|\"dust\"|9.33|VOID",
+    "check": {
+      "type": "json",
+      "expected": {
+        "rev": "05",
+        "name": "a \"blue\"|jar",
+        "cents": 127
+      }
+    },
+    "good": "{\"rev\":\"05\",\"name\":\"a \\\"blue\\\"|jar\",\"cents\":127}",
+    "bad": "{\"rev\":\"05\",\"name\":\"a \\\"blue\\\"|jar\",\"cents\":-8}"
+  },
+  {
+    "id": "bins",
+    "kind": "classify",
+    "level": 1,
+    "prompt": "Label weight below 4 light, above 9 heavy, otherwise mid. Return only a JSON array of labels in input order.\n4\n12\n3\n9\n8\n10\n0\n6",
+    "check": {
+      "type": "json",
+      "expected": [
+        "mid",
+        "heavy",
+        "light",
+        "mid",
+        "mid",
+        "heavy",
+        "light",
+        "mid"
+      ]
+    },
+    "good": "[\"mid\",\"heavy\",\"light\",\"mid\",\"mid\",\"heavy\",\"light\",\"mid\"]",
+    "bad": "[\"mid\",\"heavy\",\"light\",\"mid\",\"mid\",\"mid\",\"light\",\"mid\"]"
+  },
+  {
+    "id": "flags",
+    "kind": "classify",
+    "level": 2,
+    "prompt": "Label hold if H occurs after the last R (or H occurs without R), else rush if exactly two S occur, else base. Return only a JSON array of labels in input order.\nHSSR\nRSHS\nHRR\nSSS\nHHRH\nRSS\nRSHRS\nS",
+    "check": {
+      "type": "json",
+      "expected": [
+        "rush",
+        "hold",
+        "base",
+        "base",
+        "hold",
+        "rush",
+        "rush",
+        "base"
+      ]
+    },
+    "good": "[\"rush\",\"hold\",\"base\",\"base\",\"hold\",\"rush\",\"rush\",\"base\"]",
+    "bad": "[\"rush\",\"hold\",\"base\",\"base\",\"hold\",\"hold\",\"rush\",\"base\"]"
+  },
+  {
+    "id": "rings",
+    "kind": "classify",
+    "level": 2,
+    "prompt": "On a clockwise dial 0..11 increasing, label movement from first to second cw if clockwise is shorter, ccw if counterclockwise is shorter, tie for equal distances including identical points. Return only a JSON array of labels in input order.\n11 2\n1 9\n7 1\n3 3\n8 0\n0 7\n4 11\n10 3",
+    "check": {
+      "type": "json",
+      "expected": [
+        "cw",
+        "ccw",
+        "tie",
+        "tie",
+        "cw",
+        "ccw",
+        "ccw",
+        "cw"
+      ]
+    },
+    "good": "[\"cw\",\"ccw\",\"tie\",\"tie\",\"cw\",\"ccw\",\"ccw\",\"cw\"]",
+    "bad": "[\"cw\",\"ccw\",\"tie\",\"tie\",\"cw\",\"cw\",\"ccw\",\"cw\"]"
+  },
+  {
+    "id": "stack",
+    "kind": "classify",
+    "level": 3,
+    "prompt": "Scan brackets with a stack. ! skips exactly the following character (even !). Label broken on any unmatched or mismatched closer, else open if stack nonempty at end, else clear. Return only a JSON array of labels in input order.\n[!]]\n([!)]\n!![]\n[(!])!]\n(![)]\n[![]!!\n(!))\n![([])",
+    "check": {
+      "type": "json",
+      "expected": [
+        "clear",
+        "open",
+        "clear",
+        "open",
+        "broken",
+        "clear",
+        "clear",
+        "clear"
+      ]
+    },
+    "good": "[\"clear\",\"open\",\"clear\",\"open\",\"broken\",\"clear\",\"clear\",\"clear\"]",
+    "bad": "[\"clear\",\"open\",\"clear\",\"open\",\"broken\",\"open\",\"clear\",\"clear\"]"
+  },
+  {
+    "id": "ledger-single",
+    "kind": "lookup",
+    "level": 1,
+    "generate": {
+      "seed": 763,
+      "lines": 130,
+      "question": "single"
+    },
+    "prompt": "End with ANSWER: x on its own line, replacing x with the signed integer result (omit plus).",
+    "check": {
+      "type": "answer"
+    }
+  },
+  {
+    "id": "ledger-difference",
+    "kind": "lookup",
+    "level": 2,
+    "generate": {
+      "seed": 764,
+      "lines": 520,
+      "question": "difference"
+    },
+    "prompt": "End with ANSWER: x on its own line, replacing x with the signed integer result (omit plus).",
+    "check": {
+      "type": "answer"
+    }
+  },
+  {
+    "id": "ledger-count",
+    "kind": "lookup",
+    "level": 3,
+    "generate": {
+      "seed": 765,
+      "lines": 1040,
+      "question": "count"
+    },
+    "prompt": "End with ANSWER: x on its own line, replacing x with the signed integer result (omit plus).",
+    "check": {
+      "type": "answer"
+    }
+  },
+  {
+    "id": "ledger-net",
+    "kind": "lookup",
+    "level": 3,
+    "generate": {
+      "seed": 766,
+      "lines": 1560,
+      "question": "net"
+    },
+    "prompt": "End with ANSWER: x on its own line, replacing x with the signed integer result (omit plus).",
+    "check": {
+      "type": "answer"
+    }
+  },
+  {
+    "id": "calendar",
+    "kind": "reason",
+    "level": 1,
+    "prompt": "Starting strictly after 2032-02-24, count nine weekdays, skipping March 1 as a holiday. Give the Gregorian date YYYY-MM-DD. End with ANSWER: x on its own line, replacing x with your result.",
+    "check": {
+      "type": "answer",
+      "expected": "2032-03-09"
+    },
+    "good": "ANSWER: 2032-03-09",
+    "bad": "ANSWER: 2032-03-08"
+  },
+  {
+    "id": "pumps",
+    "kind": "reason",
+    "level": 2,
+    "prompt": "An empty tank needs 612 units. Pump A adds 6 per minute from minute zero. Pump B adds 4 per minute starting at elapsed minute 12. A leak drains 2 per minute for the first 30 minutes only. Give the first whole elapsed minute at which at least 612 units are present. End with ANSWER: x on its own line, replacing x with your result.",
+    "check": {
+      "type": "answer",
+      "expected": "72"
+    },
+    "good": "ANSWER: 72",
+    "bad": "ANSWER: 71"
+  },
+  {
+    "id": "departures",
+    "kind": "reason",
+    "level": 2,
+    "prompt": "Two bells ring at elapsed minutes 3 and 9 respectively and every 17 and 23 minutes respectively thereafter. Both are muted at multiples of 7. Find the first simultaneous audible minute at or after 510. Give the integer minute. End with ANSWER: x on its own line, replacing x with your result.",
+    "check": {
+      "type": "answer",
+      "expected": "768"
+    },
+    "good": "ANSWER: 768",
+    "bad": "ANSWER: 1159"
+  },
+  {
+    "id": "queues",
+    "kind": "reason",
+    "level": 3,
+    "prompt": "Count permutations of ABCDEFG where A precedes C precedes F, B and D are nonadjacent, E occupies an odd position (first is 1), G follows B somewhere, and exactly one item separates A and G. Give an integer. End with ANSWER: x on its own line, replacing x with your result.",
+    "check": {
+      "type": "answer",
+      "expected": "30"
+    },
+    "good": "ANSWER: 30",
+    "bad": "ANSWER: 32"
+  },
+  {
+    "id": "balances",
+    "kind": "review",
+    "level": 1,
+    "prompt": "Sum signed nonzero integer deltas per string key, including initial negative entries. Return a list of (key,balance) for positive balances only, sorted by key. Identify incorrect implementation lines (root causes only). Return only JSON {\"lines\":[...]} with their line numbers, empty if correct.\n1: def accumulate(rows):\n2:     totals = {}\n3:     for key, delta in rows:\n4:         if delta == 0:\n5:             continue\n6:         old = totals.get(key, 0)\n7:         totals[key] = old + delta\n8:     return totals\n9: \n10: def positive(totals):\n11:     result = []\n12:     for key in sorted(totals):\n13:         value = totals[key]\n14:         if value >= 0:\n15:             result.append((key, value))\n16:     return result\n17: \n18: def report(rows):\n19:     totals = accumulate(rows)\n20:     return positive(totals)",
+    "check": {
+      "type": "lines",
+      "bugs": [
+        [
+          14
+        ]
+      ]
+    },
+    "good": "{\"lines\":[14]}",
+    "bad": "{\"lines\":[]}"
+  },
+  {
+    "id": "windows",
+    "kind": "review",
+    "level": 2,
+    "prompt": "For integer list xs and integer k return earliest start index of a maximum-sum length-k contiguous window. Return None for invalid size. Identify incorrect implementation lines (root causes only). Return only JSON {\"lines\":[...]} with their line numbers, empty if correct.\n1: def valid(n, k):\n2:     return 1 <= k <= n\n3: \n4: def best(xs, k):\n5:     n = len(xs)\n6:     if not valid(n, k):\n7:         return None\n8:     total = 0\n9:     for j in range(k):\n10:         total += xs[j]\n11:     high = total\n12:     index = 0\n13:     for end in range(k, n - 1):\n14:         start = end - k + 1\n15:         total -= xs[start - 1]\n16:         total += xs[end]\n17:         if total >= high:\n18:             high = total\n19:             index = start\n20:     return index",
+    "check": {
+      "type": "lines",
+      "bugs": [
+        [
+          13
+        ],
+        [
+          17
+        ]
+      ]
+    },
+    "good": "{\"lines\":[13,17]}",
+    "bad": "{\"lines\":[17]}"
+  },
+  {
+    "id": "ranges",
+    "kind": "review",
+    "level": 2,
+    "prompt": "Return the sorted union of integer half-open intervals (a,b) as tuples, coalescing touching intervals and ignoring a>=b. Input may be an empty iterable. Identify incorrect implementation lines (root causes only). Return only JSON {\"lines\":[...]} with their line numbers, empty if correct.\n1: def cleaned(rows):\n2:     for a, b in rows:\n3:         if a < b:\n4:             yield a, b\n5: \n6: def union(rows):\n7:     result = []\n8:     for lo, hi in sorted(cleaned(rows)):\n9:         if not result:\n10:             result.append((lo, hi))\n11:             continue\n12:         start, end = result[-1]\n13:         if lo > end:\n14:             result.append((lo, hi))\n15:             continue\n16:         if hi <= end:\n17:             continue\n18:         merged = (start, hi)\n19:         result[-1] = merged\n20:     return result",
+    "check": {
+      "type": "lines",
+      "bugs": []
+    },
+    "good": "{\"lines\":[]}",
+    "bad": "{\"lines\":[12]}"
+  },
+  {
+    "id": "cache",
+    "kind": "review",
+    "level": 3,
+    "prompt": "Implement a least-recently-used cache of positive integer capacity. String keys, integer values. Successful reads and all writes make that key most recent. Missing reads return None. Evict only when over capacity. Identify incorrect implementation lines (root causes only). Return only JSON {\"lines\":[...]} with their line numbers, empty if correct.\n1: class Cache:\n2:     def __init__(self, limit):\n3:         self.limit = limit\n4:         self.order = []\n5:         self.data = {}\n6: \n7:     def touch(self, key):\n8:         if key in self.order:\n9:             self.order.remove(key)\n10:         self.order.append(key)\n11: \n12:     def get(self, key):\n13:         value = self.data.get(key)\n14:         if value:\n15:             self.touch(key)\n16:         return value\n17: \n18:     def put(self, key, value):\n19:         self.data[key] = value\n20:         self.touch(key)\n21:         if len(self.order) >= self.limit:\n22:             victim = self.order.pop()\n23:             del self.data[victim]",
+    "check": {
+      "type": "lines",
+      "bugs": [
+        [
+          14
+        ],
+        [
+          21
+        ],
+        [
+          22
+        ]
+      ]
+    },
+    "good": "{\"lines\":[14,21,22]}",
+    "bad": "{\"lines\":[21,22]}"
+  },
+  {
+    "id": "runs",
+    "kind": "code",
+    "level": 1,
+    "prompt": "Define runs(s) returning a list of [character, count] for consecutive equal characters, case sensitive, including whitespace. Empty string yields []. Return only Python 3 source defining the function. Standard library only.",
+    "check": {
+      "type": "python",
+      "asserts": [
+        "assert runs(\"\") == []",
+        "assert runs(\"a\") == [[\"a\",1]]",
+        "assert runs(\"aaAa bb\") == [[\"a\",2],[\"A\",1],[\"a\",1],[\" \",1],[\"b\",2]]",
+        "assert runs(\"  xx  \") == [[\" \",2],[\"x\",2],[\" \",2]]",
+        "assert runs(\"xyyx\") == [[\"x\",1],[\"y\",2],[\"x\",1]]"
+      ]
+    },
+    "good": "def runs(s):\n    out = []\n    for c in s:\n        if out and out[-1][0] == c:\n            out[-1][1] += 1\n        else:\n            out.append([c, 1])\n    return out",
+    "bad": "def runs(s):\n    out = []\n    for c in s:\n        if out and out[-1][0] == c:\n            out[-1][1] += 1\n        else:\n            out.append([c, 1])\n    return out[:-1]"
+  },
+  {
+    "id": "spans",
+    "kind": "code",
+    "level": 2,
+    "prompt": "Define spans(xs,k) counting nonempty contiguous subarrays of integer list xs with sum k. Include overlapping matches, negatives and zeros. Empty list yields 0. Return only Python 3 source defining the function. Standard library only.",
+    "check": {
+      "type": "python",
+      "asserts": [
+        "assert spans([], 0) == 0",
+        "assert spans([0,0,0], 0) == 6",
+        "assert spans([1,-1,1,-1], 0) == 4",
+        "assert spans([-2,3,-1,-2], -2) == 3",
+        "assert spans([2,2,2], 4) == 2"
+      ]
+    },
+    "good": "def spans(xs, k):\n    seen = {0: 1}\n    total = count = 0\n    for x in xs:\n        total += x\n        count += seen.get(total-k, 0)\n        seen[total] = seen.get(total, 0) + 1\n    return count",
+    "bad": "def spans(xs, k):\n    seen = {}\n    total = count = 0\n    for x in xs:\n        total += x\n        count += seen.get(total-k, 0)\n        seen[total] = seen.get(total, 0) + 1\n    return count"
+  },
+  {
+    "id": "cover",
+    "kind": "code",
+    "level": 3,
+    "prompt": "Define cover(words) giving the lexicographically smallest among shortest strings containing every input word as a contiguous substring. Up to 8 lowercase ASCII words of length <=20. Duplicates and empty words allowed. Empty input gives ''. Return only Python 3 source defining the function. Standard library only.",
+    "check": {
+      "type": "python",
+      "asserts": [
+        "assert cover([]) == \"\"",
+        "assert cover([\"\",\"\"]) == \"\"",
+        "assert cover([\"abc\",\"b\",\"abc\"]) == \"abc\"",
+        "assert cover([\"ab\",\"ba\"]) == \"aba\"",
+        "assert cover([\"aa\",\"ba\"]) == \"baa\"",
+        "assert cover([\"aba\",\"bab\",\"bbc\",\"cab\"]) == \"bbcabab\"",
+        "assert cover([\"abca\",\"bcab\",\"bca\",\"aab\",\"caa\"]) == \"caabcab\""
+      ]
+    },
+    "good": "def cover(words):\n    from itertools import permutations\n    keep = [w for w in set(words) if not any(w != v and w in v for v in words)]\n    def join(order):\n        s = ''\n        for w in order:\n            n = max(i for i in range(len(w)+1) if s.endswith(w[:i]))\n            s += w[n:]\n        return s\n    return min(map(join, permutations(keep)), key=lambda s: (len(s), s))",
+    "bad": "def cover(words):\n    from itertools import permutations\n    keep = [w for w in set(words) if not any(w != v and w in v for v in words)]\n    def join(order):\n        s = ''\n        for w in order:\n            n = max(i for i in range(len(w)+1) if s.endswith(w[:i]))\n            s += w[n:]\n        return s\n    return min(map(join, permutations(keep)), key=lambda s: (s, len(s)))"
+  },
+  {
+    "id": "align",
+    "kind": "code",
+    "level": 3,
+    "prompt": "Define align(a,b) for strings length <=80 returning [minimum cost, number of minimum-cost paths] from (0,0) to (len(a),len(b)). Each step consumes one char from either side for cost 1, or one from each for cost 0 if equal else 2, or two from each for cost 1 if the two pairs are reverses. Count distinct step sequences exactly, including ties. Two empty strings have one path. Return only Python 3 source defining the function. Standard library only.",
+    "check": {
+      "type": "python",
+      "asserts": [
+        "assert align(\"\", \"\") == [0,1]",
+        "assert align(\"\", \"aba\") == [3,1]",
+        "assert align(\"a\", \"b\") == [2,3]",
+        "assert align(\"ab\", \"ba\") == [1,1]",
+        "assert align(\"aa\", \"a\") == [1,2]",
+        "assert align(\"abba\", \"baab\") == [2,1]",
+        "assert align(\"cab\", \"abc\") == [2,1]",
+        "assert align(\"aaa\", \"bbb\") == [6,63]"
+      ]
+    },
+    "good": "def align(a, b):\n    from functools import lru_cache\n    @lru_cache(None)\n    def f(i, j):\n        if not i or not j:\n            return [i+j, 1]\n        steps = [(i-1,j,1),(i,j-1,1),(i-1,j-1,2*(a[i-1]!=b[j-1]))]\n        if min(i,j)>=2 and a[i-2:i]==b[j-2:j][::-1]:\n            steps.append((i-2,j-2,1))\n        choices = [(f(x,y)[0]+w,f(x,y)[1]) for x,y,w in steps]\n        best = min(c for c,n in choices)\n        return [best,sum(n for c,n in choices if c==best)]\n    return f(len(a),len(b))",
+    "bad": "def align(a, b):\n    from functools import lru_cache\n    @lru_cache(None)\n    def f(i, j):\n        if not i or not j:\n            return [i+j, 1]\n        steps = [(i-1,j,1),(i,j-1,1),(i-1,j-1,2*(a[i-1]!=b[j-1]))]\n        if min(i,j)>=2 and a[i-2:i]==b[j-2:j][::-1]:\n            steps.append((i-2,j-2,1))\n        choices = [(f(x,y)[0]+w,f(x,y)[1]) for x,y,w in steps]\n        best = min(c for c,n in choices)\n        return [best,max(n for c,n in choices if c==best)]\n    return f(len(a),len(b))"
+  }
+]
