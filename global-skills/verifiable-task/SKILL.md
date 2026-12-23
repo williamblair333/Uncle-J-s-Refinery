@@ -38,6 +38,10 @@ copied from the brief as `brief_echoes`.
 | Judgment only (a tagline, a summary, a design call) | No check exists, so this is low-yield to delegate. Treat the result as a draft for the user to pick from, or get a second opinion with the `referee` skill. Say which. |
 | Decides something with consequences (a contract term, a security call) | The helper may locate; you read the source it points to before answering. |
 
+**Which model:** in William's repos, `just -f /opt/proj/Uncle-J-s-Refinery/justfile delegate-plan --kind code --level 2 FILES`
+picks one from measured results and groups the files to fit its window. Kinds: extract, classify,
+lookup, code, review, reason.
+
 ## Reporting back
 
 Report what the check measured, not what the helper said: "4,012 rows in, 3,640 out,

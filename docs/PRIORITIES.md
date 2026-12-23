@@ -42,7 +42,8 @@ still held to that bar as it gets built.
    Baseline, seven days to 2026-12-22: 376 of 502 calls came back (Codex 225 of 231, agy 129 of
    242). That counts replies, not right answers, which is why the bench comes first.
    Done 2026-12-23: the bench (`just delegate-bench`) and first cards for Codex, Heretic and
-   Gemini Flash (`docs/DELEGATION-CARDS.md`). Next: the models not measured yet, then the planner.
+   two Gemini models (`docs/DELEGATION-CARDS.md`). The planner is `just delegate-plan`.
+   Next: the models not measured yet, then use it on real work and count what comes back right.
    *(research-later: XP skill, design skill and delegation, third part.)*
 4. **Local models using the Uncle J tools, Heretic first.** Give Heretic the retrieval stack
    so briefs don't have to carry everything. Then answer the long-context question: how far

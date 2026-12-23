@@ -170,6 +170,12 @@ refusal-bench *args:
 delegate-bench *args:
     python3 scripts/delegate_bench.py "$@"
 
+# which helper model gets a piece of work, and how to cut its files to fit (runs in your cwd; docs/DELEGATION-CARDS.md)
+[positional-arguments]
+[no-cd]
+delegate-plan *args:
+    @python3 "{{justfile_directory()}}/scripts/delegate_plan.py" "$@"
+
 # events this project's tests depend on, and how each gets forced: just forcing-list [--list] [--file F] (runs in your cwd)
 [positional-arguments]
 forcing-list *args:
