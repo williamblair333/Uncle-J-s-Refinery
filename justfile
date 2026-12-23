@@ -165,6 +165,11 @@ chance-bench *args:
 refusal-bench *args:
     python3 scripts/refusal_bench.py "$@"
 
+# delegate accuracy by kind and level, with resumable results
+[positional-arguments]
+delegate-bench *args:
+    python3 scripts/delegate_bench.py "$@"
+
 # events this project's tests depend on, and how each gets forced: just forcing-list [--list] [--file F] (runs in your cwd)
 [positional-arguments]
 forcing-list *args:
