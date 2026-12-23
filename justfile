@@ -397,6 +397,12 @@ agit-handoff *args:
 private-fetch *args:
     bash "{{justfile_directory()}}/scripts/private_fetch.sh" "$@"
 
+# run a command yourself with its output and exit code kept for the session: just watched-run run ID CMD | wait ID [--last]
+[no-cd]
+[positional-arguments]
+watched-run *args:
+    @bash "{{justfile_directory()}}/scripts/watched-run.sh" "$@"
+
 # merge a PR with its head commit pinned; exit 0 only when it really merged
 [positional-arguments]
 pr-merge pr *args:

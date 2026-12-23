@@ -49,8 +49,8 @@ still held to that bar as it gets built.
    so briefs don't have to carry everything. Then answer the long-context question: how far
    can its context stretch before quality drops, measured on recall, not on "it loads".
    *(research-later: Local LLMs using the tools; Heretic on the whole stack with 1M context.)*
-5. **Watched-run helper.** One script for commands William runs himself, so he never pastes
-   output and the session knows when the command ends and whether it failed. Also check
+5. **Watched-run helper: built 2026-12-23** (`just watched-run`). Next: use it for the commands
+   William is handed, in place of each script's own logging, and name it in CLAUDE.md. Also check
    whether the Gitea `.api-token` was meant to become read-only. Same goal, added 2026-12-13:
    all Telegram work from the CLI as just recipes: create, maintain and delete bots, plus the
    daily chores (chat id, token check, test send, token rotation), so nothing needs the phone or
@@ -59,7 +59,8 @@ still held to that bar as it gets built.
    *(research-later: One shared "watched run" helper; Telegram from the command line.)*
 6. **GEPA on one hook.** Evolve one hook's wording on half the hook labels and score it on
    the other half. *(research-later: LLM-driven evolution, the non-game half.)*
-7. **A search-count cap for agy web sweeps.** Filler work. The other small fixes once listed
+7. **A search-count cap for agy web sweeps.** Filler work: 6 of 48 web runs hit their time limit
+   in December (to the 23rd), and a 25-step cap already stops the longest. The other small fixes once listed
    here are done or no longer happen (checked 2026-12-23). *(ROADMAP.)*
 8. **Skills across projects.** After the QF Stage 4 skill inventory decides which skills
     survive. Prefer looking skills up on demand to loading every project's skills
