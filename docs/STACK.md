@@ -166,7 +166,7 @@ Type `/image <prompt>` to make an image (~1–2 min). The command starts and sto
 
 If web search finds nothing, the page shows an error naming the engines that refused. It doesn't let the model answer from memory. Google, Brave, DuckDuckGo, Startpage, and Qwant all block SearXNG after heavy use. You may see a CAPTCHA, "too many requests," or "access denied." SearXNG retries them later.
 
-Mojeek and Yep use independent search indexes. Both were enabled on 2026-10-24 in `/opt/docker/searnx/searxng/settings.yml` (`disabled: false`, outside any repo) to keep results coming. Bing and Yahoo use Microsoft's index and stay off. Check which engines failed with `curl -s '127.0.0.1:8086/search?q=test&format=json' | jq '.unresponsive_engines'`.
+Since 2026-12-23 the chat page searches `https://search.home.arpa` on the home server. This paragraph is about the workstation's older copy. Mojeek and Yep use independent search indexes. Both were enabled on 2026-10-24 in `/opt/docker/searnx/searxng/settings.yml` (`disabled: false`, outside any repo) to keep results coming. Bing and Yahoo use Microsoft's index and stay off. Check which engines failed with `curl -s '127.0.0.1:8086/search?q=test&format=json' | jq '.unresponsive_engines'`.
 
 **Backend.** Ollama in Docker, from `docker/ollama/compose.yaml` in this repo. A host that
 keeps its own `/opt/docker/ollama/compose.yaml` uses that one instead. It's bound to

@@ -57,24 +57,21 @@ still held to that bar as it gets built.
    a long one-liner pasted over SSH. Bot lifecycle needs a user-account client talking to
    BotFather; weigh holding that session on disk.
    *(research-later: One shared "watched run" helper; Telegram from the command line.)*
-6. **Finish the SearXNG move to Autark.** The workstation's SearXNG is blocked by most
-   engines. The Autark instance is live; the chat page, its CA and one prompt line still
-   point at the old one. *(ROADMAP: SearXNG is blocked from this IP.)*
-7. **GEPA on one hook.** Evolve one hook's wording on half the hook labels and score it on
+6. **GEPA on one hook.** Evolve one hook's wording on half the hook labels and score it on
    the other half. *(research-later: LLM-driven evolution, the non-game half.)*
-8. **A search-count cap for agy web sweeps.** Filler work. The other small fixes once listed
+7. **A search-count cap for agy web sweeps.** Filler work. The other small fixes once listed
    here are done or no longer happen (checked 2026-12-23). *(ROADMAP.)*
-9. **Skills across projects.** After the QF Stage 4 skill inventory decides which skills
+8. **Skills across projects.** After the QF Stage 4 skill inventory decides which skills
     survive. Prefer looking skills up on demand to loading every project's skills
     everywhere, because each loaded skill costs context in every session.
     *(ROADMAP: Projects reach each other's skills.)*
-10. **Better image models.** Rank it higher when a book project next needs images.
+9. **Better image models.** Rank it higher when a book project next needs images.
     *(research-later.)*
-11. **Thinking chain: meta-question rate.** The outcome metric that STANDARDS.md ranks #2.
+10. **Thinking chain: meta-question rate.** The outcome metric that STANDARDS.md ranks #2.
     *(ROADMAP: Thinking chain.)*
-12. **vectorfall and Manifold-Augmented Graph Embedding.** Judge them only against the
+11. **vectorfall and Manifold-Augmented Graph Embedding.** Judge them only against the
     recall bench numbers. Low priority. *(research-later.)*
-13. **A local model sized to each install.** Opt-in step in the installer that shortlists a
+12. **A local model sized to each install.** Opt-in step in the installer that shortlists a
     model for the machine (llmfit or whichllm), measures it with llama-bench, and installs it
     on approval. Research only for now (William 12-18: no tokens this week). Builds on items
     3 and 4. *(research-later.)*
