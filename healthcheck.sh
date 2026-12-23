@@ -56,6 +56,13 @@ warn() { printf '    W   %s\n' "$*" >&2; }
 bad()  { printf '    X   %s\n' "$*" >&2; }
 # Not applicable on this platform — reported, but never counted as a failure.
 na()   { printf '    --  %s\n' "$*" >&2; }
+# Worker account: jcodemunch is registered from another checkout's venv and this account has no
+# auto-maintain job, so install.sh and its crons never ran here. check_jcodemunch_path sets this
+# to that checkout. Call not_here only where something is MISSING; stale or broken must still fail.
+WORKER_STACK=""
+not_here() {
+    [ -n "${WORKER_STACK:-}" ] && na "$1: not set up on this worker account (the stack is $WORKER_STACK)"
+}
 hint() {
     printf '        fix: %s\n' "$*" >&2
     # When hint is a runnable command: auto-run under --fixall, or offer [y/N] interactively.
@@ -236,7 +243,7 @@ check_mcp_connected() {
 # ----- 3. jcodemunch at venv path (NOT uvx) --------------------------------
 check_jcodemunch_path() {
     step "jcodemunch — stack venv binary (not uvx)"
-    local output
+    local output reg
     local project_venv="$REPO_ROOT/.venv/bin/jcodemunch-mcp"
     # Windows venvs expose Scripts/<tool>.exe instead of bin/<tool>.
     local project_venv_win="$REPO_ROOT/.venv/Scripts/jcodemunch-mcp.exe"
@@ -259,6 +266,16 @@ $(claude mcp list 2>&1 | grep -F 'jcodemunch:' || true)"
         local actual_path
         actual_path=$(printf '%s\n' "$output" | grep -oE "[^ ]+jcodemunch-mcp" | head -1)
         ok "jcodemunch -> $actual_path (code-index venv — updated by reindex)"
+    elif reg="$(printf '%s\n' "$output" | grep -oE '/[^ ]+/\.venv/bin/jcodemunch-mcp' | head -1)"
+         [ -f "${reg%/.venv/*}/healthcheck.sh" ] && [[ "$(scheduled_jobs)" != *uncle-j-auto-maintain* ]]; then
+        WORKER_STACK="${reg%/.venv/*}"
+        if [ -x "$reg" ]; then
+            ok "jcodemunch -> $reg (worker account)"
+        else
+            bad "jcodemunch is registered at $reg, which is missing or not executable"
+            hint "rebuild the venv in $WORKER_STACK"
+            record_fail "jcodemunch-path-broken"
+        fi
     else
         bad "jcodemunch not at a known venv path — may be uvx or stale local-scope registration"
         hint "run: claude mcp remove jcodemunch -s local ; claude mcp remove jcodemunch -s project"
@@ -275,7 +292,7 @@ check_sqlite_version() {
     local want="3.51.3" got py
     # Windows venvs use Scripts/; .venv/bin is a compat symlink that may be absent
     # if the venv was just rebuilt (see scripts/win/venv-compat.sh).
-    py="$REPO_ROOT/.venv/bin/python"
+    py="${WORKER_STACK:-$REPO_ROOT}/.venv/bin/python"
     [ -x "$py" ] || py="$REPO_ROOT/.venv/Scripts/python.exe"
     got="$("$py" -c 'import sqlite3; print(sqlite3.sqlite_version)' 2>/dev/null)" || {
         bad "could not query venv sqlite3 version"
@@ -304,6 +321,8 @@ check_mcp_timeout() {
     actual="$(python3 -c 'import json,os; print(json.load(open(os.path.expanduser("~/.claude/settings.json")))["env"].get("MCP_TIMEOUT","<unset>"))' 2>/dev/null)"
     if [ "$actual" = "60000" ]; then
         ok "MCP_TIMEOUT=60000"
+    elif [ "$actual" = "<unset>" ] && not_here "MCP_TIMEOUT"; then
+        return
     else
         bad "MCP_TIMEOUT=$actual (expected 60000)"
         hint "re-run: $REPO_ROOT/install.sh    # step 5b rewrites the setting"
@@ -486,7 +505,7 @@ check_skills() {
     fi
     if [ -f "$HOME/.claude/commands/stats.md" ]; then
         ok "/stats slash command installed"
-    else
+    elif ! not_here "/stats slash command"; then
         bad "/stats command missing"
         hint "run: bash $REPO_ROOT/features/session-stats/install.sh"
         record_fail "stats-command"
@@ -500,7 +519,7 @@ check_skills() {
     fi
     if [[ "$(scheduled_jobs)" == *uncle-j-session-stats* ]]; then
         ok "session-stats cron registered"
-    else
+    elif ! not_here "session-stats cron"; then
         bad "session-stats cron not registered"
         hint "run: bash $REPO_ROOT/features/session-stats/install.sh"
         record_fail "stats-cron"
@@ -643,6 +662,7 @@ check_crons() {
         fi
     done
     if [ ${#missing[@]} -gt 0 ]; then
+        not_here "jobs ${missing[*]}" && return
         for m in "${missing[@]}"; do
             bad "job missing: $m"
         done
@@ -723,6 +743,7 @@ check_post_merge_hook() {
         hint "run: ln -sfn $expected_target $hook"
         record_fail "post-merge-hook-wrong"
     else
+        not_here "post-merge hook" && return
         bad "post-merge hook not installed"
         hint "run: ln -sfn $expected_target $hook"
         record_fail "post-merge-hook-missing"
@@ -761,9 +782,10 @@ check_memory_staleness() {
 check_docmunch_indexed() {
     step "jdocmunch — index populated and fresh"
     local idx="$HOME/.doc-index/local"
-    local py="$REPO_ROOT/.venv/bin/python"
+    local py="${WORKER_STACK:-$REPO_ROOT}/.venv/bin/python"
 
     if [ ! -d "$idx" ]; then
+        not_here "jdocmunch index" && return
         bad "jdocmunch index is empty — docs not searchable via jdocmunch"
         hint "bash $REPO_ROOT/scripts/jdocmunch-reindex.sh"
         record_fail "jdocmunch-empty-index"
@@ -954,6 +976,7 @@ check_jcodemunch_index_fresh() {
     local current_head
     current_head=$(git -C "$REPO_ROOT" rev-parse HEAD 2>/dev/null || echo "unknown")
     if [[ ! -f "$stamp" ]]; then
+        not_here "jcodemunch reindex stamp" && return
         bad "jcodemunch index has never been stamped — run: bash $REPO_ROOT/scripts/jcodemunch-reindex.sh"
         hint "run: bash $REPO_ROOT/scripts/jcodemunch-reindex.sh"
         record_fail "jcodemunch-not-indexed"
@@ -1083,6 +1106,7 @@ check_embedding_canary() {
 
     # Check model files
     if [[ ! -f "$model_dir/model.onnx" ]]; then
+        not_here "embedding model" && return
         bad "ONNX embedding model not downloaded"
         hint "run: $REPO_ROOT/.venv/bin/jcodemunch-mcp download-model"
         record_fail "embedding-model-missing"
@@ -1124,6 +1148,7 @@ check_auto_maintain_cron() {
         fi
     done
     if [[ "${#missing[@]}" -gt 0 ]]; then
+        not_here "jobs ${missing[*]}" && return
         for m in "${missing[@]}"; do
             bad "job missing: $m"
         done
@@ -1307,6 +1332,7 @@ check_memweave_fresh() {
     step "memweave — memory index fresh (<48h)"
     local idx="$HOME/.uncle-j-memory/.memweave/index.sqlite"
     if [[ ! -f "$idx" ]]; then
+        not_here "memweave index" && return
         bad "memweave index missing ($idx) — prior-art search is blind"
         hint "run: bash $REPO_ROOT/scripts/memweave/sync_memory.sh --all"
         record_fail "memweave-index-missing"
@@ -1444,6 +1470,7 @@ check_ask_local_backend() {
     done
     if [[ -z "$version" ]]; then
         if [[ "$running" == "missing" ]]; then
+            not_here "ollama container" && return
             bad "ask_local registered but no ollama container exists"
         else
             bad "ollama container running but $url/api/version does not answer"
