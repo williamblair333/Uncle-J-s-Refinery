@@ -1178,3 +1178,22 @@ def test_clearance_never_covers_the_off_switches(tmp_path, clearance):
     session = clearance(f"test-swg-switch-{os.getpid()}")
     res = run_guard("touch ~/.config/uj-guards/disabled/x", tmp_path, session)
     assert res.returncode == 2
+
+
+STAR_EDIT = """python3 - <<'E' > hooks/a.sh
+print(size * fill)
+E"""
+
+
+def test_a_cleared_session_is_told_the_real_reason(tmp_path, clearance):
+    """2026-12-23: a cleared session was told to run the pre-mortem it had just run (three times)."""
+    session = clearance(f"test-swg-why-{os.getpid()}")
+    res = run_guard(STAR_EDIT, tmp_path, session)
+    assert blocked(res)
+    assert "clearance is valid" in res.stdout and "Write or Edit tool" in res.stdout
+
+
+def test_an_uncleared_session_is_still_sent_to_the_pre_mortem(tmp_path):
+    res = run_guard(STAR_EDIT, tmp_path, f"test-swg-none-{os.getpid()}")
+    assert blocked(res)
+    assert "need a pre-mortem first" in res.stdout and "clearance is valid" not in res.stdout
