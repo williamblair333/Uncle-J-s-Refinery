@@ -48,10 +48,6 @@ Rank a new item there when you add it here.
   unread (7 had; 15 were never answered).
   Rung-2 evaluations are queued for agentshield, repo-forensics and vestigium (answered yes).
 
-- **Search the tool catalog before writing a new script** (filed 2026-11-10). The tool-recipes
-  system (`docs/TOOLS-STANDARD.md`) only pays off if sessions look before they build. Make it fire
-  by itself, for example a once-per-session PreToolUse reminder when a session creates a new `.sh`
-  or `.py`, naming `just -g tools <word>`. Bench it on transcripts first (`just hook-bench`).
 - **First tools from `just tool-mine`** (filed 2026-11-10). The top candidate is Gitea PR open and
   merge through `curl` and the API token, done by hand in 17 sessions across 5 projects. It overlaps
   with the Gitea bootstrap item below; build both as one Gitea tool in the gitea repo.
@@ -414,6 +410,14 @@ Rank a new item there when you add it here.
   `openai-compatible` is not in `_EMBED_AUTO_DETECT_ORDER` and is never auto-selected.
   Corrected in SECURITY.md with the evidence. If the narrower version is worth tracking,
   it needs its own issue.
+## Recently completed (2026-12-23 — tool-catalog reminder: measured, not built)
+- **Search the tool catalog before writing a new script** (filed 2026-11-10). Closed without a hook.
+  Since 2026-11-10, 1,607 new non-test scripts were written. In a random 90, read by one reader from
+  their opening lines, 3 repeated a tool that existed at the time. All 3 were Gitea pull-request
+  scripts, and those have faded: 15 sessions wrote one that opens a PR on 12-10 to 12-19, none
+  since 12-20. A reminder on every new script would be wrong about 29 times in 30.
+  Look again if hand-written PR scripts come back.
+
 ## Recently completed (2026-11-30 — local AI is a real fallback)
 
 - **Local first, and usable** (PRs #450, #452, #439, #457): ask_local goes before agy/Codex for summaries, extraction and drafts. Heretic stays loaded with the whole GPU (`just gpu mtw2`). `just local-claude` runs all of Uncle J on Heretic when cloud quota is out. `docs/LOCAL-AI.md` is the from-scratch guide.
