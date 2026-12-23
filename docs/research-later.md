@@ -194,7 +194,8 @@ The order of work is in `docs/PRIORITIES.md`; rank a new topic there when you ad
 - **Hallucination watcher for the digest** (added 2026-11-02). The referee (a
   second-opinion review by a different model) reviewed it in
   `review/2026-11-02-hallucination-watcher-review.md` (gitignored). Wait until
-  the digest exists. Start with exact string checks that use no model. Every
+  a digest written by a model exists (the weekly QF digest is counts from a
+  script). Start with exact string checks that use no model. Every
   number, name, and URL in a summary must appear in the source. Use the digest's
   fixture week, a set of sample inputs, to measure the errors those checks miss.
   Add one small model (TinyLettuce or HHEM) to catch only those errors. Lynx 8B
