@@ -1473,9 +1473,33 @@ def test_agy_log_never_records_free_text_as_the_task(tmp_path, monkeypatch):
     assert "private" not in text
 
 
+@pytest.mark.parametrize("task, logged", [("light", "light"), ("code", "code"), ("hard", "hard"),
+                                          ("review", "review"), (None, None),
+                                          ("review this private thing", None)])
+def test_codex_log_records_only_known_tasks(tmp_path, codex, task, logged):
+    _, runner = codex
+    out = d.run_codex("hi", cwd=str(tmp_path), task=task, run=runner(Proc(CODEX_OK)))
+    assert out["ok"]
+    text = (tmp_path / "log.jsonl").read_text()
+    assert json.loads(text)["task"] == logged and "private" not in text
+
+
+def test_codex_tool_passes_the_task(monkeypatch):
+    import asyncio
+    seen = {}
+
+    async def tool(ctx, run, timeout, *args, **kw):
+        seen.update(kw)
+        return {"ok": True}
+    monkeypatch.setattr(d, "_agy_tool", tool)
+    fn = d.build_server()._tool_manager.get_tool("ask_codex").fn
+    asyncio.run(fn(None, "hi", task="review"))
+    assert seen["task"] == "review"
+
+
 def test_other_backends_log_no_task(tmp_path, monkeypatch):
     monkeypatch.setattr(d, "LOG_PATH", tmp_path / "log.jsonl")
-    d._log("codex", "m", time.time(), {"ok": True})
+    d._log("heretic", "m", time.time(), {"ok": True})
     assert "task" not in json.loads(d.LOG_PATH.read_text())
 
 

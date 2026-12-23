@@ -35,7 +35,7 @@ the prompt, is under a root listed in config/delegate-local-only.txt or DELEGATE
 (os.pathsep separated). Claude Code starts stdio servers in the session's project
 directory, so a session inside a local-only repo can't ship it to Google or OpenAI.
 
-Every call is logged to state/delegate.jsonl (backend, model, seconds, ok, and task for agy; no content).
+Every call is logged to state/delegate.jsonl (backend, model, seconds, ok, and task for agy and codex; no content).
 """
 import datetime
 import difflib
@@ -230,7 +230,7 @@ def _log(backend: str, model: str | None, started: float, out: dict, cwd: str | 
     rec = {"ts": round(time.time(), 1), "backend": backend, "model": model,
            "project": project, "call_id": out["call_id"],
            "seconds": round(time.time() - started, 1), "ok": bool(out.get("ok"))}
-    if backend == "agy":
+    if backend in ("agy", "codex"):
         rec["task"] = task
     if not out.get("ok"):
         rec["error"] = str(out.get("error", ""))[:200]
@@ -1075,8 +1075,10 @@ def _codex_branch(branch: str, cwd: str, run) -> dict | None:
 
 def run_codex(prompt: str, cwd: str | None = None, model: str | None = None,
               timeout: int | None = None, edits: bool = False, run=subprocess.run,
-              branch: str | None = None) -> dict:
-    """One `codex exec` job inside the agy jail, on the ChatGPT subscription login."""
+              branch: str | None = None, task: str | None = None) -> dict:
+    """One `codex exec` job inside the agy jail, on the ChatGPT subscription login.
+
+    task only labels the call in the log; it doesn't pick a model."""
     cwd = os.path.realpath(cwd or os.getcwd())
     model = model or CODEX_MODEL or None
     label = model or "codex-default"
@@ -1171,7 +1173,8 @@ def run_codex(prompt: str, cwd: str | None = None, model: str | None = None,
                               "its backup in overwrote_uncommitted before restoring anything")
         elif dest:
             shutil.rmtree(dest, ignore_errors=True)
-    _log("codex", label, started, out, cwd=cwd)
+    log_task = task if task in {*load_routing()["tiers"], "review"} else None   # same rule as run_agy
+    _log("codex", label, started, out, cwd=cwd, task=log_task)
     return out
 
 
@@ -1379,7 +1382,8 @@ def build_server():
 
     @mcp.tool(name="ask_codex")
     async def _codex(ctx: Context, prompt: str, cwd: str | None = None, model: str | None = None,
-                     timeout: int | None = None, edits: bool = False, branch: str | None = None) -> dict:
+                     timeout: int | None = None, edits: bool = False, branch: str | None = None,
+                     task: str | None = None) -> dict:
         """Run one prompt in OpenAI Codex CLI (`codex exec`) on the ChatGPT subscription. Codex reads
         files and runs shell commands in its own sandbox, inside the same empty-root jail as agy:
         it sees only cwd's repo. Read-only by default; edits=True lets it write inside the repo
@@ -1387,9 +1391,11 @@ def build_server():
         MCP servers. model: a Codex model id, default the plan's own. Refuses in local-only
         directories. A spent usage limit is remembered and skipped until reset (default 1 h).
         branch selects or creates a local branch before launch when the worktree is clean,
-        or uses the current branch as-is. sandbox_blocked lists reported sandbox blocks."""
+        or uses the current branch as-is. sandbox_blocked lists reported sandbox blocks.
+        task (light, code, hard or review) only labels the call in the log, so results can be
+        compared by kind of work; it doesn't pick a model."""
         return await _agy_tool(ctx, run_codex, timeout, prompt, cwd, model, edits=edits,
-                               branch=branch, lock=_CODEX_LOCK, label="codex")
+                               branch=branch, task=task, lock=_CODEX_LOCK, label="codex")
 
     @mcp.tool(name="ask_heretic")
     def _heretic(prompt: str, system: str | None = None, think: bool = False) -> dict:
