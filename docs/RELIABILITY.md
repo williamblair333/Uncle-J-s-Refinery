@@ -7,7 +7,7 @@ The jMunch trio, Serena, Context7, and DuckDB run as MCP servers. These programs
 | Component                     | What it does                                                      | When to turn off            |
 | ----------------------------- | ----------------------------------------------------------------- | --------------------------- |
 | prior-art-check skill         | Searches past work with memweave (mw_search.py) before the first real tool call of each session | Never. It only reads.   |
-| judge skill                   | Checks what a change could affect and how risky the pull request is, then calls in specialist reviewers | for throwaway prototyping  |
+| judge skill (you type `/judge`) | Checks what a change could affect and how risky the pull request is, then calls in specialist reviewers | for throwaway prototyping  |
 | referee skill + `scripts/referee.py` | Asks Gemini through agy to review Claude's work. Returns a JSON verdict. If the review fails to run, approval is withheld. | when quota is short or the work is private |
 | verifiable-task skill         | Write a check before handing off work. Run it yourself and report what it measured. | Never. It is a way of working. |
 | Specialist agent (1)          | Reviews code for problems such as failures that go unreported and unsafe shell commands or child processes (five ECC agents dropped 2026-10-23) | per logic-changing edit |

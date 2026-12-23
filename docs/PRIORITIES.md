@@ -50,8 +50,8 @@ still held to that bar as it gets built.
    can its context stretch before quality drops, measured on recall, not on "it loads".
    *(research-later: Local LLMs using the tools; Heretic on the whole stack with 1M context.)*
 5. **Watched-run helper: built 2026-12-23** (`just watched-run`). Next: use it for the commands
-   William is handed, in place of each script's own logging, and name it in CLAUDE.md. Also check
-   whether the Gitea `.api-token` was meant to become read-only. Same goal, added 2026-12-13:
+   William is handed, in place of each script's own logging, and name it in CLAUDE.md after the
+   first real sudo command has gone through it. Same goal, added 2026-12-13:
    all Telegram work from the CLI as just recipes: create, maintain and delete bots, plus the
    daily chores (chat id, token check, test send, token rotation), so nothing needs the phone or
    a long one-liner pasted over SSH. Bot lifecycle needs a user-account client talking to
