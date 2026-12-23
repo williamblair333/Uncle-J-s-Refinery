@@ -44,7 +44,7 @@ the file Hermes reads for standing instructions on every turn.
 | Retrieval routing policy | Rules that tell the assistant which tool to use for each kind of request | Paste into SOUL.md |
 | jOutputMunch rules | Cuts tokens in replies (-25–40%) | Paste into SOUL.md |
 | prior-art-check skill | Requires the assistant to search memweave for past work before starting a substantial task | Port to Hermes skill |
-| judge skill | Asks a separate assistant to review code before Edit/Write | Port to Hermes skill |
+| judge skill | Runs when the user types `/judge`: asks a separate assistant to review code before Edit/Write | Port to Hermes skill |
 | Superpowers skills | Brainstorming, TDD (test-driven development, where you write a test before writing the code to pass it), debugging, verification, and more | Port each to Hermes skill |
 | Langfuse observability | Records what happened in each turn, including token counts and tool calls | Write Hermes plugin |
 | Guardrails — secret scanner | Block secrets in user prompts | Write Hermes tool/hook |
