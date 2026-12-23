@@ -46,7 +46,7 @@ The order of work is in `docs/PRIORITIES.md`; rank a new topic there when you ad
   - **Answered 2026-12-23: the tool is real and reads the right place.** The page has a built-in
     `search_chats` that searches the sidebar's own chats, kept in the browser, and leaves out the
     current one unless asked. In a clean headless Chrome on the same build (b13119), Heretic called it from a
-    second chat and found the fact told to it in the first. The failure seen on 12-10 didn't come back, so its cause
+    second chat and found the fact told to it in the first. The failure noted on 12-11 didn't come back, so its cause
     isn't known. The chats live in one browser at one address: `127.0.0.1:8090` and
     `localhost:8090` don't share them. If it happens again, open the "Searched" step in the
     reply: it shows what was searched and what came back.
