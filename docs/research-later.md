@@ -68,7 +68,8 @@ The order of work is in `docs/PRIORITIES.md`; rank a new topic there when you ad
     collide across sessions; the 2-hour wait cap; a log that may capture secrets.
   - **Side finding:** `/opt/proj/gitea/.api-token` is read-only now (PR create returned
     `required=[write:repository]`), so sessions that can't read `~/.git-credentials` can't
-    open PRs. Check whether that scope change was meant.
+    open PRs. Settled 2026-12-23: read-only fits, since QF removed bill's Gitea write on
+    2026-12-19 and PRs go through `scripts/agit_handoff.py`.
 
 - **Local LLMs using the Uncle J tools the way Claude does** (added 2026-12-10). Today
   Claude gets the retrieval stack (jcodemunch, jdocmunch, jdatamunch, memweave, serena,

@@ -167,8 +167,8 @@ task matches. Think of it as a checklist a senior colleague hands you at the rig
 The repo keeps them in `global-skills/`, in the open agentskills.io format, so Claude Code,
 Codex, Copilot CLI and Antigravity can all read them.
 
-Most of them were written here, out of real failures. `judge` gets a second reviewer to check
-an edit before it lands. `pre-mortem` asks "when will this break, and will we know?" before
+Most of them were written here, out of real failures. Type `/judge` to get a second reviewer to
+check an edit before it lands. `pre-mortem` asks "when will this break, and will we know?" before
 anything runs unattended. `verifiable-task` makes you write the check before you hand work to
 another model. `occams-razor` stops a tempting but exotic diagnosis from beating a boring
 correct one.
@@ -337,7 +337,7 @@ Without these rules, Claude reads whole files, which costs more tokens. The rule
 This installs two custom skills:
 
 - `~/.claude/skills/prior-art-check/SKILL.md` searches memweave (`mw_search.py`) at the start of each non-trivial task, to answer "have we solved this before?"
-- `~/.claude/skills/judge/SKILL.md` sends each Edit or Write to a separate review agent before the change lands. The reviewer uses the code index to check the edit.
+- `~/.claude/skills/judge/SKILL.md` runs when you type `/judge`. It sends the planned edit to a separate review agent before the change lands. The reviewer uses the code index to check the edit.
 
 It also installs two Anthropic marketplace plugins at user scope, so they work in every project:
 
