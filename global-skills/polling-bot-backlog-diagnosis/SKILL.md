@@ -3,6 +3,7 @@ name: polling-bot-backlog-diagnosis
 description: Diagnose and fix message backlog and notification-spam issues in cron-based polling bots — covers per-run deduplication flags and stale-message age filters. Apply the Telegram age-gate repair when MAX_AGE_SECONDS is missing and stale messages consume every hourly slot in one cron window. Investigate a sudden flood of old updates, an offset stuck for days, or multiple jobs calling getUpdates with one bot token.
 metadata:
   type: feedback
+disable-model-invocation: true
 ---
 
 ## When to use

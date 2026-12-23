@@ -1,6 +1,7 @@
 ---
 name: new-tool-build-pipeline
 description: End-to-end pipeline for building a new standalone tool. Covers an alternatives scan, product brief and expert bar before any code, then delegated spec-only tests, regression tests for every bug found, a clean-machine gate, PR and CI watch, and an independent review triaged into fix-now versus known limits.
+disable-model-invocation: true
 ---
 
 # New Tool Build Pipeline

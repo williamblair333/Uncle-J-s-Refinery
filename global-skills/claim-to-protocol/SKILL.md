@@ -1,6 +1,7 @@
 ---
 name: claim-to-protocol
 description: Use whenever a person is evaluating a claim, recommendation, plan, or decision in any domain, especially before acting on it. Skip simple lookups, casual chat, and creative work.
+disable-model-invocation: true
 ---
 
 # Claim to Protocol

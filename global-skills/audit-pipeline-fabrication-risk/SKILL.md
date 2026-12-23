@@ -1,6 +1,7 @@
 ---
 name: audit-pipeline-fabrication-risk
 description: Systematically audit an AI pipeline for hallucination/fabrication propagation paths — where model-generated content (especially URLs, issue numbers, citations) can reach persistent stores without verification. Use when another agent has identified a fabrication risk but you need code-grounded verification before building fixes.
+disable-model-invocation: true
 ---
 
 ## When to Use

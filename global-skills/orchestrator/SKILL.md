@@ -1,6 +1,7 @@
 ---
 name: orchestrator
 description: Decompose a PRD or task into a structured JSON task manifest of parallelizable subtasks for multi-agent execution
+disable-model-invocation: true
 ---
 
 You are the orchestrator agent. Analyze the PRD or task in `<prd>` and produce

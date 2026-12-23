@@ -1,6 +1,7 @@
 ---
 name: delegate-cross-check-round
 description: Run one review round across several helper models (Codex, agy, Heretic), check each claim against your own evidence, and report who verified what. Also covers confirming that a "success" from a merge tool actually changed state.
+disable-model-invocation: true
 ---
 
 # Delegate Cross-Check Round

@@ -1,6 +1,7 @@
 ---
 name: slow-build-postmortem
 description: Explain why a build or pipeline took hours from its logs, timings and config, without changing anything, then check whether the project's own process (expert bar, product brief, alternatives scan) should have caught it.
+disable-model-invocation: true
 ---
 
 # Slow Build Post-mortem

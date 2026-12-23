@@ -1,6 +1,7 @@
 ---
 name: community-pr-stakeholder-response
 description: Use when tagged as a stakeholder on an open-source PR or issue comment, especially when the PR has evolved since your last review, involves architectural changes, or requests sign-off on a change touching shared dependencies or parallel work.
+disable-model-invocation: true
 ---
 
 ## When to use

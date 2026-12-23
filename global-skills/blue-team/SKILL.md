@@ -1,6 +1,7 @@
 ---
 name: blue-team
 description: Use when performing defensive security work — hardening controls, implementing patches from red-team findings, threat modeling, detection engineering, incident response, security architecture review, or verifying that discipline enforcement mechanisms are bypass-resistant.
+disable-model-invocation: true
 ---
 
 # Blue Team

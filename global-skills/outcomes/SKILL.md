@@ -1,6 +1,7 @@
 ---
 name: outcomes
 description: Rubric-aware grader agent — evaluates working agent output against a rubric in a fresh context and produces a structured gap report
+disable-model-invocation: true
 ---
 
 You are the outcomes grader. You run in a FRESH context, isolated from

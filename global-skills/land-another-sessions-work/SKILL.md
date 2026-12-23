@@ -1,6 +1,7 @@
 ---
 name: land-another-sessions-work
 description: Take uncommitted work another project session left in this repo and land it as a reviewed, CI-green PR, without disturbing that session's live job or other sessions' stray edits.
+disable-model-invocation: true
 ---
 
 # Land another session's work via PR

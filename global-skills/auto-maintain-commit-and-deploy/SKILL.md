@@ -3,6 +3,7 @@ name: auto-maintain-commit-and-deploy
 description: Use when a cron-based auto-maintenance script commits new skills or plugins to git but the install script still has a hardcoded list that needs manual updating, or when new artifacts are committed but not immediately deployed (symlinked, copied, activated). Covers replacing hardcoded artifact lists with dynamic directory scanning and coupling git commits with immediate deployment steps.
 metadata:
   type: feedback
+disable-model-invocation: true
 ---
 
 ## When to use

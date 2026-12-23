@@ -3,6 +3,7 @@ name: telegram-chat-history-persistence
 description: Design and implement context continuity for a Telegram → Claude gateway. Use when the bot loses cross-session context or when choosing between transcript injection, SQLite buffering, RAG, and the memweave corpus for chat history.
 metadata:
   type: project
+disable-model-invocation: true
 ---
 
 ## When to Use

@@ -3,6 +3,7 @@ name: install-script-cp-to-symlink
 description: Use when a bash install script silently skips steps due to `cp` failing on pre-existing symlinks, or when converting copy-based installs to symlink-based for auto-propagation after `git pull`.
 metadata:
   type: feedback
+disable-model-invocation: true
 ---
 
 ## When to Use

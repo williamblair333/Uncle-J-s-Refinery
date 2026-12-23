@@ -1,6 +1,7 @@
 ---
 name: mcp-index-empty-diagnosis
 description: Diagnose and fix an MCP retrieval tool (jdocmunch, jcodemunch, jdatamunch) that is registered and running but silently returns empty results due to an unpopulated index. Also wires in preventive measures so the gap can't recur silently.
+disable-model-invocation: true
 ---
 
 ## When to use

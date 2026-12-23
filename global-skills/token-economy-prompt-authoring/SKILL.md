@@ -1,6 +1,7 @@
 ---
 name: token-economy-prompt-authoring
 description: Craft a minimal, effective system prompt to constrain Claude verbosity in plain web sessions (no harness tooling). Use when you need to paste a behavioral contract into a new Claude.ai conversation or share one for a context where superpowers/skills aren't available.
+disable-model-invocation: true
 ---
 
 ## When to use
