@@ -4,4 +4,4 @@
 
 Four questions per kind is a small sample: a low score is a reason not to send that work, a full score isn't proof.
 
-`docs/DELEGATION-CARDS.md` has the first result: Codex 23 of 24, Heretic 13 of 24, Gemini Flash 6 of 6 on the hard ones, and what to send each.
+`docs/DELEGATION-CARDS.md` has the first result: Codex 23 of 24, Heretic 13 of 24, Gemini Flash 6 of 6 on the hard ones, and what to send each. `ask_local` on this machine is Heretic too, so the Heretic card covers it.

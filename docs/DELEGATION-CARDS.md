@@ -44,4 +44,7 @@ A full score isn't proof, so still check what comes back. To measure again, run
 
 ## Not measured yet
 
-The small `ask_local` model, the stronger Gemini models and the Claude models that run through agy.
+The stronger Gemini models and the Claude models that run through agy.
+
+`ask_local` uses the same Heretic server on this machine (checked with `local_status`), so the
+Heretic card covers it. On a machine where it points at another model, measure that one.
