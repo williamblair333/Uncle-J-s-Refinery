@@ -26,9 +26,12 @@ still held to that bar as it gets built.
 
 ## Ranked: work top-down
 
-1. **Measure offload today.** Re-run `just offload`. That gives the first real number since
-   the fixes (baseline: agy 22/65 ok). Takes an hour or so. Item 3 needs it as its baseline.
-   *(ROADMAP: Offload follow-ups.)*
+1. **Cut the context used at every launch.** A new session here starts at about 70,000 tokens
+   (measured 2026-12-23), and a manager resume adds 44,000 to 68,000 more by its tenth model call,
+   mostly command output. Cheapest first: a shorter resume routine, then unused skills, then
+   rarely used MCP servers, then the memory index. William picks the cuts to skills and servers.
+   Done when both numbers are measured again and are lower, with nothing he uses lost.
+   *(Added 2026-12-23 at William's request.)*
 2. **Engineering bar: done here, now QF's.** The calibration, the rubric split and
    `just hygiene` were done on 2026-12-12 (#673, #675, #677). Per-repo fixes, tiers and the XP
    umbrella skill belong to QF Stage 4. Nothing here until QF hands a piece back.
@@ -36,6 +39,8 @@ still held to that bar as it gets built.
    speed, privacy, and accuracy measured by task type on a bench. A planner then cuts XP
    stories to fit the card. A piece that fails its check is split smaller or moved up the
    ladder (Heretic, then agy or Codex, then Claude). Build the bench first.
+   Baseline, seven days to 2026-12-22: 376 of 502 calls came back (Codex 225 of 231, agy 129 of
+   242). That counts replies, not right answers, which is why the bench comes first.
    *(research-later: XP skill, design skill and delegation, third part.)*
 4. **Local models using the Uncle J tools, Heretic first.** Give Heretic the retrieval stack
    so briefs don't have to carry everything. Then answer the long-context question: how far
