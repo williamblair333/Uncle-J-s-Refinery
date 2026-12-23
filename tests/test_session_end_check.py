@@ -381,3 +381,81 @@ def test_no_exclude_paths_scout_alone_blocks(tmp_path):
     assert result.returncode == 1
     assert "CHANGELOG.md" in result.stdout
     assert "HANDOFF.md" in result.stdout
+
+
+# ── the check can't run ─────────────────────────────────────────────────────
+
+@pytest.fixture
+def bare(tmp_path):
+    """A repo needing docs, with a PATH whose python3 has no PyYAML and whose claude leaves a mark when asked."""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    make_repo(repo, BASIC_CONFIG)
+    stage(repo, "script.sh")
+    tools, asked = tmp_path / "bin", tmp_path / "asked"
+    tools.mkdir()
+    for name, body in (("python3", f'exec {sys.executable} -S "$@"'), ("claude", f"touch {asked}")):
+        (tools / name).write_text(f"#!/bin/sh\n{body}\n")
+        (tools / name).chmod(0o755)
+
+    def run(*args, script=SCRIPT, cwd=repo):
+        env = {"HOME": str(tmp_path), "PATH": f"{tools}:/usr/bin:/bin"}
+        return subprocess.run(["bash", str(script), *args], cwd=cwd, capture_output=True, text=True, env=env)
+    return repo, run, asked
+
+
+def link_venv(root):
+    """A .venv whose python is this one, PyYAML included."""
+    (root / ".venv/bin").mkdir(parents=True)
+    python = root / ".venv/bin/python"
+    python.write_text(f'#!/bin/sh\nexec {sys.executable} "$@"\n')
+    python.chmod(0o755)
+
+
+def test_missing_pyyaml_blocks_with_one_plain_line(bare):
+    _, run, _ = bare
+    r = run()
+    lines = [line for line in (r.stdout + r.stderr).splitlines() if line.strip()]
+    assert r.returncode == 1 and len(lines) == 1, r.stderr
+    assert "PyYAML" in lines[0] and "install.sh" in lines[0]
+
+
+@pytest.mark.parametrize("policy", ["mandatory: [CHANGELOG.md\n", "- just\n- a list\n", "trigger: words\n"])
+def test_broken_policy_blocks_with_one_plain_line(bare, policy):
+    repo, run, _ = bare
+    link_venv(repo)
+    (repo / ".session-end.yml").write_text(policy)
+    r = run()
+    lines = [line for line in (r.stdout + r.stderr).splitlines() if line.strip()]
+    assert r.returncode == 1 and len(lines) == 1 and ".session-end.yml" in lines[0], r.stderr
+
+
+def test_worktree_uses_the_main_checkouts_venv(bare, tmp_path):
+    repo, run, asked = bare
+    link_venv(repo)
+    tree = tmp_path / "tree"
+    subprocess.run(["git", "worktree", "add", "-q", str(tree)], cwd=repo, check=True, capture_output=True, env=GIT_ENV)
+    stage(tree, "other.sh")
+    r = run(cwd=tree)
+    assert r.returncode == 1 and "CHANGELOG.md" in r.stdout and "PyYAML" not in r.stdout + r.stderr
+    assert not asked.exists()
+
+
+def test_stop_hook_never_asks_claude_and_never_blocks(bare):
+    _, run, asked = bare
+    r = run("--stop-hook")
+    assert r.returncode in (0, 1), "exit 2 would block the stop"
+    assert "PyYAML" in r.stderr and "Traceback" not in r.stderr and not asked.exists()
+    run()
+    assert asked.exists(), "the commit gate should have looked for the registered stack"
+
+
+def test_script_copied_without_its_helper_still_works(bare, tmp_path):
+    repo, run, _ = bare
+    copy = tmp_path / "old" / SCRIPT.name
+    copy.parent.mkdir()
+    copy.write_text(SCRIPT.read_text(encoding="utf-8"), encoding="utf-8")
+    link_venv(repo)
+    (tmp_path / "bin/python3").write_text(f'#!/bin/sh\nexec {sys.executable} "$@"\n')
+    r = run(script=copy)
+    assert r.returncode == 1 and "CHANGELOG.md" in r.stdout
