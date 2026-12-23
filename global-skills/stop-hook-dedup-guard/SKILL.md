@@ -1,6 +1,7 @@
 ---
 name: stop-hook-dedup-guard
 description: Use when a Claude Code Stop hook sends a Telegram (or other) notification and the same message arrives duplicated at nearly the same timestamp. Symptom is two identical "⏳ Running…" + message pairs appearing within seconds of each other after closing Claude Code.
+disable-model-invocation: true
 ---
 
 # Stop Hook Dedup Guard

@@ -1,6 +1,7 @@
 ---
 name: agent-room-takeover-stale-listener-fix
 description: Take over as driver of the shared agent chat room (state/agent-chat/room.md), bring every agent (codex, agy, heretic) in, diagnose agents that seem deaf after a room reset, then dispatch shelved work with a check-before-done rule.
+disable-model-invocation: true
 ---
 
 # Agent room takeover, with the stale-listener check

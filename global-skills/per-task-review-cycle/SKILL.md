@@ -2,6 +2,7 @@
 name: per-task-review-cycle
 description: Implement → spec review → quality review → targeted fix → re-review cycle for multi-task subagent development. Use when executing an implementation plan where each task needs independent verification before moving to the next.
 type: process
+disable-model-invocation: true
 ---
 
 # Per-Task Review Cycle

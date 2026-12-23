@@ -1,6 +1,7 @@
 ---
 name: agent-room-driver-takeover
 description: Take over the shared agent chat room (state/agent-chat/room.md) as driver. Announce, confirm every agent is listening and has acknowledged, diagnose agents that seem deaf after a room reset, and hand out shelved work with check-before-done gates.
+disable-model-invocation: true
 ---
 
 # Agent Room Driver Takeover

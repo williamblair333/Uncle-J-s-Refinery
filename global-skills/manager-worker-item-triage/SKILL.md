@@ -1,6 +1,7 @@
 ---
 name: manager-worker-item-triage
 description: Manager session resumes, re-arms its watchers, triages the worker's reported items (fix with a pinning test, park as a requirement, or keep on the human), holds risky script revisions until a failure cause is known, self-checks its own claims against the log, and restates the one pending human command in full every turn.
+disable-model-invocation: true
 ---
 
 # Manager: triage worker items and keep the human's one ask visible

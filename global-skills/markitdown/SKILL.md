@@ -7,6 +7,7 @@ metadata:
   version: "2.5"
   last-reviewed: "2026-10-01"
   skill-author: K-Dense Inc.
+disable-model-invocation: true
 ---
 
 # MarkItDown

@@ -1,6 +1,7 @@
 ---
 name: vintage-pulp-fantasy-style
 description: "Use when writing an image-generation prompt (Midjourney, Stable Diffusion, Flux, DALL-E) for art in the style of 1980s classic fantasy oil painting, pulp illustration, or old tabletop RPG rulebook art — \"make it look like an old D&D book\", \"vintage fantasy painting\", \"pulp cover style\"."
+disable-model-invocation: true
 ---
 
 # Vintage Pulp & Classic Fantasy Oil Painting Style

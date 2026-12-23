@@ -1,6 +1,7 @@
 ---
 name: manager-worker-pr-supervision
 description: Supervise a worker Claude session from a manager session. Set up a mutual watch, review the worker's PR yourself, send it back with fixes, then merge on CI-green for the exact head commit. Hand the human only the sudo line and the decisions that are theirs.
+disable-model-invocation: true
 ---
 
 # Manager–Worker PR Supervision

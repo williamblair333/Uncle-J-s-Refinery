@@ -1,6 +1,7 @@
 ---
 name: agent-room-takeover-and-dispatch
 description: Take over as driver of the multi-agent chat room (state/agent-chat), bring every agent (codex, agy, heretic) online, diagnose agents that seem deaf after a room reset, then hand out shelved BACKLOG items with a check-before-done rule.
+disable-model-invocation: true
 ---
 
 # Agent room takeover and dispatch

@@ -1,6 +1,7 @@
 ---
 name: pin-upstream-gpu-tool
 description: Add an upstream GPU tool (e.g. a trainer like ai-toolkit) to the stack as a pinned Docker service with a template config, wrapper script, just recipe and docs. Use when integrating a third-party repo that needs the shared GPU.
+disable-model-invocation: true
 ---
 
 # Pin and wrap an upstream GPU tool

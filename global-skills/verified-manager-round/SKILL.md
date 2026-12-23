@@ -1,6 +1,7 @@
 ---
 name: verified-manager-round
 description: Run a manager round over worker sessions and delegate helpers (Codex, agy, Heretic). Check every claim yourself before you report it, and say who said what. Use it when you take over a manager session, review a worker PR, or report a merge or break-glass result.
+disable-model-invocation: true
 ---
 
 # Verified Manager Round

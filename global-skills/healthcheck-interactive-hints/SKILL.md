@@ -1,6 +1,7 @@
 ---
 name: healthcheck-interactive-hints
 description: Use when a shell healthcheck script uses hint() functions to point users at fix commands, and those commands silently fail or require a separate manual step, or when you want users to be prompted to run the fix immediately after a failure is reported.
+disable-model-invocation: true
 ---
 
 # Healthcheck Interactive Hints

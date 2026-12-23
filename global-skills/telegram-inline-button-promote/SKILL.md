@@ -1,6 +1,7 @@
 ---
 name: telegram-inline-button-promote
 description: Wire up a Telegram inline keyboard button in a polling bot — add button to outbound notification, subscribe to callback_query updates, answer the callback, and collapse a multi-step confirm flow into a single button press.
+disable-model-invocation: true
 ---
 
 ## When to use

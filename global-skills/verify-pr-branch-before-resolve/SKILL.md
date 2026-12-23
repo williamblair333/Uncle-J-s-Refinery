@@ -3,6 +3,7 @@ name: verify-pr-branch-before-resolve
 description: Before resolving a PR's merge conflicts, verify which branch the PR actually targets — avoids wasted work on the wrong branch
 metadata:
   type: feedback
+disable-model-invocation: true
 ---
 
 Use before any merge-conflict resolution where you aren't 100% certain which local branch corresponds to the open PR.

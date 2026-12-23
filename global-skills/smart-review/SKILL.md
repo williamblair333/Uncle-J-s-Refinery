@@ -9,6 +9,7 @@ prerequisites:
   commands: [git, gh]
   skills: []
 related_skills: [adversarial-review, pre-mortem, prior-art-check]
+disable-model-invocation: true
 ---
 
 # Smart Review — Auto-Classifying Router

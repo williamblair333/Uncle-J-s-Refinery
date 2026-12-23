@@ -1,6 +1,7 @@
 ---
 name: patch-upstream-hook-durably
 description: Make a local fix to a hook or script owned by an upstream installer (e.g. claude-guardrails scan-commit.sh) survive reinstalls. Use an idempotent repo fix script with --check, wire it into the install script, and test against an upstream baseline.
+disable-model-invocation: true
 ---
 
 # Patch an upstream-owned hook durably
