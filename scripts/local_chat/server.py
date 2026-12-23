@@ -16,8 +16,9 @@ state/local_chat/, one file per conversation. Backends:
 Claude and agy get the conversation as one transcript prompt, so any of them can pick
 up where another left off.
 
-"Search the web" queries SearXNG (SEARXNG_URL, default http://127.0.0.1:8086, JSON format
-enabled) with your message, fetches the text of the top PAGE_FETCH result pages (public
+"Search the web" queries SearXNG (SEARXNG_URL, default https://search.home.arpa, the house
+search page with Exa behind it; JSON format enabled; this host must trust the house root
+certificate, or set SSL_CERT_FILE) with your message, fetches the text of the top PAGE_FETCH result pages (public
 addresses only, redirects re-checked), and hands snippets plus page text to whichever
 backend answers.
 
@@ -59,7 +60,7 @@ CHATS = ROOT / "state" / "local_chat"
 COMPOSE_FILE = str(ROOT / "docker" / "llama-heretic" / "compose.yaml")
 COMPOSE = ["docker", "compose", "-f", COMPOSE_FILE]
 LLAMA_URL = os.environ.get("ASK_LOCAL_URL", "http://127.0.0.1:8090").rstrip("/")
-SEARX_URL = os.environ.get("SEARXNG_URL", "http://127.0.0.1:8086").rstrip("/")
+SEARX_URL = os.environ.get("SEARXNG_URL", "https://search.home.arpa").rstrip("/")
 SEARCH_RESULTS = 5
 PAGE_FETCH = 3            # result pages whose text is fetched
 PAGE_CHARS = 2500         # text kept per page

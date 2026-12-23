@@ -11,7 +11,7 @@ SERVER = REPO / "scripts" / "local_chat" / "server.py"
 
 
 def _load(monkeypatch, **env):
-    for k in ("CHAT_MAX_TOKENS", "CHAT_TIMEOUT"):
+    for k in ("CHAT_MAX_TOKENS", "CHAT_TIMEOUT", "SEARXNG_URL"):
         monkeypatch.delenv(k, raising=False)
     for k, v in env.items():
         monkeypatch.setenv(k, v)
@@ -59,3 +59,8 @@ def test_bad_value_fails_at_start():
     p = subprocess.run([sys.executable, "-c", f"import runpy; runpy.run_path({str(SERVER)!r})"],
                        env=env, capture_output=True, text=True, cwd=SERVER.parent)
     assert p.returncode != 0 and "ValueError" in p.stderr
+
+
+def test_search_goes_to_the_house_page_unless_overridden(monkeypatch):
+    assert _load(monkeypatch).SEARX_URL == "https://search.home.arpa"
+    assert _load(monkeypatch, SEARXNG_URL="http://127.0.0.1:8086/").SEARX_URL == "http://127.0.0.1:8086"
