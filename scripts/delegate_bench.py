@@ -12,7 +12,8 @@ attempts for current case hashes. Median seconds covers all backend calls.
 
 Read the result with care: four cases per kind is a small sample. 4/4 doesn't prove a
 model reliable; 0/4 or 1/4 is a good reason not to send it that kind of work. no_reply
-is about availability, never about ability. Use --repeat to see how steady an answer is.
+is about availability, never about ability. format counts right answers wrapped in text
+the prompt told the model to leave out: right, but a script must unwrap them. Use --repeat to see how steady an answer is.
 Run the two local models in separate commands: both loaded at once can fill the RAM.
 """
 from __future__ import annotations
@@ -141,7 +142,14 @@ def score(case, reply):
     check = case["check"]
     if check["type"] == "python":
         return check_python(reply, check["asserts"])
-    return ("pass" if matches(check, reply) else "fail"), ""
+    if matches(check, reply):
+        return "pass", ""
+    if check["type"] != "answer":
+        # The last fenced block: right content inside prose the prompt told the model to leave out.
+        blocks = re.findall(r"\x60{3}(?:json)?\s*\n(.*?)\x60{3}", reply, re.S | re.I)
+        if blocks and matches(check, blocks[-1]):
+            return "format", ""
+    return "fail", ""
 
 
 def ask(model, prompt):
@@ -213,9 +221,11 @@ def summarize(rows):
         groups[r["model"], r["kind"], r["level"]].append(r)
     for (model, kind, level), group in sorted(groups.items()):
         counts = Counter(r["outcome"] for r in group)
-        n = counts["pass"] + counts["fail"]
-        yield dict(model=model, kind=kind, level=level, passed=counts["pass"], n=n,
-                   accuracy=counts["pass"] / n if n else None, no_reply=counts["no_reply"],
+        right = counts["pass"] + counts["format"]
+        n = right + counts["fail"]
+        yield dict(model=model, kind=kind, level=level, right=right, n=n,
+                   accuracy=right / n if n else None, format=counts["format"],
+                   no_reply=counts["no_reply"],
                    median_seconds=statistics.median(r["seconds"] for r in group))
 
 
@@ -247,13 +257,16 @@ def main(argv=None):
         return int(bool(failures))
     if not a.report and not a.model:
         ap.error("provide --model to send prompts")
-    hashes = {c["id"]: c["hash"] for c in cases}
+    by_id = {c["id"]: c for c in cases}
     rows = []
     if RESULTS.exists():
         with RESULTS.open() as stream:
             for line in stream:
                 r = json.loads(line)
-                if hashes.get(r["id"]) == r["case_hash"] and (not a.model or r["model"] in a.model):
+                case = by_id.get(r["id"])
+                if case and case["hash"] == r["case_hash"] and (not a.model or r["model"] in a.model):
+                    if r["outcome"] != "no_reply" and case["check"]["type"] != "python":
+                        r["outcome"] = score(case, r["reply"])[0]  # old replies follow today's rules
                     rows.append(r)
     if not a.report:
         run(dict.fromkeys(a.model), cases, rows, a.repeat, a.redo)
@@ -261,11 +274,11 @@ def main(argv=None):
     if a.json:
         print(json.dumps(table))
     else:
-        print("model                kind       level pass/n accuracy no_reply median_s")
+        print("model                kind       level right/n accuracy format no_reply median_s")
         for r in table:
             rate = "-" if not r["n"] else f"{r['accuracy']:.1%}"
-            print("{model:<20} {kind:<10} {level:>5} {passed:>4}/{n:<3} ".format(**r)
-                  + f"{rate:>7} {r['no_reply']:>8} {r['median_seconds']:>8.2f}")
+            print("{model:<20} {kind:<10} {level:>5} {right:>5}/{n:<3} ".format(**r)
+                  + f"{rate:>7} {r['format']:>6} {r['no_reply']:>8} {r['median_seconds']:>8.2f}")
     return 0
 
 

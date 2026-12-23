@@ -168,3 +168,13 @@ def test_answer_beside_a_refused_tool_call_is_scored():
             row = bench.attempt("gemini", case)
         assert row["outcome"] == expected
         assert row["error"] == error
+
+
+def test_right_answer_in_prose_is_format_not_fail():
+    case = next(c for c in bench.load_cases() if c["id"] == "crates")
+    fence = "`" * 3
+    good, bad = (f"Working...\n{fence}json\n{case[k]}\n{fence}\n" for k in ("good", "bad"))
+    assert bench.score(case, good)[0] == "format"
+    assert bench.score(case, bad)[0] == "fail"
+    (summary,) = bench.summarize([dict(model="m", kind="extract", level=1, outcome="format", seconds=1)])
+    assert (summary["right"], summary["n"], summary["format"]) == (1, 1, 1)
