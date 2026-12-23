@@ -60,16 +60,12 @@ still held to that bar as it gets built.
 6. **Finish the SearXNG move to Autark.** The workstation's SearXNG is blocked by most
    engines. The Autark instance is live; the chat page, its CA and one prompt line still
    point at the old one. *(ROADMAP: SearXNG is blocked from this IP.)*
-7. **Tool-catalog reminder, measured first.** Count in transcripts how often a session wrote
-   a new script when a catalog tool already did the job. Build the once-per-session
-   reminder only if that count says so. *(ROADMAP: Search the tool catalog.)*
-8. **Hallucination watcher for the digest.** Its trigger has fired: the weekly digest exists.
+7. **Hallucination watcher for the digest.** Its trigger has fired: the weekly digest exists.
    Start with exact string checks and no model. Every number, name and URL in a summary must
    appear in the source. *(research-later.)*
-9. **GEPA on one hook.** Evolve one hook's wording on half the hook labels and score it on
-   the other half. Comes after item 7, which tells us which hooks earn their place.
-   *(research-later: LLM-driven evolution, the non-game half.)*
-10. **Small guard and test fixes.** Use these as filler work, or hand them to a QF worker:
+8. **GEPA on one hook.** Evolve one hook's wording on half the hook labels and score it on
+   the other half. *(research-later: LLM-driven evolution, the non-game half.)*
+9. **Small guard and test fixes.** Use these as filler work, or hand them to a QF worker:
     session-edit-guard's `/tmp` false positive, the dma64-only delete-guard test failure,
     surface-write-guard not seeing shell variables, and a search-count cap for agy web
     sweeps. Two more were found 2026-12-12: the push-runs-tests gate treats `git push --delete`
@@ -77,17 +73,17 @@ still held to that bar as it gets built.
     feat/repo-hygiene), and `gitea_pr.py merge-when-ready` waits silently on a PR whose CI has
     already failed instead of exiting with the failure. *(ROADMAP, four items; the last two are
     from this session.)*
-11. **Skills across projects.** After the QF Stage 4 skill inventory decides which skills
+10. **Skills across projects.** After the QF Stage 4 skill inventory decides which skills
     survive. Prefer looking skills up on demand to loading every project's skills
     everywhere, because each loaded skill costs context in every session.
     *(ROADMAP: Projects reach each other's skills.)*
-12. **Better image models.** Rank it higher when a book project next needs images.
+11. **Better image models.** Rank it higher when a book project next needs images.
     *(research-later.)*
-13. **Thinking chain: meta-question rate.** The outcome metric that STANDARDS.md ranks #2.
+12. **Thinking chain: meta-question rate.** The outcome metric that STANDARDS.md ranks #2.
     *(ROADMAP: Thinking chain.)*
-14. **vectorfall and Manifold-Augmented Graph Embedding.** Judge them only against the
+13. **vectorfall and Manifold-Augmented Graph Embedding.** Judge them only against the
     recall bench numbers. Low priority. *(research-later.)*
-15. **A local model sized to each install.** Opt-in step in the installer that shortlists a
+14. **A local model sized to each install.** Opt-in step in the installer that shortlists a
     model for the machine (llmfit or whichllm), measures it with llama-bench, and installs it
     on approval. Research only for now (William 12-18: no tokens this week). Builds on items
     3 and 4. *(research-later.)*
