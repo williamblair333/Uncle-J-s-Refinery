@@ -118,7 +118,7 @@ print({token!r})
 def matches(check, reply):
     if check["type"] == "answer":
         last = reply.strip().splitlines()[-1] if reply.strip() else ""
-        last = last.replace("*", "").replace("`", "").strip()  # bold is still the right answer
+        last = last.replace("*", "").replace("`", "").lstrip("#").strip()  # bold or a heading is still right
         return last in {"ANSWER: " + x for x in [check["expected"], *check.get("accepted", [])]}
     try:
         data = json.loads(unfence(reply, "json"))
@@ -141,7 +141,13 @@ def matches(check, reply):
 def score(case, reply):
     check = case["check"]
     if check["type"] == "python":
-        return check_python(reply, check["asserts"])
+        outcome, error = check_python(reply, check["asserts"])
+        blocks = re.findall(r"\x60{3}(?:python|py)?\s*\n(.*?)\x60{3}", reply, re.S | re.I)
+        if outcome == "fail" and blocks and len(unfence(reply, "python|py")) == len(reply.strip()):
+            # Prose around the code: the longest fenced block is the function it was asked for.
+            if check_python(max(blocks, key=len), check["asserts"])[0] == "pass":
+                return "format", ""
+        return outcome, error
     if matches(check, reply):
         return "pass", ""
     if check["type"] != "answer":
@@ -265,8 +271,10 @@ def main(argv=None):
                 r = json.loads(line)
                 case = by_id.get(r["id"])
                 if case and case["hash"] == r["case_hash"] and (not a.model or r["model"] in a.model):
-                    if r["outcome"] != "no_reply" and case["check"]["type"] != "python":
-                        r["outcome"] = score(case, r["reply"])[0]  # old replies follow today's rules
+                    if r["outcome"] != "no_reply":
+                        fresh = score(case, r["reply"])[0]  # old replies follow today's rules
+                        if fresh != "no_reply":  # no sandbox here: keep what the first run found
+                            r["outcome"] = fresh
                     rows.append(r)
     if not a.report:
         run(dict.fromkeys(a.model), cases, rows, a.repeat, a.redo)

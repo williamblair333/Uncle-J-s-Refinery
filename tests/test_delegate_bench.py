@@ -157,6 +157,19 @@ def test_bold_answer_line_passes_and_wrong_one_fails():
     assert bench.matches(check, "work\n**ANSWER: 72**")
     assert not bench.matches(check, "work\n**ANSWER: 71**")
     assert not bench.matches(check, "ANSWER: 72\nor maybe not")
+    assert bench.matches(check, "work\n## ANSWER: 72")
+
+
+def test_code_inside_prose_is_format_and_wrong_code_still_fails():
+    case = next(c for c in bench.load_cases() if c["id"] == "runs")
+    if bench.score(case, case["good"])[0] == "no_reply":
+        import pytest
+        pytest.skip("bubblewrap can't run here")
+    fence = "`" * 3
+    good, bad = (f"Here it is:\n{fence}python\n{bench.unfence(case[k], 'python|py')}\n{fence}\nIt groups characters."
+                 for k in ("good", "bad"))
+    assert bench.score(case, good)[0] == "format"
+    assert bench.score(case, bad)[0] == "fail"
 
 
 def test_answer_beside_a_refused_tool_call_is_scored():
