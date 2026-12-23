@@ -22,7 +22,8 @@ worktrees of this repo are gated; nested clones and other repos are not).
 
 Policy (mandatory list, trigger.file_types) comes from the target's
 .session-end.yml — the same file session-end-check.sh reads — so the two gates
-cannot drift apart again.
+cannot drift apart again. No such file means no policy: allow. A policy that can't be
+checked (PyYAML missing, file unreadable or malformed) blocks and says why.
 """
 from __future__ import annotations
 
@@ -203,15 +204,32 @@ def common_dir(path: str) -> str | None:
     return os.path.realpath(out) if out else None
 
 
+class PolicyUncheckable(Exception):
+    """There is a policy but it can't be applied; the message is the block reason."""
+
+
 def _load_policy(toplevel: str) -> tuple[list[str], list[str]] | None:
+    """(mandatory docs, trigger file types), or None when the repo has no policy file."""
+    try:
+        with open(os.path.join(toplevel, ".session-end.yml"), encoding="utf-8") as fh:
+            text = fh.read()
+    except FileNotFoundError:
+        return None
+    except (OSError, UnicodeDecodeError) as exc:
+        raise PolicyUncheckable("Commit blocked - .session-end.yml can't be read "
+                                f"({type(exc).__name__}). Fix the file and commit again.") from exc
     try:
         import yaml  # noqa: PLC0415 — only needed once a commit is in scope
-        with open(os.path.join(toplevel, ".session-end.yml"), encoding="utf-8") as fh:
-            cfg = yaml.safe_load(fh) or {}
-    except Exception:
-        return None
-    types = (cfg.get("trigger") or {}).get("file_types") or []
-    return list(cfg.get("mandatory") or []), list(types)
+    except ImportError as exc:
+        raise PolicyUncheckable(f"Commit blocked - the doc gate can't run: {sys.executable} has no PyYAML. "
+                                "Run install.sh in the stack checkout, or install PyYAML for that Python.") from exc
+    try:
+        cfg = yaml.safe_load(text) or {}
+        types = (cfg.get("trigger") or {}).get("file_types") or []
+        return list(cfg.get("mandatory") or []), list(types)
+    except (yaml.YAMLError, AttributeError, TypeError) as exc:
+        raise PolicyUncheckable("Commit blocked - .session-end.yml isn't a valid policy "
+                                f"({type(exc).__name__}). Fix the file and commit again.") from exc
 
 
 def missing_docs(toplevel: str) -> list[str]:
@@ -280,17 +298,19 @@ def main() -> int:
     try:
         reason = decide(command, cwd, repo_root)
     except Exception as exc:
-        if not isinstance(command, str) or not re.search(
-                r"(^|[;&|(\s])git(\s+-C\s+\S+)*\s+commit\b", command):
+        uncheckable = isinstance(exc, PolicyUncheckable)  # only raised for a real commit
+        if not uncheckable and (not isinstance(command, str) or not re.search(
+                r"(^|[;&|(\s])git(\s+-C\s+\S+)*\s+commit\b", command)):
             return 0
         error_type = type(exc).__name__
         if os.environ.get("COMMIT_DOC_GUARD_FAIL_OPEN") == "1":
             print(f"commit_doc_guard: internal error ({error_type}), "
                   "allowed by COMMIT_DOC_GUARD_FAIL_OPEN", file=sys.stderr)
             return 0
-        reason = (f"commit_doc_guard hit an internal error ({error_type}); the commit wasn't "
-                  "checked, so it's blocked. Retry the commit; if the guard itself is broken, "
-                  "set COMMIT_DOC_GUARD_FAIL_OPEN=1 for that one command.")
+        reason = str(exc) if uncheckable else (
+            f"commit_doc_guard hit an internal error ({error_type}); the commit wasn't "
+            "checked, so it's blocked. Retry the commit; if the guard itself is broken, "
+            "set COMMIT_DOC_GUARD_FAIL_OPEN=1 for that one command.")
     if reason:
         # Deny this one tool call. {"continue": false} would end the whole turn, which is
         # how four subagents stopped mid-task on 2026-10-22 instead of fixing their docs.

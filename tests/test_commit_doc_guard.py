@@ -1,6 +1,8 @@
 """Commit guard decisions when the documentation check fails."""
 import io
 import json
+import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -69,3 +71,99 @@ def test_normal_commit_missing_docs_still_denied(tmp_path, monkeypatch):
     assert decision["permissionDecision"] == "deny"
     assert "missing docs: CHANGELOG.md" in decision["permissionDecisionReason"]
     assert result.stderr == ""
+
+
+@pytest.fixture
+def staged_repo(tmp_path, monkeypatch):
+    """A repo with a staged .py file and no policy yet; returns (repo, gate), gate() being the deny reason or None."""
+    repo = tmp_path / "repo"
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    (repo / "code.py").write_text("x = 1\n")
+    subprocess.run(["git", "add", "code.py"], cwd=repo, check=True)
+    monkeypatch.delenv("COMMIT_DOC_GUARD_FAIL_OPEN", raising=False)
+
+    def gate(*python_flags, command="git commit -m x"):
+        payload = {"tool_input": {"command": command}, "cwd": str(repo)}
+        r = subprocess.run([sys.executable, *python_flags, str(SCRIPTS / "commit_doc_guard.py")],
+                           env={**os.environ, "COMMIT_DOC_GUARD_ROOT": str(repo)},
+                           input=json.dumps(payload), text=True, capture_output=True, check=True)
+        return json.loads(r.stdout)["hookSpecificOutput"]["permissionDecisionReason"] if r.stdout else None
+    return repo, gate
+
+
+NO_PYYAML = "-S"  # python -S leaves site-packages out
+
+
+@pytest.mark.parametrize("command", ["git commit -m x", "git --no-pager commit -m x"])
+def test_missing_pyyaml_blocks_and_says_so(staged_repo, command):
+    repo, gate = staged_repo
+    (repo / ".session-end.yml").write_text("mandatory: [CHANGELOG.md]\n")
+    reason = gate(NO_PYYAML, command=command)
+    assert reason and "PyYAML" in reason and "install.sh" in reason and "\n" not in reason
+
+
+@pytest.mark.parametrize("policy", [b"mandatory: [CHANGELOG.md\n", b"- just\n- a list\n", b"trigger: words\n", b"\xff\xfe\x00"])
+def test_broken_policy_file_blocks_and_names_it(staged_repo, policy):
+    repo, gate = staged_repo
+    (repo / ".session-end.yml").write_bytes(policy)
+    reason = gate()
+    assert reason and ".session-end.yml" in reason and "\n" not in reason
+
+
+def test_no_policy_file_allows_even_without_pyyaml(staged_repo):
+    _, gate = staged_repo
+    assert gate() is None and gate(NO_PYYAML) is None
+
+
+@pytest.fixture
+def wrapper(tmp_path):
+    """A committed checkout holding the wrapper, plus a linked worktree of it; run(root) prints which python ran."""
+    main, tree, home = tmp_path / "main", tmp_path / "tree", tmp_path / "home"
+    (main / "scripts").mkdir(parents=True)
+    home.mkdir()
+    shutil.copy(SCRIPTS / "commit-doc-guard.sh", main / "scripts")
+    git = ["git", "-C", str(main), "-c", "user.name=t", "-c", "user.email=t@t"]
+    for args in (["init", "-q"], ["add", "."], ["commit", "-qm", "x"], ["worktree", "add", "-q", str(tree)]):
+        subprocess.run([*git, *args], check=True)
+
+    def fake_python(path, name):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(f"#!/bin/sh\necho {name}\n")
+        path.chmod(0o755)
+
+    fake_python(tmp_path / "bin/python3", "system")
+
+    def run(root, cwd=home, payload="git commit"):
+        return subprocess.run(["bash", str(root / "scripts/commit-doc-guard.sh")], cwd=cwd, input=payload, text=True,
+                              capture_output=True, check=True,
+                              env={"HOME": str(home), "PATH": f"{tmp_path}/bin:/usr/bin:/bin"}).stdout.strip()
+    return main, tree, home, fake_python, run
+
+
+def test_worktree_uses_the_main_checkouts_venv(wrapper):
+    main, tree, _, fake_python, run = wrapper
+    assert run(tree) == "system"
+    fake_python(main / ".venv/bin/python", "main-venv")
+    assert run(tree) == run(main) == "main-venv"
+    fake_python(tree / ".venv/bin/python", "own-venv")
+    assert run(tree) == "own-venv"
+
+
+def test_session_clone_uses_the_registered_stack_venv(wrapper, tmp_path):
+    main, tree, _, fake_python, run = wrapper
+    stack, asked = tmp_path / "stack", tmp_path / "asked"
+    claude = tmp_path / "bin/claude"
+    claude.write_text(f"#!/bin/sh\ntouch {asked}\necho '  Command: {stack}/.venv/bin/jcodemunch-mcp'\n")
+    claude.chmod(0o755)
+    assert run(main) == "system", "a registered venv that isn't there must not be used"
+    fake_python(stack / ".venv/bin/python", "stack-venv")
+    assert run(main) == run(tree) == "stack-venv"
+    asked.unlink()
+    assert run(main, payload="ls") == "system" and not asked.exists(), "the slow lookup ran for a non-commit"
+
+
+def test_a_venv_in_the_current_folder_is_never_used(wrapper, tmp_path):
+    main, _, _, fake_python, run = wrapper
+    shutil.rmtree(main / ".git")
+    fake_python(tmp_path / "elsewhere/.venv/bin/python", "planted")
+    assert run(main, cwd=tmp_path / "elsewhere") == "system"
