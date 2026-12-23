@@ -1,0 +1,94 @@
+"""scripts/delegate_plan.py: which helper gets a piece of work, and how its files are cut."""
+import json
+
+import pytest
+
+from scripts import delegate_plan as dp
+
+CARDS = {
+    "min_accuracy": 0.75, "fill": 0.5, "bytes_per_token": 3,
+    "ladder": [
+        {"model": "small", "call": "a", "window": 4000, "local": True, "web": False},
+        {"model": "big", "call": "b", "window": 40000, "local": False, "web": True},
+    ],
+    "scores": {"small": {"code": {"1": [1, 1], "2": [1, 1], "3": [0, 2]}, "classify": {"2": [1, 4]}},
+               "big": {"code": {"3": [1, 1]}, "classify": {"3": [1, 1]}}},
+}
+
+
+def pick(kind="code", level=2, sizes=(), **kw):
+    return dp.plan(CARDS, kind, level, list(sizes), window=lambda c: c["window"], **kw)
+
+
+@pytest.mark.parametrize("kw,model", [
+    ({}, "small"),
+    ({"level": 3}, "big"),                          # small got both hard ones wrong
+    ({"kind": "classify"}, "big"),
+    ({"kind": "reason"}, None),                     # nobody measured
+    ({"web": True}, "big"),
+    ({"failed": ["small"]}, "big"),
+    ({"failed": ["small", "big"]}, None),
+    ({"kind": "classify", "private": True}, None),  # never sent off the machine for being hard
+    ({"sizes": [("f", 1001)], "private": True}, None),
+    ({"sizes": [("f", 1001)]}, "big"),
+    ({"brief": 5000}, "big"),
+])
+def test_route(kw, model):
+    assert pick(**kw)["model"] == model
+
+
+def test_files_are_packed_in_order_and_none_is_lost():
+    sizes = [("a", 600), ("b", 400), ("c", 1), ("d", 1000)]
+    assert pick(sizes=sizes)["batches"] == [["a", "b"], ["c"], ["d"]]
+
+
+def test_a_hard_failure_never_counts_against_easier_work():
+    assert dp.evidence(CARDS["scores"]["small"], "code", 2)[:2] == (2, 2)
+    assert dp.evidence(CARDS["scores"]["small"], "code", 3)[:2] == (0, 2)
+
+
+def test_easy_results_alone_dont_vouch_for_harder_work():
+    assert dp.evidence({"code": {"1": [1, 1]}}, "code", 3)[1] == 0
+
+
+def test_easy_successes_dont_hide_failing_the_hard_question():
+    scores = {"reason": {"1": [1, 1], "2": [2, 2], "3": [0, 1]}}
+    assert dp.evidence(scores, "reason", 3) == (0, 1, [3])
+
+
+def test_reason_names_the_levels_it_was_measured_at():
+    assert pick(kind="classify", level=1)["skipped"][0]["why"] == "1 of 4 level 2 questions right on classify"
+
+
+def test_moving_up_keeps_every_file_even_from_an_iterator():
+    p = dp.plan(CARDS, "code", 2, iter([("a", 1500), ("b", 1)]), window=lambda c: c["window"])
+    assert (p["model"], p["batches"]) == ("big", [["a", "b"]])
+
+
+def test_a_partial_bench_run_keeps_the_other_scores(tmp_path, monkeypatch):
+    copy = tmp_path / "cards.json"
+    before = json.loads(dp.CARDS.read_text())
+    copy.write_text(dp.CARDS.read_text())
+    row = [{"model": "heretic", "kind": "code", "level": 2, "right": 7, "n": 9}]
+    monkeypatch.setattr(dp, "CARDS", copy)
+    monkeypatch.setattr(dp.subprocess, "run", lambda *a, **k: type("R", (), {"stdout": json.dumps(row)}))
+    dp.update_scores()
+    before["scores"]["heretic"]["code"]["2"] = [7, 9]
+    assert json.loads(copy.read_text()) == before
+
+
+def test_local_only_folder_forces_private(tmp_path, monkeypatch, capsys):
+    f = tmp_path / "plan.md"
+    f.write_text("x")
+    monkeypatch.setenv("DELEGATE_LOCAL_ONLY", str(tmp_path))
+    dp.main(["--kind", "review", "--level", "3", "--json", str(f)])
+    out = json.loads(capsys.readouterr().out)
+    assert out["local_only"] == str(tmp_path)
+    assert out["model"] in (None, "heretic")
+
+
+def test_shipped_cards_name_every_ladder_model_once_and_have_scores():
+    cards = json.loads(dp.CARDS.read_text())
+    names = [c["model"] for c in cards["ladder"]]
+    assert len(names) == len(set(names))
+    assert set(cards["scores"]) >= {"heretic", "codex"}

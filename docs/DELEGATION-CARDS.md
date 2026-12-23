@@ -5,15 +5,34 @@ each kind of work. That's a small sample. A low score is a good reason not to se
 A full score isn't proof, so still check what comes back. To measure again, run
 `just delegate-bench --model <name>`; `--report` shows the saved results by kind and level.
 
-| Kind of work | Codex | Heretic (local) | Gemini Flash (`gemini-4-hydrogen-medium`) |
-|---|---|---|---|
-| Pull out fields | 4 of 4 | 2 of 4 | 1 of 1 |
-| Sort into labels | 4 of 4 | 1 of 4 | 1 of 1 |
-| Find facts in a long text | 3 of 4 | 3 of 4 | 1 of 1 |
-| Write code | 4 of 4 | 2 of 4 (both hard ones failed) | 1 of 1 |
-| Review code | 4 of 4 | 2 of 4 | 1 of 1 |
-| Reasoning | 4 of 4 | 3 of 4 | 1 of 1 |
-| **All** | **23 of 24** | **13 of 24** | **6 of 6, one hard question per kind** |
+| Kind of work | Codex | Heretic (local) | Gemini Flash (`gemini-4-hydrogen-medium`) | Gemini Neon (`gemini-4-neon-high`) |
+|---|---|---|---|---|
+| Pull out fields | 4 of 4 | 2 of 4 | 1 of 1 | 1 of 1 |
+| Sort into labels | 4 of 4 | 1 of 4 | 1 of 1 | 1 of 1 |
+| Find facts in a long text | 3 of 4 | 3 of 4 | 1 of 1 | 1 of 1 |
+| Write code | 4 of 4 | 2 of 4 (both hard ones failed) | 1 of 1 | 1 of 1 |
+| Review code | 4 of 4 | 2 of 4 | 1 of 1 | 1 of 1 |
+| Reasoning | 4 of 4 | 3 of 4 | 1 of 1 | 1 of 1 |
+| **All** | **23 of 24** | **13 of 24** | **6 of 6, one hard question per kind** | **6 of 6, the same six questions** |
+
+## Let the planner pick
+
+`just delegate-plan --kind review --level 3 src/a.py` reads the scores above and says which model
+to use, why the ones before it were passed over, and how to group the files so each piece fits.
+It asks no model anything. It tries Heretic first, then Gemini, then Codex, and skips a model that:
+
+- got fewer than three in four right on that kind of work, at the level you asked for or
+  counting the easier levels too, or was never measured on it
+- would take private work off this machine
+- can't browse, when you add `--web`
+- has no room for one of the files
+
+When an answer fails your check, cut the piece smaller, or run it again with `--failed heretic` to
+move up. If nothing fits it says so, and you do the work yourself.
+
+The limits are in `config/delegate-cards.json`. Heretic's window is read live. The 120,000 tokens
+for the cloud models is a limit we chose, not one we measured. After a new bench run,
+`just delegate-plan --update-scores` copies the results in.
 
 ## Codex
 
@@ -42,9 +61,15 @@ A full score isn't proof, so still check what comes back. To measure again, run
 - **Limits:** paced to 12 starts an hour.
 - **Privacy:** leaves the machine. It refuses in local-only projects.
 
+## Gemini Neon
+
+- **Send it:** what Gemini Flash got wrong. On these six questions it was no better than Flash,
+  and slower on four of them: the hard reasoning question took about 5 minutes against 19 seconds.
+- **Watch for, limits, privacy:** as for Gemini Flash. Both share the 12 starts an hour.
+
 ## Not measured yet
 
-The stronger Gemini models and the Claude models that run through agy.
+The other Gemini models (`gemini-4-argon-high`, `gemini-4-neon-medium`, `gemini-4-hydrogen-high` and `-low`) and the Claude models that run through agy.
 
 `ask_local` uses the same Heretic server on this machine (checked with `local_status`), so the
 Heretic card covers it. On a machine where it points at another model, measure that one.
