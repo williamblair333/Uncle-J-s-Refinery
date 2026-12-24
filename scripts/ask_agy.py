@@ -76,6 +76,7 @@ def agy_env() -> dict:
     """agy's environment: the shims first on PATH, so habitual commands run sandboxed."""
     env = dict(os.environ)
     env.pop("AGY_SURFACE_CLEAR", None)
+    env.pop("AGY_JOB_READONLY", None)
     env["PATH"] = f"{SHIMS}{os.pathsep}{env.get('PATH', '')}"
     return env
 
@@ -550,8 +551,14 @@ def _ask(prompt: str, agy_bin: str = None, cwd: str = None, edits: bool = False,
     if not agy_bin:  # jailed (below): /tmp is wiped when the job ends, so name a folder that isn't
         scratch = scratch_dir(cwd)
         env["AGY_SCRATCH"] = str(scratch)
-        prompt = (f"Put throwaway scripts and notes in {scratch} (it is kept after the job; /tmp is not). "
-                  f"Give them names that say what they are.\n\n{prompt}")
+        if edits:
+            prompt = (f"Put throwaway scripts and notes in {scratch} (it is kept after the job; /tmp is not). "
+                      f"Give them names that say what they are.\n\n{prompt}")
+        else:  # agy_file_guard refuses script files in the scratch folder without clearance (q124)
+            env["AGY_JOB_READONLY"] = "1"
+            prompt = (f"This job is read-only: commands can't change the repo. To check something with code, save "
+                      f"a script in /tmp with your file tool and run it, such as python3 /tmp/check.py. Put notes "
+                      f"in {scratch}; it is kept after the job, /tmp is not.\n\n{prompt}")
     cmd = [resolved, "-p", prompt, "--output-format", "stream-json", "--print-timeout", f"{timeout}s"]
     if edits:
         cmd += ["--mode", "accept-edits"]
