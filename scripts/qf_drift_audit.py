@@ -990,7 +990,9 @@ def main():
             try:
                 (state_dir() / "alerted-findings.txt").unlink(missing_ok=True)
             except OSError:
-                pass
+                report.append("alerted-findings state could not be cleared")
+                result = "FAIL"
+                errors = 1
 
     try:
         LOG.parent.mkdir(exist_ok=True)
