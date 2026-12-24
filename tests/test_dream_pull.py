@@ -12,9 +12,8 @@ import pytest
 
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts/dream-pull.sh"
-TODAY = date.today()
-DREAM = f"dream-{TODAY}.md"
-HELD = f"held-{TODAY}T0000.md"
+# The pull fixture sets these for each test: a value read at load goes stale at midnight.
+TODAY = DREAM = HELD = None
 REFUSAL = "dream-pull: refused {} entries; see state/dream-pull.log"
 
 
@@ -67,8 +66,17 @@ class Pull:
         return result.stderr if status else result.stdout
 
 
+def dated(name):
+    """Fill in a parametrized filename; parameters are built at load, before the date is read."""
+    return name.format(today=TODAY, tomorrow=TODAY + timedelta(days=1))
+
+
 @pytest.fixture
 def pull(tmp_path):
+    global TODAY, DREAM, HELD
+    TODAY = date.today()
+    DREAM = f"dream-{TODAY}.md"
+    HELD = f"held-{TODAY}T0000.md"
     return Pull(tmp_path)
 
 
@@ -123,15 +131,16 @@ def test_pull_and_idempotence(pull):
 @pytest.mark.parametrize(
     "kind, name, reason",
     [
-        ("symlink", HELD, "regular file"),
-        ("directory", HELD, "regular file"),
-        ("fifo", HELD, "regular file"),
-        ("file", f"held-{TODAY}T08:20.md", "unexpected filename"),
-        ("file", f"{HELD}.bak", "unexpected filename"),
-        ("file", HELD, "exceeds 4 bytes"),
+        ("symlink", "held-{today}T0000.md", "regular file"),
+        ("directory", "held-{today}T0000.md", "regular file"),
+        ("fifo", "held-{today}T0000.md", "regular file"),
+        ("file", "held-{today}T08:20.md", "unexpected filename"),
+        ("file", "held-{today}T0000.md.bak", "unexpected filename"),
+        ("file", "held-{today}T0000.md", "exceeds 4 bytes"),
     ],
 )
 def test_refusal_alerts_and_keeps_copying(pull, kind, name, reason):
+    name = dated(name)
     good = pull.dreams / DREAM
     good.write_bytes(b"good")
     other_held = "held-" + str(TODAY - timedelta(days=1)) + "T0820.md"
@@ -352,12 +361,13 @@ def test_run_budget_counts_destination_writes(pull, kind):
     [
         "dream-2025-02-29.md",
         "held-2025-02-29T0000.md",
-        f"held-{TODAY}T2460.md",
-        f"dream-{TODAY + timedelta(days=1)}.md",
-        f"held-{TODAY + timedelta(days=1)}T0000.md",
+        "held-{today}T2460.md",
+        "dream-{tomorrow}.md",
+        "held-{tomorrow}T0000.md",
     ],
 )
 def test_invalid_or_future_name(pull, name):
+    name = dated(name)
     (pull.dreams / DREAM).write_text("dream")
     directory, destination = (pull.dreams, pull.out) if name.startswith("dream") else (
         pull.held, pull.pending
