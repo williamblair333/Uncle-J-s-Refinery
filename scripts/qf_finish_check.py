@@ -10,7 +10,8 @@ Reads review/quality-framework/FINISH-PLAN.md and prints:
 Plan rows are markdown table rows whose first cell is a day: `| 12-17 | step | unblocks |`
 (MM-DD or YYYY-MM-DD). A row counts as done when it contains DONE, a check mark or
 strikethrough. Exit 1 when anything is MISSING, STALE or OVERDUE, else 0.
---hook: print nothing when the plan's folder doesn't exist (a host without QF), and always exit 0.
+A line starting `FINISHED YYYY-MM-DD` (bold is fine) ends the plan: its age no longer matters, but undone rows still count.
+--hook: print nothing when the plan's folder doesn't exist (a host without QF) or the plan is finished, and always exit 0.
 """
 from __future__ import annotations
 
@@ -26,6 +27,8 @@ STALE_HOURS = 24
 DAY_RE = re.compile(r"^(?:(\d{4})-)?(\d{2})-(\d{2})$")
 # Upper-case DONE only, so step text like "once MC is done" is not a mark; "NOT DONE" is not done.
 DONE_RE = re.compile(r"(?<!NOT )\bDONE\b|✅|✓|~~|\[[xX]\]")
+FINISHED_LINE = "QF FINISH-PLAN finished"
+FINISHED_RE = re.compile(r"^(?:\*\*)?FINISHED (\d{4}-\d{2}-\d{2})\b", re.M)
 
 
 def _row_date(cell: str, today: dt.date) -> dt.date | None:
@@ -69,11 +72,13 @@ def check(plan: Path, today: dt.date, now: float) -> tuple[list[str], bool]:
     if not plan.exists():
         return [f"QF FINISH-PLAN MISSING: {plan} (write the dated critical path before other work)"], True
     lines, bad = [], False
+    text = plan.read_text(encoding="utf-8", errors="replace")
+    finished = FINISHED_RE.search(text)
     age_h = (now - plan.stat().st_mtime) / 3600
-    if age_h > STALE_HOURS:
+    if age_h > STALE_HOURS and not finished:
         lines.append(f"QF FINISH-PLAN STALE: last edited {age_h:.0f} h ago (>{STALE_HOURS} h); rewrite it")
         bad = True
-    rows = parse_rows(plan.read_text(encoding="utf-8", errors="replace"), today)
+    rows = parse_rows(text, today)
     for day, step, done in rows:
         if day < today and not done:
             lines.append(f"QF FINISH-PLAN OVERDUE: {day:%m-%d} {step} (not marked DONE)")
@@ -86,6 +91,9 @@ def check(plan: Path, today: dt.date, now: float) -> tuple[list[str], bool]:
         future = sorted(((d, s) for d, s, done in rows if d > today and not done), key=lambda r: r[0])
         if future:
             lines.append(f"QF FINISH-PLAN NEXT: {future[0][0]:%m-%d} {future[0][1]} (no William step today)")
+        elif finished:
+            if not lines:
+                lines.append(f"{FINISHED_LINE} {finished.group(1)}")
         else:
             lines.append("QF FINISH-PLAN: no undone rows dated today or later; add the next dated steps")
     return lines, bad
@@ -103,6 +111,8 @@ def main(argv: list[str] | None = None) -> int:
         lines, bad = check(a.plan, a.today or dt.date.today(), time.time())
     except OSError as e:  # a directory, unreadable file or vanished path: report, never break a hook
         lines, bad = [f"QF FINISH-PLAN UNREADABLE: {a.plan} ({e.__class__.__name__})"], True
+    if a.hook and lines[0].startswith(FINISHED_LINE):
+        return 0
     print("\n".join(lines))
     return 0 if a.hook else int(bad)
 

@@ -157,3 +157,33 @@ def test_hook_mode_never_fails_the_hook(tmp_path):
     r = run(tmp_path / "qf" / "FINISH-PLAN.md", extra=("--hook",))
     assert r.returncode == 0
     assert "MISSING" in r.stdout
+
+
+FINISHED = "# QF finish plan\n\n**FINISHED 2026-12-22: signed by William.**\n\n| day | step |\n|---|---|\n| 12-15 | old step DONE |\n"
+
+
+def test_a_finished_plan_is_quiet_in_the_hook_however_old(tmp_path):
+    p = tmp_path / "FINISH-PLAN.md"
+    p.write_text(FINISHED)
+    r = run(p, today="2027-01-20", age_h=700, extra=("--hook",))
+    assert (r.returncode, r.stdout, r.stderr) == (0, "", "")
+
+
+def test_a_finished_plan_says_so_in_the_terminal(tmp_path):
+    p = tmp_path / "FINISH-PLAN.md"
+    p.write_text(FINISHED)
+    r = run(p, today="2027-01-20", age_h=700)
+    assert r.returncode == 0 and "finished 2026-12-22" in r.stdout and "STALE" not in r.stdout
+
+
+def test_a_row_added_after_finishing_is_still_reported(tmp_path):
+    p = tmp_path / "FINISH-PLAN.md"
+    p.write_text(FINISHED + "| 12-23 | reopened step |\n")
+    assert "OVERDUE: 12-23 reopened step" in run(p, today="2026-12-24", extra=("--hook",)).stdout
+    assert "TODAY (William): 12-23 reopened step" in run(p, today="2026-12-23", extra=("--hook",)).stdout
+
+
+def test_the_word_finished_elsewhere_does_not_count(tmp_path):
+    p = tmp_path / "FINISH-PLAN.md"
+    p.write_text(PLAN + "\nStage 1 was FINISHED 2026-12-10. NOT FINISHED yet overall.\nFINISHED soon\n")
+    assert "STALE" in run(p, age_h=30).stdout
