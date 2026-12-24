@@ -69,7 +69,7 @@ for the cloud models is a limit we chose, not one we measured. After a new bench
 
 ## Not measured yet
 
-The other Gemini models (`gemini-4-argon-high`, `gemini-4-neon-medium`, `gemini-4-hydrogen-high` and `-low`) and the Claude models that run through agy.
+The other Gemini models (`gemini-4-neon-medium`, `gemini-4-hydrogen-high` and `-low`) and the Claude models that run through agy.
 
 `ask_local` uses the same Heretic server on this machine (checked with `local_status`), so the
 Heretic card covers it. On a machine where it points at another model, measure that one.

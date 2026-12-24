@@ -1,3 +1,3 @@
-## 2026-12-24: retired Gemini model name
+## 2026-12-24: retired Gemini model names
 
-- `gemini-4-argon-high` is gone from agy. Projects that pass it, such as mtw2, need another name from `agy models`; leaving `model=` out also works.
+- The routing policy was the last place that told sessions to pass an Argon name. Projects that pin one (mtw2) still have to switch: take a name from `agy models`, or leave `model=` out.

@@ -65,7 +65,7 @@ Fails only as `{"error": ...}`; calls are logged to `state/ask_local.jsonl` with
 <!-- claude-only -->
 ### Delegate by default — Claude tokens are the scarce resource
 **delegate** (`scripts/delegate/server.py`, user scope) offloads work off Claude:
-`ask_agy` (Antigravity, Gemini Flash by default, Google AI Pro quota), `ask_heretic` (local
+`ask_agy` (Antigravity, Gemini Hydrogen by default, Google AI Pro quota), `ask_heretic` (local
 llama-server on :8090), `ask_openai` (any OpenAI-compatible API; `not_configured` until a key is
 set), `make_image` / `make_video` / `speak` (ComfyUI, Chatterbox). `delegate_status` says what's up.
 - **Default to delegating** research sweeps, first drafts, bulk summaries, file reviews, test
@@ -77,7 +77,7 @@ set), `make_image` / `make_video` / `speak` (ComfyUI, Chatterbox). `delegate_sta
 - `ask_agy` and `ask_openai` refuse with `error: local_only` when the project, or a path in the
   prompt, is under `config/delegate-local-only.txt` (anatomy-lab, plus secret files such as
   mtw2's env file and gitea's `stack.env`). Use `ask_heretic` there. Pass `model=` when the
-  project wants something other than Flash; take the name from `agy models` (Argon is gone since 12-24).
+  project wants another model; take the name from `agy models` (old Flash and Argon names are refused).
 - AI Pro quota is unpublished (5-hour window plus a weekly cap). A zero-token `status ERROR` is
   an expired login or exhausted quota — fall back to `ask_heretic`, then to doing it yourself,
   and say so. Calls are logged to `state/delegate.jsonl` (no content).
