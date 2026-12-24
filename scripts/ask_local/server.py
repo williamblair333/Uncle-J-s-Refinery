@@ -336,6 +336,7 @@ _SECRET_NAMES = {".claude.json", ".netrc", ".pgpass", "credentials", "hosts.yml"
                  "id_rsa", "id_ed25519", "id_ecdsa", "id_dsa"}
 _SECRET_SUFFIXES = (".pem", ".key", ".p12", ".pfx", ".keystore", ".jks")
 _SECRET_STEMS = ("secret", "credential")  # not "token": collect_token_cost.py is code
+_TEMPLATE_SUFFIXES = (".example", ".sample", ".template", ".dist", ".defaults")
 
 
 def _is_secret_path(p: Path) -> bool:
@@ -344,7 +345,11 @@ def _is_secret_path(p: Path) -> bool:
     return bool(
         parts & _SECRET_DIRS
         or name in _SECRET_NAMES
-        or name == ".env" or name.startswith(".env.")
+        or name.startswith(".env.")
+        or name.endswith(".env")
+        # a copy such as prod.env.bak; prod.env.example holds no values
+        or (".env." in name and not name.endswith(_TEMPLATE_SUFFIXES))
+        or (name.startswith(".") and "token" in name)
         or name.endswith(_SECRET_SUFFIXES)
         or any(s in name for s in _SECRET_STEMS)
     )
