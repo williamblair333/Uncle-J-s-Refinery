@@ -485,6 +485,22 @@ def test_sandbox_mirrors_home_except_state():
     assert (Path.home() / ".claude").is_dir() == had_claude   # removal left HOME as it was
 
 
+def test_label_read_error(tmp_path, capsys):
+    assert hb.load_labels(tmp_path / "absent") == {}
+    assert not capsys.readouterr().err
+    with pytest.raises(SystemExit):
+        hb.load_labels(tmp_path)
+    assert str(tmp_path) in capsys.readouterr().err
+
+
+def test_label_bad_records(tmp_path, capsys):
+    path = tmp_path / "labels"
+    path.write_text('bad\n{"key":"ok","verdict":"true"}\n{}\n{"key":"missing"}\n')
+    assert list(hb.load_labels(path)) == ["ok"]
+    err = capsys.readouterr().err
+    assert "3 malformed" in err and "1, 3, 4" in err
+
+
 def test_labels_roundtrip_and_precision(tmp_path):
     lab = tmp_path / "labels.jsonl"
     hb.add_label("k1", "false", "reads transcripts", lab)
