@@ -119,16 +119,17 @@ def test_no_policy_file_allows_even_without_pyyaml(staged_repo):
 def wrapper(tmp_path):
     """A committed checkout holding the wrapper, plus a linked worktree of it; run(root) prints which python ran."""
     main, tree, home = tmp_path / "main", tmp_path / "tree", tmp_path / "home"
-    (main / "scripts").mkdir(parents=True)
+    (main / "scripts/lib").mkdir(parents=True)
     home.mkdir()
-    shutil.copy(SCRIPTS / "commit-doc-guard.sh", main / "scripts")
+    for name in ("commit-doc-guard.sh", "lib/pick_python.sh"):
+        shutil.copy(SCRIPTS / name, main / "scripts" / name)
     git = ["git", "-C", str(main), "-c", "user.name=t", "-c", "user.email=t@t"]
     for args in (["init", "-q"], ["add", "."], ["commit", "-qm", "x"], ["worktree", "add", "-q", str(tree)]):
         subprocess.run([*git, *args], check=True)
 
     def fake_python(path, name):
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(f"#!/bin/sh\necho {name}\n")
+        path.write_text(f"#!/bin/sh\n[ \"$1\" = -c ] && exit 1  # no PyYAML\necho {name}\n")
         path.chmod(0o755)
 
     fake_python(tmp_path / "bin/python3", "system")
@@ -167,3 +168,18 @@ def test_a_venv_in_the_current_folder_is_never_used(wrapper, tmp_path):
     shutil.rmtree(main / ".git")
     fake_python(tmp_path / "elsewhere/.venv/bin/python", "planted")
     assert run(main, cwd=tmp_path / "elsewhere") == "system"
+
+
+def test_slow_lookup_is_skipped_when_python3_has_pyyaml(wrapper, tmp_path):
+    main, _, _, fake_python, run = wrapper
+    asked = tmp_path / "asked"
+    for name, body in (("claude", f"touch {asked}"), ("python3", '[ "$1" = -c ] || echo system')):
+        (tmp_path / "bin" / name).write_text(f"#!/bin/sh\n{body}\n")
+        (tmp_path / "bin" / name).chmod(0o755)
+    assert run(main) == "system" and not asked.exists()
+
+
+def test_wrapper_without_the_helper_uses_python3(wrapper):
+    main, _, _, _, run = wrapper
+    (main / "scripts/lib/pick_python.sh").unlink()
+    assert run(main) == "system"

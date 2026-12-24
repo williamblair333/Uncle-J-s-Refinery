@@ -10,7 +10,8 @@
 #   - No staged/modified files match trigger.file_types
 #   - All mandatory docs or their fragments are staged or changed in the selected mode
 #
-# Exits 1 (block) in pre-commit mode when mandatory docs are missing from the staged diff.
+# Exits 1 (block) in pre-commit mode when mandatory docs are missing from the staged diff,
+# or, with a one-line reason, when the check can't run (no PyYAML, broken .session-end.yml).
 
 set -euo pipefail
 
@@ -19,10 +20,6 @@ PROJ_ROOT="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
 CONFIG_FILE="$PROJ_ROOT/.session-end.yml"
 
 [[ -f "$CONFIG_FILE" ]] || exit 0
-
-# Prefer venv python (has pyyaml); fall back to system python3
-PYTHON="$PROJ_ROOT/.venv/bin/python3"
-[[ -x "$PYTHON" ]] || PYTHON="python3"
 
 # ── Collect changed files ────────────────────────────────────────────────────
 if [[ "$MODE" == "--stop-hook" ]]; then
@@ -33,6 +30,17 @@ fi
 
 [[ -n "$CHANGED_FILES" ]] || exit 0
 
+# A python with pyyaml. A copy of this script without the helper uses python3. The Stop
+# hook runs in every project, so only the commit gate may ask claude where the stack is.
+PICK="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/lib/pick_python.sh"
+PYTHON=python3
+if [[ -f "$PICK" ]]; then
+    # shellcheck source=scripts/lib/pick_python.sh
+    source "$PICK"
+    ASK=ask; [[ "$MODE" == "--stop-hook" ]] && ASK=""
+    PYTHON="$(stack_python "$PROJ_ROOT" "$ASK")" || PYTHON=python3
+fi
+
 # ── Single Python pass: gate check + mandatory check ────────────────────────
 # Passes data via env vars (same pattern as telegram-gateway-poll.sh) to avoid
 # shell-quoting issues with newlines and special characters.
@@ -40,8 +48,18 @@ export SESSION_END_CONFIG="$CONFIG_FILE"
 export SESSION_END_CHANGED="$CHANGED_FILES"
 
 RESULT=$("$PYTHON" - "${BASH_SOURCE[0]}" "$PROJ_ROOT" "$MODE" <<'PY'
-import yaml, os, sys
+import os, sys
 from pathlib import Path
+
+def uncheckable(reason):
+    print("UNCHECKABLE:" + reason)
+    sys.exit(0)
+
+try:
+    import yaml
+except ImportError:
+    uncheckable(f"{sys.executable} has no PyYAML. Run install.sh in the stack checkout, "
+                "or install PyYAML for that Python.")
 
 sys.path.insert(0, str(Path(sys.argv[1]).resolve().parent))
 try:
@@ -52,16 +70,21 @@ except ImportError:
     def docs_with_fragments(*_args, **_kwargs):
         return set()
 
-config    = yaml.safe_load(open(os.environ["SESSION_END_CONFIG"]))
+try:
+    with open(os.environ["SESSION_END_CONFIG"], encoding="utf-8") as fh:
+        config = yaml.safe_load(fh) or {}
+    exclude_prefixes = tuple(config.get("exclude_paths") or [])
+    trigger_exts = set((config.get("trigger") or {}).get("file_types") or [])
+    mandatory = list(config.get("mandatory") or [])
+except Exception as exc:
+    uncheckable(f".session-end.yml isn't a valid policy ({type(exc).__name__}). Fix the file and try again.")
 changed   = set(f.strip() for f in os.environ["SESSION_END_CHANGED"].splitlines() if f.strip())
 
 # Exclude paths
-exclude_prefixes = tuple(config.get("exclude_paths") or [])
 if exclude_prefixes:
     changed = {f for f in changed if not f.startswith(exclude_prefixes)}
 
 # File-type gate
-trigger_exts = set(config.get("trigger", {}).get("file_types", []))
 triggered = any(
     os.path.splitext(f)[1] in trigger_exts
     for f in changed
@@ -72,7 +95,7 @@ if not triggered:
     sys.exit(0)
 
 # Mandatory doc check
-missing = [doc for doc in config.get("mandatory", []) if doc not in changed]
+missing = [doc for doc in mandatory if doc not in changed]
 if missing:
     covered = docs_with_fragments(sys.argv[2], missing, staged=sys.argv[3] != "--stop-hook",
                                   exclude_prefixes=exclude_prefixes)
@@ -82,8 +105,12 @@ if not missing:
 else:
     print("MISSING:" + ",".join(missing))
 PY
-)
+) || RESULT="UNCHECKABLE:the check itself failed; any error is above."
 
+if [[ "$RESULT" == UNCHECKABLE:* ]]; then
+    echo "Docs not checked - ${RESULT#UNCHECKABLE:}" >&2
+    exit 1  # blocks a commit; for the Stop hook it is a notice (only exit 2 blocks there)
+fi
 [[ "$RESULT" == "NOT_TRIGGERED" || "$RESULT" == "OK" ]] && exit 0
 
 # ── Missing mandatory docs — act based on mode ───────────────────────────────
