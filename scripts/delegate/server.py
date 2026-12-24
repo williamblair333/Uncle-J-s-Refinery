@@ -780,11 +780,11 @@ def _secret_globs() -> list[str]:
     return [r for r in rules if "*" in r]
 
 
-def _read_no_follow(path: Path) -> bytes:
+def _read_no_follow(path: Path, limit: int = -1) -> bytes:
     """Read a regular file. A symlink swapped in since the check raises OSError."""
     fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
     with os.fdopen(fd, "rb") as f:
-        return f.read()
+        return f.read(limit)
 
 
 def _refuse_words(base: Path) -> list[str]:
@@ -829,9 +829,12 @@ def _packet_contents(base: Path, files: list[str]) -> tuple[dict[str, bytes], di
             if not real.is_file():
                 return {}, {"ok": False, "error": "file_not_found", "detail": name[:200]}
             rel = str(real.relative_to(base))
-            data = _read_no_follow(real)
+            data = _read_no_follow(real, PACKET_MAX_BYTES - total + 1)
         except (OSError, ValueError):  # a null byte, an overlong name, an unreadable file, a swapped-in link
             return {}, no
+        total += len(data)
+        if total > PACKET_MAX_BYTES:
+            return {}, {"ok": False, "error": "packet_too_large", "detail": f"limit {PACKET_MAX_BYTES} bytes"}
         try:
             text = data.decode()
         except UnicodeDecodeError:  # the names scan can't be trusted on bytes it can't read
@@ -839,9 +842,6 @@ def _packet_contents(base: Path, files: list[str]) -> tuple[dict[str, bytes], di
         if _names_hit(rel, words) or _names_hit(text, words):
             return {}, {"ok": False, "error": "names_hit", "detail": f"{rel} contains a name on {PACKET_WORDS}"}
         contents[rel] = data
-        total += len(data)
-    if total > PACKET_MAX_BYTES:
-        return {}, {"ok": False, "error": "packet_too_large", "detail": f"{total} bytes, limit {PACKET_MAX_BYTES}"}
     return contents, None
 
 

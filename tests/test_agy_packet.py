@@ -245,6 +245,24 @@ def test_missing_file_and_empty_list(repo):
     assert run(repo, [], ask=agent(never))["error"] == "no_files"
 
 
+def test_packet_remaining_bytes(repo, monkeypatch):
+    monkeypatch.setattr(d, "PACKET_MAX_BYTES", 3)
+    (repo / "tools/a.py").write_bytes(b"ab")
+    (repo / "tools/b.py").write_bytes(b"cd" * 100)
+    read = d._read_no_follow
+    sizes = []
+
+    def track(path, *args):
+        data = read(path, *args)
+        sizes.append(len(data))
+        return data
+
+    monkeypatch.setattr(d, "_read_no_follow", track)
+    _, error = d._packet_contents(repo, ["tools/a.py", "tools/b.py", "tools/gone.py"])
+    assert sizes == [2, 2]
+    assert error["error"] == "packet_too_large"
+
+
 def test_size_cap(repo, monkeypatch):
     monkeypatch.setattr(d, "PACKET_MAX_BYTES", 3)
     assert run(repo, ["tools/a.py"], ask=agent(never))["error"] == "packet_too_large"
