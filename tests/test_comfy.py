@@ -965,6 +965,27 @@ def test_restore_stale_park_cleans_corrupt_marker(tmp_path, monkeypatch, capsys)
     assert "corrupt or unreadable" in capsys.readouterr().err
 
 
+def test_partial_restart_names_only_failures(tmp_path, capsys):
+    def run(cmd, **kwargs):
+        return subprocess.CompletedProcess(cmd, 1, stdout="db\n")
+
+    assert not _real_unpark(["db", "web"], run=run, marker=tmp_path / "park")
+    error = capsys.readouterr().err
+    assert "web" in error and "db" not in error
+
+
+def test_restore_failed_restart(tmp_path, monkeypatch, capsys):
+    marker = tmp_path / "park"
+    marker.write_text('{"pid": 0, "names": ["immich_server"]}')
+    restore = cj.restore_stale_park
+    monkeypatch.setattr(cj, "unpark_containers", _real_unpark)
+    monkeypatch.setattr(cj, "restore_stale_park", lambda: restore(marker, _Run(rc=1)))
+    assert cj.main(["--restore-parked"]) == 1
+    output = capsys.readouterr()
+    assert "immich_server" in output.err and "restarted" not in output.out
+    assert marker.exists()
+
+
 def test_restore_parked_cli_flag(tmp_path, monkeypatch, capsys):
     # When no marker exists
     monkeypatch.setattr(cj, "restore_stale_park", lambda: [])
