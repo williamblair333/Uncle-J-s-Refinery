@@ -15,12 +15,11 @@ Last ranked: 2026-12-12 (William and Claude).
 - **Item done?** Move it to Done in ROADMAP or research-later, delete it here, and check
   whether the next item still deserves its place.
 
-## Standing goal: the engineering bar
+## Standing goal: the standard
 
-A Torvalds/Stallman-level reviewer should call every project "decent engineering". The rubric is
-in `docs/ENGINEERING-BAR.md`. The quality framework (QF) owned this work from 2026-12-12 and closed on
-2026-12-22 without reaching it, so it's scheduled here again (item 2). Every other item is still held
-to that bar as it gets built.
+Any project can be handed to an AI and the result trusted without William policing it. The standard
+is in `docs/ENGINEERING-BAR.md`; it replaced the scored engineering bar on 2026-12-24. The quality
+framework closed on 2026-12-22 without reaching the goal, so it's scheduled here (item 2).
 
 ## Ranked: work top-down
 
@@ -30,10 +29,10 @@ to that bar as it gets built.
    rarely used MCP servers, then the memory index. William picks the cuts to skills and servers.
    Done when both numbers are measured again and are lower, with nothing he uses lost.
    *(Added 2026-12-23 at William's request.)*
-2. **Engineering bar: handed back by QF, not met.** The calibration, the rubric split and
-   `just hygiene` were done on 2026-12-12 (#673, #675, #677). QF closed on 2026-12-22 without scoring
-   the rest of the projects or fixing what the scores showed. Next: take one project through scoring,
-   fixing and a second scoring, then the others. Its rank is William's to set (2026-12-24).
+2. **The standard: run the trial, then finish the Refinery.** First 10 small real changes, each built
+   twice, once with the new way of working and once plain test-first. The trial's rules and stop
+   conditions are in `docs/ENGINEERING-BAR.md`. Then the Refinery is finished completely, then the
+   other projects in the order given there. Its rank is William's to set (2026-12-24).
 3. **Delegation sized to each model.** One capability card per model: context size read live,
    speed, privacy, and accuracy measured by task type on a bench. A planner then cuts XP
    stories to fit the card. A piece that fails its check is split smaller or moved up the

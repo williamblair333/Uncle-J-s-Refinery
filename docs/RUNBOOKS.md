@@ -1806,7 +1806,7 @@ By hand:
 
 ## Repo hygiene check
 
-`just hygiene` runs `scripts/repo_hygiene.py`, which checks the hygiene rows of the engineering bar
+`just hygiene` runs `scripts/repo_hygiene.py`, which checks the hygiene rows of the software checklist
 (`docs/ENGINEERING-BAR.md`) on local checkouts: licence or private notice, README, changelog, a build+test
 command, lint, CI with a test step, secret scanning and `--version`. It is offline and read-only: it reads
 files and runs `git ls-files`, nothing else.

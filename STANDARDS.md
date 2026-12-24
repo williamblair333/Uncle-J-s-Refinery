@@ -160,13 +160,13 @@ standards:
   - id: goal-proven-before-finished
     area: operations
     bar: A plan is called finished only when its goal is shown to be met by measured results, not when its steps are done
-    why: a project manager closes on the owner's acceptance of the outcome; on 2026-12-22 the quality framework was called finished with its steps signed off, while most projects had never been scored against docs/ENGINEERING-BAR.md, and William had to point it out on 12-24
+    why: a project manager closes on the owner's acceptance of the outcome; on 2026-12-22 the quality framework was called finished with its steps signed off, while most projects had never been scored against the engineering bar of the time, and William had to point it out on 12-24
     status: partial
     evidence: scripts/qf_finish_check.py prints GOAL NOT PROVEN at every session start until the plan names a results file (tests/test_qf_finish_check.py). Partial because it covers the QF plan only, and checks that the file exists, not what it proves
   - id: reuse-across-projects
     area: architecture
     bar: A useful piece lives in one place with its own tests and version, other projects pull in just that piece, and an agent searches the owner's tools and then outside ones before writing a new one
-    why: a platform team owns shared parts and hunts duplicates; the engineering bar scores one repo at a time, so it can't see the same code written twice, and William had to raise it on 2026-12-24
+    why: a platform team owns shared parts and hunts duplicates; the old engineering bar scored one repo at a time, so it can't see the same code written twice, and William had to raise it on 2026-12-24
     status: open
     evidence: no scan for duplicate code across projects has been run as part of the bar, and use of the tool catalog by agents has not been measured
 ideas:
