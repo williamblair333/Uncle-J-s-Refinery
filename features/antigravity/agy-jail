@@ -195,6 +195,8 @@ if [[ -n "${AGY_SURFACE_CLEAR:-}" ]]; then
 else
     a+=(--ro-bind "$ST/empty" /run/agy-surface-clear.json)
 fi
+# ask_agy without edits: sandbox-run sees this marker and mounts the repo read-only.
+[[ "${AGY_JOB_READONLY:-}" == 1 ]] && a+=(--ro-bind "$ST/empty" /run/agy-readonly)
 
 # An agy somewhere other than ~/.local/bin (AGY_BIN).
 if [[ "$1" == /* && -e "$1" ]]; then

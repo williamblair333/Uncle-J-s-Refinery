@@ -5,8 +5,9 @@
 #
 # For agents (agy) that need to run the code they write: no network (its own net namespace),
 # an empty home (a tmpfs, with only uv's tool, its Pythons and its cache bound in), and the
-# current directory the only writable path. agy's own --sandbox does not isolate the network
-# (probed 2026-10-26: same routes, same user), so this does it with bubblewrap.
+# current directory the only writable path (in an agy job without edits it's read-only too).
+# agy's own --sandbox does not isolate the network (probed 2026-10-26: same routes, same user),
+# so this does it with bubblewrap.
 set -euo pipefail
 [[ $# -gt 0 ]] || { echo "usage: sandbox-run COMMAND [ARGS...]" >&2; exit 2; }
 command -v bwrap >/dev/null || { echo "sandbox-run: bubblewrap (bwrap) is not installed" >&2; exit 127; }
@@ -17,8 +18,23 @@ here="$(pwd -P)"
 [[ "$here" != "$HOME" && "$here" != "/" ]] || { echo "sandbox-run: refusing to run with $here writable" >&2; exit 2; }
 
 args=(--ro-bind /usr /usr --symlink usr/bin /bin --symlink usr/lib /lib --symlink usr/lib64 /lib64
-      --symlink usr/sbin /sbin --ro-bind /etc /etc --dev /dev --proc /proc --tmpfs /tmp
-      --tmpfs "$HOME" --dir /run --dir /run/sandbox-run-inside)
+      --symlink usr/sbin /sbin --ro-bind /etc /etc --dev /dev --proc /proc --tmpfs /tmp)
+# Scripts agy saved in the jail's /tmp, so `python3 /tmp/check.py` finds them (q124). Entry by entry
+# and read-only on the private /tmp above: agy's file guard reads clearance from /tmp, so code in
+# here must never write the jail's /tmp, also not by running with /tmp as its current directory.
+# Clearance files stay out: the guard itself runs in here, and it must not start to see them. So does
+# pytest's own folder, which pytest has to be able to write.
+# First of the job's mounts, so a home, scratch folder or repo below /tmp still lands on top.
+if [[ "${AGY_JAIL:-}" == 1 ]]; then
+    n=0
+    for p in /tmp/* /tmp/.[!.]*; do
+        [[ ( -f "$p" || -d "$p" ) && ! -L "$p" ]] || continue
+        case "$p" in /tmp/premortem-*|/tmp/pytest-of-*) continue ;; esac
+        (( ++n <= 200 )) || { echo "sandbox-run: more than 200 entries in /tmp; the rest is hidden" >&2; break; }
+        args+=(--ro-bind-try "$p" "$p")
+    done
+fi
+args+=(--tmpfs "$HOME" --dir /run --dir /run/sandbox-run-inside)
 # uv itself (wherever it is installed), the Pythons it manages, and its cache (uv locks it)
 if uv="$(PATH="$HOME/.local/bin:$HOME/.cargo/bin:/usr/local/bin:/usr/bin:/bin" command -v uv)"; then
     # Resolve uv outside the shim PATH. The inner sandbox cannot execute the outer shim.
@@ -33,6 +49,12 @@ if uv="$(PATH="$HOME/.local/bin:$HOME/.cargo/bin:/usr/local/bin:/usr/bin:/bin" c
 fi
 for d in "$HOME/.local/share/uv"; do [[ -d "$d" ]] && args+=(--dir "$HOME/.local/share" --ro-bind "$d" "$d"); done
 [[ -d "$HOME/.cache/uv" ]] && args+=(--bind "$HOME/.cache/uv" "$HOME/.cache/uv")
+# A job without edits: agy-jail mounts this marker, which the job can't remove or unset.
+bind_here=--bind
+if [[ -f /run/agy-readonly ]]; then
+    bind_here=--ro-bind
+    args+=(--setenv UV_NO_SYNC 1 --setenv PYTEST_ADDOPTS "-p no:cacheprovider")   # both write in the repo
+fi
 # Inside agy-jail: the jail's read-only extras (game files, other projects' code) and the job's
 # scratch folder, which the empty home and /tmp above would hide again (mtw2 11-30). Bound from the
 # jail's own view, so its masks come along and nothing the jail hides can be named back in.
@@ -45,7 +67,10 @@ if [[ "${AGY_JAIL:-}" == 1 ]]; then
     sroot="$HOME/.cache/agy-scratch"
     if [[ -n "${AGY_SCRATCH:-}" && -d "$AGY_SCRATCH" ]]; then
         s="$(PATH=/usr/bin:/bin realpath -e -- "$AGY_SCRATCH")"
-        [[ "$s" == "$sroot"/* ]] && args+=(--bind "$s" "$s")
+        if [[ "$s" == "$sroot"/* ]]; then
+            args+=(--bind "$s" "$s")
+            [[ "$here/" == "$s"/* ]] && bind_here=--bind
+        fi
     fi
     # The job's surface-write clearance (agy-jail ro-binds it; empty for uncleared jobs). agy's
     # file-guard hook runs as `python3 ...`, which the python3 shim sends through here, so without
@@ -58,7 +83,10 @@ fi
 # writable bind below; nothing outside the current directory is mounted on the caller's say-so.
 spath="$HOME/.local/bin:/usr/bin:/bin"
 [[ -d "$here/.venv/bin" ]] && spath="$here/.venv/bin:$spath"
-args+=(--bind "$here" "$here" --chdir "$here" --unshare-net --unshare-pid --die-with-parent
+# In the jail /tmp itself is never mounted (see above). Told by the jail's own mount, not a variable.
+[[ "$here" == /tmp && -e /run/agy-surface-clear.json ]] && bind_here=
+[[ -n "$bind_here" ]] && args+=("$bind_here" "$here" "$here")
+args+=(--chdir "$here" --unshare-net --unshare-pid --die-with-parent
        --setenv HOME "$HOME" --setenv PATH "$spath" --setenv UV_OFFLINE 1 --setenv SANDBOX_RUN 1)
 
 exec bwrap "${args[@]}" "$@"

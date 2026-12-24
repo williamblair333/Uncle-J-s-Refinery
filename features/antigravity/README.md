@@ -104,6 +104,9 @@ are agy's children, so they're inside too. Indexes and package caches live in
 - **Scratch:** each job gets `~/.cache/agy-scratch/<repo name>-<hash of its path>` (returned as `scratch`), writable and kept after the job
   (also inside `sandbox-run`); its path is the first line of agy's prompt. It's agy's output: read
   a script there before running it. Nothing cleans it up yet.
+- **Jobs without edits:** commands that go through `sandbox-run` see the repo read-only. A script agy saves in
+  `/tmp` can be run there (`python3 /tmp/check.py`); it can't write to the jail's own `/tmp`. The file guard
+  refuses scripts in the scratch folder from such a job, so that folder is for notes.
   `apply_permissions.py` gives each listed path a `read_file` allow, so don't add one by hand; rerun it
   (or `install.sh`) after changing the list.
 - **Git:** `.git/hooks` and `.git/config` are read-only, since git runs what they name outside, on your

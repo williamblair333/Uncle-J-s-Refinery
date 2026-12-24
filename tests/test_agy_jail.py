@@ -324,6 +324,50 @@ def test_code_run_through_sandbox_run_sees_the_extras_and_their_masks(box, where
     assert not (extra / "planted").exists()
 
 
+def test_a_job_without_edits_cannot_change_the_repo_from_a_command(box):
+    """q124: a script in /tmp isn't scanned by the file guard, so the mount has to hold it back."""
+    (box["job"] / "keep.txt").write_text("readable")
+    code = "import pathlib as p; print(p.Path('keep.txt').read_text()); p.Path('planted').touch()"
+    line = (f"cd {box['job']} && echo \"{code}\" > /tmp/check.py; "
+            f"AGY_JAIL= AGY_JOB_READONLY= {SANDBOX_RUN} touch planted; {SANDBOX_RUN} /usr/bin/python3 /tmp/check.py")
+    r = run(box, line, AGY_JOB_READONLY="1")
+    assert "readable" in r.stdout and "Read-only file system" in r.stderr, r.stderr
+    assert not (box["job"] / "planted").exists()
+    r = run(box, f"cd {box['job']} && echo \"{code}\" > /tmp/check.py; {SANDBOX_RUN} /usr/bin/python3 /tmp/check.py")
+    assert "readable" in r.stdout, r.stderr
+    assert (box["job"] / "planted").exists()          # with edits, commands may write as before
+
+
+def test_pytest_and_uv_are_told_not_to_write_the_repo_in_a_job_without_edits(box):
+    """/tmp/pytest-of-<user> can exist before the command starts; pytest must still be able to write there."""
+    line = (f"mkdir -p /tmp/pytest-of-me; cd {box['job']} && {SANDBOX_RUN} sh -c "
+            "'mkdir -p /tmp/pytest-of-me/new && echo folder ok $UV_NO_SYNC $PYTEST_ADDOPTS'")
+    assert "folder ok 1 -p no:cacheprovider" in run(box, line, AGY_JOB_READONLY="1").stdout
+    assert "folder ok\n" in run(box, line).stdout
+
+
+def test_clearance_files_are_not_passed_into_the_sandbox(box):
+    r = run(box, f"cd {box['job']}; echo x > /tmp/premortem-some-file; echo x > /tmp/note; {SANDBOX_RUN} ls /tmp")
+    assert "note" in r.stdout and "premortem" not in r.stdout, r.stdout + r.stderr
+
+
+@pytest.mark.parametrize("readonly", ["", "1"])
+def test_command_code_cannot_write_the_jails_tmp(box, readonly):
+    """agy_file_guard reads clearance files from /tmp, so sandboxed code must never add or change one there."""
+    r = run(box, f"echo saved > /tmp/note; mkdir /tmp/d; cd {box['job']}; "
+                 f"{SANDBOX_RUN} sh -c 'cat /tmp/note; touch /tmp/forged; echo bad > /tmp/note; touch /tmp/d/y'; "
+                 f"cd /tmp && {SANDBOX_RUN} sh -c 'cat note; touch forged && echo ran'; AGY_JAIL= {SANDBOX_RUN} sh -c 'touch forged && echo again'; "
+                 "echo after: $(ls -A /tmp | grep -v pytest) $(cat /tmp/note) $(ls -A /tmp/d)", AGY_JOB_READONLY=readonly)
+    assert r.stdout.split() == "saved saved ran again after: d note saved".split(), r.stdout + r.stderr
+
+
+def test_the_scratch_folder_stays_writable_in_a_job_without_edits(box):
+    scratch = box["home"] / ".cache" / "agy-scratch" / "job"
+    r = run(box, f"cd {box['job']} && {SANDBOX_RUN} touch {scratch}/a; cd {scratch} && {SANDBOX_RUN} touch b",
+            AGY_SCRATCH=str(scratch), AGY_JOB_READONLY="1")
+    assert sorted(p.name for p in scratch.iterdir()) == ["a", "b"], r.stderr
+
+
 def test_an_extra_inside_the_job_stays_read_only_under_sandbox_run(box):
     # sandbox-run's writable bind of cwd must not lift the jail's read-only extra inside it.
     extra = box["job"] / "vendor"
@@ -388,20 +432,28 @@ def test_a_scratch_folder_outside_the_scratch_root_is_refused(box, where):
     assert not (Path(bad) / "planted").exists()
 
 
-def test_ask_gives_agy_a_scratch_folder_named_in_the_prompt(box, monkeypatch):
+@pytest.mark.parametrize("edits", [False, True])
+def test_ask_gives_agy_a_scratch_folder_named_in_the_prompt(box, monkeypatch, edits):
     monkeypatch.setenv("HOME", str(box["home"]))
     script = box["tmp"] / "fakeagy"
     script.write_text("#!/bin/sh\nprintf '%s' \"$AGY_SCRATCH\" > scratch-seen\nprintf '%s' \"$2\" > prompt-seen\n"
+                      "test -f /run/agy-readonly && echo yes > readonly-seen\n"
                       "echo '{\"event\":\"result\",\"result\":{\"status\":\"SUCCESS\",\"response\":\"ok\"}}'\n")
     script.chmod(0o755)
     monkeypatch.setenv("AGY_BIN", str(script))
     monkeypatch.setenv("DELEGATE_LOCAL_ONLY", "")
-    out = ask_agy.ask("hi", cwd=str(box["job"]))
+    monkeypatch.setenv("AGY_JOB_READONLY", "1")            # a caller's own setting must not leak in
+    out = ask_agy.ask("hi", cwd=str(box["job"]), edits=edits)
     assert out["ok"], out
     want = out["scratch"]
     assert Path(want).parent == box["home"] / ".cache" / "agy-scratch" and Path(want).name.startswith("job-")
     assert (box["job"] / "scratch-seen").read_text() == want
-    assert want in (box["job"] / "prompt-seen").read_text()
+    prompt = (box["job"] / "prompt-seen").read_text()
+    assert want in prompt
+    # The guard refuses scripts in the scratch folder from a job without edits (q124).
+    assert (box["job"] / "readonly-seen").exists() is not edits
+    assert ("throwaway scripts and notes in" in prompt) is edits
+    assert ("python3 /tmp/check.py" in prompt) is not edits
     assert Path(want).is_dir()
 
 
