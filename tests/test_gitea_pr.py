@@ -278,6 +278,29 @@ def run_cli(
     return proc
 
 
+def test_open_gates_use_published_commit(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    clone, sha = _make_repo_with_branch(tmp_path, {"change": "x"})
+    _git(clone, "push", "origin", "feat/x")
+    _git(clone, "checkout", "main")
+    monkeypatch.chdir(clone)
+    pr = _gitea_pr_module()
+    heads = []
+    monkeypatch.setattr(pr, "_check_clean_machine_gate", lambda base, head: (True, heads.append(head)))
+    monkeypatch.setattr(pr, "_check_runbook_gate", lambda args, base, head: (False, heads.append(head)))
+    pr.cmd_open(SimpleNamespace(head="feat/x", base="main"), "", "", "")
+    assert heads == [sha, sha]
+
+
+def test_open_refuses_unpushed_change(tmp_path, open_runbook):
+    clone, _ = _make_repo_with_branch(tmp_path, {"change": "x"})
+    _git(clone, "push", "origin", "feat/x")
+    _git(clone, "commit", "--allow-empty", "-m", "local")
+    proc, posts = open_runbook(clone)
+    assert proc.returncode and not posts
+    assert "push first" in proc.stdout + proc.stderr
+
+
 def test_open_refuses_zero_commits() -> None:
     state = FakeGiteaState(compare_response={"total_commits": 0})
     with FakeGiteaServer(state) as srv:
