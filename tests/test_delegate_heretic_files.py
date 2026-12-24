@@ -56,6 +56,20 @@ def test_credential_file_refused_even_through_a_link(d, tmp_path):
     refused(d, [str(link)], "path_refused")
 
 
+@pytest.mark.parametrize("name", [".env", ".env.local", "prod.env", "PROD.ENV", "prod.env.bak-20260101",
+                                  ".service-token", ".service-token.bak-20260101"])
+def test_credential_names_refused(d, tmp_path, name):
+    (tmp_path / name).write_text("made up")
+    refused(d, [str(tmp_path / name)], "path_refused")
+
+
+@pytest.mark.parametrize("name", ["prod.env.example", "collect_token_cost.py", "token-budget.md",
+                                  "environment.md", "env.py"])
+def test_ordinary_names_still_read(d, tmp_path, name):
+    (tmp_path / name).write_text("made up")
+    assert d.run_heretic("hi", files=[str(tmp_path / name)])["ok"]
+
+
 def test_total_size_is_capped_across_files(d, tmp_path):
     limit = d.ask_local_mod().MAX_INPUT_BYTES
     paths = []
