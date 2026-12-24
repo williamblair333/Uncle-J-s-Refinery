@@ -98,6 +98,8 @@ def test_raw_sudo_or_output_request_blocks(checker, tmp_path, text):
     "Generate a token and paste it at the ~/qfonboard hidden prompt",
     "Copy the value and paste it into the terminal",
     "Copy and paste the output in the script",
+    "When the review is back, give me the file path or paste it here.",
+    'It treats the words "paste it here" as asking you for command output.',
 ])
 def test_paste_without_output_request_passes(checker, tmp_path, text):
     assert checker.decide(hook(tmp_path, [prompt()], text)) is None
