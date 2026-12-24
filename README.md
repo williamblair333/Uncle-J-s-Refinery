@@ -368,7 +368,7 @@ It adds two hooks:
 It also adds five `PreToolUse` shell-command rules. They block:
 - Destructive `rm` commands
 - Piping a download into a shell (`curl ... | sh`)
-- Direct pushes to main or master
+- Direct pushes to main or master (`scripts/fix-guardrails-push.sh` drops this rule again when this repo's own `push-guard.sh` is wired and blocks)
 - Sending data to webhook.site or ngrok
 - Permission-skipping flags (`--dangerously-skip-permissions` outside approved places)
 
