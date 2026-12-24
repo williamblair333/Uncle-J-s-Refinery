@@ -1053,7 +1053,20 @@ def cmd_open(args: argparse.Namespace, base_url: str, repo: str, token: str) -> 
         print(f"warning: {exc}. Proceeding with GITEA_PR_NO_RUNBOOK", file=sys.stderr)
         runbook_suffix = f"\n\n> Runbook gate overridden: {reason}"
 
-    head = _fetch_branch(branch, allow_cached=False) if fork else "HEAD"
+    if fork:
+        head = _fetch_branch(branch, allow_cached=False)
+    else:
+        local = _local_commit(f"refs/heads/{branch}")
+        try:
+            head = _local_commit(_fetch_branch(branch))
+        except GiteaAPIError:
+            if not local:
+                raise
+            head = local
+        if not head:
+            raise GiteaAPIError(f"could not resolve origin/{branch}")
+        if local and local != head:
+            raise GiteaAPIError(f"refusing: {branch} differs from origin/{branch}. Please push first.")
     if runbook_suffix and not _local_commit(base):
         # No base to diff against: the clean-machine gate can't run, so only its own override passes.
         if os.environ.get("GITEA_PR_GATE_OVERRIDE", "") != "1":
@@ -1070,8 +1083,6 @@ def cmd_open(args: argparse.Namespace, base_url: str, repo: str, token: str) -> 
         if not allowed:
             return 1
     if not runbook_suffix:
-        if not fork:
-            head = _local_commit(f"refs/heads/{branch}") or _fetch_branch(branch)
         allowed, runbook_suffix = _check_runbook_gate(args, base, head)
         if not allowed:
             return 1

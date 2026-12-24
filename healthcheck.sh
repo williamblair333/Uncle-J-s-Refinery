@@ -367,8 +367,13 @@ check_langfuse_compose() {
     # (11-21: down 18 h). Its marker names them; restore when the run that wrote it is gone.
     if [ -f "$REPO_ROOT/state/comfy-parked.json" ]; then
         local restored
-        restored="$(timeout 200 python3 "$REPO_ROOT/scripts/comfy_job.py" --restore-parked 2>&1 | tail -1)"
-        ok "comfy_job park marker found: $restored"
+        if restored="$(timeout 200 python3 "$REPO_ROOT/scripts/comfy_job.py" --restore-parked 2>&1)"; then
+            ok "comfy_job park marker found: ${restored##*$'\n'}"
+        else
+            bad "comfy_job could not restore parked containers: $restored"
+            hint "check Docker and retry: python3 $REPO_ROOT/scripts/comfy_job.py --restore-parked"
+            record_fail "comfy-restore-parked"
+        fi
     fi
     if [ ! -f "$compose" ]; then
         bad "compose file missing: $compose"

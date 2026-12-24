@@ -631,8 +631,11 @@ def unpark_containers(names: list[str], run=subprocess.run,
         return True
     ordered = sorted(names, key=lambda n: not any(h in n for h in _DB_HINTS))
     try:
-        ok = run(["docker", "start", *ordered], capture_output=True, text=True,
-                 timeout=180).returncode == 0
+        result = run(["docker", "start", *ordered], capture_output=True, text=True, timeout=180)
+        ok = result.returncode == 0
+        if not ok:
+            started = set(result.stdout.splitlines())
+            ordered = [name for name in ordered if name not in started] or ordered
     except (OSError, subprocess.SubprocessError):
         ok = False
     if ok:
@@ -642,13 +645,13 @@ def unpark_containers(names: list[str], run=subprocess.run,
         except OSError:
             pass
     else:
-        print(f"could not restart them; run: docker start {' '.join(ordered)}", file=sys.stderr)
+        print(f"could not restart {' '.join(ordered)}; run: docker start {' '.join(ordered)}", file=sys.stderr)
     return ok
 
 
 def restore_stale_park(marker: Path = PARK_MARKER, run=subprocess.run,
-                       alive=None) -> list[str]:
-    """If a previous comfy_job was killed while holding containers parked, restart them."""
+                       alive=None) -> list[str] | None:
+    """Restart containers left parked by a dead job. None means restart failed."""
     marker = Path(marker)
     if not marker.exists():
         return []
@@ -688,7 +691,8 @@ def restore_stale_park(marker: Path = PARK_MARKER, run=subprocess.run,
     if is_alive:
         return []
 
-    unpark_containers(names, run=run, marker=marker)
+    if not unpark_containers(names, run=run, marker=marker):
+        return None
     return names
 
 
@@ -1033,6 +1037,8 @@ def main(argv: list[str] | None = None) -> int:
     raw_args = sys.argv[1:] if argv is None else argv
     if "--restore-parked" in raw_args:
         restored = restore_stale_park()
+        if restored is None:
+            return 1
         if restored:
             print(f"restarted {' '.join(restored)}")
         else:
@@ -1223,7 +1229,7 @@ def main(argv: list[str] | None = None) -> int:
 
 
 def _run_queued(args, build, seed, region, model):
-    restored = restore_stale_park()
+    restored = restore_stale_park()  # a failure is already on stderr; one dead container must not block every job
     if restored:
         print(f"restarted {' '.join(restored)}", file=sys.stderr)
     if model == "qwen" and args.ignore_klarheit:

@@ -587,6 +587,18 @@ def test_more_than_ten_new_findings_are_capped(audit, gitea):
     assert messages[-1] == "QF drift audit: 2 more new findings… Log: state/qf-drift-audit.log"
 
 
+def test_alerted_unlink_failure(tmp_path, monkeypatch, capsys):
+    from scripts import qf_drift_audit as drift
+
+    monkeypatch.setattr(sys, "argv", ["audit"])
+    monkeypatch.setattr(drift, "audit", lambda *args: ([], 0, 0, 0))
+    monkeypatch.setattr(drift, "state_dir", lambda: tmp_path)
+    monkeypatch.setattr(drift, "LOG", tmp_path / "audit.log")
+    (tmp_path / "alerted-findings.txt").mkdir()
+    assert drift.main() == 1
+    assert "alerted-findings state could not be cleared" in capsys.readouterr().out
+
+
 def test_state_unwritable_alerts_everything(audit, gitea):
     audit.seed()
     audit.rules["spore"][0]["enable_status_check"] = False

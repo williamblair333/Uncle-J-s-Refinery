@@ -682,14 +682,22 @@ def load_labels(path: Path = LABELS) -> dict:
     labels = {}
     try:
         lines = path.read_text().splitlines()
-    except OSError:
+    except FileNotFoundError:
         return labels
-    for line in lines:
+    except (OSError, UnicodeError) as exc:
+        print(f"cannot read labels {path}: {exc}", file=sys.stderr)
+        raise SystemExit(1) from exc
+    malformed = []
+    for number, line in enumerate(lines, 1):
         try:
             d = json.loads(line)
+            if not isinstance(d["key"], str) or not d["key"] or d["verdict"] not in ("true", "false"):
+                raise ValueError
             labels[d["key"]] = d
         except (ValueError, KeyError, TypeError):
-            continue
+            malformed.append(str(number))
+    if malformed:
+        print(f"{path}: {len(malformed)} malformed labels on lines {', '.join(malformed)}", file=sys.stderr)
     return labels
 
 
