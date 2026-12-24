@@ -21,7 +21,7 @@
 # No speech in quiet hours; Telegram is still sent.
 #
 # Env (tests only): QF_ALERT_ROOT overrides the stack root; it must be under ${TMPDIR:-/tmp}, and only then is curl
-# taken from PATH (a stub) instead of /usr/bin/curl.
+# taken from PATH (a stub) instead of /usr/bin/curl. QF_ALERT_RETRY_WAIT: seconds between tries (default 2).
 set -uo pipefail
 
 CURL=/usr/bin/curl
@@ -161,10 +161,18 @@ if [ -z "$token" ] || [ -z "$chat" ]; then fail "TELEGRAM_BOT_TOKEN or TELEGRAM_
 body=$(QF_CHAT=$chat QF_TEXT=$text "$PY" -c 'import json, os
 print(json.dumps({"chat_id": os.environ["QF_CHAT"], "text": os.environ["QF_TEXT"], "disable_web_page_preview": True}))') \
   || fail "couldn't build the request body (python3)"
-rc=0
-code=$(printf 'url = "https://api.telegram.org/bot%s/sendMessage"\n' "$token" \
-  | "$CURL" -q -sS -o /dev/null -w '%{http_code}' --max-time 20 -X POST -K - -H 'Content-Type: application/json' \
-      --data-binary @<(printf '%s' "$body") 2>/dev/null) || rc=$?
+# Try again only on 6 (DNS), 7 (connect) and 35 (TLS): the connection never opened, so nothing was sent. After a timeout
+# Telegram may have the message, and a retry would send it twice. No retry once the script has run 6 s: callers such as
+# dream-pull.sh stop it at 30 s, and one try can take 20.
+for try in 1 2 3; do
+  rc=0
+  code=$(printf 'url = "https://api.telegram.org/bot%s/sendMessage"\n' "$token" \
+    | "$CURL" -q -sS -o /dev/null -w '%{http_code}' --max-time 20 -X POST -K - -H 'Content-Type: application/json' \
+        --data-binary @<(printf '%s' "$body") 2>/dev/null) || rc=$?
+  case "$rc" in 6|7|35) ;; *) break ;; esac
+  if (( try == 3 || SECONDS >= 6 )); then break; fi
+  sleep "${QF_ALERT_RETRY_WAIT:-2}"
+done
 unset token
 [ "$rc" = 0 ] || fail "curl exit $rc (6 = DNS, 7 = connect, 28 = timeout, 35/60 = TLS)" "curl-$rc"
 [ "$code" = 200 ] || fail "Telegram answered HTTP $code" "$code"

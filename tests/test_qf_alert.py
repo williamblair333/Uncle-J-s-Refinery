@@ -472,3 +472,56 @@ def test_voice_does_not_delay_alert(tmp_path):
     assert r.returncode == 0 and r.stdout == "SENT\n"
     assert r.stderr == ""
     assert_queued(root, argv, "hello")
+
+
+def flaky(tmp_path, results):
+    """A stub curl that gives one result per call ("35" = curl exit code, "http 200" = answer); the last one repeats."""
+    root, rec, env = make(tmp_path)
+    (tmp_path / "results").write_text("\n".join(results) + "\n")
+    curl = tmp_path / "bin" / "curl"
+    curl.write_text(f"""#!/bin/bash
+printf '%s\\n' "$*" >> {rec}/calls
+cat >> {rec}/stdin
+prev=""; for a in "$@"; do [ "$prev" = --data-binary ] && {{ cat "${{a#@}}"; echo; }} >> {rec}/bodies; prev=$a; done
+n=$(wc -l < {rec}/calls); r=$(sed -n "${{n}}p" {tmp_path}/results); [ -n "$r" ] || r=$(tail -n 1 {tmp_path}/results)
+case "$r" in http*) printf '%s' "${{r#http }}" ;; *) printf 000; exit "$r" ;; esac
+""")
+    env["QF_ALERT_RETRY_WAIT"] = "0"
+    return root, rec, env
+
+
+@pytest.mark.parametrize("code", ["6", "7", "35"])
+def test_a_failed_connection_is_tried_again(tmp_path, code):
+    root, rec, env = flaky(tmp_path, [code, code, "http 200"])
+    r = run(env, "hello")
+    assert (r.returncode, r.stdout.strip(), r.stderr) == (0, "SENT", "")
+    calls = (rec / "calls").read_text()
+    assert len(calls.splitlines()) == 3 and TOKEN not in calls
+    assert (rec / "stdin").read_text().count(TOKEN) == 3
+    assert [json.loads(b)["text"] for b in (rec / "bodies").read_text().splitlines()] == ["hello"] * 3
+    log = (root / "state" / "qf-alert.log").read_text()
+    assert log.count("\n") == 1 and "\tSENT\t200\thello\t" in log
+
+
+def test_retries_stop_after_three_tries(tmp_path):
+    root, rec, env = flaky(tmp_path, ["35"])
+    r = run(env, "hello")
+    assert r.returncode == 1 and "curl exit 35" in r.stdout
+    assert len((rec / "calls").read_text().splitlines()) == 3
+    log = (root / "state" / "qf-alert.log").read_text()
+    assert log.count("\n") == 1 and "\tFAIL\tcurl-35\t" in log
+
+
+def test_no_retry_starts_late(tmp_path):
+    """dream-pull.sh kills an alert after 30 s, so a try may not start late and run past that."""
+    _, rec, env = flaky(tmp_path, ["35"])
+    env["QF_ALERT_RETRY_WAIT"] = "6"
+    assert run(env, "hello").returncode == 1
+    assert len((rec / "calls").read_text().splitlines()) == 2
+
+
+@pytest.mark.parametrize("result", ["28", "52", "56", "60", "http 401", "http 500"])
+def test_no_retry_when_telegram_may_have_the_message_or_a_retry_cannot_help(tmp_path, result):
+    _, rec, env = flaky(tmp_path, [result, "http 200"])
+    assert run(env, "hello").returncode == 1
+    assert len((rec / "calls").read_text().splitlines()) == 1
