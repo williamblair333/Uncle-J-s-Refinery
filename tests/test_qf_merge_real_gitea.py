@@ -165,22 +165,27 @@ def test_default_branch_with_another_name_on_real_gitea(gitea, monkeypatch, tmp_
           {"branch": "change", "message": "x", "content": base64.b64encode(b"x\n").decode()})
     pr = _call(url, auth, "POST", root + "/pulls", {"title": "x", "base": branch, "head": "change"})
     _call(url, auth, "POST", root + f"/statuses/{pr['head']['sha']}", {"state": "success", "context": "ci / test"})
-    for _ in range(30):
-        if _call(url, auth, "GET", root + f"/pulls/{pr['number']}").get("mergeable"):
-            break
-        time.sleep(1)
     monkeypatch.setattr(m, "URL", url)
     monkeypatch.setattr(m, "STATE", tmp_path)
+
+    def wait_mergeable():
+        for _ in range(30):
+            if _call(url, auth, "GET", root + f"/pulls/{pr['number']}").get("mergeable"):
+                return
+            time.sleep(1)
+        raise AssertionError("Gitea never called the PR mergeable")
 
     def run(branches):
         lines = []
         assert m.run(token, ["bill/" + name], {}, lines.append, branches) == 0, lines
         return "\n".join(lines), _call(url, auth, "GET", root + f"/pulls/{pr['number']}")["merged"]
 
+    wait_mergeable()
     log, merged = run({"bill/" + name: branch})
     assert f"skip no {branch} protection" in log and not merged
     _call(url, auth, "POST", root + "/branch_protections", {"rule_name": branch, "enable_status_check": False})
     log, merged = run({})
     assert f"skip default branch {branch} not set up by qfmc" in log and not merged
+    wait_mergeable()     # Gitea checks open PRs again after a protection change; the bot skips them until then
     log, merged = run({"bill/" + name: branch})
     assert "tool merged gates passed" in log and merged
