@@ -159,7 +159,9 @@ def test_hook_mode_never_fails_the_hook(tmp_path):
     assert "MISSING" in r.stdout
 
 
-FINISHED = "# QF finish plan\n\n**FINISHED 2026-12-22: signed by William.**\n\n| day | step |\n|---|---|\n| 12-15 | old step DONE |\n"
+UNPROVEN = "# QF finish plan\n\n**FINISHED 2026-12-22: signed by William.**\n\n| day | step |\n|---|---|\n| 12-15 | old step DONE |\n"
+# The proof named here is the plan itself, so it exists wherever a test writes the plan.
+FINISHED = UNPROVEN + "\nGOAL MET: FINISH-PLAN.md\n"
 
 
 def test_a_finished_plan_is_quiet_in_the_hook_however_old(tmp_path):
@@ -187,3 +189,28 @@ def test_the_word_finished_elsewhere_does_not_count(tmp_path):
     p = tmp_path / "FINISH-PLAN.md"
     p.write_text(PLAN + "\nStage 1 was FINISHED 2026-12-10. NOT FINISHED yet overall.\nFINISHED soon\n")
     assert "STALE" in run(p, age_h=30).stdout
+
+
+def test_finished_without_proof_that_the_goal_is_met_is_reported(tmp_path):
+    # 2026-12-24: the plan said FINISHED while its goal (projects at a professional standard) was not met.
+    p = tmp_path / "FINISH-PLAN.md"
+    p.write_text(UNPROVEN)
+    r = run(p, today="2027-01-20", age_h=700)
+    assert r.returncode == 1 and "GOAL NOT PROVEN" in r.stdout and "STALE" not in r.stdout
+    hook = run(p, today="2027-01-20", age_h=700, extra=("--hook",))
+    assert hook.returncode == 0 and "GOAL NOT PROVEN" in hook.stdout
+
+
+def test_proof_that_does_not_exist_is_reported(tmp_path):
+    p = tmp_path / "FINISH-PLAN.md"
+    p.write_text(UNPROVEN + "\nGOAL MET: scores.md\n")
+    r = run(p)
+    assert r.returncode == 1 and "GOAL NOT PROVEN" in r.stdout and "scores.md" in r.stdout
+    (tmp_path / "scores.md").write_text("x")
+    assert run(p).returncode == 0
+
+
+def test_an_unfinished_plan_is_not_asked_for_proof(tmp_path):
+    p = tmp_path / "FINISH-PLAN.md"
+    p.write_text(PLAN)
+    assert "GOAL NOT PROVEN" not in run(p).stdout

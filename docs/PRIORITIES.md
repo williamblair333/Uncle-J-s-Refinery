@@ -18,11 +18,9 @@ Last ranked: 2026-12-12 (William and Claude).
 ## Standing goal: the engineering bar
 
 A Torvalds/Stallman-level reviewer should call every project "decent engineering". The rubric is
-in `docs/ENGINEERING-BAR.md`. **The quality framework (QF) owns this work** since 2026-12-12: the
-rubric is the software pack's published-standards source, `just hygiene` is one of the pack's
-checks, and the tier retrofit, the XP skill and the prior-work gate are Stage 4 items (QF BACKLOG
-f15, f16). This list doesn't schedule it. Send new pieces to the QF manager. Every other item is
-still held to that bar as it gets built.
+in `docs/ENGINEERING-BAR.md`. The quality framework (QF) owned this work from 2026-12-12 and closed on
+2026-12-22 without reaching it, so it's scheduled here again (item 2). Every other item is still held
+to that bar as it gets built.
 
 ## Ranked: work top-down
 
@@ -32,9 +30,10 @@ still held to that bar as it gets built.
    rarely used MCP servers, then the memory index. William picks the cuts to skills and servers.
    Done when both numbers are measured again and are lower, with nothing he uses lost.
    *(Added 2026-12-23 at William's request.)*
-2. **Engineering bar: done here, now QF's.** The calibration, the rubric split and
-   `just hygiene` were done on 2026-12-12 (#673, #675, #677). Per-repo fixes, tiers and the XP
-   umbrella skill belong to QF Stage 4. Nothing here until QF hands a piece back.
+2. **Engineering bar: handed back by QF, not met.** The calibration, the rubric split and
+   `just hygiene` were done on 2026-12-12 (#673, #675, #677). QF closed on 2026-12-22 without scoring
+   the rest of the projects or fixing what the scores showed. Next: take one project through scoring,
+   fixing and a second scoring, then the others. Its rank is William's to set (2026-12-24).
 3. **Delegation sized to each model.** One capability card per model: context size read live,
    speed, privacy, and accuracy measured by task type on a bench. A planner then cuts XP
    stories to fit the card. A piece that fails its check is split smaller or moved up the

@@ -157,6 +157,18 @@ standards:
     why: a project manager runs to a schedule with the owner's dated steps on the critical path; on 2026-12-16 the manager ran a reactive queue with no finish dates and William asked why there was no plan to finish
     status: partial
     evidence: scripts/qf_finish_check.py (tests/test_qf_finish_check.py; just qf-finish-check) prints MISSING/STALE (over 24 h), OVERDUE undone rows and today's William step; a SessionStart hook in .claude/settings.json runs it in the main checkout (silent where review/quality-framework/ is absent, so worktree sessions and clean clones see nothing), and the QF heartbeat runs the recipe. Partial because it warns and never blocks
+  - id: goal-proven-before-finished
+    area: operations
+    bar: A plan is called finished only when its goal is shown to be met by measured results, not when its steps are done
+    why: a project manager closes on the owner's acceptance of the outcome; on 2026-12-22 the quality framework was called finished with its steps signed off, while most projects had never been scored against docs/ENGINEERING-BAR.md, and William had to point it out on 12-24
+    status: partial
+    evidence: scripts/qf_finish_check.py prints GOAL NOT PROVEN at every session start until the plan names a results file (tests/test_qf_finish_check.py). Partial because it covers the QF plan only, and checks that the file exists, not what it proves
+  - id: reuse-across-projects
+    area: architecture
+    bar: A useful piece lives in one place with its own tests and version, other projects pull in just that piece, and an agent searches the owner's tools and then outside ones before writing a new one
+    why: a platform team owns shared parts and hunts duplicates; the engineering bar scores one repo at a time, so it can't see the same code written twice, and William had to raise it on 2026-12-24
+    status: open
+    evidence: no scan for duplicate code across projects has been run as part of the bar, and use of the tool catalog by agents has not been measured
 ideas:
   - id: nightly-chance-sweep
     idea: Run the local-model chance check (scripts/chance_check.py) overnight on the day's turn ends and send the flags, instead of blocking each stop; at a Stop hook it failed (about 4 of 12 flags real, 32 of 120 calls timed out with the GPU busy)
