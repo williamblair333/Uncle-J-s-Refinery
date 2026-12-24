@@ -95,13 +95,19 @@ bash "$STACK_ROOT/scripts/fix-guardrails-defender.sh" || warn "defender left as 
 step "Repairing upstream scan-commit digest check"
 bash "$STACK_ROOT/scripts/fix-guardrails-digest.sh" || warn "scan-commit left as is — see message above"
 
+# Upstream's inline "git push main" rule matches raw text. Drop it when hooks/discipline/push-guard.sh
+# is wired and blocks; otherwise it stays (q137).
+step "Dropping the inline push rule if push-guard.sh covers it"
+bash "$STACK_ROOT/scripts/fix-guardrails-push.sh" || warn "inline push rule left as is — see message above"
+
 step "Guardrails installed"
 cat <<EOF
 
 What was added to ~/.claude/settings.json:
   - UserPromptSubmit → scan-secrets.sh (blocks pasted credentials)
   - PostToolUse (Read/WebFetch/Bash/mcp__.*) → prompt-injection-defender.sh
-  - PreToolUse Bash matchers: rm -rf, pipe-to-shell, git push main,
+  - PreToolUse Bash matchers: rm -rf, pipe-to-shell, git push main
+    (dropped again when push-guard.sh covers it),
     exfil to webhook.site/ngrok, --dangerously-skip-permissions
 
 Verify with:
