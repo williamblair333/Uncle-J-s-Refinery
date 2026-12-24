@@ -1,19 +1,19 @@
 # Which helper model to give which work
 
-Measured on 2026-12-23 with `just delegate-bench`: 24 questions with known answers, four for
+Measured on 2026-12-23 (Claude Opus on 2026-12-24) with `just delegate-bench`: 24 questions with known answers, four for
 each kind of work. That's a small sample. A low score is a good reason not to send that work.
 A full score isn't proof, so still check what comes back. To measure again, run
 `just delegate-bench --model <name>`; `--report` shows the saved results by kind and level.
 
-| Kind of work | Codex | Heretic (local) | Gemini Flash (`gemini-4-hydrogen-medium`) | Gemini Neon (`gemini-4-neon-high`) |
-|---|---|---|---|---|
-| Pull out fields | 4 of 4 | 2 of 4 | 1 of 1 | 1 of 1 |
-| Sort into labels | 4 of 4 | 1 of 4 | 1 of 1 | 1 of 1 |
-| Find facts in a long text | 3 of 4 | 3 of 4 | 1 of 1 | 1 of 1 |
-| Write code | 4 of 4 | 2 of 4 (both hard ones failed) | 1 of 1 | 1 of 1 |
-| Review code | 4 of 4 | 2 of 4 | 1 of 1 | 1 of 1 |
-| Reasoning | 4 of 4 | 3 of 4 | 1 of 1 | 1 of 1 |
-| **All** | **23 of 24** | **13 of 24** | **6 of 6, one hard question per kind** | **6 of 6, the same six questions** |
+| Kind of work | Codex | Heretic (local) | Gemini Flash (`gemini-4-hydrogen-medium`) | Gemini Neon (`gemini-4-neon-high`) | Claude Opus 5.5 (`claude-opus-5-5-high`, through agy) |
+|---|---|---|---|---|---|
+| Pull out fields | 4 of 4 | 2 of 4 | 1 of 1 | 1 of 1 | 1 of 1 |
+| Sort into labels | 4 of 4 | 1 of 4 | 1 of 1 | 1 of 1 | 1 of 1 |
+| Find facts in a long text | 3 of 4 | 3 of 4 | 1 of 1 | 1 of 1 | 1 of 1 |
+| Write code | 4 of 4 | 2 of 4 (both hard ones failed) | 1 of 1 | 1 of 1 | 1 of 1 |
+| Review code | 4 of 4 | 2 of 4 | 1 of 1 | 1 of 1 | 1 of 1 |
+| Reasoning | 4 of 4 | 3 of 4 | 1 of 1 | 1 of 1 | 1 of 1 |
+| **All** | **23 of 24** | **13 of 24** | **6 of 6, one hard question per kind** | **6 of 6, the same six questions** | **6 of 6, the same six questions** |
 
 ## Let the planner pick
 
@@ -67,9 +67,19 @@ for the cloud models is a limit we chose, not one we measured. After a new bench
   and slower on four of them: the hard reasoning question took about 5 minutes against 19 seconds.
 - **Watch for, limits, privacy:** as for Gemini Flash. Both share the 12 starts an hour.
 
+## Claude Opus 5.5 through agy
+
+- **Send it:** hard work, when Gemini got it wrong. It got the same six questions right as both
+  Gemini models, so these questions don't show whether it's better. It took 7 to 91 seconds each.
+- **Watch for:** it may do a job by eye that needs a script. On the long count it said so itself,
+  and the count was right. Ask for a script when the answer is a sum or a count.
+- **The planner doesn't pick it yet.** `ask_agy` uses it for its "hard" tier.
+- **Limits, privacy:** as for Gemini Flash. All agy models share the 12 starts an hour.
+
 ## Not measured yet
 
-The other Gemini models (`gemini-4-neon-medium`, `gemini-4-hydrogen-high` and `-low`) and the Claude models that run through agy.
+The other Gemini models (`gemini-4-neon-medium`, `gemini-4-hydrogen-high` and `-low`) and
+the other Claude models that run through agy (Sonnet 5.5, and Opus 5.5 at low and medium).
 
 `ask_local` uses the same Heretic server on this machine (checked with `local_status`), so the
 Heretic card covers it. On a machine where it points at another model, measure that one.
