@@ -38,7 +38,7 @@ Totals: 96 repo, 1 workflows.
 | `auditor` | Use when William states a plan, decision, or change to how he works or what his systems do — deferring a fix, turning something off, choosing how something loo… | auto | any agent | repo |
 | `auto-maintain-commit-and-deploy` | Use when a cron-based auto-maintenance script commits new skills or plugins to git but the install script still has a hardcoded list that needs manual updating… | you | Claude Code | repo |
 | `blue-team` | Use when performing defensive security work — hardening controls, implementing patches from red-team findings, threat modeling, detection engineering, incident… | you | Claude Code | repo |
-| `building-circuit-boards` | Use when asked to design, make, revise, or order a printed circuit board (PCB), produce Gerbers or a fab zip for JLCPCB/PCBWay, or create a KiCad board or sche… | you | any agent | repo |
+| `building-circuit-boards` | Use when asked to design, make, revise, or order a printed circuit board (PCB), produce Gerbers or a fab zip for JLCPCB/PCBWay, or create a KiCad board or sche… | auto | any agent | repo |
 | `catch-up-pull` | Use when returning to a repo after time away, when git status reports "up to date" but commits may have landed upstream, or when you need to safely absorb a la… | you | any agent | repo |
 | `claim-to-protocol` | Use whenever a person is evaluating a claim, recommendation, plan, or decision in any domain, especially before acting on it. | you | any agent | repo |
 | `clean-room-rebuild` | Use when building original software that replicates the functionality of an existing app, including any use of REA (morluto/rea) to study a target, so the work… | auto | Refinery stack | repo |

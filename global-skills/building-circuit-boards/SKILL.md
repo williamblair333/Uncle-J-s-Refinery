@@ -1,7 +1,6 @@
 ---
 name: building-circuit-boards
 description: Use when asked to design, make, revise, or order a printed circuit board (PCB), produce Gerbers or a fab zip for JLCPCB/PCBWay, or create a KiCad board or schematic — including "just get me the zip", rushed orders, and small changes to an existing board.
-disable-model-invocation: true
 ---
 
 # Building circuit boards
