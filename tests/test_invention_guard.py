@@ -119,7 +119,38 @@ DENIES = [
     ("Grep", {}, "{alwt}", "R5"),
 ]
 
+# Every command on the line counts, in the folder it runs in (12-25: only the first one did).
+DENIES += [("Bash", {"command": command}, "{figures}", rule) for command, rule in [
+    ("ls /tmp; grep -r foo {proj}", "R5"),
+    ("ls /tmp\nrg foo {proj}", "R5"),
+    ("cd {repo} && grep -rn foo .", "R5"),
+    ("cd {proj} && cd anatomy-lab && rg foo", "R5"),
+    ("cd {repo} && cat inventions/secret.txt", "R2"),
+    ("cd {repo} && ls inventions", "R2"),
+    ("(cd /tmp; ls); rg foo {proj}", "R5"),
+    ("timeout 20 rg foo {proj}", "R5"),
+    ("command grep -r foo {proj}", "R5"),
+    ("time nohup rg foo {proj}", "R5"),
+    ("if true; then rg foo {proj}; fi", "R5"),
+    ("bash -c 'rg foo {proj}'", "R5"),
+    ("echo \"$(grep -rn 'a b' {proj})\"", "R5"),
+    ("echo `rg foo {proj}`", "R5"),
+    ("cd {repo}; echo $(rg foo); cd /tmp", "R5"),
+    ("n=$(cd {repo} && grep -rc foo . | wc -l)", "R5"),
+    ("ls $(echo $(rg foo {proj}))", "R5"),
+    ("ls 2>/dev/null && rg foo {proj} 2>/dev/null", "R5"),
+    ("echo it's; rg foo {proj}", "R5"),
+]]
+
 ALLOWS = [
+    ("Bash", {"command": "(cd {repo}; ls); rg foo"}, "{figures}"),
+    ("Bash", {"command": "cat a.txt | rg foo"}, "{proj}"),
+    ("Bash", {"command": "cd {figures}; echo $(rg foo); cd {proj}"}, "{figures}"),
+    ("Bash", {"command": "echo '$(' ; echo ')' '`'"}, "{figures}"),
+    ("Bash", {"command": "cd {figures} && rg foo > {proj}/out.txt"}, "{proj}"),
+    ("Bash", {"command": "cat > n.md <<'EOF'\nrg foo {proj}\nEOF\nls"}, "{proj}"),
+    ("Bash", {"command": "echo 'then; rg foo {proj}'"}, "{figures}"),
+    ("Bash", {"command": "cd {proj} && ls && echo done"}, "{figures}"),
     ("Read", {"file_path": "{figures}/a.txt"}, "{proj}"),
     ("Grep", {"path": "{figures}", "pattern": "{repo}/inventions/x"}, "{proj}"),
     ("Glob", {"pattern": "**/*.txt"}, "{figures}"),
