@@ -1083,7 +1083,7 @@ def test_codex_success_runs_jailed_and_logs_no_content(tmp_path, codex):
     out = d.run_codex("secret prompt", cwd=str(tmp_path), run=runner(Proc(CODEX_OK)))
     assert out["ok"] and out["response"] == "answer" and out["usage"]["input_tokens"] == 10
     cmd, kw = calls[0]
-    assert cmd[0] == "JAIL" and kw["input"] == "secret prompt" and "secret prompt" not in cmd
+    assert cmd[0] == "JAIL" and kw["input"].endswith("\n\nsecret prompt") and "secret prompt" not in cmd
     rec = json.loads((tmp_path / "log.jsonl").read_text())
     assert rec["backend"] == "codex" and rec["ok"] and "secret" not in json.dumps(rec)
 
@@ -1538,5 +1538,5 @@ def test_codex_edits_note_prefixes_only_edits_jobs(tmp_path, codex, monkeypatch)
     monkeypatch.setattr(d.ask_agy, "snapshot_uncommitted", lambda cwd, dest, errors: [])
     d.run_codex("task", cwd=str(tmp_path), edits=True, run=runner(Proc(CODEX_OK)))
     d.run_codex("task", cwd=str(tmp_path), run=runner(Proc(CODEX_OK)))
-    assert calls[0][1]["input"] == f"{d.CODEX_EDITS_NOTE}\n\ntask"
-    assert calls[1][1]["input"] == "task"
+    assert calls[0][1]["input"] == f"{d.CODEX_READ_NOTE}\n\n{d.CODEX_EDITS_NOTE}\n\ntask"
+    assert calls[1][1]["input"] == f"{d.CODEX_READ_NOTE}\n\ntask"

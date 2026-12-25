@@ -957,6 +957,11 @@ def codex_logged_in() -> bool:
 
 CODEX_EDITS_NOTE = ("[ask_codex edits job] Your caller has done the pre-mortem for this job. Edit protected "
                     "files with the apply_patch tool only; the guard checks the clearance.")
+# Without this, reviews came back empty: Codex's guard refused the first read and the job gave up (2026-12-25).
+CODEX_READ_NOTE = ("[ask_codex] A guard checks each shell command. Read files with `sed -n 1,400p FILE` (line "
+                   "numbers, not /patterns/), `cat FILE`, `rg -n PATTERN FILE` or `git diff`, one line per command. "
+                   "It refuses awk, python3 -c, $(...), several lines, and 2>/dev/null on protected files. After a "
+                   "refusal, try one of the forms above. MCP tools that ask for approval don't work here.")
 
 
 def _write_surface_clearance(cwd: str) -> Path:
@@ -1123,6 +1128,7 @@ def run_codex(prompt: str, cwd: str | None = None, model: str | None = None,
         # Codex's AGENTS.md sends it to the pre-mortem skill before a surface edit; this line,
         # added by the server and not the prompt author, tells it the job is caller-cleared.
         prompt = f"{CODEX_EDITS_NOTE}\n\n{prompt}"
+    prompt = f"{CODEX_READ_NOTE}\n\n{prompt}"
     started = time.time()
     t = timeout or CODEX_TIMEOUT
     try:

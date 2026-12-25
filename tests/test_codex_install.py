@@ -235,6 +235,13 @@ def test_hooks_merge_keeps_foreign_hooks(configured):
         ("Bash", "tree hooks/", False, None),
         ("Bash", "find hooks/ -type f", False, None),
         ("Bash", "wc -l < hooks/x.cfg", False, None),
+        # What CODEX_READ_NOTE (scripts/delegate/server.py) tells a job. If one of these changes, change the note.
+        ("Bash", "sed -n 1,400p hooks/x.cfg", False, None),
+        ("Bash", "rg -n pat hooks/x.cfg", False, None),
+        ("Bash", "sed -n '/^a/,/^b/p' hooks/x.cfg", False, "cannot be inspected"),
+        ("Bash", "cat hooks/x.cfg\ncat hooks/y.cfg", False, "multiline"),
+        ("Bash", "cat $(ls hooks)", False, "dynamic"),
+        ("Bash", "cat hooks/x.cfg 2>/dev/null", False, "read-only allowlist"),
     ],
 )
 def test_installed_guard(configured, tmp_path, tool, command, cleared, reason):
