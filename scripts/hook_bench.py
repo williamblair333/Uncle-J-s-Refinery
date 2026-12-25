@@ -535,14 +535,18 @@ def make_sandbox(bundle: Path | None = None, home: Path | None = None) -> tuple[
                 else:
                     target_skills.unlink()
             target_skills.symlink_to(bundle_skills.resolve())
-    (box / "proj").mkdir()  # exists but empty: hook-blocks.log appends fail harmlessly
+    (box / "proj").mkdir()  # exists but empty: other appends under it fail harmlessly
     env = {**os.environ, "HOME": str(box), "UNCLE_J_PROJ_ROOT": str(box / "proj"),
+           # every guard that writes hook-blocks.log reads this one; delete-guard, publish-guard and
+           # answer-first log beside themselves and have no line of their own below
+           "UJ_HOOK_LOG": str(box / "hook-blocks.log"),
            "SURFACE_GUARD_LOG": str(box / "surface.log"),
            # these log beside the hook (not under HOME/UNCLE_J_PROJ_ROOT), so they need their own redirect
            # (ram-gate's lease store follows HOME, so replays never hold a real lease)
            "STALL_GUARD_LOG": str(box / "stall-guard.log"),
            "PIPE_GUARD_LOG": str(box / "pipe-guard.log"),
            "RAM_GATE_LOG": str(box / "ram-gate.log"),
+           "APPROVAL_GATE_LOG": str(box / "approval-gate.jsonl"),
            "SELF_CHECK_LOG": str(box / "self-check.jsonl"),
            "WORKAROUND_SCAN_LOG": str(box / "workaround.jsonl"),
            "SELF_WORK_DIR": str(claude / "state" / "self-work"),
