@@ -8,7 +8,7 @@
 # Usage:
 #   ./dream.sh [--since <ISO8601>] [--dry-run]
 #
-# Exit codes: 0 success/skip, 1 config error, 2 synthesis error
+# Exit codes: 0 success/skip, 1 config error, 2 Langfuse or synthesis error (last-run time kept)
 
 set -euo pipefail
 
@@ -114,12 +114,29 @@ import urllib.parse, sys
 print(urllib.parse.quote(sys.argv[1]))
 PYEOF
 )"
-TRACES_JSON="$(curl -s --max-time 15 \
+# An outage, a refused login or an answer that isn't a trace list is a failed run, not "no new traces": moving the
+# last-run time on would skip those sessions for good.
+langfuse_failed() {
+    warn "Langfuse query failed: $1"
+    log_entry "fail: Langfuse query since $FROM_TS: $1; last-run not advanced"
+    exit 2
+}
+CURL_ERR="$(mktemp)"
+if ! TRACES_JSON="$(curl -sS --fail --max-time 15 \
     -u "$LANGFUSE_PUBLIC_KEY:$LANGFUSE_SECRET_KEY" \
-    "${LANGFUSE_HOST%/}/api/public/traces?limit=100&fromTimestamp=$FROM_ENC" 2>&1)"
+    "${LANGFUSE_HOST%/}/api/public/traces?limit=100&fromTimestamp=$FROM_ENC" 2>"$CURL_ERR")"; then
+    CURL_MSG="$(tail -n 1 "$CURL_ERR")"
+    rm -f "$CURL_ERR"
+    langfuse_failed "${CURL_MSG:-curl gave no reason}"
+fi
+rm -f "$CURL_ERR"
 
-TRACE_COUNT="$(printf '%s' "$TRACES_JSON" | "$VENV_PY" -c \
-    "import sys,json; d=json.loads(sys.stdin.read()); print(len(d.get('data',[])))" 2>/dev/null || echo 0)"
+TRACE_COUNT="$(printf '%s' "$TRACES_JSON" | "$VENV_PY" -c '
+import json, sys
+data = json.load(sys.stdin)["data"]
+if not isinstance(data, list):
+    raise TypeError("data is not a list")
+print(len(data))' 2>/dev/null)" || langfuse_failed "the answer is not a trace list"
 ok "Found $TRACE_COUNT traces"
 
 if [ "$TRACE_COUNT" -eq 0 ]; then
