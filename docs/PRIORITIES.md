@@ -28,6 +28,9 @@ framework closed on 2026-12-22 without reaching the goal, so it's scheduled here
    mostly command output. Cheapest first: a shorter resume routine, then unused skills, then
    rarely used MCP servers, then the memory index. William picks the cuts to skills and servers.
    Done when both numbers are measured again and are lower, with nothing he uses lost.
+   Measured 2026-12-25: a resume now adds about 26,000 (one session), after the handoff file was
+   cut from 28 KB to 7. A new session starts at about 66,600. It was 61,700 until four research
+   connectors were added on 2026-12-24. What's left is William's choice of connectors and servers.
    *(Added 2026-12-23 at William's request.)*
 2. **The standard: finish the Refinery.** The trial of the new way of working ended 2026-12-24: stop, no
    gain over plain test-first (`docs/ENGINEERING-BAR.md`). Now the Refinery is finished completely, then
