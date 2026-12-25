@@ -183,3 +183,13 @@ def test_wrapper_without_the_helper_uses_python3(wrapper):
     main, _, _, _, run = wrapper
     (main / "scripts/lib/pick_python.sh").unlink()
     assert run(main) == "system"
+
+
+def test_a_message_that_mentions_heredocs_is_parsed():
+    command = 'git commit -q -m "tell a heredoc from <<\n\nA << that starts none hid\nthe rest."; git log'
+    assert [call.subcommand for call in cdg.parse_git_calls(command, "/r")] == ["commit", "log"]
+
+
+def test_real_heredoc_bodies_are_still_dropped():
+    command = "cat <<A <<'B'\ngit push\nA\ngit tag it's\nB\ngit commit -F - <<-EOF\ngit reset\n\tEOF\ngit log"
+    assert [call.subcommand for call in cdg.parse_git_calls(command, "/r")] == ["commit", "log"]

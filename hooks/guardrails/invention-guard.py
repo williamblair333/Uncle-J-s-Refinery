@@ -58,7 +58,9 @@ WRAPPER_VALUE_OPTIONS = {
 }
 SHELL_KEYWORDS = {"if", "then", "elif", "else", "while", "until", "do", "!", "{"}
 DURATION = re.compile(r"[0-9.]+[smhd]?")
-HEREDOC = re.compile(r"<<-?[ \t]*(['\"]?)([A-Za-z_]\w*)\1")
+HEREDOC = re.compile(r"(?<!<)<<(?!<)-?[ \t]*(['\"]?)([A-Za-z_]\w*)\1")
+SHELL_READS_HEREDOC = re.compile(r"(?:^|[\s;|&(/])(?:bash|sh|zsh|dash)\s[^;|&>\n]*<<")
+LONGEST_FOLDER = 4096
 SEARCH_VALUE_OPTIONS = {
     "grep": {"--include", "--exclude", "--exclude-dir", "--exclude-from",
              "-A", "-B", "-C", "-m", "--max-count"},
@@ -138,15 +140,26 @@ def shell_words(command):
 
 
 def without_heredocs(command):
-    """Drop heredoc bodies: they are data, and prose in them can look like a command."""
-    kept, ends = [], []
-    for line in command.split("\n"):
-        if ends:
-            if line.strip() == ends[0]:
-                ends.pop(0)
-            continue
+    """Drop heredoc bodies: they are data, and prose in them can look like a command.
+
+    Kept: a body that a shell reads, and $(...) in a body whose end word is unquoted.
+    A << without its end word on a later line is no heredoc (1<<n, "<<EOF" in quotes).
+    """
+    lines, kept, index = command.split("\n"), [], 0
+    while index < len(lines):
+        line = lines[index]
         kept.append(line)
-        ends = [match[2] for match in HEREDOC.finditer(line)]
+        index += 1
+        for match in HEREDOC.finditer(line):
+            end = next((i for i in range(index, len(lines)) if lines[i].strip() == match[2]), None)
+            if end is None:
+                continue
+            body = lines[index:end]
+            if SHELL_READS_HEREDOC.search(line):
+                kept += body
+            elif not match[1]:
+                kept += [f": $({text})" for text in lift_substitutions("\n".join(body))[1]]
+            index = end + 1
     return "\n".join(kept)
 
 
@@ -179,6 +192,8 @@ def unwrap(words):
         wrapper = os.path.basename(words[0])
         if ASSIGNMENT.match(words[0]) or words[0] in SHELL_KEYWORDS:
             words = words[1:]
+        elif words[0] == "function":
+            words = words[2:]
         elif wrapper in WRAPPER_VALUE_OPTIONS:
             words = words[1:]
             while words and words[0].startswith("-"):
@@ -219,6 +234,10 @@ def commands(command, base, depth=0):
                 folder = next((arg for arg in words[1:] if not arg.startswith("-")), "")
                 if folder and "$" not in folder and "@sub" not in folder:
                     base = os.path.join(base, os.path.expanduser(folder))
+                    if len(base) > LONGEST_FOLDER:      # no real folder; checking it gets slow
+                        raise ValueError("folder path too long")
+            elif words[0] == "eval" and depth < 3:
+                yield from commands(" ".join(words[1:]), base, depth + 1)
             elif os.path.basename(words[0]) in SHELLS and depth < 3:
                 script = next((arg for flag, arg in zip(words[1:], words[2:])
                                if re.fullmatch(r"-[a-z]*c", flag)), "")
