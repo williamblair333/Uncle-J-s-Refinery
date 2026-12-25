@@ -31,6 +31,11 @@ case "${1:-}" in
     *) echo "Unknown arg: $1" >&2; exit 1 ;;
 esac
 
+if [ "$DRY_RUN" -eq 0 ] && grep -qxF "uncle-j-focus-check" "$STACK_ROOT/state/disabled-features" 2>/dev/null; then
+    printf 'switched off by state/disabled-features (%s)\n' "uncle-j-focus-check"
+    exit 0
+fi
+
 REPORT="$(bash "$STACK_ROOT/features/session-stats/stats.sh" --days 7)" \
     || { warn "session-stats failed; no scoreboard this week"; exit 1; }
 

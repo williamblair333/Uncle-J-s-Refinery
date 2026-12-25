@@ -114,6 +114,10 @@ case "$cmd" in
     for v in "$@"; do "${cmd}_one" "$v" || rc=1; done
     exit $rc ;;
   cron)  # weekly: build, then prove the copies rebuild offline
+    if grep -qxF "uncle-j-wheelhouse" "$ROOT/state/disabled-features" 2>/dev/null; then
+      printf 'switched off by state/disabled-features (%s)\n' "uncle-j-wheelhouse"
+      exit 0
+    fi
     bash "$0" build && bash "$0" verify ;;
   restore)
     [ $# -eq 2 ] || { echo "usage: $0 restore <venv> <dest>" >&2; exit 2; }

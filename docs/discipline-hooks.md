@@ -29,6 +29,34 @@ or wired while the doctor said OK; this check closes that (q116).
 - `grep-guard.sh` lets one command read up to `GREP_GUARD_SMALL_READ` bytes (16000) of named source files, by
   its own estimate. `0` blocks every source read. Tree searches are always blocked.
 
+### Switch one off
+Three kinds. `tests/test_hook_switches.py` fails when a hook is missing here or a switch named here isn't in its code.
+
+**A setting.** Put it under `env` in `~/.claude/settings.json`.
+
+| Hook | Setting |
+| --- | --- |
+| `answer-first.sh` | `ANSWER_FIRST=off` |
+| `ask-gate.sh` | `ASK_GATE=off` |
+| `chance-check.sh` (not wired) | `CHANCE_CHECK=off` |
+| `handoff-watch-check.sh` | `HANDOFF_WATCH_CHECK=off` |
+| `self-check.sh` | `SELF_CHECK=off` |
+| `sudo-handoff-check.sh` | `SUDO_HANDOFF_CHECK=off` |
+| `tool-pick-gate.sh` | `TOOL_PICK_GATE=off` |
+| `ui-steps-scan.sh` | `UI_STEPS_SCAN=off` |
+| `workaround-scan.sh` | `WORKAROUND_SCAN=off` |
+
+**A file, for the guards that block when they fail.** Only you can do this, in your own terminal: the guards stop a
+session from touching that folder. An empty file with the guard's name switches it off, and removing the file switches
+it on again. For example, `mkdir -p ~/.config/uj-guards/disabled && touch ~/.config/uj-guards/disabled/push-guard`.
+
+Names: `credential-guard`, `delete-guard`, `edit-surface-guard`, `preflight-gate`, `pretool-guard`, `publish-guard`,
+`push-guard`, `session-edit-guard`, `surface-write-guard`, `token-guard`.
+
+**No switch.** Remove the hook's entry from `~/.claude/settings.json` (see Undo): `delegate-trouble.sh`,
+`grep-guard.sh`, `offload-check.sh`, `pipe-to-shell-guard.sh`, `ram-gate.sh`, `self-work-budget.sh`, `stall-guard.sh`,
+`unpushed-warn.sh`, `verify-before-delegate.sh`.
+
 ### Verify
 - Terminal: `bash scripts/refinery-doctor.sh --check discipline-hooks` (or `just doctor`) prints `OK  all
   discipline hooks linked and wired`. A gap prints `<hook>: not linked` or `<hook>: not wired`;

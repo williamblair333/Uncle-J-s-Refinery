@@ -275,6 +275,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             old.unlink(missing_ok=True)
         return 0
 
+    if not args.dry_run and is_off("uncle-j-cron-catchup", ROOT):
+        print("switched off by state/disabled-features (uncle-j-cron-catchup)", flush=True)
+        return 0
+
     state_path = (args.state_dir / "cron-catchup.json") if args.state_dir is not None else STATE
     lock_path = (args.state_dir / "cron-catchup.lock") if args.state_dir is not None else LOCK
 

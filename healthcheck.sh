@@ -1597,6 +1597,10 @@ check_gpu_containers() {
 # ----- 9o2. wheelhouse: offline copies of the venvs (>10 days = cron failing) ----
 check_wheelhouse() {
     step "wheelhouse — offline copies of the venvs"
+    if feature_disabled "uncle-j-wheelhouse"; then
+        na "disabled on this host (state/disabled-features)"
+        return
+    fi
     local v f age_d
     for v in .venv .venv-memweave; do
         f="$REPO_ROOT/state/wheelhouse/$v/built-at"
