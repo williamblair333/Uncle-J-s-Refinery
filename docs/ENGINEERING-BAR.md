@@ -144,8 +144,8 @@ them, because it can't matter: 3 wins at most is still "5 or fewer".
 **Order after the trial:** the Refinery (finished completely), gitea, autark, one private project
 William named, the other projects in use with public ones first, then experiments.
 
-**Carried over from the old page.** These were planned there. Each one was decided on 2026-12-25, now
-that the trial has a result.
+**Carried over from the old page.** These were planned there. The QF manager session
+decided each one on 2026-12-25, now that the trial has a result.
 
 To do:
 
