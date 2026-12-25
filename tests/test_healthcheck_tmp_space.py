@@ -12,10 +12,10 @@ _STUBS = ('step() { :; }\nok() { echo "OK $*"; }\nwarn() { echo "WARN $*"; }\n'
 _COUNTS = "cat >/dev/null; printf '5\\t/tmp/e\\n900\\t/tmp/a b\\n70\\t/tmp/c\\n8\\t/tmp/d\\n'"
 
 
-def _run(tmp_path, df, du="exit 99"):
+def _run(tmp_path, df, du="exit 99", find="printf '/tmp/e\\0'"):
     hc = (_REPO / "healthcheck.sh").read_text(encoding="utf-8")
     func = re.search(r"^check_tmp_space\(\) {\n.*?^}\n", hc, re.S | re.M).group(0)
-    for name, body in (("df", df), ("du", du)):
+    for name, body in (("df", df), ("du", du), ("find", find)):
         (tmp_path / name).write_text(f"#!/bin/bash\n{body}\n")
         (tmp_path / name).chmod(0o755)
     return subprocess.run(["bash", "-c", f"set -uo pipefail\n{_STUBS}{func}\ncheck_tmp_space"], text=True,
@@ -40,6 +40,11 @@ def test_either_limit_warns_and_names_the_three_largest(tmp_path, inodes, size):
     assert warned.startswith("WARN /tmp is filling up")
     assert hinted == ("HINT largest folders by file count: /tmp/a b (900 files), /tmp/c (70 files), "
                       "/tmp/d (8 files)")
+
+
+def test_a_folder_that_vanishes_during_the_listing_is_not_called_unreadable(tmp_path):
+    hinted = _run(tmp_path, _df("99%", "1%"), _COUNTS, find="printf '/tmp/e\\0'; exit 1")[1]
+    assert hinted.endswith("/tmp/d (8 files)")
 
 
 def test_an_incomplete_count_says_so(tmp_path):
