@@ -127,6 +127,12 @@ before guessing how to test, run, start or stop it, and use the recipe (`just te
 pytest line you inferred). If a recipe fails, read what it runs and fall back to that.
 New repos get a justfile: one-line recipes over scripts, never logic in the justfile.
 
+**A command only William can run** (sudo, a login; Linux): so he never pastes output, first start
+`bash $STACK_ROOT/scripts/watched-run.sh wait ID` in the background, then give him
+`bash <full path>/scripts/watched-run.sh run ID CMD`. The wait ends with the log's end and `rc=N`
+(`--last` if he already ran it). Only in a session that runs as his own user: `agent` looks in
+another home and never sees it. Not for commands that print secrets: the log keeps everything.
+
 ### 1. Code work — jCodeMunch first, Serena for LSP-hard questions
 
 **Setup & orientation**
