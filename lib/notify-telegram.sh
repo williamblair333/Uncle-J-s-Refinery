@@ -88,7 +88,7 @@ PYEOF
 # Args: $1=message text
 _tg_send_text() {
   local message=$1 tmppayload
-  tmppayload=$(mktemp /tmp/tg_textpayload_XXXXXX.json) || return 1
+  tmppayload=$(mktemp "${TMPDIR:-/tmp}/tg_textpayload_XXXXXX.json") || return 1
 
   if ! env -u TELEGRAM_BOT_TOKEN "$_TG_PY" -I - \
     "$TELEGRAM_CHAT_ID" "$tmppayload" "$message" <<'PYEOF'
