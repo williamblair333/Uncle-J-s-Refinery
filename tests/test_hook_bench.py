@@ -580,6 +580,23 @@ def test_every_hook_that_logs_beside_itself_honours_the_shared_log_variable():
     assert [p.name for p in beside if "${UJ_HOOK_LOG:-$DIR/../../state/hook-blocks.log}" not in p.read_text()] == []
 
 
+def test_approval_gate_log_goes_to_the_sandbox():
+    """approval-gate.py logs beside itself and reads only its own variable."""
+    box, env = hb.make_sandbox()
+    shutil.rmtree(box)
+    assert Path(env["APPROVAL_GATE_LOG"]).parent == box
+
+
+def test_preflight_gate_is_never_replayed(tmp_path):
+    """It runs the project's own push checks in the real repo, and writes the stamp that lets the next push skip them."""
+    settings = tmp_path / "settings.json"
+    settings.write_text(json.dumps({"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [
+        {"command": "bash ~/.claude/hooks/discipline/preflight-gate.sh || exit 1"}]}]}}))
+    cfg = json.loads((REPO / "config" / "hook-bench.json").read_text())
+    [hook] = hb.load_hooks(cfg, [("global", settings)])
+    assert hook["status"] == "live_state"
+
+
 def test_export_and_from_roundtrip(tmp_path, monkeypatch):
     fake_home = tmp_path / "home"
     fake_home.mkdir()

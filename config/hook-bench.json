@@ -21,6 +21,7 @@
     "pr-check.sh": "reads current open PRs",
     "commit-doc-guard.sh": "reads what is staged now",
     "pr-gate-guard.sh": "reads the last first-run gate report",
+    "preflight-gate.sh": "runs the project's own push checks in the real repo and writes their pass stamp",
     "git add -u": "stages files in the live checkout"
   },
   "leaks_state": {},

@@ -546,6 +546,7 @@ def make_sandbox(bundle: Path | None = None, home: Path | None = None) -> tuple[
            "STALL_GUARD_LOG": str(box / "stall-guard.log"),
            "PIPE_GUARD_LOG": str(box / "pipe-guard.log"),
            "RAM_GATE_LOG": str(box / "ram-gate.log"),
+           "APPROVAL_GATE_LOG": str(box / "approval-gate.jsonl"),
            "SELF_CHECK_LOG": str(box / "self-check.jsonl"),
            "WORKAROUND_SCAN_LOG": str(box / "workaround.jsonl"),
            "SELF_WORK_DIR": str(claude / "state" / "self-work"),

@@ -1,2 +1,3 @@
-- `scripts/hook_bench.py`: replaying `delete-guard`, `publish-guard` or `answer-first` no longer writes
-  lines into the real `state/hook-blocks.log`; they go to the sandbox log.
+- `scripts/hook_bench.py`: a replay no longer writes `delete-guard`, `publish-guard`, `answer-first` or
+  `approval-gate` lines into the real logs, and no longer runs `preflight-gate`, which started each
+  project's real push checks.
