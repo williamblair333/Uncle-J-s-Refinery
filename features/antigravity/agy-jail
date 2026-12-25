@@ -266,5 +266,10 @@ for v in USER LOGNAME LANG LC_ALL LC_CTYPE TERM TZ; do
     [[ -n "${!v:-}" ]] && a+=(--setenv "$v" "${!v}")
 done
 
+# `uv run` would leave a .venv in the repo, and an empty one blocks commits there. Keep it in the job's /tmp.
+up="$job"
+while [[ "$up" != / && ! -e "$up/.venv" ]]; do up="$(dirname "$up")"; done
+[[ "$up" == / ]] && a+=(--setenv UV_PROJECT_ENVIRONMENT /tmp/uv-venv)
+
 a+=(--chdir "$job")
 exec bwrap "${a[@]}" -- "$@"

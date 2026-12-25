@@ -552,9 +552,9 @@ def _ask(prompt: str, agy_bin: str = None, cwd: str = None, edits: bool = False,
         scratch = scratch_dir(cwd)
         env["AGY_SCRATCH"] = str(scratch)
         if edits:
-            prompt = (f"Put throwaway scripts and notes in {scratch} (it is kept after the job; /tmp is not). "
-                      f"Give them names that say what they are.\n\n{prompt}")
-        else:  # agy_file_guard refuses script files in the scratch folder without clearance (q124)
+            prompt = (f"Save throwaway scripts in /tmp with your file tool and run them there, such as python3 "
+                      f"/tmp/check.py. Put notes in {scratch}; it is kept after the job, /tmp is not.\n\n{prompt}")
+        else:  # agy_file_guard refuses script files in the scratch folder, with edits too (q124, q203)
             env["AGY_JOB_READONLY"] = "1"
             prompt = (f"This job is read-only: commands can't change the repo. To check something with code, save "
                       f"a script in /tmp with your file tool and run it, such as python3 /tmp/check.py. Put notes "
