@@ -548,6 +548,38 @@ def test_real_guard_in_sandbox_does_not_touch_block_log(name, command, bash_cmd)
     assert (log.stat().st_size if log.exists() else None) == before
 
 
+@pytest.mark.parametrize("name,bash_cmd", [
+    ("delete-guard", "rm -rf /srv/bench-no-such-dir"),
+    ("publish-guard", "scp /opt/proj/anatomy-lab/x.pdf host.example:/tmp/"),
+])
+def test_guard_that_logs_beside_itself_logs_into_the_sandbox(name, bash_cmd):
+    """A replay on 2026-12-25 wrote delete-guard lines into the real log. Looks for the line in the
+    sandbox: the size check above also passes where state/ doesn't exist, as on a clean machine."""
+    box, env = hb.make_sandbox()
+    try:
+        hook = {"name": name, "event": "PreToolUse", "matcher": "Bash", "scope": "global",
+                "command": f"bash {REPO / 'hooks/discipline' / (name + '.sh')}"}
+        ev = {"event": "PreToolUse", "session": "s", "cwd": str(REPO), "tool": "Bash",
+              "input": {"command": bash_cmd}, "live": None}
+        verdict, _ = hb.run_one(hook, ev, env)
+        log = box / "hook-blocks.log"
+        written = log.read_text() if log.exists() else ""
+    finally:
+        shutil.rmtree(box)
+    assert verdict == "block"
+    assert f"BLOCKED {name}" in written
+
+
+def test_every_hook_that_logs_beside_itself_honours_the_shared_log_variable():
+    """make_sandbox can only redirect a hook that reads UJ_HOOK_LOG."""
+    box, env = hb.make_sandbox()
+    shutil.rmtree(box)
+    assert Path(env["UJ_HOOK_LOG"]).parent == box
+    beside = [p for p in (REPO / "hooks").rglob("*.sh") if "$DIR/../../state/hook-blocks.log" in p.read_text()]
+    assert {"delete-guard.sh", "publish-guard.sh", "answer-first.sh"} <= {p.name for p in beside}
+    assert [p.name for p in beside if "${UJ_HOOK_LOG:-$DIR/../../state/hook-blocks.log}" not in p.read_text()] == []
+
+
 def test_export_and_from_roundtrip(tmp_path, monkeypatch):
     fake_home = tmp_path / "home"
     fake_home.mkdir()
