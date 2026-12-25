@@ -166,8 +166,8 @@ Retired:
   T2). A second place would go out of date.
 - **Property and mutation tests as a rule.** They stay available for code where a wrong answer is
   costly, such as parsers in guards. A bug fix needs a test that fails without it either way.
-- **Provenance for what we publish.** The one project with built files in its latest GitHub release
-  publishes study decks, not programs. This comes back when a repo publishes something people run.
+- **Provenance for what we publish.** No public repo attaches built files to a GitHub release (all
+  were checked on 2026-12-25). This comes back when one does.
 
 ## Checklist for software
 
