@@ -134,6 +134,11 @@ def _url_names(args: list[str]) -> set[str]:
             if re.match(r"(https?|ftp)://", a)} - {""}
 
 
+# Short flags without a value: after them, in one word, -o/-O may carry its file name (-sofoo).
+CURL_ATTACHED = re.compile(r"-[#0-9aBfgGiIjJklLMnNOpqRsSvZ]*o(.+)")
+WGET_ATTACHED = re.compile(r"-[46bcdEFkKmnNpqrSvx]*O(.+)")
+
+
 def downloaded_files(word: str, args: list[str]) -> set[str]:
     """Basenames of the files this curl/wget invocation writes."""
     out: set[str] = set()
@@ -141,7 +146,9 @@ def downloaded_files(word: str, args: list[str]) -> set[str]:
         remote = False
         for i, a in enumerate(args):
             nxt = args[i + 1] if i + 1 < len(args) else ""
-            if a in {"-o", "--output"} or re.fullmatch(r"-[A-Za-z]*o", a):
+            if m := CURL_ATTACHED.fullmatch(a):
+                out.add(os.path.basename(m[1]))
+            elif a in {"-o", "--output"} or re.fullmatch(r"-[A-Za-z]*o", a):
                 if nxt and nxt != "-":
                     out.add(os.path.basename(nxt))
             elif a.startswith("--output="):
@@ -154,12 +161,12 @@ def downloaded_files(word: str, args: list[str]) -> set[str]:
         target = None
         for i, a in enumerate(args):
             nxt = args[i + 1] if i + 1 < len(args) else ""
-            if a in {"-O", "--output-document"} or re.fullmatch(r"-[A-Za-z]*O", a):
+            if m := WGET_ATTACHED.fullmatch(a):
+                target = m[1]
+            elif a in {"-O", "--output-document"} or re.fullmatch(r"-[A-Za-z]*O", a):
                 target = nxt
             elif a.startswith("--output-document="):
                 target = a.split("=", 1)[1]
-            elif re.fullmatch(r"-[A-Za-z]*O-", a):
-                target = "-"
         if target is None:
             out |= _url_names(args)
         elif target != "-":
