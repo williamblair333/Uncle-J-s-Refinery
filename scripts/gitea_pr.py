@@ -1352,7 +1352,10 @@ def cmd_merge(args: argparse.Namespace, base_url: str, repo: str, token: str) ->
         return _merge_without_ci(reads, str(args.pr), pr_data, sha)
 
     ci_state = reads.read(_get_commit_status, sha)
-    if ci_state not in ("success", ""):
+    if not ci_state:
+        print("STOP: no CI result for this head yet; wait for CI, or use --no-ci in a repo without workflows")
+        return 1
+    if ci_state != "success":
         print(f"STOP: CI state is {ci_state}")
         return 1
 

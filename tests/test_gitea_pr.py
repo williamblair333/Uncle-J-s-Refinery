@@ -416,6 +416,21 @@ def test_merge_ci_failure_exits_1_without_merge_post() -> None:
     assert not any(r.method == "POST" and r.path.endswith("/merge") for r in state.requests)
 
 
+@pytest.mark.parametrize("status", [{"state": ""}, {"state": "", "statuses": None, "total_count": 0}, {}])
+def test_merge_without_any_ci_result_is_refused(status: dict) -> None:
+    """Right after a push the head has no status yet: merging then would skip CI and the --no-ci rules."""
+    state = FakeGiteaState(
+        pr_responses=[{"number": 11, "state": "open", "mergeable": True, "head": {"sha": "deadbeef"}}],
+        status_responses=[status],
+        merge_code=200,
+    )
+    with FakeGiteaServer(state) as srv:
+        proc = run_cli(srv, "merge", "11")
+    assert proc.returncode == 1
+    assert "STOP" in proc.stdout and "--no-ci" in proc.stdout
+    assert not any(r.method == "POST" and r.path.endswith("/merge") for r in state.requests)
+
+
 def _git(root: Path, *args: str) -> str:
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
     return subprocess.run(["git", "-C", str(root), "-c", "user.name=t", "-c", "user.email=t@t", *args],
