@@ -132,7 +132,7 @@ standards:
     bar: Every hook and cron can be switched off with one documented line, and health reports what's off
     why: a misfiring hook has to be stoppable mid-session without editing settings
     status: partial
-    evidence: healthcheck.sh, scripts/qf_switch.py, tests/test_qf_switch.py
+    evidence: healthcheck.sh, scripts/qf_switch.py, tests/test_qf_switch.py, tests/test_old_cron_switches.py. Since 2026-12-25 every Refinery job in the main PC's crontab honours state/disabled-features (docs/RUNBOOKS.md, QF off switches). Partial because the hooks aren't all documented in one place, and the guards that block dangerous commands have no such file on purpose, since any session could write it
   - id: docs-match-code
     area: release
     bar: README, SKILLS.md and CLAUDE.md claims are checked against the code by a script, not by memory

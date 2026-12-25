@@ -445,6 +445,11 @@ Put one tag on each line. Use bare tags with no indentation or inline comments s
 | `uncle-j-stack-alerts-send` | Stack alert sender |
 | `uncle-j-stack-alerts-poll` | Stack alert poller |
 | `uncle-j-telegram-gateway` | Telegram gateway polling |
+| `uncle-j-cron-catchup` | Rerun of missed jobs at boot |
+| `uncle-j-wheelhouse` | Weekly offline copies, in cron mode |
+| `uncle-j-focus-check` | Weekly scoreboard to Telegram |
+| `public-mirror-push` | Push to the public mirror (plain run) |
+| `dream-pull` | Nightly pull of dream results |
 
 Cron catch-up also checks each eligible job’s parsed name against the file. A preceding marker comment takes precedence, followed by a trailing marker, then the first 60 characters of the command.
 
