@@ -1868,7 +1868,8 @@ try:
         for name, entry in sorted(json.load(fh).items()):
             if not entry["last_ok"]:
                 why = entry["error"] or "no reason recorded"
-                print(f"{name}: listed in config/hosts.txt but has never reported ({why}); fix SSH to it or remove the name")
+                since = str(entry["since"])[:10]
+                print(f"{name}: listed in config/hosts.txt, no answer since tracking began on {since} ({why}); fix SSH to it or remove the name")
 except Exception as e:
     print(f"state/host-collect.json: unreadable ({e})")
 ' "$REPO_ROOT/state/host-collect.json" 2>/dev/null)

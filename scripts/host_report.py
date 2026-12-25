@@ -374,7 +374,7 @@ def summarize(report: dict) -> None:
     print("{host} {head} behind={behind} dirty={dirty} unpushed={unpushed}".format_map(report))
 
 
-def load_collect_status(path: Path) -> dict:
+def load_state_json(path: Path) -> dict:
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -393,7 +393,7 @@ def collect_hosts(root: Path, local: str) -> None:
         return
     saved = {}
     status_path = root / "state" / "host-collect.json"
-    previous = load_collect_status(status_path)
+    previous = load_state_json(status_path)
     status = {}
     now = datetime.now(timezone.utc).isoformat(timespec="seconds")
     with ThreadPoolExecutor() as pool:
@@ -410,8 +410,11 @@ def collect_hosts(root: Path, local: str) -> None:
         # Serialize writes in config order so the first successful alias wins.
         for name, future in pending.items():
             old = previous.get(name)
-            last_ok = old.get("last_ok") if isinstance(old, dict) else None
-            status[name] = {"last_try": now, "last_ok": last_ok, "error": None}
+            if not isinstance(old, dict):
+                # First run, or the file was lost: a saved report proves the host answered before.
+                old = {"last_ok": load_state_json(root / "state/host-reports" / f"{name}.json").get("time")}
+            status[name] = {"since": old.get("since") or now, "last_try": now,
+                            "last_ok": old.get("last_ok"), "error": None}
             try:
                 report = validate_report(future.result(), local)
                 host = report["host"]

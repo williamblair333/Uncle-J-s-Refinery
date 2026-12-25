@@ -63,7 +63,8 @@ def test_listed_host_that_never_reported_warns(tmp_path, monkeypatch):
     host_report.collect_hosts(root, "local")
     out = _run(tmp_path / "health", _report(), (root / "state/host-collect.json").read_text()).splitlines()
     assert out[0].startswith("OK h1:")
-    assert out[1:] == ["WARN ghost: listed in config/hosts.txt but has never reported "
+    today = datetime.now(timezone.utc).date().isoformat()
+    assert out[1:] == [f"WARN ghost: listed in config/hosts.txt, no answer since tracking began on {today} "
                        "(SSH connection failed (exit 255)); fix SSH to it or remove the name"]
 
 
