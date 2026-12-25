@@ -1703,7 +1703,7 @@ check_agent_heartbeats() {
     step "agent account — scout and Telegram gateway alive"
     if [ ! -d "$dir" ]; then
         warn "no heartbeat folder: nobody is told when the scout or the Telegram gateway stops"
-        hint "as the agent account: mkdir $dir"
+        hint "as the agent account: (umask 022; mkdir $dir)"
         return
     fi
     up=$(cut -d. -f1 "${UJ_UPTIME_FILE:-/proc/uptime}" 2>/dev/null) || up=""

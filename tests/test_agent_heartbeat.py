@@ -79,7 +79,9 @@ def test_off_missing_and_errors_are_told_apart(folder):
 def test_no_folder(tmp_path, monkeypatch):
     monkeypatch.setenv("UJ_HEARTBEAT_DIR", str(tmp_path / "none"))
     assert beat("repo-scout") is False
-    assert "warn no heartbeat folder" in check(tmp_path / "none")
+    out = check(tmp_path / "none")
+    assert "warn no heartbeat folder" in out
+    assert f"(umask 022; mkdir {tmp_path / 'none'})" in out     # that account's umask is 077
 
 
 def test_a_failed_write_does_not_raise(folder, monkeypatch, capsys):
