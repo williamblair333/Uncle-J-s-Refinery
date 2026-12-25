@@ -217,8 +217,9 @@ def test_read_only_and_room_comms_remain_available(tmp_path, command):
     ("Bash", {"command": "date '+%m-%d %H:%M'"}),
     ("Bash", {"command": "echo ----"}),
     ("Bash", {"command": "cat a.log 2>/dev/null | tail -5"}),
-    ("Bash", {"command": "cd review/quality-framework; tail -45 LOG.md; echo ----; "
+    ("Bash", {"command": "tail -45 LOG.md; echo ----; "
                          "tail -30 ~/run.log 2>/dev/null || ls ~/.local/state | head; date"}),
+    ("Bash", {"command": r"grep -n 'a;b\|c > d' notes.md | grep -v '^$' | grep '|'"}),
 ])
 def test_harmless_reads_pass_next_to_an_old_approval(tmp_path, tool, inputs):
     events = exchange("Bash", {"command": "cat requests/inbox/old.md"}, "Approved by William. Follows the 12-03 note.")
@@ -234,7 +235,12 @@ def test_harmless_reads_pass_next_to_an_old_approval(tmp_path, tool, inputs):
     "echo $(touch y)", "echo `touch y`", "echo x\ntouch y", "echo x; touch y",
     "cat $'\\'' ; touch y; ls \\'", "echo $'\\'' ; touch y; echo \\'", "echo ${x:='a'}; echo ${x@P}",
     "echo x >| y", "echo x &> y", "echo x | tee y", "A=1 echo x", "PATH=/x date",
-    "cd", "cd -", "cd a b", "cd a && touch y",
+    # One rg with --pre for bash, two commands for a parser that drops the quotes.
+    "rg -e touch ';' echo --pre=sh f.txt", "rg -e touch ';' cat --pre=sh f.txt", 'rg x ";" cat --pre=sh f.txt',
+    r"rg x \; cat --pre=sh f.txt", "rg x '|' cat --pre=sh f.txt", r"rg x \&\& cat --pre=sh f.txt",
+    "rg x ''';' cat --pre=sh f.txt", "echo 'a' ; touch y; echo 'b'", r'echo "a\"" ; touch y', "echo a$'b'",
+    # The Bash tool keeps the folder: after a bare cd, the next call's git or pytest runs planted config there.
+    "cd planted", "cd planted; ls", "cd", "cd -", "cd a b", "cd a && touch y",
     "cd planted && git status", "cd planted; pytest -q", "cd planted; python3 -m pytest -q",
     "cd planted && .venv/bin/cat x", "cd planted; ls; git log",
     "cd planted; python3 state/agent-chat/chat.py who",

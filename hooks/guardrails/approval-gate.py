@@ -94,6 +94,8 @@ READ_TOOLS = {"Read", "Grep", "Glob", "WebFetch", "WebSearch", "ToolSearch", "Li
 READ_COMMANDS = {"cat", "head", "tail", "ls", "wc", "grep", "rg", "stat", "pwd", "echo"}
 READ_GIT = {"status", "diff", "log", "show"}
 SEPARATORS = {";", "&&", "||", "|"}
+QUOTED_WORD = re.compile(r"""'[^']*'|"(?:\\.|[^"\\])*"|\\.""", re.S)
+QUOTED_PUNCTUATION = str.maketrans(";&|<>()", "_______")
 
 
 def shell_segments(command):
@@ -184,31 +186,37 @@ def git_operation(words):
     return None
 
 
-def read_only_segment(words, after_cd=False):
+def read_only_segment(words):
     executable, *args = words
     name = Path(executable).name
     if name in {"python", "python3"} and args[:2] == ["-m", "pytest"]:
-        return not after_cd and (executable == name or repo_venv_python(executable)) and read_only_pytest(args[2:])
+        return (executable == name or repo_venv_python(executable)) and read_only_pytest(args[2:])
     if executable == "pytest":
-        return not after_cd and read_only_pytest(args)
-    allowed_executables = {name, f"/usr/bin/{name}", f"/bin/{name}"}
-    if not after_cd:
-        allowed_executables.add(f".venv/bin/{name}")
-    if executable not in allowed_executables:
+        return read_only_pytest(args)
+    if executable not in {name, f"/usr/bin/{name}", f"/bin/{name}", f".venv/bin/{name}"}:
         return False
-    # date sets the clock without a leading +; cd changes cwd where planted config or binaries can live.
+    # Without a leading + date sets the clock. cd is left out on purpose: the next call runs in
+    # the new folder, where a planted .git/config or conftest.py gets run.
     if name == "date":
         return not args or (len(args) == 1 and args[0].startswith("+"))
-    if name == "cd":
-        return len(args) == 1 and not args[0].startswith("-")
     options = {arg.partition("=")[0] for arg in args if arg.startswith("-")}
     if name == "git":
-        return not after_cd and bool(git_operation(words) in READ_GIT and not options & {
+        return bool(git_operation(words) in READ_GIT and not options & {
             "--output", "--ext-diff", "--textconv", "--open-files-in-pager", "-o",
         })
     if name == "rg":
         return not options & {"--pre", "--pre-glob", "--hostname-bin"}
-    return name in READ_COMMANDS or (not after_cd and room_operation(words) in ROOM_OPERATIONS)
+    return name in READ_COMMANDS or room_operation(words) in ROOM_OPERATIONS
+
+
+def unquoted_shell(command):
+    """The command with quoted ; | & < > ( ) blanked, so shlex can't take one for shell syntax. None if unsure."""
+    for match in QUOTED_WORD.finditer(command):
+        if match[0][0] == "'" and command[:match.start()].endswith("$"):
+            return None     # $'...' has escapes of its own; shlex ends it elsewhere than bash does
+    if "${" in command:
+        return None         # ${x@P} runs what x holds
+    return QUOTED_WORD.sub(lambda match: match[0].translate(QUOTED_PUNCTUATION), command)
 
 
 def is_mutation(tool, inputs):
@@ -216,22 +224,13 @@ def is_mutation(tool, inputs):
         return False
     if tool == "Bash":
         command = inputs.get("command")
-        if isinstance(command, str):
-            # shlex ends $'\\'' elsewhere than bash does, which hides a command; ${x@P} runs what x holds.
-            if "$'" in command or "${" in command:
-                return True
-            # Ignore 2>/dev/null only; other redirects can overwrite files.
-            command = re.sub(r"(?<=\s)2>/dev/null(?=\s|$|;|\||&&)", "", command)
-        segments = shell_segments(command)
-        if not segments:
+        command = unquoted_shell(command) if isinstance(command, str) else None
+        if command is None:
             return True
-        after_cd = False
-        for segment in segments:
-            if not read_only_segment(segment, after_cd=after_cd):
-                return True
-            if Path(segment[0]).name == "cd":
-                after_cd = True
-        return False
+        # Ignore 2>/dev/null only; other redirects can overwrite files.
+        command = re.sub(r"(?<=\s)2>/dev/null(?=\s|$|;|\||&&)", "", command)
+        segments = shell_segments(command)
+        return not segments or not all(read_only_segment(segment) for segment in segments)
     if tool.startswith("mcp__"):
         operation = tool.rsplit("__", 1)[-1]
         return not operation.startswith(("get_", "list_", "find_", "search_", "read_", "resolve_"))
