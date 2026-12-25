@@ -119,3 +119,16 @@ def test_cron_catchup_switch(tmp_path: Path, monkeypatch, capsys, off: str, args
     else:
         assert cron_catchup.main(args) == 0
         assert capsys.readouterr().out == "switched off by state/disabled-features (uncle-j-cron-catchup)\n"
+
+
+@pytest.mark.parametrize("off,said", [("uncle-j-wheelhouse", "NA disabled"), ("uncle-j-gpu-watch", "WARN no offline copy")])
+def test_health_does_not_warn_about_a_wheelhouse_switched_off(tmp_path: Path, off: str, said: str) -> None:
+    text = (REPO_ROOT / "healthcheck.sh").read_text(encoding="utf-8")
+    functions = "".join(text[text.index(f"\n{name}() {{"):].split("\n}\n", 1)[0] + "\n}\n"
+                        for name in ("feature_disabled", "check_wheelhouse"))
+    (tmp_path / "state").mkdir()
+    (tmp_path / "state/disabled-features").write_text(f"{off}\n", encoding="utf-8")
+    stubs = 'step() { :; }; hint() { :; }; ok() { echo "OK $*"; }; na() { echo "NA $*"; }; warn() { echo "WARN $*"; }\n'
+    res = subprocess.run(["bash", "-uc", stubs + functions + "check_wheelhouse"], capture_output=True, text=True,
+                         env={**os.environ, "REPO_ROOT": str(tmp_path)}, timeout=15)
+    assert res.stdout.startswith(said) and not res.stderr, res
