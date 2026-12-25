@@ -40,12 +40,15 @@ jsonl state/agy-denials.jsonl 5M 6
 # Window readers that read only the live file; rotate after they read the archives (offload_report.read_jsonl):
 # exempt state/recall-history.jsonl: recall_bench.compare_history reads the last 2 lines
 # exempt state/delegate-trouble.jsonl: delegate-trouble.sh --recovered and healthcheck read the last 24 h
-# Not reviewed yet: these writers may read their own log; check each before adding a rule.
-# exempt ~/.claude/state/ask-gate.jsonl: not reviewed yet
-# exempt ~/.claude/state/chance-check.jsonl: not reviewed yet
-# exempt ~/.claude/state/self-check.jsonl: not reviewed yet
-# exempt ~/.claude/state/tool-pick-gate.jsonl: not reviewed yet
-# exempt ~/.claude/state/ui-steps-scan.jsonl: not reviewed yet
+# Reviewed 2026-12-25: each writer opens, appends one line and closes, and nothing in the repo reads the feed back.
+jsonl ~/.claude/state/ask-gate.jsonl 5M 6
+jsonl ~/.claude/state/chance-check.jsonl 5M 6
+jsonl ~/.claude/state/self-check.jsonl 5M 6
+jsonl ~/.claude/state/tool-pick-gate.jsonl 5M 6
+jsonl ~/.claude/state/ui-steps-scan.jsonl 5M 6
+jsonl ~/.claude/state/handoff-watch.jsonl 5M 6
+jsonl ~/.claude/state/sudo-handoff.jsonl 5M 6
+jsonl state/delegate-verdicts.jsonl 5M 6
 file state/healthcheck-notify.log 1M 3
 file state/scout.log 1M 3
 file state/cron-catchup.log 1M 3
@@ -67,5 +70,17 @@ file state/qf-rate-limits.log 1M 3
 file state/gpu-watch.log 1M 3
 file state/agy-scratch-clean.log 1M 3
 file state/ci-red-alert.log 1M 3
+file state/dream-pull.log 1M 3
+file state/focus-check.log 1M 3
+file state/github-webhook.log 1M 3
+file state/host-report.log 1M 3
+file state/idempotence-gate.log 1M 3
+file state/public-mirror.log 1M 3
+file state/ralph-cron.log 1M 3
+file state/run-job.log 1M 3
+file state/win-port-probe.log 1M 3
+file state/chat.log 1M 3
+# exempt state/ralph-runs.log: collect_benefits.py counts every run in it, one line each
+# exempt state/hook-blocks.log: it rotates itself, see above
 file ~/.claude/state/mcp-tool-log.txt 1M 3
 dir state/agy-logs 30d -

@@ -1,4 +1,4 @@
-"""Every jsonl feed the code names as state/<name>.jsonl is rotated or exempt with a reason (QF q83).
+"""Every jsonl feed and log the code names under state/ is rotated or exempt with a reason (QF q83).
 
 config/state-rotation.txt covers a feed with a `jsonl <path> <limit> <keep>` rule, or exempts it with a
 comment line `# exempt <path>: <reason>`. A feed matches a rule when the rule's path ends in state/<name>.
@@ -10,16 +10,19 @@ import re
 ROOT = Path(__file__).resolve().parents[1]
 CONFIG = ROOT / "config/state-rotation.txt"
 SCANNED = ["scripts", "hooks", "features", "docs/quality-framework"]
-FEED = re.compile(r"state/([A-Za-z0-9_.-]+\.jsonl)")
+# state/NAME, and the pathlib form: "state" / "NAME"
+NAMED = r"""\bstate(?:/|["']\s*/\s*["'])([A-Za-z0-9_.-]+\.%s)\b"""
+FEED = re.compile(NAMED % "jsonl")
+LOG = re.compile(NAMED % "log")
 
 
-def code_feeds():
+def code_names(pattern):
     files = [ROOT / "healthcheck.sh"]
     for top in SCANNED:
         for suffix in ("*.py", "*.sh", "*.bash"):
             files += [p for p in (ROOT / top).rglob(suffix) if "/tests/" not in str(p)]
     return {name for path in files if path.is_file()
-            for name in FEED.findall(path.read_text(encoding="utf-8", errors="replace"))}
+            for name in pattern.findall(path.read_text(encoding="utf-8", errors="replace"))}
 
 
 def covered():
@@ -36,7 +39,7 @@ def covered():
 
 def test_every_state_jsonl_is_rotated_or_exempt():
     rotated, exempt = covered()
-    missing = sorted(code_feeds() - rotated - set(exempt))
+    missing = sorted(code_names(FEED) - rotated - set(exempt))
     assert not missing, f"add a jsonl rule or '# exempt <path>: <reason>' to {CONFIG.name}: {missing}"
 
 
@@ -54,3 +57,16 @@ def test_history_feeds_are_never_rotated():
     rotated, exempt = covered()
     for name in ("qf-audit-acks.jsonl", "self-work.jsonl", "scout-callbacks.jsonl"):
         assert name not in rotated and name in exempt
+
+
+def test_every_state_log_is_rotated_or_exempt():
+    text = CONFIG.read_text(encoding="utf-8")
+    rules = [line.split() for line in text.splitlines()]
+    ruled = {f[1].rsplit("/", 1)[-1] for f in rules if len(f) == 4 and f[0] == "file"}
+    exempt = set(re.findall(r"^# exempt \S*?([^/\s]+\.log): .+", text, re.M))
+    missing = sorted(code_names(LOG) - ruled - exempt)
+    assert not missing, f"add a file rule or '# exempt <path>: <reason>' to {CONFIG.name}: {missing}"
+
+
+def test_the_scan_sees_names_built_with_pathlib():
+    assert FEED.findall('Path.home() / ".claude" / "state" / "ask-gate.jsonl"') == ["ask-gate.jsonl"]
