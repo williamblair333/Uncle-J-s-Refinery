@@ -168,14 +168,14 @@ def config_baseline_path(root: Path, host: str) -> Path:
     return root / "state" / "host-config-baseline" / f"{host}.json"
 
 
-def save_config_baseline(path: Path, hashes: dict[str, str]) -> None:
+def save_state_json(path: Path, data: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     tmp_path: Path | None = None
     try:
         with tempfile.NamedTemporaryFile(mode="w", dir=path.parent, prefix=".", suffix=".tmp",
                                          delete=False, encoding="utf-8") as fh:
             tmp_path = Path(fh.name)
-            json.dump(hashes, fh, indent=2, sort_keys=True)
+            json.dump(data, fh, indent=2, sort_keys=True)
             fh.write("\n")
         os.chmod(tmp_path, 0o600)
         os.replace(tmp_path, path)
@@ -205,7 +205,7 @@ def config_drift(root: Path, host: str, accept: bool = False, write: bool = True
         result["config_drift"] = ["(baseline unreadable)"]
         baseline = {}
     if accept or (baseline is None and write):
-        save_config_baseline(path, hashes)
+        save_state_json(path, hashes)
         result["config_baseline"] = "accepted" if accept else "created"
         result["config_drift"] = []
         return result
@@ -374,13 +374,28 @@ def summarize(report: dict) -> None:
     print("{host} {head} behind={behind} dirty={dirty} unpushed={unpushed}".format_map(report))
 
 
+def load_collect_status(path: Path) -> dict:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
 def collect_hosts(root: Path, local: str) -> None:
+    """Save each listed host's report, and in state/host-collect.json when each name last answered.
+
+    Without that file a listed host that never answered leaves no trace for healthcheck.sh."""
     try:
         lines = (root / "config/hosts.txt").read_text(encoding="utf-8").splitlines()
     except (OSError, UnicodeError) as exc:
         print(f"WARN config/hosts.txt: {exc}")
         return
     saved = {}
+    status_path = root / "state" / "host-collect.json"
+    previous = load_collect_status(status_path)
+    status = {}
+    now = datetime.now(timezone.utc).isoformat(timespec="seconds")
     with ThreadPoolExecutor() as pool:
         pending = {}
         for line in lines:
@@ -394,17 +409,27 @@ def collect_hosts(root: Path, local: str) -> None:
 
         # Serialize writes in config order so the first successful alias wins.
         for name, future in pending.items():
+            old = previous.get(name)
+            last_ok = old.get("last_ok") if isinstance(old, dict) else None
+            status[name] = {"last_try": now, "last_ok": last_ok, "error": None}
             try:
                 report = validate_report(future.result(), local)
                 host = report["host"]
                 if host.lower() in saved:
                     print(f"{name} alias for {host}, already collected via {saved[host.lower()]}")
+                    status[name]["last_ok"] = now
                     continue
                 write_report_atomic(root, host, json.dumps(report, indent=2) + "\n")
                 saved[host.lower()] = name
+                status[name]["last_ok"] = now
                 summarize(report)
             except (OSError, ValueError) as exc:
                 print(f"WARN {name}: {exc}")
+                status[name]["error"] = str(exc)
+    try:
+        save_state_json(status_path, status)
+    except OSError as exc:
+        print(f"WARN state/host-collect.json: {exc}")
 
 
 def main(argv: list[str] | None = None) -> int:

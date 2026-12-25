@@ -11,12 +11,14 @@ _REPO = Path(__file__).resolve().parent.parent
 _STUBS = 'step() { :; }\nok() { echo "OK $*"; }\nwarn() { echo "WARN $*"; }\nna() { echo "NA $*"; }\n'
 
 
-def _run(tmp_path, report):
+def _run(tmp_path, report, collect=None):
     hc = (_REPO / "healthcheck.sh").read_text(encoding="utf-8")
     func = re.search(r"^check_host_drift\(\) {\n.*?^}\n", hc, re.S | re.M).group(0)
     reports = tmp_path / "state/host-reports"
     reports.mkdir(parents=True)
     (reports / "h1.json").write_text(json.dumps(report))
+    if collect is not None:
+        (tmp_path / "state/host-collect.json").write_text(collect)
     script = f'REPO_ROOT="$1"\n{_STUBS}{func}\ncheck_host_drift\n'
     return subprocess.run(["bash", "-c", script, "_", str(tmp_path)], text=True,
                           capture_output=True, check=True).stdout.strip()
@@ -40,3 +42,30 @@ def test_no_config_drift_is_ok(tmp_path):
 def test_remote_checkout_warning_names_reported_host(tmp_path):
     report = _report(host="remote-2", behind=9, dirty=1, unpushed=2)
     assert _run(tmp_path, report) == "WARN remote-2: behind=9, unpushed=2, dirty=1"
+
+
+def test_listed_host_that_never_reported_warns(tmp_path, monkeypatch):
+    # The collector writes the file, the health check reads it: one path, one format.
+    import sys
+    monkeypatch.syspath_prepend(str(_REPO / "scripts"))
+    sys.modules.pop("host_report", None)
+    import host_report
+    root = tmp_path / "collector"
+    (root / "config").mkdir(parents=True)
+    (root / "config/hosts.txt").write_text("h1\nghost\n")
+
+    def read_remote(name):
+        if name == "ghost":
+            raise ValueError("SSH connection failed (exit 255)")
+        return json.dumps(_report(head="abc1234", branch="main")).encode()
+
+    monkeypatch.setattr(host_report, "read_remote", read_remote)
+    host_report.collect_hosts(root, "local")
+    out = _run(tmp_path / "health", _report(), (root / "state/host-collect.json").read_text()).splitlines()
+    assert out[0].startswith("OK h1:")
+    assert out[1:] == ["WARN ghost: listed in config/hosts.txt but has never reported "
+                       "(SSH connection failed (exit 255)); fix SSH to it or remove the name"]
+
+
+def test_unreadable_collect_status_warns(tmp_path):
+    assert "WARN state/host-collect.json: unreadable" in _run(tmp_path, _report(), "{broken")

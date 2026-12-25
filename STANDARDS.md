@@ -108,7 +108,7 @@ standards:
     bar: Every host (main, pi, tc-vmh-03) reports its Refinery commit, and health warns when one is behind main
     why: William syncs the hosts by hand and dislikes it; work on a host that isn't pushed is invisible
     status: partial
-    evidence: scripts/host_report.py --fetch --collect saves local and parallel SSH reports in state/host-reports/<host>.json. Healthcheck warns on behind >5, unpushed, dirty or stale reports. Partial until main PC cron installation and fleet coverage are verified.
+    evidence: scripts/host_report.py --fetch --collect saves local and parallel SSH reports in state/host-reports/<host>.json. Healthcheck warns on behind >5, unpushed, dirty or stale reports, and since 2026-12-25 on a host listed in config/hosts.txt that has never reported (state/host-collect.json). The cron runs on the main PC. Partial because the Pi isn't in config/hosts.txt and one listed host has never answered over SSH.
   - id: deps-locked-and-committed
     area: release
     bar: uv.lock is committed whenever the venv changes; the stack never runs unlocked versions

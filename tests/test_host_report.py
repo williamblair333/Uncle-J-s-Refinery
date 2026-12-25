@@ -217,6 +217,41 @@ print(json.dumps(dict(data, unknown="ignore")))
     for name in ("lost", "old", "junk", "big", "bad", "self", "boolean", "-down"):
         assert any(name in line and "WARN" in line for line in lines)
 
+    status = json.loads((work / "state/host-collect.json").read_text())
+    assert sorted(status) == sorted(["peer", "alias", "lost", "slow", "junk", "big", "bad", "self", "boolean", "old"])
+    assert {name for name, entry in status.items() if entry["last_ok"]} == {"peer", "alias"}
+    assert status["lost"]["error"] == "SSH connection failed (exit 255)"
+
+
+def test_collect_status_keeps_last_success_and_drops_removed_hosts(host_report, tmp_path, monkeypatch):
+    (tmp_path / "config").mkdir()
+    (tmp_path / "config/hosts.txt").write_text("was-up\nnever\n")
+    path = tmp_path / "state/host-collect.json"
+    path.parent.mkdir()
+    path.write_text(json.dumps({"was-up": {"last_ok": "2026-12-01T00:00:00+00:00"}, "removed": {"last_ok": None}}))
+
+    def down(name):
+        raise ValueError("SSH connection failed (exit 255)")
+
+    monkeypatch.setattr(host_report, "read_remote", down)
+    host_report.collect_hosts(tmp_path, "local")
+    status = json.loads(path.read_text())
+    assert sorted(status) == ["never", "was-up"]
+    assert status["was-up"]["last_ok"] == "2026-12-01T00:00:00+00:00"
+    assert status["never"]["last_ok"] is None
+
+    path.write_text("{broken")
+    host_report.collect_hosts(tmp_path, "local")
+    assert sorted(json.loads(path.read_text())) == ["never", "was-up"]
+
+
+def test_collect_survives_an_unwritable_status_file(host_report, tmp_path, monkeypatch, capsys):
+    (tmp_path / "config").mkdir()
+    (tmp_path / "config/hosts.txt").write_text("")
+    (tmp_path / "state").write_text("a file where the folder should be")
+    host_report.collect_hosts(tmp_path, "local")
+    assert "WARN state/host-collect.json" in capsys.readouterr().out
+
 
 def test_collect_requires_local_report(tmp_path):
     assert _run_script(tmp_path, "--collect").returncode == 1
