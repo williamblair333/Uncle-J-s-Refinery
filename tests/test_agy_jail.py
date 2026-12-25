@@ -422,6 +422,19 @@ def test_the_scratch_folder_is_writable_and_outlives_the_job(box):
     assert (scratch / "a.py").read_text() == "one\n" and (scratch / "b.py").read_text() == "two\n"
 
 
+# 2026-12-25: agy ran `uv run pytest` in a worktree. The empty .venv it left behind blocked every commit there.
+@pytest.mark.parametrize("venv", [None, "job", "above"])
+def test_uv_makes_its_environment_in_tmp_unless_the_repo_has_one(box, venv):
+    if venv:
+        (box["job"] / ".venv").mkdir()
+    if venv == "above":
+        box = {**box, "job": box["job"] / "sub"}
+        box["job"].mkdir()
+    r = run(box, f"{SANDBOX_RUN} sh -c 'echo [$UV_PROJECT_ENVIRONMENT]'")
+    assert r.returncode == 0, r.stderr
+    assert r.stdout.strip() == ("[]" if venv else "[/tmp/uv-venv]")
+
+
 @pytest.mark.parametrize("where", ["job_parent", "secret", "dotdot"])
 def test_a_scratch_folder_outside_the_scratch_root_is_refused(box, where):
     bad = {"job_parent": str(box["tmp"]), "secret": str(box["secret"]),
@@ -450,10 +463,10 @@ def test_ask_gives_agy_a_scratch_folder_named_in_the_prompt(box, monkeypatch, ed
     assert (box["job"] / "scratch-seen").read_text() == want
     prompt = (box["job"] / "prompt-seen").read_text()
     assert want in prompt
-    # The guard refuses scripts in the scratch folder from a job without edits (q124).
+    # The guard refuses scripts in the scratch folder, with edits or without (q124, q203).
     assert (box["job"] / "readonly-seen").exists() is not edits
-    assert ("throwaway scripts and notes in" in prompt) is edits
-    assert ("python3 /tmp/check.py" in prompt) is not edits
+    assert "python3 /tmp/check.py" in prompt and "scripts and notes in" not in prompt
+    assert ("This job is read-only" in prompt) is not edits
     assert Path(want).is_dir()
 
 
