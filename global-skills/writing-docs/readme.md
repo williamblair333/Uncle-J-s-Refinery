@@ -90,3 +90,7 @@ python3 <skill-dir>/render_check.py draft.md --repo /path/to/repo   # a draft ou
 It prints one line per feature used ("rendered", "NOT rendered", or for GitHub's API "API can't
 show it; github.com renders it") and any relative image path that doesn't exist. A "NOT rendered"
 line is a bug to fix before calling the README done.
+
+Exit code: `0` everything rendered, `1` something didn't render or an image is missing, `2` the page
+was **not checked** (no forge, no login, or the forge refused). `2` says nothing about the page: run
+it as a user whose git has a login for that host, or say in your report that it wasn't checked.

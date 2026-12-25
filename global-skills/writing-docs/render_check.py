@@ -8,6 +8,8 @@ for that same host. GitHub (--github, or an origin on github.com): posts to the 
 through `gh`. GitHub's API leaves alerts and task lists as plain text although github.com
 renders them, so those two are labelled rather than failed.
 Writes HTML into --out (default: a new temp dir) and prints one line per feature used.
+Exit code: 0 every feature rendered, 1 a feature didn't render or an image file is missing,
+2 the page was NOT checked (no forge, no login, or the forge refused).
 """
 import argparse
 import json
@@ -15,6 +17,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -63,7 +66,9 @@ def github_render(text: str) -> str:
     return p.stdout
 
 
-def report(name: str, src: str, html: str, base: Path, github: bool) -> None:
+def report(name: str, src: str, html: str, base: Path, github: bool) -> int:
+    """Print one line per feature used and return the number of problems."""
+    problems = 0
     print(f"== {name}")
     for label, src_re, html_re in FEATURES:
         used = len(re.findall(src_re, src, re.M))
@@ -75,14 +80,25 @@ def report(name: str, src: str, html: str, base: Path, github: bool) -> None:
             verdict = "rendered"
         else:
             verdict = "NOT rendered (shows as code or text)"
+            problems += 1
         print(f"  {label:12} used {used}x  {verdict}")
     for m in re.finditer(r"!\[[^\]]*\]\((?!https?://)([^)#?\s]+)", src):
         if not (base / m.group(1)).exists():
             print(f"  missing image file: {m.group(1)}")
+            problems += 1
+    return problems
+
+
+def not_checked(name: str, error: Exception) -> None:
+    print(f"== {name}: NOT CHECKED, render failed: {error}")
+    if isinstance(error, urllib.error.HTTPError) and error.code in (401, 403):
+        print("  Git has no working login for that host here. Run this as a user who has one,"
+              " or look at the page's preview in the forge's web editor.")
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser()
+    ap = argparse.ArgumentParser(description=__doc__,
+                                 formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("file")
     ap.add_argument("--github", action="store_true")
     ap.add_argument("--out")
@@ -92,6 +108,7 @@ def main() -> int:
     src = path.read_text(encoding="utf-8")
     out = Path(a.out) if a.out else Path(tempfile.mkdtemp(prefix="render-check-"))
     out.mkdir(parents=True, exist_ok=True)
+    problems = checked = failed = 0
     scheme, host = origin_host(Path(a.repo) if a.repo else path.parent)
     if not host:
         print("== no http(s) origin remote: skipping Gitea (use --github for GitHub's API)")
@@ -99,18 +116,24 @@ def main() -> int:
         try:
             html = gitea_render(src, scheme, host)
             (out / "gitea.html").write_text(html)
-            report(f"Gitea {host}", src, html, path.parent, github=False)
+            problems += report(f"Gitea {host}", src, html, path.parent, github=False)
+            checked += 1
         except Exception as e:  # report it and carry on to GitHub
-            print(f"== Gitea {host}: render failed: {e}")
+            not_checked(f"Gitea {host}", e)
+            failed += 1
     if a.github or (host and "github.com" in host):
         try:
             html = github_render(src)
             (out / "github.html").write_text(html)
-            report("GitHub API", src, html, path.parent, github=True)
+            problems += report("GitHub API", src, html, path.parent, github=True)
+            checked += 1
         except Exception as e:
-            print(f"== GitHub API: render failed: {e}")
+            not_checked("GitHub API", e)
+            failed += 1
     print(f"HTML in {out}")
-    return 0
+    if failed or not checked:
+        return 2
+    return 1 if problems else 0
 
 
 if __name__ == "__main__":
