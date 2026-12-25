@@ -423,16 +423,18 @@ def test_the_scratch_folder_is_writable_and_outlives_the_job(box):
 
 
 # 2026-12-25: agy ran `uv run pytest` in a worktree. The empty .venv it left behind blocked every commit there.
-@pytest.mark.parametrize("venv", [None, "job", "above"])
+@pytest.mark.parametrize("venv", [None, "job", "above", "above the worktree"])
 def test_uv_makes_its_environment_in_tmp_unless_the_repo_has_one(box, venv):
     if venv:
         (box["job"] / ".venv").mkdir()
-    if venv == "above":
+    if venv and venv != "job":
         box = {**box, "job": box["job"] / "sub"}
         box["job"].mkdir()
+    if venv == "above the worktree":
+        (box["job"] / ".git").write_text("gitdir: elsewhere\n")
     r = run(box, f"{SANDBOX_RUN} sh -c 'echo [$UV_PROJECT_ENVIRONMENT]'")
     assert r.returncode == 0, r.stderr
-    assert r.stdout.strip() == ("[]" if venv else "[/tmp/uv-venv]")
+    assert r.stdout.strip() == ("[]" if venv in ("job", "above") else "[/tmp/uv-venv]")
 
 
 @pytest.mark.parametrize("where", ["job_parent", "secret", "dotdot"])
