@@ -1904,7 +1904,8 @@ check_tmp_space() {
     fi
     warn "/tmp is filling up: ${inodes}% of inodes and ${bytes}% of bytes used"
     raw=$(find /tmp -mindepth 1 -maxdepth 1 -type d -print0 2>/dev/null \
-          | timeout 1.5 du -x --inodes -s --files0-from=- 2>/dev/null)
+          | timeout 1.5 du -x --inodes -s --files0-from=- 2>/dev/null
+          exit "${PIPESTATUS[1]}")   # du's own: find fails too when a folder vanishes while it lists
     rc=$?
     top=$(sort -rn <<<"$raw" | head -n3 | awk -F'\t' 'NF > 1 { printf "%s%s (%s files)", s, $2, $1; s = ", " }')
     case "$rc" in
