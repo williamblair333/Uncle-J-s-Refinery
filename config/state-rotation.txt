@@ -37,15 +37,19 @@ jsonl state/agy-denials.jsonl 5M 6
 # exempt state/scout-callbacks.jsonl: a queue scout/store.py takes by rename; rotating would race it
 # exempt state/telegram-history.jsonl: tg_history.py trims it to 2000 lines itself
 # exempt state/self-check-outcomes.jsonl: self_check_outcomes.py rewrites it keeping 35 days
-# Window readers that read only the live file; rotate after they read the archives (offload_report.read_jsonl):
-# exempt state/recall-history.jsonl: recall_bench.compare_history reads the last 2 lines
-# exempt state/delegate-trouble.jsonl: delegate-trouble.sh --recovered and healthcheck read the last 24 h
-# Not reviewed yet: these writers may read their own log; check each before adding a rule.
-# exempt ~/.claude/state/ask-gate.jsonl: not reviewed yet
-# exempt ~/.claude/state/chance-check.jsonl: not reviewed yet
-# exempt ~/.claude/state/self-check.jsonl: not reviewed yet
-# exempt ~/.claude/state/tool-pick-gate.jsonl: not reviewed yet
-# exempt ~/.claude/state/ui-steps-scan.jsonl: not reviewed yet
+# exempt state/recall-history.jsonl: one short line per bench run (7 lines in all by 2026-12-25)
+# Reviewed 2026-12-25: each writer opens, appends one line and closes, and nothing in the repo reads the feed back.
+jsonl ~/.claude/state/ask-gate.jsonl 5M 6
+jsonl ~/.claude/state/chance-check.jsonl 5M 6
+jsonl ~/.claude/state/self-check.jsonl 5M 6
+jsonl ~/.claude/state/tool-pick-gate.jsonl 5M 6
+jsonl ~/.claude/state/ui-steps-scan.jsonl 5M 6
+jsonl ~/.claude/state/handoff-watch.jsonl 5M 6
+jsonl ~/.claude/state/sudo-handoff.jsonl 5M 6
+jsonl state/delegate-verdicts.jsonl 5M 6
+# Its readers (delegate-trouble.sh --recovered, healthcheck) look back 24 h in the live file only. It grew 86 KB in
+# 26 days, so about every four years one day's failures may miss their "it works again" notice.
+jsonl state/delegate-trouble.jsonl 5M 6
 file state/healthcheck-notify.log 1M 3
 file state/scout.log 1M 3
 file state/cron-catchup.log 1M 3
@@ -67,5 +71,17 @@ file state/qf-rate-limits.log 1M 3
 file state/gpu-watch.log 1M 3
 file state/agy-scratch-clean.log 1M 3
 file state/ci-red-alert.log 1M 3
+file state/dream-pull.log 1M 3
+file state/focus-check.log 1M 3
+file state/github-webhook.log 1M 3
+file state/host-report.log 1M 3
+file state/idempotence-gate.log 1M 3
+file state/public-mirror.log 1M 3
+file state/ralph-cron.log 1M 3
+file state/run-job.log 1M 3
+file state/win-port-probe.log 1M 3
+file state/chat.log 1M 3
+# exempt state/ralph-runs.log: collect_benefits.py counts every run in it, one line each
+# exempt state/hook-blocks.log: it rotates itself, see above
 file ~/.claude/state/mcp-tool-log.txt 1M 3
 dir state/agy-logs 30d -
