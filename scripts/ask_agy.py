@@ -461,7 +461,7 @@ def ask(prompt: str, agy_bin: str = None, cwd: str = None, edits: bool = False,
     if max_tool_steps is not None:
         launch_options["max_tool_steps"] = max_tool_steps
     if not edits:
-        return _ask(prompt, agy_bin, cwd, edits, timeout, model, **launch_options)
+        return _ask_through_refusal(prompt, agy_bin, cwd, edits, timeout, model, **launch_options)
     errors: list = []
     try:
         BACKUPS.mkdir(parents=True, exist_ok=True)
@@ -471,10 +471,10 @@ def ask(prompt: str, agy_bin: str = None, cwd: str = None, edits: bool = False,
     except (OSError, subprocess.SubprocessError, ValueError) as exc:
         if "dest" in locals():
             shutil.rmtree(dest, ignore_errors=True)
-        out = _ask(prompt, agy_bin, cwd, edits, timeout, model, **launch_options)
+        out = _ask_through_refusal(prompt, agy_bin, cwd, edits, timeout, model, **launch_options)
         out["snapshot_error"] = str(exc)[:300]
         return out
-    out = _ask(prompt, agy_bin, cwd, edits, timeout, model, **launch_options)
+    out = _ask_through_refusal(prompt, agy_bin, cwd, edits, timeout, model, **launch_options)
     if errors:
         out["snapshot_error"] = "; ".join(errors)[:600]
     hits = changed_since(saved)
@@ -486,6 +486,40 @@ def ask(prompt: str, agy_bin: str = None, cwd: str = None, edits: bool = False,
     else:
         shutil.rmtree(dest, ignore_errors=True)
     return out
+
+
+_CARRY_ON = ("That action isn't allowed here and won't be: {denied}. Don't try it again or do the same thing another way. "
+             "Carry on without it and give your complete final answer in the form the task asked for. Say what you "
+             "couldn't do because of it.")
+
+
+def _ask_through_refusal(prompt: str, agy_bin, cwd, edits, timeout, model, **launch_options) -> dict:
+    """_ask, continued once when a refused action ended the job before it gave its answer.
+
+    agy ends the turn at the first action its rules refuse, so 13 minutes of work came back without a word
+    (11-29, 12-25). The same conversation then answers in under a minute. Same jail, same rules.
+    """
+    started = time.monotonic()
+    first = _ask(prompt, agy_bin, cwd, edits, timeout, model, **launch_options)
+    left = int(timeout - (time.monotonic() - started))
+    if (first.get("ok") or not first.get("denied") or first.get("response") or not first.get("conversation_id")
+            or left < 60 or os.environ.get("AGY_RESUME") == "off"):
+        return first
+    second = _ask(_CARRY_ON.format(denied="; ".join(first["denied"])[:500]), agy_bin, cwd, edits, left, model,
+                  conversation=first["conversation_id"], **launch_options)
+    if not second.get("ok"):
+        first["resume_error"] = str(second.get("error"))[:300]
+        return first
+    second["resumed_after_denied"] = first["denied"]
+    second["commands"] = (first.get("commands", []) + second.get("commands", []))[:30]
+    second["read_paths"] = sorted({*first.get("read_paths", []), *second.get("read_paths", [])})
+    second["tools"] = {k: first.get("tools", {}).get(k, 0) + second.get("tools", {}).get(k, 0)
+                       for k in {**first.get("tools", {}), **second.get("tools", {})}}
+    if first.get("fix_cause"):  # still reported and logged: the refusal happened
+        second["fix_cause"] = first["fix_cause"] + second.get("fix_cause", [])
+    note = "a refused action ended the job; it was continued once without it (see resumed_after_denied)"
+    second["warning"] = f"{second['warning']}; {note}" if second.get("warning") else note
+    return second
 
 
 def _run_capped(cmd, cwd, env, deadline, max_tool_steps):
@@ -537,7 +571,7 @@ def _run_capped(cmd, cwd, env, deadline, max_tool_steps):
 
 def _ask(prompt: str, agy_bin: str = None, cwd: str = None, edits: bool = False,
          timeout: int = 300, model: str = None, *, before_launch=None,
-        max_tool_steps: int | None = None) -> dict:
+        max_tool_steps: int | None = None, conversation: str | None = None) -> dict:
     if cwd and not os.path.isdir(cwd):  # subprocess would raise FileNotFoundError, which reads as a missing agy
         return {"ok": False, "error": "cwd_missing", "detail": f"no such directory: {cwd}"}
     agy = agy_bin or os.environ.get("AGY_BIN") or "agy"
@@ -564,6 +598,8 @@ def _ask(prompt: str, agy_bin: str = None, cwd: str = None, edits: bool = False,
         cmd += ["--mode", "accept-edits"]
     if model:
         cmd += ["--model", model]
+    if conversation:
+        cmd += ["--conversation", conversation]
     # An explicit agy_bin is a caller's test double; AGY_BIN and the default both get the jail.
     if not agy_bin:
         _sync_policy()
