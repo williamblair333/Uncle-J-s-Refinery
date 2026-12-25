@@ -141,6 +141,11 @@ if [[ ! -f "$work/result" ]]; then
     echo "GATE: fail — container exited $drc before install.sh finished (see $LOG)"
     exit 1
 fi
+# install.sh finished, but the checks after it may not have: a killed container must not count as "nothing failed".
+if [[ $drc -ne 0 || ! -f "$work/fails" ]]; then
+    echo "GATE: fail — container exited $drc before the checks finished (see $LOG)"
+    exit 1
+fi
 # shellcheck disable=SC1091
 source "$work/result"
 mapfile -t fails < <(grep -v '^$' "$work/fails" 2>/dev/null)

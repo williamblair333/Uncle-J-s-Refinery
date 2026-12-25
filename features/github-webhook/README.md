@@ -89,7 +89,9 @@ Look for an `OK` response, `ping received` in the logs, and a message in Telegra
 
 The server fetches the full set of code changes with `gh pr diff` before asking Claude for a pull request review. This gives Claude the changed code itself, not just the pull request's details. It borrows Hermes Agent's "script pre-injection" pattern: a script gathers the context before the model is called.
 
-For every request, the server uses `GITHUB_WEBHOOK_SECRET` to compute an HMAC-SHA256 signature and checks it against `X-Hub-Signature-256`. It returns HTTP 403 if the signature is missing or wrong.
+The review call has no tools, MCP servers or settings, because anyone who can open a pull request can write text into the diff. Claude sees only the diff (the first 6,000 characters). If the review fails, nothing is posted on GitHub; the reason goes to Telegram and the log.
+
+For every request, the server uses `GITHUB_WEBHOOK_SECRET` to compute an HMAC-SHA256 signature and checks it against `X-Hub-Signature-256`. It returns HTTP 403 if the signature is missing or wrong, and for every request when no secret is set.
 
 ## Extending
 

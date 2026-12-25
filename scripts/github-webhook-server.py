@@ -14,12 +14,15 @@ Config via .env in project root:
 
 import hashlib
 import hmac
+import html
 import http.server
 import json
 import logging
 import os
+import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import urllib.request
 from datetime import datetime
@@ -72,8 +75,8 @@ err = logging.getLogger(__name__).error
 
 def verify_signature(payload: bytes, sig_header: str) -> bool:
     if not WEBHOOK_SECRET:
-        log("WARNING: GITHUB_WEBHOOK_SECRET not set — accepting all requests")
-        return True
+        err("GITHUB_WEBHOOK_SECRET not set — refusing every request")
+        return False
     if not sig_header or not sig_header.startswith("sha256="):
         return False
     expected = "sha256=" + hmac.new(
@@ -118,17 +121,36 @@ def github_comment(repo: str, pr_number: int, body: str):
 
 # ── Claude invocation ─────────────────────────────────────────────────────────
 
+# The prompt holds a diff that a stranger may have written, so the call gets no tools, MCP servers or settings.
+# Same flags as scripts/lib/claude_text.sh, which explains each one.
+CLAUDE_TEXT_FLAGS = ["--print", "--tools", "", "--strict-mcp-config", "--setting-sources", "",
+                     "--no-session-persistence"]
+
+
+class ReviewFailed(Exception):
+    """Claude gave no usable review; the message says why."""
+
+
 def run_claude(prompt: str) -> str:
+    claude = shutil.which(CLAUDE_BIN)
+    if not claude:
+        raise ReviewFailed(f"no claude binary ({CLAUDE_BIN})")
     try:
-        result = subprocess.run(
-            [CLAUDE_BIN, "--dangerously-skip-permissions", "--print", "-p", prompt],
-            capture_output=True, text=True, timeout=180, cwd=PROJ_ROOT,
-        )
-        return (result.stdout or result.stderr or "(no output)").strip()
+        # An empty folder: no project CLAUDE.md or .mcp.json is picked up.
+        with tempfile.TemporaryDirectory(prefix="webhook-review.") as empty:
+            result = subprocess.run(
+                [os.path.abspath(claude), *CLAUDE_TEXT_FLAGS], input=prompt,
+                capture_output=True, text=True, timeout=180, cwd=empty,
+            )
     except subprocess.TimeoutExpired:
-        return "⏱ Timed out (180s)."
-    except Exception as e:
-        return f"❌ Error running claude: {e}"
+        raise ReviewFailed("timed out (180s)") from None
+    except OSError as e:
+        raise ReviewFailed(str(e)) from e
+    if result.returncode != 0:
+        raise ReviewFailed(f"claude exited {result.returncode}: {(result.stderr or result.stdout).strip()[-300:]}")
+    if not result.stdout.strip():
+        raise ReviewFailed("claude gave no output")
+    return result.stdout.strip()
 
 
 # ── Pre-script: fetch PR diff ─────────────────────────────────────────────────
@@ -218,7 +240,12 @@ def handle_pull_request(payload: dict):
         f"Be concise. Bullet points. No preamble. If everything looks good, say so in one line."
     )
 
-    review = run_claude(prompt)
+    try:
+        review = run_claude(prompt)
+    except ReviewFailed as e:
+        err(f"PR #{pr_number} review failed: {e}")
+        telegram_send(f"⚠️ PR #{pr_number} was not reviewed: {html.escape(str(e))}")
+        return
     log(f"PR #{pr_number} review complete ({len(review)} chars)")
 
     comment_body = f"🤖 **Auto-review** (Uncle J's Refinery webhook)\n\n{review}"
