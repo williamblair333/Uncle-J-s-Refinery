@@ -29,10 +29,9 @@ framework closed on 2026-12-22 without reaching the goal, so it's scheduled here
    rarely used MCP servers, then the memory index. William picks the cuts to skills and servers.
    Done when both numbers are measured again and are lower, with nothing he uses lost.
    *(Added 2026-12-23 at William's request.)*
-2. **The standard: run the trial, then finish the Refinery.** First 10 small real changes, each built
-   twice, once with the new way of working and once plain test-first. The trial's rules and stop
-   conditions are in `docs/ENGINEERING-BAR.md`. Then the Refinery is finished completely, then the
-   other projects in the order given there. Its rank is William's to set (2026-12-24).
+2. **The standard: finish the Refinery.** The trial of the new way of working ended 2026-12-24: stop, no
+   gain over plain test-first (`docs/ENGINEERING-BAR.md`). Now the Refinery is finished completely, then
+   the other projects in the order given there. Its rank is William's to set (2026-12-24).
 3. **Delegation sized to each model.** One capability card per model: context size read live,
    speed, privacy, and accuracy measured by task type on a bench. A planner then cuts XP
    stories to fit the card. A piece that fails its check is split smaller or moved up the
