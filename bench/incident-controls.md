@@ -1,8 +1,8 @@
 # Incident controls before 2026-12-05
 
-This audit reviewed HANDOFF and CHANGELOG for reported operational failures before 2026-12-05. It records **188 incidents**: **118** have a regression test or gate, **17** concern something since retired, and **53** still have no verified control, including **1** with strict-xfail reproductions (the flashcard brief_lint case was fixed by #563 on 2026-12-06).
+This audit reviewed HANDOFF and CHANGELOG for reported operational failures before 2026-12-05. It records **188 incidents**: **120** have a regression test or gate, **18** concern something since retired, and **50** still have no verified control, including **1** with strict-xfail reproductions (the flashcard brief_lint case was fixed by #563 on 2026-12-06).
 
-Rechecked on 2026-12-25: 25 incidents had gained a test that this list didn't mention, and the 15 retired ones were counted as open. Six more got a test in `tests/test_past_incidents_6.py` the same day. `tests/test_incident_controls.py` now fails when the totals above don't match the table, when an incident without a control is missing from the list at the end, or when a linked test no longer exists.
+Rechecked on 2026-12-25: 25 incidents had gained a test that this list didn't mention, and the 15 retired ones were counted as open. Six more got a test in `tests/test_past_incidents_6.py` the same day, and one in `tests/test_past_incidents_7.py`. `tests/test_incident_controls.py` now fails when the totals above don't match the table, when an incident without a control is missing from the list at the end, or when a linked test no longer exists.
 
 Dates use the recorded incident date where available and otherwise the entry date. Repeated reports of the same failure are grouped. A control must exercise the failure mode or check the relevant invariant. The audit checked current repository evidence and ran only the new tests. Forge rules and host deployment were assessed from the records. The table links back to the incident headings and the current controls.
 
@@ -132,7 +132,7 @@ Dates use the recorded incident date where available and otherwise the entry dat
 | 2026-08-15 | A pasted guard change disabled main push protection. | [2026-08-15 (later²) — a pasted one-liner disabled the guard; the repoint is a script now](../../HANDOFF.md#L3609) | [`tests/test_push_guard.py::test_blocks_direct_push`](../../tests/test_push_guard.py#L87) |
 | 2026-08-15 | Push guard matched main in the wrong command segment. | [2026-08-15 (later) — the push-guard bug, read from source instead of inferred](../../HANDOFF.md#L3655) | [`tests/test_push_guard.py::test_main_in_a_later_command_is_not_part_of_the_push`](../../tests/test_push_guard.py#L118) |
 | 2026-08-14 | A stale clone repeatedly force-pushed main backwards and displaced merged work. | [2026-08-14 — found who was eating `origin/main`, and stopped them](../../HANDOFF.md#L3788) | [`scripts/check-origin-main-regression.sh`](../../scripts/check-origin-main-regression.sh) |
-| 2026-08-13 | CI signal stopped reflecting the relevant branch state. | [2026-08-13 (later) — restored CI signal; diagnosed the push guard but could not fix it](../../HANDOFF.md#L3844) | none found |
+| 2026-08-13 | CI signal stopped reflecting the relevant branch state. | [2026-08-13 (later) — restored CI signal; diagnosed the push guard but could not fix it](../../HANDOFF.md#L3844) | [`tests/test_skills.py::test_category_is_valid_if_present`](../../tests/test_skills.py#L94) |
 | 2026-08-13 | grep-guard treated tilde-prefixed external source as repository source. | [2026-08-13 — finished the hook-blocks review, and it found two guard bugs](../../HANDOFF.md#L3877) | [`tests/test_grep_guard.py::test_guard_allows_non_source_and_writes`](../../tests/test_grep_guard.py#L133) |
 | 2026-08-13 | grep-guard command newlines created malformed block log records. | [2026-08-13 — finished the hook-blocks review, and it found two guard bugs](../../HANDOFF.md#L3877) | [`tests/test_grep_guard.py::test_multiline_blocked_command_logs_exactly_one_line`](../../tests/test_grep_guard.py#L151) |
 | 2026-08-08 | Windows project MCP config shadowed Linux user entries and killed five servers at session start. | [2026-08-08 — fix: unshare the Windows .mcp.json (stack servers absent on Linux)](../../HANDOFF.md#L3943) | [`tests/test_doctor_mcp_scope.py::test_project_scope_is_reported_and_dry_run_removes_nothing`](../../tests/test_doctor_mcp_scope.py#L68) |
@@ -142,7 +142,7 @@ Dates use the recorded incident date where available and otherwise the entry dat
 | 2026-08-07 | A Stop rule repeatedly blocked a live turn and moved the retry-cap key. | [2026-08-07 — fix: force-rules brick bug + remove terse-reply rule](../../HANDOFF.md#L4012) | retired: force-rules removed (#951) |
 | 2026-08-04 | A stack upgrade crossed the approval gate without the gate firing. | [2026-08-04 (session 7) — the upgrade landed; the gate that should have caught it did not](../../HANDOFF.md#L4122) | none found |
 | 2026-07-31 | Supervised auto-maintain upgrade could not get its required supervision. | [2026-07-31 (session 6) — the supervised upgrade that could not be supervised](../../HANDOFF.md#L4187) | none found |
-| 2026-07-31 | Auto-maintain failure was attributed to the wrong component. | [2026-07-31 (session 5) — fix(auto-maintain): I misdiagnosed this yesterday](../../HANDOFF.md#L4224) | none found |
+| 2026-07-31 | Auto-maintain failure was attributed to the wrong component. | [2026-07-31 (session 5) — fix(auto-maintain): I misdiagnosed this yesterday](../../HANDOFF.md#L4224) | [`tests/test_past_incidents_7.py::test_auto_maintain_run_upgrade_retries_on_uv_cache_deserialize_error`](../../tests/test_past_incidents_7.py#L24) |
 | 2026-07-31 | A Windows encoding mismatch silently garbled or truncated exported memory files. | [2026-07-31 (session 4) — fix(memweave): the sync was eating the corpus](../../HANDOFF.md#L4259) | [`tests/test_memweave_export.py::test_export_round_trips_characters_cp1252_cannot_encode`](../../tests/test_memweave_export.py#L277) |
 | 2026-07-31 | Linux-only vendored wheel prevented Windows auto-maintain from resolving upgrades. | [2026-07-31 (session 4) — fix(memweave): the sync was eating the corpus](../../HANDOFF.md#L4259) | none found |
 | 2026-07-30 | Missing flock left all doc reindex jobs skipped under persistent lockfiles. | [2026-07-30 (session 3) — fix(jdocmunch): the nightly doc reindex was frozen](../../HANDOFF.md#L4295) | [`tests/test_past_incidents_2.py::test_doc_reindex_lock_probe_needs_no_flock_binary`](../../tests/test_past_incidents_2.py#L62) |
@@ -195,7 +195,7 @@ Dates use the recorded incident date where available and otherwise the entry dat
 | 2026-05-20 | The installed jcodemunch MCP was shadowed by an older local registration. | [What happened (2026-05-15 → 2026-05-20)](../../HANDOFF.md#L7078) | [`tests/test_doctor_mcp_scope.py::test_fix_removes_from_the_right_scope_in_the_right_dir`](../../tests/test_doctor_mcp_scope.py#L76) |
 | 2026-05-20 | Install ended with a false-negative healthcheck before Claude restarted. | [What happened (2026-05-15 → 2026-05-20)](../../HANDOFF.md#L7078) | none found |
 | 2026-05-20 | Stop notifications fired for every interactive and automated session. | [What happened (2026-05-15 → 2026-05-20)](../../HANDOFF.md#L7078) | [`tests/test_past_incidents_5.py::test_session_notify_skips_without_opt_in_env`](../../tests/test_past_incidents_5.py#L47) |
-| 2026-05-20 | Rotating authentication caused Telegram gateway API calls to receive 401s. | [What happened (2026-05-15 → 2026-05-20)](../../HANDOFF.md#L7078) | none found |
+| 2026-05-20 | Rotating authentication caused Telegram gateway API calls to receive 401s. | [What happened (2026-05-15 → 2026-05-20)](../../HANDOFF.md#L7078) | retired: the gateway's own API login removed |
 
 ## Incidents still needing a control
 
@@ -236,10 +236,8 @@ Dates use the recorded incident date where available and otherwise the entry dat
 - **2026-09-20 · Quality gate reported green despite failing evidence checks.** Run the evidence gate on the original false-green case and assert a failing gate result.
 - **2026-08-19 · Memory freshness documentation claimed every session synced, but other projects waited for the cron.** Replay Stop in a second checkout and assert the correct project slug reaches the sync script.
 - **2026-08-16 · A stale tracking ref was presented as a remote backup.** Simulate a deleted remote branch with a local tracking ref and require the backup verifier to use remote refs.
-- **2026-08-13 · CI signal stopped reflecting the relevant branch state.** Use a fixture with runs from multiple refs and assert status selects the target ref and head.
 - **2026-08-04 · A stack upgrade crossed the approval gate without the gate firing.** Feed a changelog fixture with the observed digest-field breaking change to the upgrade gate and require a blocking verdict.
 - **2026-07-31 · Supervised auto-maintain upgrade could not get its required supervision.** Assert unattended execution reports a blocked upgrade when no reviewer is available.
-- **2026-07-31 · Auto-maintain failure was attributed to the wrong component.** Replay the failing command result and assert the report identifies the failed step.
 - **2026-07-31 · Linux-only vendored wheel prevented Windows auto-maintain from resolving upgrades.** Resolve lock dependencies against both Linux and Windows target fixtures.
 - **2026-07-30 · Doc indexing pruned dot prefixes incorrectly and indexed excluded venv and cache directories.** Index a fixture with root-level ignored dot directories and assert no documents are indexed from them.
 - **2026-07-19 · Stale routing referred to the wrong stack path and hid drift.** Render routing for a moved checkout and compare all required tool paths with the active root.
@@ -252,4 +250,3 @@ Dates use the recorded incident date where available and otherwise the entry dat
 - **2026-05-27 · Langfuse trace requests failed authentication.** Probe collector authentication and report unauthorized status separately.
 - **2026-05-26 · Existing sessions returned Unknown skill after deployment.** Verify the installed skill registry contains the deployed skill in a fake home.
 - **2026-05-20 · Install ended with a false-negative healthcheck before Claude restarted.** Exercise a known-good install with the old process still running and assert the report requests restart.
-- **2026-05-20 · Rotating authentication caused Telegram gateway API calls to receive 401s.** Replay a stale authorization response and assert the failure is surfaced without losing the queued request.
