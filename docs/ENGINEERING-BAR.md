@@ -144,15 +144,30 @@ them, because it can't matter: 3 wins at most is still "5 or fewer".
 **Order after the trial:** the Refinery (finished completely), gitea, autark, one private project
 William named, the other projects in use with public ones first, then experiments.
 
-**Carried over from the old page.** These were planned there and aren't dropped. Now that the trial has
-a result, each one is to be done, or retired with a reason:
+**Carried over from the old page.** These were planned there. Each one was decided on 2026-12-25, now
+that the trial has a result.
 
-- the Refinery inventory: every hook, skill and script says why it exists and shows evidence that it
-  fires, and the rest is merged or deleted
-- the pair-programming skill (`xp-pair` draft), which overlaps with the way of working that was tried
-- short decision records, tested restores, property or mutation tests for critical code, provenance
-  for what we publish, and service targets for Autark
-- quick wins in every repo: licences, READMEs, CI where tests exist, `--help` and `--version`
+To do:
+
+- **Refinery inventory.** Every hook, skill and script says why it exists and shows evidence that it
+  fires. `just hook-bench` counts how often hooks and skills fire, and `docs/SKILLS.md` lists the
+  skills, so this needs a report built on those, not a new tool. What never fires is proposed for
+  merging or deletion.
+- **Tested restores**, for Gitea and Autark first. A backup nobody has restored isn't known to work.
+- **Service targets for Autark**, written as part of its own round.
+- **Licences, READMEs, CI, `--help` and `--version`**, in each repo when it's next changed, not in one
+  sweep. `just hygiene` shows what's missing.
+
+Retired:
+
+- **The pair-programming skill** (`xp-pair` draft). It overlaps with the way of working that was
+  tried, and that trial ended with "stop".
+- **Separate decision records.** The reason for a change belongs in its commit message and PR (row
+  T2). A second place would go out of date.
+- **Property and mutation tests as a rule.** They stay available for code where a wrong answer is
+  costly, such as parsers in guards. A bug fix needs a test that fails without it either way.
+- **Provenance for what we publish.** The one project with built files in its latest GitHub release
+  publishes study decks, not programs. This comes back when a repo publishes something people run.
 
 ## Checklist for software
 
