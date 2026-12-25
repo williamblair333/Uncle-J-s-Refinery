@@ -126,6 +126,32 @@ def test_run_skips_what_uncle_j_already_has(tmp_path):
     assert fake.sent == []
 
 
+def _last_log_line(tmp_path, monkeypatch, *failing):
+    def broken(*a, **k):
+        raise RuntimeError("no network")
+    paths = setup(tmp_path, reviewed=True)
+    paths.state.mkdir(exist_ok=True)
+    monkeypatch.delenv("UJ_STATE_DIR", raising=False)
+    monkeypatch.delenv("UJ_SECRETS_FILE", raising=False)
+    monkeypatch.setattr(run, "real_deps", lambda r: Fake().deps())
+    monkeypatch.setattr(judge, "inventory", lambda r: "INV")
+    monkeypatch.setattr(run, "_lock_handle", None)
+    for step in failing:
+        monkeypatch.setattr(run, step, broken)
+    assert run.main(["run", "--root", str(tmp_path)]) == 0
+    return paths.log.read_text().splitlines()[-1]
+
+
+def test_finish_line_names_the_steps_that_failed(tmp_path, monkeypatch):
+    """healthcheck.sh counts only a line ending in "run done" as a finished night."""
+    line = _last_log_line(tmp_path, monkeypatch, "step_discover", "step_send")
+    assert line.endswith("run done with errors: discover, send")
+
+
+def test_finish_line_of_a_clean_run_is_unchanged(tmp_path, monkeypatch):
+    assert _last_log_line(tmp_path, monkeypatch).endswith("] run done")
+
+
 def test_run_gh_failure_sends_nothing_state_valid(tmp_path):
     paths = setup(tmp_path, reviewed=True, inbox=["o/r1"])
     fake = Fake(repos=[F(1)], search=[F(2)], gh_ok=False)

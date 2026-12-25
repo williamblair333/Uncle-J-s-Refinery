@@ -512,7 +512,7 @@ def step_send(paths, deps, queue, pending, dry_run, out):
             "rung": item["rung"], "sent_at": _ts(deps.now)}
 
 
-def run_once(paths: store.Paths, deps: Deps, inv: str, dry_run=False, out=print) -> None:
+def run_once(paths: store.Paths, deps: Deps, inv: str, dry_run=False, out=print) -> list[str]:
     if dry_run:
         # A dry run works on a throwaway copy of scout/ and state/, so it can never
         # consume William's taps, move the rotation, or write find pages for real.
@@ -527,13 +527,13 @@ def run_once(paths: store.Paths, deps: Deps, inv: str, dry_run=False, out=print)
                 return None
 
             preview = Deps(**{**deps.__dict__, "send": show, "dry_run": True})
-            _run(store.Paths(Path(td)), preview, inv)
-        return
-    _run(paths, deps, inv)
+            return _run(store.Paths(Path(td)), preview, inv)
+    return _run(paths, deps, inv)
 
 
-def _run(paths: store.Paths, deps: Deps, inv: str) -> None:
-    dry_run, out = False, print
+def _run(paths: store.Paths, deps: Deps, inv: str) -> list[str]:
+    """One night's work. Returns the names of the steps that raised."""
+    dry_run, out, failed = False, print, []
     answers = store.load_answers(paths.answers)
     pending = store.load_json(paths.pending, None)
     queue = store.load_json(paths.queue, [])
@@ -541,6 +541,7 @@ def _run(paths: store.Paths, deps: Deps, inv: str) -> None:
         answers, pending = store.apply_callbacks(paths, answers, pending, deps.now)
     except Exception as e:  # noqa: BLE001 — a bad tap file must not stop the night
         store.log(paths, f"apply_callbacks failed: {type(e).__name__}: {e}")
+        failed.append("apply_callbacks")
 
     def save():
         store.save_answers(paths.answers, answers)
@@ -568,16 +569,19 @@ def _run(paths: store.Paths, deps: Deps, inv: str) -> None:
             fn()
         except Exception as e:  # noqa: BLE001
             store.log(paths, f"{name} failed: {type(e).__name__}: {e}")
+            failed.append(name)
         save()
     try:
         pending = step_send(paths, deps, queue, pending, dry_run, out)
     except Exception as e:  # noqa: BLE001
         store.log(paths, f"send failed: {type(e).__name__}: {e}")
+        failed.append("send")
     save()
     if gh.rate_limited():
         repos, searches = gh.skipped()
         store.log(paths, f"rate-limited, {repos} repos left ({searches} searches skipped; steps not run: "
                          f"{', '.join(not_run) or 'none'}); stopped cleanly, the next run carries on")
+    return failed
 
 
 def seed(paths: store.Paths, deps: Deps, inv: str, force=False) -> bool:
@@ -778,10 +782,11 @@ def main(argv=None) -> int:
         print(f"map written to {paths.map}" if ok else "seed did not write a map; see "
               f"{paths.log}")
         return 0 if ok else 1
-    run_once(paths, deps, inv, dry_run=a.dry_run)
-    # healthcheck.sh looks for a line ending in exactly "run done"; a dry run must not
-    # stand in for the nightly run.
-    store.log(paths, "run done (dry run)" if a.dry_run else "run done")
+    failed = run_once(paths, deps, inv, dry_run=a.dry_run)
+    # healthcheck.sh looks for a line ending in exactly "run done"; a dry run, or a night
+    # on which a step failed, must not stand in for a good nightly run.
+    store.log(paths, "run done" + (f" with errors: {', '.join(failed)}" if failed else "")
+              + (" (dry run)" if a.dry_run else ""))
     return 0
 
 
