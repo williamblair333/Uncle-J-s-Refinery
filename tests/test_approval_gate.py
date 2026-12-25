@@ -220,6 +220,10 @@ def test_read_only_and_room_comms_remain_available(tmp_path, command):
     ("Bash", {"command": "tail -45 LOG.md; echo ----; "
                          "tail -30 ~/run.log 2>/dev/null || ls ~/.local/state | head; date"}),
     ("Bash", {"command": r"grep -n 'a;b\|c > d' notes.md | grep -v '^$' | grep '|'"}),
+    ("Bash", {"command": "ls a.{md,txt} *.py; cat $HOME/x \"$HOME/y\""}),
+    ("Bash", {"command": r"""rg 'a{1,2}[*]$(x)${y}$z' a.py src/*.py; rg "end$" a.py; rg \$HOME a.py"""}),
+    ("Bash", {"command": r"""grep -n "x$" f; echo "\$(touch y)" '$(touch y)'; rg "\$HOME" f"""}),
+    ("Bash", {"command": "git show HEAD@{1}; git log HEAD~3..HEAD --format='%h {a,b}'"}),
 ])
 def test_harmless_reads_pass_next_to_an_old_approval(tmp_path, tool, inputs):
     events = exchange("Bash", {"command": "cat requests/inbox/old.md"}, "Approved by William. Follows the 12-03 note.")
@@ -232,6 +236,16 @@ def test_harmless_reads_pass_next_to_an_old_approval(tmp_path, tool, inputs):
     "date -s 2020-01-01", "date --set=2020-01-01", "date 010112002020", "date +%F -s 2020-01-01",
     "echo x > notes.md", "echo x >> notes.md", "echo x 2> notes.md", "echo x 2>/dev/null > notes.md",
     "echo x >/dev/null", "echo x 2>/dev/nullx", "echo x 2>/dev/null/../../tmp/x", "echo x 2>/dev/null&touch y",
+    'echo "$(touch y)"', 'echo "a $(touch y) b"', 'echo "`touch y`"', "echo 'a'\"$(touch y)\"", 'echo "\'$(touch y)\'"',
+    r'echo "\\$(touch y)"', 'rg -e "$(touch y)" f', 'echo "$[$(touch y)]"', 'echo "${x@P}"', "echo 'x[$(touch y)]'; echo $[$_]", "echo 'x[$(touch y)]'; echo \"$[$_]\"", 'echo $"a"',
+    # The shell makes the option, so the gate sees none.
+    "rg -e touch {--pre=sh,f.txt}", 'rg -e touch {"--pre=sh",f.txt}', r"rg -e touch {--pre=s\h,f.txt}",
+    "git diff {--output=PWNED,f.txt}", "git diff --{output=PWNED,stat}", "git diff {a..b}", "pytest {-p,evil}",
+    "echo --pre=sh; rg -e touch $_ f.txt", 'echo --pre=sh; rg -e touch "$_" f.txt', "rg -e touch $X--pre=sh f.txt", 'rg -e touch "$X"--pre=sh f.txt',
+    "rg -e touch $@--pre=sh f.txt", "rg -e touch $!--pre=sh f.txt", "rg -e touch {--pre=sh,} f.txt",
+    "rg -e touch {-,}-pre=sh f.txt", "rg -e touch --p{re=sh,x} f.txt", "git diff --out{put=y,put=y}",
+    "echo --output=y; git diff $_", "echo -p evil; pytest $_", "echo 'x -s 2020-01-01'; date +$_",
+    "rg -e touch *", "rg -e touch [-]*", "rg -e touch --p*", "git diff *", "git diff ?-output=y", "pytest *",
     "echo $(touch y)", "echo `touch y`", "echo x\ntouch y", "echo x; touch y",
     "cat $'\\'' ; touch y; ls \\'", "echo $'\\'' ; touch y; echo \\'", "echo ${x:='a'}; echo ${x@P}",
     "echo x >| y", "echo x &> y", "echo x | tee y", "A=1 echo x", "PATH=/x date",

@@ -95,7 +95,12 @@ READ_COMMANDS = {"cat", "head", "tail", "ls", "wc", "grep", "rg", "stat", "pwd",
 READ_GIT = {"status", "diff", "log", "show"}
 SEPARATORS = {";", "&&", "||", "|"}
 QUOTED_WORD = re.compile(r"""'[^']*'|"(?:\\.|[^"\\])*"|\\.""", re.S)
-QUOTED_PUNCTUATION = str.maketrans(";&|<>()", "_______")
+SHELL_SYNTAX = str.maketrans(dict.fromkeys(";&|<>(){}*?[", "_"))
+EXPANSION = re.compile(r"""\$[({['"]""")
+# In "...": an escaped character, or a $ that bash leaves alone, such as one before the closing quote.
+PLAIN_DOLLAR = re.compile(r"\\.|\$(?![\w({[@*#?!$-])", re.S)
+# What can turn into an option after the gate has looked: $_, {--pre=sh,x}, and * where a file is named --pre=sh.
+HIDDEN_OPTION = re.compile(r"\$[\w@*#?!$-]|\{.*(?:,|\.\.).*\}|^(?:-.*)?[*?\[]", re.S)
 
 
 def shell_segments(command):
@@ -160,6 +165,8 @@ def repo_venv_python(executable):
 
 
 def read_only_pytest(args):
+    if any(HIDDEN_OPTION.search(arg) for arg in args):
+        return False
     output_options = ("--junitxml", "--junit-xml", "--log-file", "--resultlog", "--report-log")
     for index, arg in enumerate(args):
         if arg == "--":
@@ -195,6 +202,8 @@ def read_only_segment(words):
         return read_only_pytest(args)
     if executable not in {name, f"/usr/bin/{name}", f"/bin/{name}", f".venv/bin/{name}"}:
         return False
+    if name in {"date", "git", "rg"} and any(HIDDEN_OPTION.search(arg) for arg in args):
+        return False
     # Without a leading + date sets the clock. cd is left out on purpose: the next call runs in
     # the new folder, where a planted .git/config or conftest.py gets run.
     if name == "date":
@@ -210,13 +219,15 @@ def read_only_segment(words):
 
 
 def unquoted_shell(command):
-    """The command with quoted ; | & < > ( ) blanked, so shlex can't take one for shell syntax. None if unsure."""
-    for match in QUOTED_WORD.finditer(command):
-        if match[0][0] == "'" and command[:match.start()].endswith("$"):
-            return None     # $'...' has escapes of its own; shlex ends it elsewhere than bash does
-    if "${" in command:
-        return None         # ${x@P} runs what x holds
-    return QUOTED_WORD.sub(lambda match: match[0].translate(QUOTED_PUNCTUATION), command)
+    """The command with quoted shell syntax blanked, so shlex can't take it for the real thing. None if unsure."""
+    # Bash expands $ inside "...", so only '...' and \x lose theirs before the check for $(...), ${...} and $[...].
+    # $'...' has escapes of its own; shlex ends it elsewhere than bash does.
+    literal = QUOTED_WORD.sub(
+        lambda match: PLAIN_DOLLAR.sub(lambda part: part[0].replace("$", "_"), match[0]) if match[0][0] == '"'
+        else match[0].translate(SHELL_SYNTAX).replace("$", "_"), command)
+    if EXPANSION.search(literal):
+        return None
+    return QUOTED_WORD.sub(lambda match: match[0].translate(SHELL_SYNTAX), literal)
 
 
 def is_mutation(tool, inputs):
