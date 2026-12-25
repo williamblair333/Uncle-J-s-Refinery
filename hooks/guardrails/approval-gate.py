@@ -339,6 +339,10 @@ def normalize_result_line(original):
             line = line[prefix.end():].lstrip()
             continue
         break
+    # rg --heading and find -print put the path on a line of its own, with the text below. Only for inbox and
+    # room files: any other path here would switch the check off for the lines that follow.
+    if path is None and "/" in line and not re.search(r"\s", line.rstrip()) and is_approval_source(line.rstrip()):
+        path, line = line.rstrip(), ""
     return path, line.translate(LOOKALIKES)
 
 
