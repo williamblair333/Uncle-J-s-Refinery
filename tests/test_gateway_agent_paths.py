@@ -27,7 +27,7 @@ def gateway(setup, tmp_path):
 def test_child_credentials(gateway, tmp_path):
     env = gateway[3]
     # Only dump the fixture environment, never inherited developer credentials.
-    keep = {"PATH", "HOME", "PYTHONPATH", "CLAUDE_BIN", "CLAUDE_LOG", "GATEWAY_LOG",
+    keep = {"PATH", "UJ_HEARTBEAT_DIR", "HOME", "PYTHONPATH", "CLAUDE_BIN", "CLAUDE_LOG", "GATEWAY_LOG",
             "UPDATES_FILE", "TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID"}
     for key in env.keys() - keep:
         del env[key]

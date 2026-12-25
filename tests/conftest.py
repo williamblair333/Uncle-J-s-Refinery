@@ -53,6 +53,8 @@ def _deletable_tmp_path(tmp_path):
 # 22 failures, 312 fake lines). Dropped at import, before any module copies os.environ.
 for _name in ("UJ_HOOK_LOG", "UJ_HOOK_STATE_DIR", "DELEGATE_LOG_FILE"):
     os.environ.pop(_name, None)
+# The scout and gateway tests run the real code; its heartbeat must not land in the live folder.
+os.environ["UJ_HEARTBEAT_DIR"] = "/nonexistent/uj-heartbeat"
 
 
 @pytest.fixture(autouse=True)

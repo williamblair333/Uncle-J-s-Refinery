@@ -26,6 +26,8 @@ from pathlib import Path
 from typing import Callable
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
+from heartbeat import beat  # noqa: E402
 from qf_switch import is_off  # noqa: E402
 from scout import gh, judge, message, store  # noqa: E402
 
@@ -763,6 +765,7 @@ def main(argv=None) -> int:
         loc = ("state/disabled-features" if paths.state_dir is None
                else str(paths.state / "disabled-features"))
         print(f"switched off by {loc} (uncle-j-repo-scout)")
+        beat("repo-scout", "off")
         return 0
     try:
         _secrets_file(paths.root)
@@ -787,6 +790,8 @@ def main(argv=None) -> int:
     # on which a step failed, must not stand in for a good nightly run.
     store.log(paths, "run done" + (f" with errors: {', '.join(failed)}" if failed else "")
               + (" (dry run)" if a.dry_run else ""))
+    if not a.dry_run:
+        beat("repo-scout", f"errors in: {', '.join(failed)}" if failed else "ok")
     return 0
 
 
