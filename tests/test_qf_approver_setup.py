@@ -72,6 +72,24 @@ def test_exit_trap_removes_stage_on_explicit_exit():
         assert "=== DONE QF-APPROVER-SETUP rc=1 " in result.stdout
 
 
+def _connect(sock, deadline):
+    """The socket file appears at bind(), but connecting is refused until listen(): retry until the deadline."""
+    while True:
+        client = socket.socket(socket.AF_UNIX)
+        client.settimeout(10)
+        try:
+            client.connect(str(sock))
+            return client
+        except ConnectionRefusedError:
+            client.close()
+            if time.monotonic() >= deadline:
+                raise
+            time.sleep(0.05)
+        except BaseException:
+            client.close()
+            raise
+
+
 def test_installed_layout_round_trip(tmp_path):
     lib = tmp_path / "lib"
     lib.mkdir()
@@ -97,9 +115,7 @@ def test_installed_layout_round_trip(tmp_path):
 
             request = dict(op="request", action="publish", figure="setup-proof", invention=False,
                            item_sha256="0" * 64, dest="other", cost_usd=0, wrapper="qf-approver-setup")
-            with socket.socket(socket.AF_UNIX) as client:
-                client.settimeout(10)
-                client.connect(str(sock))
+            with _connect(sock, deadline) as client:
                 client.sendall(json.dumps(request).encode() + b"\n")
                 with client.makefile("r") as reader:
                     reply = reader.readline()
