@@ -59,16 +59,20 @@ class GitCall:
 
 
 def strip_heredocs(command: str) -> str:
-    """Drop heredoc bodies so text inside them is never parsed as commands."""
-    out: list[str] = []
-    terminators: list[str] = []
-    for line in command.split("\n"):
-        if terminators:
-            if line.strip() == terminators[0]:
-                terminators.pop(0)
-            continue
+    """Drop heredoc bodies so text inside them is never parsed as commands.
+
+    A << counts only when its end word stands alone on a later line. Prose such as
+    "uses of << that" in a commit message is no heredoc and must hide nothing.
+    """
+    lines, out, index = command.split("\n"), [], 0
+    while index < len(lines):
+        line = lines[index]
         out.append(line)
-        terminators.extend(m.group(2) for m in HEREDOC_RE.finditer(line))
+        index += 1
+        for match in HEREDOC_RE.finditer(line):
+            end = next((i for i in range(index, len(lines)) if lines[i].strip() == match.group(2)), None)
+            if end is not None:
+                index = end + 1
     return "\n".join(out)
 
 

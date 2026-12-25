@@ -140,6 +140,16 @@ DENIES += [("Bash", {"command": command}, "{figures}", rule) for command, rule i
     ("ls $(echo $(rg foo {proj}))", "R5"),
     ("ls 2>/dev/null && rg foo {proj} 2>/dev/null", "R5"),
     ("echo it's; rg foo {proj}", "R5"),
+    ("cat <<< EOF\nrg foo {proj}", "R5"),
+    ("x=$((1<<n))\nrg foo {proj}", "R5"),
+    ("echo '<<EOF'\nrg foo {proj}", "R5"),
+    ("cat <<EOF\n$(rg foo {proj})\nEOF", "R5"),
+    ("bash <<'EOF'\nrg foo {proj}\nEOF", "R5"),
+    ("cat <<EOF\ntext\nEOF\nrg foo {proj}", "R5"),
+    ("cat <<A <<B\ntext\nA\nmore\nB\nrg foo {proj}", "R5"),
+    ("eval \"rg foo {proj}\"", "R5"),
+    ("function f {{ rg foo {proj}; }}; f", "R5"),
+    ("f() {{ rg foo {proj}; }}; f", "R5"),
 ]]
 
 ALLOWS = [
@@ -150,6 +160,10 @@ ALLOWS = [
     ("Bash", {"command": "cd {figures} && rg foo > {proj}/out.txt"}, "{proj}"),
     ("Bash", {"command": "cat > n.md <<'EOF'\nrg foo {proj}\nEOF\nls"}, "{proj}"),
     ("Bash", {"command": "echo 'then; rg foo {proj}'"}, "{figures}"),
+    ("Bash", {"command": "cat > n.md <<'EOF'\n$(rg foo {proj})\nEOF"}, "{figures}"),
+    ("Bash", {"command": "git commit -F - <<EOF\nrg foo {proj}\nEOF"}, "{figures}"),
+    ("Bash", {"command": "cd a; cd b; cd ../c; ls"}, "{figures}"),
+    ("Bash", {"command": "cat > run-1.sh <<'EOF'\nrg foo {proj}\nEOF"}, "{figures}"),
     ("Bash", {"command": "cd {proj} && ls && echo done"}, "{figures}"),
     ("Read", {"file_path": "{figures}/a.txt"}, "{proj}"),
     ("Grep", {"path": "{figures}", "pattern": "{repo}/inventions/x"}, "{proj}"),
@@ -333,3 +347,10 @@ def test_shipped_roots_deny_handoff(tool, path):
     call = {"tool_name": tool, "tool_input": inputs, "cwd": "/"}
     deny, rule, _ = guard.decide(call, guard.load_roots(REAL_ROOTS))
     assert deny and rule == "R2"
+
+
+def test_very_many_cds_are_refused_quickly(layout):
+    start = time.perf_counter()
+    reason = run_hook(json.dumps(payload(layout, "Bash", {"command": "cd abc; " * 5000 + "ls"})), layout[0])
+    assert "internal error (ValueError)" in reason
+    assert time.perf_counter() - start < 4
