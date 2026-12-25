@@ -177,6 +177,6 @@ Always run local-claude through the main checkout's justfile, as shown in the ta
 | Heretic stopped during an image or video job | That's expected. ComfyUI jobs park Heretic while they need the GPU and restart it when they're done. Parking throws away what Heretic had already read, so the next long chat starts over. |
 | An image job says "Heretic is serving a local-claude session" | A local-claude session is running, and parking Heretic would cut it off mid-turn. Finish the session, then retry. To park it anyway: `RENDER_GPU_FORCE=1 just image …`. |
 | After a reboot the container isn't running | `just heretic up -d`. GPU containers sometimes fail to restart at boot. |
-| Chat page at :8091 doesn't load | It isn't running. Run `just chat` and leave that terminal open, or run it in the background with `nohup just chat > state/chat.log 2>&1 &`. |
+| Chat page at :8091 doesn't load | It isn't running. Run `just chat` and leave that terminal open, or run it in the background with `nohup just chat >> state/chat.log 2>&1 &`. |
 
 For more about the ask_local tools themselves (what each one does, its logging and its settings), see the ask_local section of [STACK.md](STACK.md).
