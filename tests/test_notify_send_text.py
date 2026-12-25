@@ -26,20 +26,20 @@ def _run(tmp_path, curl_exit, token="123:abc_DEF-9"):
     return r.returncode
 
 
-def _leftovers():
-    return sorted(Path("/tmp").glob("tg_textpayload_*.json"))
+def _leftovers(tmp_path):
+    return sorted((tmp_path / "tmp").glob("tg_textpayload_*.json"))
 
 
 def test_success_returns_zero(tmp_path):
-    before = _leftovers()
+    before = _leftovers(tmp_path)
     assert _run(tmp_path, 0) == 0
-    assert _leftovers() == before
+    assert _leftovers(tmp_path) == before
 
 
 def test_http_failure_returns_nonzero(tmp_path):
-    before = _leftovers()
+    before = _leftovers(tmp_path)
     assert _run(tmp_path, 22) == 22
-    assert _leftovers() == before, "payload temp file left behind on failure"
+    assert _leftovers(tmp_path) == before, "payload temp file left behind on failure"
 
 
 def test_malformed_token_returns_nonzero(tmp_path):

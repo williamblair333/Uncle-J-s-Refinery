@@ -9,6 +9,7 @@ import subprocess
 import sys
 import textwrap
 import time
+import uuid
 from pathlib import Path
 
 import pytest
@@ -96,8 +97,8 @@ sys.exit(os.WEXITSTATUS(status))
 
 
 @pytest.fixture
-def box(tmp_path):
-    name = "qfx3-sudo-" + tmp_path.name[-8:].replace("_", "")
+def box():
+    name = f"qfx3-sudo-{uuid.uuid4().hex[:12]}"
     subprocess.run(["docker", "run", "-d", "--rm", "--name", name, "--entrypoint", "sleep", IMAGE, "600"],
                    check=True, capture_output=True)
 
