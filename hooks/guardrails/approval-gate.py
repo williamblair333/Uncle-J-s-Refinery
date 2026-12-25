@@ -15,8 +15,11 @@ sys.path.insert(0, str(ROOT / "scripts"))
 from workaround_scan import TAIL_BYTES, _is_prompt, _texts
 
 
+# grep prints file.md:12:text, and file.md-12-text for context lines. The second form needs the extension:
+# without it, text that starts with requests/inbox/2026-12-02-x.md looks like line 12 of a file named
+# requests/inbox/2026, and every line below it counts as inbox text.
 GREP_PREFIX = re.compile(
-    r"""^(?P<path>[^\s:'"`\[\]<>]*[/.][^\s:'"`\[\]<>]*?)(?::(?:\d+:)?|-\d+-)"""
+    r"""^(?P<path>[^\s:'"`\[\]<>]*?\.[A-Za-z]\w*(?=-\d+-)|[^\s:'"`\[\]<>]*[/.][^\s:'"`\[\]<>]*?(?=:))(?::(?:\d+:)?|-\d+-)"""
 )
 LINE_PREFIX = re.compile(r"^(?:\d+(?:→|\t|:)|[-*>]\s+)\s*")
 EMPHASIS = re.compile(r"\*\*|__")
@@ -336,6 +339,10 @@ def normalize_result_line(original):
             line = line[prefix.end():].lstrip()
             continue
         break
+    # rg --heading and find -print put the path on a line of its own, with the text below. Only for inbox and
+    # room files: any other path here would switch the check off for the lines that follow.
+    if path is None and "/" in line and not re.search(r"\s", line.rstrip()) and is_approval_source(line.rstrip()):
+        path, line = line.rstrip(), ""
     return path, line.translate(LOOKALIKES)
 
 
