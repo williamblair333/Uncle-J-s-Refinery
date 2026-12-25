@@ -15,8 +15,11 @@ sys.path.insert(0, str(ROOT / "scripts"))
 from workaround_scan import TAIL_BYTES, _is_prompt, _texts
 
 
+# grep prints file.md:12:text, and file.md-12-text for context lines. The second form needs the extension:
+# without it, text that starts with requests/inbox/2026-12-02-x.md looks like line 12 of a file named
+# requests/inbox/2026, and every line below it counts as inbox text.
 GREP_PREFIX = re.compile(
-    r"""^(?P<path>[^\s:'"`\[\]<>]*[/.][^\s:'"`\[\]<>]*?)(?::(?:\d+:)?|-\d+-)"""
+    r"""^(?P<path>[^\s:'"`\[\]<>]*?\.[A-Za-z]\w*(?=-\d+-)|[^\s:'"`\[\]<>]*[/.][^\s:'"`\[\]<>]*?(?=:))(?::(?:\d+:)?|-\d+-)"""
 )
 LINE_PREFIX = re.compile(r"^(?:\d+(?:→|\t|:)|[-*>]\s+)\s*")
 EMPHASIS = re.compile(r"\*\*|__")
