@@ -483,12 +483,25 @@ fi
 # `uvx jcodemunch-mcp` at *local* scope, which wins over user scope —
 # so we must clear all three scopes before re-adding at user scope.
 # Otherwise the uvx version keeps overriding the venv-pinned binary.
+# The new one is first added under a trial name: if that is refused, the working one stays.
+mcp_failed=0
 mcp_add() {
-    local name="$1"; shift
+    local name="$1" trial="$1-install-trial" by_hand; shift
+    by_hand="claude mcp add -s user $name$(printf ' %q' "$@")"
+    claude mcp remove -s user "$trial" >/dev/null 2>&1 || true
+    if ! claude mcp add -s user "$trial" "$@" >/dev/null; then
+        warn "could not register $name; what was registered before is unchanged" "$by_hand"
+        mcp_failed=1
+        return 0
+    fi
+    claude mcp remove -s user    "$trial" >/dev/null 2>&1 || true
     claude mcp remove -s local   "$name" >/dev/null 2>&1 || true
     claude mcp remove -s project "$name" >/dev/null 2>&1 || true
     claude mcp remove -s user    "$name" >/dev/null 2>&1 || true
-    claude mcp add -s user "$name" "$@"
+    if ! claude mcp add -s user "$name" "$@"; then
+        warn "$name is now missing: its new registration failed" "$by_hand"
+        mcp_failed=1
+    fi
 }
 if [ "$AUTO_REGISTER" -eq 1 ] && [ "$SKIP_CLAUDE_CLI" -eq 0 ]; then
     step "Registering MCP servers with Claude Code (user scope)"
@@ -505,7 +518,7 @@ if [ "$AUTO_REGISTER" -eq 1 ] && [ "$SKIP_CLAUDE_CLI" -eq 0 ]; then
     mcp_add live_preview -- "$VENV_BIN/python" "$STACK_ROOT/scripts/live_preview/server.py"
     # Offload to agy/Gemini, Heretic, an OpenAI-compatible API, ComfyUI and TTS from any project.
     mcp_add delegate -- "$VENV_BIN/python" "$STACK_ROOT/scripts/delegate/server.py"
-    ok "Registered. Verify with: claude mcp list"
+    (( mcp_failed )) || ok "Registered. Verify with: claude mcp list"
 fi
 
 # --- 5a-2. ask_local backend: whichever config/ask_local.env names -----------
