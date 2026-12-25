@@ -103,6 +103,7 @@ def e2e(setup, tmp_path):  # noqa: F811
     for key in ("http_proxy", "https_proxy", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "all_proxy"):
         env.pop(key, None)
     env.pop("UJ_SECRETS_FILE", None)
+    env["UJ_HEARTBEAT_DIR"] = str(tmp_path / "heartbeat")
     yield root, env, server, tmp_path
     server.shutdown()
     server.server_close()
@@ -131,12 +132,36 @@ def test_e2e_normal_message_gets_reply_and_offset_advances(e2e):
     assert any("hello" in t and "goodbye" in t for t in _sends(server)), server.requests
     assert Path(env["CLAUDE_LOG"]).exists()
     assert _offset(root) == "101"
+    assert not (tmp / "heartbeat").exists()     # no folder: the gateway works, nothing is written
     assert {"curl", "urllib"} <= set((tmp / "rewrites.log").read_text().split())
+
+
+def test_e2e_empty_poll_leaves_a_heartbeat(e2e):
+    root, _, _, tmp = e2e
+    (tmp / "heartbeat").mkdir()
+    assert run(e2e_setup(e2e), "telegram-gateway-poll.sh").returncode == 0
+    assert [p.name for p in (tmp / "heartbeat").iterdir()] == ["telegram-gateway"]
+    assert (tmp / "heartbeat/telegram-gateway").read_text() == "ok\n"
+    (root / "state/disabled-features").write_text("uncle-j-telegram-gateway\n")
+    assert run(e2e_setup(e2e), "telegram-gateway-poll.sh").returncode == 0
+    assert (tmp / "heartbeat/telegram-gateway").read_text() == "off\n"
+
+
+@pytest.mark.parametrize("minutes,polled", [(61, True), (5, False)])
+def test_e2e_a_leftover_lock_does_not_stop_the_gateway_for_good(e2e, minutes, polled):
+    root, _, server, _ = e2e
+    lock = root / "state/telegram-gateway.lock.d"
+    lock.mkdir()
+    os.utime(lock, (time.time() - minutes * 60,) * 2)
+    assert run(e2e_setup(e2e), "telegram-gateway-poll.sh").returncode == 0
+    assert bool(server.requests) is polled
+    assert lock.exists() is not polled
 
 
 @pytest.mark.parametrize("status", [500, 302])
 def test_e2e_getupdates_error_leaves_offset_unchanged(e2e, status):
-    root, env, server, _ = e2e
+    root, env, server, tmp = e2e
+    (tmp / "heartbeat").mkdir()
     server.poll_status = status
     server.updates = [_update(100, "hello")]
     (root / "state/telegram-gateway-offset.txt").write_text("50\n")
@@ -147,6 +172,7 @@ def test_e2e_getupdates_error_leaves_offset_unchanged(e2e, status):
     assert not Path(env["CLAUDE_LOG"]).exists()
     assert not any(path == "/elsewhere" for path, _ in server.requests)
     assert [p for p, _ in server.requests] == [f"/bot{TOKEN}/getUpdates"]
+    assert not list((tmp / "heartbeat").iterdir())
     assert f"HTTP {status}" in (root / "state/telegram-gateway.log").read_text()
 
 

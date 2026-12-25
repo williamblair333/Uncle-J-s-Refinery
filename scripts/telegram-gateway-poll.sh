@@ -7,6 +7,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJ_ROOT="${QF_TELEGRAM_GATEWAY_POLL_ROOT:-$(cd "$SCRIPT_DIR/.." && pwd)}"
 if grep -qxF "uncle-j-telegram-gateway" "$PROJ_ROOT/state/disabled-features" 2>/dev/null; then
   printf 'switched off by state/disabled-features (%s)\n' "uncle-j-telegram-gateway"
+  python3 "$PROJ_ROOT/scripts/lib/heartbeat.py" telegram-gateway off || true
   exit 0
 fi
 # Keep state under PROJ_ROOT because callback readers resolve it relative to the library.
@@ -84,6 +85,11 @@ fi
 # `flock: command not found` non-zero status took the "another instance" branch,
 # so every run exited immediately and the gateway never polled at all.
 LOCK_FILE="$PROJ_ROOT/state/telegram-gateway.lock.d"
+# A power cut or a SIGKILL skips the trap below and leaves the lock for good. No single step
+# takes longer than 120 s, so an hour-old lock belongs to no running poll.
+if [[ -n "$(find "$LOCK_FILE" -maxdepth 0 -mmin +60 2>/dev/null)" ]] && rmdir "$LOCK_FILE" 2>/dev/null; then
+  log "Removed a leftover lock."
+fi
 if ! mkdir "$LOCK_FILE" 2>/dev/null; then
   log "Another instance is running — exiting."
   exit 0
@@ -134,6 +140,7 @@ offset_file    = sys.argv[5]
 
 sys.path.insert(0, os.path.join(proj_root, 'scripts', 'lib'))
 from tg_security import sanitize_input, scan_output, escape_html_response, check_rate_limit, validate_skill_name, scan_skill_body, build_claude_argv, assert_skill_target_safe, assert_skill_install_safe, record_stack_callback, record_scout_callback, scout_reason_keyboard
+import heartbeat
 import tg_history  # chat continuity: recent turns in, exchange logged out (fail-quiet)
 
 RATE_LIMIT_STATE = os.path.join(proj_root, 'state', 'telegram-gateway-ratelimit.json')
@@ -232,7 +239,7 @@ if sys.argv[6:] == ["--poll"]:
     # Keep the token off /proc/<pid>/cmdline by passing the URL on stdin.
     try:
         updates_raw = subprocess.run(
-            ["curl", "-q", "-s", "-w", "\\n%{http_code}", "-X", "POST", "-K", "-", "-H", "Content-Type: application/json",
+            ["curl", "-q", "-s", "--max-time", "60", "-w", "\\n%{http_code}", "-X", "POST", "-K", "-", "-H", "Content-Type: application/json",
              "-d", json.dumps(payload, separators=(",", ":"))],
             input=f'url = "{API_BASE}/getUpdates"\n'.encode(),
             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, check=True,
@@ -293,6 +300,8 @@ if not data.get("ok"):
 
 updates = data.get("result", [])
 new_offset = current_offset
+if "--poll" in sys.argv:    # Telegram answered; a replay of recorded updates proves nothing
+    heartbeat.beat("telegram-gateway")
 rate_limit_notified = False
 
 # ── promote helpers ─────────────────────────────────────────────────────────

@@ -1694,6 +1694,45 @@ except ValueError: print(-1)' "$last_done" 2>/dev/null)
     fi
 }
 
+# ----- the agent account's cron jobs: their logs aren't readable from here, their heartbeat is -----
+# A stale file fails, because only a fail is sent to Telegram, and this account's 07:00 job sends
+# it without the gateway. Written by scripts/lib/heartbeat.py.
+check_agent_heartbeats() {
+    local dir="${UJ_HEARTBEAT_DIR:-/srv/agent-outbox/heartbeat}" job limit age status up
+    [ -d "$(dirname "$dir")" ] || return 0     # no worker account on this host
+    step "agent account — scout and Telegram gateway alive"
+    if [ ! -d "$dir" ]; then
+        warn "no heartbeat folder: nobody is told when the scout or the Telegram gateway stops"
+        hint "as the agent account: mkdir $dir"
+        return
+    fi
+    up=$(cut -d. -f1 "${UJ_UPTIME_FILE:-/proc/uptime}" 2>/dev/null) || up=""
+    if [ "${up:-9999}" -lt 600 ]; then
+        ok "machine started under 10 minutes ago: not judged yet"
+        return
+    fi
+    while read -r job limit; do
+        if [ ! -f "$dir/$job" ]; then
+            warn "$job has not reported yet"
+            hint "it writes $dir/$job after its next good run"
+            continue
+        fi
+        status=$(head -c 200 "$dir/$job" | head -n 1)
+        age=$(( ($(date +%s) - $(date -r "$dir/$job" +%s)) / 60 ))
+        if [ "$status" = off ]; then
+            ok "$job is switched off"
+        elif [ "$age" -gt "$limit" ]; then
+            bad "$job: no run for $age minutes (limit $limit)"
+            hint "check its log in the agent account's checkout"
+            record_fail "agent-heartbeat-$job"
+        elif [ "$status" != ok ]; then
+            warn "$job: ${status:-empty heartbeat}"
+        else
+            ok "$job reported $age minutes ago"
+        fi
+    done <<< $'repo-scout 2880\ntelegram-gateway 30'
+}
+
 # ----- GPU mode: mtw2 mode left on keeps Klarheit's timers off, and each missed slot is lost -----
 # Warn, never fail: the mode is a choice, but one easy to forget.
 check_gpu_mode() {
@@ -1708,7 +1747,8 @@ check_gpu_mode() {
 # Warn, never fail: a failed catch-up job still gets its normal cron run next night.
 check_cron_catchup() {
     step "cron catch-up — missed jobs run at boot"
-    if [[ "$(crontab -l 2>/dev/null)" != *uncle-j-cron-catchup* ]]; then
+    # The script's name counts too: the agent account's own lines carry no tag.
+    if ! grep -qE 'uncle-j-cron-catchup|cron_catchup\.py' <<< "$(crontab -l 2>/dev/null)"; then
         warn "cron catch-up not installed: jobs due while the machine is off never run"
         hint "fix: bash $REPO_ROOT/features/cron-catchup/install.sh"
         return
@@ -1898,6 +1938,7 @@ check_dreaming_runtime
 check_wheelhouse
 check_auto_maintain_runtime
 check_repo_scout
+check_agent_heartbeats
 check_cron_catchup
 check_gpu_mode
 check_ram_revisit
