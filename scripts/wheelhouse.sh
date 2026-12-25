@@ -38,8 +38,14 @@ build_one() {
   new="$HOUSE/$name.new"
   rm -rf "$new"; mkdir -p "$new/wheels"
   skip_re="^($(IFS='|'; echo "${SKIP[*]}"))([ =@]|$)"
-  uv pip freeze --quiet --python "$venv/bin/python" | grep -viE "$skip_re" \
-    > "$new/requirements.txt" || true
+  # An empty list would build "zero of zero wheels" and replace the good copies with nothing.
+  if ! uv pip freeze --quiet --python "$venv/bin/python" > "$new/freeze.txt"; then
+    log "FAIL $name: uv pip freeze failed"; return 1
+  fi
+  grep -viE "$skip_re" "$new/freeze.txt" > "$new/requirements.txt" || true
+  if [ ! -s "$new/requirements.txt" ]; then
+    log "FAIL $name: no packages listed in $venv"; return 1
+  fi
   # pip runs on the venv's own interpreter, so the wheels it builds match that Python.
   # --no-deps: the freeze is already the complete set, and copies must match what is
   # installed even where the live venv's pins conflict (as .venv's protobuf does).
@@ -48,7 +54,9 @@ build_one() {
        > "$new/pip.log" 2>&1; then
     log "FAIL $name: pip wheel failed (see $new/pip.log)"; return 1
   fi
-  tar -C "$(dirname "$pyroot")" -czf "$new/python.tar.gz" "$(basename "$pyroot")"
+  if ! tar -C "$(dirname "$pyroot")" -czf "$new/python.tar.gz" "$(basename "$pyroot")"; then
+    log "FAIL $name: could not archive $pyroot"; return 1
+  fi
   basename "$pyroot" > "$new/python-name"
   want=$(grep -cvE '^[[:space:]]*(#|$)' "$new/requirements.txt")
   got=$(find "$new/wheels" -name '*.whl' | wc -l)
