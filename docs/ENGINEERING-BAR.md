@@ -5,8 +5,8 @@ William policing it. An expert in that field would respect the work.
 
 William accepted this on 2026-12-24. It replaces the 2026-12-12 engineering bar: that page's goal,
 pass mark and scores are gone, and its 20 rows stay below as an unscored checklist for software.
-The trial comes before anything else: no project is reworked to meet this page until
-[the trial](#the-trial) has a result.
+[The trial](#the-trial) of a new way of working ended on 2026-12-24 with the result *stop*, so changes
+are built plain test-first. The points below still hold, and projects are now brought up to them.
 
 ## The points
 
@@ -126,15 +126,30 @@ fixed on 2026-12-24 and don't change once the trial starts.
 Luck alone gives 8 or more 5.5% of the time. If the process truly wins 70% of the time, it still
 misses 8 about 62% of the time.
 
+### Result, 2026-12-24: stop
+
+Both versions of a change got the same share of hidden checks right in 7 of the 10 changes. The other
+three rest on checks that seem to have failed good work. They look like ties too, but nobody ruled on
+them, because it can't matter: 3 wins at most is still "5 or fewer".
+
+- The new way added outside checks, a review by another model, fix rounds and a second review. The
+  hidden checks show no gain from that.
+- **What this doesn't show:** only the versions built the new way were reviewed. The review still
+  listed serious problems in two of them after three rounds. The plain versions may have as many;
+  nobody looked. So the review of the final version stays, because *Done* asks for it.
+- **A lesson about checks:** three of the ten sets of hidden checks seem to have failed good work, by
+  faking only one tool, or by looking for exact words. Try a check on a second correct solution before
+  trusting it.
+
 **Order after the trial:** the Refinery (finished completely), gitea, autark, one private project
 William named, the other projects in use with public ones first, then experiments.
 
-**Carried over from the old page.** These were planned there and aren't dropped. Once the trial has
-a result, each one is done, merged into the new way of working, or retired with a reason:
+**Carried over from the old page.** These were planned there and aren't dropped. Now that the trial has
+a result, each one is to be done, or retired with a reason:
 
 - the Refinery inventory: every hook, skill and script says why it exists and shows evidence that it
   fires, and the rest is merged or deleted
-- the pair-programming skill (`xp-pair` draft), which overlaps with the way of working on trial
+- the pair-programming skill (`xp-pair` draft), which overlaps with the way of working that was tried
 - short decision records, tested restores, property or mutation tests for critical code, provenance
   for what we publish, and service targets for Autark
 - quick wins in every repo: licences, READMEs, CI where tests exist, `--help` and `--version`
