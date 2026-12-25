@@ -356,6 +356,69 @@ def test_nonzero_exit_and_no_result_is_failure(tmp_path):
     assert not out["ok"] and "exit 3" in out["error"]
 
 
+def _agy_refused_then(tmp_path, second):
+    """An agy whose first run ends at a refused command, and whose continued conversation prints `second`."""
+    cmd = "/venv/bin/python -m pytest"
+    first = [{"event": "init", "conversation_id": "conv-1"}, step("ACTIVE", cmd), step("DONE", cmd),
+             result("", denied=[{"action": "command", "display_name": "RunCommand"}])]
+    script, runs = tmp_path / "agy", tmp_path / "runs.jsonl"
+    script.write_text(
+        f"#!{sys.executable}\n"
+        "import json, sys\n"
+        f"open({str(runs)!r}, 'a').write(json.dumps(sys.argv[1:]) + '\\n')\n"
+        f"events = {second!r} if '--conversation' in sys.argv else {first!r}\n"
+        "print('\\n'.join(json.dumps(e) for e in events))\n")
+    script.chmod(0o755)
+    return str(script), lambda: [json.loads(line) for line in runs.read_text().splitlines()]
+
+
+@pytest.mark.parametrize("edits", [False, True])
+def test_a_refused_command_does_not_cost_the_answer(tmp_path, edits):
+    agy, runs = _agy_refused_then(tmp_path, [step("DONE", "ls"), result("the full answer")])
+    launches = []
+    out = ask.ask("the brief", agy_bin=agy, cwd=str(tmp_path), edits=edits, model="m1",
+                  before_launch=lambda: launches.append(1))
+    assert out["ok"] and out["response"] == "the full answer"
+    assert out["resumed_after_denied"] == ["RunCommand: /venv/bin/python -m pytest"]
+    assert out["commands"] == ["/venv/bin/python -m pytest", "ls"]
+    assert out["fix_cause"][0]["input"] == "/venv/bin/python -m pytest"   # the refusal is still reported
+    assert "refused action" in out["warning"]
+    first, second = runs()
+    assert second[second.index("--conversation") + 1] == "conv-1"
+    assert second[second.index("--model") + 1] == "m1"
+    assert "the brief" not in second[second.index("-p") + 1]
+    # Same rules as before: nothing but the prompt, the time left and the conversation differs.
+    assert {x for x in second if x.startswith("--")} - {x for x in first if x.startswith("--")} == {"--conversation"}
+    assert len(launches) == 2                                             # both requests are paced
+
+
+def test_a_second_refusal_is_not_continued_again(tmp_path):
+    again = [{"event": "init", "conversation_id": "conv-1"}, step("DONE", "x"),
+             result("", denied=[{"action": "command", "display_name": "RunCommand"}])]
+    agy, runs = _agy_refused_then(tmp_path, again)
+    out = ask.ask("hi", agy_bin=agy, cwd=str(tmp_path))
+    assert not out["ok"] and out["denied"] == ["RunCommand: /venv/bin/python -m pytest"]
+    assert "auto-denied" in out["resume_error"] and len(runs()) == 2
+
+
+@pytest.mark.parametrize("why", ["switched off", "no time left", "paced"])
+def test_a_refused_job_is_left_as_it_is(tmp_path, monkeypatch, why):
+    agy, runs = _agy_refused_then(tmp_path, [result("the full answer")])
+    kwargs, launches = {}, []
+    if why == "switched off":
+        monkeypatch.setenv("AGY_RESUME", "off")
+    elif why == "no time left":
+        kwargs["timeout"] = 59
+    else:
+        def pace():
+            launches.append(1)
+            return {"ok": False, "error": "agy_paced"} if len(launches) > 1 else None
+        kwargs["before_launch"] = pace
+    out = ask.ask("hi", agy_bin=agy, cwd=str(tmp_path), **kwargs)
+    assert not out["ok"] and out["denied"] and len(runs()) == 1
+    assert out["error"] != "agy_paced"      # the server would read that as "never started"
+
+
 def test_conversation_id_captured_from_init(tmp_path):
     out, _ = run(tmp_path, [{"event": "init", "conversation_id": "conv-4d9b427c"}, result("ok")])
     assert out["ok"] and out["conversation_id"] == "conv-4d9b427c"
