@@ -217,6 +217,65 @@ print(json.dumps(dict(data, unknown="ignore")))
     for name in ("lost", "old", "junk", "big", "bad", "self", "boolean", "-down"):
         assert any(name in line and "WARN" in line for line in lines)
 
+    status = json.loads((work / "state/host-collect.json").read_text())
+    assert sorted(status) == sorted(["peer", "alias", "lost", "slow", "junk", "big", "bad", "self", "boolean", "old"])
+    assert {name for name, entry in status.items() if entry["last_ok"]} == {"peer", "alias"}
+    assert status["lost"]["error"] == "SSH connection failed (exit 255)"
+
+
+def test_collect_status_keeps_last_success_and_drops_removed_hosts(host_report, tmp_path, monkeypatch):
+    (tmp_path / "config").mkdir()
+    (tmp_path / "config/hosts.txt").write_text("was-up\nnever\n")
+    path = tmp_path / "state/host-collect.json"
+    path.parent.mkdir()
+    path.write_text(json.dumps({"was-up": {"last_ok": "2026-12-01T00:00:00+00:00"}, "removed": {"last_ok": None}}))
+
+    def down(name):
+        raise ValueError("SSH connection failed (exit 255)")
+
+    monkeypatch.setattr(host_report, "read_remote", down)
+    host_report.collect_hosts(tmp_path, "local")
+    status = json.loads(path.read_text())
+    assert sorted(status) == ["never", "was-up"]
+    assert status["was-up"]["last_ok"] == "2026-12-01T00:00:00+00:00"
+    assert status["never"]["last_ok"] is None
+    since = status["never"]["since"]
+    assert since == status["never"]["last_try"]
+    status["never"]["since"] = "2026-12-02T00:00:00+00:00"
+    path.write_text(json.dumps(status))
+    host_report.collect_hosts(tmp_path, "local")
+    assert json.loads(path.read_text())["never"]["since"] == "2026-12-02T00:00:00+00:00"
+
+    path.write_text("{broken")
+    host_report.collect_hosts(tmp_path, "local")
+    assert sorted(json.loads(path.read_text())) == ["never", "was-up"]
+
+
+def test_a_saved_report_counts_as_an_answer_on_the_first_run(host_report, tmp_path, monkeypatch):
+    # The worker's finding on #954: a host that is down on the first run after an upgrade was called "never".
+    (tmp_path / "config").mkdir()
+    (tmp_path / "config/hosts.txt").write_text("was-up\nnever\n")
+    reports = tmp_path / "state/host-reports"
+    reports.mkdir(parents=True)
+    (reports / "was-up.json").write_text(json.dumps({"host": "was-up", "time": "2026-12-22T11:18:33+00:00"}))
+
+    def down(name):
+        raise ValueError("SSH connection failed (exit 255)")
+
+    monkeypatch.setattr(host_report, "read_remote", down)
+    host_report.collect_hosts(tmp_path, "local")
+    status = json.loads((tmp_path / "state/host-collect.json").read_text())
+    assert status["was-up"]["last_ok"] == "2026-12-22T11:18:33+00:00"
+    assert status["never"]["last_ok"] is None
+
+
+def test_collect_survives_an_unwritable_status_file(host_report, tmp_path, monkeypatch, capsys):
+    (tmp_path / "config").mkdir()
+    (tmp_path / "config/hosts.txt").write_text("")
+    (tmp_path / "state").write_text("a file where the folder should be")
+    host_report.collect_hosts(tmp_path, "local")
+    assert "WARN state/host-collect.json" in capsys.readouterr().out
+
 
 def test_collect_requires_local_report(tmp_path):
     assert _run_script(tmp_path, "--collect").returncode == 1

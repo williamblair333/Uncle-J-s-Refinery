@@ -1861,6 +1861,23 @@ else:
             ok "${out#OK }"
         fi
     done
+    # A listed host that never answered has no report file, so the loop above can't see it.
+    if [ -f "$REPO_ROOT/state/host-collect.json" ]; then
+        while IFS= read -r out; do
+            [ -n "$out" ] && warn "$out"
+        done < <(python3 -c '
+import json, sys
+try:
+    with open(sys.argv[1], encoding="utf-8") as fh:
+        for name, entry in sorted(json.load(fh).items()):
+            if not entry["last_ok"]:
+                why = entry["error"] or "no reason recorded"
+                since = str(entry["since"])[:10]
+                print(f"{name}: listed in config/hosts.txt, no answer since tracking began on {since} ({why}); fix SSH to it or remove the name")
+except Exception as e:
+    print(f"state/host-collect.json: unreadable ({e})")
+' "$REPO_ROOT/state/host-collect.json" 2>/dev/null)
+    fi
     if [ "$found" -eq 0 ]; then
         na "host drift: no reports (on the main PC, run python3 scripts/host_report.py --fetch --collect)"
     fi
