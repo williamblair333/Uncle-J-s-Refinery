@@ -384,7 +384,7 @@ while time.monotonic() < deadline:
         if n > done.get(prompt, 0):
             done[prompt] = n
             os.write(fd, answer.encode() + b"\n")
-    urls = re.findall(r"(http://gitea:3000/login/oauth/authorize\?\S+)", text)
+    urls = re.findall(r"(http://gitea:3000/login/oauth/authorize\?\S+)\s", text)  # the whole URL: a read can end inside it
     if len(urls) > signed:
         signed = len(urls)
         threading.Thread(target=browser, args=(urls[-1],), daemon=True).start()
