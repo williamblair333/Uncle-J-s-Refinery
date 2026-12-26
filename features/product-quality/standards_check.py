@@ -88,15 +88,20 @@ def load(project: Path | str) -> dict:
     except OSError as exc:
         raise StandardsError(f"cannot read STANDARDS.md: {exc}") from exc
 
-    blocks = re.findall(r"```ya?ml\r?\n(.*?)```", text, re.S)
+    blocks = list(re.finditer(r"```ya?ml\r?\n(.*?)```", text, re.S))
     if not blocks:
         raise StandardsError("STANDARDS.md has no ```yaml block")
 
     for block in blocks:
         try:
-            data = yaml.safe_load(block)
+            data = yaml.safe_load(block[1])
         except yaml.YAMLError as exc:
-            raise StandardsError(f"YAML parse error: {exc}") from exc
+            mark = getattr(exc, "problem_mark", None)
+            where = f"line {text.count(chr(10), 0, block.start(1)) + mark.line + 1}: " if mark else ""
+            what = getattr(exc, "problem", None) or str(exc)
+            if "mapping values" in what:  # by far the usual one: `evidence: tried it: works`
+                what += '; put the value in double quotes, it has a ": " inside'
+            raise StandardsError(f"YAML parse error, {where}{what}") from exc
         if isinstance(data, dict) and "standards" in data:
             standards_list = data.get("standards")
             if not isinstance(standards_list, list):
