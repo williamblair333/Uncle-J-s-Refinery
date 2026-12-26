@@ -2,6 +2,7 @@
 
 import importlib.util
 from pathlib import Path
+import re
 import subprocess
 import sys
 
@@ -30,6 +31,18 @@ def test_every_claim_in_the_docs_holds_for_the_installed_packages():
     run = subprocess.run([sys.executable, str(ROOT / "scripts" / "tool_claims.py")], capture_output=True, text=True,
                          timeout=240)
     assert run.returncode == 0, run.stdout + run.stderr
+
+
+def test_the_facts_file_is_sound_without_the_packages():
+    """The part a machine without the munch packages can check: the test above skips there."""
+    facts = tool_claims.load_facts(ROOT / tool_claims.FACTS)
+    docs = {name: (ROOT / name).read_text(encoding="utf-8") for name in tool_claims.DOCS}
+    sentence_only = ("id", "doc", "says", "package")
+    problems = [p for f in facts for p in tool_claims.check_fact({k: f[k] for k in sentence_only}, docs, {}, None)]
+    assert facts and problems == []
+    assert {f["package"] for f in facts} <= set(tool_claims.SERVERS.values())
+    for pattern in (p for f in facts for p in (*f.get("code", []), *f.get("not_code", []))):
+        re.compile(pattern, re.MULTILINE)
 
 
 def test_a_parameter_the_tool_does_not_take_is_reported():
