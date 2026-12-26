@@ -55,6 +55,14 @@ run_index_local() {
             "$(printf '%s' "$extra_ignore" | paste -sd'|' -)" >>"$LOG"
     else
         printf 'mode: default (summaries/embeddings per environment) — %s\n' "$name" >>"$LOG"
+        # A repo can list what its docs index leaves out. Without the file the indexer keeps
+        # the patterns stored in the index.
+        if [[ -f "$root/config/docs-index-ignore.txt" ]]; then
+            while IFS= read -r pattern || [[ -n "$pattern" ]]; do
+                [[ -z "$pattern" || "$pattern" == '#'* ]] || cli_args+=(--extra-ignore-pattern "$pattern")
+            done <"$root/config/docs-index-ignore.txt"
+            printf 'exclusions: from config/docs-index-ignore.txt — %s\n' "$name" >>"$LOG"
+        fi
     fi
 
     # Stream to the log as it runs (tee), and keep a copy to read the verdict from.

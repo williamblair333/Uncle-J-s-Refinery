@@ -101,3 +101,40 @@ def test_local_only_repo_forces_posture_and_exclusions(tmp_path):
     assert pats == ["secret/a.md", "secret dir/b.md"]
     assert "mode: local-only" in log
     assert "forced exclusions: secret/a.md|secret dir/b.md" in log
+
+
+def patterns(argv: list[str]) -> list[str]:
+    return [argv[i + 1] for i, arg in enumerate(argv) if arg == "--extra-ignore-pattern"]
+
+
+def write_ignore_file(tmp_path: Path, text: str) -> None:
+    config = tmp_path / "root/config"
+    config.mkdir(parents=True)
+    (config / "docs-index-ignore.txt").write_text(text)
+
+
+def test_the_repos_own_exclusions_are_passed_on(tmp_path):
+    write_ignore_file(tmp_path, "# why\n\ncouncil/\nbench/x-*.json")  # no newline at the end
+    rc, argv, log = run(tmp_path, OK)
+    assert rc == 0
+    assert patterns(argv) == ["council/", "bench/x-*.json"]
+    assert "config/docs-index-ignore.txt" in log
+
+
+def test_a_repo_without_the_file_keeps_its_stored_exclusions(tmp_path):
+    _, argv, _ = run(tmp_path, OK)
+    assert patterns(argv) == []
+
+
+def test_a_local_only_root_uses_only_the_scripts_own_list(tmp_path):
+    write_ignore_file(tmp_path, "notes/\n")
+    _, argv, _ = run(tmp_path, OK, local_only=True)
+    assert patterns(argv) == ["secret/a.md", "secret dir/b.md"]
+
+
+def test_this_repos_list_keeps_copies_out_and_the_newest_notes_in():
+    text = (REPO_ROOT / "config/docs-index-ignore.txt").read_text()
+    listed = [line for line in text.splitlines() if line and not line.startswith("#")]
+    for copy in ("council/", "council-pilot/", ".claude/worktrees/", "bench/recall-probes-*.json"):
+        assert copy in listed
+    assert not [line for line in listed if line.startswith(("changelog.d", "handoff.d"))]

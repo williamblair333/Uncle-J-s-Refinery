@@ -1,0 +1,20 @@
+# Files the docs index (jdocmunch) leaves out of this repo, one gitignore-style pattern per line.
+# scripts/lib/jdocmunch-index-local.sh passes them on. A search can't find what is listed here, so list
+# only copies, generated output and other people's manuals. Never changelog.d or handoff.d: they hold the
+# newest decisions.
+
+# Copies of the repo.
+.claude/worktrees/
+council/
+council-pilot/
+
+# The recall bench's own questions: each would be the best answer to itself.
+bench/recall-probes-*.json
+
+# Recorded model answers and test cases, 1,300 of the index's 8,974 sections on 2026-12-25.
+bench/skill-red-green/results/
+bench/skill-red-green/cases.json
+bench/delegate-cases.json
+
+# Third-party manuals. Their skill opens them by path.
+global-skills/*/references/
