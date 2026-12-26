@@ -417,11 +417,10 @@ tools can answer structurally.
   `--since` window — coverage, not shallowness, so a deep-enough shallow clone is not flagged and a
   three-week-old repo is young rather than truncated. `get_hotspots` gains body-level
   `churn_measurable` (False ⇒ `_meta.confidence_level: "low"`, and `get_repo_health` withholds the
-  grade); `get_churn_rate` and `get_hotspots` stamp `_meta.git_history` **only when coverage is not
+  grade); `get_churn_rate` and `get_hotspots` stamp `git_history` **only when coverage is not
   complete** — silence there means the window was covered. Tri-state: `complete: null` is "could not
-  establish", never "fine". *On this host `meta_fields` is `null` (`~/.code-index/config.jsonc:38`),
-  so `_meta` reaches us; on a default install (`meta_fields: []`) `_meta.git_history` is stripped and
-  `churn_measurable` is the only surviving disclosure.*
+  establish", never "fine". `git_history` sits in the body as well as in `_meta` (checked in
+  installed 1.108.560), so a default install that strips `_meta` still shows it.
 - **Churn read ZERO for every index rooted below the git top level, and zero reads as a cold file**
   (#685, v1.108.319, verified at `tools/get_hotspots.py:54`, `tools/winnow_symbols.py:74`,
   `tools/get_changed_symbols.py:47,174`, `tools/get_delivery_metrics.py:152,156`). `git log
@@ -466,7 +465,7 @@ tools can answer structurally.
     caller-visible. **Plate membership and `plate_count` are not comparable to a map taken before
     this version** — label propagation gave way to Louvain modularity clustering, and
     `_meta.methodology` reads `tectonic_louvain`. Separately the temporal signal (git co-churn,
-    weight 0.30 of three) is gated on `churn_is_measurable` BEFORE it is trusted: each signal is
+    weight 0.30 of three) is gated on `history_coverage_is_complete` BEFORE it is trusted: each signal is
     normalised against its own maximum, so a truncated history would not weaken co-churn, it would
     **rescale** it — one co-change in three commits scoring 1.0 exactly like four hundred in full
     history. When the window is not covered the signal is withheld and NAMED, in a new body-level
@@ -913,7 +912,7 @@ by section. Where an older passage above disagrees, this one is newer.
 - Lexical ranking scores test-file symbols ×0.25 unless the query mentions tests, fixtures
   or mocks. Confidence and absence verdicts use the unreduced score.
 - `kind` enum: `function`, `class`, `method`, `constant`, `type`, `template`, `import`,
-  `field`, `property`, `variable`. Mutable state is never `constant`.
+  `field`, `property`, `variable`; SQL: `procedure`, `trigger`, `table`, `view`, `index`, `constraint`. Mutable state is never `constant`.
 - Semantic/hybrid search: a nonzero `skipped_dim_mismatch` means a partial corpus; a
   `semantic_topup` block means part of the ranking is lexical-only; a semantic channel of
   `unavailable` (with `semantic_channel_error`) is a failure, not "no embeddings".
@@ -930,7 +929,8 @@ by section. Where an older passage above disagrees, this one is newer.
   `bytes_per_file` can be `null` — None-check before comparing. So can
   `get_group_contracts` stability when churn went unmeasured (1.108.539+).
 - `get_churn_rate`: a missing target is an `error`; check it before reading `commits`.
-  Shallow clones: `churn_measurable: false` means the churn number is not real.
+  Shallow clones: a `git_history` block in the answer means the count is only a lower bound.
+  `churn_measurable: false` is `get_hotspots`' key for the same thing; `get_churn_rate` never sends it.
 - `get_untested_symbols.untested_count` is repo-wide; the page length is `returned_count`.
 
 ### Data work (full wording)

@@ -1,0 +1,184 @@
+# What the agent docs say about how a munch tool behaves, tied to the installed code that makes it true.
+# Checked by scripts/tool_claims.py (tests/test_tool_claims.py runs it).
+#
+# When an entry fails after an upgrade: reread the code, correct the document, then the entry. Deleting an entry to get
+# a green run leaves the sentence in every session's prompt with nothing checking it.
+#
+# says      words copied from the document (line breaks don't matter)
+# tool, param, default, required    checked against the live tool schema; use this when you can
+# file, code, not_code              patterns the installed module must have, or must not have
+
+[[fact]]
+id = "content-hits-default"
+doc = "CLAUDE.md"
+says = "content hits are capped by `max_content_results`, default 20"
+package = "jcodemunch_mcp"
+tool = "check_references"
+param = "max_content_results"
+default = 20
+
+[[fact]]
+id = "importers-cap"
+doc = "CLAUDE.md"
+says = "50 importing files"
+package = "jcodemunch_mcp"
+tool = "find_importers"
+param = "max_results"
+default = 50
+
+[[fact]]
+id = "callers-cap"
+doc = "CLAUDE.md"
+says = "100 callers or callees"
+package = "jcodemunch_mcp"
+tool = "get_call_hierarchy"
+param = "max_results"
+default = 100
+
+[[fact]]
+id = "call-hierarchy-one-hop"
+doc = "CLAUDE.md"
+says = "`get_call_hierarchy` (one hop unless `depth=`)"
+package = "jcodemunch_mcp"
+tool = "get_call_hierarchy"
+param = "depth"
+default = 1
+
+[[fact]]
+id = "docs-index-path-required"
+doc = "CLAUDE.md"
+says = "`path=` (root) is required"
+package = "jdocmunch_mcp"
+tool = "index_local"
+param = "path"
+required = true
+
+[[fact]]
+id = "signature-cut"
+doc = "CLAUDE.md"
+says = "`search_symbols` cuts `signature` at 200 chars"
+package = "jcodemunch_mcp"
+file = "tools/search_symbols.py"
+code = ['^SIGNATURE_MAX_CHARS = 200$']
+
+[[fact]]
+id = "test-symbol-weight"
+doc = "CLAUDE.md"
+says = "ranking scores test-file symbols ×0.25 unless the query mentions tests, fixtures or mocks"
+package = "jcodemunch_mcp"
+file = "retrieval/scoring.py"
+code = ['^TEST_SYMBOL_WEIGHT = 0\.25$', '"mock", "mocks"', 'return TEST_SYMBOL_WEIGHT if flag else 1\.0']
+
+[[fact]]
+id = "kind-enum"
+doc = "CLAUDE.md"
+says = "`kind` enum: `function`, `class`, `method`, `constant`, `type`, `template`, `import`, `field`, `property`, `variable`; SQL: `procedure`, `trigger`, `table`, `view`, `index`, `constraint`"
+package = "jcodemunch_mcp"
+file = "parser/symbols.py"
+# The closing bracket makes it exact: a kind added upstream fails here too.
+code = ['^KIND_ORDER[^\n]*\(\n(?:\s*(?:#|"(?:function|class|method|constant|type|template|import|field|property|variable|procedure|trigger|table|view|index|constraint)",)[^\n]*\n)+\)', '"constraint",']
+
+[[fact]]
+id = "folder-file-limit"
+doc = "CLAUDE.md"
+says = "over 2,000 files only `jcodemunch-mcp index`"
+package = "jcodemunch_mcp"
+file = "config.py"
+code = ['"max_folder_files": 2000,']
+
+[[fact]]
+id = "churn-uses-git-history"
+doc = "CLAUDE.md"
+says = "`get_churn_rate`: check `error` before `commits`; a `git_history` block (shallow clone)"
+package = "jcodemunch_mcp"
+file = "tools/get_churn_rate.py"
+code = ['return \{"error"', 'attach_history_coverage\(result, coverage\)']
+not_code = ['"churn_measurable"']
+
+[[fact]]
+id = "hotspots-churn-measurable"
+doc = "docs/ROUTING-REFERENCE.md"
+says = "`get_hotspots` gains body-level `churn_measurable`"
+package = "jcodemunch_mcp"
+file = "tools/get_hotspots.py"
+code = ['"churn_measurable": churn_measurable']
+
+[[fact]]
+id = "git-history-in-body"
+doc = "docs/ROUTING-REFERENCE.md"
+says = "`git_history` sits in the body as well as in `_meta`"
+package = "jcodemunch_mcp"
+file = "tools/_git_history.py"
+code = ['^    result\["git_history"\] = coverage$']
+
+[[fact]]
+id = "delete-refusals"
+doc = "CLAUDE.md"
+says = "`check_delete_safe`: `name_not_searchable`, `corpus_inadequate`, `dynamic_import_boundary`, `file_import_only`"
+package = "jcodemunch_mcp"
+file = "tools/check_delete_safe.py"
+code = ['verdict = "name_not_searchable"', '"corpus_inadequate"', 'verdict = "dynamic_import_boundary"', 'verdict = "file_import_only"']
+
+[[fact]]
+id = "edit-dynamic-boundary"
+doc = "CLAUDE.md"
+says = "`check_edit_safe`: `dynamic_import_boundary` replaces `safe_to_edit`"
+package = "jcodemunch_mcp"
+file = "tools/check_edit_safe.py"
+code = ['if verdict == "safe_to_edit":\n\s+verdict = "dynamic_import_boundary"', '_scale\["dynamic_import_boundary"\] = min\(UNPROVEN_CEILING, ']
+
+[[fact]]
+id = "rename-tri-state"
+doc = "CLAUDE.md"
+says = "`check_rename_safe.safe` is tri-state"
+package = "jcodemunch_mcp"
+file = "tools/check_rename_safe.py"
+code = ['safe = False if conflicts else \(None if unresolvable else True\)']
+
+[[fact]]
+id = "tier-refusal-is-ok"
+doc = "CLAUDE.md"
+says = "read `changed`, not `ok` (a narrowing that doesn't pay for itself is refused with `ok: true`)"
+package = "jcodemunch_mcp"
+file = "server.py"
+code = ['"ok": True, "tier": prev, "changed": False,\n\s+"refused": "switch_does_not_pay"']
+
+[[fact]]
+id = "embed-all-failed"
+doc = "CLAUDE.md"
+says = "`all_batches_failed: true` = nothing was embedded"
+package = "jcodemunch_mcp"
+file = "tools/embed_repo.py"
+code = ['result\["all_batches_failed"\] = embedded_count == 0']
+
+[[fact]]
+id = "watch-status-gates"
+doc = "CLAUDE.md"
+says = "gate on `any_stale is False` **and** `any_freshness_unknown is False`"
+package = "jcodemunch_mcp"
+file = "tools/get_watch_status.py"
+code = ['"any_stale": ', '"any_freshness_unknown": ', 'status\.pop\("index_stale"']
+
+[[fact]]
+id = "docs-confidence-line"
+doc = "CLAUDE.md"
+says = "**0.4** is the one absolute confidence worth remembering"
+package = "jdocmunch_mcp"
+file = "retrieval/verdict.py"
+code = ['^LOW_CONFIDENCE_THRESHOLD = 0\.4$', 'confidence < LOW_CONFIDENCE_THRESHOLD']
+
+[[fact]]
+id = "docs-github-dir-kept"
+doc = "CLAUDE.md"
+says = "Dotted dirs under the root are skipped (not `.github`)"
+package = "jdocmunch_mcp"
+file = "tools/_constants.py"
+code = ['^\s+"\.github",$', 'if include_dot_dirs and name in set\(include_dot_dirs\)']
+
+[[fact]]
+id = "docs-verify-live"
+doc = "CLAUDE.md"
+says = "`source=\"live\"` proves the source is current"
+package = "jdocmunch_mcp"
+file = "tools/verify_index.py"
+code = ['source: str = "cache"', 'if source == "live":']
