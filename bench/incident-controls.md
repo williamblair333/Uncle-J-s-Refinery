@@ -1,6 +1,6 @@
 # Incident controls before 2026-12-05
 
-This audit reviewed HANDOFF and CHANGELOG for reported operational failures before 2026-12-05. It records **188 incidents**: **158** have a regression test or gate, **18** concern something since retired, and **12** still have no verified control.
+This audit reviewed HANDOFF and CHANGELOG for reported operational failures before 2026-12-05. It records **188 incidents**: **159** have a regression test or gate, **18** concern something since retired, and **11** still have no verified control.
 
 Rechecked on 2026-12-25: 25 incidents had gained a test that this list didn't mention, and the 15 retired ones were counted as open. Since then more incidents got a test (`tests/test_past_incidents_6.py` and the files numbered after it) or a link to a test that already existed. `tests/test_incident_controls.py` now fails when the totals above don't match the table, when an incident without a control is missing from the list at the end, when a linked test no longer exists, or when a link doesn't lead to its file and heading. Links name the entry's heading, because a line number is wrong after the next entry. CI has no indexers and no agy, so the two tests in `tests/test_installed_indexers.py` and the one in `tests/test_agy_fetch_server.py` run only where the stack is installed.
 
@@ -84,7 +84,7 @@ Dates use the recorded incident date where available and otherwise the entry dat
 | 2026-11-07 | The fetch MCP server died inside an agy job. | [2026-11-07 — agy jobs run in an empty root](../HANDOFF.md) | [`tests/test_agy_fetch_server.py::test_fetch_server_stays_connected_in_the_jail`](../tests/test_agy_fetch_server.py) |
 | 2026-11-06 | GPU mtw2 mode stopped Klarheit timers without warning, losing scheduled slots. | [2026-11-06 — agy `git add`](../HANDOFF.md) | [`tests/test_gpu_mode.py::test_mtw2_without_flag_refuses_and_touches_nothing`](../tests/test_gpu_mode.py)<br>[`tests/test_gpu_mode.py::test_mtw2_with_flag_stops_timers_and_alerts`](../tests/test_gpu_mode.py) |
 | 2026-11-06 | Memory pressure made dma64 nearly unusable with Heretic and Ollama active. | [2026-11-06 — dma64 nearly unusable: two models fighting over RAM; not fixed](../HANDOFF.md) | [`tests/test_ram_gate.py::test_grant_then_lease_counts_against_next`](../tests/test_ram_gate.py) |
-| 2026-11-06 | Killing Tabby ended seven other Claude sessions. | [2026-11-06 — dma64 nearly unusable: two models fighting over RAM; not fixed](../HANDOFF.md) | none found |
+| 2026-11-06 | Killing Tabby ended seven other Claude sessions. | [2026-11-06 — dma64 nearly unusable: two models fighting over RAM; not fixed](../HANDOFF.md) | [`tests/test_stall_guard_session_kill.py::test_the_incident_command_names_the_other_session`](../tests/test_stall_guard_session_kill.py) |
 | 2026-11-06 | CI had been red unobserved for six main runs. | [2026-11-06 — ask-gate wired; forcing work on the same branch](../HANDOFF.md) | [`tests/test_ci_red_alert.py::test_fetch_red_points_at_the_failing_job`](../tests/test_ci_red_alert.py) |
 | 2026-11-06 | A brief-lint fixture depended on a file that existed only on the host. | [2026-11-06 — ask-gate wired; forcing work on the same branch](../HANDOFF.md) | [`tests/test_brief_lint.py::test_real_briefs_from_11_01`](../tests/test_brief_lint.py) |
 | 2026-11-04 | grep-guard blocked reads of dependency source under .venv-memweave. | [2026-11-04 — session end (Uncle J session 11f026d2)](../HANDOFF.md) | [`tests/test_incident_regressions.py::test_grep_guard_allows_read_of_installed_dependency`](../tests/test_incident_regressions.py) |
@@ -206,7 +206,6 @@ Dates use the recorded incident date where available and otherwise the entry dat
 - **2026-11-29 · Brief lint mistook /etc/modprobe.d and /proc/cmdline in flashcard text for reads.** Done: fixed by #563 (content-labelled fences are text); the xfail marker is removed.
 - **2026-11-23 · Autark reran the lab and contacted the real home server without recorded approval.** Require a fixture approval token bound to the host and operation before running a live lab plan.
 - **2026-11-15 · DeepSeek calibration reported 58.8 tok/s although observed decoding was around 0.28 tok/s.** Feed recorded timings to the calibration and assert it uses the engine's decode counter.
-- **2026-11-06 · Killing Tabby ended seven other Claude sessions.** Require a process-tree check to detect unrelated session children before terminating the terminal.
 - **2026-10-25 · KWin rang the desktop bell repeatedly while MTW2 and Parley ran.** Check the deployed KWin system-bell setting against the approved value.
 - **2026-10-22 · Heretic cited sources while giving a wrong Debian release date.** Pin a dated source excerpt and require the answer's date to match it.
 - **2026-10-19 · A live Gitea credential was pasted in chat.** Run a credential scan before sending chat text that includes terminal output.

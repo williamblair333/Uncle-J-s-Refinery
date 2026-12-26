@@ -26,6 +26,13 @@ even once per session, and on 292 and 781 calls in all:
    exit status the session is told is the last stage's (`tail`'s), not the job's.
 4. no-deadline: a background command with no `timeout N`: if it hangs, no notification
    ever comes. `# no-deadline: <why>` marks a server meant to run until stopped.
+And advice once per set of sessions, not once per rule:
+6. session-kill: a kill, pkill, killall or `tmux kill-...` that would end a Claude session other
+   than this one or the ones it started, because the target is that session or something it runs
+   under. On 2026-11-06 `kill -TERM` on the terminal ended seven other sessions, three of which
+   never said they had parked. The running processes are looked up (/proc, pgrep, tmux), so a
+   kill that hits no session passes. Not seen: a PID in a variable, a kill over ssh, a script
+   that kills, and any machine without /proc.
 
 Text the shell treats as data (quoted arguments, heredoc bodies, comments) is not read as
 commands, except a quoted string or heredoc handed to `bash -c`/`sh -c`/`ssh`.
@@ -39,14 +46,15 @@ import json
 import os
 import re
 import shlex
+import subprocess
 import sys
 from pathlib import Path
 
 MAX_SCAN = 50_000  # a longer command is data (a pasted file); judging it isn't worth the time
-ADVICE = ("hidden-exit", "no-deadline")
+ADVICE = ("hidden-exit", "no-deadline", "session-kill")
 STATE = Path(os.environ.get("STALL_GUARD_STATE") or Path.home() / ".claude" / "state" / "stall-guard")
 # a quoted string or heredoc that the shell runs as code
-_CODE_OPENER = re.compile(r"(?:\bssh\b[^;&|\n]*|\b(?:ba|z|da)?sh\s+(?:-\w+\s+)*-c\s*|\beval\s+)$")
+_CODE_OPENER = re.compile(r"(?:\bssh\b[^;&|\n]*|\b(?:ba|z|da)?sh\s+(?:-\w+\s+)*-\w*c\s*|\beval\s+)$")
 _HEREDOC = re.compile(r"<<-?\s*(['\"]?)(\w+)\1")
 _SHELL_WORD = re.compile(r"(?:^|[\s;&|(])(?:(?:ba|z|da)?sh|ssh)(?=\s|$)")
 PGREP_AT = re.compile(r"(?<![\w./-])p(grep|kill)\b")
@@ -333,6 +341,198 @@ def masked_status(code: str) -> list[str]:
     return []
 
 
+# ---- session-kill ----
+_KILL = re.compile(r"(?<![\w./-])(?:kill|pkill|killall|tmux)(?=\s)")
+# What may stand before it for it to be the command. Looked for in the last 200 characters only:
+# one pattern for both parts took 0.2 s on a long heredoc, whose blanked body is all spaces.
+# A quote counts only right before the word (`bash -c 'kill 1'`): with a space it closed something.
+_BEFORE_KILL = re.compile(r"(?:(?:^|[;&|\n(){}`])\s*|['\"])(?:(?:then|do|else|if|time|command|exec|nohup|sudo|"
+                          r"timeout\s+[\w.]+)\s+)*$")
+_PGREP_SUB = re.compile(r"\$\(\s*(pgrep|pidof)\s+([^()|;&\n]*)\)")
+_MAX_KILLS = 50  # kills looked at in one command, so a long one stays quick
+_HARMLESS = {"0", "CONT", "STOP", "TSTP", "WINCH", "18", "19", "20", "28"}  # these end nothing
+_SIGNAL = re.compile(r"-(?:SIG)?([A-Z][A-Z0-9+-]*|\d+)$")
+
+
+def _processes() -> dict[int, tuple[int, str]]:
+    """PID -> (parent, name) of everything running; empty where there is no /proc."""
+    table = {}
+    try:
+        pids = [d for d in os.listdir("/proc") if d.isdigit()]
+    except OSError:
+        return table
+    for pid in pids:
+        try:
+            with open(f"/proc/{pid}/stat", encoding="utf-8", errors="replace") as f:
+                stat = f.read()
+        except OSError:
+            continue  # it ended while we were looking
+        name, _, rest = stat.partition("(")[2].rpartition(")")
+        fields = rest.split()
+        if len(fields) > 1 and fields[0] != "Z":
+            table[int(pid)] = (int(fields[1]), name)
+    return table
+
+
+def _under(pid: int, table: dict[int, tuple[int, str]]) -> list[int]:
+    """The process itself and everything it runs under, nearest first."""
+    line = []
+    while pid in table and pid not in line:
+        line.append(pid)
+        pid = table[pid][0]
+    return line
+
+
+def _ask(argv: list[str]) -> set[int]:
+    """The PIDs a read-only lookup prints."""
+    try:
+        r = subprocess.run(argv, capture_output=True, text=True, timeout=2, stdin=subprocess.DEVNULL)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return set()
+    return {int(w) for w in r.stdout.split() if w.isdigit()}
+
+
+def _split_signal(words: list[str]) -> tuple[str, list[str]]:
+    """The signal a kill sends (its name or number) and the words left over."""
+    sig, rest, i = "", [], 0
+    while i < len(words):
+        w = words[i]
+        if w in ("-s", "--signal") and i + 1 < len(words):
+            sig = words[i + 1]
+            i += 1
+        elif w.startswith("--signal="):
+            sig = w.partition("=")[2]
+        elif not sig and not rest and _SIGNAL.match(w):  # only the first: `kill -9 -50` is group 50
+            sig = _SIGNAL.match(w).group(1)
+        else:
+            rest.append(w)
+        i += 1
+    return sig.upper().removeprefix("SIG") or "TERM", rest
+
+
+def _targets(verb: str, words: list[str], table: dict[int, tuple[int, str]]) -> set[int]:
+    if verb == "tmux":
+        at = next((i for i, w in enumerate(words) if w.startswith("kill-")), None)
+        if at is None:
+            return set()
+        sub, args = words[at], [w for w in words[at + 1:] if w != "-a"]
+
+        def panes(*scope: str) -> set[int]:
+            return _ask(["tmux", *words[:at], "list-panes", *scope, "-F", "#{pane_pid}"])
+
+        if sub == "kill-server":
+            return panes("-a")
+        if sub == "kill-session":
+            named, wider = panes("-s", *args), ["-a"]
+        elif sub == "kill-window":
+            named, wider = panes(*args), ["-s", *args]
+        elif sub == "kill-pane":
+            named = _ask(["tmux", *words[:at], "display-message", "-p", *args, "#{pane_pid}"])
+            wider = args
+        else:
+            return set()
+        if "-a" in words[at + 1:]:  # all but the named one
+            return panes(*wider) - named if named else set()
+        return named
+    sig, rest = _split_signal(words)
+    if sig in _HARMLESS:
+        return set()
+    if verb == "kill":
+        if "-1" in rest:  # everything this user may signal
+            return set(table)
+        pids = {int(w) for w in rest if w.isdigit()}
+        groups = sorted({w[1:] for w in rest if re.fullmatch(r"-[1-9]\d*", w)})
+        return pids | _ask(["pgrep", "-g", ",".join(groups)]) if groups else pids
+    if verb == "killall":
+        user = next((rest[i + 1] for i, w in enumerate(rest[:-1]) if w in ("-u", "--user")), None)
+        names = {w for i, w in enumerate(rest) if not w.startswith("-")
+                 and rest[i - 1:i] not in (["-u"], ["--user"], ["-o"], ["-y"])}
+        if user and not names:
+            return _ask(["pgrep", "-u", user])
+        return {pid for pid, (_, name) in table.items() if name in names}
+    return _ask(["pgrep", *(w for w in rest if w not in ("-e", "--echo"))])
+
+
+def _remote(code: str, start: int) -> bool:
+    """Is this place inside what an ssh hands to the other machine: its open quote or its heredoc?"""
+    at = max((m.start() for m in re.finditer(r"\bssh\b", code[:start])), default=-1)
+    if at < 0:
+        return False
+    between = code[at:start]
+    doc = _HEREDOC.search(between.split("\n")[0])
+    if doc and not re.search(rf"^\t*{re.escape(doc.group(2))}$", between, re.M):
+        return True
+    return between.count("'") % 2 == 1 or between.count('"') % 2 == 1
+
+
+def _kill_calls(cmd: str) -> list[tuple[str, list[str], list[str]]]:
+    """Each kill in the command: the verb, its words, and the pgrep it takes its PIDs from."""
+    code, calls = code_view(cmd), []
+    for m in _KILL.finditer(code):
+        start = m.start()
+        if len(calls) == _MAX_KILLS:
+            break
+        if not _BEFORE_KILL.search(code[max(0, start - 200):start]):
+            continue
+        if _remote(code, start):
+            continue  # another machine's processes
+        text = cmd[start:start + len(_segment(code, start))]
+        lookup = []
+        if m.group() == "kill" and "$(" in text:
+            text = text.split("$(")[0]
+            sub = _PGREP_SUB.match(cmd, start + len(text))
+            try:
+                lookup = [sub.group(1), *shlex.split(re.sub(r"\s\d?>\s*\S+\s*$", "", sub.group(2)))] if sub else []
+            except ValueError:
+                lookup = []
+        text = re.sub(r"\s\d?>.*", "", text, flags=re.S)
+        try:
+            words = shlex.split(text)[1:]
+        except ValueError:
+            words = [w.strip("'\"") for w in text.split()[1:]]  # the closing quote of `bash -c '...'`
+        calls.append((m.group(), words, lookup))
+    return calls
+
+
+def session_kills(cmd: str, table: dict[int, tuple[int, str]] | None = None,
+                  me: int | None = None) -> list[str]:
+    """The Claude sessions, other than this one and its own, that this command would end."""
+    if "kill" not in cmd or len(cmd) > MAX_SCAN:
+        return []
+    calls = _kill_calls(cmd)
+    if not calls:
+        return []
+    table = _processes() if table is None else table
+    mine = next((p for p in _under(os.getpid() if me is None else me, table)
+                 if table[p][1] == "claude"), None)
+    doomed = set()
+    for verb, words, lookup in calls:
+        doomed |= _targets(verb, words, table)
+        if lookup and _split_signal(words)[0] not in _HARMLESS:
+            doomed |= _ask(lookup)
+    hit = []
+    for pid, (_, name) in table.items():
+        if name == "claude":
+            line = _under(pid, table)
+            if mine not in line and doomed.intersection(line):
+                hit.append(pid)
+    if not hit:
+        return []
+    names = []
+    for pid in sorted(hit):
+        try:
+            names.append(f"{pid} in {os.readlink(f'/proc/{pid}/cwd')}")
+        except OSError:
+            names.append(str(pid))
+    return [f"session-kill {','.join(map(str, sorted(hit)))}: this ends {len(hit)} other Claude "
+            f"session(s): {'; '.join(names)}. First message each one (ListAgents, SendMessage) to save "
+            "its work and stop, and wait for its answer, unless William named these sessions himself."]
+
+
+def _advice(problem: str) -> bool:
+    return _rule(problem).split(" ")[0] in ADVICE
+
+
 def _rule(problem: str) -> str:
     return problem.split(":", 1)[0]
 
@@ -360,17 +560,22 @@ def decide(data: dict) -> list[str]:
     if data.get("tool_name", "Bash") != "Bash":
         return []
     inp = data.get("tool_input") or {}
-    found = problems(str(inp.get("command") or ""), inp.get("run_in_background") is True)
-    hard = [p for p in found if _rule(p) not in ADVICE]
+    cmd = str(inp.get("command") or "")
+    found = problems(cmd, inp.get("run_in_background") is True)
+    try:
+        found += session_kills(cmd)
+    except Exception:  # noqa: BLE001 - a crash here would switch the other rules off with it
+        pass
+    hard = [p for p in found if not _advice(p)]
     if hard:
         return hard  # fix these first; advice waits for a call that would otherwise run
-    advice = [p for p in found if _rule(p) in ADVICE]
+    advice = [p for p in found if _advice(p)]
     session = re.sub(r"[^\w-]", "", str(data.get("session_id") or ""))[:80] or "no-session"
     warned = _warned(session)
     new = [p for p in advice if _rule(p) not in warned]
     # Mark before refusing: if the mark can't be written, the advice could repeat forever.
     if new and _mark(session, warned | {_rule(p) for p in new}):
-        return [p + " (advice: shown once per session; retry to run it as is)" for p in new]
+        return [p + " (advice: shown once; retry to run it as is)" for p in new]
     return []
 
 
