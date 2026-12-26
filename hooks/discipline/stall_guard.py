@@ -26,6 +26,9 @@ even once per session, and on 292 and 781 calls in all:
    exit status the session is told is the last stage's (`tail`'s), not the job's.
 4. no-deadline: a background command with no `timeout N`: if it hangs, no notification
    ever comes. `# no-deadline: <why>` marks a server meant to run until stopped.
+   Neither fires on what can't hang or hide anything (2026-12-26, from the real refusals): steps
+   that are all short, such as `sleep 45; bash scripts/qf-alert.sh "…"`, and a pipe that only
+   reads a file after the job's own status was printed (`job > log 2>&1; echo "rc=$?"; tail log | cut …`).
 And advice once per set of sessions, not once per rule:
 6. session-kill: a kill, pkill, killall or `tmux kill-...` that would end a Claude session other
    than this one or the ones it started, because the target is that session or something it runs
@@ -45,6 +48,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shlex
 import shlex
 import subprocess
 import sys
@@ -252,6 +256,62 @@ def _pipeline(code: str, start: int) -> str:
     return code[start:m.start() if m else len(code)]
 
 
+# Steps that end by themselves within moments, or after a wait of about an hour at most: a longer one is a forgotten
+# wait (the longest real one is 59 minutes). qf-alert.sh limits its own calls.
+_READS = r"(?:tail|head|cat|grep|cut|sort|uniq|wc|tr|ls|sed)\b"
+_SHORT = re.compile(r"(?:sleep\s+(?:[1-3]?\d{1,3}(?:\.\d+)?s?|[1-5]?\dm)|cd(?:\s+\S+)?|(?:echo|printf|true)\b.*|\w+=\S*|" + _READS + r".*"
+                    r"|(?:bash\s+)?(?:\S*/)?qf-alert\.sh\b.*)$", re.S)
+_READ_STEP = re.compile(_READS)
+_ENDLESS = re.compile(r"\btail\b[^;&|\n]*\s(?:-\w*[fF]|--follow|--retry)|/dev/(?!null\b)")
+_RUNS_INSIDE = re.compile(r"\$\((?!\()|`|[<>]\(")
+_REDIRECT = re.compile(r"\d*[<>]&[\d-]|&>>?")
+_STATUS_KEPT = re.compile(r"\b(?:echo|printf)\b[^;&|\n]*\$\?")
+
+
+def _all_short(cmd: str, code: str) -> bool:
+    """Every step ends by itself soon. Unsure counts as no: a substitution, a loop, an unknown command."""
+    if _RUNS_INSIDE.search(cmd) or _ENDLESS.search(code):
+        return False
+    plain = _REDIRECT.sub(lambda m: " " * len(m[0]), code).replace("||", ";;")  # same length: offsets still fit cmd
+    for line in re.finditer(r"[^;&\n]+", plain):
+        stages = line[0].split("|")
+        if not all(_SHORT.match(s.strip()) for s in stages if s.strip()):
+            return False
+        first = cmd[line.start():line.start() + len(stages[0])]
+        if _READ_STEP.match(stages[0].strip()) and not _names_a_file(first):
+            return False
+    return True
+
+
+def _names_a_file(step: str) -> bool:
+    """A reading command that was given a file. Without one it waits on stdin, which never ends in the background."""
+    try:
+        words = shlex.split(re.sub(r"\d*>+\s*[^\s&]+|\d*[<>]&\S+", " ", step))
+    except ValueError:
+        return False
+    args = [w for w in words[1:] if not w.startswith("-") and not w.isdigit()]
+    need = {"ls": 0, "grep": 2, "sed": 2, "tr": 99}.get(words[0], 1)  # tr takes no file name, only <
+    return len(args) >= need or any(w.startswith("<") for w in args)
+
+
+def _pipe_only_reads(cmd: str, code: str) -> bool:
+    """Every pipe starts at a file being read, and the job before it has printed its status (or there's no job)."""
+    plain = _REDIRECT.sub(lambda m: " " * len(m[0]), code)  # same length, so offsets still fit cmd
+    first = None
+    for m in re.finditer(r"[^;&\n]+", plain.replace("||", ";;")):
+        if "|" not in m[0]:
+            continue
+        if not _READ_STEP.match(m[0].strip()):
+            return False
+        first = m.start() if first is None else first
+    if first is None:
+        return False
+    # From the last printed status on, only short steps: a second job there would be hidden.
+    start = max((m.end() for m in _STATUS_KEPT.finditer(cmd, 0, first)), default=0)
+    rest = re.match(r"[^;&\n]*", code[start:]).end() + start if start else 0
+    return _all_short(cmd[rest:], code[rest:])
+
+
 def problems(cmd: str, background: bool = False) -> list[str]:
     if len(cmd) > MAX_SCAN:
         return []
@@ -268,11 +328,11 @@ def problems(cmd: str, background: bool = False) -> list[str]:
                            "only on success, so a hang is silent. Track time (SECONDS / date +%s / "
                            "timeout N) and break with a STALLED or DEADLINE line.")
                 break
-        if re.search(r"(?<!\|)\|(?![|&])", code) and "pipefail" not in code:
+        if re.search(r"(?<!\|)\|(?![|&])", code) and "pipefail" not in code and not _pipe_only_reads(cmd, code):
             out.append("hidden-exit: a background command piped into another reports the last "
                        "stage's exit code, so a failure reads as success. Add `set -o pipefail;` "
                        "or write to a log (`> log 2>&1`) and read it after.")
-        if not TIMEOUT.search(cmd) and not NO_DEADLINE.search(cmd):
+        if not TIMEOUT.search(cmd) and not NO_DEADLINE.search(cmd) and not _all_short(cmd, code):
             out.append("no-deadline: a background command with no `timeout N` never notifies if it "
                        "hangs. Prefix `timeout <secs>` (longer than it should ever take), or add "
                        "`# no-deadline: <why>` for a server meant to run until stopped.")

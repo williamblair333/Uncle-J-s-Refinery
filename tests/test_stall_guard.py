@@ -1,6 +1,7 @@
 """hooks/discipline/stall_guard.py: waits that can hang without telling anyone."""
 import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -329,3 +330,73 @@ def test_masked_status_is_refused_every_time_and_names_the_fix(state):
 def test_masked_status_is_quick_on_long_commands(head, unit):
     code = f"import stall_guard as sg; sg.problems(({head!r} + {unit!r} * 50_000)[:sg.MAX_SCAN])"
     subprocess.run([sys.executable, "-c", code], cwd=HOOKS, check=True, timeout=10)
+
+
+# From the refusals of 2026-12-25 and 12-26.
+@pytest.mark.parametrize("cmd", [
+    'sleep 45; bash /opt/x/scripts/qf-alert.sh "William, one short command is waiting on your screen."',
+    'cd /opt/x; sleep 45; bash scripts/qf-alert.sh "One command; it is | ready."',
+    'sleep 45; echo "message is on screen: now make the voice call"',
+    "sleep 20; grep -n 'none found' bench/incident-controls.md | cut -c1-260",
+    "sleep 3540; echo ready",
+    "sleep 15m; ls /tmp > /dev/null; echo ready",
+    "sleep 5; tail -n 5 /tmp/log 2>&1 | sort | uniq -c",
+    "sleep 5; tr a b < /tmp/log",
+    "sleep 5; ls",
+])
+def test_a_fixed_short_wait_needs_no_deadline(cmd):
+    assert not rules(cmd, bg=True), cmd
+
+
+@pytest.mark.parametrize("cmd", [
+    "sleep 45; bash /tmp/runs.sh",
+    "sleep 5; tail -f /tmp/log",
+    "sleep 5; tail -n 3 --follow=name /tmp/log",
+    'sleep 5; echo "$(curl https://example.org)"',
+    "sleep 5; cat <(just qa navy)",
+    "while true; do sleep 5; done",
+    "sleep infinity",
+    # agent's review of #1005: a wait of days, an endless device, and a reader left waiting on stdin all passed
+    "sleep 86400; echo ready",
+    "sleep 4000; echo ready",
+    "sleep 90m; echo ready",
+    "sleep 5; cat /dev/zero > /tmp/x",
+    "sleep 5; cat",
+    "sleep 5; cat > /tmp/x",
+    "sleep 5; tail -n 5 | cut -c1-9",
+    "sleep 5; grep x",
+    "sleep 5; tr a b",
+    "sleep 5; W=1 just qa navy",
+    "sleep 5 & just qa navy",
+    "sleep 5; grep x /tmp/log | xargs -n1 curl",
+])
+def test_a_wait_that_could_hang_still_needs_one(cmd):
+    assert "no-deadline" in rules(cmd, bg=True), cmd
+
+
+@pytest.mark.parametrize("cmd", [
+    'timeout 560 python3 suite.py > /tmp/s.txt 2>&1; echo "suite rc=$?"; tail -15 /tmp/s.txt | cut -c1-250',
+    'timeout 560 nice python3 s.py > /tmp/l 2>&1; echo "rc=$?" >> /tmp/l; cat /tmp/l | cut -c1-260',
+])
+def test_a_job_that_printed_its_status_hides_nothing(cmd):
+    assert "hidden-exit" not in rules(cmd, bg=True), cmd
+
+
+@pytest.mark.parametrize("cmd", [
+    'timeout 60 make | tail; echo "rc=$?"',
+    'timeout 60 make > /tmp/l 2>&1; tail /tmp/l | cut -c1-200',
+    'timeout 60 true; echo "rc=$?"; timeout 60 make | tail',
+    'timeout 60 make 2>&1 | tail -5; cat /tmp/l | cut -c1-9',
+    'timeout 60 make > /tmp/l; tail /tmp/l | cut -c1-9; echo "rc=$?"',
+    'timeout 60 make > /tmp/l; echo "rc=$?"; timeout 60 just qa > /tmp/m 2>&1; tail /tmp/m | cut -c1-9',
+])
+def test_a_status_that_is_lost_is_still_refused(cmd):
+    assert "hidden-exit" in rules(cmd, bg=True), cmd
+
+
+def test_qf_alert_limits_its_own_calls():
+    text = (Path(__file__).resolve().parent.parent / "scripts/qf-alert.sh").read_text()
+    calls = [line for line in text.splitlines() if re.search(r'(?<!-x )"\$(?:voice|player)" ', line) and not line.lstrip().startswith("#")]
+    assert calls and all("timeout " in line for line in calls), calls
+    assert "max-time" in text
+
