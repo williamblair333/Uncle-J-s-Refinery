@@ -1,6 +1,6 @@
 # Incident controls before 2026-12-05
 
-This audit reviewed HANDOFF and CHANGELOG for reported operational failures before 2026-12-05. It records **188 incidents**: **144** have a regression test or gate, **18** concern something since retired, and **26** still have no verified control.
+This audit reviewed HANDOFF and CHANGELOG for reported operational failures before 2026-12-05. It records **188 incidents**: **145** have a regression test or gate, **18** concern something since retired, and **25** still have no verified control.
 
 Rechecked on 2026-12-25: 25 incidents had gained a test that this list didn't mention, and the 15 retired ones were counted as open. Since then more incidents got a test (`tests/test_past_incidents_6.py` and the files numbered after it) or a link to a test that already existed. `tests/test_incident_controls.py` now fails when the totals above don't match the table, when an incident without a control is missing from the list at the end, or when a linked test no longer exists.
 
@@ -95,7 +95,7 @@ Dates use the recorded incident date where available and otherwise the entry dat
 | 2026-11-01 | Relative surface directories escaped cp/mv protection during a live move. | [2026-11-04 — guard: relative surface dirs; memweave hang diagnosed](../../HANDOFF.md#L1201) | [`tests/test_surface_write_guard.py::test_relative_surface_dir_targets_blocked`](../../tests/test_surface_write_guard.py#L252) |
 | 2026-11-01 | Skill-suggest launched full-MCP child calls on every Stop, contributing to severe slowdown. | [2026-11-01 — machine slowdown: skill-suggest churn fixed; Heretic still holds 15.6 GB](../../HANDOFF.md#L1322) | [`tests/test_skill_suggest.py::test_child_call_is_stripped`](../../tests/test_skill_suggest.py#L50)<br>[`tests/test_skill_suggest.py::test_cooldown_one_run_per_session`](../../tests/test_skill_suggest.py#L70) |
 | 2026-11-01 | Two sessions edited one checkout and overwrote mtw2 work. | [2026-11-01 — cross-session edit guard (deployed)](../../HANDOFF.md#L1353) | [`tests/test_session_edit_guard.py::test_deny_edit_into_other_checkout_with_live_session`](../../tests/test_session_edit_guard.py#L82) |
-| 2026-11-01 | Test output piped through tail hid a failing test run. | [NEXT SESSION — start here (updated 2026-11-01, fourth session end)](../../HANDOFF.md#L1374) | none found |
+| 2026-11-01 | Test output piped through tail hid a failing test run. | [NEXT SESSION — start here (updated 2026-11-01, fourth session end)](../../HANDOFF.md#L1374) | [`tests/test_stall_guard.py::test_a_commit_that_hangs_on_a_filters_exit_code_is_refused`](../../tests/test_stall_guard.py#L285) |
 | 2026-11-01 | Prompt-injection defender silently emitted output the host ignored. | [NEXT SESSION — start here (updated 2026-11-01, fourth session end)](../../HANDOFF.md#L1374) | [`tests/test_fix_guardrails_defender.py::test_warns_with_additional_context_on_structured_response`](../../tests/test_fix_guardrails_defender.py#L23) |
 | 2026-11-01 | Malformed YAML stopped STANDARDS.md from parsing. | [NEXT SESSION — start here (updated 2026-11-01, fourth session end)](../../HANDOFF.md#L1374) | [`tests/test_standards_check.py::test_repo_standards_md_parses_and_validates`](../../tests/test_standards_check.py#L250) |
 | 2026-10-31 | Token guard mistook listing clearance token names for a write. | [NEXT SESSION — start here (updated 2026-11-01, fourth session end)](../../HANDOFF.md#L1374) | [`tests/test_token_guard.py::test_token_reads_are_allowed`](../../tests/test_token_guard.py#L91) |
@@ -213,7 +213,6 @@ Dates use the recorded incident date where available and otherwise the entry dat
 - **2026-11-15 · DeepSeek result notification aborted on an unset Telegram variable.** Run the notification helper with fixture credentials and assert it reads the configured environment file.
 - **2026-11-07 · The fetch MCP server died inside an agy job.** Exercise the MCP handshake in a jailed fixture and assert the fetch server stays connected.
 - **2026-11-06 · Killing Tabby ended seven other Claude sessions.** Require a process-tree check to detect unrelated session children before terminating the terminal.
-- **2026-11-01 · Test output piped through tail hid a failing test run.** Run a red fixture through the report wrapper and assert its failing exit status reaches the caller.
 - **2026-10-25 · KWin rang the desktop bell repeatedly while MTW2 and Parley ran.** Check the deployed KWin system-bell setting against the approved value.
 - **2026-10-22 · Heretic cited sources while giving a wrong Debian release date.** Pin a dated source excerpt and require the answer's date to match it.
 - **2026-10-22 · A test chat server stayed running after the test.** Assert fixture teardown reaps its child and releases the bound socket.

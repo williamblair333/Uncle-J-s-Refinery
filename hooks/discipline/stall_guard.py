@@ -15,6 +15,10 @@ Refused every time (exit 2, the reason on stderr):
 2. no-clock: a run_in_background `while/until … do … sleep … done` loop with no clock
    (SECONDS, date … +%, timeout, a counter): it ends only on success, so a hang is silent.
    (A foreground loop is already cut off by the Bash tool's own timeout.)
+5. masked-status: `pytest | tail -1 && git commit`. A pipe reports its last stage, so the
+   commit runs whether the tests passed or not. Refused when a test, a check or a git step
+   is piped into a filter and a commit, push, merge or PR hangs on it with `&&`, without
+   pipefail. A pipe hid a failure here on 2026-11-01, and mtw2 merged a red test on 11-05.
 Advice, refused once per session per rule (the retry goes through), because the 30-day
 replay (2026-11-22: 20,148 Bash calls, 875 in the background) had them on 49 and 62 calls
 even once per session, and on 292 and 781 calls in all:
@@ -244,7 +248,7 @@ def problems(cmd: str, background: bool = False) -> list[str]:
     if len(cmd) > MAX_SCAN:
         return []
     code = code_view(cmd)
-    out = self_matches(cmd, code)
+    out = self_matches(cmd, code) + masked_status(code)
     if background:
         for loop in loops(code):
             if re.match(r"\s*read\b", loop.cond):
@@ -265,6 +269,68 @@ def problems(cmd: str, background: bool = False) -> list[str]:
                        "hangs. Prefix `timeout <secs>` (longer than it should ever take), or add "
                        "`# no-deadline: <why>` for a server meant to run until stopped.")
     return out
+
+
+# An option's value. It can't start with `-`: if one word could be read as a value or as the
+# next option, a run of options would be tried in every combination and never finish.
+_VALUE = r"(?:\"[^\"]*\"|'[^']*'|[^-\s\"']\S*)"
+# What may stand in front of a command's own name: brackets, keywords, VAR=x, wrappers.
+_LEAD = (r"[\s({!]*(?:(?:then|do|else|if|time|command|exec|env|nohup|uv\s+run|nice(?:\s+-n\s*\d+|\s+-\d+)?"
+         r"|timeout(?:\s+-[sk]\s+" + _VALUE + r"|\s+-\S+)*\s+[\w.$\"{}]+"
+         r"|\w+=(?:\"[^\"]*\"|'[^']*'|[^\s\"'])*)\s+|(?:ba|da|z)?sh\s+-\w*c\s+['\"]\s*)*")
+_GIT = r"git(?:\s+-[Cc]\s+" + _VALUE + r"|\s+-\S+)*\s+"
+_SCRIPT = r"(?:python[\d.]*|bash|sh)\s+(?:-\w+\s+)*"
+# A step whose failure should stop what follows.
+GATE = re.compile(_LEAD + r"(?:\S*/)?(?:pytest|ruff|mypy|tsc|eslint|make"
+                  r"|python[\d.]*\s+(?:-\w+\s+)*-m\s+(?:pytest|unittest|mypy|ruff)"
+                  r"|" + _SCRIPT + r"\S*(?:preflight|check|test|verify|lint)[\w-]*\.(?:py|sh)"
+                  r"|just\s+(?:-\S+\s+)*(?:test|check|gate|preflight|qa|lint|verify|ci|doctor)[\w-]*"
+                  r"|(?:npm|pnpm|yarn)\s+(?:run\s+)?(?:test|lint|build|check)\S*"
+                  r"|(?:cargo|go)\s+(?:test|build|check|clippy|vet)"
+                  r"|" + _GIT + r"(?:pull|merge|rebase|cherry-pick|am|commit|push))(?![\w-])")
+_ONLY_ASKS = re.compile(r"\s(?:--version|--help|--collect-only|--co|--dry-run)(?![\w-])")
+# What must not run on a failure nobody saw.
+ACT = re.compile(_LEAD + r"(?:\S*/)?(?:" + _GIT + r"(?:commit|push|merge)"
+                 r"|gh\s+pr\s+(?:create|merge)"
+                 r"|(?:" + _SCRIPT + r")?\S*(?:agit_handoff\.py|gitea_pr\.py|merge-when-ready)"
+                 r"|just\s+(?:pr-merge|merge|deploy|release)[\w-]*)(?![\w-])")
+FILTER = re.compile(r"\s*(?:tail|head|grep|egrep|cut|sed|awk|tee|cat|tr|sort)(?![\w-])")
+_GREP_Q = re.compile(r"\s*e?grep\s+(?:-\S+\s+)*(?:-[a-zA-Z]*q|--quiet)")  # its status is the check
+# A blanked quote is one unit (its newlines are data); `2>&1` and `&>` aren't operators.
+_OPERATOR = re.compile(r"(?P<data>\"\s*\"|'\s*')|&&\s*|\|\||\|&?|;|\n|(?<![<>&])&(?![&>])")
+
+
+def _steps(code: str):
+    """(text, the operator after it) for each simple command, in order."""
+    start = 0
+    for m in _OPERATOR.finditer(code):
+        if m.group("data") is None:
+            yield code[start:m.start()], m.group().strip() or "\n"
+            start = m.end()
+    yield code[start:], ""
+
+
+def masked_status(code: str) -> list[str]:
+    if "pipefail" in code or "PIPESTATUS" in code:
+        return []
+    gate = piped = masked = ""  # gate: seen in this pipe; masked: hidden, and `&&` goes on
+    for text, op in _steps(code.replace("\\\n", "  ")):
+        if masked and ACT.match(text):
+            return [f"masked-status: `{masked} | {piped} && …`: a pipe reports only its last stage, "
+                    f"so this goes on to `{' '.join(text.split()[:3])}` even when `{masked}` fails. "
+                    "Put `set -o pipefail;` in front of the command, or send the output to a file "
+                    "(`> log 2>&1 && …`)."]
+        if op in ("|", "|&"):
+            if not gate and GATE.match(text) and not _ONLY_ASKS.search(text):
+                gate = " ".join(text.split()[:4])
+            continue
+        if op == "&&":
+            if gate and FILTER.match(text) and not _GREP_Q.match(text):
+                masked, piped = gate, text.split()[0]
+        else:
+            masked = ""
+        gate = ""
+    return []
 
 
 def _rule(problem: str) -> str:
