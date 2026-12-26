@@ -175,7 +175,8 @@ ideas:
     from: aviation FOQA, applied to the failed Stop hook
     test: run it on 14 days of turn ends with the GPU free and read every flag
     kill: fewer than 1 in 2 flags is a gap William would want forced
-    status: untested
+    status: dropped
+    evidence: Tested 2026-12-26 with the GPU free on 120 random turn ends out of 4,111 (seed 24). No errors and no flags at all, median 11.8 s a call, so a nightly message would have had nothing to say
   - id: foqa-transcript-sweep
     idea: A nightly sweep scores every transcript for exceedances (meta-questions, workarounds, Claude takeovers of delegated jobs) and sends the top three
     from: aviation FOQA
@@ -202,7 +203,8 @@ ideas:
     from: first principles (attention is the scarce resource)
     test: score the forecasts against William's actual next messages over 10 sessions
     kill: the hit rate is under 1 in 3
-    status: untested
+    status: dropped
+    evidence: Tested 2026-12-26 with the local Heretic model on 23 real points in past sessions, three guesses each, scored by reading. 3 clear hits, all of them answers to something the agent had just asked; no question William raised himself was foreseen. The bar was 1 in 3. A larger model with the whole session in view was not tried
   - id: forget-at-will
     idea: "Forget a topic in memweave: tag transcript segments by topic, encrypt them under a per-topic key only William holds, purge every derived note via source IDs, and fail the nightly rebuild if a paraphrase probe still finds it; un-forget = hand the key back"
     from: intelligence compartments + food-recall lot tracing + court sealing (think-wider build, 10-31)

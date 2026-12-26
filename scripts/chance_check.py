@@ -5,7 +5,7 @@ Status 2026-11-06: failed its bar, so no settings.json entry points at this. Bar
 run: at least 2 of 3 flags real. Result on 120 real turn ends: 12 flags, about 4 real by one
 reader; 32 calls timed out at 60 s while an mtw2 run held the GPU, and a live hook would allow 10.
 Log-only was rejected too: it costs the same latency, and the log holds no text to review.
-Next idea, untested: run it nightly over the day's turn ends, where neither cost applies.
+A nightly run was tried on 2026-12-26 with the GPU free: 120 random turn ends, 0 flags, 0 errors. Dropped.
 
 Written as a Stop hook so it can be wired if a later bench clears the bar. What follows is that design.
 
