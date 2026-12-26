@@ -531,6 +531,27 @@ check_skills() {
     fi
 }
 
+# ----- 8b. every skill in the repo is installed ------------------------------
+# A pull that brings a new skill doesn't link it. On 2026-05-26 sessions answered "Unknown skill" until
+# install-reliability.sh was run.
+check_every_skill_installed() {
+    step "global-skills — every skill in the repo is installed"
+    local dir name count=0 missing=()
+    for dir in "$REPO_ROOT"/global-skills/*/; do
+        [ -f "$dir/SKILL.md" ] || continue
+        count=$((count + 1))
+        name="$(basename "$dir")"
+        [ -f "$HOME/.claude/skills/$name/SKILL.md" ] || missing+=("$name")
+    done
+    if [ "${#missing[@]}" -eq 0 ]; then
+        ok "all $count skills installed"
+    else
+        bad "${#missing[@]} of $count skills not installed: ${missing[*]:0:5}$([ "${#missing[@]}" -le 5 ] || echo " ...")"
+        hint "run: bash $REPO_ROOT/install-reliability.sh, then restart Claude Code"
+        record_fail "skills-not-installed"
+    fi
+}
+
 # ----- 9a. agentskills.io compliance: name matches folder, description present -----
 # Parses the frontmatter as YAML (a grep passed an unquoted-colon description that strict
 # parsers reject) and requires '---' on line 1 (Gemini CLI / Antigravity skip the skill otherwise).
@@ -1982,6 +2003,7 @@ check_langfuse_compose
 check_langfuse_api
 check_langfuse_sdk
 check_skills
+check_every_skill_installed
 check_skill_compliance
 check_agents
 check_crons
