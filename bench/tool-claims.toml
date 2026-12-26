@@ -753,3 +753,123 @@ says = "`verify_index` no longer counts an unhashed section as clean"
 package = "jdocmunch_mcp"
 file = "tools/verify_index.py"
 code = ['^        if not expected_hash:$', '^                \{"section_id": sid, "doc_path": doc_path, "reason": "no_stored_hash"\}$']
+
+[[fact]]
+id = "ref-code-index-path"
+doc = "docs/ROUTING-REFERENCE.md"
+says = "`CODE_INDEX_PATH` relocates the whole index root"
+package = "jcodemunch_mcp"
+file = "config.py"
+code = ['^    return Path\(os\.environ\.get\("CODE_INDEX_PATH", str\(Path\.home\(\) / "\.code-index"\)\)\)$']
+
+[[fact]]
+id = "ref-invalidate-full-reindex"
+doc = "docs/ROUTING-REFERENCE.md"
+says = "`invalidate_cache` forces a full re-index"
+package = "jcodemunch_mcp"
+file = "tools/index_folder.py"
+code = ['^            if _repo_full in _force_full_reindex and paths is None:\n                _force_full_reindex\.discard\(_repo_full\)\n                incremental = False$']
+
+[[fact]]
+id = "ref-ts-mts-cts"
+doc = "docs/ROUTING-REFERENCE.md"
+says = "**`.mts` and `.cts` now index as TypeScript**"
+package = "jcodemunch_mcp"
+file = "parser/languages.py"
+code = ['^    "\.mts": "typescript",$', '^    "\.cts": "typescript",$']
+
+[[fact]]
+id = "ref-racket-config-reparse"
+doc = "docs/ROUTING-REFERENCE.md"
+says = "Changing either re-parses that repo once"
+package = "jcodemunch_mcp"
+file = "tools/_utils.py"
+code = ['^    if _config\.racket_config_digest\(source_root\) != stamp:\n        return "racket_config_changed"$']
+
+[[fact]]
+id = "ref-freshness-failure-unknown"
+doc = "docs/ROUTING-REFERENCE.md"
+says = "the probe answers `unknown` on ANY failure rather than inventing `fresh`."
+package = "jcodemunch_mcp"
+file = "tools/get_watch_status.py"
+code = ['^        \)\.repo_freshness\n    except Exception:\n        logger\.debug\([^\n]*\)\n        return "unknown"$']
+
+[[fact]]
+id = "ref-watcher-flag-meaning"
+doc = "docs/ROUTING-REFERENCE.md"
+says = "**The old Boolean is KEPT under `watcher_flagged_stale`**, which is what it always meant:"
+package = "jcodemunch_mcp"
+file = "tools/get_watch_status.py"
+code = ['^        watcher_flagged = bool\(status\.pop\("index_stale", False\)\)$', '^            "watcher_flagged_stale": watcher_flagged,$']
+
+[[fact]]
+id = "ref-session-absence-repo-scope"
+doc = "docs/ROUTING-REFERENCE.md"
+says = "the entry must name THIS repo, carry a real producer verdict, and the current plan must also have found nothing."
+package = "jcodemunch_mcp"
+file = "tools/session_journal.py"
+code = ['^                if entry\.get\("repo"\) in names\n\s+and entry\.get\("query"\) == query\n\s+and self\.entry_is_citable\(entry\)$']
+
+[[fact]]
+id = "ref-health-withholds-grade"
+doc = "docs/ROUTING-REFERENCE.md"
+says = "`radar.composite` and `radar.grade` are now `null` whenever any axis could not be measured"
+package = "jcodemunch_mcp"
+file = "tools/health_radar.py"
+code = ['^    if unmeasurable_axes:\n(?:        [^\n]*\n)+?        out\["composite"\] = None\n        out\["grade"\] = None$']
+
+[[fact]]
+id = "ref-health-dead-code-refusal"
+doc = "docs/ROUTING-REFERENCE.md"
+says = "Body-level `dead_code_measurable` / `dead_code_signal_warning` name the refusal"
+package = "jcodemunch_mcp"
+file = "tools/get_repo_health.py"
+code = ['^    dead_code_measurable = not dead_result\.get\("signal_warning"\)$', '^        "dead_code_measurable": dead_code_measurable,\n        "dead_code_signal_warning": dead_result\.get\("signal_warning"\),$']
+
+[[fact]]
+id = "ref-identity-normalized-tier"
+doc = "docs/ROUTING-REFERENCE.md"
+says = "`search_symbols` grades `exact` only at identity ≥ 50.0; a query that matched after tokenization folded case, underscores or punctuation is `normalized` (≥ 40.0)"
+package = "jcodemunch_mcp"
+file = "tools/search_symbols.py"
+code = ['^    if identity >= 50\.0:\n        out\["identity_type"\] = "exact"\n    elif identity >= 40\.0:\n(?:        #[^\n]*\n)*        out\["identity_type"\] = "normalized"$']
+
+[[fact]]
+id = "ref-no-exact-match-low-confidence"
+doc = "docs/ROUTING-REFERENCE.md"
+says = "when the query named something the page does not contain, `verdict.state` is downgraded `ok` → **`low_confidence`**"
+package = "jcodemunch_mcp"
+file = "tools/search_symbols.py"
+code = ['^        if not _exact\["found"\] and scored_results:\n            _v = meta\["verdict"\]\n            if _v\.get\("state"\) == "ok":\n                _v\["state"\] = "low_confidence"$']
+
+[[fact]]
+id = "ref-tied-results-symbol-id"
+doc = "docs/ROUTING-REFERENCE.md"
+says = "Tied results now rank by symbol id, not index-walk order"
+package = "jcodemunch_mcp"
+file = "tools/search_symbols.py"
+code = ['^    scored\.sort\(key=lambda x: \(-_declaration_rank\(x\[1\], index, _needles\), -x\[0\], x\[1\]\["id"\]\)\)$']
+
+[[fact]]
+id = "ref-semantic-unavailable"
+doc = "docs/ROUTING-REFERENCE.md"
+says = "the verdict's semantic channel reads **`unavailable`**, not `off`"
+package = "jcodemunch_mcp"
+file = "retrieval/verdict.py"
+code = ['^    if semantic_requested and not semantic_available:\n        semantic_channel = "unavailable"$']
+
+[[fact]]
+id = "ref-token-savings-mixed-basis"
+doc = "docs/ROUTING-REFERENCE.md"
+says = "Check that flag before quoting a lifetime total."
+package = "jcodemunch_mcp"
+file = "storage/token_tracker.py"
+code = ['^                "mixed_basis": self\._basis_first != SAVINGS_BASIS_GENERATION,$']
+
+[[fact]]
+id = "ref-perf-incomparable-delta"
+doc = "docs/ROUTING-REFERENCE.md"
+says = "`compare_release` deltas that come back `null` with a `not_comparable` reason instead of differencing against an absent baseline field."
+package = "jcodemunch_mcp"
+file = "tools/analyze_perf.py"
+code = ['^            if base_val is None:\n                missing\[base_key\] = \([^)]*\)\n                entry\[name\] = None$', '^            entry\["not_comparable"\] = missing$']
