@@ -33,3 +33,20 @@ def test_every_linked_test_exists():
             if not (REPO / path).is_file()
             or not re.search(rf"^\s*(?:async )?def {name}\b|^class {name}\b", (REPO / path).read_text(encoding="utf-8"), re.M)]
     assert gone == []
+
+
+def test_every_link_leads_to_its_file_and_heading():
+    links = re.findall(r"\[([^\]]+)\]\((\.[^)]+)\)", TEXT)
+    assert len(links) > 300
+    headings = {}
+    wrong = []
+    for text, target in links:
+        path = REPO / "bench" / target
+        if not path.is_file():
+            wrong.append((text, target))
+        elif path.suffix == ".md":
+            if path not in headings:
+                headings[path] = set(re.findall(r"^#+ (.+?)\s*$", path.read_text(encoding="utf-8"), re.M))
+            if text not in headings[path]:
+                wrong.append((text, target))
+    assert wrong == []
