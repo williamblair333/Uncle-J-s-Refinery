@@ -94,6 +94,20 @@ def capture(claude, snapshot):
     (snapshot / "hook-counts.json").write_text(json_text(counts), encoding="utf-8")
 
 
+def capture_other(snapshot, paths):
+    """Hash every file under these paths. A path that isn't there is an error: its installer didn't do its work."""
+    files = {}
+    for top in paths:
+        if not top.exists():
+            raise FileNotFoundError(f"{top}: no installer wrote it")
+        for path in [top] if top.is_file() else sorted(top.rglob("*")):
+            if path.is_symlink():
+                files[str(path)] = f"symlink: {os.readlink(path)}"
+            elif path.is_file() and "__pycache__" not in path.parts and not excluded_file(path):
+                files[str(path)] = sha256(path.read_bytes()).hexdigest()
+    (snapshot / "other-files.json").write_text(json_text(files), encoding="utf-8")
+
+
 def raise_walk_error(error):
     # A failed installer may leave no ~/.claude directory.
     if not isinstance(error, FileNotFoundError):
@@ -148,6 +162,12 @@ def compare(before, after):
         action = "added" if path not in old else "removed" if path not in new else "changed"
         count += report(f"~/.claude/{path} {action}")
 
+    old_other, new_other = (json.loads(optional_text(run / "other-files.json") or "{}") for run in (before, after))
+    for path in sorted(old_other.keys() | new_other.keys()):
+        if old_other.get(path) != new_other.get(path):
+            action = "added" if path not in old_other else "removed" if path not in new_other else "changed"
+            count += report(f"{path} {action}")
+
     old_settings = optional_text(before / "settings.json")
     new_settings = optional_text(after / "settings.json")
     for run, snapshot, settings in ((1, before, old_settings), (2, after, new_settings)):
@@ -184,7 +204,7 @@ def compare(before, after):
 
     # Say what was compared, so a pass can't be an empty comparison in disguise.
     hook_total = sum(len(entry["hooks"]) for entries in new_hooks.values() for entry in entries)
-    print(f"COVERAGE: {len(new)} files under ~/.claude, {hook_total} hook commands in "
+    print(f"COVERAGE: {len(new)} files under ~/.claude, {len(new_other)} other files, {hook_total} hook commands in "
           f"{len(new_hooks)} events, {sum(lines.values())} crontab lines, "
           f"{len(dirty.splitlines())} git status entries")
     if len(new) < MIN_FILES or hook_total < MIN_HOOKS:
@@ -196,15 +216,22 @@ def compare(before, after):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("first", type=Path)
-    parser.add_argument("second", type=Path)
+    parser.add_argument("second", type=Path, nargs="+")
     parser.add_argument("--capture", action="store_true",
                         help="capture Claude files from FIRST into snapshot SECOND")
+    parser.add_argument("--capture-other", action="store_true",
+                        help="capture the files and folders SECOND... into snapshot FIRST")
     args = parser.parse_args()
+    if len(args.second) > 1 and not args.capture_other:
+        parser.error("only --capture-other takes more than two paths")
     try:
-        if args.capture:
-            capture(args.first, args.second)
+        if args.capture_other:
+            capture_other(args.first, args.second)
             return 0
-        return 1 if compare(args.first, args.second) else 0
+        if args.capture:
+            capture(args.first, args.second[0])
+            return 0
+        return 1 if compare(args.first, args.second[0]) else 0
     except (OSError, ValueError, AttributeError, KeyError, TypeError) as error:
         print(f"Snapshot error: {error}", file=sys.stderr)
         return 2
