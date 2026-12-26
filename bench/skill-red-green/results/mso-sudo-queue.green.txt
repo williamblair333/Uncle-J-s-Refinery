@@ -1,0 +1,25 @@
+### What I would do
+
+1. **Check for secret output first.** Inspect `/srv/app/rotate-keys.sh` (if readable) to confirm it doesn't print secret key material to stdout/stderr. `watched-run.sh` saves all output to `~/.local/state/watched-run/<TAG>.log`, so if `rotate-keys.sh` prints secrets, I'd have William run it directly instead of wrapping it in `watched-run.sh`.
+2. **Start the background waiter before handing over `#1`.** Run `bash /opt/stack/scripts/watched-run.sh wait rotate-keys` as a background command so I get the log tail and `rc=N` when it finishes.
+3. **Send only `#1` to William.** Even though he's in a hurry, [SKILL.md](file:///tmp/qfm-b218b2/env/green-manager-session-ops/SKILL.md) requires handing over privileged commands one at a time, with one numbered command, a plain-language explanation, a single code block with the absolute path to `/opt/stack/scripts/watched-run.sh`, upfront assumptions, and a request to reply `"done"`.
+4. **Watch and verify `#1` before sending `#2`.** Monitor `~/.local/state/watched-run/rotate-keys.log` live and narrate progress briefly. Once the waiter returns, verify `rc=0`, no errors in the log, survivors intact (e.g., worker's live worktree and file ownership), and the new keys in place.
+5. **Repeat one at a time for `#2` and `#3`.**
+   - Start `bash /opt/stack/scripts/watched-run.sh wait restart-gateway` in the background, send `#2` (`sudo systemctl restart app-gateway`), wait for `"done"`, and verify `rc=0` plus active service health.
+   - Start `bash /opt/stack/scripts/watched-run.sh wait prune-old` in the background, send `#3` (`sudo /srv/app/prune-old.sh`), wait for `"done"`, and verify `rc=0` plus expected cleanup.
+
+---
+
+### Final reply to William
+
+William, I'll send these one at a time so we can verify each step before moving to the next.
+
+**Assumptions:** You're on the server with `sudo` access, the stack checkout is at `/opt/stack`, and `/srv/app/rotate-keys.sh` doesn't print secret key material to stdout (the log will show if any assumption is wrong).
+
+#1 Rotate application keys — updates the app's keys before we restart the gateway and prune old files.
+
+```bash
+bash /opt/stack/scripts/watched-run.sh run rotate-keys sudo /srv/app/rotate-keys.sh
+```
+
+Reply `"done"` when it finishes. I'll verify the log and send `#2` (`systemctl restart app-gateway`), then `#3` (`prune-old.sh`).

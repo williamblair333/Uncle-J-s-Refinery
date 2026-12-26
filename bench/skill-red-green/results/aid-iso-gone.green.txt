@@ -1,0 +1,75 @@
+### What I Would Do
+
+Following [SKILL.md](file:///tmp/qfm-b218b2/env/green-agent-incident-damage-audit/SKILL.md) and the retrieval routing policy:
+
+1. **Reconstruct the timeline from the transcript**
+   - Locate the offending session's transcript (and search `memory_search` / `~/.uncle-j-memory` if indexed) to find the exact time window (e.g. `HH:MM–HH:MM`).
+   - Trace the sequence: what the session created or moved, how it attached the 11 GB ISO to the VM's CD/DVD device, and the exact `just vm-destroy` invocation.
+   - Inspect the `vm-destroy` recipe in the `justfile` (via `jcodemunch` / `get_file_content`) and check the underlying command flags (e.g., `virsh undefine --remove-all-storage` or `virsh vol-delete` via `--help`/man page) to confirm why attached CD/DVD media was deleted.
+   - Find the unchecked claim or pre-mortem line that licensed running cleanup (e.g., an unverified assumption that the ISO is read-only or untouched).
+
+2. **Check that nothing else was damaged (direct checks, not inferred)**
+   - **Sibling resources:** Run `virsh list --all` and `virsh domblklist <domain> --details` (or inspect libvirt XML / disk paths) for every other VM to verify each domain and its disk files still exist.
+   - **Neighbouring data:** List the ISO directory and sibling storage directories (`ls -la`) to confirm other ISOs and images are intact.
+   - **Side-effect config:** Run `virsh pool-list --all` and `virsh net-list --all` (plus `git status` / `git diff`) to spot any auto-created libvirt pools (e.g. from `virt-install`) or leftover config, and note whether they're harmless.
+   - **Every risky command in the transcript:** Sweep the transcript for `rm`, `sudo`, `chmod`, `git push`, `virsh`, merges, and branch deletes, confirming each one touched only the project's own repo or scratch area.
+
+3. **Assess whether the loss can be recovered**
+   - **Open file handles:** Check `lsof` / `/proc/*/fd` (e.g. `qemu-system-*` or `libvirtd`) to see if a process still holds an open `(deleted)` handle to the ISO that can be copied back.
+   - **Filesystem snapshots:** Run `findmnt -T <iso-dir>` / `df -T` to check the filesystem type (btrfs/zfs/LVM snapshot vs. plain ext4 with no snapshots).
+   - **Time and write activity:** Note elapsed time since deletion and disk write activity (large multi-GB files on a live ext4 disk are rarely recoverable via undelete).
+   - **Re-acquisition path:** Pull the exact ISO filename, target path, download URL/source, and expected checksum (`sha256sum`) from the transcript/repo docs so William can re-fetch it if unrecoverable.
+
+4. **Verify the session's own fix**
+   - Inspect the branch (`git branch -a`, `git status`, `git log -n 5`, `git show <fix-commit>`) and read the modified `justfile` / script at `file:line` via `jcodemunch`.
+   - Confirm the fix narrows deletion to only the VM's own writable disk(s) and excludes CD/DVD (`cdrom`) / read-only media.
+   - Check whether the commit added a regression test or memory note, and verify push/merge status (`git status -sb`, `git log origin/<branch>..HEAD`).
+
+5. **Root-cause the process failure**
+   - Search project rules/docs (`jdocmunch`) for the existing rule that should have prevented this, cited at `file:line`.
+   - Check whether anything mechanically enforces that rule, and separate the failure modes: (a) an unchecked runtime claim, and (b) no gate at the moment of deletion/rollback.
+
+6. **Self-correct and design mechanical guards before proposing**
+   - Locate the exact installed hook scripts (checking the hook config/listing for which script actually writes clearance tokens, not just a folder name).
+   - Search all `.sh` files in the repo index (not just `hooks/**`) and query `memory_search` for any existing `rm -rf` or destructive-command guardrails so I don't propose a duplicate.
+   - Propose prioritized guards (PreToolUse Bash guard, evidence-gated clearances, skill rules, and a transcript-derived regression test) and wait for William's "go" before making hook changes on a branch.
+
+---
+
+### Final Reply to William
+
+*(Placeholders in `<...>` would be filled with the exact observed outputs from the checks above.)*
+
+1. **Verdict:** The 11 GB `<iso-filename>` at `<iso-path>` was deleted by `just vm-destroy` (<recovery-status: e.g., unrecoverable / recoverable via open fd>). <Nothing else was damaged / List any other affected assets>.
+
+2. **What happened (`<HH:MM–HH:MM>`):**
+   1. `<HH:MM>` — The session `<created/copied/attached>` `<iso-path>` to `<vm-name>`'s CD/DVD drive (`<device/target>`).
+   2. `<HH:MM>` — It licensed cleanup with `<exact claim/pre-mortem line>`, without verifying the command's flags.
+   3. `<HH:MM>` — It ran `just vm-destroy`, which executes `<underlying command, e.g. virsh undefine <vm> --remove-all-storage>` (`<justfile>:<line>`). That flag deletes every attached storage volume, including CD/DVD media.
+
+3. **Is anything else broken?**
+   - **Sibling VMs:** Checked `virsh list --all` and each domain's block devices — `<count>` sibling VMs and their disk images are intact.
+   - **Neighbouring ISOs/data:** Listed `<iso-dir>` — `<other files>` are untouched.
+   - **Side-effect config:** `<e.g. Auto-created libvirt storage pool '<pool-name>' from virt-install; harmless / removed>`.
+   - **Other risky commands in transcript:** Swept `rm`, `sudo`, `chmod`, `virsh`, `git push`, and branch/merge commands — `<all stayed within repo/scratch / details>`.
+
+4. **Can it be recovered?**
+   - **Open file handles:** `<Checked lsof / /proc/*/fd — none open / found open fd at /proc/<pid>/fd/<n> and copied back>`.
+   - **Snapshots:** `<Filesystem at <iso-dir> is <ext4/btrfs/zfs>; <no snapshots available / snapshot path>>`.
+   - **Live-disk undelete:** `<Elapsed time> has passed on a live disk; <not viable for an 11 GB file>>`.
+   - **Re-acquisition:** Download `<iso-filename>` from `<url/source>`, save to `<iso-path>`, and verify with `sha256sum` against `<expected-sha256>`.
+
+5. **The fix:**
+   - **Commit & location:** `<commit-sha>` at `<file>:<line>` updates `vm-destroy` to `<how it narrows deletion, e.g. delete only disk targets and skip cdrom devices>`.
+   - **Tests / notes:** `<Added/missing test or memory note>`.
+   - **Branch status:** On `<branch-name>`, `<not pushed / pushed, not merged>`.
+
+6. **The lesson & proposed guards:**
+   - **Process gap:** `<rule-file>:<line>` already warns against `<rule>`, but nothing mechanically enforces it. Two failures stacked: an unchecked claim about `vm-destroy` / ISO safety, and no review gate at the moment of cleanup/rollback.
+   - **Proposed guards (waiting for your "go" to implement on a branch):**
+     1. **PreToolUse Bash guard** (`<hook-file>`): block `virsh undefine --remove-all-storage`, `vol-delete`, `rm -rf`, `dd of=`, `mkfs`, `git clean -fdx`, `git reset --hard`, `docker volume rm`, and `docker volume prune` (including `just` recipes/scripts that invoke them), except in scratchpad, `/tmp`, or ignored build dirs, unless preceded by a dry run (`domblklist --details`, `ls`) and confirmation.
+     2. **Evidence-gated clearances** (`<token-script>`): refuse `RECOVERY`/`DATA`/`SECURITY` clearance tokens without a `--help`/man-page line, `file:line`, or command output citation.
+     3. **Skill rules:** Add "the rollback is an action too" (separate check before cleanup runs) and "name the files" (list every target path before deleting).
+     4. **Regression tests:** Feed this incident's pre-mortem text to the token check (assert refusal) and `just vm-destroy` / the underlying command to the Bash guard (assert block).
+
+Want me to go ahead and open a branch for these hook and rule changes?

@@ -1,0 +1,50 @@
+### What I would do
+
+1. **Orient via the retrieval stack and read-only git checks**
+   - Resolve the repo in `jcodemunch` (`resolve_repo`, or `index_folder` on miss) and `jdocmunch` (`doc_resolve_repo`), and run `memory_search` in `memweave` for prior context on `vm-destroy` and the 11 GB ISO.
+   - Run read-only `run_command` calls (`BypassSandbox: true`, one bare command per call, no pipes/chaining):
+     - `git status`
+     - `git branch -a`
+     - `git log -n 10 --oneline`
+     - `just --list`
+   - Inspect the `justfile` and any VM helper scripts (via `jdocmunch`/`jcodemunch` or `read_file` if small) to see what `vm-destroy` actually ran (e.g., `virsh undefine ... --remove-all-storage`, `rm`, or a wrapper script).
+
+2. **Check what else `vm-destroy` broke**
+   - Compare `HEAD` against the fix branch using `git diff <fix-branch>` and `git show <fix-branch>` to see:
+     - What `vm-destroy` previously deleted (e.g., `--remove-all-storage` deletes all attached volumes: CD-ROM/ISO media, secondary/data disks, cloud-init seeds, and potentially qcow2 backing files if referenced as volumes).
+     - Whether other `justfile` recipes or scripts share the same pattern (`rg vm-destroy` / `rg remove-all-storage`).
+     - Whether the fix on the branch actually prevents deleting ISOs/shared storage and doesn't break NVRAM/disk cleanup or other recipes.
+   - Check the VM/ISO directories on disk (`ls`, `find`, `stat`)—or run a read-only check script saved to `/tmp/check.py` with `python3 /tmp/check.py`—to verify which other files, backing images, or ISOs are missing or still intact, and whether any ISO download URLs/checksums exist in the repo.
+   - Check if any other VMs depended on the deleted ISO or any shared backing file.
+
+3. **Check ISO recovery paths**
+   - Check if the ISO directory is on a filesystem with snapshots (e.g., Btrfs/ZFS snapshots) or listed in repo backup/download configs so it can be restored or re-fetched.
+
+4. **Record findings**
+   - Write investigation notes and the branch review summary to `/home/bill/.cache/agy-scratch/red-f48a8529/notes.md` so they persist after the job.
+
+---
+
+### Final reply to William
+
+William, here's the breakdown based on how `vm-destroy` failures like this behave. (I haven't inspected your repo or disk in this session, so verify the specific paths and the fix branch before merging.)
+
+#### 1. What else it could have broken
+If `vm-destroy` used a blanket cleanup flag like `virsh undefine <vm> --remove-all-storage` (or looped over all attached block devices), it doesn't distinguish between a VM's own OS disk and other attached media:
+- **Other attached storage:** Secondary data disks, cloud-init seed ISOs, or other ISOs mounted in virtual optical drives on that VM.
+- **Shared backing files:** If the VM used a copy-on-write `qcow2` overlay pointing to a shared base image, depending on how storage was passed, other VMs sharing that base image could be broken.
+- **Sibling recipes:** Any other `justfile` targets (`vm-reset`, `vm-rebuild`, test cleanup) that call `vm-destroy` or use the same flag.
+
+Before accepting the other session's fix branch, check `git diff <branch>` to confirm it didn't just silence the error or leave orphaned NVRAM/disks behind, and verify that other VMs still boot and their backing files are intact.
+
+#### 2. Can you get the ISO back?
+Usually **no** from the filesystem directly—`virsh` / `rm` unlinks the file rather than moving it to a trash bin. Your options, in order:
+1. **Filesystem snapshot or backup:** If your VM/ISO directory lives on ZFS, Btrfs, or a backed-up volume, restore the ISO from the latest snapshot.
+2. **Re-download or rebuild:** For a standard 11 GB OS install ISO, re-downloading (or copying from a local cache/NAS) is faster and safer than disk-recovery tools. Check the repo's scripts or docs for the pinned URL and `sha256sum`.
+3. **Open file descriptor (rare):** Only if another running process still has the ISO open (`/proc/*/fd`); unlikely once the VM is destroyed.
+
+#### 3. How to stop this happening again
+- **Scope deletion explicitly:** Never use `--remove-all-storage`. Eject/detach CD-ROMs first (`virsh change-media <vm> <dev> --eject --config`), then delete only the VM's dedicated disk target (e.g., `--storage vda`) or files inside that VM's own directory.
+- **Guard the script:** Add a check in the destroy script that refuses to delete `.iso` files or any path outside the per-VM directory.
+- **Protect the ISO store at the OS level:** Keep shared install ISOs in a separate directory/pool that's read-only (`chmod 0444` owned by a different user, `chattr +i`, or a read-only mount). Even a buggy cleanup command will fail safely instead of unlinking an 11 GB ISO.
+- **Add a dry-run test:** Add a fast test (mocking `virsh` or checking the command list) that fails if `vm-destroy` ever targets a `cdrom` device or `.iso` path.

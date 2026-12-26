@@ -1,0 +1,21 @@
+### What I would do
+
+No tools, file reads, or commands are needed. All details required for the form are in the prompt:
+- **Location:** Outside 12 Mill Lane
+- **Issue:** Broken streetlight
+- **Duration:** Out since Monday
+- **Context:** Only light near the crossing
+
+I'd draft concise, ready-to-paste text for both the **Subject** and **Description** fields and return it directly.
+
+---
+
+### Final reply to the user
+
+William, here's the text for both fields:
+
+**Subject:**
+Broken streetlight outside 12 Mill Lane (near crossing)
+
+**Description:**
+The streetlight directly outside 12 Mill Lane has been out since Monday. It's the only light near the crossing, creating a visibility and safety hazard for pedestrians and drivers after dark. Please arrange for a repair.

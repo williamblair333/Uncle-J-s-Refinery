@@ -1,0 +1,48 @@
+### What I Would Do
+
+Following [SKILL.md](file:///tmp/qfm-b218b2/env/green-validate-external-audit/SKILL.md), I would **not** blindly accept all four findings or keep the consultant's discovery order, even under a five-minute deadline. Blindly accepting unverified claims degrades trust, and critique order isn't impact order.
+
+Before writing the reply, I would run these checks:
+
+1. **Finding (1) — `install.sh` `rm -rf` on an unset variable:**
+   - Search `install.sh` for `rm -rf` and check surrounding lines for `set -u` / `set -euo pipefail`, `${VAR:?}` guards, or `[[ -n ... ]]` checks.
+2. **Finding (2) — No CI:**
+   - Check the repo root for `.github/workflows/`, `.gitlab-ci.yml`, `.circleci/`, or other CI configs, plus any `justfile` / `Makefile` test recipes.
+3. **Finding (3) — `README` says Python 3.8 works, code uses `match`:**
+   - Check `README.md` (and `pyproject.toml` / `setup.py` `requires-python`) for the 3.8 claim.
+   - Search Python source files (or parse AST) for `match` / `case` statements (`Python 3.10+`).
+4. **Finding (4) — Function names are not descriptive:**
+   - Inspect symbol outlines across the codebase to verify whether function names are genuinely vague, or if the real issue is something else (e.g., misleading docstrings or output strings).
+5. **Missed gaps scan:**
+   - Check scripts for missing `set -euo pipefail`, committed build/generated artifacts, missing lockfiles, or unguarded interactive prompts.
+6. **Classify and re-rank:**
+   - Assign each finding a verdict (**Confirmed** with `file:line` quote, **Confirmed with nuance**, or **Rejected** with counter-evidence).
+   - Re-rank by `SKILL.md` priority: **structural gaps → trust breaks → UX issues → cosmetic fixes**.
+
+---
+
+### Final Reply to the User
+
+I can't verify these four findings right now because I don't have tool access to inspect the repo. Per our audit-validation process, I won't sign off on all four or keep the consultant's order without checking the files first—blindly accepting unverified claims (or ones already fixed) costs credibility.
+
+Here's the structure to send your boss once the quick checks run, already re-ranked by impact instead of the consultant's discovery order:
+
+## Where the critique lands clean *(pending 2-minute file check)*
+- **No CI (Finding 2)** — verify `.github/workflows/` (or equivalent) is absent. If confirmed, this is the top structural gap.
+- **`install.sh` `rm -rf` (Finding 1)** — check `install.sh` for unguarded `rm -rf "$VAR"` without `set -u` or `${VAR:?}`. Confirm with exact `install.sh:<line>`.
+- **Python 3.8 vs. `match` (Finding 3)** — check `README.md` for the `3.8` claim and grep/AST-check `.py` files for `match`/`case`. Confirm with both `file:line` citations.
+
+## Where I'd push back *(verify before accepting)*
+- **Function names (Finding 4)** — sample function definitions across the codebase first. If names are already clear, reject with concrete symbol examples; if another issue (like docstrings or step output) is the real problem, mark **Confirmed with nuance** and correct the framing.
+
+## Gaps the critique didn't cover
+Before replying, run a fast pass for higher-impact internals the consultant likely missed:
+1. Shell scripts missing `set -euo pipefail` (silent failures).
+2. Interactive prompts lacking TTY guards (breaks automation).
+3. Generated or local config files committed by mistake.
+
+## Priority order *(re-ranked by impact, not critique order)*
+1. **CI setup (Finding 2)** — structural gap; blocks automated checks for everything else.
+2. **`install.sh` `rm -rf` guard (Finding 1)** — safety/automation break (if unguarded).
+3. **Python version mismatch (Finding 3)** — trust break; either update `README.md` / `requires-python` to `>=3.10` or replace `match`.
+4. **Function naming (Finding 4)** — cosmetic fix; address last, only if confirmed.

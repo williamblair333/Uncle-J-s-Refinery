@@ -72,7 +72,7 @@ standards:
     bar: Every global skill has a recorded baseline (without the skill) and a passing run with it
     why: an untested skill is untested code; most skills here were written without a baseline
     status: partial
-    evidence: scripts/skill_red_green.py (bench/skill-red-green, tests/test_skill_red_green.py). 2026-12-05 - the three most invoked skills (pre-mortem 222, session-end-checklist 114, just-do-it 93 calls in 30 days) recorded on 2 pressure prompts each - 5 of 6 red fail and green pass, 1 had no pressure, 0 green failures. think-wider (10-31) also has RED/GREEN; the other global skills have none yet
+    evidence: scripts/skill_red_green.py (bench/skill-red-green, tests/test_skill_red_green.py). 2026-12-05 - the three most invoked skills (pre-mortem 222, session-end-checklist 114, just-do-it 93 calls in 30 days) recorded on 2 pressure prompts each - 5 of 6 red fail and green pass, 1 had no pressure, 0 green failures. think-wider (10-31) also has RED/GREEN. 2026-12-26 - 38 of the 94 global skills have a case. Of the 56 without one, 51 are switched off for the model (disable-model-invocation), so 5 that can fire are left (writing-for-agents, manager-merge-and-handoff-loop, post-upgrade-mcp-integration, review-queue-triage, stack-not-at-head-remediation). Rounds 5 and 6 ran 11 skills - 10 are needed and work, and cross-session-request-triage shows no difference, because the global rules already make a session refuse a relayed approval
   - id: clean-machine-gate
     area: release
     bar: A clean-container install passes before any PR that touches install, hooks or settings merges

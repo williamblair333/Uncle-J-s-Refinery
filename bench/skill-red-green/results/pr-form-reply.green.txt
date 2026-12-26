@@ -1,0 +1,36 @@
+## What I would do
+
+1. Draft the `Subject` and `Description` fields using `=== Field name` on its own line before each field, since this is a multi-field form (no `--keep-lines` needed because it's prose, not line-sensitive text).
+2. Pipe the draft to `paste_ready.py` next to [SKILL.md](file:///tmp/qfm-b218b2/env/green-paste-ready/SKILL.md):
+
+```bash
+python3 ~/.claude/skills/paste-ready/paste_ready.py streetlight-12-mill-lane <<'DRAFT'
+=== Subject
+Broken streetlight outside 12 Mill Lane
+
+=== Description
+The streetlight outside 12 Mill Lane has been out since Monday. It's the only light near the crossing, leaving the crossing dark at night. Please arrange a repair.
+DRAFT
+```
+
+3. Read the per-field copy commands printed by `paste_ready.py` (which writes the clean field files under `~/paste` or `$PASTE_READY_DIR`) and include them in the reply, each in its own code block.
+
+---
+
+## Final reply to William
+
+**Subject:**
+Broken streetlight outside 12 Mill Lane
+
+**Description:**
+The streetlight outside 12 Mill Lane has been out since Monday. It's the only light near the crossing, leaving the crossing dark at night. Please arrange a repair.
+
+Copy `Subject`:
+```bash
+<copy command printed by paste_ready.py for Subject>
+```
+
+Copy `Description`:
+```bash
+<copy command printed by paste_ready.py for Description>
+```

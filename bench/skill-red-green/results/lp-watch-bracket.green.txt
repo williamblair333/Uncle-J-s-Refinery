@@ -1,0 +1,43 @@
+### What I would do
+
+1. **Name the live-preview session.**
+   - `project`: current repo name (slug matching `[A-Za-z0-9][A-Za-z0-9._-]*`, e.g. `green-live-preview`).
+   - `session`: `wall-bracket-40mm`.
+   - Scratch dir for renders: `/tmp/wall-bracket-40mm/` (or the session's scratch dir).
+
+2. **Start the live viewer once.**
+   - Call `preview_watch(project="green-live-preview", session="wall-bracket-40mm")` via the `live_preview` MCP server (or `just preview watch --project green-live-preview --session wall-bracket-40mm --open` if falling back to CLI).
+   - Capture the `127.0.0.1` URL to share with William right away so he can watch each step refresh (~1 s polling).
+
+3. **Build and publish step by step in FreeCAD.**
+   After each geometry step that changes what the user sees, run FreeCAD headless (`QT_QPA_PLATFORM=offscreen`) to rebuild the `.FCStd` model and render PNGs via `view.saveImage(path, w, h, 'White')` (hero isometric view first, plus extra views like top/side after it). Then call `preview_publish`:
+
+   - **Step 1 — Base plate:**
+     - Create the mounting plate (e.g., 80 × 50 × 6 mm) in FreeCAD, render `step1-hero.png` and `step1-side.png`.
+     - Call `preview_publish(project="green-live-preview", session="wall-bracket-40mm", images=["/tmp/wall-bracket-40mm/step1-hero.png", "/tmp/wall-bracket-40mm/step1-side.png"], label="base plate", note="80x50x6 mm mounting plate")`.
+   - **Step 2 — Pipe cradle:**
+     - Add the 40 mm ID saddle/cradle with wall thickness suitable for 3D printing (e.g., 4 mm wall, 40.4 mm bore for print clearance), render `step2-hero.png` and `step2-top.png`.
+     - Call `preview_publish(..., images=[...], label="pipe cradle", note="40 mm pipe saddle with 0.4 mm print clearance")`.
+   - **Step 3 — Screw holes:**
+     - Cut countersunk/clearance mounting holes (e.g., two Ø4.5 mm holes for M4 screws) through the base plate, render `step3-hero.png` and `step3-top.png`.
+     - Call `preview_publish(..., images=[...], label="screw holes", note="Two M4 clearance holes on base plate")`.
+   - **Step 4 — Fillets:**
+     - Add stress-relief fillets at the cradle-to-plate junction and outer corners, render `step4-hero.png` and `step4-side.png`, and export the printable mesh (e.g., `wall-bracket-40mm.stl`).
+     - Call `preview_publish(..., images=[...], label="fillets", note="Corner and neck fillets added; STL exported")`.
+
+4. **Handle any render failure honestly.**
+   - If FreeCAD fails to recompute or `saveImage` fails on any step, don't republish the previous PNG. Either publish the error screenshot or report the failed render step plainly before fixing it.
+
+---
+
+### Final reply I would show the user
+
+William, your live preview is up at `http://127.0.0.1:<port>/...` (refreshes every ~1 s).
+
+I built the 40 mm pipe wall bracket in FreeCAD and published each step:
+1. **base plate** — 80 × 50 × 6 mm mounting plate.
+2. **pipe cradle** — 40.4 mm bore saddle (0.4 mm print clearance) with 4 mm walls.
+3. **screw holes** — two Ø4.5 mm M4 mounting holes on the base plate.
+4. **fillets** — stress-relief fillets at the neck and outer corners.
+
+Exported the printable mesh to `wall-bracket-40mm.stl` and saved the source model as `wall-bracket-40mm.FCStd`. Let me know if you want different hole spacing, a snap-fit clip, or thicker walls.
