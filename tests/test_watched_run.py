@@ -38,6 +38,12 @@ def until(check, seconds=8):
     return False
 
 
+def is_waiting(waiter):
+    """It sleeps only after noting its start time and looking at the run once; under load that takes seconds."""
+    return until(lambda: subprocess.run(["pgrep", "-x", "-P", str(waiter.pid), "sleep"],
+                                        stdout=subprocess.DEVNULL).returncode == 0)
+
+
 def test_success_is_logged_shown_and_returned(box):
     r = box.run("run", "job", "echo", "hello there")
     assert r.returncode == 0 and "hello there" in r.stdout
@@ -89,8 +95,7 @@ def test_wait_ignores_an_old_result_and_reports_the_new_one(box):
     box.run("run", "job", "bash", "-c", "exit 5")
     time.sleep(1.1)
     waiter = box.start("wait", "job", "--timeout", "15")
-    time.sleep(0.6)
-    assert waiter.poll() is None
+    assert is_waiting(waiter)
     box.run("run", "job", "echo", "fresh")
     out, _ = waiter.communicate(timeout=10)
     assert waiter.returncode == 0 and "fresh" in out and "rc=0" in out
@@ -121,7 +126,8 @@ def test_wait_notices_a_killed_run(box):
     p = box.start("run", "job", "sleep", "20")
     assert until(lambda: (box.dir / "job.log").exists())
     waiter = box.start("wait", "job", "--timeout", "15")
-    time.sleep(1.2)
+    assert is_waiting(waiter)
+    time.sleep(0.6)
     assert waiter.poll() is None, "a run still going was reported as over"
     os.killpg(p.pid, signal.SIGKILL)
     p.wait(timeout=10)
