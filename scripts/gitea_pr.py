@@ -378,7 +378,13 @@ def _check_clean_machine_gate(base: str, head: str = "HEAD") -> tuple[bool, str]
     if not matching:
         return True, ""
 
-    report_path = Path(repo_root) / ".first-run-gate" / "report.json"
+    # A repo with its own installer test needs a pass of that one; the first-run gate checks far less.
+    if (Path(repo_root) / "scripts" / "clean-install-gate.sh").is_file():
+        report_path = Path(repo_root) / "state" / "clean-install-gate.json"
+        command = "bash scripts/clean-install-gate.sh"
+    else:
+        report_path = Path(repo_root) / ".first-run-gate" / "report.json"
+        command = "python3 features/product-quality/first_run_gate.py ."
     gate_passed = False
     if report_path.is_file():
         try:
@@ -409,7 +415,7 @@ def _check_clean_machine_gate(base: str, head: str = "HEAD") -> tuple[bool, str]
     print(
         f"refusing: this branch changes install, hook or settings files ({names_preview}) "
         f"and has no passing clean-machine gate for {short_sha}. "
-        "Run: python3 features/product-quality/first_run_gate.py ., then open again."
+        f"Run: {command}, then open again."
     )
     return False, ""
 

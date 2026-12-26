@@ -988,6 +988,21 @@ def test_gate_allows_passing_report_for_head(tmp_path: Path) -> None:
     assert any(r.method == "POST" and r.path.endswith("/pulls") for r in state.requests)
 
 
+def test_gate_wants_the_installer_test_where_the_repo_has_one(tmp_path: Path) -> None:
+    clone, head_sha = _make_repo_with_branch(
+        tmp_path, {"install.sh": "#!/bin/sh\n"}, base_files={"scripts/clean-install-gate.sh": "#!/bin/sh\n"})
+    small, real = clone / ".first-run-gate/report.json", clone / "state/clean-install-gate.json"
+    for report, code in ((small, 1), (real, 0)):
+        report.parent.mkdir(parents=True, exist_ok=True)
+        report.write_text(json.dumps({"state": "pass", "git_head": head_sha}), encoding="utf-8")
+        state = FakeGiteaState(compare_response={"total_commits": 1}, created_pr={"number": 42})
+        with FakeGiteaServer(state) as srv:
+            proc = run_cli(srv, "open", "--head", "feat/x", "--title", "T", "--body", "B", cwd=clone,
+                           expect_requests=code == 0)
+        assert proc.returncode == code, proc.stdout + proc.stderr
+        assert ("bash scripts/clean-install-gate.sh" in proc.stdout) == (code == 1)
+
+
 def test_gate_override_opens_and_appends_body_note(tmp_path: Path) -> None:
     clone, head_sha = _make_repo_with_branch(tmp_path, {"install.sh": "#!/bin/sh\n"})
     state = FakeGiteaState(compare_response={"total_commits": 1}, created_pr={"number": 42})

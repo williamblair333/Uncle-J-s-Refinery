@@ -210,3 +210,60 @@ def test_publish_collision(repo):
         publish(Path("tracked"), dest)
     assert dest.read_bytes() == b"original"
     assert list(dest.parent.iterdir()) == [dest]
+
+
+@pytest.fixture
+def installer_change(repo):
+    """The repo has an installer test on main, and the branch changes the installer."""
+    git("switch", "main")
+    Path("scripts").mkdir()
+    Path("scripts/clean-install-gate.sh").write_text("#!/bin/sh\n")
+    git("add", "scripts")
+    git("commit", "-m", "gate")
+    git("push", "origin", "HEAD:refs/heads/with-gate")
+    git("fetch", "origin")
+    git("switch", BRANCH)
+    git("rebase", "main")
+    Path("install.sh").write_text("#!/bin/sh\n")
+    git("add", "install.sh")
+    git("commit", "-m", "installer")
+    return ["--repo", "Owner/Repo", "--base", "origin/with-gate"]
+
+
+def record_pass(commit):
+    Path("state").mkdir(exist_ok=True)
+    Path("state/clean-install-gate.json").write_text(f'{{"state": "pass", "git_head": "{commit}"}}')
+
+
+def test_installer_change_without_a_clean_install_is_refused(repo, installer_change):
+    err = run(*installer_change, ok=False).stderr
+    assert "install.sh" in err and "bash scripts/clean-install-gate.sh" in err and len(err.splitlines()) == 1
+    record_pass(git("rev-parse", "HEAD~1"))
+    assert "clean-machine gate" in run(*installer_change, ok=False).stderr
+    assert not list((repo / "mail").glob("*")) and not (repo / "letter").exists()
+
+
+def test_installer_change_with_a_pass_for_its_head_goes_out(repo, installer_change):
+    record_pass(git("rev-parse", "HEAD"))
+    run(*installer_change)
+    assert (repo / "letter").exists()
+
+
+def test_a_branch_cannot_remove_the_installer_test_to_get_by(repo, installer_change):
+    git("rm", "-q", "scripts/clean-install-gate.sh")
+    git("commit", "-m", "no gate")
+    assert "clean-machine gate" in run(*installer_change, ok=False).stderr
+
+
+def test_an_override_is_written_into_the_pr_body(repo, installer_change, monkeypatch):
+    monkeypatch.setenv("GITEA_PR_GATE_OVERRIDE", "1")
+    run(*installer_change)
+    assert "no clean-machine gate pass" in (repo / "letter").read_text()
+
+
+def test_a_repo_without_an_installer_test_is_not_asked_for_one(repo):
+    Path("install.sh").write_text("#!/bin/sh\n")
+    git("add", "install.sh")
+    git("commit", "-m", "installer")
+    run("--repo", "Owner/Repo")
+    assert (repo / "letter").exists()

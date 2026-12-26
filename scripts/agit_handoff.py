@@ -4,8 +4,10 @@
 QF_AGIT_MAILDIR and QF_AGIT_QFMAIL override local delivery paths for tests only.
 """
 import argparse
+import contextlib
 import ctypes
 import hashlib
+import io
 import os
 from pathlib import Path
 import re
@@ -53,6 +55,23 @@ def publish(bundle, destination):
             raise ValueError("cannot publish bundle (destination exists or rename failed)")
     finally:
         Path(tmp).unlink(missing_ok=True)
+
+
+def clean_install_note(base, head):
+    """Refuse install, hook or settings changes without a clean install pass; return a note for the PR body.
+
+    Only for a repo that has the installer test. The base is asked, so a branch can't remove the test to get by.
+    """
+    if not git("ls-tree", "--name-only", base, "--", "scripts/clean-install-gate.sh"):
+        return ""
+    import gitea_pr  # beside this script; most hand-offs never need it
+
+    said = io.StringIO()
+    with contextlib.redirect_stdout(said):
+        allowed, note = gitea_pr._check_clean_machine_gate(base, head)
+    if not allowed:
+        raise ValueError(" ".join(said.getvalue().split()) or "no clean install pass")
+    return note
 
 
 def pr_number(text):
@@ -123,6 +142,7 @@ Check first that the PR is open and that its topic is the one below. If not, rep
     dest = maildir / f"{repo.split('/')[1]}-{slug}-{stamp}.bundle"
     sender = args.sender or f"a bill session in {git('rev-parse', '--show-toplevel')}"
     body = args.body_file.read_text(encoding="utf-8") if args.body_file else ""
+    body += clean_install_note(base, head)
 
     with tempfile.TemporaryDirectory() as directory:
         bundle = Path(directory) / "branch.bundle"

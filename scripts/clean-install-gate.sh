@@ -15,6 +15,9 @@
 #   GATE_IMAGE=ubuntu:24.04 bash scripts/clean-install-gate.sh
 #   GATE_SHIM_PLUGIN_FAIL=1 bash scripts/clean-install-gate.sh   # red check: plugin installs fail, so must the gate
 #
+# A pass for HEAD is recorded in state/clean-install-gate.json. scripts/agit_handoff.py and
+# scripts/gitea_pr.py ask for it when a branch changes install, hook or settings files.
+#
 # Last stdout line: GATE: pass (<n> s)  |  GATE: fail — <reasons>
 # Full log: state/clean-install-gate.log. Exit 0 pass, 1 fail, 2 could not run.
 
@@ -113,6 +116,7 @@ REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 IMAGE="${GATE_IMAGE:-debian:bookworm-slim}"
 CACHE="${GATE_CACHE:-$HOME/.cache/uncle-j-install-gate}"
 LOG="$REPO_ROOT/state/clean-install-gate.log"
+REPORT="$REPO_ROOT/state/clean-install-gate.json"
 
 command -v docker >/dev/null && docker info >/dev/null 2>&1 \
     || { echo "GATE: blocked — docker unavailable"; exit 2; }
@@ -124,7 +128,11 @@ if [[ "${1:-}" == "--worktree" ]]; then
         | xargs -0 tar -cf "$work/src.tar" --) \
         || { echo "GATE: blocked — could not pack the worktree"; exit 2; }
 else
-    git -C "$REPO_ROOT" archive --format=tar -o "$work/src.tar" HEAD \
+    # Take the old pass away first: a run that is killed must not leave one behind.
+    rm -f "$REPORT"
+    head_sha="$(git -C "$REPO_ROOT" rev-parse HEAD)" \
+        || { echo "GATE: blocked — no HEAD commit"; exit 2; }
+    git -C "$REPO_ROOT" archive --format=tar -o "$work/src.tar" "$head_sha" \
         || { echo "GATE: blocked — git archive HEAD failed"; exit 2; }
 fi
 cp "$0" "$work/gate.sh"
@@ -151,6 +159,9 @@ source "$work/result"
 mapfile -t fails < <(grep -v '^$' "$work/fails" 2>/dev/null)
 cp "$work/claude-calls.log" "$REPO_ROOT/state/clean-install-gate-claude-calls.log" 2>/dev/null
 if [[ ${#fails[@]} -eq 0 ]]; then
+    if [[ -n "${head_sha:-}" && "${GATE_SHIM_PLUGIN_FAIL:-0}" != 1 ]]; then
+        printf '{"state": "pass", "git_head": "%s"}\n' "$head_sha" >"$REPORT"
+    fi
     echo "GATE: pass (${INSTALL_SECONDS} s; target 900 s)"
     exit 0
 fi
