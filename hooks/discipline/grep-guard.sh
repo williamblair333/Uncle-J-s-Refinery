@@ -279,6 +279,9 @@ log_entry() { hook_log_append "$LOG" "$(date '+%Y-%m-%d %H:%M:%S') $*"; }
 
 ALLOWED_RE='(/tmp/|/proc/|/var/log/|(^|[^[:alnum:]_])state/|\.log([^[:alnum:]]|$)|\.code-index|hook-blocks)'
 SRC_EXT='\.(py|sh|bash|js|mjs|cjs|jsx|ts|tsx|go|rs|rb|php|java|c|h|cpp|hpp|swift|kt|lua|pl)([^[:alnum:]]|$)'
+# What an --include filter may name and still be prose or data. An extension on neither list (.sql, .cs) is
+# refused: SRC_EXT doesn't know every language. PROSE_EXT in the analyzer below is the same list.
+PROSE_EXT='\.(md|markdown|rst|adoc|org|txt|text|log|csv|tsv|json|jsonl|ndjson|ya?ml|toml|ini|cfg|conf|lock|patch|diff)$'
 
 # ── Prefilter ─────────────────────────────────────────────────────────────────
 # PreToolUse fires on EVERY Bash call; python3 startup (~15 ms) is paid only when the
@@ -388,6 +391,7 @@ OPEN_KW = {"if", "while", "until", "for", "case", "select"}
 CLOSE_KW = {"fi", "done", "esac"}
 SKIP_KW = {"then", "else", "elif", "do", "!", "{", "}", "time", "coproc", "in"}
 SRC_EXT = re.compile(r"\.(py|sh|bash|js|mjs|cjs|jsx|ts|tsx|go|rs|rb|php|java|c|h|cpp|hpp|swift|kt|lua|pl)([^A-Za-z0-9]|$)")
+PROSE_EXT = re.compile(r"\.(md|markdown|rst|adoc|org|txt|text|log|csv|tsv|json|jsonl|ndjson|ya?ml|toml|ini|cfg|conf|lock|patch|diff)$")  # the same list as the shell half
 ALLOWED = re.compile(r"(/tmp/|/proc/|/var/log/|(^|[^A-Za-z0-9_])state/|\.log([^A-Za-z0-9]|$)|\.code-index|hook-blocks)")
 ASSIGN = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)\+?=(.*)$", re.S)
 LOOSE_TOOL = re.compile(r"(^|[^A-Za-z0-9_])(e?grep|fgrep|cat|tac|nl|less|more|bat|batcat|head|tail|sed|rg|ag|ack)([^A-Za-z0-9_]|$)")
@@ -1266,8 +1270,8 @@ def literal_paths(words, cwds):
 
 
 def names_prose_only(pattern):
-    """`*.md`: a literal extension that isn't source. `*`, `*.*`, `*.[mp]*`, `*.md*` and `*.{md,py}` don't count."""
-    return bool(re.search(r"\.[A-Za-z0-9]+$", pattern) and not SRC_EXT.search(pattern))
+    """`*.md`: ends in a prose or data extension. `*.sql`, `*`, `*.*`, `*.[mp]*`, `*.md*` and `*.{md,py}` don't count."""
+    return bool(PROSE_EXT.search(pattern) and not SRC_EXT.search(pattern))
 
 
 def is_prose_glob(word, cwds):
@@ -2063,7 +2067,7 @@ while IFS= read -r seg; do
       # Allowed locations are judged PER OPERAND (allowed_loc). The old whole-segment
       # ALLOWED_RE test let `grep -rn foo scripts/ /tmp/` through on the /tmp/ alone.
       # Exception: every --include filter naming an allowed kind (`--include=*.log`) or a
-      # literal extension that isn't source (`--include=*.md`, names_prose_only() above)
+      # prose or data extension (`--include=*.md`, names_prose_only() above)
       # means only those files are read, whatever the tree.
       first=1; pattern_seen=0; has_path=0; repo_path=0; inc_any=0; inc_bad=0
       set -f
@@ -2074,7 +2078,7 @@ while IFS= read -r seg; do
             inc_any=1
             inc="${tok#--include=}"; inc="${inc//[\"\']/}"
             printf '%s' "$inc" | grep -qE "$ALLOWED_RE" && continue
-            [[ "$inc" =~ \.[A-Za-z0-9]+$ ]] &&
+            printf '%s' "$inc" | grep -qE "$PROSE_EXT" &&
               ! printf '%s' "$inc" | grep -qE "$SRC_EXT" || inc_bad=1
             continue ;;
         esac

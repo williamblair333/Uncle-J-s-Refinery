@@ -443,7 +443,7 @@ def test_glob_operands_denied(glob_repo, cmd):
 
 
 # --- 2026-12-26: a search that can only read prose ---------------------------------
-# A replay of 1,782 real commands (6 days): 28 of the 220 refused ones could read only prose or data.
+# A replay of 1,786 real commands (6 days): 26 of the 220 refused ones could read only prose or data.
 
 PROSE_ALLOW = [
     "grep -rn foo --include=*.md .",
@@ -472,6 +472,25 @@ PROSE_DENY = [
     "for f in nomatch/*.md; do cat $f; done",        # no match proves nothing
     "for f in docs/*.md; do cat ${f%.md}.py; done",
 ]
+
+
+# Refused since the guard's first version, let through by the first draft of the prose rule, which took every
+# extension it didn't know for prose.
+UNLISTED_SOURCE = ["sql", "cs", "pyi", "vue", "svelte", "ipynb", "tf", "scala", "hs", "jl", "ex", "erl", "dart", "zig",
+                   "nim", "html", "css", "proto", "graphql", "cc", "zsh"]
+PROSE_EXTS = ["md", "markdown", "rst", "adoc", "org", "txt", "text", "log", "csv", "tsv", "json", "jsonl", "ndjson",
+              "yml", "yaml", "toml", "ini", "cfg", "conf", "lock", "patch", "diff"]
+
+
+@pytest.mark.parametrize("ext", UNLISTED_SOURCE)
+def test_filter_on_an_unlisted_extension_denied(glob_repo, ext):
+    assert _run(f"grep -rn foo --include=*.{ext} .", glob_repo) is True
+    assert _run(f"grep -rn foo --include=*.md --include='*.{ext}' .", glob_repo) is True
+
+
+@pytest.mark.parametrize("ext", PROSE_EXTS)
+def test_filter_on_a_prose_extension_allowed(glob_repo, ext):
+    assert _run(f"grep -rn foo --include=*.{ext} .", glob_repo) is False
 
 
 @pytest.mark.parametrize("cmd", PROSE_ALLOW)
