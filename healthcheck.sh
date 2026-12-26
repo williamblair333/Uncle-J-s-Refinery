@@ -1806,6 +1806,24 @@ check_cron_catchup() {
     fi
 }
 
+# ----- state folders: a log or folder that grows and that no rotation rule covers -----
+# The tests see the names the code spells out; this looks at the disk, so a name built at run time is seen too.
+check_state_uncovered() {
+    step "state folders — big files no rotation rule covers"
+    local out rc=0 count
+    out=$(python3 "$REPO_ROOT/scripts/rotate_state.py" --uncovered 2>&1) || rc=$?
+    if [ "$rc" -ne 0 ]; then
+        warn "state folders: the size report failed: $(tail -n 1 <<< "$out")"
+        hint "see it all: python3 $REPO_ROOT/scripts/rotate_state.py --uncovered"
+    elif [ -n "$out" ]; then
+        count=$(wc -l <<< "$out")
+        warn "state folders: $count big and not covered by a rule: $(head -n 3 <<< "$out" | paste -sd ';')"
+        hint "add a rule, or '# exempt <path>: <reason>', to config/state-rotation.txt; full list: python3 $REPO_ROOT/scripts/rotate_state.py --uncovered"
+    else
+        ok "state folders: every big file has a rotation rule or a written exemption"
+    fi
+}
+
 # ----- 125B revisit: a reminder, not a health problem (2026-11-04) -----------------
 # Silent until the machine has >= 120 GiB RAM; then one warning naming
 # docs/research-later.md. Warn, never fail: the script always exits 0 and is
@@ -2068,6 +2086,7 @@ check_host_drift
 check_login_path
 check_tmp_space
 check_docker_networks
+check_state_uncovered
 check_hook_switches
 if [ "$MODE" = "full" ]; then
     check_verify

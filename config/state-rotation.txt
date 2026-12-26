@@ -39,6 +39,11 @@ jsonl state/agy-denials.jsonl 5M 6
 # exempt state/telegram-history.jsonl: tg_history.py trims it to 2000 lines itself
 # exempt state/self-check-outcomes.jsonl: self_check_outcomes.py rewrites it keeping 35 days
 # exempt state/recall-history.jsonl: one short line per bench run (7 lines in all by 2026-12-25)
+# Folders and one-off files (2026-12-26), found by `rotate_state.py --uncovered`, which the healthcheck runs. A path
+# ending in "/" exempts the whole folder; without it, the file and the names its own writer rotates it to.
+# exempt state/wheelhouse/: the offline package copies; each build keeps the new one and one older
+# exempt state/hook-bench-export*/: bench input exported by hand, not appended to
+# exempt state/agent-chat/: the archived chat room and its bench runs, kept as a record
 # Reviewed 2026-12-25: each writer opens, appends one line and closes, and nothing in the repo reads the feed back.
 jsonl ~/.claude/state/ask-gate.jsonl 5M 6
 jsonl ~/.claude/state/chance-check.jsonl 5M 6

@@ -5,6 +5,7 @@ import argparse
 from contextlib import contextmanager
 from datetime import datetime, timedelta
 import fcntl
+import fnmatch
 import glob
 import gzip
 import os
@@ -261,12 +262,91 @@ class Rotation:
         return int(self.failed)
 
 
+BIG_FILE = 1024**2
+BIG_FOLDER = 50 * 1024**2
+ARCHIVE = r"\.[0-9]{8}(?:-[0-9]{6})?\.gz|\.rotating"
+
+
+def uncovered(root, home, config):
+    """Big files and folders under state/ and ~/.claude/state that no rule rotates and no exemption names.
+
+    The tests see the names the code spells out. This looks at what is on the disk, so it also finds a log whose
+    name is built at run time. Returns (findings as (bytes, path), errors). It changes nothing.
+    """
+    def absolute(pattern):
+        return str(home / pattern[2:] if pattern.startswith("~/") else root / pattern)
+
+    rules, exempt, errors = [], [], []
+    for line in config.read_text(encoding="utf-8").splitlines():
+        if match := re.fullmatch(r"#\s*exempt\s+(\S+):\s*\S.*", line.strip()):
+            exempt.append((absolute(match[1]), match[1].endswith("/")))
+        elif fields := line.partition("#")[0].split():
+            try:
+                kind, pattern, _, _ = parse_rule(fields)
+            except ValueError:
+                continue  # the nightly run reports a bad line; what it meant to cover shows up here
+            rules.append((kind, absolute(pattern)))
+
+    def is_exempt(path, folder):
+        # "name/" exempts a folder; "name" exempts a file and what its writer rotates it to (name.1, name.20261225).
+        if folder:
+            return any(whole and fnmatch.fnmatchcase(path, pattern) for pattern, whole in exempt)
+        return any(fnmatch.fnmatchcase(path, pattern) or fnmatch.fnmatchcase(path, pattern + ".*")
+                   for pattern, _ in exempt)
+
+    def is_ruled(path):
+        stem = re.sub(f"(?:{ARCHIVE})$", "", path)
+        for kind, pattern in rules:
+            target = os.path.dirname(path) if kind == "dir" else stem
+            # The rotation's own glob never lets * cross a "/", so a rule doesn't cover deeper folders.
+            if target.count("/") == pattern.count("/") and fnmatch.fnmatchcase(target, pattern):
+                return True
+        return False
+
+    found = []
+    for top in (root / "state", home / ".claude/state"):
+        totals = {}
+        if not top.is_dir():
+            continue
+        for folder, subfolders, names in os.walk(top, onerror=errors.append):
+            subfolders[:] = [name for name in subfolders if not is_exempt(os.path.join(folder, name), True)]
+            for name in names:
+                path = os.path.join(folder, name)
+                try:
+                    info = os.lstat(path)
+                except FileNotFoundError:
+                    continue  # rotated or deleted since the listing
+                except OSError as exc:
+                    errors.append(exc)
+                    continue
+                if not stat.S_ISREG(info.st_mode) or is_ruled(path) or is_exempt(path, False):
+                    continue
+                if info.st_size > BIG_FILE:
+                    found.append((info.st_size, path))
+                elif folder != str(top):
+                    first = top / Path(folder).relative_to(top).parts[0]
+                    totals[first] = totals.get(first, 0) + info.st_size
+        found += [(size, f"{path}/") for path, size in totals.items() if size > BIG_FOLDER]
+    return sorted(found, reverse=True), errors
+
+
+def print_uncovered(root, home, config):
+    found, errors = uncovered(root, home, config)
+    for size, path in found:
+        print(f"{size / 1024**2:.1f} MB {path if path.isprintable() else ascii(path)}")
+    for exc in errors:
+        print(f"error: {exc}", file=sys.stderr)
+    return int(bool(errors))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--check", action="store_true", help="preview changes")
     modes.add_argument("--print-cron", action="store_true", help="print the daily cron entry")
     modes.add_argument("--install-cron", action="store_true", help="add the daily cron entry once")
+    modes.add_argument("--uncovered", action="store_true",
+                       help="list big files and folders that no rule or exemption covers; changes nothing")
     args = parser.parse_args()
     try:
         root = Path(os.environ.get("QF_ROT_ROOT") or Path(__file__).resolve().parents[1]).resolve()
@@ -274,11 +354,13 @@ def main():
             print(cron_line(root))
         elif args.install_cron:
             install_cron(cron_line(root))
-        elif not args.check and is_off(TAG, root):
+        elif not (args.check or args.uncovered) and is_off(TAG, root):
             print(f"switched off by state/disabled-features ({TAG})")
         else:
             home = Path(os.environ.get("QF_ROT_HOME") or Path.home()).resolve()
             config = Path(os.environ.get("QF_ROT_CONFIG") or root / "config/state-rotation.txt")
+            if args.uncovered:
+                return print_uncovered(root, home, config)
             lock = root / "state/.rotate.lock"
             with rotation_lock(lock, args.check) as acquired:
                 if acquired:
