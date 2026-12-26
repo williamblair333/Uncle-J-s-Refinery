@@ -1928,6 +1928,9 @@ try:
                 why = entry["error"] or "no reason recorded"
                 since = str(entry["since"])[:10]
                 print(f"{name}: listed in config/hosts.txt, no answer since tracking began on {since} ({why}); fix SSH to it or remove the name")
+            elif entry.get("same_as"):
+                same = entry["same_as"]
+                print(f"{name}: SSH to this name reaches {same}, which config/hosts.txt lists too, so {name} itself is not checked; fix its SSH address or remove the name")
 except Exception as e:
     print(f"state/host-collect.json: unreadable ({e})")
 ' "$REPO_ROOT/state/host-collect.json" 2>/dev/null)

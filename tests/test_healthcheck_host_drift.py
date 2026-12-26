@@ -7,6 +7,8 @@ import re
 import subprocess
 from pathlib import Path
 
+import pytest
+
 _REPO = Path(__file__).resolve().parent.parent
 _STUBS = 'step() { :; }\nok() { echo "OK $*"; }\nwarn() { echo "WARN $*"; }\nna() { echo "NA $*"; }\n'
 
@@ -70,3 +72,22 @@ def test_listed_host_that_never_reported_warns(tmp_path, monkeypatch):
 
 def test_unreadable_collect_status_warns(tmp_path):
     assert "WARN state/host-collect.json: unreadable" in _run(tmp_path, _report(), "{broken")
+
+
+@pytest.mark.parametrize("hosts", ["h1\nnick\n", "nick\nh1\n"])
+def test_two_listed_names_for_one_machine_warn_about_the_wrong_one(tmp_path, monkeypatch, hosts):
+    # tc-vmh-03's SSH address led to tc-vmh-02, and both counted as reached (2026-12-26).
+    import sys
+    monkeypatch.syspath_prepend(str(_REPO / "scripts"))
+    sys.modules.pop("host_report", None)
+    import host_report
+    root = tmp_path / "collector"
+    (root / "config").mkdir(parents=True)
+    (root / "config/hosts.txt").write_text(hosts)
+    monkeypatch.setattr(host_report, "read_remote",
+                        lambda name: json.dumps(_report(head="abc1234", branch="main")).encode())
+    host_report.collect_hosts(root, "local")
+    out = _run(tmp_path / "health", _report(), (root / "state/host-collect.json").read_text()).splitlines()
+    assert out[0].startswith("OK h1:")
+    assert out[1:] == ["WARN nick: SSH to this name reaches h1, which config/hosts.txt lists too, so nick itself "
+                       "is not checked; fix its SSH address or remove the name"]

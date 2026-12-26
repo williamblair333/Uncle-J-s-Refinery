@@ -221,6 +221,7 @@ print(json.dumps(dict(data, unknown="ignore")))
     assert sorted(status) == sorted(["peer", "alias", "lost", "slow", "junk", "big", "bad", "self", "boolean", "old"])
     assert {name for name, entry in status.items() if entry["last_ok"]} == {"peer", "alias"}
     assert status["lost"]["error"] == "SSH connection failed (exit 255)"
+    assert {name: entry["same_as"] for name, entry in status.items() if "same_as" in entry} == {"alias": "peer"}
 
 
 def test_collect_status_keeps_last_success_and_drops_removed_hosts(host_report, tmp_path, monkeypatch):
