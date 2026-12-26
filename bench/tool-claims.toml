@@ -461,3 +461,181 @@ says = "Only `absent` says the value isn't there; `degraded` means the scan coul
 package = "jdatamunch_mcp"
 file = "verdict.py"
 code = ['^    elif result_count == 0 and index_changed:$[\s\S]+?^        state = STATE_DEGRADED$[\s\S]+?^    elif result_count == 0:\n        state = STATE_ABSENT$']
+
+# --- docs/ROUTING-REFERENCE.md: references, safety verdicts, risk (2026-12-26) ---
+
+[[fact]]
+id = "ref-delete-unsettled-never-terminal"
+doc = "docs/ROUTING-REFERENCE.md"
+says = "The stop rule treats `dynamic_import_boundary`, `corpus_inadequate` and `name_not_searchable` as **never terminal**."
+package = "jcodemunch_mcp"
+file = "tools/_stop_rule.py"
+code = ['^_UNSETTLED = \{[\s\S]{0,1800}"corpus_inadequate": "corpus_gap",[\s\S]{0,300}"name_not_searchable": "name_gap",[\s\S]{0,300}"dynamic_import_boundary": "dynamic_gap",', '^    if verdict in unsettled:\n[\s\S]{0,700}return \{"terminal": False, "would_change_verdict": gaps\}$']
+
+[[fact]]
+id = "ref-delete-dynamic-boundary"
+doc = "docs/ROUTING-REFERENCE.md"
+says = "`check_delete_safe` returns the same verdict in place of `safe_to_delete`, `internal_only` or `test_coverage_only`."
+package = "jcodemunch_mcp"
+file = "tools/check_delete_safe.py"
+code = ['^    if reaching and verdict in \(\n\s+"safe_to_delete", "internal_only", "test_coverage_only",[^)]*\):\n\s+if verdict not in \("name_not_searchable", "file_import_only"\):\n\s+verdict = "dynamic_import_boundary"$']
+
+[[fact]]
+id = "ref-edit-dynamic-boundary"
+doc = "docs/ROUTING-REFERENCE.md"
+says = "`check_edit_safe` returns **`dynamic_import_boundary`** in place of `safe_to_edit` when an `importlib`-style load by a computed name can reach the file."
+package = "jcodemunch_mcp"
+file = "tools/check_edit_safe.py"
+code = ['^    if verdict in \("safe_to_edit"[^)]*\) and dynamic_block:\n\s+if verdict == "safe_to_edit":\n\s+verdict = "dynamic_import_boundary"$']
+
+[[fact]]
+id = "ref-name-not-searchable-gaps"
+doc = "docs/ROUTING-REFERENCE.md"
+says = "`name_not_searchable` keeps its name but now carries the dynamic-import and re-index blockers and gaps that used to be dropped"
+package = "jcodemunch_mcp"
+file = "tools/check_delete_safe.py"
+code = ['^    if reaching and verdict in \([\s\S]{0,300}"name_not_searchable",', '^        if verdict not in \("name_not_searchable", "file_import_only"\):$', '^            "action": "re-index this repo",$']
+
+[[fact]]
+id = "ref-delete-scans-all-files"
+doc = "docs/ROUTING-REFERENCE.md"
+says = "`check_delete_safe` now scans **every** file for references, not the 20-file `check_references` page"
+package = "jcodemunch_mcp"
+file = "tools/check_delete_safe.py"
+code = ['^            max_content_results=max\(1, len\(index\.source_files\)\),$']
+
+[[fact]]
+id = "ref-unicode-reference-matching"
+doc = "docs/ROUTING-REFERENCE.md"
+says = "`check_references` compares NFKC-folded text with Unicode escapes decoded"
+package = "jcodemunch_mcp"
+file = "tools/check_references.py"
+code = ['^        text = _decode_escapes\(text\)$', '^    return unicodedata\.normalize\("NFKC", text\)\.lower\(\)$']
+
+[[fact]]
+id = "ref-root-tests-omitted-from-dead-code"
+doc = "docs/ROUTING-REFERENCE.md"
+says = "Files under a root `tests/` stop showing up as dead code"
+package = "jcodemunch_mcp"
+file = "tools/find_dead_code.py"
+code = ['^        if not include_tests and _is_test_file\(f\):$']
+
+[[fact]]
+id = "ref-endpoint-composes-impact"
+doc = "docs/ROUTING-REFERENCE.md"
+says = "handler + importers + callers + rendered templates"
+package = "jcodemunch_mcp"
+file = "tools/get_endpoint_impact.py"
+code = ['^    br = get_blast_radius\(', '^        "callers": br\.get\("callers", \[\]\),$', '^        "rendered_views": views,$']
+
+[[fact]]
+id = "ref-near-miss-not-auto-selected"
+doc = "docs/ROUTING-REFERENCE.md"
+says = "It never picks one for you."
+package = "jcodemunch_mcp"
+file = "retrieval/verdict.py"
+code = ['^    return \{\n        "error": \(\n(?:[^\n]*\n){2,3}        \),\n        "near_miss_ids": shown,$']
+
+[[fact]]
+id = "ref-churn-missing-target-error"
+doc = "docs/ROUTING-REFERENCE.md"
+says = "Check for `error` before reading `commits`."
+package = "jcodemunch_mcp"
+file = "tools/get_churn_rate.py"
+code = ['^        and not os\.path\.exists\(os\.path\.join\(cwd, file_path\)\)\n    \):\n        return \{\n            "error": \($']
+
+[[fact]]
+id = "ref-history-null-unknown"
+doc = "docs/ROUTING-REFERENCE.md"
+says = "`complete: null` is \"could not establish\", never \"fine\"."
+package = "jcodemunch_mcp"
+file = "tools/_git_history.py"
+code = ['^        return _result\(None, None, None, window_days, "shallow_state_unknown"\)$', '^    return coverage\.get\("complete"\) is True$']
+
+[[fact]]
+id = "ref-dead-code-default-refusal"
+doc = "docs/ROUTING-REFERENCE.md"
+says = "the default call returns an EMPTY list"
+package = "jcodemunch_mcp"
+file = "tools/find_dead_code.py"
+code = ['^    min_confidence: float = 0\.8,$', '^            min\(corpus_ceiling, UNPROVEN_CEILING\)$', '^        if capped < min_confidence:$']
+
+[[fact]]
+id = "ref-dead-code-capped-confidence-fields"
+doc = "docs/ROUTING-REFERENCE.md"
+says = "Clamped entries carry BOTH numbers — `uncapped_confidence` and `confidence_capped_by`"
+package = "jcodemunch_mcp"
+file = "tools/find_dead_code.py"
+code = ['^            entry\["uncapped_confidence"\] = confidence$', '^            entry\["confidence_capped_by"\] = \($']
+
+[[fact]]
+id = "ref-runtime-enumeration-reachability"
+doc = "docs/ROUTING-REFERENCE.md"
+says = "Runtime package enumeration counts as reachability"
+package = "jcodemunch_mcp"
+file = "tools/find_dead_code.py"
+code = ['^    live_roots\.update\(f for f in dynamic\.roots if f in source_files\)$', '^        if f in live_roots or f in package_live:\n            continue$']
+
+[[fact]]
+id = "ref-tectonic-withheld-signal"
+doc = "docs/ROUTING-REFERENCE.md"
+says = "When the window is not covered the signal is withheld and NAMED, in a new body-level **`signals_withheld`** key (present only when non-empty)"
+package = "jcodemunch_mcp"
+file = "tools/get_tectonic_map.py"
+code = ['^        \*\*\(\{"signals_withheld": signals_withheld\} if signals_withheld else \{\}\),$']
+
+[[fact]]
+id = "ref-architecture-bytes-null"
+doc = "docs/ROUTING-REFERENCE.md"
+says = "the field is `null` — never `0.0` — when no file has trustworthy byte offsets"
+package = "jcodemunch_mcp"
+file = "tools/get_architecture_metrics.py"
+code = ['^            "bytes_per_file": _gini\(\[byte_mass\[f\] for f in byte_files\]\) if byte_files else None,$', '^        "bytes_files_measured": len\(byte_files\),$']
+
+[[fact]]
+id = "ref-rename-safe-none"
+doc = "docs/ROUTING-REFERENCE.md"
+says = "**`check_rename_safe.safe` can now be `None`.**"
+package = "jcodemunch_mcp"
+file = "tools/check_rename_safe.py"
+code = ['^    safe = False if conflicts else \(None if unresolvable else True\)$', '^        "safe": safe,$']
+
+[[fact]]
+id = "ref-rename-unresolvable"
+doc = "docs/ROUTING-REFERENCE.md"
+says = "`unresolvable` says why."
+package = "jcodemunch_mcp"
+file = "tools/check_rename_safe.py"
+code = ['^        result\["unresolvable"\] = unresolvable$']
+
+[[fact]]
+id = "ref-edit-boundary-confidence"
+doc = "docs/ROUTING-REFERENCE.md"
+says = "Confidence is capped at 0.6."
+package = "jcodemunch_mcp"
+file = "tools/check_edit_safe.py"
+code = ['^    _scale\["dynamic_import_boundary"\] = min\(UNPROVEN_CEILING, _scale\["untested"\]\)$']
+
+[[fact]]
+id = "ref-unproven-ceiling"
+doc = "docs/ROUTING-REFERENCE.md"
+says = "Confidence is capped at 0.6."
+package = "jcodemunch_mcp"
+file = "tools/_corpus_adequacy.py"
+code = ['^UNPROVEN_CEILING = 0\.6$']
+
+[[fact]]
+id = "ref-edit-loader-count"
+doc = "docs/ROUTING-REFERENCE.md"
+says = "`dynamic_loader_count` still counts them."
+package = "jcodemunch_mcp"
+file = "tools/check_edit_safe.py"
+code = ['^            "dynamic_loader_count": int\(\(dynamic_block or \{\}\)\.get\("files_total", 0\) or 0\),$', '^    blockers_out = blockers\[:5\]$']
+
+[[fact]]
+id = "ref-delete-boundary-outranks"
+doc = "docs/ROUTING-REFERENCE.md"
+says = "It outranks `corpus_inadequate`."
+package = "jcodemunch_mcp"
+file = "tools/check_delete_safe.py"
+code = ['^        if verdict not in \("dynamic_import_boundary",[^)]*\):\n            verdict = "corpus_inadequate"$']

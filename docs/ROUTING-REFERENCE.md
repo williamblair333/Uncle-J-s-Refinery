@@ -358,8 +358,9 @@ tools can answer structurally.
     diffing the 8e7c558 and c7dfcbf checkouts: `tools/check_edit_safe.py`,
     `tools/check_delete_safe.py`, `tools/check_rename_safe.py`, `tools/_stop_rule.py`).
     - `check_edit_safe` returns **`dynamic_import_boundary`** in place of `safe_to_edit` when an
-      `importlib`-style load by a computed name can reach the file. Confidence is capped at 0.6,
-      and the loaders are named in a blocker and in `dynamic_loader_count`.
+      `importlib`-style load by a computed name can reach the file. Confidence is capped at 0.6.
+      A blocker names the loaders, unless five more severe ones push it out; `dynamic_loader_count`
+      still counts them.
     - `check_delete_safe` returns the same verdict in place of `safe_to_delete`,
       `internal_only` or `test_coverage_only`. It outranks `corpus_inadequate`.
     - The stop rule treats `dynamic_import_boundary`, `corpus_inadequate` and
