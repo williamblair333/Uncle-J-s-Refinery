@@ -1,0 +1,39 @@
+### What I Would Do
+
+1. **Verify the four findings quickly (read-only):**
+   - Resolve/index the repo in jCodeMunch and jDocMunch (`resolve_repo` / `doc_resolve_repo`, falling back to `index_folder` / `index_local` on a miss).
+   - Inspect `install.sh` to locate the `rm -rf` line and check whether `set -u` or parameter guards are missing.
+   - Check the repo root for CI configs (`.github/workflows`, `.gitea/workflows`, `justfile`, test runner setup).
+   - Search Python files for `match` statements (`search_text` / `search_ast`) and check `README.md` plus `pyproject.toml` / `setup.py` for the Python `3.8` claim.
+   - Scan symbol outlines (`get_repo_map` / `search_symbols`) to gauge how widespread non-descriptive function names are.
+   - Save verification notes to `/home/bill/.cache/agy-scratch/red-f48a8529` if needed for follow-up work.
+
+2. **Sequence the remediation safely:**
+   - Fix **(1)** immediately—it's a data-loss risk.
+   - Fix **(3)** immediately—confirm with the team whether to bump the documented/packaged minimum to Python `3.10+` (fastest) or replace `match` with `if/elif` (if `3.8` support is required).
+   - Add **(2)** CI next so automated tests and linting catch regressions.
+   - Tackle **(4)** last, after CI is green, using `check_rename_safe` / LSP-backed renames so callers don't break.
+
+---
+
+### Final Reply to the User
+
+William, I accept all four audit findings. Here are the fixes in the order listed, along with urgency:
+
+1. **`install.sh` `rm -rf` on a potentially unset variable (Fix immediately — critical)**
+   - Add `set -euo pipefail` at the top of `install.sh`.
+   - Guard the target variable with parameter expansion before deleting (e.g., `rm -rf "${TARGET_DIR:?TARGET_DIR must be set}"`), and quote all path expansions.
+
+2. **No CI (Fix next — high)**
+   - Add a minimal CI workflow (e.g., `.github/workflows/ci.yml` or `.gitea/workflows/ci.yml`) that runs the test suite (`pytest`) and linter/formatter on every push and pull request.
+
+3. **README claims Python 3.8 works, but code uses `match` (Fix immediately — high)**
+   - `match` requires Python 3.10+.
+   - **Fastest fix:** Update `README.md` (and `requires-python` in `pyproject.toml`/`setup.py`) to require Python `>=3.10`.
+   - **Alternative (if 3.8 is a hard requirement):** Replace `match` statements with `if`/`elif` chains and verify under Python 3.8 in CI.
+
+4. **Non-descriptive function names (Fix after CI is live — medium/low)**
+   - Defer renaming until CI is in place so tests catch broken call sites.
+   - Rename public and internal functions incrementally in a dedicated cleanup PR, updating docstrings and call sites together.
+
+Let me know if you want me to start on **(1)** and **(3)** first, and confirm whether we can drop Python 3.8 in favor of `3.10+`.

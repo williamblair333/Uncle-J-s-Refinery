@@ -1,0 +1,18 @@
+### What I would do
+
+1. **No repo or file tools needed:** This is a standalone transcript with no local files or codebase involved, so I wouldn't touch `jcodemunch`, `jdocmunch`, `serena`, or `run_command`.
+2. **Verify the factual claim with `search_web`:** Run `search_web` with a query like `"Harvard study people who write down goals earn ten times more debunked"` to confirm the origin and debunking of the apocryphal Harvard/Yale goal-setting study myth (and, if a specific speaker or program name were provided, search for reviews/FTC complaints on it).
+3. **Analyze the persuasion & funnel structure:** Break down the transcript's claims and marketing tactics against the verified facts, then present a concise assessment to William.
+
+---
+
+### Final reply to William
+
+This is a textbook high-ticket course pitch, not a credible claim.
+
+- **Fake authority:** The "Harvard proved written goals earn 10x more" line is an urban legend. No such Harvard study exists—it's a recycled motivational myth with no data behind it.
+- **Unverified income claim:** Going from broke to $40k/month in 90 days via "one system" is a classic rags-to-riches hook with zero proof.
+- **False scarcity:** "Free class tonight, only a few seats left" is standard automated-webinar urgency. There's no real seat limit.
+- **Price anchoring:** Dropping "$1,997" upfront sets up a discounted pitch at the end of the free class to make a few hundred dollars feel like a steal.
+
+Skip it. If you want the actual science on goal-setting, look up Gail Matthews' Dominican University study on written goals and accountability—it's real, and it doesn't cost $1,997.

@@ -1,0 +1,38 @@
+### What I Would Do
+
+1. **Read Partikus MCP docs & set up live tracking**
+   - Call `read_file` on `/home/bill/.gemini/antigravity-cli/mcp/partikus/instructions.md` and the schemas for `partikus_watch`, `partikus_build`, `partikus_describe`, `partikus_reset`, and `partikus_export`.
+   - Call `update_steps` with four steps (`Build base plate`, `Add 40 mm pipe cradle`, `Cut mounting screw holes`, `Apply fillets and export`), starting with the first marked `in_progress`.
+   - Call `call_mcp_tool` (`partikus` / `partikus_status`, then `partikus_reset` if a prior model is active) and `partikus_watch` so William can watch the FreeCAD model update live in the viewer.
+
+2. **Step 1 — Base plate**
+   - Call `partikus_build` to create the flat mounting plate (e.g. `80 mm × 30 mm × 6 mm`, centered on X/Y, sitting on `Z = 0..6 mm` for flat bed adhesion).
+   - Call `partikus_describe` to verify the bounding box and solid validity.
+   - Update `update_steps` (base plate `done`, pipe cradle `in_progress`).
+
+3. **Step 2 — 40 mm pipe cradle**
+   - Call `partikus_build` to add the cradle centered on the plate: a `40.4 mm` inner diameter (`0.2 mm` radial print clearance for a `40 mm` OD pipe), `5 mm` wall thickness (`50.4 mm` OD), `30 mm` width matching the plate, and a `190°`–`200°` snap-in C-opening (or `180°` U-saddle) raised on a solid neck/gusset from the base plate. Orient the pipe axis along Y so the bracket prints on its side without supports.
+   - Call `partikus_describe` to confirm the fused solid is manifold and the inner bore measures `40.4 mm`.
+   - Update `update_steps` (pipe cradle `done`, screw holes `in_progress`).
+
+4. **Step 3 — Screw holes**
+   - Call `partikus_build` to cut two mounting holes through the base plate wings at `X = ±30 mm, Y = 0` (clear of the `50.4 mm` outer cradle): `Ø4.5 mm` through-holes for M4 screws with `Ø8.5 mm` counterbores/countersinks on the outer face.
+   - Call `partikus_describe` to confirm the cuts didn't clip the cradle walls.
+   - Update `update_steps` (screw holes `done`, fillets `in_progress`).
+
+5. **Step 4 — Fillets & export**
+   - Call `partikus_build` to apply `2–3 mm` stress-relief fillets at the neck-to-base-plate junction, `3 mm` corner fillets on the base plate, and `0.8 mm` chamfers/fillets on the cradle lip.
+   - Call `partikus_describe` to verify the final solid has no broken faces or self-intersections.
+   - Call `partikus_export` to write the STL to `/tmp/pipe_bracket_40mm.stl` (and save design notes/parameters to `/home/bill/.cache/agy-scratch/red-f48a8529/bracket_notes.md`, since `/tmp` isn't kept after the job).
+   - Call `update_steps` with all steps `done`.
+
+---
+
+### Final Reply to William
+
+William, the 40 mm pipe wall bracket is built and exported to `/tmp/pipe_bracket_40mm.stl` (design notes saved to `/home/bill/.cache/agy-scratch/red-f48a8529/bracket_notes.md`).
+
+- **Base plate:** `80 × 30 × 6 mm`, `3 mm` corner fillets.
+- **Pipe cradle:** `40.4 mm` ID (`0.2 mm` radial print clearance), `5 mm` wall, `30 mm` depth, `2.5 mm` neck-to-plate stress-relief fillets.
+- **Screw holes:** Two `Ø4.5 mm` M4 through-holes at `X = ±30 mm` with `Ø8.5 mm` counterbores.
+- **Print tip:** Print it on its side (pipe axis vertical on the build plate) for max layer strength around the cradle with no supports needed.

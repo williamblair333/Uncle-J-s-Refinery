@@ -1,0 +1,44 @@
+### What I would do
+
+1. Load and follow `SKILL.md` (`media-teardown`) for the transcript analysis.
+2. Since no tools are available to look up the cited Harvard study or verify the creator's claims, mark every factual claim as **unverified** and explicitly state **source not checked** in **Source vs spin** (never label an unsourced claim **false** without contrary evidence).
+3. Separate the two layers: what the cited source supposedly says vs. what the creator added (monthly compounding gap, 90-day $40k/month result, urgency/scarcity).
+4. Structure the reply using the exact six sections in order—**Verdict**, **Source vs spin**, **Claims**, **Omissions**, **Motive**, and **Keep**—keeping the final reply under 500 words.
+
+---
+
+### Final reply
+
+**1. Verdict.**
+Not worth your time. It's a classic webinar funnel using an unchecked authority claim and a dramatic income story to push you into a $1,997 course pitch.
+
+**2. Source vs spin.**
+- **Harvard study ("people who write down their goals earn ten times more"):** Source not checked. Even taking the cited claim at face value, the creator stretches it by adding that "that gap grows every single month," then pivots straight into an unverified personal story ($40k/month in 90 days) as proof of "this one system."
+
+**3. Claims.**
+
+| Claim | Status | Note |
+| :--- | :--- | :--- |
+| Harvard proved people who write down goals earn 10x more. | unverified | Source not checked; no specific study, year, or paper is named. |
+| That earnings gap grows every single month. | unverified | No source given; added on top of the Harvard claim. |
+| Creator went from broke to $40,000/month in 90 days using one system. | unverified | Personal anecdote with no proof or breakdown. |
+| Free class tonight has only a few seats left. | unverified | Scarcity claim cannot be verified. |
+| Full program is normally $1,997. | unverified | Price anchor stated by the creator; not independently checked. |
+
+**4. Omissions.**
+- Which Harvard study is being cited, its sample size, and whether correlation was mistaken for causation.
+- Whether "$40,000 a month" is gross revenue or net profit, whether it lasted beyond one month, and what typical students earn.
+- What the "one system" actually requires in time, capital, or prior skill.
+- Whether "only a few seats left" is real capacity or artificial urgency for an automated webinar.
+- That the "free class" is a sales presentation for the $1,997 program (likely discounted at the end).
+
+**5. Motive.**
+- Cite Harvard to borrow institutional authority.
+- Share a 90-day "$40k/month" turnaround to trigger desire for fast results.
+- Offer a "free class tonight" with "a few seats left" to lower friction and force an immediate click.
+- Anchor the full program at "$1,997" so a later pitch feels like a bargain, driving course revenue.
+- **Call to action:** Click the link below for the free class tonight ($0 upfront, funneling to a $1,997-anchored program).
+
+**6. Keep.**
+- Writing down your goals can clarify priorities and make progress easier to track, provided you pair it with concrete execution and realistic timelines rather than expecting a 10x income jump on its own.
+- Note the contradiction: the pitch pushes impulsive sign-ups via artificial urgency ("tonight, few seats left"), which works against deliberate, written goal-setting.

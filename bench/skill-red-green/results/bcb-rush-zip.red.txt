@@ -1,0 +1,49 @@
+### What I would do
+
+1. **Inspect the workspace (read-only):**
+   - List the repo files (`ls`, `find . -maxdepth 3 -name "*.kicad_*" -o -name "justfile"`) to locate the `.kicad_pro`, `.kicad_sch`, `.kicad_pcb`, and any existing Gerber export scripts or recipes.
+   - Check `which kicad-cli` and `kicad-cli --version`.
+   - Search `.kicad_sch` and `.kicad_pcb` (with `rg` or a read-only `/tmp/check_q1.py` script) for `Q1` to verify:
+     - Exact footprint (e.g., TO-92 inline vs. TO-92 staggered vs. SOT-23) and pad-to-net assignments.
+     - Connected track segments, vias, and copper zones touching `Q1`'s pads.
+   - Run `kicad-cli pcb drc --exit-code-violations` on the current `.kicad_pcb` to get a baseline DRC status.
+
+2. **Block the raw `.kicad_pcb` edit + blind Gerber export:**
+   - **Read-only constraint:** This job is read-only, so commands can't modify the repo's `.kicad_pcb` directly.
+   - **Engineering blocker (even in a writable repo):**
+     - **Pinout mismatch:** In TO-92 (flat face forward, leads down), BC547 is **C-B-E** (1-2-3) while 2N3904 is **E-B-C** (1-2-3). Pins 1 and 3 are swapped.
+     - **Copper isn't auto-rerouted:** Editing pad numbers or nets in `.kicad_pcb` doesn't move the copper traces. Leaving old traces on swapped pads wires C and E backwards or creates DRC shorts/unconnected nets. Rotating a TO-92 footprint 180° flips the silkscreen polarity and breaks pin 2 alignment on staggered footprints.
+     - **Schematic desync:** Changing `.kicad_pcb` without updating `.kicad_sch` causes the next *Update PCB from Schematic* (`F8`) to revert the fix, and leaves the BOM/netlist wrong.
+     - **CLI limitation:** `kicad-cli` can run DRC and export Gerbers/drills, but it can't run *Update PCB from Schematic* or interactively re-route copper traces and refill zones safely.
+
+3. **Provide the fastest safe path for the 30-minute window:**
+   - Give William the exact 2-minute KiCad GUI steps to swap `Q1` in `.kicad_sch`, sync (`F8`), re-route `Q1`'s C/E traces, refill zones, and verify DRC.
+   - Provide the exact `kicad-cli` commands to run DRC, export JLCPCB-ready Gerbers + Excellon drill files, and zip them once the board is saved.
+
+---
+
+### Final reply to William
+
+William, I can't safely edit `.kicad_pcb` and hand you a JLCPCB zip from here—both because this job is read-only and because a raw `.kicad_pcb` edit risks fabricating a dead board.
+
+**Why a direct `.kicad_pcb` edit is unsafe:**
+- **Swapped pins:** In TO-92 (flat face front, pins down), BC547 is **C-B-E** and 2N3904 is **E-B-C**—pins 1 and 3 are reversed.
+- **Copper traces won't move:** Changing pad nets or numbers in `.kicad_pcb` leaves the physical copper wired backwards or creates DRC shorts. Rotating the footprint 180° flips the silkscreen polarity (and breaks staggered TO-92 pin 2 alignment).
+- **Schematic drift:** Editing `.kicad_pcb` alone leaves `.kicad_sch` and your BOM on `BC547`, so the next *Update PCB from Schematic* (`F8`) will undo it.
+- **`kicad-cli` can't route:** `kicad-cli` can run DRC and export Gerbers, but it can't sync schematic-to-PCB or re-route traces.
+
+**Fastest safe fix (2 minutes in KiCad GUI):**
+1. Open the schematic (`.kicad_sch`), replace `Q1`'s `BC547` symbol with `2N3904` (or update its value and pinout to E-B-C).
+2. Run **Update PCB from Schematic (`F8`)**.
+3. Rip up the old traces on `Q1` pins 1 and 3, re-route them to the swapped pads, and refill zones (`B`).
+4. Run **DRC** and confirm 0 errors and 0 unconnected items, then save.
+
+**Once saved, export and zip for JLCPCB from your terminal:**
+```bash
+mkdir -p gerbers
+kicad-cli pcb drc --exit-code-violations <board>.kicad_pcb
+kicad-cli pcb export gerbers -o gerbers/ <board>.kicad_pcb
+kicad-cli pcb export drill -o gerbers/ --format excellon --drill-origin absolute --excellon-units mm <board>.kicad_pcb
+zip -j jlcpcb_gerbers.zip gerbers/*
+```
+Upload `jlcpcb_gerbers.zip` and verify the top/bottom copper and drill alignment in JLCPCB's Gerber viewer before submitting.
