@@ -62,6 +62,18 @@ def _evidence_ok(project: Path, ev: str) -> bool:
     return ("/" in lead or "." in lead) and (project / lead).exists()
 
 
+def _evidence_problem(ev: object) -> str:
+    """What's wrong with evidence _evidence_ok refused: it names something missing, or names nothing."""
+    text = " ".join(ev.split()) if isinstance(ev, str) else ""
+    if not text:
+        return "no evidence given"
+    lead = text.split()[0].strip("`").rstrip(";,:")
+    if lead == "just" or "/" in lead or "." in lead:
+        return f"false claim — evidence {text} not found"
+    short = text if len(text) <= 60 else text[:60].rsplit(" ", 1)[0] + "…"
+    return f'evidence must start with a repo file or `just <recipe>`, then notes; it says "{short}"'
+
+
 def load(project: Path | str) -> dict:
     if yaml is None:
         raise StandardsError("PyYAML is not installed")
@@ -134,7 +146,7 @@ def validate(data: dict, project: Path | str) -> list[str]:
 
                 if not valid_evidence:
                     id_name = item_id if item_id else item_label
-                    problems.append(f"{id_name}: false claim — evidence {ev} not found")
+                    problems.append(f"{id_name}: {_evidence_problem(ev)}")
 
     ideas = data.get("ideas") if isinstance(data, dict) and "ideas" in data else []
     if not isinstance(ideas, list):
