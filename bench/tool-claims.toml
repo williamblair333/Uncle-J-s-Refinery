@@ -182,3 +182,176 @@ says = "`source=\"live\"` proves the source is current"
 package = "jdocmunch_mcp"
 file = "tools/verify_index.py"
 code = ['source: str = "cache"', 'if source == "live":']
+
+# --- docs/ROUTING-REFERENCE.md, most-used tools (2026-12-26) ---
+
+[[fact]]
+id = "ref-signature-cut"
+doc = "docs/ROUTING-REFERENCE.md"
+says = "`search_symbols` cuts `signature` at 200 chars"
+package = "jcodemunch_mcp"
+file = "tools/search_symbols.py"
+code = ['^SIGNATURE_MAX_CHARS = 200$']
+
+[[fact]]
+id = "ref-test-symbol-weight"
+doc = "docs/ROUTING-REFERENCE.md"
+says = "ranking scores test-file symbols ×0.25 unless the query mentions tests, fixtures or mocks"
+package = "jcodemunch_mcp"
+file = "retrieval/scoring.py"
+code = ['^TEST_SYMBOL_WEIGHT = 0\.25$', '"mock", "mocks"', 'return TEST_SYMBOL_WEIGHT if flag else 1\.0']
+
+[[fact]]
+id = "ref-sources-omitted"
+doc = "docs/ROUTING-REFERENCE.md"
+says = "fetch any counted in `sources_omitted`"
+package = "jcodemunch_mcp"
+file = "tools/search_text.py"
+code = ['^    body\["sources_omitted"\] = len\(order\) - len\(sources\)$']
+
+[[fact]]
+id = "ref-source-pruned"
+doc = "docs/ROUTING-REFERENCE.md"
+says = "Pruned items carry `source_pruned`."
+package = "jcodemunch_mcp"
+file = "tools/get_ranked_context.py"
+code = ['^        "source_pruned": True,$', '^            if pr\.is_pruned:\n\s+registry\[sym\[\"id\"\]\] = pr$']
+
+[[fact]]
+id = "ref-content-hits-default"
+doc = "docs/ROUTING-REFERENCE.md"
+says = "capped at `max_content_results` (default 20)"
+package = "jcodemunch_mcp"
+file = "tools/check_references.py"
+code = ['^    max_content_results: int = 20,$', '^    max_content_results = max\(1, min\(max_content_results, 100\)\)$']
+
+[[fact]]
+id = "ref-check-references-every-use"
+doc = "docs/ROUTING-REFERENCE.md"
+says = "`check_references` is **every use** — import sites plus every file whose content mentions it"
+package = "jcodemunch_mcp"
+file = "tools/check_references.py"
+code = ['^    if search_content:$', '^        for file_path in index\.source_files:$']
+
+[[fact]]
+id = "ref-find-references-imports"
+doc = "docs/ROUTING-REFERENCE.md"
+says = "`find_references` is **who imports or re-exports** this identifier"
+package = "jcodemunch_mcp"
+file = "tools/find_references.py"
+code = ['^    inv = _get_import_index\(index\)$', '^    entries = inv\.get\(ident_lower, \[\]\)$']
+
+[[fact]]
+id = "ref-blast-boundary-fields"
+doc = "docs/ROUTING-REFERENCE.md"
+says = "An entry can carry `dynamic_import_boundary` (`files`, `files_total`, `note`)"
+package = "jcodemunch_mcp"
+file = "tools/get_blast_radius.py"
+code = ['^        "reason": "dynamic_import_boundary",\n\s+"files": reaching\[:DYNAMIC_FILES_CAP\],$', '^        "files_total": len\(reaching\),$']
+
+[[fact]]
+id = "ref-blast-unfollowed"
+doc = "docs/ROUTING-REFERENCE.md"
+says = "an empty answer can carry `dynamic_imports_unfollowed`"
+package = "jcodemunch_mcp"
+file = "tools/get_blast_radius.py"
+code = ['^        result\["dynamic_imports_unfollowed"\] = verdict\["dynamic_imports_unfollowed"\]$']
+
+[[fact]]
+id = "ref-untested-repo-wide"
+doc = "docs/ROUTING-REFERENCE.md"
+says = "`get_untested_symbols.untested_count` is repo-wide; the page length is `returned_count`."
+package = "jcodemunch_mcp"
+file = "tools/get_untested_symbols.py"
+code = ['^    untested_count = len\(symbols\)$[\s\S]+^    symbols = symbols\[:max_results\]$[\s\S]+^        "returned_count": len\(symbols\),$']
+
+[[fact]]
+id = "ref-list-repos-workspace"
+doc = "docs/ROUTING-REFERENCE.md"
+says = "`list_repos` lists only indexes in the server's working directory by default"
+package = "jcodemunch_mcp"
+file = "tools/_visibility.py"
+code = ['config\.get\("repo_visibility", WORKSPACE\)', '^    visible = \[r for r in repos if in_workspace\(r, workspace\)\]$']
+
+[[fact]]
+id = "ref-list-repos-hidden"
+doc = "docs/ROUTING-REFERENCE.md"
+says = "A top-level `visibility` block with `hidden_count` means other indexes exist"
+package = "jcodemunch_mcp"
+file = "tools/_visibility.py"
+code = ['^    return visible, \{"mode": WORKSPACE, "hidden_count": hidden, ']
+
+[[fact]]
+id = "ref-resolve-nested-clone"
+doc = "docs/ROUTING-REFERENCE.md"
+says = "`resolve_repo` stops at a nested independent clone"
+package = "jcodemunch_mcp"
+file = "tools/resolve_repo.py"
+code = ['boundary = _independent_repo_between\(p_resolved, sr_path, worktrees=True\)\n\s+if boundary is not None:\n(?:[^\n]*\n){1,5}?\s+continue$']
+
+[[fact]]
+id = "ref-coverage-complete"
+doc = "docs/ROUTING-REFERENCE.md"
+says = "`truncated: false` ≠ everything indexed — read `coverage_complete`"
+package = "jdocmunch_mcp"
+file = "tools/index_local.py"
+code = ['^    block: dict = \{"coverage_complete": not actionable\}$']
+
+[[fact]]
+id = "ref-skipped-path-sample"
+doc = "docs/ROUTING-REFERENCE.md"
+says = "Paths are sampled at 20 per reason: the COUNT is exact, the list is not"
+package = "jdocmunch_mcp"
+file = "tools/index_local.py"
+code = ['^_MAX_SKIPPED_PATHS_PER_REASON = 20$', 'if len\(bucket\) < _MAX_SKIPPED_PATHS_PER_REASON:$']
+
+[[fact]]
+id = "ref-changes-cap"
+doc = "docs/ROUTING-REFERENCE.md"
+says = "up to `CHANGES_CAP` (50) entries"
+package = "jdocmunch_mcp"
+file = "tools/_changes.py"
+code = ['^CHANGES_CAP = 50$', '^        "changes": entries\[:CHANGES_CAP\],$']
+
+[[fact]]
+id = "ref-changes-deleted-last"
+doc = "docs/ROUTING-REFERENCE.md"
+says = "deleted entries drop FIRST — the `deleted` count is the authority"
+package = "jdocmunch_mcp"
+file = "tools/_changes.py"
+code = ['^    undated = \[e for e in entries if e\["mtime"\] is None\]$', '^    return dated \+ undated$']
+
+[[fact]]
+id = "ref-docs-no-embeddings"
+doc = "docs/ROUTING-REFERENCE.md"
+says = "`has_embeddings: false` as"
+package = "jdocmunch_mcp"
+file = "tools/list_repos.py"
+code = ['^        row\["has_embeddings"\] = _has_embeddings\(', 'have no embeddings, so their searches match words only']
+
+[[fact]]
+id = "ref-docs-path-required"
+doc = "docs/ROUTING-REFERENCE.md"
+says = "`path=` (the root folder) is always required"
+package = "jdocmunch_mcp"
+tool = "index_local"
+param = "path"
+required = true
+
+[[fact]]
+id = "ref-rows-are-arrays"
+doc = "docs/ROUTING-REFERENCE.md"
+says = "Rows are arrays (`row_format=\"objects\"` = dicts)"
+package = "jdatamunch_mcp"
+tool = "get_rows"
+param = "row_format"
+default = "arrays"
+
+[[fact]]
+id = "ref-describe-compact"
+doc = "docs/ROUTING-REFERENCE.md"
+says = "profiles: `detail=\"full\"`"
+package = "jdatamunch_mcp"
+tool = "describe_dataset"
+param = "detail"
+default = "compact"
