@@ -1,6 +1,6 @@
 # Incident controls before 2026-12-05
 
-This audit reviewed HANDOFF and CHANGELOG for reported operational failures before 2026-12-05. It records **188 incidents**: **142** have a regression test or gate, **18** concern something since retired, and **28** still have no verified control.
+This audit reviewed HANDOFF and CHANGELOG for reported operational failures before 2026-12-05. It records **188 incidents**: **143** have a regression test or gate, **18** concern something since retired, and **27** still have no verified control.
 
 Rechecked on 2026-12-25: 25 incidents had gained a test that this list didn't mention, and the 15 retired ones were counted as open. Since then more incidents got a test (`tests/test_past_incidents_6.py` and the files numbered after it) or a link to a test that already existed. `tests/test_incident_controls.py` now fails when the totals above don't match the table, when an incident without a control is missing from the list at the end, or when a linked test no longer exists.
 
@@ -49,7 +49,7 @@ Dates use the recorded incident date where available and otherwise the entry dat
 | 2026-11-30 | A delete-guard parameter failed only on dma64. | [2026-11-30 — delegate crash found; agy runs tests in other jails](../../HANDOFF.md#L682) | [`tests/test_delete_guard.py::test_allows_variable_with_literal_suffix_beside_stray_git_dir`](../../tests/test_delete_guard.py#L200) |
 | 2026-11-30 | Nightly upgrades left uv.lock dirty for days, leaving the recorded pin stale. | [2026-11-30 — auto-maintain lands uv.lock by PR](../../HANDOFF.md#L611) | [`tests/test_uv_lock_pr.py::test_open_pushes_only_lock_and_preserves_checkout`](../../tests/test_uv_lock_pr.py#L132) |
 | 2026-11-29 | Credential guard blocked literal /root prose in a Python heredoc. | [2026-11-29 (late night) — agy fallback trouble: William's answers pending](../../HANDOFF.md#L691) | none found |
-| 2026-11-29 | agy marked a review successful despite producing no requested output file. | [2026-11-29 (night) — spore handed off; delegate reset fix](../../HANDOFF.md#L704) | none found |
+| 2026-11-29 | agy marked a review successful despite producing no requested output file. | [2026-11-29 (night) — spore handed off; delegate reset fix](../../HANDOFF.md#L704) | [`tests/test_agy_promised_file.py::test_a_job_that_wrote_no_report_is_not_ok`](../../tests/test_agy_promised_file.py#L28) |
 | 2026-11-29 | Brief lint mistook /etc/modprobe.d and /proc/cmdline in flashcard text for reads. | [2026-11-29 (night) — spore handed off; delegate reset fix](../../HANDOFF.md#L704) | [`tests/test_brief_lint.py::test_paths_in_a_content_fence_are_text_not_read_requests`](../../tests/test_brief_lint.py) and [`tests/test_incident_regressions.py::test_flashcard_paths_are_not_read_requests`](../../tests/test_incident_regressions.py#L13) (fixed by #563) |
 | 2026-11-29 | Workaround scanner flagged ordinary waiting-for-CI reports. | [2026-11-29 (night) — spore handed off; delegate reset fix](../../HANDOFF.md#L704) | [`tests/test_workaround_scan.py::test_v2_no_hit_on_false_positives`](../../tests/test_workaround_scan.py#L159) |
 | 2026-11-29 | A denied read command ended headless agy jobs and advice suggested overbroad permissions. | [2026-11-29 (night) — spore handed off; delegate reset fix](../../HANDOFF.md#L704) | [`tests/test_ask_agy.py::test_a_refused_command_does_not_cost_the_answer`](../../tests/test_ask_agy.py#L376) |
@@ -205,7 +205,6 @@ Dates use the recorded incident date where available and otherwise the entry dat
 - **2026-12-02 · Restored tc-vmh-02 image lost system group ownership, SSH access and parts of the home setup.** Check image group ownership, SSH service availability and login files before releasing the image.
 - **2026-11-30 · CI runner briefly lost access to Ubuntu archives and GitHub.** Probe runner dependency reachability and distinguish infrastructure outages from test failures.
 - **2026-11-29 · Credential guard blocked literal /root prose in a Python heredoc.** Replay the literal heredoc and assert the decision allows it.
-- **2026-11-29 · agy marked a review successful despite producing no requested output file.** Return mock success without the promised artifact and require an incomplete-job error.
 - **2026-11-29 · Brief lint mistook /etc/modprobe.d and /proc/cmdline in flashcard text for reads.** Done: fixed by #563 (content-labelled fences are text); the xfail marker is removed.
 - **2026-11-29 · grep-guard treated an unresolved variable in a caption loop as repo source.** Replay the caption loop from a temp checkout and assert the guard allows the non-source read.
 - **2026-11-29 · Docker exhausted address pools and CI broke at 31 networks.** Check available network capacity on the runner before accepting a job.

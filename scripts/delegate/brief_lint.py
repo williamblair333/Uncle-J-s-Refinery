@@ -151,6 +151,32 @@ def _in_content(prompt: str):
     return lambda at: any(a <= at < b for a, b in spans)
 
 
+# "Write your report to `review/x.md`" at the start of a sentence, or after and/then/also/please.
+_WRITE_TO = re.compile(
+    r"(?:^[ \t]*(?:[-*]|\(?\w{1,3}[.)])?[ \t]*(?:\*\*)?|[.:!?][ \t]+|\b(?:and|then|also|please)[ \t]+)"
+    r"(?:write|save|create)\b(?P<what>[^.\n`\"]{0,60}?)[ \t]`?"
+    r"(?P<path>(?:~|\.{1,2})?/?(?:[\w.@+-]+/)*[\w@+-][\w.@+-]*\.[A-Za-z]{1,5})`?(?=[\s,;:.)]|$)", re.I | re.M)
+_NOT_THE_OUTPUT = re.compile(r"\b(?:from|like|matching|using|in|with|for|than)\b", re.I)
+_PLACEHOLDER = re.compile(r"(?:^|[/_-])(?:[A-Z]{2,}|NN\w*|YYYY\w*)(?=[/_-])|\.git$")
+
+
+def missing_outputs(prompt: str, cwd: str) -> list[str]:
+    """Files the brief asks for that don't exist: call it after an agy or Codex job.
+
+    2026-11-29: a review came back ok though it had only echoed the brief and written no report.
+    """
+    in_content = _in_content(prompt)
+    missing = {}
+    for m in _WRITE_TO.finditer(prompt):
+        raw = m.group("path")
+        if (in_content(m.start()) or _negated(prompt, m.start("path")) or _NOT_THE_OUTPUT.search(m.group("what"))
+                or _PLACEHOLDER.search(raw)):
+            continue
+        if not os.path.exists(os.path.join(cwd, os.path.expanduser(raw))):
+            missing[raw] = True
+    return list(missing)
+
+
 def _asks_to_read(prompt: str, start: int) -> bool:
     """Does the sentence before the path, or the line that introduces its list, say to read it?"""
     if prompt[max(0, start - 2):start] == "#!":

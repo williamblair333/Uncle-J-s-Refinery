@@ -1078,6 +1078,17 @@ def test_codex_cmd_read_only_by_default_prompt_on_stdin():
     assert cmd[cmd.index("--sandbox") + 1] == "workspace-write" and cmd[cmd.index("-m") + 1] == "gpt-x"
 
 
+@pytest.mark.parametrize("edits,wrote,error", [(True, False, "missing_output"), (True, True, None),
+                                               (False, False, None)])
+def test_codex_edit_job_must_leave_the_file_it_was_asked_for(tmp_path, codex, edits, wrote, error):
+    _, runner = codex
+    if wrote:
+        (tmp_path / "report.md").write_text("x")
+    out = d.run_codex("Write your report to report.md.", cwd=str(tmp_path), edits=edits, run=runner(Proc(CODEX_OK)))
+    assert out.get("error") == error and out["ok"] is (error is None)
+    assert out["response"] == "answer"
+
+
 def test_codex_success_runs_jailed_and_logs_no_content(tmp_path, codex):
     calls, runner = codex
     out = d.run_codex("secret prompt", cwd=str(tmp_path), run=runner(Proc(CODEX_OK)))

@@ -140,6 +140,10 @@ _REVIEW_HINT = ("a review must read every existing file its brief names; rerun i
                 "mean agy renamed its read tool's path parameter (scripts/ask_agy.py _read_paths).")
 
 
+_MISSING_HINT = ("the brief asks for these files and they aren't there, so don't take the job as done. The reply is "
+                 "kept: use it if it holds the content. If a file was only mentioned, reword the brief.")
+
+
 def review_unread(prompt: str, cwd: str | None, read_paths) -> list[str]:
     """Existing files named (absolute or ~) in a review brief that agy never read.
 
@@ -741,6 +745,8 @@ def run_agy(prompt: str, cwd: str | None = None, model: str | None = None,
             out["hint"] = _AUTH_HINT
         if out["ok"] and tier == "review" and (unread := review_unread(prompt, cwd, out.get("read_paths"))):
             out.update(ok=False, error="review_skipped_files", unread=unread, hint=_REVIEW_HINT)
+        if out["ok"] and (missing := brief_lint.missing_outputs(prompt, cwd)):
+            out.update(ok=False, error="missing_output", missing=missing, hint=_MISSING_HINT)
         _log("agy", m, started, out, cwd=cwd, task=log_task)
         if capacity_failure:
             if not model:
@@ -1162,6 +1168,9 @@ def run_codex(prompt: str, cwd: str | None = None, model: str | None = None,
             if _CODEX_LIMIT_RE.search(text):
                 until = mark_exhausted(CODEX_QUOTA_KEY, text, pools=[])
                 out["hint"] = f"Codex usage limit; skipping Codex until {_iso(until)}"
+        # read-only runs can't write; there "write x" can only mean the reply
+        if out["ok"] and edits and (missing := brief_lint.missing_outputs(prompt, cwd)):
+            out.update(ok=False, error="missing_output", missing=missing, hint=_MISSING_HINT)
         if blocks := list(dict.fromkeys(ev.get("sandbox_blocked", []) + _codex_blocks(answer))):
             out["sandbox_blocked"] = blocks
             hint = "Codex reported sandbox blocks; its test counts don't reflect the real suite. Run the checks yourself."
