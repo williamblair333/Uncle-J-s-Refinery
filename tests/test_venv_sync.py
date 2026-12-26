@@ -92,6 +92,13 @@ def test_nothing_to_do_touches_nothing(repo: Path) -> None:
     assert read(repo, "calls") == "uv sync --inexact --frozen --check\n"
 
 
+def test_the_tracing_sdk_is_synced_where_it_is_installed(repo: Path) -> None:
+    (repo / ".venv/lib/python3.11/site-packages/langfuse-3.15.0.dist-info").mkdir(parents=True)
+    assert sync(repo)[0] == 0
+    calls = [c for c in read(repo, "calls").splitlines() if c.startswith("uv ")]
+    assert calls and all(c.startswith("uv sync --inexact --frozen --group tracing") for c in calls), calls
+
+
 def test_new_lock_is_installed_indexed_and_measured_in_that_order(repo: Path) -> None:
     code, out = sync(repo)
     assert code == 0, out

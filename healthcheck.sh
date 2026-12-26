@@ -452,7 +452,7 @@ check_langfuse_sdk() {
         ok "from langfuse import Langfuse -> OK"
     else
         bad "langfuse not importable from $py — Stop hook silently dies without this"
-        hint "run: uv pip install --python $py --upgrade 'langfuse>=3.0,<4'   (or re-run install-langfuse.sh)"
+        hint "run: cd $REPO_ROOT && uv sync --inexact --frozen --group tracing   (or re-run install-langfuse.sh)"
         record_fail "langfuse-sdk-missing"
     fi
 }

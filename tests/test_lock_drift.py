@@ -68,6 +68,22 @@ def test_clean(check):
     assert "matches uv.lock" in result.stdout
 
 
+@pytest.mark.parametrize("metadata, grouped", [({"Langfuse": []}, True), ({"httpx": []}, False)])
+def test_the_tracing_group_is_compared_only_where_its_sdk_is_installed(check, tmp_path, metadata, grouped):
+    assert check(metadata=metadata).returncode == 0
+    assert ("--group tracing" in (tmp_path / "uv.log").read_text(encoding="utf-8")) is grouped
+
+
+def test_the_tracing_sdk_is_locked_and_not_an_extra():
+    project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    assert [r for r in project["dependency-groups"]["tracing"] if r.startswith("langfuse")]
+    assert "tracing" not in project["tool"]["uv"].get("default-groups", ["dev"])
+    locked = {p["name"] for p in tomllib.loads((ROOT / "uv.lock").read_text(encoding="utf-8"))["package"]}
+    assert "langfuse" in locked
+    extras = (ROOT / "config/venv-extras.txt").read_text(encoding="utf-8").splitlines()
+    assert "langfuse" not in [line.split("#")[0].strip().lower() for line in extras]
+
+
 def test_allowlisted_extra_and_dependency_closure(check):
     result = check(
         sync=" - langfuse==1\n - HTTPX_2==2\n - nested.dep==3",
