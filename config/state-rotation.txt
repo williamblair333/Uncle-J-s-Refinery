@@ -6,6 +6,7 @@ file state/jdocmunch-reindex.log 2M 3
 file state/jcodemunch-reindex.log 2M 3
 file state/post-merge.log 2M 3
 file state/auto-maintain.log 2M 3
+file state/venv-sync.log 2M 3
 file state/session-start-autofix.log 1M 3
 file state/dreaming.log 1M 3
 file state/stack-alerts.log 1M 3

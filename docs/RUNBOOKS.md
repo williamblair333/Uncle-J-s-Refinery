@@ -428,11 +428,12 @@ Put one tag on each line. Use bare tags with no indentation or inline comments s
 | `qf-break-glass-audit` | Normal break-glass audit and alerts |
 | `uncle-j-ci-red-alert` | Live CI red alert |
 | `host-report` | Host report |
-| `recall-bench` | Post-upgrade recall bench in auto-maintain |
+| `recall-bench` | Post-upgrade recall bench in auto-maintain and the nightly venv sync |
 | `dreaming` | Nightly dreaming and its health/verify expectations |
 | `session-stats` | Healthcheck’s session-stats check and cron expectation |
 | `healthcheck-notify` | Healthcheck’s notification cron expectation |
 | `clean-room-wall` | Healthcheck’s clean-room wall check |
+| `uncle-j-venv-sync` | Nightly install of the merged `uv.lock` |
 | `uncle-j-jcodemunch-reindex` | Code index refresh |
 | `uncle-j-auto-maintain` | Live auto-maintenance |
 | `uncle-j-jdocmunch-reindex` | Document index refresh |

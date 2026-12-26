@@ -12,6 +12,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 
 CASES = [
     ("scripts/jcodemunch-reindex.sh", [], "QF_JCODEMUNCH_REINDEX_ROOT", "uncle-j-jcodemunch-reindex"),
+    ("scripts/venv_sync.py", [], "QF_VENV_SYNC_ROOT", "uncle-j-venv-sync"),
     ("scripts/auto-maintain.sh", [], "QF_AUTO_MAINTAIN_ROOT", "uncle-j-auto-maintain"),
     ("scripts/jdocmunch-reindex.sh", [], "QF_JDOCMUNCH_REINDEX_ROOT", "uncle-j-jdocmunch-reindex"),
     ("scripts/healthcheck-notify.sh", [], "QF_HEALTHCHECK_NOTIFY_ROOT", "uncle-j-healthcheck-notify"),

@@ -192,6 +192,12 @@ both indexes, and `healthcheck.sh` checks their freshness.
 | jcodemunch (`~/.code-index`) | `uncle-j-jcodemunch-reindex` 01:00 + `jcodemunch-watch.service` | `state/jcodemunch-last-indexed.sha` vs git HEAD | `jcodemunch-index-stale` |
 | jdocmunch (`~/.doc-index`) | `uncle-j-jdocmunch-reindex` 01:30 + `post-merge-hook.sh` (this repo only, on `*.md` change) | per-repo manifest `head_sha` vs source root HEAD | `jdocmunch-index-stale` |
 
+Before both, `uncle-j-venv-sync` (00:20, `scripts/venv_sync.py`) installs the
+merged `uv.lock` into `.venv`. If a package changed, it rebuilds the jcodemunch
+index in full and runs the recall bench. If a server doesn't start with the new
+version, it puts the earlier version back and sends a Telegram message. An
+unfinished run is finished the next night.
+
 `scripts/jdocmunch-reindex.sh` reads the list of source folders from
 `~/.doc-index/local/<name>.json`. It checks several folders (9 currently),
 most outside this repo. For a Git folder, it compares the latest commit
