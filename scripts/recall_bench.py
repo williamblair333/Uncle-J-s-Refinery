@@ -25,6 +25,9 @@ from recall_bench_lib import PHRASE_RUN, WORD, hit_at_k, phrase_is_clean, recall
 TARGETS = {
     "code": ("jcodemunch", "search_symbols", "resolve_repo", "file"),
     "docs": ("jdocmunch", "search_sections", "doc_resolve_repo", "doc_path"),
+    # Natural questions about random sections of the docs in use, written without the section's own wording. The exact
+    # phrases above reward word search only, so a change to docs search has to be judged on both (2026-12-26).
+    "docs-paraphrase": ("jdocmunch", "search_sections", "doc_resolve_repo", "doc_path"),
     "memory": ("memweave", "memory_search", None, "path"),
     # Hand-written paraphrases of memory chunks (no shared rare phrase), scored beside the seeded exact phrases so a
     # change to memweave's hybrid weights can't trade one kind of query for the other unseen (2026-12-06).
@@ -392,7 +395,7 @@ def main(argv=None, *, root=ROOT, commands=None):
     parser = argparse.ArgumentParser(description=__doc__)
     subparsers = parser.add_subparsers(dest="command", required=True)
     seed = subparsers.add_parser("seed")
-    seed.add_argument("--target", choices=[t for t in TARGETS if t != "memory-paraphrase"], required=True)
+    seed.add_argument("--target", choices=[t for t in TARGETS if not t.endswith("-paraphrase")], required=True)
     seed.add_argument("--n", type=positive_int, default=50)
     seed.add_argument("--seed", type=int, default=20261205)
     seed.add_argument("--corpus", type=Path, default=Path("~/.uncle-j-memory/memory"))

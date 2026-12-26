@@ -291,8 +291,8 @@ def test_memory_targets_recover_from_lock_back_to_back(repo, monkeypatch, fake_s
 
 def test_run_with_compact_schemas(repo, tmp_path, monkeypatch, fake_server, capsys):
     monkeypatch.setenv("HOME", str(tmp_path))
-    def prefix(target):  # both memory tracks use memory-NNN ids
-        return "memory" if target.startswith("memory") else target
+    def prefix(target):  # a paraphrase track uses the ids of its base track
+        return target.removesuffix("-paraphrase")
 
     for target in bench.TARGETS:
         expected = "one.md" if target.startswith("memory") else "nested/one.md"
@@ -315,8 +315,8 @@ def test_run_with_compact_schemas(repo, tmp_path, monkeypatch, fake_server, caps
     assert not (repo / "bench/recall-history.jsonl").exists()
     entry = json.loads((repo / "state/recall-history.jsonl").read_text())
     assert f"history: recorded {entry['date']}" in capsys.readouterr().out.splitlines()
-    assert {key: entry[key] for key in ("code", "docs", "memory", "memory_paraphrase")} == {
-        "code": .5, "docs": .5, "memory": .5, "memory_paraphrase": .5,
+    assert {key: entry[key] for key in ("code", "docs", "docs_paraphrase", "memory", "memory_paraphrase")} == {
+        "code": .5, "docs": .5, "docs_paraphrase": .5, "memory": .5, "memory_paraphrase": .5,
     }
     assert "private phrase" not in json.dumps(entry)
 
@@ -350,3 +350,17 @@ def test_run_uses_main_checkout_index_from_linked_worktree(
     assert bench.main([*args, "--index-root", str(explicit_root)],
                       root=worktree, commands=fake_server) == 0
     assert "recall@5=100.00%" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("target", ["docs", "docs-paraphrase"])
+def test_every_expected_doc_exists(target):
+    """A renamed page would make its question impossible to hit, and the score would drop without a reason."""
+    probes = json.loads(bench.probe_path(bench.ROOT, target).read_text())
+    assert probes and len({probe["id"] for probe in probes}) == len(probes)
+    assert [path for probe in probes for path in probe["expect"] if not (bench.ROOT / path).is_file()] == []
+
+
+@pytest.mark.parametrize("target", ["docs-paraphrase", "memory-paraphrase"])
+def test_paraphrase_tracks_cannot_be_seeded_over(repo, target):
+    with pytest.raises(SystemExit):
+        bench.main(["seed", "--target", target], root=repo)
