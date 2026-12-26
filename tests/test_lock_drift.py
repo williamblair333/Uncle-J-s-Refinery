@@ -4,6 +4,7 @@ from pathlib import Path
 import subprocess
 import sys
 import time
+import tomllib
 
 import pytest
 
@@ -115,6 +116,23 @@ def test_version_change_reported_once_and_allowlisted_rebuild_skipped(check):
     assert result.returncode == 1
     assert "not as locked: locked-package==3 (lock has 2)" in result.stdout
     assert "unexpected" not in result.stdout and "pysqlite3" not in result.stdout
+
+
+def test_a_newer_git_package_is_a_change_not_a_stray_to_remove(check):
+    """2026-12-25: the main code server was listed as unexpected, with the command to uninstall it."""
+    locked = next(p["version"] for p in tomllib.loads((ROOT / "uv.lock").read_text(encoding="utf-8"))["package"]
+                  if p["name"] == "jcodemunch-mcp")
+    url = "git+https://github.com/jgravelle/jcodemunch-mcp.git@"
+    result = check(sync=f" - jcodemunch-mcp==1.0.0 (from {url}{'a' * 40})\n + jcodemunch-mcp @ {url}{'b' * 40}")
+    assert result.returncode == 1
+    assert f"not as locked: jcodemunch-mcp==1.0.0 (lock has {locked} at bbbbbbbb)" in result.stdout
+    assert "unexpected" not in result.stdout and "uninstall" not in result.stdout
+
+
+def test_a_git_package_missing_from_the_venv_is_named(check):
+    result = check(sync=" + not-in-lock @ git+https://example.org/x.git@" + "c" * 40)
+    assert result.returncode == 1
+    assert "not as locked: not-in-lock==git+https://example.org/x.git@" in result.stdout
 
 
 def test_uv_missing(check):

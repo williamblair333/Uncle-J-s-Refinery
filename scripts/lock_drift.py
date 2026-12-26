@@ -15,11 +15,13 @@ import re
 import shutil
 import subprocess
 import sys
+import tomllib
 
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 NAME = r"[a-zA-Z0-9][a-zA-Z0-9._-]*"
-CHANGE = re.compile(rf"^\s*([+-])\s+({NAME})==(\S+)", re.MULTILINE)
+# uv writes "name==version", or "name @ URL" for a package it still has to fetch from git, a file or a URL.
+CHANGE = re.compile(rf"^\s*([+-])\s+({NAME})(?:==| @ )(\S+)", re.MULTILINE)
 EXTRA_MARKER = re.compile(r"""\bextra\s*(?:===?|in\b)|['"][^'"]+['"]\s*===?\s*extra\b""")
 READ_METADATA = """
 import json
@@ -134,6 +136,14 @@ def run(command, **kwargs):
     return result
 
 
+def locked_version(name, source):
+    """The version uv.lock has for a package uv names by its URL, with the start of its commit."""
+    packages = tomllib.loads((REPO_ROOT / "uv.lock").read_text(encoding="utf-8"))["package"]
+    versions = [p["version"] for p in packages if normalize(p["name"]) == name and "version" in p]
+    commit = re.search(r"@([0-9a-f]{40})\b", source)
+    return (versions[0] if versions else source) + (f" at {commit[1][:8]}" if commit else "")
+
+
 def check_drift(venv, extras_file):
     uv = shutil.which("uv")
     if uv is None:
@@ -164,6 +174,8 @@ def check_drift(venv, extras_file):
         name = normalize(name)
         if name in allowed:  # an intentional extra, or reinstalled on purpose (pysqlite3 from vendored source)
             continue
+        if ":" in version:
+            version = locked_version(name, version)
         (additions if sign == "+" else removals)[name] = version
     # A locked package at another version shows as both a removal and an addition: report it once.
     differs = {name: (removals.pop(name), additions.pop(name)) for name in set(removals) & set(additions)}
