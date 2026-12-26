@@ -355,3 +355,109 @@ package = "jdatamunch_mcp"
 tool = "describe_dataset"
 param = "detail"
 default = "compact"
+
+# --- docs/ROUTING-REFERENCE.md: data work, traces, verification, format (2026-12-26) ---
+
+[[fact]]
+id = "ref-search-probe-sampled-before-scan"
+doc = "docs/ROUTING-REFERENCE.md"
+says = "The probe now samples before the scan"
+package = "jdatamunch_mcp"
+file = "tools/search_data.py"
+code = ['^    index_changed_at_start = index_changed_since_load\(idx\)$[\s\S]+^            sem_scores = _semantic_scores\(', '^        index_changed=index_changed_at_start,$']
+
+[[fact]]
+id = "ref-search-rewrite-probe-disclosure"
+doc = "docs/ROUTING-REFERENCE.md"
+says = "`_meta.rewrite_probe` rides every response (a rebuild starting mid-scan is not visible)"
+package = "jdatamunch_mcp"
+file = "tools/search_data.py"
+code = ['^    meta\["rewrite_probe"\] = \($']
+
+[[fact]]
+id = "ref-diagnostics-format-autodetect"
+doc = "docs/ROUTING-REFERENCE.md"
+says = "default auto-detects from file CONTENT"
+package = "jcodemunch_mcp"
+file = "runtime/diagnostics_log.py"
+code = ['^        fmt = detect_format\(text\)$']
+
+[[fact]]
+id = "ref-diagnostics-empty-needs-format"
+doc = "docs/ROUTING-REFERENCE.md"
+says = "pass it explicitly for an EMPTY file, where a clean run is a valid snapshot only if the tool is named"
+package = "jcodemunch_mcp"
+file = "runtime/diagnostics_log.py"
+code = ['^                f"\{path\} is empty and no format= was given; an empty file is a clean "$']
+
+[[fact]]
+id = "ref-diagnostics-unrecognized-refused"
+doc = "docs/ROUTING-REFERENCE.md"
+says = "An unrecognised shape is refused rather than guessed at."
+package = "jcodemunch_mcp"
+file = "runtime/diagnostics_log.py"
+code = ['^    raise ValueError\("unrecognised diagnostics text; pass format=']
+
+[[fact]]
+id = "ref-diagnostics-snapshot-per-tool"
+doc = "docs/ROUTING-REFERENCE.md"
+says = "Unlike the trace tables this one is a **SNAPSHOT**, replaced per tool, not appended."
+package = "jcodemunch_mcp"
+file = "runtime/diagnostics_ingest.py"
+code = ['^        wconn\.execute\("DELETE FROM diagnostics WHERE tool = \?", \(tool,\)\)$']
+
+[[fact]]
+id = "ref-diagnostics-absent-block"
+doc = "docs/ROUTING-REFERENCE.md"
+says = "Read an ABSENT block as \"no checker ran\", never as clean"
+package = "jcodemunch_mcp"
+file = "tools/_diagnostics_consume.py"
+code = ['^    if row is None:$', '^            out\[sid\] = \{"errors": 0, "warnings": 0, "infos": 0, "tools": \[\], "codes": \[\]\}$']
+
+[[fact]]
+id = "ref-diagnostics-current-tristate"
+doc = "docs/ROUTING-REFERENCE.md"
+says = "`diagnostics_current` is tri-state, comparing the snapshot's stamped HEAD against the live one."
+package = "jcodemunch_mcp"
+file = "tools/_diagnostics_consume.py"
+code = ['^    if not as_of or not live_head:\n        return None\n    return as_of == live_head$']
+
+[[fact]]
+id = "ref-changed-symbol-blast-verdict"
+doc = "docs/ROUTING-REFERENCE.md"
+says = "Read an empty blast as \"no impact\" only when `absence_refused` is false."
+package = "jcodemunch_mcp"
+file = "tools/get_changed_symbols.py"
+code = ['^                "absence_refused": bool\(verdict\.get\("absence_refused"\)\),$', '^        result\["blast_radius_unavailable"\] = \($']
+
+[[fact]]
+id = "ref-changed-symbol-list-completeness"
+doc = "docs/ROUTING-REFERENCE.md"
+says = "Read an empty changed-symbol list as \"nothing changed\" only when `symbol_diff_complete` is true."
+package = "jcodemunch_mcp"
+file = "tools/get_changed_symbols.py"
+code = ['^        "symbol_diff_complete": not unparsed,$', '^        "unparsed_changed_files": unparsed,$']
+
+[[fact]]
+id = "ref-blast-existence-accounting"
+doc = "docs/ROUTING-REFERENCE.md"
+says = "Dropped ones are counted in `blast_dropped_absent_at_until`, and unchecked ones in `blast_existence_unchecked`."
+package = "jcodemunch_mcp"
+file = "tools/get_changed_symbols.py"
+code = ['^                    dropped = \[f for f in flat if f not in kept_set\]\n\s+if dropped:\n\s+blast_dropped\[file_path\] = dropped$', '^        result\["blast_dropped_absent_at_until"\] = blast_dropped$', '^        result\["blast_existence_unchecked"\] = blast_unchecked$']
+
+[[fact]]
+id = "ref-undeclared-table-fails-closed"
+doc = "docs/ROUTING-REFERENCE.md"
+says = "The encoder now **fails closed when a producer emits a table under a key no schema declares**"
+package = "jcodemunch_mcp"
+file = "encoding/schema_driven.py"
+code = ['^            f"schema/producer mismatch: \{tool\} returned \{len\(value\)\} row\(s\) "']
+
+[[fact]]
+id = "ref-search-data-absent"
+doc = "docs/ROUTING-REFERENCE.md"
+says = "Only `absent` says the value isn't there; `degraded` means the scan could not answer"
+package = "jdatamunch_mcp"
+file = "verdict.py"
+code = ['^    elif result_count == 0 and index_changed:$[\s\S]+?^        state = STATE_DEGRADED$[\s\S]+?^    elif result_count == 0:\n        state = STATE_ABSENT$']
