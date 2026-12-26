@@ -45,6 +45,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import signal
 import subprocess
 import sys
 import tomllib
@@ -192,15 +193,28 @@ def run_gate(gate: dict, root: Path, command: str) -> tuple[bool, str]:
     """(passed, output). A timeout or a check that can't start counts as failed."""
     env = {**os.environ, "PREFLIGHT_COMMAND": command, "PREFLIGHT_GATE": gate["id"]}
     timeout = gate["_timeout"]
+    # Its own group, so that everything the check started can be stopped with it. Stopping only the shell leaves
+    # the rest running after the refusal, a test suite for example, and a retry starts a second one beside it.
+    before = signal.signal(signal.SIGTERM, lambda *_: sys.exit(1))  # so `finally` runs when the hook is stopped
+    proc = None
     try:
-        r = subprocess.run(gate["run"], shell=True, cwd=root, env=env, capture_output=True,
-                           text=True, timeout=timeout, stdin=subprocess.DEVNULL)
+        proc = subprocess.Popen(gate["run"], shell=True, cwd=root, env=env, stdout=subprocess.PIPE,
+                                stderr=subprocess.PIPE, text=True, stdin=subprocess.DEVNULL, start_new_session=True)
+        stdout, stderr = proc.communicate(timeout=timeout)
     except subprocess.TimeoutExpired:
         return False, f"the check did not finish within {timeout:g} s"
     except OSError as exc:
         return False, f"the check could not start: {exc}"
-    out = (r.stdout + ("\n" + r.stderr if r.stderr.strip() else "")).strip()
-    return r.returncode == 0, out or f"(exit {r.returncode}, no output)"
+    finally:
+        if proc and proc.returncode is None:  # not collected yet, so the number is still this check's
+            if hasattr(os, "killpg"):
+                os.killpg(proc.pid, signal.SIGKILL)
+            else:
+                proc.kill()
+            proc.wait()
+        signal.signal(signal.SIGTERM, before)
+    out = (stdout + ("\n" + stderr if stderr.strip() else "")).strip()
+    return proc.returncode == 0, out or f"(exit {proc.returncode}, no output)"
 
 
 def deny(reason: str, session: str, what: str) -> None:

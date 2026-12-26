@@ -2,8 +2,10 @@
 import io
 import json
 import os
+import signal
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -153,6 +155,52 @@ def test_timeout_is_capped_and_a_slow_check_denies(tmp_path, capsys, monkeypatch
     monkeypatch.setattr(pg, "MAX_TIMEOUT", 0.3)
     rc, out = call(root, "just qa field", capsys=capsys)
     assert "did not finish" in out["hookSpecificOutput"]["permissionDecisionReason"]
+
+
+def ended(pid_file):
+    """True once the process whose number is in this file is gone, or dead and only waiting to be collected."""
+    stat = Path(f"/proc/{int(pid_file.read_text())}/stat")
+    until = time.monotonic() + 5
+    while time.monotonic() < until:
+        try:
+            if stat.read_text().rpartition(")")[2].split()[0] == "Z":
+                return True
+        except OSError:
+            return True
+        time.sleep(0.05)
+    return False
+
+
+BEHIND_A_SHELL = "sleep 60 & echo $! > {pid}.new; mv {pid}.new {pid}; wait"
+
+
+@pytest.mark.skipif(not Path("/proc/self/stat").exists(), reason="reads /proc")
+def test_at_the_time_limit_the_whole_check_stops_not_just_its_shell(tmp_path):
+    pid = tmp_path / "pid"
+    gate = {"id": "x", "run": BEHIND_A_SHELL.format(pid=pid), "_timeout": 1}
+    before = signal.getsignal(signal.SIGTERM)
+    assert pg.run_gate(gate, tmp_path, "c") == (False, "the check did not finish within 1 s")
+    assert ended(pid)
+    assert signal.getsignal(signal.SIGTERM) == before
+
+
+@pytest.mark.skipif(not Path("/proc/self/stat").exists(), reason="reads /proc")
+def test_when_the_hook_is_stopped_the_check_stops_too(tmp_path):
+    pid = tmp_path / "pid"
+    gate = {"id": "x", "run": BEHIND_A_SHELL.format(pid=pid), "_timeout": 60}
+    code = f"import sys; from pathlib import Path; sys.path.insert(0, {str(REPO / 'scripts')!r}); import preflight_gate as pg; " \
+           f"pg.run_gate({gate!r}, Path({str(tmp_path)!r}), 'c')"
+    hook = subprocess.Popen([sys.executable, "-c", code], cwd=tmp_path)
+    try:
+        until = time.monotonic() + 20
+        while not pid.exists() and time.monotonic() < until:
+            time.sleep(0.05)
+        hook.terminate()
+        assert hook.wait(timeout=20) == 1
+    finally:
+        hook.kill()
+        hook.wait()
+    assert ended(pid)
 
 
 def test_trusted_roots_parses_comments_and_blank_lines(tmp_path):

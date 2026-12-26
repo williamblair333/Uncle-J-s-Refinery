@@ -2,7 +2,9 @@
 import os
 import shutil
 import stat
+import sys
 import tempfile
+import time
 from pathlib import Path
 
 import pytest
@@ -31,6 +33,42 @@ CRONTAB_GUARD = _GUARD_DIR / "crontab"
 
 def pytest_unconfigure(config):
     shutil.rmtree(_GUARD_DIR, ignore_errors=True)
+
+
+def _processes_in(folder):
+    """Processes that work in, or were started with a path in, this folder. Not this one or those above it."""
+    mine, pid = set(), os.getpid()
+    while pid > 1:
+        mine.add(pid)
+        pid = int(Path(f"/proc/{pid}/stat").read_text().rpartition(")")[2].split()[1])
+    found = {}
+    for proc in Path("/proc").glob("[0-9]*"):
+        try:
+            if int(proc.name) in mine or proc.stat().st_uid != os.getuid():
+                continue
+            command = (proc / "cmdline").read_bytes().replace(b"\0", b" ").decode(errors="replace").strip()
+            if f"{folder}/" in f"{os.readlink(proc / 'cwd')}/ {command}":
+                found[int(proc.name)] = command
+        except OSError:  # it ended, or isn't ours to look at
+            continue
+    return found
+
+
+# A test's chat server was still running after the test (2026-10-22) and held its port until someone killed it.
+# A process that still works from this run's own temp folder two seconds after the last test fails the run.
+# It isn't killed: the command names the test, and killing it would hide which one forgot. Linux only.
+def pytest_sessionfinish(session):
+    factory = getattr(session.config, "_tmp_path_factory", None)
+    base = getattr(factory, "_basetemp", None)
+    if base is None or not Path("/proc/self/stat").exists():
+        return
+    until = time.monotonic() + 2
+    while (left := _processes_in(base)) and time.monotonic() < until:
+        time.sleep(0.1)
+    for pid, command in left.items():
+        print(f"\nLEFT RUNNING by a test: {pid} {command[:300]}", file=sys.__stderr__)
+    if left and session.exitstatus == 0:
+        session.exitstatus = pytest.ExitCode.TESTS_FAILED
 
 
 @pytest.fixture(autouse=True)
