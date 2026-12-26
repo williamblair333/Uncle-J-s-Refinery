@@ -171,6 +171,39 @@ def test_tmux_kills_are_looked_up(kill, tmp_path):
         subprocess.run([*tmux, "kill-server"], timeout=20)
 
 
+@pytest.mark.skipif(not shutil.which("tmux"), reason="no tmux")
+def test_kill_session_is_not_fooled_by_a_window_name(tmp_path):
+    """tmux names a window after its program, so `-t b` matched the window "bash" of session a."""
+    fake, sock = tmp_path / "claude", tmp_path / "s"
+    shutil.copy(shutil.which("sleep"), fake)
+    tmux = ["tmux", "-f", "/dev/null", "-S", str(sock)]
+
+    def run(*args):
+        return subprocess.run([*tmux, *args], check=True, timeout=20, capture_output=True, text=True).stdout.strip()
+
+    def kills(target):
+        return bool(sg.session_kills(f"tmux -S {sock} kill-session {target}"))
+
+    try:
+        run("new-session", "-d", "-s", "b", "-n", "a-window", "sleep 60")
+        run("new-session", "-d", "-s", "a", "-n", "bash", f"{fake} 60")
+        end = time.monotonic() + 10
+        while not kills("-t a:"):
+            assert time.monotonic() < end, "the session was never seen"
+            time.sleep(0.05)
+        for current in ("a", "b"):      # a bare name is looked for in the most recently used session first
+            time.sleep(1.1)             # tmux compares whole seconds
+            run("new-window", "-d", "-t", f"{current}:", "-n", "extra", "sleep 60")
+            run("send-keys", "-t", f"{current}:", "x")
+            pane, window = run("list-panes", "-t", "a:0", "-F", "#{pane_id} #{window_id}").split()
+            for target in ("-t a", "-ta", "-t =a", "-t a:0", f"-t {pane}", f"-t {window}", "-a -t b"):
+                assert kills(target), (current, target)
+            for target in ("-t b", "-tb", "-t =b", "-t bas", "-a -t a"):
+                assert not kills(target), (current, target)
+    finally:
+        subprocess.run([*tmux, "kill-server"], timeout=20)
+
+
 def test_a_crash_in_the_lookup_leaves_the_other_rules_on(tmp_path, monkeypatch):
     monkeypatch.setattr(sg, "STATE", tmp_path)
     monkeypatch.setattr(sg, "session_kills", lambda cmd: 1 / 0)

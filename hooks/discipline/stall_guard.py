@@ -410,6 +410,17 @@ def _split_signal(words: list[str]) -> tuple[str, list[str]]:
     return sig.upper().removeprefix("SIG") or "TERM", rest
 
 
+def _as_session(args: list[str]) -> list[str]:
+    """kill-session's -t for list-panes, which would match a window's name first: `-t b` found the
+    window "bash" of another session. A colon says it's a session; IDs (%1, @1) don't take one."""
+    out = list(args)
+    for i, w in enumerate(args):
+        value = w if args[i - 1:i] == ["-t"] else w[2:] if w.startswith("-t") else ""
+        if value and value[0] not in "%@" and ":" not in value:
+            out[i] = w + ":"
+    return out
+
+
 def _targets(verb: str, words: list[str], table: dict[int, tuple[int, str]]) -> set[int]:
     if verb == "tmux":
         at = next((i for i, w in enumerate(words) if w.startswith("kill-")), None)
@@ -423,7 +434,7 @@ def _targets(verb: str, words: list[str], table: dict[int, tuple[int, str]]) -> 
         if sub == "kill-server":
             return panes("-a")
         if sub == "kill-session":
-            named, wider = panes("-s", *args), ["-a"]
+            named, wider = panes("-s", *_as_session(args)), ["-a"]
         elif sub == "kill-window":
             named, wider = panes(*args), ["-s", *args]
         elif sub == "kill-pane":
