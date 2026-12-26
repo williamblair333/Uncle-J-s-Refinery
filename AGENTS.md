@@ -34,4 +34,4 @@ Use the jCodemunch MCP tools to find and understand code, not Read, Grep, Glob o
 
 **After editing:** Claude Code's hooks re-index edited files. Anywhere else, and for 5 or more files at once, call `register_edit` with all the paths.
 
-**Budget:** `budget_warning` in `_meta` means stop exploring and work with what you have. `auto_compacted: true` means results were compressed to fit. `get_session_context` shows what you've already read.
+**Budget:** `budget_warning` in `_meta` means stop exploring and work with what you have. Results aren't shortened for you. `get_session_context` shows what you've already read.

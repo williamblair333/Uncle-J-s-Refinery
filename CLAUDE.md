@@ -168,7 +168,8 @@ another home and never sees it. Not for commands that print secrets: the log kee
   ranking scores test-file symbols ×0.25 unless the query mentions tests, fixtures or mocks;
   confidence and absence verdicts don't.
 - `kind` enum: `function`, `class`, `method`, `constant`, `type`, `template`, `import`,
-  `field`, `property`, `variable`. Mutable state is never `constant`.
+  `field`, `property`, `variable`; SQL: `procedure`, `trigger`, `table`, `view`, `index`, `constraint`.
+  Mutable state is never `constant`.
 - **These keys in a response qualify the answer; look them up in the reference before relying on
   it:** nonzero `skipped_dim_mismatch` (partial corpus), `semantic_topup` (partly word-only),
   `semantic_channel_error` (semantic search failed), `semantic_store_mismatch` (word-only, and
@@ -206,8 +207,8 @@ multi-file moves, `register_edit` after edits. Verdicts that are **not** green l
   `corpus_adequacy` block; fix by re-indexing, not by lowering `min_confidence`.
 - `null` means unmeasured: None-check `get_repo_health` `composite`/`grade`,
   `get_architecture_metrics` `bytes_per_file` and `get_group_contracts` stability.
-- `get_churn_rate`: check `error` before `commits`; `churn_measurable: false` (shallow clone)
-  means the number is not real.
+- `get_churn_rate`: check `error` before `commits`; a `git_history` block (shallow clone)
+  means the number is only a lower bound. `get_hotspots` says `churn_measurable: false` instead.
 - `get_untested_symbols.untested_count` is repo-wide; the page length is `returned_count`.
 - Pre-merge gate: `search_ast(category="security")` + `get_dead_code_v2` +
   `get_untested_symbols`.
