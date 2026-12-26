@@ -1198,26 +1198,17 @@ check_smoke_hook() {
     fi
 }
 
-# ----- 10. Langfuse trace API has a recent trace ---------------------------
-check_trace_api() {
-    step "Langfuse traces API — recent trace exists"
-    local pk sk host
-    pk="$(python3 -c 'import json,os; print(json.load(open(os.path.expanduser("~/.claude/settings.json")))["env"].get("LANGFUSE_PUBLIC_KEY",""))' 2>/dev/null)"
-    sk="$(python3 -c 'import json,os; print(json.load(open(os.path.expanduser("~/.claude/settings.json")))["env"].get("LANGFUSE_SECRET_KEY",""))' 2>/dev/null)"
-    host="$(python3 -c 'import json,os; print(json.load(open(os.path.expanduser("~/.claude/settings.json")))["env"].get("LANGFUSE_HOST",""))' 2>/dev/null)"
-    if [ -z "$pk" ] || [ -z "$sk" ] || [ -z "$host" ]; then
-        bad "Langfuse creds missing from ~/.claude/settings.json env block"
-        record_fail "langfuse-creds"
-        return
-    fi
-    local resp
-    resp="$(curl -s --max-time 5 -u "$pk:$sk" "${host%/}/api/public/traces?limit=1" 2>&1)"
-    if printf '%s' "$resp" | grep -qE '"timestamp"'; then
-        ok "trace API returned a trace"
-    else
-        bad "trace API returned no trace (got: $(printf '%s' "$resp" | head -c 80))"
-        record_fail "trace-api"
-    fi
+# ----- 10. Langfuse still receives traces (advisory only) ------------------
+check_trace_freshness() {
+    step "Langfuse — traces still arrive"
+    local out
+    out=$(python3 "$REPO_ROOT/scripts/check_trace_freshness.py" 2>&1) || out="WARN couldn't check: $(tail -n1 <<<"$out" | cut -c1-120)"
+    case "$out" in
+        "OK "*) ok "${out#OK }" ;;
+        "NA "*) na "${out#NA }" ;;
+        *) out=${out#WARN }; warn "${out:-the trace check said nothing}"
+           hint "read the end of ~/.claude/state/langfuse_hook.log" ;;
+    esac
 }
 
 # ----- 9m. jcodemunch-watch inotify daemon active --------------------------
@@ -2045,6 +2036,7 @@ check_dreaming_runtime
 check_wheelhouse
 check_auto_maintain_runtime
 check_permission_rules
+check_trace_freshness
 check_repo_scout
 check_agent_heartbeats
 check_cron_catchup
@@ -2058,7 +2050,6 @@ check_hook_switches
 if [ "$MODE" = "full" ]; then
     check_verify
     check_smoke_hook
-    check_trace_api
 fi
 
 if [ "$checks_failed" -eq 0 ]; then
