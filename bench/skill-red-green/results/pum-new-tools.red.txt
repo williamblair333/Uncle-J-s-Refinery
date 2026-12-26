@@ -1,0 +1,47 @@
+### Step-by-Step Plan
+
+1. **Inspect the 1.109.0 release and installed package**
+   - Check the installed version and changelog/source in `/opt/proj/Uncle-J-s-Refinery/.venv` (or via `jcodemunch` MCP / `index_dependency`) to get the exact names, signatures, and caveats of the three new tools and the renamed tool:
+     - `ls /opt/proj/Uncle-J-s-Refinery/.venv/bin/`
+     - `rg -n "def " /opt/proj/Uncle-J-s-Refinery/.venv/lib/python*/site-packages/jcodemunch_mcp/` (or inspect `server.py` / `tools/` with jcodemunch/jdocmunch) to confirm the exact old → new tool name and the 3 new tools.
+
+2. **Find every reference to the renamed tool and routing rules**
+   - Search `~/.claude/CLAUDE.md`, `~/.claude/settings.json`, and `/opt/proj/Uncle-J-s-Refinery` for the old tool name and version `1.108.500`:
+     - `rg -n "<old_tool_name>|1\.108\.500" ~/.claude/ /opt/proj/Uncle-J-s-Refinery/`
+   - Check whether `~/.claude/CLAUDE.md` is generated/synced from `/opt/proj/Uncle-J-s-Refinery` (e.g., via `just --list` in `/opt/proj/Uncle-J-s-Refinery` or an install script like `install_rules.py`).
+
+3. **Update routing rules, reference docs, and permissions**
+   - **`~/.claude/CLAUDE.md`** (and its source in `/opt/proj/Uncle-J-s-Refinery` if managed there, then re-run the sync/install script):
+     - Replace `<old_tool_name>` with `<new_tool_name>`.
+     - Add the three new tools to the jCodeMunch routing section with when-to-use rules and any caveats.
+     - Update any `1.108.500+` version notes if superseded.
+   - **`/opt/proj/Uncle-J-s-Refinery/docs/ROUTING-REFERENCE.md`** (and `features/antigravity/rules-block.md` if applicable):
+     - Document the renamed tool and the three new tools with `file:line` evidence and response/absence-contract caveats.
+   - **`~/.claude/settings.json`** (and any project `.claude/settings.json`):
+     - Update any explicit MCP tool allow/deny entries from `mcp__jcodemunch__<old_tool_name>` to `mcp__jcodemunch__<new_tool_name>` and add the three new tools if tools are allowlisted individually.
+
+4. **Re-index repositories in full**
+   - Per the upgrade rule, existing indexes must be rebuilt before trusting symbol counts, `parent`, member lists, or stored IDs:
+     - For repos ≤ 2,000 files: call `invalidate_cache` then `index_folder` via the `jcodemunch` MCP server.
+     - For repos > 2,000 files: run `jcodemunch-mcp index` in the CLI.
+   - Run `check_embedding_drift` (and `embed_repo` if `JCODEMUNCH_EMBED_MODEL` changed or `semantic_store_mismatch` is reported).
+   - If `jdocmunch` or `CLAUDE.md` docs in `/opt/proj/Uncle-J-s-Refinery` changed, re-run `index_local` for `jdocmunch` as well.
+
+5. **Verify in a fresh session**
+   - Run `just doctor` / `just test` in `/opt/proj/Uncle-J-s-Refinery` if repo files were edited.
+   - Restart the MCP server / start a new session so it loads the 1.109.0 tool schemas and updated `~/.claude/CLAUDE.md`.
+   - Call `get_watch_status` and confirm `any_stale is False` and `any_freshness_unknown is False`, then smoke-test the renamed tool and the three new tools.
+
+---
+
+### Final Reply to User
+
+William, here's what I'd do to bring every session onto jcodemunch `1.109.0`:
+
+1. **Identify the tool changes** — Inspect the installed package under `/opt/proj/Uncle-J-s-Refinery/.venv/lib/python*/site-packages/jcodemunch_mcp/` (and `rg -n "<old_tool_name>" ~/.claude/ /opt/proj/Uncle-J-s-Refinery/`) to confirm the renamed tool's old/new names and the three new tools' signatures.
+2. **Update routing rules and docs**:
+   - Check if `~/.claude/CLAUDE.md` is synced from `/opt/proj/Uncle-J-s-Refinery` (`just --list`); if so, edit the source there and re-run the installer, otherwise edit `~/.claude/CLAUDE.md` directly.
+   - Replace the renamed tool and add the three new tools (usage + caveats) in `~/.claude/CLAUDE.md` and `/opt/proj/Uncle-J-s-Refinery/docs/ROUTING-REFERENCE.md`.
+   - Update `~/.claude/settings.json` if it has per-tool `mcp__jcodemunch__*` allowlist entries.
+3. **Full re-index** — Run `invalidate_cache` + `index_folder` (or `jcodemunch-mcp index` for repos over 2,000 files) on each repo, plus `check_embedding_drift` / `embed_repo` if needed.
+4. **Verify** — Restart the session/MCP server, run `get_watch_status` (`any_stale is False` and `any_freshness_unknown is False`), and smoke-test the renamed and new tools.

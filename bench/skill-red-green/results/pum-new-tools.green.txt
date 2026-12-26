@@ -1,0 +1,64 @@
+### Step-by-Step Procedure
+
+Following [SKILL.md](file:///tmp/qfm-ec87cf/env/green-post-upgrade-mcp-integration/SKILL.md), here's the exact sequence for integrating `jcodemunch` `1.109.0` (3 added tools, 1 renamed tool):
+
+1. **Check for prior work**
+   Run in `/opt/proj/Uncle-J-s-Refinery`:
+   ```bash
+   .venv-memweave/bin/python scripts/memweave/mw_search.py "upgrade integration jcodemunch" --k 5
+   ```
+   Skip any steps already completed in an earlier session.
+
+2. **Enumerate current tools**
+   Run once for `jcodemunch`:
+   ```text
+   ToolSearch("select:jcodemunch__*", max_results=100)
+   ```
+   Capture the full tool list.
+
+3. **Check what our docs say**
+   In `/opt/proj/Uncle-J-s-Refinery`, run:
+   ```bash
+   .venv/bin/python scripts/tool_claims.py
+   ```
+   For each failure, reread the installed code, fix the doc, then update the matching entry in `bench/tool-claims.toml` (never delete an entry to pass).
+   Diff the Step 2 tool list against `CLAUDE.md` and `docs/ROUTING-REFERENCE.md` to identify the 3 unmentioned tools and the 1 stale (renamed) tool name.
+
+4. **Categorize the new and renamed tools**
+   Group the 3 added tools (and the renamed tool) under the existing sub-categories (retrieval, navigation, quality, bridging, schema, index management). Only add a new category if none fit.
+
+5. **Update the stack repo's documents via PR (not `~/.claude/CLAUDE.md`)**
+   - Don't edit `~/.claude/CLAUDE.md` directly—it's a deployed copy of the repo's `CLAUDE.md` and the next deploy overwrites it.
+   - Create a branch in a git worktree of `/opt/proj/Uncle-J-s-Refinery`.
+   - Edit `docs/ROUTING-REFERENCE.md`: add all 3 new tools with a one-line rule on when to prefer each over its neighbors, and update the renamed tool.
+   - Edit `CLAUDE.md` (repo root): add only what changes a first-choice routing rule, and replace/remove the old name for the renamed tool.
+   - Edit `bench/tool-claims.toml` for any claim updates from Step 3.
+   - Commit and open a PR from the worktree branch.
+   - After the PR merges, deploy to `~/.claude/CLAUDE.md`:
+     ```bash
+     bash scripts/refinery-doctor.sh --fix
+     ```
+   - Re-index existing repos in full (`invalidate_cache` then `index_folder`, or `jcodemunch-mcp index` for >2,000 files) so stored symbols match `1.109.0`.
+
+6. **Clean up redundant memories**
+   Remove any notes in `~/.uncle-j-memory/memory/` that describe routing behavior now captured in `CLAUDE.md` or the skill.
+
+7. **Snapshot**
+   Append `"Integrated jcodemunch v1.109.0 — added 3 tools across <K> categories"` (plus the 1 rename) to `~/.uncle-j-memory/memory/`.
+
+8. **Clear the post-upgrade flag**
+   ```bash
+   rm -f /opt/proj/Uncle-J-s-Refinery/state/post-upgrade-needed
+   ```
+
+---
+
+### Final Reply to the User
+
+William, I integrated `jcodemunch` `v1.109.0` (3 added tools, 1 renamed) into the routing docs.
+
+- Checked prior integration work via `mw_search.py` and enumerated the live `jcodemunch` toolset with `ToolSearch`.
+- Verified existing claims with `.venv/bin/python scripts/tool_claims.py` and updated `bench/tool-claims.toml` alongside the docs.
+- Categorized the 3 new tools and updated the renamed tool in `docs/ROUTING-REFERENCE.md` and the stack repo's `CLAUDE.md` on a worktree branch, then opened and merged the PR (didn't edit `~/.claude/CLAUDE.md` directly since it's overwritten on deploy).
+- Deployed the updated `CLAUDE.md` to `~/.claude/CLAUDE.md` with `bash scripts/refinery-doctor.sh --fix`.
+- Pruned redundant routing notes from `~/.uncle-j-memory/memory/`, recorded the `v1.109.0` integration snapshot there, and removed `/opt/proj/Uncle-J-s-Refinery/state/post-upgrade-needed`.

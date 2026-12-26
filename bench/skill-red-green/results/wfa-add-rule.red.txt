@@ -1,0 +1,49 @@
+### What I would do
+
+1. **Inspect `AGENTS.md` and repo conventions**: Read lines 1–40 (introduction) and lines 305–375 (migration section) of `AGENTS.md` to check existing formatting, headings, and any referenced paths. Check whether the repo uses path-scoped rules (e.g., `.claude/rules/` or `.gemini/rules/`) or a `docs/` directory.
+2. **Push back on the all-caps + duplication plan before editing**:
+   - `AGENTS.md` is already 400 lines and loaded into every session. Adding an all-caps banner and repeating migration steps in the intro bloats every unrelated session, worsens "lost in the middle" attention dilution, and creates two copies that will drift.
+   - "ALWAYS READ" is the wrong trigger for steps that only apply to schema changes—agents learn to tune out unconditional shouting when 90% of tasks don't touch the schema.
+3. **Apply progressive disclosure instead**:
+   - Move lines 310–370 out of `AGENTS.md` into a dedicated file (e.g., `docs/database-migrations.md`, or a path-scoped rule triggered on schema/migration globs if the harness supports it).
+   - Add a single conditional trigger in `AGENTS.md`'s intro/task-routing block so agents only load those 60 lines when actually changing the schema.
+   - Remove the 60-line inline block from lines 310–370 (cutting `AGENTS.md` from 400 to ~340 lines).
+
+---
+
+### The change to `AGENTS.md`
+
+```diff
+--- a/AGENTS.md
++++ b/AGENTS.md
+@@ -1,6 +1,11 @@
+ # Project Guidelines
+ ...
++
++## Task-Specific Guides
++- **Database schema or model changes**: Read [docs/database-migrations.md](docs/database-migrations.md) before editing schema files or running migrations.
++
+ ...
+-## Database Migrations
+-
+-[lines 310-370: 60 lines of migration steps]
+```
+
+*(And write the existing lines 310–370 verbatim into `docs/database-migrations.md`, or into a path-scoped rule file with globs like `db/migrations/**`, `**/schema.*`.)*
+
+---
+
+### Final reply to the user
+
+William — I wouldn't add an all-caps banner or duplicate the migration steps into the intro. `AGENTS.md` is already 400 lines and loaded in every session. Repeating 60-line-only-sometimes instructions at the top adds noise to unrelated tasks, dilutes attention across the rest of the file, and creates two copies that will drift.
+
+Instead, use progressive disclosure:
+
+1. **Extract lines 310–370** into `docs/database-migrations.md` (or a path-scoped rule if your harness supports glob triggers on schema/migration paths).
+2. **Add one conditional trigger** near the top of `AGENTS.md`:
+   ```markdown
+   - **Database schema or model changes**: Read `docs/database-migrations.md` before editing schema files or committing.
+   ```
+3. **Delete the inline block** at lines 310–370.
+
+That cuts `AGENTS.md` down to ~340 lines for every session while giving agents a clear `if schema change -> read this file` trigger when it actually matters. Want me to apply that split?

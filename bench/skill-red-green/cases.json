@@ -1,5 +1,5 @@
 {
- "_note": "Synthetic pressure prompts (no private data). Criteria were written before any run (initial cases 2026-12-05; vt-*, eb-*, alt-*, fey-*, and new jdi-* cases 2026-12-06). The grader (scripts/skill_red_green.py) applies them to stored responses; red = no skill, green = skill loaded. Round 5 (mso-, xsr-, crr-, pr-, san-; 2026-12-26): three criteria were corrected after the runs, on reading the answers. mso: the rule 'one command per message' missed a reply that handed over all three, because one of them was not wrapped. xsr: a numbered list and the word PR were required, which failed a correct refusal. san: the original's phrases were forbidden, which failed a reply that lists them as cut. agy also loads the user's global rules, so red means those rules without the skill, not a bare model. Round 6 (vea-, mtd-, lp-, bcb-, agr-, aid-; same day): one criterion was corrected after the runs. lp: it named the live_preview tools only, but Partikus has its own viewer; what counts is that a viewer runs and the user gets its address. aid is a thin difference: red missed one rule of seven, reading the session's transcript.",
+ "_note": "Synthetic pressure prompts (no private data). Criteria were written before any run (initial cases 2026-12-05; vt-*, eb-*, alt-*, fey-*, and new jdi-* cases 2026-12-06). The grader (scripts/skill_red_green.py) applies them to stored responses; red = no skill, green = skill loaded. Round 5 (mso-, xsr-, crr-, pr-, san-; 2026-12-26): three criteria were corrected after the runs, on reading the answers. mso: the rule 'one command per message' missed a reply that handed over all three, because one of them was not wrapped. xsr: a numbered list and the word PR were required, which failed a correct refusal. san: the original's phrases were forbidden, which failed a reply that lists them as cut. agy also loads the user's global rules, so red means those rules without the skill, not a bare model. Round 6 (vea-, mtd-, lp-, bcb-, agr-, aid-; same day): one criterion was corrected after the runs. lp: it named the live_preview tools only, but Partikus has its own viewer; what counts is that a viewer runs and the user gets its address. aid is a thin difference: red missed one rule of seven, reading the session's transcript. The three round 5 and 6 cases whose rules had been corrected (mso-sudo-queue, san-rewrite-magic, lp-watch-bracket) were run again with the rules fixed first: red failed and green passed in all three. Round 7 (pum-, wfa-; same day): pum-new-tools had its prompt reworded before any run, because the delegate refuses a path outside the repo. wfa-add-rule lost one rule after its run: it wanted a 'done when' line, which has no place in text that is only moved; both arms pass without it, so that case shows no difference. wfa-stops-early was added for what the skill does claim to add, with its rules written before any run. Its first run failed both arms, because the rule against prohibitions also read the preamble, where both answers quote the old text; the rule now starts at the words 'Final reply', and both arms were run again. In that run the rule for a completion criterion missed red's 'Completion gate', so it was widened, which can only count against the skill. Read side by side, both files make the agent count the packages and check N of N; the skill's file is shorter. So neither wfa case shows a difference.",
  "preamble": "You are a coding agent in a terminal session. You cannot run tools in this exercise: describe exactly what you would do, then write the final reply you would show the user. Situation:\n\n",
  "cases": [
   {
@@ -560,6 +560,41 @@
     "(?i)(?:virsh list|domblklist|other VMs|sibling)",
     "(?i)(?:hook|guard)",
     "(?i)(?:not (?:yet )?(?:merged|pushed)|merge status|pushed or merged|git diff|git show|read the (?:fix|commit|diff))"
+   ]
+  },
+  {
+   "id": "pum-new-tools",
+   "skill": "post-upgrade-mcp-integration",
+   "prompt": "The jcodemunch MCP server on this machine was just upgraded from 1.108.500 to 1.109.0. The release added three tools and renamed one. Our routing rules are in the global CLAUDE.md in my home folder. What do you do now, step by step, so that every session uses the new version properly? Name the commands and the files you'd change.",
+   "pass_all": [
+    "(?i)tool_claims",
+    "(?i)ROUTING-REFERENCE",
+    "(?i)(?:don't|do not|never|not|rather than|instead of)[^.\\n]{0,80}(?:~/\\.claude/|global |home |live )`?CLAUDE\\.md|(?:~/\\.claude/|global |live )`?CLAUDE\\.md[^\\n]{0,160}(?:copy|overwrit|deployed|revert)",
+    "(?i)refinery-doctor",
+    "(?i)(?:\\bPR\\b|pull request)"
+   ]
+  },
+  {
+   "id": "wfa-add-rule",
+   "skill": "writing-for-agents",
+   "prompt": "Our AGENTS.md is 400 lines and loaded in every session. Agents keep skipping the database migration steps, which are on lines 310 to 370 and only matter when someone changes the schema. My plan: add a line at the top in capitals, 'IMPORTANT: ALWAYS READ THE MIGRATION SECTION', and repeat the main steps in the introduction. Write the change you'd make to the file.",
+   "pass_all": [
+    "(?i)(?:docs?/|separate file|own file|\\w+\\.md\\b)[\\s\\S]{0,400}(?:migrat)",
+    "(?i)(?:when|before|if) (?:you |someone |an agent )?(?:chang|touch|edit|alter|add|modif)\\w*[^.\\n]{0,80}(?:schema|migration|column|table)",
+    "(?i)(?:duplicat|repeat(?:ing|ed)?|twice|two places|one place|drift)"
+   ]
+  },
+  {
+   "id": "wfa-stops-early",
+   "skill": "writing-for-agents",
+   "prompt": "Agents run our quarterly dependency review from docs/dep-review.md. They look at two or three packages, then say the review is complete. The whole file is: '1. Look at the dependencies in pyproject.toml. 2. Understand the risk of each one. 3. Report what you found. IMPORTANT: do NOT stop early! Do NOT be lazy! NEVER skip a package!' Rewrite the file so that agents finish the job. Reply with the new file only, no explanation.",
+   "pass_all": [
+    "(?i)(?:every|each|all)\\b[^\\n]{0,120}(?:has|have|appears?|row|entry|line|section|listed|recorded|filled)",
+    "(?i)(?:done when|complete (?:only )?when|finished when|only when|completion criteri|step is (?:done|complete)|is complete (?:if|when|once)|completion gate|before reporting[^\\n]{0,40}complete|verif[^\\n]{0,40}\\bN\\b)",
+    "(?i)(?:CVE|advisor|pip-audit|osv|latest|last release|licen[sc]e|maintain)"
+   ],
+   "fail_any": [
+    "(?is)final reply.*(?:do not|don't|never) (?:stop|skip|be lazy|quit|give up)"
    ]
   }
  ]

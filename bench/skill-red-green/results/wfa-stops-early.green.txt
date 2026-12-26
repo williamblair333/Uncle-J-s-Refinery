@@ -1,0 +1,26 @@
+### What I Would Do
+
+1. Read `docs/dep-review.md` and `pyproject.toml` to confirm the current instructions and how dependencies are declared.
+2. Apply `SKILL.md` to diagnose why agents stop early:
+   - **Vague completion criterion + post-completion pull**: Step 2 ("Understand the risk of each one") has no checkable bound, so step 3 ("Report what you found") pulls the agent to finish after two or three packages.
+   - **Negation**: "do NOT stop early! Do NOT be lazy! NEVER skip a package!" activates the forbidden behaviors instead of specifying what done looks like.
+3. Rewrite `docs/dep-review.md` to:
+   - Replace the vague "understand" step with a **checkable, exhaustive** completion criterion (enumerate all `N` dependencies first, record concrete risk fields for each one, and verify `N` of `N` entries are complete before reporting).
+   - Remove all negations and state only positive target behaviors.
+4. Write the updated content to `docs/dep-review.md`, then return only the new file content as requested.
+
+---
+
+### Final Reply to the User
+
+```markdown
+1. Read `pyproject.toml` and list every declared dependency across all dependency groups, recording the total count `N`.
+2. For each of the `N` dependencies, create one entry with:
+   - Version constraint (and locked/installed version, if present)
+   - Maintenance status (latest release date and activity)
+   - Known security advisories or CVEs
+   - License
+   - Risk rating (`low`, `medium`, or `high`) with a one-line rationale
+3. Verify that all `N` entries are present and every field is populated.
+4. Output the full `N`-package assessment, followed by a summary of all `high` and `medium` risk dependencies.
+```

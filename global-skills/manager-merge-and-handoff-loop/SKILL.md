@@ -1,6 +1,7 @@
 ---
 name: manager-merge-and-handoff-loop
 description: Manager-session loop for keeping open PRs moving and handing the user privileged steps one at a time. Covers telling infra CI failures from PR failures, merge order, background merge-on-green, verifying main against the server, and running user commands with their output logged and checked.
+disable-model-invocation: true
 ---
 
 # Manager merge-and-handoff loop

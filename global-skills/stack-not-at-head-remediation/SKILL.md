@@ -3,6 +3,7 @@ name: stack-not-at-head-remediation
 description: Remediate a HEALTHCHECK fail on stack-not-at-head — upgrade uv packages, re-index, pin embedding canary, run post-upgrade integration, update docs, commit, snapshot. Triggers whenever /health reports stack-not-at-head.
 metadata:
   type: feedback
+disable-model-invocation: true
 ---
 
 # Stack-Not-At-Head Remediation
