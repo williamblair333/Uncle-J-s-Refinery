@@ -469,6 +469,17 @@ done
 guard_matches "$CP_RE" "$SEGS" && HIT=1
 sed_segments=$(grep -E "$SED_RE" <<< "$SEGS" 2>/dev/null) ||
   [[ $? == 1 ]] || fail_closed "cannot inspect sed commands"
+# (2026-12-26) A file name inside sed's own script is text, not a target: `sed -i
+# 's/see scripts\/x.py/y/' NOTES.md` was refused. The script is dropped only when it is
+# the first word after one option group, single-quoted, and one plain `s/…/…/` with an
+# optional address and only the flags g, I, i, p or digits, so it can't hold a `w` or
+# `e`. No `[` in an address: sed reads a `/` inside brackets as text, so the script could
+# mean something else there. Every operand after it is still checked; any other script
+# stays whole.
+SED_ADDR="([0-9]+|/([^][/\\\\']|\\\\[^][])*/)"
+SED_TEXT="([^/\\\\']|\\\\.)*"
+sed_segments=$(sed -E "s@^([[:space:]]*g?sed[[:space:]]+-[Er]*i[[:space:]]+)'(${SED_ADDR}(,${SED_ADDR})?)?s/${SED_TEXT}/${SED_TEXT}/[gIip0-9]*'([[:space:]]|\$)@\\1SCRIPT @" <<< "$sed_segments") ||
+  fail_closed "cannot inspect sed scripts"
 guard_matches "$SURF_TOKEN_RE" "$sed_segments" && HIT=1
 
 [[ $HIT -eq 0 ]] && exit 0
