@@ -85,6 +85,19 @@ def test_unpushed_detects_local_commits_ahead(pushed_repo):
     assert "2 commit(s)" in out
 
 
+@pytest.mark.parametrize("gone", ["repository", "branch"])
+def test_a_tracking_ref_of_a_vanished_remote_is_not_a_backup(pushed_repo, tmp_path, gone):
+    """2026-08-16: origin was deleted, but origin/main still matched, so it read as "nothing unpushed"."""
+    bare = tmp_path / "origin.git"
+    if gone == "repository":
+        bare.rename(tmp_path / "gone.git")
+    else:
+        _git(bare, "update-ref", "-d", "refs/heads/main")
+    assert _git(pushed_repo, "rev-parse", "origin/main") == _git(pushed_repo, "rev-parse", "main")
+    rc, out = _unpushed(pushed_repo)
+    assert out.startswith("SKIP ls-remote-empty"), out
+
+
 def test_unpushed_sees_ahead_even_when_tracking_ref_is_stale(pushed_repo, tmp_path):
     """The bug: `git log HEAD..origin/main` reads the tracking ref. Delete it —
     ls-remote must still find the remote tip and count the unpushed commit."""
