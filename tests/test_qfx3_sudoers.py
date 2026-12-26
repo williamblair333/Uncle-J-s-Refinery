@@ -77,7 +77,7 @@ answers = sys.argv[1:]
 pid, fd = pty.fork()
 if pid == 0:
     os.execv("/usr/bin/python3", ["python3", "/opt/qfx3/sudoers_edit.py", "bill", "/var/backups/qfx3"])
-seen, deadline = b"", time.monotonic() + 90
+seen, answered, deadline = b"", 0, time.monotonic() + 90
 while time.monotonic() < deadline:
     if select.select([fd], [], [], 0.3)[0]:
         try:
@@ -87,13 +87,31 @@ while time.monotonic() < deadline:
         if not chunk:
             break
         seen += chunk
-        if b"password for bill" in chunk.lower() or seen.rstrip().endswith(b"Password:"):
+        new = seen[answered:]  # a line break that arrives after an answer must not count as the same prompt again
+        if b"password for bill" in new.lower() or new.rstrip().endswith(b"Password:"):
+            answered = len(seen)
             answer = answers.pop(0) if answers else ""
             os.write(fd, b"\x03" if answer == "^C" else answer.encode() + b"\n")
 _, status = os.waitpid(pid, 0)
 sys.stdout.write(seen.decode(errors="replace"))
 sys.exit(os.WEXITSTATUS(status))
 '''
+
+
+def test_the_driver_answers_each_prompt_once(tmp_path):
+    """2026-12-25: a line break arriving late made it type the second password before sudo had asked."""
+    child = tmp_path / "child.py"
+    child.write_text(
+        "import getpass, sys, time\n"
+        "def ask(prompt):\n"
+        "    got = getpass.getpass(prompt)\n"  # hides the typing and, like sudo, drops what was typed too early
+        "    time.sleep(0.5)\n"
+        "    return got\n"
+        "sys.exit([ask('Password: '), ask('[sudo] password for bill: ')] != ['one', 'two'])\n")
+    drive = DRIVE.replace('"/opt/qfx3/sudoers_edit.py", "bill", "/var/backups/qfx3"', repr(str(child)))
+    assert drive != DRIVE
+    r = subprocess.run([sys.executable, "-c", drive, "one", "two"], capture_output=True, text=True, timeout=60)
+    assert r.returncode == 0, r.stdout
 
 
 @pytest.fixture
