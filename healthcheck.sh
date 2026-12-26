@@ -1954,6 +1954,29 @@ check_docker_networks() {
     fi
 }
 
+# ----- hooks switched off (advisory only) -----
+# A guard switched off for five minutes and forgotten looks the same as one that has nothing to say.
+check_hook_switches() {
+    step "Hook off switches"
+    local out line
+    if ! out=$(python3 "$REPO_ROOT/scripts/hook_switches.py" 2>&1); then
+        warn "couldn't check the hook switches: $(tail -n1 <<<"$out" | cut -c1-120)"
+        return
+    fi
+    if [ -z "$out" ]; then
+        ok "every hook with an off switch is on"
+        return
+    fi
+    while IFS= read -r line; do
+        case "$line" in
+            "OFF "*) warn "switched off: ${line#OFF }" ;;
+            "STRAY "*) warn "the switch file ${line#STRAY } names no guard, so it switches nothing off" ;;
+            *) warn "couldn't read ${line#UNREAD }" ;;
+        esac
+    done <<<"$out"
+    hint "switches: docs/discipline-hooks.md, \"Switch one off\"; to turn a hook on again, remove its file or setting"
+}
+
 # ===== main =================================================================
 # verify.sh is install-time (uvx cache warmup takes ~5s); run it only in
 # --full mode. --quick sticks to runtime invariants for a ~6s session-start
@@ -2006,6 +2029,7 @@ check_host_drift
 check_login_path
 check_tmp_space
 check_docker_networks
+check_hook_switches
 if [ "$MODE" = "full" ]; then
     check_verify
     check_smoke_hook

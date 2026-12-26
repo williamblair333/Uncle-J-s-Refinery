@@ -30,6 +30,9 @@ or wired while the doctor said OK; this check closes that (q116).
   its own estimate. `0` blocks every source read. Tree searches are always blocked.
 
 ### Switch one off
+To see what's off now: `python3 scripts/hook_switches.py` prints a line for each, and nothing when all are on. The
+healthcheck runs it too.
+
 Three kinds. `tests/test_hook_switches.py` fails when a hook is missing here or a switch named here isn't in its code.
 
 **A setting.** Put it under `env` in `~/.claude/settings.json`.
