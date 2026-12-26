@@ -1,0 +1,3 @@
+## 2026-12-26
+
+- `guard_fire_bench.py` and `workaround_seq_report.py replay` now read the rotated refusal logs too, and the bench warns when the log starts later than the period asked for. The bench also covers `stall-guard` and `credential-guard`.

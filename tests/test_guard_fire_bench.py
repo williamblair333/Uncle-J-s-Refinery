@@ -85,3 +85,26 @@ def test_score_cli_prints_a_table(tmp_path, capsys):
     labels.write_text(json.dumps({"guard": "grep-guard", "label": "FALSE", "after": "detoured"}) + "\n")
     assert gfb.main(["score", "--labels", str(labels)]) == 0
     assert "| grep-guard | 0 | 1 | 0 | 100%" in capsys.readouterr().out
+
+
+def test_fires_counts_the_rotated_archives_too(tmp_path):
+    log = tmp_path / "hook-blocks.log"
+    log.write_text("2026-12-26 10:00:00 BLOCKED stall-guard rule=x cmd=x session=s1\n")
+    (tmp_path / "hook-blocks.log.20261225").write_text(
+        "2026-12-20 10:00:00 BLOCKED stall-guard rule=x cmd=x session=s1\n" * 3)
+    since = gfb.datetime(2026, 12, 12).timestamp()
+    assert gfb.fires(log, since) == Counter({"stall-guard": 4})
+    assert "starts at 2026-12-20" in gfb.log_gap(log, since)
+    assert gfb.log_gap(log, gfb.datetime(2026, 12, 21).timestamp()) == ""
+    assert "no refusals" in gfb.log_gap(tmp_path / "none.log", since)
+
+
+def test_a_guard_on_every_tool_is_divided_by_every_call():
+    rows = {r["guard"]: r for r in gfb.rate_table(Counter({"credential-guard": 3}), Counter({"Bash": 200, "Read": 100}))}
+    assert rows["credential-guard"]["fire_rate"] == 3 / 300
+
+
+def test_joined_ok_credential_guard_names_the_tool_and_the_match():
+    assert gfb.joined_ok({"project": "tool=Bash match=/root", "blocked": _bash("grep -n /root HANDOFF.md")})
+    assert not gfb.joined_ok({"project": "tool=Bash match=/root", "blocked": _bash("ls")})
+    assert not gfb.joined_ok({"project": "tool=Read match=/root", "blocked": _bash("grep -n /root HANDOFF.md")})

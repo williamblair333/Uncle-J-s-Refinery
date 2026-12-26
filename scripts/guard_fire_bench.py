@@ -6,7 +6,7 @@
                                                                  real fires joined to transcripts, for blind labelling
   guard_fire_bench.py score  --labels FILE                       TRUE/FALSE/UNSURE per guard, false-hit share + 95% CI
 
-Reads state/hook-blocks.log and ~/.claude/projects/*/*.jsonl. Writes only --out (0600; it holds session excerpts,
+Reads state/hook-blocks.log with its rotated archives, and ~/.claude/projects/*/*.jsonl. Writes only --out (0600; it holds session excerpts,
 so keep it outside the repo). Changes no hook.
 """
 from __future__ import annotations
@@ -32,21 +32,32 @@ WATCHES = {
     "grep-guard": {"Bash"},
     "surface-write-guard": {"Bash"},
     "edit-surface-guard": {"Edit", "Write"},  # registered matcher: Edit|Write
+    "stall-guard": {"Bash"},
+    "credential-guard": None,  # every tool
 }
 CUT = 600  # chars kept per call in a sample, so a labeller sees the command without whole files
 
 
 def fires(log: Path, since: float) -> Counter:
     out: Counter = Counter()
-    with log.open(encoding="utf-8", errors="replace") as f:
-        for line in f:
-            m = wsr._BLOCK_LOG_RE.match(line.rstrip("\n"))
-            if not m:
-                continue
-            ts = datetime.strptime(m.group(1), "%Y-%m-%d %H:%M:%S").timestamp()
-            if ts >= since:
-                out[m.group(2)] += 1
+    for line in wsr.log_lines(log):
+        m = wsr._BLOCK_LOG_RE.match(line.rstrip("\n"))
+        if not m:
+            continue
+        ts = datetime.strptime(m.group(1), "%Y-%m-%d %H:%M:%S").timestamp()
+        if ts >= since:
+            out[m.group(2)] += 1
     return out
+
+
+def log_gap(log: Path, since: float) -> str:
+    """A warning when the log starts later than the window asked for: its counts are then too low."""
+    for line in wsr.log_lines(log):
+        m = wsr._BLOCK_LOG_RE.match(line.rstrip("\n"))
+        if m:
+            start = datetime.strptime(m.group(1), "%Y-%m-%d %H:%M:%S").timestamp()
+            return f"WARNING: the log starts at {m.group(1)}, later than the window: these are too low" if start > since else ""
+    return f"WARNING: no refusals found in {log} or its archives"
 
 
 def tool_calls(projects: Path, since: float) -> Counter:
@@ -78,7 +89,7 @@ def tool_calls(projects: Path, since: float) -> Counter:
 def rate_table(fire_counts: Counter, calls: Counter) -> list[dict]:
     rows = []
     for guard, tools in WATCHES.items():
-        watched = sum(calls[t] for t in tools)
+        watched = sum(calls.values()) if tools is None else sum(calls[t] for t in tools)
         rows.append({"guard": guard, "fires": fire_counts[guard], "watched_calls": watched,
                      "fire_rate": fire_counts[guard] / watched if watched else None})
     return rows
@@ -130,6 +141,9 @@ def joined_ok(event: dict) -> bool:
         want = _squash(detail.split("cmd=", 1)[1])[:40]
         have = _squash(wsr._bash_command(blocked) or blocked)
         return bool(want) and want in have
+    if detail.startswith("tool=") and " match=" in detail:  # credential-guard names the tool and the matched text
+        tool, want = detail[5:].split(" match=", 1)
+        return bool(want) and blocked.startswith(tool + ":") and want in blocked
     return False
 
 
@@ -187,6 +201,8 @@ def main(argv: list[str] | None = None) -> int:
 
     if a.cmd == "rate":
         since = datetime.now().timestamp() - a.days * 86400
+        if gap := log_gap(a.log, since):
+            print(gap, file=sys.stderr)
         print(f"| Guard | Fires ({a.days} d) | Calls it watches | Fire rate |\n|---|---:|---:|---:|")
         for row in rate_table(fires(a.log, since), tool_calls(PROJECTS, since)):
             rate = f"{row['fire_rate']:.1%}" if row["fire_rate"] is not None else "n/a"

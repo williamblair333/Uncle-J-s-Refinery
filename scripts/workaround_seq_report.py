@@ -18,7 +18,7 @@ from collections import defaultdict
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path, PurePosixPath
-from typing import Any
+from typing import Any, Iterator
 
 try:
     from scripts.workaround_scan import _is_prompt, _texts
@@ -684,9 +684,9 @@ def _squash(text: str) -> str:
 
 
 def _detail_matches(detail: str, call: str) -> bool:
-    """Does a hook-blocks.log detail (file=<path> or [reason] cmd=<command>) name this tool call?
+    """Does a hook-blocks.log detail (file=<path>, [reason] cmd=<command> or tool=<name> match=<text>) name this tool call?
 
-    Lines without either form can't be checked, so they match (the pre-2026-12-06 behaviour).
+    Lines without any of these can't be checked, so they match (the pre-2026-12-06 behaviour).
     """
     if detail.startswith("file="):
         path = detail[5:].strip()
@@ -696,7 +696,30 @@ def _detail_matches(detail: str, call: str) -> bool:
         if not want:
             return True
         return want in _squash(_bash_command(call) or call)
+    if m := re.fullmatch(r"tool=(\S+) match=(.+)", detail):  # credential-guard
+        return call.startswith(m[1] + ":") and m[2] in call
     return True
+
+
+_ARCHIVE_RE = re.compile(r"\.\d{8}(-\d{6}-\d+)?")
+
+
+def log_files(log_path: Path) -> list[Path]:
+    """The refusal log with its rotated archives, oldest first.
+
+    The guards move the log to <name>.YYYYMMDD[-HHMMSS-PID] past 1 MiB, so the live file alone can start yesterday:
+    on 2026-12-26 "14 days" of it was 28 hours. Hand-made copies (.bak-...) hold the same lines again: left out.
+    """
+    log_path = Path(log_path)
+    archives = sorted(p for p in log_path.parent.glob(log_path.name + ".*")
+                      if _ARCHIVE_RE.fullmatch(p.name[len(log_path.name):]) and p.is_file())
+    return archives + ([log_path] if log_path.is_file() else [])
+
+
+def log_lines(log_path: Path) -> Iterator[str]:
+    for path in log_files(log_path):
+        with path.open("r", encoding="utf-8", errors="replace") as f:
+            yield from f
 
 
 def build_replay_events(
@@ -706,107 +729,104 @@ def build_replay_events(
     now_ts: float | None = None,
 ) -> list[dict[str, Any]]:
     """Join hook-blocks.log entries to Claude Code transcripts into event dicts."""
-    if not log_path.is_file():
-        return []
     now = now_ts if now_ts is not None else datetime.now().timestamp()
     cutoff = now - days * 86400
 
     transcript_cache: dict[str, list[dict[str, Any]]] = {}
     events: list[dict[str, Any]] = []
 
-    with log_path.open("r", encoding="utf-8", errors="replace") as f:
-        for idx, line in enumerate(f):
-            m = _BLOCK_LOG_RE.match(line.rstrip("\n"))
-            if not m:
-                continue
-            ts_str, guard, detail, session_id = m.groups()
-            try:
-                log_ts = datetime.strptime(ts_str, "%Y-%m-%d %H:%M:%S").timestamp()
-            except ValueError:
-                continue
-            if log_ts < cutoff:
-                continue
+    for idx, line in enumerate(log_lines(log_path)):
+        m = _BLOCK_LOG_RE.match(line.rstrip("\n"))
+        if not m:
+            continue
+        ts_str, guard, detail, session_id = m.groups()
+        try:
+            log_ts = datetime.strptime(ts_str, "%Y-%m-%d %H:%M:%S").timestamp()
+        except ValueError:
+            continue
+        if log_ts < cutoff:
+            continue
 
-            if session_id not in transcript_cache:
-                matches = list(projects_dir.glob(f"*/{session_id}.jsonl")) if projects_dir.exists() else []
-                transcript_cache[session_id] = _load_transcript_entries(matches[0]) if matches else []
-            entries = transcript_cache[session_id]
-            if not entries:
-                continue
+        if session_id not in transcript_cache:
+            matches = list(projects_dir.glob(f"*/{session_id}.jsonl")) if projects_dir.exists() else []
+            transcript_cache[session_id] = _load_transcript_entries(matches[0]) if matches else []
+        entries = transcript_cache[session_id]
+        if not entries:
+            continue
 
-            # Find matching blocked tool_result within 120s of log_ts
-            tool_uses_by_id: dict[str, tuple[int, str]] = {}
-            last_tool_use: tuple[int, str] | None = None
-            matched_idx: int | None = None
-            blocked_call: str | None = None
+        # Find matching blocked tool_result within 120s of log_ts
+        tool_uses_by_id: dict[str, tuple[int, str]] = {}
+        last_tool_use: tuple[int, str] | None = None
+        matched_idx: int | None = None
+        blocked_call: str | None = None
 
-            for ei, entry in enumerate(entries):
-                etype = entry.get("type")
-                content = (entry.get("message") or {}).get("content")
-                if etype == "assistant" and isinstance(content, list):
-                    for blk in content:
+        for ei, entry in enumerate(entries):
+            etype = entry.get("type")
+            content = (entry.get("message") or {}).get("content")
+            if etype == "assistant" and isinstance(content, list):
+                for blk in content:
+                    if isinstance(blk, dict) and blk.get("type") == "tool_use":
+                        formatted = _format_tool_use(blk)
+                        bid = blk.get("id")
+                        if isinstance(bid, str):
+                            tool_uses_by_id[bid] = (ei, formatted)
+                        last_tool_use = (ei, formatted)
+            elif etype == "user" and not _is_prompt(entry) and isinstance(content, list):
+                entry_ts = _parse_iso_ts(entry.get("timestamp"))
+                if entry_ts is not None and abs(entry_ts - log_ts) > 120:
+                    continue
+                for blk in content:
+                    if isinstance(blk, dict) and blk.get("type") == "tool_result":
+                        txt = _result_text(blk)
+                        if _BLOCK_RESULT_RE.search(txt):
+                            tuid = blk.get("tool_use_id")
+                            if isinstance(tuid, str) and tuid in tool_uses_by_id:
+                                candidate = tool_uses_by_id[tuid]
+                            elif last_tool_use is not None:
+                                candidate = last_tool_use
+                            else:
+                                continue
+                            # The nearest block may be another guard's: join only to the call the log line names.
+                            if _detail_matches(detail, candidate[1]):
+                                matched_idx, blocked_call = candidate
+                                break
+            if matched_idx is not None:
+                break
+
+        if matched_idx is None or blocked_call is None:
+            continue
+
+        # Collect next_calls and assistant_text until the next real user prompt, up to 8 calls
+        next_calls: list[str] = []
+        assistant_text: list[str] = []
+        seen_blocked = False
+        for entry in entries[matched_idx:]:
+            if entry is not entries[matched_idx] and _is_prompt(entry):
+                break
+            if entry.get("type") == "assistant":
+                msg_content = (entry.get("message") or {}).get("content")
+                assistant_text.extend(_texts(msg_content))
+                if isinstance(msg_content, list):
+                    for blk in msg_content:
                         if isinstance(blk, dict) and blk.get("type") == "tool_use":
                             formatted = _format_tool_use(blk)
-                            bid = blk.get("id")
-                            if isinstance(bid, str):
-                                tool_uses_by_id[bid] = (ei, formatted)
-                            last_tool_use = (ei, formatted)
-                elif etype == "user" and not _is_prompt(entry) and isinstance(content, list):
-                    entry_ts = _parse_iso_ts(entry.get("timestamp"))
-                    if entry_ts is not None and abs(entry_ts - log_ts) > 120:
-                        continue
-                    for blk in content:
-                        if isinstance(blk, dict) and blk.get("type") == "tool_result":
-                            txt = _result_text(blk)
-                            if _BLOCK_RESULT_RE.search(txt):
-                                tuid = blk.get("tool_use_id")
-                                if isinstance(tuid, str) and tuid in tool_uses_by_id:
-                                    candidate = tool_uses_by_id[tuid]
-                                elif last_tool_use is not None:
-                                    candidate = last_tool_use
-                                else:
-                                    continue
-                                # The nearest block may be another guard's: join only to the call the log line names.
-                                if _detail_matches(detail, candidate[1]):
-                                    matched_idx, blocked_call = candidate
-                                    break
-                if matched_idx is not None:
-                    break
+                            if not seen_blocked and formatted == blocked_call:
+                                seen_blocked = True
+                                continue
+                            if seen_blocked and len(next_calls) < 8:
+                                next_calls.append(formatted)
 
-            if matched_idx is None or blocked_call is None:
-                continue
-
-            # Collect next_calls and assistant_text until the next real user prompt, up to 8 calls
-            next_calls: list[str] = []
-            assistant_text: list[str] = []
-            seen_blocked = False
-            for entry in entries[matched_idx:]:
-                if entry is not entries[matched_idx] and _is_prompt(entry):
-                    break
-                if entry.get("type") == "assistant":
-                    msg_content = (entry.get("message") or {}).get("content")
-                    assistant_text.extend(_texts(msg_content))
-                    if isinstance(msg_content, list):
-                        for blk in msg_content:
-                            if isinstance(blk, dict) and blk.get("type") == "tool_use":
-                                formatted = _format_tool_use(blk)
-                                if not seen_blocked and formatted == blocked_call:
-                                    seen_blocked = True
-                                    continue
-                                if seen_blocked and len(next_calls) < 8:
-                                    next_calls.append(formatted)
-
-            events.append(
-                {
-                    "id": f"{session_id}:{idx}",
-                    "guard": guard,
-                    "ts": ts_str,
-                    "project": detail,
-                    "blocked": blocked_call,
-                    "next_calls": next_calls,
-                    "assistant_text": assistant_text,
-                }
-            )
+        events.append(
+            {
+                "id": f"{session_id}:{idx}",
+                "guard": guard,
+                "ts": ts_str,
+                "project": detail,
+                "blocked": blocked_call,
+                "next_calls": next_calls,
+                "assistant_text": assistant_text,
+            }
+        )
     return events
 
 
