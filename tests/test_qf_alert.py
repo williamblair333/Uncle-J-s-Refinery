@@ -274,7 +274,7 @@ def voice_stub(tmp_path, name, *, slow=False, quiet_rc=None, quiet_word=""):
 {quiet}{capture}env > {environ}
 printf '%s\\n' "$@" > {pending}
 mv {pending} {shlex.quote(str(argv))}
-""" + ("exec sleep 20\n" if slow else ""))
+""" + (f"while [ -e {shlex.quote(str(tmp_path / 'talking'))} ]; do sleep 0.1; done\n" if slow else ""))
     stub.chmod(0o755)
     return argv
 
@@ -466,12 +466,14 @@ def test_voice_does_not_delay_alert(tmp_path):
     root, _, env = make(tmp_path)
     voice_env(tmp_path, env)
     argv = voice_stub(tmp_path, "qf-voice", slow=True)
+    (tmp_path / "talking").touch()
     started = time.monotonic()
     r = run(env, "hello")
     assert time.monotonic() - started < 3
     assert r.returncode == 0 and r.stdout == "SENT\n"
     assert r.stderr == ""
     assert_queued(root, argv, "hello")
+    (tmp_path / "talking").unlink()  # the voice ends here, so the test leaves nothing running
 
 
 def flaky(tmp_path, results):
