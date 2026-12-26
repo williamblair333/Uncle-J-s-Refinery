@@ -57,3 +57,10 @@ def test_doctor_applies_migration(installer, check):
     assert migration_loop and check in migration_loop[1].split(), (
         f"installer should run refinery-doctor --fix --check {check} and capture its status"
     )
+
+
+@pytest.mark.parametrize("name", ["install.sh", "install-langfuse.sh"])
+def test_installers_do_not_need_the_USER_variable(name):
+    """Cron and bare containers leave USER unset, and `set -u` then ends the install halfway (seen 2026-12-26)."""
+    code = [line for line in (ROOT / name).read_text().splitlines() if not line.lstrip().startswith("#")]
+    assert [line for line in code if re.search(r"(?<!\\)\$\{?USER\b(?!:-)", line)] == []

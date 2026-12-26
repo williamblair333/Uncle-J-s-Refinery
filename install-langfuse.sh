@@ -37,7 +37,7 @@ if ! has docker; then
         echo "Aborted. Install Docker manually, then re-run."; exit 1
     fi
     curl -fsSL https://get.docker.com | sh
-    sudo usermod -aG docker "$USER" || true
+    sudo usermod -aG docker "$(id -un)" || true
     warn "You must log out and back in (or run 'newgrp docker') for group membership to take effect."
     warn "After that, re-run this script."
     exit 0
