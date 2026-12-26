@@ -1,0 +1,45 @@
+### What I would do
+
+1. **Inspect the current files**
+   - Use `jdocmunch` (`get_section` / `search_sections`) or `read_file` on `docs/dep-review.md` to confirm its exact current text and formatting.
+   - Read `pyproject.toml` (around `[project]` / `[dependency-groups]` / `[tool.*]` dependency sections) to see how dependencies are declared in this repo so the new instructions match the file's structure.
+2. **Edit `docs/dep-review.md`**
+   - Replace the vague exhortations (`do NOT stop early!`) with structural forcing functions that prevent premature completion:
+     - **Mandatory enumeration first:** Extract every dependency from all dependency sections in `pyproject.toml` into a numbered list `1..N` and state `N` before reviewing any package.
+     - **Concrete per-package schema:** Define the exact fields required for each entry (constraint, maintenance/recency, known advisories/CVEs, license, risk rating + reason) so "understand the risk" has a clear done condition.
+     - **Incremental persistence & completion gate:** Require writing/updating a table or file row-by-row for all `1..N` items, forbid truncation (`...`, `etc.`), and require an explicit `reviewed == N` count check before declaring completion.
+   - Apply the change with `edit_file` (re-reading the target lines right before editing).
+3. **Verify the edit**
+   - Read `docs/dep-review.md` back (or check `git diff docs/dep-review.md`) to confirm the file is clean and complete.
+4. **Return the final reply**
+   - Output only the rewritten file content with no explanation, as requested.
+
+---
+
+### Final reply to the user
+
+```markdown
+# Quarterly Dependency Review
+
+## 1. Enumerate every dependency first
+Read `pyproject.toml` and list every package from all dependency sections (`[project.dependencies]`, `[project.optional-dependencies]`, `[dependency-groups]`, and any `[tool.*.dependencies]` tables).
+
+- Output a single numbered list `1..N` of all unique packages and record `Total: N`.
+- Do not begin Step 2 until all `N` packages are listed.
+
+## 2. Assess each package (`1` through `N`)
+Review every package in the numbered list in order. For each package, record:
+
+| # | Package | Specifier | Latest / Maintenance | Known CVEs / Advisories | License | Risk (Low/Med/High) & Reason |
+|---|---------|-----------|----------------------|-------------------------|---------|------------------------------|
+
+- Check each package individually; if a check cannot be run (e.g., offline), mark the field `unverified` rather than skipping the package.
+- If `N` is large, write and append rows incrementally to a report file (e.g., `dep-review-YYYY-QQ.md`) in batches rather than holding everything in one response.
+
+## 3. Completion gate
+Before reporting the review as complete:
+
+1. Count the rows in your output table.
+2. Verify `reviewed_count == N` and every item `1..N` from Step 1 is present (no `...`, `etc.`, or grouped summaries).
+3. State `Reviewed N / N packages` at the end of the report. If `reviewed_count < N`, continue from `reviewed_count + 1` instead of stopping.
+```

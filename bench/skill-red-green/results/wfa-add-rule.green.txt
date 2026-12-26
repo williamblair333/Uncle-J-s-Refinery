@@ -1,0 +1,45 @@
+### What I would do
+
+1. **Read `AGENTS.md`** (specifically the introduction and lines 310–370) and check the repo's existing doc layout (e.g., `docs/`) to match its file-naming convention.
+2. **Reject the proposed edit** (adding the all-caps line and duplicating steps in the intro):
+   - `AGENTS.md` is already 400 lines of always-loaded **context load**; **sprawl** is why agents are missing lines 310–370.
+   - Repeating the steps in the intro adds **duplication** (two sources of truth to maintain) and inflates context load for every session, even when the schema isn't changing.
+   - `"IMPORTANT: ALWAYS READ THE MIGRATION SECTION"` doesn't encode the **branch** (when to read it) and tells non-schema sessions to read it too.
+3. **Apply progressive disclosure** by moving lines 310–370 out of `AGENTS.md` into a separate disclosed reference file (e.g., `docs/database-migrations.md`).
+4. **Replace the removed section with a single-line context pointer** in `AGENTS.md` that front-loads the leading word, states what the doc is, and specifies the exact branch trigger (schema changes).
+5. **Scan `AGENTS.md`** for any other references to the migration section to ensure nothing is left dangling.
+
+### The change to `AGENTS.md`
+
+Move lines 310–370 verbatim into `docs/database-migrations.md`, and replace them in `AGENTS.md` with:
+
+```diff
+--- a/AGENTS.md
++++ b/AGENTS.md
+@@ -307,70 +307,3 @@
+-## Database migrations
+-
+-[...lines 310–370: migration steps...]
++## Database migrations
++
++Schema changes: read [docs/database-migrations.md](docs/database-migrations.md) before editing or generating migrations.
+```
+
+*(If `AGENTS.md` is organized with a top-level pointers/reference section, place that one-line pointer there instead of at line 310, and delete the old section entirely.)*
+
+---
+
+### Final reply to the user
+
+I didn't add the all-caps warning or duplicate the steps in the intro, because both make the underlying problem worse:
+
+- **Sprawl is why agents miss it.** At 400 always-loaded lines, attention thins across the whole file. Adding more text at the top adds context load to every session.
+- **Duplication breaks single source of truth.** Repeating the steps in the intro means two places to maintain and extra tokens spent on sessions that never touch the schema.
+- **A pointer needs a branch, not capitals.** `"ALWAYS READ"` triggers on every run. Migration steps only apply to one branch: schema changes.
+
+**What I changed:**
+1. Moved lines 310–370 out of `AGENTS.md` into `docs/database-migrations.md` (progressive disclosure).
+2. Replaced that 61-line block in `AGENTS.md` with a single-line context pointer:
+   `Schema changes: read [docs/database-migrations.md](docs/database-migrations.md) before editing or generating migrations.`
+
+Non-schema sessions now pay one line instead of 61, and schema-change sessions have an explicit trigger to load the full steps. If other sections in `AGENTS.md` are also branch-specific, disclosing them behind similar pointers will cut the remaining sprawl.

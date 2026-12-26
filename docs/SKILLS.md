@@ -62,7 +62,7 @@ Totals: 96 repo, 1 workflows.
 | `land-another-sessions-work` | Take uncommitted work another project session left in this repo and land it as a reviewed, CI-green PR, without disturbing that session's live job or other ses… | you | any agent | repo |
 | `library-backend-adoption-eval` | Structured evaluation of a new library as a potential backend replacement. | auto | Refinery stack | repo |
 | `live-preview` | Use when building something visual step by step — a CAD part, 3D model, diagram, web page, game scene, character, generated image — or when agents act in a gam… | auto | any agent | repo |
-| `manager-merge-and-handoff-loop` | Manager-session loop for keeping open PRs moving and handing the user privileged steps one at a time. | auto | any agent | repo |
+| `manager-merge-and-handoff-loop` | Manager-session loop for keeping open PRs moving and handing the user privileged steps one at a time. | you | any agent | repo |
 | `manager-session-ops` | Run a manager session that supervises a worker, keeps PRs moving and hands the user privileged commands one at a time with logged output and verification. | auto | any agent | repo |
 | `manager-worker-item-triage` | Manager session resumes, re-arms its watchers, triages the worker's reported items (fix with a pinning test, park as a requirement, or keep on the human), hold… | you | any agent | repo |
 | `manager-worker-pr-supervision` | Supervise a worker Claude session from a manager session. | you | any agent | repo |
@@ -90,7 +90,7 @@ Totals: 96 repo, 1 workflows.
 | `red-team` | Use when performing offensive security work — vulnerability discovery, penetration testing, exploit development, adversarial review of controls or codebases, b… | auto | Claude Code | repo |
 | `referee` | Use when work you produced is about to be acted on and a second opinion from a different model provider would catch what you can't see in your own output — bef… | auto | any agent | repo |
 | `retro` | Conduct a retrospective on a coding session. | you | Claude Code | vendored: mattpocock/skills |
-| `review-queue-triage` | Audit _review/ items, classify by completion signals (status: resolved, REPO-ASSESSMENT + landing commit), auto-move resolved items to _reviewed/, leave uncert… | auto | any agent | repo |
+| `review-queue-triage` | Audit _review/ items, classify by completion signals (status: resolved, REPO-ASSESSMENT + landing commit), auto-move resolved items to _reviewed/, leave uncert… | you | any agent | repo |
 | `sanderson-style` | Use when the user asks to write, draft, rewrite or revise fiction in Brandon Sanderson's style: "write this like Sanderson", "Sanderson-style", "make the magic… | auto | any agent | repo |
 | `session-end-checklist` | Session wrap-up checklist — updates CHANGELOG, HANDOFF, considers ROADMAP/README, then commits. | auto | Refinery stack | repo |
 | `session-status-briefing` | Produce a comprehensive session-start status report combining git state, HANDOFF, every open ROADMAP/memory/scout item waiting to be done, code health metrics,… | auto | Refinery stack | repo |
@@ -98,7 +98,7 @@ Totals: 96 repo, 1 workflows.
 | `slow-build-postmortem` | Explain why a build or pipeline took hours from its logs, timings and config, without changing anything, then check whether the project's own process (expert b… | you | any agent | repo |
 | `slowest-loop-first` | Use when a fix or change can't be proven until something outside your control happens — a random roll, a live user or event, a nightly or scheduled run, a real… | auto | any agent | repo |
 | `smart-review` | Auto-classifying code review router — rules floor + shadow classifier → dispatches code-review (low/medium/high) or adversarial-review (critical). | you | Refinery stack | repo |
-| `stack-not-at-head-remediation` | Remediate a HEALTHCHECK fail on stack-not-at-head — upgrade uv packages, re-index, pin embedding canary, run post-upgrade integration, update docs, commit, sna… | auto | Refinery stack | repo |
+| `stack-not-at-head-remediation` | Remediate a HEALTHCHECK fail on stack-not-at-head — upgrade uv packages, re-index, pin embedding canary, run post-upgrade integration, update docs, commit, sna… | you | Refinery stack | repo |
 | `stale-lock-diagnosis` | Diagnose and fix stale lock directories blocking background automation scripts (mine, index, sync jobs). | you | Refinery stack | repo |
 | `stop-hook-dedup-guard` | Use when a Claude Code Stop hook sends a Telegram (or other) notification and the same message arrives duplicated at nearly the same timestamp. | you | any agent | repo |
 | `teach` | Teach the user a new skill or concept, within this workspace. | you | any agent | vendored: mattpocock/skills |
