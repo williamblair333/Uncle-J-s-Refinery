@@ -199,6 +199,9 @@ most outside this repo. For a Git folder, it compares the latest commit
 file modification time with `indexed_at`. It rebuilds only stale indexes,
 so there is almost no nightly work when nothing changes.
 
+A repo can keep files out of its docs index with
+`config/docs-index-ignore.txt`; this repo's own list explains each entry.
+
 The script uses `flock` to keep runs from overlapping. It skips a repo when
 jdocmunch holds its `.json.lock`, and it continues if a source folder has
 disappeared. It exits 2 if the manifest's `index_version` is a version it doesn't know how to read.
