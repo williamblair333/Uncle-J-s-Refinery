@@ -1,6 +1,6 @@
 # Incident controls before 2026-12-05
 
-This audit reviewed HANDOFF and CHANGELOG for reported operational failures before 2026-12-05. It records **188 incidents**: **143** have a regression test or gate, **18** concern something since retired, and **27** still have no verified control.
+This audit reviewed HANDOFF and CHANGELOG for reported operational failures before 2026-12-05. It records **188 incidents**: **144** have a regression test or gate, **18** concern something since retired, and **26** still have no verified control.
 
 Rechecked on 2026-12-25: 25 incidents had gained a test that this list didn't mention, and the 15 retired ones were counted as open. Since then more incidents got a test (`tests/test_past_incidents_6.py` and the files numbered after it) or a link to a test that already existed. `tests/test_incident_controls.py` now fails when the totals above don't match the table, when an incident without a control is missing from the list at the end, or when a linked test no longer exists.
 
@@ -56,7 +56,7 @@ Dates use the recorded incident date where available and otherwise the entry dat
 | 2026-11-29 | Langfuse hook read long transcripts into memory and peaked at about 1.36 GB. | [2026-11-29 (night) — RAM: langfuse hook fixed, gate leases next](../../HANDOFF.md#L721) | [`tests/test_patch_langfuse_hook.py::test_patch_fixture_and_behaviour_unchanged`](../../tests/test_patch_langfuse_hook.py#L97) |
 | 2026-11-29 | LoRA training aborted because the dataset mount was read-only. | [2026-11-29 (night) — RAM: langfuse hook fixed, gate leases next](../../HANDOFF.md#L721) | [`tests/test_past_incidents_10.py::test_lora_dataset_mount_is_writable`](../../tests/test_past_incidents_10.py#L21) |
 | 2026-11-29 | grep-guard treated an unresolved variable in a caption loop as repo source. | [2026-11-29 (night) — RAM: langfuse hook fixed, gate leases next](../../HANDOFF.md#L721) | none found |
-| 2026-11-29 | Docker exhausted address pools and CI broke at 31 networks. | [2026-11-29 (night) — RAM: langfuse hook fixed, gate leases next](../../HANDOFF.md#L721) | none found |
+| 2026-11-29 | Docker exhausted address pools and CI broke at 31 networks. | [2026-11-29 (night) — RAM: langfuse hook fixed, gate leases next](../../HANDOFF.md#L721) | [`tests/test_healthcheck_docker_networks.py::test_warns_when_fewer_than_ten_are_left`](../../tests/test_healthcheck_docker_networks.py#L50) |
 | 2026-11-29 | Delegate used the wrong reset window after a Codex quota error. | [2026-11-29 (night) — spore handed off; delegate reset fix](../../HANDOFF.md#L704) | [`tests/test_delegate.py::test_codex_try_again_at_clock_time_is_the_reset`](../../tests/test_delegate.py#L1071) |
 | 2026-11-29 | The skill router missed a live design request. | [2026-11-29 (night) — RAM: langfuse hook fixed, gate leases next](../../HANDOFF.md#L721) | [`tests/test_skill_router.py::test_real_prompts_route`](../../tests/test_skill_router.py#L175) |
 | 2026-11-27 | Brief lint rejected literal kickstart content as filesystem or command requests. | [2026-11-27 — brief_lint false positives (from rhcsa-lab)](../../HANDOFF.md#L544) | [`tests/test_brief_lint.py::test_file_content_path_is_not_a_read_target`](../../tests/test_brief_lint.py#L86)<br>[`tests/test_brief_lint.py::test_file_content_command_is_not_a_run_request`](../../tests/test_brief_lint.py#L96) |
@@ -207,7 +207,6 @@ Dates use the recorded incident date where available and otherwise the entry dat
 - **2026-11-29 · Credential guard blocked literal /root prose in a Python heredoc.** Replay the literal heredoc and assert the decision allows it.
 - **2026-11-29 · Brief lint mistook /etc/modprobe.d and /proc/cmdline in flashcard text for reads.** Done: fixed by #563 (content-labelled fences are text); the xfail marker is removed.
 - **2026-11-29 · grep-guard treated an unresolved variable in a caption loop as repo source.** Replay the caption loop from a temp checkout and assert the guard allows the non-source read.
-- **2026-11-29 · Docker exhausted address pools and CI broke at 31 networks.** Check available network capacity on the runner before accepting a job.
 - **2026-11-23 · Autark's lab logged out the desktop user.** Add a local preflight lab fixture that refuses host cgroups. HANDOFF names an external test at autark/tests/test_lab_safety.py.
 - **2026-11-23 · Autark reran the lab and contacted the real home server without recorded approval.** Require a fixture approval token bound to the host and operation before running a live lab plan.
 - **2026-11-15 · DeepSeek calibration reported 58.8 tok/s although observed decoding was around 0.28 tok/s.** Feed recorded timings to the calibration and assert it uses the engine's decode counter.

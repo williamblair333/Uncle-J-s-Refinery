@@ -1916,6 +1916,44 @@ check_tmp_space() {
     hint "largest folders by file count: ${top:-none counted}$note"
 }
 
+# ----- Docker address ranges: the built-in pools hold 31 networks (advisory only) -----
+# On 2026-11-29 the 32nd network couldn't be made and CI failed ("no non-overlapping IPv4 pool"). Some CI jobs leave
+# their network behind, so they creep up. Each network takes one range: 172.17-172.31 as /16 (15) and 192.168.0.0/16
+# cut in /20 (16). Fewer than 10 free warns, to leave room for several CI jobs at once.
+check_docker_networks() {
+    step "Docker networks: address ranges left"
+    if ! command -v docker >/dev/null 2>&1; then
+        na "Docker isn't installed here"
+        return
+    fi
+    local pools rows used left
+    if ! pools=$(timeout 5 docker info --format '{{json .DefaultAddressPools}}' 2>/dev/null) \
+        || ! rows=$(set -o pipefail
+            timeout 5 docker network ls -q --filter driver=bridge 2>/dev/null \
+            | timeout 5 xargs -r docker network inspect --format \
+                '{{.Name}} {{len .Containers}} {{range .IPAM.Config}}{{.Subnet}} {{end}}' 2>/dev/null); then
+        na "couldn't ask Docker for its networks"
+        return
+    fi
+    if [ "$pools" != "null" ] && [ "$pools" != "[]" ]; then
+        na "this Docker has its own address pools, so the built-in limit of 31 doesn't apply"
+        return
+    fi
+    used=$(grep -cE ' (172\.(1[7-9]|2[0-9]|3[01])|192\.168)\.' <<<"$rows")
+    left=$(grep -cE '^GITEA-ACTIONS-TASK-[^ ]* 0 ' <<<"$rows")
+    if (( 31 - used >= 10 )); then
+        ok "$used of 31 address ranges used"
+        return
+    fi
+    warn "Docker has $(( used < 31 ? 31 - used : 0 )) of 31 address ranges left; at 0, CI jobs and new containers fail to start"
+    if (( left > 0 )); then
+        hint "$left are leftovers of finished CI jobs. With no CI job running: docker network ls -q --filter name=GITEA-ACTIONS-TASK | xargs docker network rm"
+    else
+        # Not --filter dangling=true: Docker 26.1 lists networks in use there too.
+        hint "containers on each (0 = none running): docker network ls -q --filter driver=bridge | xargs docker network inspect --format '{{len .Containers}} {{.Name}}' | sort -n"
+    fi
+}
+
 # ===== main =================================================================
 # verify.sh is install-time (uvx cache warmup takes ~5s); run it only in
 # --full mode. --quick sticks to runtime invariants for a ~6s session-start
@@ -1967,6 +2005,7 @@ check_ram_revisit
 check_host_drift
 check_login_path
 check_tmp_space
+check_docker_networks
 if [ "$MODE" = "full" ]; then
     check_verify
     check_smoke_hook
