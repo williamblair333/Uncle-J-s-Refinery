@@ -611,6 +611,7 @@ if ! bash "$STACK_ROOT/scripts/check-crontab.sh"; then
     warn "cron jobs NOT registered: fix crontab (above), then re-run ./install.sh" "manual: resolve the crontab error above, then run $retry"
 else
 for entry in \
+    "uncle-j-venv-sync|20 0 * * * PATH=$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin python3 $STACK_ROOT/scripts/venv_sync.py >> $STACK_ROOT/state/venv-sync.log 2>&1" \
     "uncle-j-jcodemunch-reindex|0 1 * * * PATH=$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin bash $STACK_ROOT/scripts/jcodemunch-reindex.sh >> $STACK_ROOT/state/jcodemunch-reindex.log 2>&1" \
     "uncle-j-auto-maintain|0 3 * * * PATH=$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin CLAUDE_BIN=$HOME/.local/bin/claude bash $STACK_ROOT/scripts/auto-maintain.sh >> $STACK_ROOT/state/auto-maintain.log 2>&1" \
     "uncle-j-jdocmunch-reindex|30 1 * * * PATH=$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin bash $STACK_ROOT/scripts/jdocmunch-reindex.sh >> $STACK_ROOT/state/jdocmunch-reindex.log 2>&1" \
