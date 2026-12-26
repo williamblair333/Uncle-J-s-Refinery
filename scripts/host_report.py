@@ -421,6 +421,9 @@ def collect_hosts(root: Path, local: str) -> None:
                 if host.lower() in saved:
                     print(f"{name} alias for {host}, already collected via {saved[host.lower()]}")
                     status[name]["last_ok"] = now
+                    # Two listed names, one machine: the one that isn't its hostname hides a host nobody reached.
+                    other = name if name.lower() != host.lower() else saved[host.lower()]
+                    status[other]["same_as"] = host
                     continue
                 write_report_atomic(root, host, json.dumps(report, indent=2) + "\n")
                 saved[host.lower()] = name
