@@ -288,6 +288,16 @@ def test_oneline_is_one_line_with_top_three_and_the_full_list_command(tmp_path):
     assert "crash-capture [" in listed.stdout and "bench-per-system [" in listed.stdout
 
 
+# business and rhcsa-lab (2026-12-26): one ": " inside a value hid the whole gap list for weeks,
+# and the message named neither the line nor the fix.
+def test_a_broken_line_is_named_with_the_fix(tmp_path):
+    text = GOOD.replace("evidence: ci.yml", "evidence: ci.yml; tried it: works")
+    p = project(tmp_path, text=text)
+    n = next(i for i, ln in enumerate(text.splitlines(), 1) if "tried it" in ln)
+    said = sc.oneline(p)
+    assert f"line {n}:" in said and "double quotes" in said and "\n" not in said
+
+
 def test_oneline_problems_and_missing_file_stay_one_line(tmp_path):
     assert "\n" not in sc.oneline(project(tmp_path, files=()))
     assert "false claim" in sc.oneline(project(tmp_path, files=()))
