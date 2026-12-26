@@ -638,11 +638,14 @@ tools can answer structurally.
   the parse being removed. A repo genuinely named e.g. `api.related` is readmitted via its own
   `.summary.json`. Read a repo missing from `doc_list_repos` as `degraded`, not absent — address
   it by handle or re-index it.
-- **`index_local` needs explicit paths as of v1.130.0.** `path=` (the root folder) is always
+- **`index_local`: pass `path=`, leave `paths=` out.** `path=` (the root folder) is always
   required; `paths=[…]` is an optional list on top of it, not a replacement (1.151.6 schema,
   `server.py` index_local; agy passed only `paths` on 2026-11-30 and got "'path' is a required
-  property"). An argless refresh no longer widens the
-  corpus, so newly added directories are not picked up unless you pass `paths=`. A refresh that
+  property"). A call without `paths=`
+  walks the whole root, so it picks up newly added directories, also on an index first made with
+  `paths=` (tried on the installed version, 2026-12-26; this page said the opposite). A call with
+  `paths=` indexes only those, and **`coverage_complete` is `true` even so**: only the full walk
+  counts what was skipped. A refresh that
   silently shrinks the corpus looks identical to a successful one; check `corpus_selection_changed`
   and the `deleted` count in the result before trusting it.
 - **⚠⚠ `truncated: false` is NOT "everything was indexed" — read `coverage_complete`** (jdoc#130,
@@ -651,16 +654,17 @@ tools can answer structurally.
   per-file size cap answered `truncated: false` — true, and the opposite of what the caller needed
   to know. The counts were already computed and already PERSISTED into `coverage.skip_counts`; the
   response carried none of them, which upstream names as the same defect as not computing them.
-  Now **every** `index_local` payload — the nothing-changed one included, deliberately, because
+  Now **every** successful `index_local` payload — the nothing-changed one included, deliberately, because
   that is the run whose caller is least likely to look anywhere else — carries `coverage_complete`,
   plus `skip_counts`, `skipped_paths`, `skipped_paths_truncated`, and an `oversize_note` naming the
   resolved cap and `JDOCMUNCH_MAX_FILE_SIZE`. ⚠ `coverage_complete` is keyed on the ACTIONABLE
-  reasons ONLY — `oversize`, `stat_error`, `read_error`, `office_extra_not_installed`. `gitignored`
+  reasons ONLY — `oversize`, `stat_error`, `read_error`, `walk_error`, `office_extra_not_installed`,
+  `no_extractable_text`, `ocr_budget_exhausted`, `ocr_pages_capped`. `gitignored`
   and `unsupported_extension` fire on every ordinary repo (900 and 16 on the corpus this was found
   against) and keying on them would pin it False forever, which is how a signal that always fires
   hides the case it exists for. Paths are sampled at 20 per reason: the COUNT is exact, the list is
   not, and `skipped_paths_truncated` names which reasons were cut.
-- **`index_local` returns a `changes` list on every response** (v1.142.0, verified at
+- **`index_local` returns a `changes` list on every successful response** (v1.142.0, verified at
   `tools/index_local.py:1733-1746`): up to `CHANGES_CAP` (50) entries of
   `{doc_path, status: "new"|"changed"|"deleted", mtime}` with `changes_total` and
   `changes_truncated` beside it. Sorted mtime-descending, deleted entries (mtime `None`) last,
@@ -731,7 +735,7 @@ tools can answer structurally.
   (v1.140.0, verified against installed 1.143.0 at `retrieval/prune.py:107-148`). The candidate set
   is capped at `MAX_CANDIDATES`; query terms are now admitted in ascending posting-list size, and
   the first term that overflows the budget stops the loop — every later term is at least as common,
-  so nothing after it could fit either. The remaining room is filled with `heapq.nsmallest` rather
+  and none of them is tried. The remaining room is filled with `heapq.nsmallest` rather
   than set-iteration order: **before this, the same query could return different sections in two
   processes**, because set order follows the per-process string hash seed. A top-K that moved under
   this version is the fix, not a regression; ranking taken before it is not reproducible.
@@ -943,7 +947,7 @@ by section. Where an older passage above disagrees, this one is newer.
 
 ### Docs work (full wording)
 
-- **`index_local`: `path=` (root) is required; add `paths=[…]`** or new directories are missed.
+- **`index_local`: `path=` (root) is required; leave `paths=` out.** A plain call finds new directories; `paths=` indexes only what it lists.
   **`truncated: false` ≠ everything indexed — read `coverage_complete`** and `skip_counts`.
   The `changes` list is capped; the `deleted` count is the authority. Check
   `corpus_selection_changed` (a shrunk corpus looks like success). Unnamed calls
