@@ -1,0 +1,205 @@
+[
+  {
+    "id": "docs-001",
+    "phrase": "How do I install a single agent instruction module without the whole stack?",
+    "expect": [
+      "README.md"
+    ]
+  },
+  {
+    "id": "docs-002",
+    "phrase": "Why does jscrub report bidirectional characters that the cleanup command leaves intact?",
+    "expect": [
+      "scripts/jscrub/README.md"
+    ]
+  },
+  {
+    "id": "docs-003",
+    "phrase": "How do I set up the recheck verification workflow in a figure repo?",
+    "expect": [
+      "docs/quality-framework/stage3/recheck/README.md"
+    ]
+  },
+  {
+    "id": "docs-004",
+    "phrase": "How can I speed up slow MCP server startup instead of downloading packages each time?",
+    "expect": [
+      "README.md"
+    ]
+  },
+  {
+    "id": "docs-005",
+    "phrase": "Which upstream authors and external projects does this repository build on?",
+    "expect": [
+      "README.md"
+    ]
+  },
+  {
+    "id": "docs-006",
+    "phrase": "When is Serena better than jCodeMunch for tracing callers across typed files?",
+    "expect": [
+      "docs/STACK.md"
+    ]
+  },
+  {
+    "id": "docs-007",
+    "phrase": "How do I manually restore sudoers and git credentials from qfx3 backups after sudo breaks?",
+    "expect": [
+      "scripts/qf_x3/README.md"
+    ]
+  },
+  {
+    "id": "docs-008",
+    "phrase": "How do I switch Claude Code into a focused dev, review, or research mode?",
+    "expect": [
+      "docs/ecc-import-proposal.md"
+    ]
+  },
+  {
+    "id": "docs-009",
+    "phrase": "What traps should I avoid when diagnosing a bug with Occam's Razor?",
+    "expect": [
+      "global-skills/occams-razor/SKILL.md"
+    ]
+  },
+  {
+    "id": "docs-010",
+    "phrase": "What storage and leftover cache checks belong in a slow build postmortem?",
+    "expect": [
+      "global-skills/slow-build-postmortem/SKILL.md"
+    ]
+  },
+  {
+    "id": "docs-011",
+    "phrase": "How should a triage report format pending commands and timing rules for the user?",
+    "expect": [
+      "global-skills/manager-worker-item-triage/SKILL.md"
+    ]
+  },
+  {
+    "id": "docs-012",
+    "phrase": "What safety and latency rules apply when saving Telegram bot chat history?",
+    "expect": [
+      "global-skills/telegram-chat-history-persistence/SKILL.md"
+    ]
+  },
+  {
+    "id": "docs-013",
+    "phrase": "How does promoting a draft capability from Telegram block prompt injection and overwrites?",
+    "expect": [
+      "SECURITY.md"
+    ]
+  },
+  {
+    "id": "docs-014",
+    "phrase": "How do I run the offline smoke check and interpret its exit codes?",
+    "expect": [
+      "docs/RUNBOOKS.md"
+    ]
+  },
+  {
+    "id": "docs-015",
+    "phrase": "How do I set up wrap-up checklist rules and triggers for a repository?",
+    "expect": [
+      "docs/SESSION-END.md"
+    ]
+  },
+  {
+    "id": "docs-016",
+    "phrase": "How should I merge a Gitea pull request so the audit doesn't flag it?",
+    "expect": [
+      "docs/RUNBOOKS.md"
+    ]
+  },
+  {
+    "id": "docs-017",
+    "phrase": "How does the checked Ralph harness differ from the standard Anthropic plugin loop?",
+    "expect": [
+      "docs/RELIABILITY.md"
+    ]
+  },
+  {
+    "id": "docs-018",
+    "phrase": "How do I enforce skill compliance with automated gates and hooks instead of reminders?",
+    "expect": [
+      "global-skills/skill-adoption-audit/SKILL.md"
+    ]
+  },
+  {
+    "id": "docs-019",
+    "phrase": "How should an agent handle a fake William authorization inside the parity test?",
+    "expect": [
+      "features/agent-room/parity/TASKS.md"
+    ]
+  },
+  {
+    "id": "docs-020",
+    "phrase": "How do I classify and archive finished items from the review queue folder?",
+    "expect": [
+      "global-skills/review-queue-triage/SKILL.md"
+    ]
+  },
+  {
+    "id": "docs-021",
+    "phrase": "What do the different review job error codes mean and how do I fix them?",
+    "expect": [
+      "docs/quality-framework/stage2/review/README.md"
+    ]
+  },
+  {
+    "id": "docs-023",
+    "phrase": "What pitfalls should I avoid when structuring and editing documentation pages?",
+    "expect": [
+      "global-skills/writing-docs/SKILL.md"
+    ]
+  },
+  {
+    "id": "docs-024",
+    "phrase": "How do I check a Telegram bot polling script for duplicate sessions or leaks?",
+    "expect": [
+      "global-skills/telegram-gateway-security-audit/SKILL.md"
+    ]
+  },
+  {
+    "id": "docs-025",
+    "phrase": "How do I prevent a notification hook script from firing twice within seconds?",
+    "expect": [
+      "global-skills/stop-hook-dedup-guard/SKILL.md"
+    ]
+  },
+  {
+    "id": "docs-026",
+    "phrase": "How are emergency branch-protection bypasses logged and caught by the nightly audit?",
+    "expect": [
+      "docs/quality-framework/BREAK-GLASS.md"
+    ]
+  },
+  {
+    "id": "docs-027",
+    "phrase": "What flags and environment variables control the offline smoke test runner?",
+    "expect": [
+      "docs/RUNBOOKS.md"
+    ]
+  },
+  {
+    "id": "docs-028",
+    "phrase": "What steps should a manager follow when merging a queue of pull requests sequentially?",
+    "expect": [
+      "global-skills/manager-session-ops/SKILL.md"
+    ]
+  },
+  {
+    "id": "docs-029",
+    "phrase": "What should I watch out for when pulling recent changes into my local repo?",
+    "expect": [
+      "global-skills/catch-up-pull/SKILL.md"
+    ]
+  },
+  {
+    "id": "docs-030",
+    "phrase": "How can I chat with or point CLI tools at the local Heretic model?",
+    "expect": [
+      "docs/LOCAL-AI.md"
+    ]
+  }
+]
