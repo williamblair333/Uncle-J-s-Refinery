@@ -117,7 +117,17 @@ PERMISSIONS_FILE = _REPO / "features" / "antigravity" / "permissions.json"
 PACKET_ROOT = Path(os.environ.get("DELEGATE_PACKET_ROOT") or f"/tmp/claude-{os.getuid()}/agy-packets")
 PACKET_MAX_BYTES = 500_000
 QUOTA_PATH = Path(os.environ.get("DELEGATE_QUOTA_FILE") or _REPO / "state" / "agy-quota.json")
-PACE_PATH = _REPO / "state" / "agy-pace.json"
+
+
+def _shared_pace_path() -> Path:
+    """The pace file in the main checkout. The limit is per Google account, so a server started
+    from a git worktree has to count there too; with its own file it dodged the limit (12-26)."""
+    common = _git_at_load("rev-parse", "--path-format=absolute", "--git-common-dir")
+    main = Path(common).parent if common and Path(common).name == ".git" else _REPO
+    return main / "state" / "agy-pace.json"
+
+
+PACE_PATH = _shared_pace_path()
 PACE_WINDOW_S = 3600
 DEFAULT_QUOTA_SECONDS = 3600
 _RESET_RE = re.compile(r"resets?\s+in\s+(?:(\d+)h)?\s*(?:(\d+)m)?\s*(?:(\d+)s)?", re.I)

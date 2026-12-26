@@ -4,6 +4,7 @@ import io
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import time
@@ -78,6 +79,25 @@ def pace(tmp_path, monkeypatch):
     monkeypatch.setattr(d, "LOG_PATH", tmp_path / "delegate.jsonl")
     monkeypatch.delenv("AGY_PACE_MIN_GAP_S")
     return run, calls, sleeps
+
+
+def test_a_worktree_counts_agy_starts_in_the_main_checkout(tmp_path):
+    main, tree, apart, plain = (tmp_path / n for n in ("main", "tree", "apart", "plain"))
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "DELEGATE_"))}
+    for args in (["init", "-q", str(main)],
+                 ["-C", str(main), "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "core.hooksPath=/dev/null",
+                  "commit", "-q", "--allow-empty", "-m", "x"],
+                 ["-C", str(main), "worktree", "add", "-q", str(tree)],
+                 ["init", "-q", "--separate-git-dir", str(tmp_path / "elsewhere"), str(apart)]):
+        subprocess.run(["git", *args], check=True, env=env)
+    # The real server, loaded from each place: what counts is the path it ends up using.
+    # apart: its git folder says nothing about where the checkout is. plain: git can't answer.
+    show = "import runpy, sys; print(runpy.run_path(sys.argv[1])['PACE_PATH'])"
+    for repo, home in ((main, main), (tree, main), (apart, apart), (plain, plain)):
+        shutil.copytree(REPO / "scripts", repo / "scripts", ignore=shutil.ignore_patterns("__pycache__"))
+        run = subprocess.run([sys.executable, "-c", show, str(repo / "scripts/delegate/server.py")],
+                             capture_output=True, text=True, env=env)
+        assert run.stdout.strip() == str(home / "state" / "agy-pace.json"), (repo.name, run.stderr)
 
 
 def test_pace_waits_then_runs(pace):
