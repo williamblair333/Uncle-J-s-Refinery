@@ -1,6 +1,6 @@
 # Incident controls before 2026-12-05
 
-This audit reviewed HANDOFF and CHANGELOG for reported operational failures before 2026-12-05. It records **188 incidents**: **154** have a regression test or gate, **18** concern something since retired, and **16** still have no verified control.
+This audit reviewed HANDOFF and CHANGELOG for reported operational failures before 2026-12-05. It records **188 incidents**: **155** have a regression test or gate, **18** concern something since retired, and **15** still have no verified control.
 
 Rechecked on 2026-12-25: 25 incidents had gained a test that this list didn't mention, and the 15 retired ones were counted as open. Since then more incidents got a test (`tests/test_past_incidents_6.py` and the files numbered after it) or a link to a test that already existed. `tests/test_incident_controls.py` now fails when the totals above don't match the table, when an incident without a control is missing from the list at the end, when a linked test no longer exists, or when a link doesn't lead to its file and heading. Links name the entry's heading, because a line number is wrong after the next entry. CI has no indexers, so the two tests in `tests/test_installed_indexers.py` run only where the stack is installed.
 
@@ -184,7 +184,7 @@ Dates use the recorded incident date where available and otherwise the entry dat
 | 2026-05-27 | Fresh installs lacked the MemPalace mining cron. | [Current state (2026-05-27) — install path gap fixed, Feature 2 next](../HANDOFF.md) | retired: MemPalace store removed |
 | 2026-05-27 | System SQLite version caused a false MemPalace integrity alarm. | [Current state (2026-05-27) — healthcheck FTS5 false positive fixed, Feature 2 next](../HANDOFF.md) | retired: MemPalace store removed |
 | 2026-05-27 | Langfuse trace requests failed authentication. | [Current state (2026-05-27) — healthcheck FTS5 false positive fixed, Feature 2 next](../HANDOFF.md) | [`tests/test_dream_langfuse_errors.py::test_failed_query_keeps_the_last_run_time`](../tests/test_dream_langfuse_errors.py) |
-| 2026-05-26 | Existing sessions returned Unknown skill after deployment. | [Current state (2026-05-26) — refinery-doctor implemented, PR #13 open](../HANDOFF.md) | none found |
+| 2026-05-26 | Existing sessions returned Unknown skill after deployment. | [Current state (2026-05-26) — refinery-doctor implemented, PR #13 open](../HANDOFF.md) | [`tests/test_past_incidents_12.py::test_healthcheck_names_a_skill_that_is_not_installed`](../tests/test_past_incidents_12.py) |
 | 2026-05-25 | Repair logs buffered output until completion, obscuring live failures. | [Current state (2026-05-25, session 5 continued)](../HANDOFF.md) | retired: MemPalace store removed |
 | 2026-05-25 | Boot repaired healthy MemPalace stores unnecessarily. | [Current state (2026-05-25, session 5)](../HANDOFF.md) | retired: MemPalace store removed |
 | 2026-05-25 | MemPalace MCP was unavailable until Claude Code restarted. | [Current state (2026-05-25)](../HANDOFF.md) | retired: MemPalace store removed |
@@ -215,4 +215,3 @@ Dates use the recorded incident date where available and otherwise the entry dat
 - **2026-10-19 · A live Gitea credential was pasted in chat.** Run a credential scan before sending chat text that includes terminal output.
 - **2026-10-19 · Pi Wi-Fi outage made the host unreachable.** Exercise watchdog loss, recovery and cooldown under a fake clock.
 - **2026-10-19 · Gitea was down while the Pi fix was ready to push.** Probe forge reachability and alert after consecutive failed checks.
-- **2026-05-26 · Existing sessions returned Unknown skill after deployment.** Verify the installed skill registry contains the deployed skill in a fake home.
