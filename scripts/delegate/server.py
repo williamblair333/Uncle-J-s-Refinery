@@ -144,6 +144,7 @@ _verdict_env = os.environ.get("DELEGATE_VERDICT_LOG")
 VERDICT_LOG_PATH = None if _verdict_env == "" else Path(
     _verdict_env or _REPO / "state" / "delegate-verdicts.jsonl")
 _PATHLIKE = re.compile(r"(?:~|/)[^\s'\"`<>|;,)]+")
+_WORD = re.compile(r"[^\s'\"`<>|;,()\[\]{}=]+")
 LOCAL_PREFIX = "local:"
 _REVIEW_HINT = ("a review must read every existing file its brief names; rerun it, or accept the response "
                 "if the unread files were named only as context. Empty read_paths on every review may "
@@ -218,6 +219,25 @@ def _under(p: Path, roots: list[Path]) -> str | None:
     return None
 
 
+def _relative_paths(cwd: str, prompt: str) -> list[Path]:
+    """What the prompt names relative to cwd and is really there: any word with a slash, or a bare file name.
+
+    A bare word that is only a folder ("review", "state") is ordinary English, so it doesn't count.
+    """
+    found = []
+    for word in dict.fromkeys(_WORD.findall(prompt)):
+        word = re.sub(r"(?::\d+)+$", "", word.rstrip(".?!:"))
+        if not word or word[0] in "/~":
+            continue
+        p = Path(cwd, word)
+        try:
+            if p.is_file() or ("/" in word and p.exists()):
+                found.append(p.resolve())
+        except (OSError, RuntimeError, ValueError):
+            continue
+    return found
+
+
 def local_only_block(cwd: str, prompt: str = "", roots: list[Path] | None = None) -> str | None:
     """The local-only root that cwd or a path in the prompt falls under, else None."""
     roots = local_only_roots() if roots is None else roots
@@ -229,6 +249,10 @@ def local_only_block(cwd: str, prompt: str = "", roots: list[Path] | None = None
             p = Path(os.path.expanduser(m)).resolve()
         except (OSError, RuntimeError):
             continue
+        if hit := _under(p, roots):
+            return hit
+    # The jail hides these files anyway; without the refusal the helper answers without having seen them (2026-12-26).
+    for p in _relative_paths(cwd, prompt):
         if hit := _under(p, roots):
             return hit
     return None
@@ -277,7 +301,8 @@ def _refused(cwd: str, prompt: str) -> dict | None:
     root = local_only_block(cwd, prompt)
     if root:
         return {"ok": False, "error": "local_only",
-                "detail": f"{root} is local-only; use ask_heretic or do it yourself"}
+                "detail": f"{root} is local-only; use ask_heretic or do it yourself. If the brief only mentions a file "
+                          "there, take its path out"}
     return None
 
 
@@ -709,7 +734,7 @@ def run_agy(prompt: str, cwd: str | None = None, model: str | None = None,
     exhausted_starts = 0
     for m in models:
         if m.startswith(LOCAL_PREFIX):
-            if edits or _PATHLIKE.search(prompt):
+            if edits or _PATHLIKE.search(prompt) or _relative_paths(cwd or os.getcwd(), prompt):
                 if model:
                     return {"ok": False, "error": _LOCAL_CANNOT, "model": m}
                 skipped.append({"model": m, "reason": _LOCAL_CANNOT})

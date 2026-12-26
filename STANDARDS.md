@@ -193,7 +193,8 @@ ideas:
     from: financial audit sampling
     test: run it on five PRs merged in October
     kill: none of the five finds anything William would act on
-    status: untested
+    status: testing
+    evidence: Run on 2026-12-26 by Codex over five random October merges (fixed seed, 104 candidates), each finding reproduced before it counted. The main claim held in all five. One gave a real fault - a private file named by a relative path was not refused, so the helper answered without having seen it (today's jail hides it); 29 of 1,527 real briefs held such a path. Reading the code around it showed a second - the light tier's local models could get a brief about a file they can't open. One reported finding was wrong. Next - five merges from November or December, then decide whether it runs weekly
   - id: forecast-next-questions
     idea: Before ending a long turn, write the three questions William is most likely to ask next, and answer them
     from: first principles (attention is the scarce resource)

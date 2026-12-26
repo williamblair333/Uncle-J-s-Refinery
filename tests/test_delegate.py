@@ -299,6 +299,29 @@ def test_block_on_path_in_prompt(tmp_path):
     assert d.local_only_block(str(tmp_path), f"look at {tmp_path}/priv.", roots=roots)
 
 
+@pytest.mark.parametrize("prompt,refused", [
+    ("summarize priv/fig1.step, please", True),
+    ("summarize `./priv/fig1.step`", True),
+    ("look in priv/", True),
+    ("see (priv/fig1.step:12).", True),
+    ("file=priv/fig1.step", True),
+    ("read ../job/priv/fig1.step", True),
+    ("what does link.step hold?", True),  # a bare name, and a link into the private folder
+    ("keep the priv folder out of it", False),  # an ordinary word that is also a folder
+    ("read pub/x.txt", False),
+    ("read priv/nothing-here.txt", False),
+    ("x" * 5000 + "/y", False),
+])
+def test_block_on_relative_path_in_prompt(tmp_path, prompt, refused):
+    job = tmp_path / "job"
+    (job / "priv").mkdir(parents=True)
+    (job / "priv/fig1.step").write_text("x")
+    (job / "pub").mkdir()
+    (job / "pub/x.txt").write_text("x")
+    (job / "link.step").symlink_to(job / "priv/fig1.step")
+    assert bool(d.local_only_block(str(job), prompt, roots=[job / "priv"])) is refused
+
+
 def test_agy_refuses_local_only_without_calling(tmp_path, monkeypatch):
     monkeypatch.setenv("DELEGATE_LOCAL_ONLY", str(tmp_path))
     monkeypatch.setattr(d, "LOCAL_ONLY_FILE", tmp_path / "none.txt")
@@ -555,6 +578,17 @@ def test_light_skips_locals_for_files_and_edits(routing, monkeypatch, tmp_path, 
     assert calls == ["gemini-3.8-flash-low"] and out["model"] == "gemini-3.8-flash-low"
     assert [s["model"] for s in out["skipped"]] == ["local:heretic", "local:ask_local"]
     assert all(s["reason"] == d._LOCAL_CANNOT for s in out["skipped"])
+
+
+def test_light_skips_locals_for_a_bare_file_name(routing, monkeypatch, tmp_path):
+    """The local models can't open files, so their answer about one would be made up."""
+    (tmp_path / "NOTES.md").write_text("x")
+    calls, agy = with_locals(routing, monkeypatch, tmp_path)
+    both = locals_({"ok": True, "text": "x"}, {"text": "x"})
+    d.run_agy("summarize NOTES.md", task="light", cwd=str(tmp_path), ask=agy, local=both)
+    assert calls == ["gemini-3.8-flash-low"]
+    d.run_agy("what is a NOTES.txt file for?", task="light", cwd=str(tmp_path), ask=agy, local=both)
+    assert calls == ["gemini-3.8-flash-low"]
 
 
 def test_light_falls_through_failed_locals(routing, monkeypatch, tmp_path):
