@@ -565,7 +565,7 @@ tools can answer structurally.
   returned either way.
 - **Schema safety:** `check_column_drop_safe` before any column drop (fuses PK/FK/runtime signals); `get_schema_impact` for transitive blast-radius of a schema change; `get_schema_drift` to compare two indexed dataset versions.
 - **Discovery:** `find_similar_columns` for cross-dataset column dedup; `suggest_joins` for FK candidates; `find_unused_columns` (requires `ingest_sql_log` runtime data); `get_session_stats` for token savings.
-- **Absence:** `search_data` carries the same verdict contract as jcodemunch — a non-`ok` state means the scan could not answer, not that the data is missing. Re-query or widen scope before concluding absence.
+- **Absence:** `search_data` carries the same verdict contract as jcodemunch. Only `absent` says the value isn't there; `degraded` means the scan could not answer, so fix the cause it names and query again.
 - **`search_data`'s rewrite probe no longer trips on its own write** (v1.31.11, verified against
   installed 1.31.12 at `tools/search_data.py:224`, `verdict.py:164-170`). The FIRST semantic search
   of a dataset lazily embeds and persists into `data.sqlite`; the mtime probe used to sample after
