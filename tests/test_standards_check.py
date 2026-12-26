@@ -105,13 +105,25 @@ def test_leading_path_with_notes_is_evidence(tmp_path, evidence):
 @pytest.mark.parametrize("evidence", [
     "missing.yml; covers push and PR",
     "missing.yml (push and PR)",
-    "runs on every push",  # prose with no path at all is not evidence
-    "tests cover it",      # a bare word that happens to be a directory is still prose
-    "checked by hand " * 30,  # longer than a file name may be: this once crashed the check
+    "just nowhere",
 ])
 def test_leading_path_that_does_not_exist_is_still_a_false_claim(tmp_path, evidence):
     p = project(tmp_path, text=GOOD.replace("evidence: ci.yml", f"evidence: {evidence}"))
     assert any("ci-on-push" in x and "false claim" in x for x in sc.validate(sc.load(p), p))
+
+
+# spore (2026-12-26): seven items had their evidence in words only, and every session was told
+# "false claim … not found". Nothing was claimed falsely; the message must say what to write.
+@pytest.mark.parametrize("evidence", [
+    "runs on every push",  # prose with no path at all is not evidence
+    "tests cover it",      # a bare word that happens to be a directory is still prose
+    "checked by hand " * 30,  # longer than a file name may be: this once crashed the check
+])
+def test_evidence_in_words_only_is_told_what_to_write(tmp_path, evidence):
+    p = project(tmp_path, text=GOOD.replace("evidence: ci.yml", f"evidence: {evidence}"))
+    said = [x for x in sc.validate(sc.load(p), p) if "ci-on-push" in x]
+    assert len(said) == 1 and "repo file or `just <recipe>`" in said[0] and "false claim" not in said[0]
+    assert len(said[0]) < 180
 
 
 def test_just_recipe_with_notes_is_evidence(tmp_path):
