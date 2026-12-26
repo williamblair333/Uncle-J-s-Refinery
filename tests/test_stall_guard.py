@@ -261,3 +261,71 @@ def test_wrapper_fails_open_when_python_cannot_open_the_script(tmp_path):
     r = subprocess.run(["bash", str(d / "stall-guard.sh")], input=json.dumps(payload(MTW2_HUNG)),
                        text=True, capture_output=True, timeout=30)
     assert r.returncode == 0
+
+
+# ---- masked-status: a filter's exit code deciding a commit (2026-11-01; mtw2 #443, 11-05) ----
+
+@pytest.mark.parametrize("cmd", [
+    "pytest -q tests/test_x.py 2>&1 | tail -1 && git commit -qam x",
+    "cd /x && timeout 600 .venv/bin/python -m pytest -q | tail -3 && git add -A && git commit -q -F - <<'EOF'\nmsg\nEOF",
+    "just test 2>&1 | tail -1 && git push -q",
+    "python3 scripts/preflight_push_tests.py --full 2>&1 | tail -1 && git push -q 2>&1 | tail -1",
+    "pytest -q | grep -E 'passed|failed' && git commit -qam x",
+    "(cd /x && uv run pytest -q | tail -1) && git add a && git commit -q -m y",
+    "pytest -q | tee log | tail -1 &&\n  git push",
+    "pytest -q \\\n  | tail -1 \\\n  && git push",
+    "git pull --ff-only | tail -1 && just deploy",
+    'git commit -q -m "two\nlines; here" | tail -1 && git push',
+    "git push -q 2>&1 | tail -3 && python3 /opt/x/scripts/gitea_pr.py open --head b",
+    "A=1 nice -n 5 pytest |& tail && gh pr create -f",
+    "bash -c 'pytest -q | tail -1 && git push'",
+    'pytest -q | tail -1 && git -C "/x y" -c user.name=w push',
+    "timeout -s TERM -k 5 60 pytest -q | tail -1 && timeout -k 5 60 git push",
+])
+def test_a_commit_that_hangs_on_a_filters_exit_code_is_refused(cmd):
+    assert "masked-status" in rules(cmd)
+
+
+@pytest.mark.parametrize("cmd", [
+    "set -o pipefail; pytest -q | tail -1 && git commit -qam x",
+    "set -euo pipefail\npytest -q | tail -1 && git push",
+    "pytest -q | tail -1; [ ${PIPESTATUS[0]} = 0 ] && git push",
+    "pytest -q > log 2>&1 && git commit -qam x",                       # its own status counts
+    "pytest -q | tail -1",                                             # nothing hangs on it
+    "pytest -q | tail -1 && echo done",
+    "pytest -q | tail -1; git status",
+    "pytest -q | tail -1 && wc -l x; git commit -qam x",               # `;` runs either way
+    "pytest -q | tail -1 | grep -qE '^[0-9]+ passed' && git push",     # grep -q is the check
+    "git log --oneline | head -3 && git commit -qam x",                # not a check
+    "pytest --version | head -1 && git commit -qam x",
+    "grep -rn pytest docs | head && git commit -qam x",
+    "git merge-base a b | head -1 && git push",
+    "pytest -q | tail -1 && git merge-base a b",
+    "git commit -m 'pytest | tail -1 && git push'",                    # prose
+    "cat > s.sh <<'EOF'\npytest | tail -1 && git push\nEOF",           # a file's text
+    "pytest -q || git stash | tail -1 && echo x",
+])
+def test_a_status_that_counts_or_decides_nothing_passes(cmd):
+    assert "masked-status" not in rules(cmd)
+
+
+def test_the_masked_status_really_is_the_filters():
+    """What the rule is about: bash runs the second half after a failed first stage."""
+    ran = subprocess.run(["bash", "-c", "false | tail -1 && echo went on"], capture_output=True, text=True)
+    held = subprocess.run(["bash", "-c", "set -o pipefail; false | tail -1 && echo went on"],
+                          capture_output=True, text=True)
+    assert ran.stdout == "went on\n" and held.stdout == ""
+
+
+def test_masked_status_is_refused_every_time_and_names_the_fix(state):
+    for _ in range(2):
+        found = sg.decide(payload("just test | tail -1 && git push"))
+        assert len(found) == 1 and "set -o pipefail" in found[0] and "just test" in found[0]
+
+
+# the first version tried every way of reading a run of options, and never came back
+@pytest.mark.parametrize("head", ["", "pytest | tail && git ", "pytest | tail && timeout "])
+@pytest.mark.parametrize("unit", ["--a ", "-c ", "-s ", '-c "" ', "A=1 ", "( ", '"" ', "a | ", "pytest | tail && "])
+def test_masked_status_is_quick_on_long_commands(head, unit):
+    code = f"import stall_guard as sg; sg.problems(({head!r} + {unit!r} * 50_000)[:sg.MAX_SCAN])"
+    subprocess.run([sys.executable, "-c", code], cwd=HOOKS, check=True, timeout=10)
