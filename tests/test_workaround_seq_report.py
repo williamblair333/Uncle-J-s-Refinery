@@ -355,3 +355,28 @@ def test_replay_skips_a_line_whose_call_is_not_in_the_transcript(tmp_path):
 ])
 def test_detail_matches(detail, call, ok):
     assert wsr._detail_matches(detail, call) is ok
+
+
+def test_log_files_reads_rotated_archives_oldest_first_and_no_hand_made_copy(tmp_path):
+    log = tmp_path / "hook-blocks.log"
+    for name in (".20261225", ".20261119", ".20261225-101500-42", ".bak-2026-10-16", ".20261022.pre-nul-strip", ""):
+        (tmp_path / f"hook-blocks.log{name}").write_text(f"line{name}\n")
+    assert [p.name for p in wsr.log_files(log)] == [
+        "hook-blocks.log.20261119", "hook-blocks.log.20261225", "hook-blocks.log.20261225-101500-42", "hook-blocks.log"]
+    log.unlink()
+    assert list(wsr.log_lines(log)) == ["line.20261119\n", "line.20261225\n", "line.20261225-101500-42\n"]
+
+
+def test_replay_joins_a_refusal_from_a_rotated_archive(tmp_path):
+    # 2026-12-26: the log had rotated the day before, and "14 days" of refusals was 28 hours of them.
+    sid = "77777777-2222-3333-4444-555555555555"
+    projects = _transcript(tmp_path, sid, [
+        _use("t0", "Bash", {"command": "echo other"}, "2026-12-05T09:59:58Z"),
+        _blocked("t0", "PreToolUse:Bash hook error: BLOCKED by grep-guard", "2026-12-05T09:59:59Z"),
+        _use("t1", "Bash", {"command": "grep -n /root HANDOFF.md"}, "2026-12-05T10:00:00Z"),
+        _blocked("t1", "PreToolUse:Bash hook error: BLOCKED", "2026-12-05T10:00:01Z"),
+    ])
+    log, ts = _log_line(tmp_path, "2026-12-05 10:00:01", f"BLOCKED credential-guard tool=Bash match=/root session={sid}")
+    log.rename(tmp_path / "hook-blocks.log.20261205")
+    [ev] = wsr.build_replay_events(log, projects, days=30, now_ts=ts + 60)
+    assert "grep -n /root" in ev["blocked"]
