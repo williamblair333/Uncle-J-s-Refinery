@@ -442,6 +442,48 @@ def test_glob_operands_denied(glob_repo, cmd):
     assert _run(cmd, glob_repo) is True
 
 
+# --- 2026-12-26: a search that can only read prose ---------------------------------
+# A replay of 1,782 real commands (6 days): 28 of the 220 refused ones could read only prose or data.
+
+PROSE_ALLOW = [
+    "grep -rn foo --include=*.md .",
+    "grep -rln foo --include='*.md' --include=\"*.txt\"",
+    "cd scripts && grep -rn foo --include=*.md .",
+    "grep -rn foo --include=*.md --include=*.log scripts",
+    "for f in docs/*.md; do grep -n foo \"$f\"; done",
+    "for f in docs/*.md README.md; do echo $f; cat $f; done",
+    "for f in docs/*.md; do grep -n foo $f /dev/null | head; done",
+]
+PROSE_DENY = [
+    "grep -rn foo --include=*.py .",
+    "grep -rn foo --include=*.md --include=*.py .",
+    "grep -rn foo --include='*' .",
+    "grep -rn foo --include='*.*' .",
+    "grep -rn foo --include='*.[mp]*' .",
+    "grep -rn foo --include='*.[mp]y' .",
+    "grep -rn foo --include='*.p?' .",
+    "grep -rn foo --include=*.{md,py} .",
+    "grep -rn foo --include=$x .",
+    "grep -rn foo --include=*.md . ; cat scripts/tool.py",
+    "for f in notes/*.md; do cat $f; done",          # a link to source
+    "for f in *.md; do grep -rn foo $f; done",       # dir.md is a folder holding source
+    "for f in docs/*.md scripts/*.py; do cat $f; done",
+    "for f in docs/*; do cat $f; done",              # no literal extension
+    "for f in nomatch/*.md; do cat $f; done",        # no match proves nothing
+    "for f in docs/*.md; do cat ${f%.md}.py; done",
+]
+
+
+@pytest.mark.parametrize("cmd", PROSE_ALLOW)
+def test_prose_only_search_allowed(glob_repo, cmd):
+    assert _run(cmd, glob_repo) is False
+
+
+@pytest.mark.parametrize("cmd", PROSE_DENY)
+def test_search_that_can_reach_source_denied(glob_repo, cmd):
+    assert _run(cmd, glob_repo) is True
+
+
 # --- 2026-10-23: the bash-aware analyzer ------------------------------------------
 # The legacy scan split the raw command on spaces with no notion of quoting or of
 # where the shell is. A quote-aware lexer now feeds the judging helpers; cd/pushd,

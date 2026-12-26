@@ -1265,6 +1265,16 @@ def literal_paths(words, cwds):
     return paths
 
 
+def names_prose_only(pattern):
+    """`*.md`: a literal extension that isn't source. `*`, `*.*`, `*.[mp]*`, `*.md*` and `*.{md,py}` don't count."""
+    return bool(re.search(r"\.[A-Za-z0-9]+$", pattern) and not SRC_EXT.search(pattern))
+
+
+def is_prose_glob(word, cwds):
+    """Named like prose, and it matches something: each match is then judged on its own, links resolved."""
+    return names_prose_only(word) and len(literal_paths([word], cwds) or ()) > 1
+
+
 def outside_paths(paths, cwds, recursive=False):
     """Return None if a spelling cannot be resolved in the reader's context."""
     if not paths or not REPO_ROOTS:
@@ -1471,7 +1481,7 @@ class Analyzer:
             for f in g["pattern_files"]:
                 self.emit("F", cwds, f)
             if g["recursive"]:
-                if g["includes"] and all(ALLOWED.search(i) for i in g["includes"]):
+                if g["includes"] and all(ALLOWED.search(i) or names_prose_only(i) for i in g["includes"]):
                     return
                 if not g["operands"]:
                     self.emit("C", cwds)
@@ -1686,7 +1696,10 @@ class Analyzer:
                             or any(os.path.islink(posixpath.join(c, p))
                                    for p in paths for c in cur.cwds)):
                 old_risky = tracked_items or any(
-                    DYN in w or SRC_EXT.search(w) or (re.search(r"[*?\[]", w) and not ALLOWED.search(w))
+                    DYN in w or SRC_EXT.search(w) or (re.search(r"[*?\[]", w) and not ALLOWED.search(w)
+                                                      # 2026-12-26: `for f in docs/*.md` was refused
+                                                      # although each match is judged below anyway.
+                                                      and not is_prose_glob(w, cur.cwds))
                     for w in items
                 )
                 fallback = DYN + ".py" if old_risky else DYN
@@ -2049,7 +2062,8 @@ while IFS= read -r seg; do
       # repo cwd and no-path means cwd itself → deny both.
       # Allowed locations are judged PER OPERAND (allowed_loc). The old whole-segment
       # ALLOWED_RE test let `grep -rn foo scripts/ /tmp/` through on the /tmp/ alone.
-      # Exception: every --include filter naming an allowed kind (`--include=*.log`)
+      # Exception: every --include filter naming an allowed kind (`--include=*.log`) or a
+      # literal extension that isn't source (`--include=*.md`, names_prose_only() above)
       # means only those files are read, whatever the tree.
       first=1; pattern_seen=0; has_path=0; repo_path=0; inc_any=0; inc_bad=0
       set -f
@@ -2058,7 +2072,10 @@ while IFS= read -r seg; do
         case "$tok" in
           --include=*)
             inc_any=1
-            printf '%s' "${tok#--include=}" | grep -qE "$ALLOWED_RE" || inc_bad=1
+            inc="${tok#--include=}"; inc="${inc//[\"\']/}"
+            printf '%s' "$inc" | grep -qE "$ALLOWED_RE" && continue
+            [[ "$inc" =~ \.[A-Za-z0-9]+$ ]] &&
+              ! printf '%s' "$inc" | grep -qE "$SRC_EXT" || inc_bad=1
             continue ;;
         esac
         [[ "$tok" == -* ]] && continue
