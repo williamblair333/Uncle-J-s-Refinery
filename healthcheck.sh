@@ -1675,6 +1675,30 @@ check_auto_maintain_runtime() {
     fi
 }
 
+# ----- permission rules (advisory only) -----
+# A deny rule in the wrong form stays in the settings and protects nothing (all 36, until 2026-06-06).
+check_permission_rules() {
+    step "Permission rules"
+    local out line
+    if ! out=$(python3 "$REPO_ROOT/scripts/check_permission_rules.py" 2>&1); then
+        warn "couldn't check the permission rules: $(tail -n1 <<<"$out" | cut -c1-120)"
+        return
+    fi
+    if [ "$(wc -l <<<"$out")" -eq 1 ]; then
+        ok "all ${out#RULES } deny and ask rules have a form Claude Code can use"
+        return
+    fi
+    while IFS= read -r line; do
+        case "$line" in
+            "BAD "*) warn "ignored, so it protects nothing: ${line#BAD }" ;;
+            "UNREAD "*) warn "couldn't read the permissions in ${line#UNREAD }" ;;
+            "RULES "*) ;;
+            *) warn "the permission check also said: ${line:0:120}" ;;
+        esac
+    done <<<"$out"
+    hint "write a rule as Tool or Tool(what), for example Edit(~/.bashrc)"
+}
+
 # ----- repo scout: nightly run is alive (only once its cron is installed) -----
 # Warn, never fail: a missed night (machine asleep at 04:15) loses one digest, not data.
 check_repo_scout() {
@@ -2020,6 +2044,7 @@ check_gpu_containers
 check_dreaming_runtime
 check_wheelhouse
 check_auto_maintain_runtime
+check_permission_rules
 check_repo_scout
 check_agent_heartbeats
 check_cron_catchup

@@ -1,6 +1,6 @@
 # Incident controls before 2026-12-05
 
-This audit reviewed HANDOFF and CHANGELOG for reported operational failures before 2026-12-05. It records **188 incidents**: **145** have a regression test or gate, **18** concern something since retired, and **25** still have no verified control.
+This audit reviewed HANDOFF and CHANGELOG for reported operational failures before 2026-12-05. It records **188 incidents**: **146** have a regression test or gate, **18** concern something since retired, and **24** still have no verified control.
 
 Rechecked on 2026-12-25: 25 incidents had gained a test that this list didn't mention, and the 15 retired ones were counted as open. Since then more incidents got a test (`tests/test_past_incidents_6.py` and the files numbered after it) or a link to a test that already existed. `tests/test_incident_controls.py` now fails when the totals above don't match the table, when an incident without a control is missing from the list at the end, or when a linked test no longer exists.
 
@@ -170,7 +170,7 @@ Dates use the recorded incident date where available and otherwise the entry dat
 | 2026-06-11 | Audit counted allowed actions and chatter as blocked, inflating totals 2.4×. | [2026-06-11 — count_blocks fix (BLOCKED-only, 756 → 314)](../../HANDOFF.md#L5939) | [`tests/test_audit.py::test_count_hook_blocks`](../../tests/test_audit.py#L115) |
 | 2026-06-11 | Audit pointed at an empty MemPalace stub and could report zero usage. | [2026-06-11 — count_blocks fix (BLOCKED-only, 756 → 314)](../../HANDOFF.md#L5939) | [`tests/test_audit.py::test_mempalace_counts_missing_db`](../../tests/test_audit.py#L134) |
 | 2026-06-10 | Status briefing misreported sourced shell helpers as dead code. | [Current state (2026-06-10) — session-status-briefing dead code verification fixed (PR #31)](../../HANDOFF.md#L6155) | [`tests/test_past_incidents_9.py::test_session_status_briefing_verifies_dead_code_with_check_references`](../../tests/test_past_incidents_9.py#L92) |
-| 2026-06-06 | Permission deny rules failed to match their intended actions. | [Current state (2026-06-06) — permission deny rules corrected](../../HANDOFF.md#L6285) | none found |
+| 2026-06-06 | Permission deny rules failed to match their intended actions. | [Current state (2026-06-06) — permission deny rules corrected](../../HANDOFF.md#L6285) | [`tests/test_check_permission_rules.py::test_a_rule_that_protects_nothing_is_named`](../../tests/test_check_permission_rules.py#L48) |
 | 2026-06-05 | Healthcheck mistook archived drift directories for live corrupted segments. | [Current state (2026-06-05) — drift-dir exclusion fix + Step 2b root cause](../../HANDOFF.md#L6305) | retired: MemPalace store removed |
 | 2026-06-05 | A later mining and repair overlap damaged MemPalace HNSW segments. | [Current state (2026-06-05) — MemPalace HNSW reliability fixed](../../HANDOFF.md#L6355) | retired: MemPalace store removed |
 | 2026-06-03 | MemPalace repair logic left the store in an inconsistent state. | [Current state (2026-06-03) — repair script cleaned up, root cause closed](../../HANDOFF.md#L6592) | retired: MemPalace store removed |
@@ -222,6 +222,5 @@ Dates use the recorded incident date where available and otherwise the entry dat
 - **2026-08-16 · A stale tracking ref was presented as a remote backup.** Simulate a deleted remote branch with a local tracking ref and require the backup verifier to use remote refs.
 - **2026-07-31 · Supervised auto-maintain upgrade could not get its required supervision.** Assert unattended execution reports a blocked upgrade when no reviewer is available.
 - **2026-07-30 · Doc indexing pruned dot prefixes incorrectly and indexed excluded venv and cache directories.** Index a fixture with root-level ignored dot directories and assert no documents are indexed from them.
-- **2026-06-06 · Permission deny rules failed to match their intended actions.** Run representative denied and allowed fixtures through the runtime permission matcher.
 - **2026-05-27 · Langfuse operational telemetry stopped working.** Run a trace-export smoke test with a stub collector and check one trace arrives.
 - **2026-05-26 · Existing sessions returned Unknown skill after deployment.** Verify the installed skill registry contains the deployed skill in a fake home.
