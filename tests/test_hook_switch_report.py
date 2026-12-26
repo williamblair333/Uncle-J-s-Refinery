@@ -137,3 +137,25 @@ def test_health_does_not_call_a_crash_all_on(machine):
 
 def test_health_runs_the_check():
     assert re.search(r"^check_hook_switches$", (ROOT / "healthcheck.sh").read_text(encoding="utf-8"), re.M)
+
+
+def test_a_hook_switched_off_in_a_neighbouring_project_is_named_with_the_project(machine):
+    folder = machine / "game/.claude"
+    folder.mkdir(parents=True)
+    (folder / "settings.json").write_text('{"env": {"STALL_GUARD": "off"}}')
+    (folder / "settings.local.json").write_text('{"disableAllHooks": true}')
+    assert report(machine) == [
+        f"OFF stall-guard, in game only (STALL_GUARD=off, env in {folder / 'settings.json'})",
+        f"OFF every hook, in game only (disableAllHooks in {folder / 'settings.local.json'})"]
+    assert not any(line.startswith("OK") for line in health(machine))
+
+
+def test_a_broken_file_in_a_neighbouring_project_does_not_hide_the_next_one(machine):
+    files = {"a": "{", "a2": "[" * 100_000, "b": '{"env": {"GREP_GUARD": "off"}}', "c": '{"env": ["x"]}'}
+    for name, text in files.items():
+        (machine / name / ".claude").mkdir(parents=True)
+        (machine / name / ".claude/settings.json").write_text(text)
+    assert report(machine) == [f"UNREAD {machine / 'a/.claude/settings.json'}",
+                               f"UNREAD {machine / 'a2/.claude/settings.json'}",
+                               "OFF grep-guard, in b only (GREP_GUARD=off, env in "
+                               f"{machine / 'b/.claude/settings.json'})"]

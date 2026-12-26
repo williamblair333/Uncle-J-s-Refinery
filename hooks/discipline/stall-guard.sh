@@ -4,6 +4,7 @@
 # OPEN: Claude Code blocks only on exit 2, and a behaviour guard that crashed must never
 # lock every Bash call out of a session, so anything but a clean 2 passes.
 # Wired by install-reliability.sh; tests: tests/test_stall_guard.py.
+[[ "${STALL_GUARD:-}" == "off" ]] && exit 0  # docs/discipline-hooks.md, "Switch one off"
 
 DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
 INPUT=$(cat)

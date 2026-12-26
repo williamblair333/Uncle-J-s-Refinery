@@ -18,11 +18,19 @@ SETTINGS = {
     "answer-first": "ANSWER_FIRST",
     "ask-gate": "ASK_GATE",
     "chance-check": "CHANCE_CHECK",
+    "delegate-trouble": "DELEGATE_TROUBLE",
+    "grep-guard": "GREP_GUARD",
     "handoff-watch-check": "HANDOFF_WATCH_CHECK",
+    "offload-check": "OFFLOAD_CHECK",
+    "ram-gate": "RAM_GATE",
     "self-check": "SELF_CHECK",
+    "self-work-budget": "SELF_WORK_BUDGET",
+    "stall-guard": "STALL_GUARD",
     "sudo-handoff-check": "SUDO_HANDOFF_CHECK",
     "tool-pick-gate": "TOOL_PICK_GATE",
     "ui-steps-scan": "UI_STEPS_SCAN",
+    "unpushed-warn": "UNPUSHED_WARN",
+    "verify-before-delegate": "VERIFY_BEFORE_DELEGATE",
     "workaround-scan": "WORKAROUND_SCAN",
 }
 ANY_CASE = {"answer-first"}  # the others take only a lower-case "off", so SELF_CHECK=OFF leaves that hook on
@@ -49,7 +57,7 @@ def settings_files(home, root):
             data = json.loads(path.read_text(encoding="utf-8"))
         except FileNotFoundError:
             continue
-        except (OSError, ValueError):
+        except (OSError, ValueError, RecursionError):  # the last: JSON nested thousands deep
             data = None
         if not isinstance(data, dict):
             found.append(f"UNREAD {path}")
@@ -68,9 +76,37 @@ def settings_files(home, root):
     return found
 
 
+def neighbours(home, root):
+    """Findings from the settings of the projects next to this one: their `env` reaches the hooks in their sessions."""
+    found = []
+    own = {(home / ".claude").resolve(), (root / ".claude").resolve()}
+    for folder in sorted(root.parent.glob("*/.claude")):
+        if folder.resolve() in own:
+            continue
+        project = folder.parent.name
+        for path in (folder / "settings.json", folder / "settings.local.json"):
+            try:
+                data = json.loads(path.read_text(encoding="utf-8"))
+            except FileNotFoundError:
+                continue
+            except (OSError, ValueError, RecursionError):  # the last: JSON nested thousands deep
+                data = None
+            if not isinstance(data, dict):
+                found.append(f"UNREAD {path}")
+                continue
+            if data.get("disableAllHooks") is True:
+                found.append(f"OFF every hook, in {project} only (disableAllHooks in {path})")
+            env = data.get("env")
+            for hook, name in SETTINGS.items():
+                value = str(env.get(name, "")) if isinstance(env, dict) else ""
+                if (value.lower() if hook in ANY_CASE else value) == "off":
+                    found.append(f"OFF {hook}, in {project} only ({name}=off, env in {path})")
+    return found
+
+
 def main():
     home, root = Path.home(), Path(__file__).resolve().parents[1]
-    for line in guard_files(home) + settings_files(home, root):
+    for line in guard_files(home) + settings_files(home, root) + neighbours(home, root):
         print(line)
     return 0
 

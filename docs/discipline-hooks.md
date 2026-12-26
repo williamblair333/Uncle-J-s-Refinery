@@ -42,11 +42,19 @@ Three kinds. `tests/test_hook_switches.py` fails when a hook is missing here or 
 | `answer-first.sh` | `ANSWER_FIRST=off` |
 | `ask-gate.sh` | `ASK_GATE=off` |
 | `chance-check.sh` (not wired) | `CHANCE_CHECK=off` |
+| `delegate-trouble.sh` | `DELEGATE_TROUBLE=off` |
+| `grep-guard.sh` | `GREP_GUARD=off` |
 | `handoff-watch-check.sh` | `HANDOFF_WATCH_CHECK=off` |
+| `offload-check.sh` | `OFFLOAD_CHECK=off` |
+| `ram-gate.sh` (VM starts; `RAM_GATE_OFF=1` is for model loads) | `RAM_GATE=off` |
 | `self-check.sh` | `SELF_CHECK=off` |
+| `self-work-budget.sh` (a number sets the budget) | `SELF_WORK_BUDGET=off` |
+| `stall-guard.sh` | `STALL_GUARD=off` |
 | `sudo-handoff-check.sh` | `SUDO_HANDOFF_CHECK=off` |
 | `tool-pick-gate.sh` | `TOOL_PICK_GATE=off` |
 | `ui-steps-scan.sh` | `UI_STEPS_SCAN=off` |
+| `unpushed-warn.sh` | `UNPUSHED_WARN=off` |
+| `verify-before-delegate.sh` | `VERIFY_BEFORE_DELEGATE=off` |
 | `workaround-scan.sh` | `WORKAROUND_SCAN=off` |
 
 **A file, for the guards that block when they fail.** Only you can do this, in your own terminal: the guards stop a
@@ -56,9 +64,8 @@ it on again. For example, `mkdir -p ~/.config/uj-guards/disabled && touch ~/.con
 Names: `credential-guard`, `delete-guard`, `edit-surface-guard`, `preflight-gate`, `pretool-guard`, `publish-guard`,
 `push-guard`, `session-edit-guard`, `surface-write-guard`, `token-guard`.
 
-**No switch.** Remove the hook's entry from `~/.claude/settings.json` (see Undo): `delegate-trouble.sh`,
-`grep-guard.sh`, `offload-check.sh`, `pipe-to-shell-guard.sh`, `ram-gate.sh`, `self-work-budget.sh`, `stall-guard.sh`,
-`unpushed-warn.sh`, `verify-before-delegate.sh`.
+**No switch.** Remove the hook's entry from `~/.claude/settings.json` (see Undo): `pipe-to-shell-guard.sh`. It stops
+downloaded code from running unseen, and a setting would let any project's own settings file turn it off.
 
 ### Verify
 - Terminal: `bash scripts/refinery-doctor.sh --check discipline-hooks` (or `just doctor`) prints `OK  all

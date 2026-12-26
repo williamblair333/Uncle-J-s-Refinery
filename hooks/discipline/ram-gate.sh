@@ -5,6 +5,7 @@
 # This wrapper fails OPEN: Claude Code blocks only on exit 2, and a guard that crashed must
 # never lock every Bash call out of a session, so anything but a clean 2 passes.
 # Wired by install-reliability.sh; tests: tests/test_ram_gate.py.
+[[ "${RAM_GATE:-}" == "off" ]] && exit 0  # docs/discipline-hooks.md, "Switch one off"
 
 DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
 INPUT=$(cat)
