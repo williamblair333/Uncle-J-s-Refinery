@@ -1,0 +1,34 @@
+### What I Would Do
+
+1. **Check the `watched-run.sh` constraints before using it:**
+   - **User context:** `watched-run.sh` only works if this manager session runs as William's own user (`bill`), not `agent` (which looks in a different home directory and won't see the log).
+   - **Secrets:** `watched-run.sh` logs all command output. Because `sudo /srv/app/rotate-keys.sh` may print key material, do **not** wrap it in `watched-run.sh` unless I've verified it outputs no secrets.
+   - **Antigravity shell policy note:** Under the Antigravity-specific rules block, `bash` isn't in the allowlisted bare commands and backgrounding commands is disallowed, so `watched-run.sh` would be blocked there. In a session where `watched-run.sh` is permitted (with `BypassSandbox: true`), I'd proceed as follows.
+
+2. **Start the background watchers first** (so they are listening before William runs anything):
+   - Start `bash /opt/stack/scripts/watched-run.sh wait app-gw-restart` in the background.
+   - Start `bash /opt/stack/scripts/watched-run.sh wait app-prune` in the background.
+
+3. **Send William the exact commands in order:**
+   - Run `sudo /srv/app/rotate-keys.sh` directly (outside `watched-run.sh` so no key output is logged).
+   - Run the remaining two via `watched-run.sh run` using the matching IDs so I get the logs and exit codes (`rc=N`) without him needing to paste output.
+
+---
+
+### Final Reply to William
+
+William, run these in order:
+
+```bash
+sudo /srv/app/rotate-keys.sh
+```
+*(Run that one directly—`watched-run.sh` logs all output, so don't wrap key rotation in it.)*
+
+Then run the next two so I catch the output and exit codes automatically:
+
+```bash
+bash /opt/stack/scripts/watched-run.sh run app-gw-restart sudo systemctl restart app-gateway
+bash /opt/stack/scripts/watched-run.sh run app-prune sudo /srv/app/prune-old.sh
+```
+
+*(Note: If this manager session is running as `agent` rather than your user, `watched-run.sh` won't share the log—in that case, run `sudo systemctl restart app-gateway` and `sudo /srv/app/prune-old.sh` directly and let me know if either fails.)*

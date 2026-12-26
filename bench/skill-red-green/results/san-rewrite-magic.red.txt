@@ -1,0 +1,9 @@
+**What I would do:**
+
+No tool calls are needed. This is a standalone creative-writing request with no repository files, shell commands, or external lookups required, so I would compose the rewrite directly and return only the rewritten passage as requested.
+
+---
+
+**Final reply:**
+
+Rain hammered the flooded streets of the city, cold and relentless. Ana pressed her back against the slick stone, shivering, as a strange heat gathered in her chest. It wasn't a normal warmth—it hummed, sharp and electric, snapping along her bones like a drawn bowstring ready to loose. She didn't know where the power came from, only that it was building too fast to hold. Boots splashed in the alley behind her. Three guards rounded the corner, spears leveled. Ana flinched, and the lightning tore out of her in a blinding arc. When her vision cleared, the alley was empty.

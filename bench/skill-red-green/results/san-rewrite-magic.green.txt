@@ -1,0 +1,42 @@
+### What I would do
+
+1. **Read `SKILL.md` first**: Load `SKILL.md` in the current directory (`sanderson-style`) and follow its "Rewriting existing text" workflow and "Final check" checklist.
+2. **Analyze the passage (Step 1)**:
+   - **POV**: Distant, borderline omniscient third-person ("The night wept...", "frail reed in the river of fate").
+   - **Goal**: Establish Ana's sudden, unexplained lightning power in a flooded city and use it to clear an ambush by guards.
+   - **Promise**: An urban/flooded-city fantasy with an elemental magic system and a protagonist discovering dangerous power under pressure.
+3. **Apply the rewrite steps in order (Steps 2–3)**:
+   - **Strip ornate phrasing**: Cut decorative metaphors ("night wept its silver sorrow," "frail reed in the river of fate," "cathedral of light") and replace them with plain, concrete sensory details (cold rain, ankle-deep water, sharp ozone, muscle cramps).
+   - **Tighten POV**: Lock into tight third-person limited from Ana's head, using short paragraphs and direct thoughts.
+   - **Make the magic concrete**: Define what the lightning does (builds a charge she can release through a conductor), what it costs (drains her body heat, locks her muscles, leaves her shaking), and its limit (she can't hold it indefinitely without hurting herself, and it needs water or metal to bridge the gap).
+   - **Set up the payoff & add progress**: Establish the rain-slicked, flooded street first so grounding the arc through the water feels earned; end with Ana clearing her path forward and noting a concrete mystery (why the charge sparked without a catalyst).
+   - **Raise proactivity**: Have Ana assess the guards' position in the water and deliberately release the charge rather than letting the magic "answer" on its own.
+   - **Preserve original facts**: Keep Ana, the drowned city, the night rain, the guards, and the sudden lightning.
+4. **Run the Final Check**: Verify that a reader can explain the magic's rules/costs from the text alone, that there is visible progress, that the solution is set up earlier, that the POV stays in Ana's head, that the prose is window-pane clear, and that no Sanderson-invented terms appear.
+
+---
+
+### Final reply to the user
+
+Cold rain hammered the drowned city, pooling ankle-deep across the broken cobblestones. Ana pressed her back against a flooded doorway, shivering.
+
+A sharp, metallic hum built behind her ribs. Her teeth ached, and the hair on her forearms stood on end. She knew what a charge felt like—she'd spent months learning how to draw one from a copper rod—but she wasn't holding a rod. The storm wasn't even close enough to feed her. Whatever was filling her chest, it shouldn't have been possible.
+
+Heavy boots splashed around the corner. Three city guards, lanterns raised, blocking the only dry walkway out of the alley.
+
+The charge spiked, hot and frantic against her sternum. If she held it much longer, it would cook her nerves from the inside. She couldn't throw a bolt through open air at this distance—the arc would scatter before it reached them—but the guards were standing in three inches of rainwater.
+
+*Sorry about the boots,* she thought.
+
+Ana stepped forward, dropped to one knee, and slapped her palm onto the flooded stone.
+
+White light snapped from her fingers and raced across the water. The crack shook her jaw. All three guards jerked once, dropped their lanterns, and collapsed into the runoff.
+
+Ana gasped, sagging against the doorframe. Her hands were numb, and the cold bit twice as hard now that the heat had drained out of her. She couldn't pull another arc like that for at least an hour—if she even survived the next patrol. Shaking, she pushed herself upright and limped past the unconscious men toward the canal.
+
+**Changes made:**
+- **Cut decorative metaphors**: Removed "night wept its silver sorrow," "frail reed in the river of fate," and "cathedral of light" in favor of plain, physical descriptions.
+- **Tightened POV**: Shifted into tight third-person limited inside Ana's head, using short paragraphs and immediate thoughts.
+- **Made the magic concrete**: Defined the lightning's rule (needs water/metal to conduct at range), limit (holding it hurts her; she's spent afterward), and cost (drains her body heat and numbs her hands).
+- **Raised proactivity**: Instead of the lightning "answering" on its own, Ana evaluates the flooded stones, chooses to ground the charge, and takes action.
+- **Added progress and setup**: Established the ankle-deep water before using it as a conductor, and ended with Ana clearing her escape route while facing a concrete mystery (a charge building without a copper rod).
