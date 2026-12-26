@@ -1,6 +1,6 @@
 # Incident controls before 2026-12-05
 
-This audit reviewed HANDOFF and CHANGELOG for reported operational failures before 2026-12-05. It records **188 incidents**: **157** have a regression test or gate, **18** concern something since retired, and **13** still have no verified control.
+This audit reviewed HANDOFF and CHANGELOG for reported operational failures before 2026-12-05. It records **188 incidents**: **158** have a regression test or gate, **18** concern something since retired, and **12** still have no verified control.
 
 Rechecked on 2026-12-25: 25 incidents had gained a test that this list didn't mention, and the 15 retired ones were counted as open. Since then more incidents got a test (`tests/test_past_incidents_6.py` and the files numbered after it) or a link to a test that already existed. `tests/test_incident_controls.py` now fails when the totals above don't match the table, when an incident without a control is missing from the list at the end, when a linked test no longer exists, or when a link doesn't lead to its file and heading. Links name the entry's heading, because a line number is wrong after the next entry. CI has no indexers and no agy, so the two tests in `tests/test_installed_indexers.py` and the one in `tests/test_agy_fetch_server.py` run only where the stack is installed.
 
@@ -74,7 +74,7 @@ Dates use the recorded incident date where available and otherwise the entry dat
 | 2026-11-20 | Bare git push bypassed the main-branch guard. | [2026-11-20 — push-guard closes the bare-push hole](../HANDOFF.md) | [`tests/test_push_guard.py::test_implicit_push_on_main_is_blocked`](../tests/test_push_guard.py) |
 | 2026-11-19 | Qwen render ran the host out of RAM. | [2026-11-19 — 14:00 Qwen out-of-memory traced; RAM guard added](../HANDOFF.md) | [`tests/test_comfy.py::test_qwen_refuses_when_ram_is_low`](../tests/test_comfy.py) |
 | 2026-11-15 | DeepSeek calibration reported 58.8 tok/s although observed decoding was around 0.28 tok/s. | [2026-11-20 — DeepSeek diagnosis; ask_agy keep-alive](../HANDOFF.md) | none found |
-| 2026-11-15 | DeepSeek result notification aborted on an unset Telegram variable. | [2026-11-20 — DeepSeek diagnosis; ask_agy keep-alive](../HANDOFF.md) | none found |
+| 2026-11-15 | DeepSeek result notification aborted on an unset Telegram variable. | [2026-11-20 — DeepSeek diagnosis; ask_agy keep-alive](../HANDOFF.md) | [`tests/test_notify_send_text.py::test_an_unset_key_is_named_and_does_not_end_the_caller`](../tests/test_notify_send_text.py) |
 | 2026-11-15 | A just mail command failed on an apostrophe in the subject. | None found in HANDOFF. [2026-11-15 — just recipes pass arguments quoted](../CHANGELOG.md) | [`tests/test_past_incidents.py::test_just_recipes_survive_an_apostrophe_in_an_argument`](../tests/test_past_incidents.py) |
 | 2026-11-13 | Waiting sweep missed requests under supported heading and naming variants. | [2026-11-13 — waiting sweep fix](../HANDOFF.md) | [`tests/test_waiting_sweep.py::test_repo_names_includes_repos_in_grouping_dirs`](../tests/test_waiting_sweep.py) |
 | 2026-11-08 | A GPU benchmark left Ollama stuck on CPU and slowed Heretic until restart. | [2026-11-07 — session end: jail merged, bench gave no answers](../HANDOFF.md) | [`tests/test_gpu_watch.py::test_model_on_cpu_is_a_problem`](../tests/test_gpu_watch.py) |
@@ -206,7 +206,6 @@ Dates use the recorded incident date where available and otherwise the entry dat
 - **2026-11-29 · Brief lint mistook /etc/modprobe.d and /proc/cmdline in flashcard text for reads.** Done: fixed by #563 (content-labelled fences are text); the xfail marker is removed.
 - **2026-11-23 · Autark reran the lab and contacted the real home server without recorded approval.** Require a fixture approval token bound to the host and operation before running a live lab plan.
 - **2026-11-15 · DeepSeek calibration reported 58.8 tok/s although observed decoding was around 0.28 tok/s.** Feed recorded timings to the calibration and assert it uses the engine's decode counter.
-- **2026-11-15 · DeepSeek result notification aborted on an unset Telegram variable.** Run the notification helper with fixture credentials and assert it reads the configured environment file.
 - **2026-11-06 · Killing Tabby ended seven other Claude sessions.** Require a process-tree check to detect unrelated session children before terminating the terminal.
 - **2026-10-25 · KWin rang the desktop bell repeatedly while MTW2 and Parley ran.** Check the deployed KWin system-bell setting against the approved value.
 - **2026-10-22 · Heretic cited sources while giving a wrong Debian release date.** Pin a dated source excerpt and require the answer's date to match it.

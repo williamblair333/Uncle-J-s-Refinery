@@ -638,10 +638,11 @@ if systemctl --user show-environment >/dev/null 2>&1; then
     else
         warn "jcodemunch-watch install failed" "\"$VENV_BIN/jcodemunch-mcp\" watch-install"
     fi
-    if loginctl enable-linger "$USER" >/dev/null 2>&1; then
+    # id -un, not $USER: cron and bare containers leave USER unset, and set -u would end the install here.
+    if loginctl enable-linger "$(id -un)" >/dev/null 2>&1; then
         ok "linger enabled — watch daemon survives logout"
     else
-        warn "could not enable linger — daemon stops at logout" "sudo loginctl enable-linger \"$USER\""
+        warn "could not enable linger — daemon stops at logout" "sudo loginctl enable-linger \"$(id -un)\""
     fi
 else
     warn "no systemd user session — skipping jcodemunch-watch (nightly cron still reindexes)" "manual: start a systemd user session and run $VENV_BIN/jcodemunch-mcp watch-install"

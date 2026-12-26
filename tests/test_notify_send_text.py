@@ -3,6 +3,8 @@ import os
 import subprocess
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parent.parent
 
 
@@ -64,3 +66,20 @@ def test_failure_does_not_fail_session_notify_stop_hook(tmp_path):
     )
     assert r.returncode == 0
     assert "Telegram send failed" in r.stderr
+
+
+@pytest.mark.parametrize("call", ["notify_send_text hello", "notify_send_pitch hello '[]'"])
+@pytest.mark.parametrize("missing,kept", [("TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID"),
+                                          ("TELEGRAM_CHAT_ID", "TELEGRAM_BOT_TOKEN")])
+def test_an_unset_key_is_named_and_does_not_end_the_caller(tmp_path, call, missing, kept):
+    """2026-11-15: a result notice under `set -u` ended its script at the unset variable."""
+    curl = tmp_path / "curl"
+    curl.write_text(f"#!/bin/sh\ntouch {tmp_path}/sent\n")
+    curl.chmod(0o755)
+    env = {**os.environ, "PATH": f"{tmp_path}:{os.environ['PATH']}", "TMPDIR": str(tmp_path), kept: "5550123"}
+    env.pop(missing, None)
+    script = f'set -euo pipefail; source "{ROOT}/lib/notify.sh"; {call} || echo "rc $?"; echo went on'
+    done = subprocess.run(["bash", "-c", script], env=env, capture_output=True, text=True, timeout=20)
+    assert done.stdout.splitlines() == ["rc 1", "went on"], done.stderr
+    assert done.stderr.splitlines() == [f"[notify] {missing} is not set: message not sent"]
+    assert not (tmp_path / "sent").exists() and [p.name for p in tmp_path.iterdir()] == ["curl"]

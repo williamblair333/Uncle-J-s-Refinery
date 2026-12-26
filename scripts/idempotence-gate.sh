@@ -33,7 +33,9 @@ SHIM_CLAUDE
     printf '#!/usr/bin/env bash\nexit 0\n' > /usr/local/bin/gh && chmod +x /usr/local/bin/gh
     # journalctl: cron-catchup reads the boot list; a container has no journal.
     printf '#!/usr/bin/env bash\necho "[]"\n' > /usr/local/bin/journalctl && chmod +x /usr/local/bin/journalctl
-    # curl: answer Telegram API calls with a fake success, so telegram-gateway's getMe check passes and
+    # systemctl: github-webhook installs a user service; a container has no systemd to start it.
+    printf '#!/usr/bin/env bash\nexit 0\n' > /usr/local/bin/systemctl && chmod +x /usr/local/bin/systemctl
+    # curl: answer that service's health check, and answer Telegram API calls with a fake success, so telegram-gateway's getMe check passes and
     # telegram-notify's test message never leaves the container. Every other URL goes to the real curl.
     # The installers pass the URL either as an argument or as curl config on stdin (`-K -`, which keeps the
     # token off argv), so the shim reads that config too before deciding.
@@ -47,6 +49,7 @@ for a in "\$@"; do
     prev="\$a"
 done
 case " \$* \$cfg" in
+    *localhost:9000/health*) echo OK; exit 0 ;;
     *api.telegram.org*) echo '{"ok":true,"result":{"username":"fake_gate_bot","message_id":1}}'; exit 0 ;;
 esac
 if [ -n "\$cfg" ]; then printf '%s\n' "\$cfg" | $real_curl "\$@"; exit \$?; fi
@@ -59,10 +62,8 @@ SHIM_CURL
     [ -f .env ] || printf 'TELEGRAM_BOT_TOKEN=0000000000:FAKE-TOKEN-FOR-IDEMPOTENCE-GATE\nTELEGRAM_CHAT_ID=0000000000\n' > .env
 
     # install.sh sections 6b2–6b5. Run tool-recipes explicitly even when
-    # install.sh skips it because just is absent. Not run, and why:
-    #  - github-webhook, ralph-cron, stack-alerts: they ask questions with no non-interactive bypass
-    #    (lib/feature-helpers.sh prompt_value).
-    #  - focus-check: has no installer.
+    # install.sh skips it because just is absent. Every features/*/install.sh is here
+    # (tests/test_idempotence_gate.py compares this list with the repo).
     feature_installers=(
         features/dcup/install.sh
         features/tool-recipes/install.sh
@@ -78,7 +79,16 @@ SHIM_CURL
         features/skill-manager/install.sh
         features/telegram-notify/install.sh
         features/gemini-integration/install.sh
+        features/codex/install.sh
+        features/stack-alerts/install.sh
+        features/ralph-cron/install.sh
+        features/github-webhook/install.sh
     )
+    # Answers for the installers that ask questions (lib/feature-helpers.sh prompt_value).
+    printf '# gate\n' > /root/prd.md
+    answers=(NON_INTERACTIVE=1 TELEGRAM_BOT_TOKEN=0000000000:FAKE-TOKEN-FOR-IDEMPOTENCE-GATE
+             TELEGRAM_CHAT_ID=0000000000 RALPH_PRD=/root/prd.md
+             WEBHOOK_PUBLIC_URL=https://gate.invalid GITHUB_REPO=gate/gate)
 
     run_installer() {
         local rc=0
@@ -96,7 +106,7 @@ SHIM_CURL
         run_installer ./install.sh --non-interactive --skip-optional
         run_installer bash install-reliability.sh
         for installer in "${feature_installers[@]}"; do
-            run_installer bash "$installer"
+            run_installer env "${answers[@]}" bash "$installer"
         done
 
         snapshot="/gate/run-$run"
@@ -110,6 +120,9 @@ SHIM_CURL
         fi
         cp /gate/claude-calls.log "$snapshot/claude-calls.log"
         python3 /gate/idempotence_compare.py --capture /root/.claude "$snapshot"
+        # What the installers write elsewhere: Codex's config, user services, and the answers kept in .env.
+        python3 /gate/idempotence_compare.py --capture-other "$snapshot" \
+            /root/.codex /root/.config/systemd/user /root/Uncle-J-s-Refinery/.env
     done
 
     printf '\n==> Run 2 Claude shim calls\n'

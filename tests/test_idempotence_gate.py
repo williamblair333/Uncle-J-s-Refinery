@@ -143,22 +143,35 @@ def test_gate_installers_exist():
                           script, re.M)
     assert {name for _, name in commands} == {"install.sh", "install-reliability.sh"}
     paths = features[1].split()
-    assert set(paths) == {
-        "features/dcup/install.sh",
-        "features/tool-recipes/install.sh",
-        "features/product-quality/install.sh",
-        "features/prompt-triggers/install.sh",
-        # 2026-12-06, with fake secrets and gh/journalctl/Telegram-curl shims inside the container:
-        "features/dreaming/install.sh",
-        "features/session-stats/install.sh",
-        "features/antigravity/install.sh",
-        "features/cron-catchup/install.sh",
-        "features/repo-scout/install.sh",
-        "features/telegram-gateway/install.sh",
-        "features/auto-skill/install.sh",
-        "features/skill-manager/install.sh",
-        "features/telegram-notify/install.sh",
-        "features/gemini-integration/install.sh",
-    }
+    # Every feature installer in the repo, so a new one can't be left out unnoticed (codex was, until 2026-12-26).
+    assert sorted(paths) == sorted(str(p.relative_to(ROOT)) for p in ROOT.glob("features/*/install.sh"))
     for path in paths + [name for _, name in commands]:
         assert (ROOT / path).is_file(), path
+
+
+def other(snapshot, *paths):
+    return helper("--capture-other", snapshot, *paths)
+
+
+def test_a_changed_file_outside_claude_is_a_difference(snapshots, tmp_path):
+    first, second = snapshots("first"), snapshots("second")
+    unit, env = tmp_path / "units/a.service", tmp_path / ".env"
+    unit.parent.mkdir()
+    unit.write_text("one")
+    env.write_text("KEY=1\n")
+    assert other(first, unit.parent, env).returncode == 0
+    assert other(second, unit.parent, env).returncode == 0
+    same = helper(first, second)
+    assert same.returncode == 0 and " 2 other files" in same.stdout
+    env.write_text("KEY=1\nKEY=1\n")
+    unit.rename(unit.with_name("b.service"))
+    assert other(second, unit.parent, env).returncode == 0
+    result = helper(first, second)
+    assert result.returncode == 1
+    for line in (f"DIFF: {env} changed", f"DIFF: {unit} removed", f"DIFF: {unit.with_name('b.service')} added"):
+        assert line in result.stdout.splitlines()
+
+
+def test_a_folder_no_installer_wrote_is_an_error(snapshots, tmp_path):
+    result = other(snapshots("first"), tmp_path / "absent")
+    assert result.returncode == 2 and "absent" in result.stderr

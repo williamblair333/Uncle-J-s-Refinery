@@ -97,9 +97,11 @@ ok "$RALPH_RUN_SCRIPT"
 # Step 4 — Interactive prompts
 step "Configuring ralph cron job"
 
-# PRD path — re-prompt until a valid file is given
+# PRD path — re-prompt until a valid file is given. NON_INTERACTIVE=1 takes it from RALPH_PRD and gets one try:
+# with nobody to answer, asking again would loop forever.
+PRD_DEFAULT="${RALPH_PRD:-}"
 while true; do
-  prompt_value "PRD file path" "" RALPH_PRD
+  prompt_value "PRD file path" "$PRD_DEFAULT" RALPH_PRD
   if [[ -z "$RALPH_PRD" ]]; then
     warn "PRD path is required."
   elif [[ ! -f "$RALPH_PRD" ]]; then
@@ -107,6 +109,10 @@ while true; do
   else
     ok "PRD: $RALPH_PRD"
     break
+  fi
+  if [[ "${NON_INTERACTIVE:-0}" == 1 ]]; then
+    warn "NON_INTERACTIVE=1: set RALPH_PRD to the PRD file and re-run."
+    exit 1
   fi
 done
 
