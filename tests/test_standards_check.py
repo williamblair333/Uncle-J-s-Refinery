@@ -107,6 +107,7 @@ def test_leading_path_with_notes_is_evidence(tmp_path, evidence):
     "missing.yml (push and PR)",
     "runs on every push",  # prose with no path at all is not evidence
     "tests cover it",      # a bare word that happens to be a directory is still prose
+    "checked by hand " * 30,  # longer than a file name may be: this once crashed the check
 ])
 def test_leading_path_that_does_not_exist_is_still_a_false_claim(tmp_path, evidence):
     p = project(tmp_path, text=GOOD.replace("evidence: ci.yml", f"evidence: {evidence}"))

@@ -126,6 +126,7 @@ The handoff-watch-check Stop hook blocks a hand-off once (`PR_HANDOFF_CHECK=off`
 before guessing how to test, run, start or stop it, and use the recipe (`just test`, not a
 pytest line you inferred). If a recipe fails, read what it runs and fall back to that.
 New repos get a justfile: one-line recipes over scripts, never logic in the justfile.
+Before writing a new script, search every project's recipes: `just -g tools <word>`.
 
 **A command only William can run** (sudo, a login; Linux): so he never pastes output, first start
 `bash $STACK_ROOT/scripts/watched-run.sh wait ID` in the background, then give him

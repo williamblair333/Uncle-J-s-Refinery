@@ -167,8 +167,8 @@ standards:
     area: architecture
     bar: A useful piece lives in one place with its own tests and version, other projects pull in just that piece, and an agent searches the owner's tools and then outside ones before writing a new one
     why: a platform team owns shared parts and hunts duplicates; the old engineering bar scored one repo at a time, so it can't see the same code written twice, and William had to raise it on 2026-12-24
-    status: open
-    evidence: no scan for duplicate code across projects has been run as part of the bar, and use of the tool catalog by agents has not been measured
+    status: partial
+    evidence: docs/TOOLS-STANDARD.md sets the rule; both halves were measured on 2026-12-26. Duplicates - a scan of the Python functions of 8 lines or more in 75 repositories found four small sets copied by hand; every other copy is the quality framework's own installed files or an outside skill. Shell scripts and the same job under another name were not scanned. Catalog - of 92 new scripts written in 30 days, 1 came after a search of the tool catalog (just -g tools), while 73 came after a code search in a repository; the rule stood only on that page, so CLAUDE.md now says it too. Partial until a recount shows sessions look there
 ideas:
   - id: nightly-chance-sweep
     idea: Run the local-model chance check (scripts/chance_check.py) overnight on the day's turn ends and send the flags, instead of blocking each stop; at a Stop hook it failed (about 4 of 12 flags real, 32 of 120 calls timed out with the GPU busy)

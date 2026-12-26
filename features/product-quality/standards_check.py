@@ -53,8 +53,11 @@ def _evidence_ok(project: Path, ev: str) -> bool:
     if ev.startswith("just "):
         rest = ev[len("just "):].strip()
         return bool(rest) and _has_just_recipe(project, rest.split()[0])
-    if (project / ev).exists():
-        return True
+    try:
+        if (project / ev).exists():
+            return True
+    except OSError:
+        pass  # a sentence longer than a file name may be
     lead = ev.split()[0].strip("`").rstrip(";,:")
     return ("/" in lead or "." in lead) and (project / lead).exists()
 
