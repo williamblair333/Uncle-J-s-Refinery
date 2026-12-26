@@ -11,6 +11,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+from tests.test_past_incidents import reindex_plan_lines
+
 REPO_ROOT = Path(__file__).resolve().parents[1]
 LIB = REPO_ROOT / "scripts" / "lib" / "jdocmunch-index-local.sh"
 
@@ -138,3 +140,37 @@ def test_this_repos_list_keeps_copies_out_and_the_newest_notes_in():
     for copy in ("council/", "council-pilot/", ".claude/worktrees/", "bench/recall-probes-*.json"):
         assert copy in listed
     assert not [line for line in listed if line.startswith(("changelog.d", "handoff.d"))]
+
+
+def plan_for(tmp_path: Path, patterns_in_index: list[str], ignore_file: str | None) -> list[str]:
+    """What the re-index script decides for a repo whose index is already at HEAD."""
+    idx, src = tmp_path / "idx", tmp_path / "root"
+    idx.mkdir()
+    if ignore_file is not None:
+        write_ignore_file(tmp_path, ignore_file)
+    src.mkdir(exist_ok=True)
+    git = ["git", "-C", str(src), "-c", "user.name=t", "-c", "user.email=t@t"]
+    subprocess.run([*git, "init", "-q"], check=True)
+    subprocess.run([*git, "commit", "-q", "--allow-empty", "-m", "x"], check=True)
+    head = subprocess.run([*git, "rev-parse", "HEAD"], check=True, capture_output=True, text=True).stdout.strip()
+    (idx / "proj.json").write_text(json.dumps({
+        "index_version": 3, "source_root": str(src), "head_sha": head, "corpus_shape_patterns": patterns_in_index}))
+    script = (REPO_ROOT / "scripts/jdocmunch-reindex.sh").read_text(encoding="utf-8")
+    return reindex_plan_lines(script, idx, src)[0]
+
+
+def test_a_changed_exclusion_list_is_applied_to_an_index_at_head(tmp_path):
+    decision = plan_for(tmp_path, ["old/"], "# copies\nold/\nnew/\n")
+    assert decision[0] == "REINDEX" and "docs-index-ignore" in decision[3]
+
+
+def test_an_applied_exclusion_list_is_left_alone(tmp_path):
+    assert plan_for(tmp_path, ["b/", "a/"], "# copies\n\na/\nb/")[0] == "SKIP"
+
+
+def test_an_empty_list_does_not_reindex_every_night(tmp_path):
+    assert plan_for(tmp_path, ["a/"], "# nothing left out\n")[0] == "SKIP"
+
+
+def test_a_repo_without_a_list_is_left_alone(tmp_path):
+    assert plan_for(tmp_path, ["set-by-hand/"], None)[0] == "SKIP"

@@ -9,6 +9,7 @@
 # Drift detection, per repo:
 #   * git source root      -> current HEAD vs the manifest's recorded head_sha
 #   * non-git source root  -> newest file mtime in the tree vs manifest indexed_at
+#   * either               -> config/docs-index-ignore.txt vs the patterns the index was built with
 #
 # A repo whose source root has vanished is skipped, not fatal — one relocated
 # project must not stop the other eight from refreshing.
@@ -173,6 +174,22 @@ def emit(verdict, name, root, reason):
 roots_seen = {}
 
 
+def exclusions_changed(root, data):
+    """True when the repo's own exclusion list isn't the one its index was built with.
+
+    The watcher brings an index to HEAD without reading that list, so HEAD alone would
+    keep a changed list from ever being applied.
+    """
+    try:
+        with open(os.path.join(root, "config", "docs-index-ignore.txt"), encoding="utf-8") as fh:
+            lines = fh.read().splitlines()
+    except OSError:
+        return False
+    wanted = {line for line in lines if line and not line.startswith("#")}
+    # The indexer keeps its stored patterns when it is given none, so an empty list changes nothing.
+    return bool(wanted) and wanted != set(data.get("corpus_shape_patterns") or [])
+
+
 def newest_mtime(root):
     """Newest mtime under root, skipping VCS and dependency noise."""
     newest = 0.0
@@ -222,6 +239,10 @@ for manifest in sorted(idx.glob("*.json")):
     # doc WATCHER refreshes manifests directly and never consults this script.
     # Nothing here deletes one; that is a human call.
     roots_seen.setdefault(os.path.realpath(root), []).append(name)
+
+    if exclusions_changed(root, data):
+        emit("REINDEX", name, root, "config/docs-index-ignore.txt changed")
+        continue
 
     # git root -> compare HEAD against the recorded sha
     git_dir = os.path.join(root, ".git")
