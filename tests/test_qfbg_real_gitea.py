@@ -263,9 +263,13 @@ def test_the_built_wrapper_on_a_real_terminal(gitea, tmp_path):
           {"event": "APPROVED", "body": "ok", "commit_id": head})
     # No DISPLAY, and BROWSER=/bin/true: xdg-open (if installed) opens nothing on the desktop of whoever runs this.
     env = {"PATH": "/usr/bin:/bin", "HOME": str(tmp_path), "LANG": "C.UTF-8", "BROWSER": "/bin/true"}
+    # From a shell that stays open, as William runs it. The wrapper's last line goes through a background tee: started
+    # directly, the terminal closes with the wrapper and kills tee first (2026-12-26: a stand-in script lost it in 382 of 400).
+    shell = ('bash "$@"; rc=$?; for _ in {1..100}; do grep -q "=== DONE" "$0" && break; sleep 0.1; done; exit $rc')
     pid, fd = pty.fork()
     if pid == 0:
-        os.execve("/bin/bash", ["bash", str(wrapper), "bill/r", str(pr), "--head", head], env)
+        os.execve("/bin/bash", ["bash", "-c", shell, f"{tmp_path}/run.log", str(wrapper), "bill/r", str(pr),
+                                "--head", head], env)
     seen, signed = b"", False
     deadline = time.monotonic() + 120
     while time.monotonic() < deadline:
