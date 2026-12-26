@@ -145,6 +145,7 @@ VERDICT_LOG_PATH = None if _verdict_env == "" else Path(
     _verdict_env or _REPO / "state" / "delegate-verdicts.jsonl")
 _PATHLIKE = re.compile(r"(?:~|/)[^\s'\"`<>|;,)]+")
 _WORD = re.compile(r"[^\s'\"`<>|;,()\[\]{}=]+")
+_PATH_TAIL = ".?!:*_~"  # what a sentence or Markdown can leave behind a path
 LOCAL_PREFIX = "local:"
 _REVIEW_HINT = ("a review must read every existing file its brief names; rerun it, or accept the response "
                 "if the unread files were named only as context. Empty read_paths on every review may "
@@ -225,8 +226,15 @@ def _relative_paths(cwd: str, prompt: str) -> list[Path]:
     A bare word that is only a folder ("review", "state") is ordinary English, so it doesn't count.
     """
     found = []
-    for word in dict.fromkeys(_WORD.findall(prompt)):
-        word = re.sub(r"(?::\d+)+$", "", word.rstrip(".?!:"))
+    words = {}
+    for raw in _WORD.findall(prompt):
+        plain, word = (re.sub(r"(?::\d+)+$", "", raw.rstrip(tail)) for tail in (".?!:", _PATH_TAIL))
+        # _a/b_ is Markdown, but _review/x is a folder of that name (mtw2 has one).
+        marks = "*~#.:!-" + ("_" if raw.rstrip(".?!:*~").endswith("_") else "")
+        # As written (notes.md~ is a real name), without marks (**a/b**, #a/b, ...a/b), and after a label (see:a/b).
+        for w in (plain, word, word.lstrip(marks), word.rpartition(":")[2].lstrip(marks)):
+            words[w] = None
+    for word in words:
         if not word or word[0] in "/~":
             continue
         p = Path(cwd, word)
@@ -244,7 +252,7 @@ def local_only_block(cwd: str, prompt: str = "", roots: list[Path] | None = None
     if hit := _under(Path(cwd).resolve(), roots):
         return hit
     for m in _PATHLIKE.findall(prompt):
-        m = m.rstrip(".?!:")
+        m = m.rstrip(_PATH_TAIL)
         try:
             p = Path(os.path.expanduser(m)).resolve()
         except (OSError, RuntimeError):

@@ -307,6 +307,17 @@ def test_block_on_path_in_prompt(tmp_path):
     ("file=priv/fig1.step", True),
     ("read ../job/priv/fig1.step", True),
     ("what does link.step hold?", True),  # a bare name, and a link into the private folder
+    ("see **priv/fig1.step**", True),
+    ("see _priv/fig1.step_ and ~~priv/fig1.step:12~~", True),
+    ("#priv/fig1.step", True),
+    ("read priv/notes.md~ and priv/x", True),  # an editor backup: the mark is part of the name
+    ("read priv/odd_.", True),
+    ("see _priv/fig1.step", False),  # another folder, whose name starts with _
+    ("and so on...priv/fig1.step", False),  # glued to a word: not a path anyone wrote
+    ("...priv/fig1.step", True),
+    ("see:priv/fig1.step:12", True),
+    ("**link.step**", True),
+    ("keep the **priv** folder out of it", False),
     ("keep the priv folder out of it", False),  # an ordinary word that is also a folder
     ("read pub/x.txt", False),
     ("read priv/nothing-here.txt", False),
@@ -315,11 +326,22 @@ def test_block_on_path_in_prompt(tmp_path):
 def test_block_on_relative_path_in_prompt(tmp_path, prompt, refused):
     job = tmp_path / "job"
     (job / "priv").mkdir(parents=True)
-    (job / "priv/fig1.step").write_text("x")
+    for name in ("fig1.step", "notes.md~", "odd_"):
+        (job / "priv" / name).write_text("x")
     (job / "pub").mkdir()
     (job / "pub/x.txt").write_text("x")
     (job / "link.step").symlink_to(job / "priv/fig1.step")
     assert bool(d.local_only_block(str(job), prompt, roots=[job / "priv"])) is refused
+
+
+def test_block_on_marked_absolute_path(tmp_path):
+    roots = [tmp_path / "priv"]
+    assert d.local_only_block(str(tmp_path), f"look in **{tmp_path}/priv**", roots=roots)
+
+
+def test_refusal_says_how_to_get_a_brief_through(tmp_path, monkeypatch):
+    monkeypatch.setattr(d, "local_only_roots", lambda: [tmp_path])
+    assert "take its path out" in d._refused(str(tmp_path), "hi")["detail"]
 
 
 def test_agy_refuses_local_only_without_calling(tmp_path, monkeypatch):
