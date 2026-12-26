@@ -394,7 +394,7 @@ The installer then:
 2. Writes `.env` with random passwords and keys.
 3. Runs `docker compose up -d`, retrying up to 3 times. The first download is about 5 GB, and startup takes 90–120 s.
 4. Installs the Langfuse Stop hook into `~/.claude/hooks/`.
-5. Installs `langfuse>=3.0,<4` into the stack's venv. This avoids Debian 13's block on system-wide pip installs (PEP 668).
+5. Installs `langfuse` 3, at the version in `uv.lock`, into the stack's venv. This avoids Debian 13's block on system-wide pip installs (PEP 668).
 6. Adds the Stop hook and the `LANGFUSE_*` settings to `~/.claude/settings.json`.
 
 **Langfuse page:** http://localhost:3050

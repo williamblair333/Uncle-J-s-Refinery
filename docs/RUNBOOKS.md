@@ -808,7 +808,7 @@ Nothing installed; delete exported bundles, sample files or captured reports if 
 After Telegram approval, the poller validates each package name and requires a `git` source table for each package in `[tool.uv.sources]`. It refuses the entire upgrade if any package fails validation. It holds `<checkout>/state/uv-lock.lock` through the upgrade. If the lock stays busy for ten minutes, the poller reports it and keeps the approval for the next poll. If the approval cannot be saved, the poller sends a failure notice and stops the upgrade.
 
 - **STACK_ALERTS_WORK_DIR** selects the checkout to upgrade. It defaults to the Refinery checkout and must be an absolute path to an existing directory containing `pyproject.toml`. Both uv commands target that checkout explicitly.
-- **STACK_ALERTS_PR_MODE** defaults to 0, which locks and syncs locally with `uv sync --inexact`. Keep `--inexact` to retain langfuse and turbovecdb. Set it to 1 to lock and open or update the lockfile PR while leaving the venv alone.
+- **STACK_ALERTS_PR_MODE** defaults to 0, which locks and syncs locally with `uv sync --inexact`. Keep `--inexact`: a plain sync removes langfuse, which is in the lock's optional group `tracing`. Set it to 1 to lock and open or update the lockfile PR while leaving the venv alone.
 - **Sync only on a live stack you own.** With STACK_ALERTS_PR_MODE=0 the poller syncs only when STACK_ALERTS_WORK_DIR and its `.venv` are both owned by the user running it. Otherwise it refuses with "Upgrade refused: as <user> only the PR path is allowed here". The rule checks ownership, not a username, so other hosts and a successor's login keep working. agent's PR-only clone has no venv, so it only opens PRs: a sync there would report an upgrade while William's live stack stayed where it was. `STACK_ALERTS_SYNC_USER=<user>` overrides the rule and names the only user allowed to sync. After the cutover an approval opens a PR; William's stack upgrades when that PR is merged and his checkout is pulled.
 
 1. QF f6 run 2 (a reviewed sudo script William runs, after agent's clone and agent-bot credentials are set up per "Nightly maintenance in the agent clone") moves the poller and the sender together to agent. They share the pending-alert state file, so they never run as two users. It sets STACK_ALERTS_PR_MODE=1 and STACK_ALERTS_WORK_DIR=agent's clone. `check-run` the next morning confirms the move; `rollback` restores the saved crontabs byte-exact.
@@ -842,7 +842,7 @@ Nothing to install; run: `python3 scripts/lock_drift.py`.
 
 #### Configure
 
-`--venv` defaults to the checkout’s .venv. `--extras` defaults to `config/venv-extras.txt`, one package name per line with optional # comments and blank lines. The check allows the documented extras and their dependencies. `--json` defaults to false. `LOCK_DRIFT_TIMEOUT` defaults to 90 seconds per subprocess. The script sets `UV_PROJECT_ENVIRONMENT` to the selected venv and `UV_PYTHON_DOWNLOADS` to never for the uv call.
+`--venv` defaults to the checkout’s .venv. `--extras` defaults to `config/venv-extras.txt`, one package name per line with optional # comments and blank lines. The check allows the documented extras and their dependencies. Where langfuse is installed, it's compared with the lock's group `tracing`. `--json` defaults to false. `LOCK_DRIFT_TIMEOUT` defaults to 90 seconds per subprocess. The script sets `UV_PROJECT_ENVIRONMENT` to the selected venv and `UV_PYTHON_DOWNLOADS` to never for the uv call.
 
 #### Verify
 

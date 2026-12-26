@@ -743,9 +743,9 @@ Add them to `~/.hermes/.env`.
 ### 7.2 Install the Langfuse SDK
 
 ```bash
-uv pip install --python /opt/proj/Uncle-J-s-Refinery/.venv/bin/python langfuse
+cd /opt/proj/Uncle-J-s-Refinery && uv sync --inexact --frozen --group tracing
 # OR install into a new venv Hermes can use:
-pip install langfuse
+pip install "langfuse>=3.0,<4"
 ```
 
 ### 7.3 Write the Langfuse plugin

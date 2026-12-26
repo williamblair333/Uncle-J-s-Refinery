@@ -163,9 +163,11 @@ def check_drift(venv, extras_file):
     metadata = json.loads(run([str(python), "-I", "-c", READ_METADATA]).stdout)
     allowed = allowed_names(extras, metadata)
 
+    # The Langfuse SDK is locked in a group of its own. Hosts without tracing don't have it and shouldn't miss it.
+    tracing = ["--group", "tracing"] if "langfuse" in map(normalize, metadata) else []
     env = dict(os.environ, UV_PROJECT_ENVIRONMENT=str(venv), UV_PYTHON_DOWNLOADS="never")
     result = run(
-        [uv, "sync", "--locked", "--dry-run", "--color", "never"],
+        [uv, "sync", "--locked", "--dry-run", "--color", "never", *tracing],
         cwd=REPO_ROOT,
         env=env,
     )

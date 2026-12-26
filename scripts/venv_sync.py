@@ -26,8 +26,6 @@ ROOT = Path(os.environ.get("QF_VENV_SYNC_ROOT") or Path(__file__).resolve().pare
 SERVERS = ("jcodemunch-mcp", "jdatamunch-mcp", "jdocmunch-mcp")
 WATCHERS = ("jcodemunch-watch", "jdocmunch-watch")
 STALE_LOCK_SECONDS = 2 * 3600
-# --inexact: a plain sync removes the packages installed outside the lock (langfuse, turbovec).
-SYNC = ["sync", "--inexact", "--frozen"]
 CHANGE = re.compile(r"^ ([-+]) ([A-Za-z0-9_.\-]+)(?:==(\S+))?(?: \(from (\S+)\)| @ (\S+))?$", re.M)
 # The command line has no full-rebuild switch. This is its own call plus incremental=False;
 # nothing is deleted first, so a failure leaves the old index in place.
@@ -77,6 +75,13 @@ def alert(message: str) -> None:
         log(f"Telegram message failed: {tail(out)}")
 
 
+def sync_args() -> list[str]:
+    """--inexact: a plain sync removes packages outside the lock's default groups. The Langfuse SDK is in the group
+    "tracing", which uv updates only when it's named, so name it where the SDK is installed."""
+    tracing = any(ROOT.glob(".venv/lib/python*/site-packages/langfuse-*.dist-info"))
+    return ["sync", "--inexact", "--frozen", *(["--group", "tracing"] if tracing else [])]
+
+
 def uv() -> str:
     own = ROOT / ".venv/bin/uv"
     return str(own) if own.exists() else "uv"
@@ -124,7 +129,7 @@ def put_back(specs: list[str]) -> str:
 def install(pending: Path) -> list[str]:
     """Sync if needed. Returns the changed packages, with those of an unfinished run."""
     unfinished = json.loads(pending.read_text()) if pending.exists() else []
-    code, out = run([uv(), *SYNC, "--check"], 300)
+    code, out = run([uv(), *sync_args(), "--check"], 300)
     if code == 0:
         problem = servers_start()  # last night may have ended because one didn't
         if problem:
@@ -136,7 +141,7 @@ def install(pending: Path) -> list[str]:
     todo = sorted({*changed, *unfinished})
     pending.write_text(json.dumps(todo) + "\n")
     log(f"installing: {', '.join(sorted(changed))}")
-    code, sync_out = run([uv(), *SYNC], 1200)
+    code, sync_out = run([uv(), *sync_args()], 1200)
     problem = f"uv sync failed: {tail(sync_out)}" if code else servers_start()
     if problem:
         raise Failed(f"{problem}\n{put_back(previous_specs(out))}")
@@ -173,7 +178,7 @@ def recall_bench() -> None:
 
 def work() -> None:
     pending = ROOT / "state/venv-sync-pending.json"
-    if not pending.exists() and run([uv(), *SYNC, "--check"], 300)[0] == 0:
+    if not pending.exists() and run([uv(), *sync_args(), "--check"], 300)[0] == 0:
         log("the venv matches uv.lock")
         return
     watchers = [w for w in WATCHERS

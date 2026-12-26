@@ -177,13 +177,14 @@ if [ ! -x "$VENV_PY" ]; then
     warn "Stack venv not found at $STACK_VENV — run ./install.sh first"
     exit 1
 fi
-if has uv; then
-    uv pip install --python "$VENV_PY" --quiet --upgrade "langfuse>=3.0,<4"
-else
-    warn "uv not on PATH; trying '$VENV_PY -m pip' as fallback"
-    "$VENV_PY" -m pip install --quiet --upgrade "langfuse>=3.0,<4"
+UV="$(command -v uv || echo "$STACK_VENV/bin/uv")"   # the stack's venv has its own uv
+if [ ! -x "$UV" ]; then
+    warn "uv not found on PATH or in $STACK_VENV/bin — run ./install.sh first"
+    exit 1
 fi
-ok "langfuse pinned to v3.x in stack venv"
+# The version comes from uv.lock. --inexact keeps packages that aren't in the lock.
+(cd "$STACK_ROOT" && "$UV" sync --quiet --inexact --frozen --group tracing)
+ok "langfuse installed in the stack venv at the version in uv.lock"
 PY="$VENV_PY"
 export PYTHON_BIN="$VENV_PY"
 
