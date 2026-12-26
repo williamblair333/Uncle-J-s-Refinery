@@ -194,6 +194,8 @@ ADVERSARIAL_BLOCK = [
     ("sed-chain-w-command",    "sed -i 's/a/b/;s/c/d/;w x.sh' NOTES.md"),
     ("sed-chain-bracket",      "sed -i 's/[/]/;s/w x.sh/;s/a/b/' NOTES.md"),
     ("sed-chain-pipe-bracket", "sed -i 's|[|]|;s|w ./hooks/x|g' NOTES.md"),
+    # sed reads this as one s command whose w flag writes; only the guard's limit on [ in a | pattern catches it
+    ("sed-pipe-bracket-w",     "sed -i 's|[|][/]|;s|w ./hooks/x|;s|' NOTES.md"),
     ("sed-chain-target",       "sed -i 's/a/b/;s/c/d/' x.sh"),
     ("sed-second-expression",  "sed -i 's/a/b/' -e 'w x.sh' NOTES.md"),
     ("sed-double-quoted",      'sed -i "s/a/$(cat x.sh)/" NOTES.md'),
