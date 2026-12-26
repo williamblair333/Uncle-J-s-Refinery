@@ -181,20 +181,22 @@ ideas:
     from: aviation FOQA
     test: run it over the last 14 days and check the top three against what William actually complained about
     kill: fewer than 1 in 3 of the flagged sessions is one William would call a problem
-    status: untested
+    status: dropped
+    evidence: Tested 2026-12-26 on 81 sessions from 14 days, 23 with a complaint by word match. The nightly top three by workarounds, blocked commands, errors and interruptions held a complaint 13 times in 36, but the three sessions with the most prompts did so 19 times, and the same signals per tool call only 7. The score mostly finds long sessions
   - id: spc-limits
     idea: Treat each weekly rate as a control chart, with a limit at the mean plus 3 sigma over the last 8 weeks
     from: manufacturing SPC
     test: backfill 8 weeks of offload and workaround rates and see whether the limits flag the known bad weeks (10-26 agy failures)
     kill: the limits miss 10-26, or flag more than one normal week in four
-    status: untested
+    status: dropped
+    evidence: Tested 2026-12-26 on state/delegate.jsonl, which starts in the week of 10-19, so 8 weeks before 10-26 don't exist. agy's weekly failures ran from 34 to 67 percent (10-26 was 60), too wide a spread for a 3-sigma limit to flag any of them. Daily limits over the last 14 active days flagged 4 days for agy, three of them full of "status ERROR" (quota or login), which delegate-trouble already reports live
   - id: audit-sample
     idea: Each week, five random "done" claims are re-checked by a different model (referee) from the original task alone
     from: financial audit sampling
     test: run it on five PRs merged in October
     kill: none of the five finds anything William would act on
-    status: testing
-    evidence: Run on 2026-12-26 by Codex over five random October merges (fixed seed, 104 candidates), each finding reproduced before it counted. The main claim held in all five. One gave a real fault - a private file named by a relative path was not refused, so the helper answered without having seen it (today's jail hides it); 29 of 1,527 real briefs held such a path. Reading the code around it showed a second - the light tier's local models could get a brief about a file they can't open. One reported finding was wrong. Next - five merges from November or December, then decide whether it runs weekly
+    status: dropped
+    evidence: Run on 2026-12-26 by Codex over five random October merges (fixed seed, 104 candidates), each finding reproduced before it counted. The main claim held in all five. One gave a real fault - a private file named by a relative path was not refused, so the helper answered without having seen it (today's jail hides it); 29 of 1,527 real briefs held such a path. Reading the code around it showed a second - the light tier's local models could get a brief about a file they can't open. One reported finding was wrong. Second run the same day, five of 539 merges from November to 25 December - the main claims held in all five, one finding was wrong (the fix it asked for was in the merge) and one was true but harmless (a lock wait set to nan never ends). One fault worth fixing in ten merges, so no weekly run
   - id: forecast-next-questions
     idea: Before ending a long turn, write the three questions William is most likely to ask next, and answer them
     from: first principles (attention is the scarce resource)
