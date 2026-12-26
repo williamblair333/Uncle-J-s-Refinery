@@ -427,7 +427,7 @@ fi
 # (quoted or not) and inside $( ) <( ) >( ) or backticks, where `;` and `&` are
 # masked too: `cp $(ls | head -1) scripts/y.sh` stays one span. Depth carries across
 # lines, like quote state. Only unquoted parens are counted: `$(` opens, `)` closes.
-SEGS=$(printf '%s\n' "$SCAN" | awk '
+SEGS_MARKED=$(printf '%s\n' "$SCAN" | tr -d '\001\002' | awk '
   BEGIN { q = ""; d = 0; bt = 0 }
   function esc(ch) { return ch == "|" ? "_" : ch }
   {
@@ -449,11 +449,15 @@ SEGS=$(printf '%s\n' "$SCAN" | awk '
         }
       } else if (q == "\"" && c == "\\") { out = out c esc(substr($0, i + 1, 1)); i++; continue }
       else if (c == q) q = ""
-      else if (c == ";" || c == "&" || c == "|") c = "_"
+      else if (c == ";") c = "\002"
+      else if (c == "|") c = "\001"
+      else if (c == "&") c = "_"
       out = out c
     }
     print out
   }') || fail_closed "cannot split command"
+# In quotes the mask is \001 for `|` and \002 for `;`; only the sed step reads the difference.
+SEGS=$(tr '\001\002' '__' <<< "$SEGS_MARKED") || fail_closed "cannot split command"
 
 HIT=0
 [[ "$target_status" -eq 4 ]] && HIT=1
@@ -467,18 +471,24 @@ for pattern in "$REDIR_RE" "$PY_RE" "$PERL_RE" "$RUBY_RE" "$NODE_RE" "$AWK_RE"; 
   guard_matches "$pattern" "$SCAN" && HIT=1
 done
 guard_matches "$CP_RE" "$SEGS" && HIT=1
-sed_segments=$(grep -E "$SED_RE" <<< "$SEGS" 2>/dev/null) ||
+sed_segments=$(grep -aE "$SED_RE" <<< "$SEGS_MARKED" 2>/dev/null) ||
   [[ $? == 1 ]] || fail_closed "cannot inspect sed commands"
 # (2026-12-26) A file name inside sed's own script is text, not a target: `sed -i
 # 's/see scripts\/x.py/y/' NOTES.md` was refused. The script is dropped only when it is
-# the first word after one option group, single-quoted, and one plain `s/…/…/` with an
-# optional address and only the flags g, I, i, p or digits, so it can't hold a `w` or
-# `e`. No `[` in an address: sed reads a `/` inside brackets as text, so the script could
-# mean something else there. Every operand after it is still checked; any other script
-# stays whole.
+# the first word after one option group, single-quoted, and holds nothing but plain
+# `s/…/…/` or `s|…|…|` commands joined by `;`, each with an optional address and only the
+# flags g, I, i, p or digits, so it can't hold a `w` or `e`. No `[` in an address, nor in a
+# pattern unless it is the only command and uses `/`: sed reads a delimiter inside brackets
+# as text, so `s/[/]/;s/w f/x/` writes f. Every operand after the script is still checked;
+# any other script stays whole.
+m1=$'\001' m2=$'\002'
 SED_ADDR="([0-9]+|/([^][/\\\\']|\\\\[^][])*/)"
+SED_ADDR="(${SED_ADDR}(,${SED_ADDR})?)?"
 SED_TEXT="([^/\\\\']|\\\\.)*"
-sed_segments=$(sed -E "s@^([[:space:]]*g?sed[[:space:]]+-[Er]*i[[:space:]]+)'(${SED_ADDR}(,${SED_ADDR})?)?s/${SED_TEXT}/${SED_TEXT}/[gIip0-9]*'([[:space:]]|\$)@\\1SCRIPT @" <<< "$sed_segments") ||
+SED_FLAGS="[gIip0-9]*"
+SED_S="${SED_ADDR}s(/([^][/\\\\']|\\\\[^][])*/${SED_TEXT}/|${m1}([^][${m1}\\\\']|\\\\[^][])*${m1}([^${m1}\\\\']|\\\\.)*${m1})${SED_FLAGS}"
+SED_SCRIPT="(${SED_ADDR}s/${SED_TEXT}/${SED_TEXT}/${SED_FLAGS}|${SED_S}( *${m2} *${SED_S})*( *${m2})?)"
+sed_segments=$(sed -E "s@^([[:space:]]*g?sed[[:space:]]+-[Er]*i[[:space:]]+)'${SED_SCRIPT}'([[:space:]]|\$)@\\1SCRIPT @" <<< "$sed_segments" | tr '\001\002' '__') ||
   fail_closed "cannot inspect sed scripts"
 guard_matches "$SURF_TOKEN_RE" "$sed_segments" && HIT=1
 
