@@ -83,10 +83,6 @@ def test_existing_path_outside_roots_is_flagged_inside_is_not(tmp_path):
     assert kinds(p) == {"path"} and outside in p[0]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="brief_lint reads content agy is told to write into a file as a read/run request (rhcsa-lab, 2026-11-27)",
-)
 def test_file_content_path_is_not_a_read_target(tmp_path, monkeypatch):
     real_exists = os.path.exists
     monkeypatch.setattr(bl.os.path, "exists",
@@ -97,10 +93,6 @@ def test_file_content_path_is_not_a_read_target(tmp_path, monkeypatch):
     assert not any("/etc/fstab" in problem for problem in problems), problems
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="brief_lint reads content agy is told to write into a file as a read/run request (rhcsa-lab, 2026-11-27)",
-)
 def test_file_content_command_is_not_a_run_request(tmp_path):
     brief = ("Write kickstart/rhcsa.ks.in. Its %post section must run "
              "`subscription-manager config --rhsm.manage_repos=0`.")
@@ -219,3 +211,51 @@ def test_numbered_questions_about_commands_are_not_run_requests(brief, tmp_path)
 def test_numbered_run_steps_are_still_requests(brief, tmp_path):
     assert bl.run_requests(brief)
     assert any("denied" in p for p in bl.lint(brief, str(tmp_path), RULES))
+
+
+# 2026-12-25: 1,171 real briefs replayed; most refusals were for text that asked agy for nothing.
+@pytest.mark.parametrize("brief", [
+    "The check I will run: every path in the file must exist.\n",
+    "My check on your work: I'll run `.venv/bin/pytest -q` in this worktree myself.\n",
+    "How I'll check: run `.venv/bin/python -m pytest -q tests/x.py`.\n",
+    "The gate printed `first run: changed=2` and \"second run: changed=0\".\n",
+    "Two rules from the last run:\n- Write files only inside this repo.\n",
+    "agy can't run `uvx`.\n",
+    "FACTS from a captured run (agy asked to run `touch /tmp/x`).\n",
+    "Write this file.\n```content\nRun: rm -rf build\nCreate a new branch.\n```\n",
+    'Run: grep -rnE "vault|obsidian|mirror" docs\n',
+    "Run: `git log main...x` (PR 5: the guard; it fails closed).\n",
+])
+def test_text_that_asks_agy_for_nothing_passes(brief, tmp_path):
+    assert bl.lint(brief, str(tmp_path), RULES) == []
+
+
+@pytest.mark.parametrize("brief", [
+    "You must run `docker ps`.\n",
+    "agy should run `docker ps`.\n",
+    "Also run `docker ps`.\n",
+    "Now re-run `docker ps`.\n",
+    "When done, run: docker ps\n",
+    "Run: git log | docker ps\n",
+    "Run: `docker ps` (it lists them)\n",
+    "I will read the diff. Run `docker ps`.\n",
+])
+def test_real_run_requests_are_still_flagged(brief, tmp_path):
+    assert kinds(bl.lint(brief, str(tmp_path), RULES)) == {"unlisted"}
+
+
+@pytest.mark.parametrize("brief,flagged", [
+    ("Read a.md and the note /etc/hostname.", True),
+    ("The review is now at /etc/hostname (your scratch dir).", True),
+    ("Read these first:\n- a.md\n- the old log /etc/hostname\n", True),
+    ("Inputs:\n- a.png\n- Screenshots: /etc/hostname\n", True),
+    ("Do not read a.md, b.md or anything else that is kept under /etc/hostname.", False),
+    ("Start the script with #!/etc/hostname and read nothing else.", False),
+    ("Read a.md. The unit appends to /etc/hostname.", False),
+    ("The jail mounts /etc/hostname only for codex jobs.", False),
+    ("Read a.md with `2>/dev/null` and /dev/tty.", False),
+])
+def test_a_path_is_flagged_only_when_the_brief_asks_to_read_it(brief, flagged, tmp_path, monkeypatch):
+    monkeypatch.setattr(bl.os.path, "exists", lambda p: True)
+    rules = ([], [], [str(tmp_path) + "/"])
+    assert (kinds(bl.lint(brief, str(tmp_path), rules)) == {"path"}) is flagged

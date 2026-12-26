@@ -10,8 +10,11 @@ lint with no code edit:
   * a command the brief tells agy to run ("Run: X", "run `X`") whose prefix is denied, or that no
     allow rule covers;
   * a request to make or switch a git branch (agy works in the main checkout, `git checkout` is denied);
-  * an existing path the brief points at outside every read_file(...) root and outside cwd.
-Negated instructions ("do not run git", "never touch /x") are not requests.
+  * an existing path the brief asks agy to read, outside every read_file(...) root and outside cwd.
+Negated instructions ("do not run git", "never touch /x") are not requests. Nor is a command the sender
+will run ("I'll run `x`"), a run that already happened ("second run: changed=0"), what some file must run
+("its %post section must run `x`"), or a path the brief only mentions (a shebang, a line to write).
+Anything in a fence labelled `content` is text, never a request.
 """
 from __future__ import annotations
 
@@ -23,7 +26,7 @@ from pathlib import Path
 
 PERMISSIONS = Path(__file__).resolve().parents[2] / "features" / "antigravity" / "permissions.json"
 
-_NEG = re.compile(r"\b(?:do\s+not|don['’]?t|never|no|without|avoid|not)\b[^.\n]{0,40}$", re.I)
+_NEG = re.compile(r"\b(?:do\s+not|don['’]?t|can['’]?t|cannot|never|no|without|avoid|not)\b[^.\n]{0,40}$", re.I)
 _RUN = re.compile(r"\b[Rr]un(?:\s+it\s+with|\s+this|\s+the\s+tests?\s+with)?\s*:\s*(.+)$", re.M)
 _RUN_TICK = re.compile(r"\b[Rr]un\s+`([^`\n]+)`")
 _BRANCH = re.compile(
@@ -35,6 +38,24 @@ _PATH = re.compile(r"(?<![\w/:.])(/(?!/)[^\s'\"`<>|;,)]+|~/[^\s'\"`<>|;,)]+)")
 # "What belongs in /etc/modprobe.d?" name a path without asking for it. Shell, unlabelled and other fences are checked.
 _CONTENT_FENCE = re.compile(r"^(`{3,}|~{3,})[ \t]*(?:content|text|txt|plain|md|markdown)[ \t]*\n.*?^\1[ \t]*$",
                             re.M | re.S | re.I)
+
+
+# What stands right before "run" when it isn't an instruction to agy (from a replay of 1,171 real briefs,
+# 2026-12-25): the sender's own check, "run" as a noun, a `run:` key, or a file or script that runs it.
+_NOT_ASKED = re.compile(
+    r"(?:\bI(?:\s+will|['’]ll)\s+(?:also\s+|then\s+)?|\bI['’]ll\s+check(?:\s+it)?:\s*"
+    r"|\b(?:a|an|the|this|that|each|every|first|second|third|last|next|final|previous|live|real|smoke|dry|case|"
+    r"test|(?!re-)[a-z]+-[a-z]+)\s+"
+    r"|`|\basked\s+to\s+"
+    r"|\b(?!(?:you|agy)\b)[\w%]+\s+(?:must|should|may|might|will)\s+(?:also\s+|then\s+)?)$", re.I)
+# Words that make a path something to read. `cat` and friends count only at the start of a line (a shell block).
+_READ_CUE = re.compile(
+    r"(?<![\"'`\w-])(?:read(?!\s+-)|see|look\s+(?:at|in)|inspect|open(?=\s+[/~`])|summari[sz]e|"
+    r"(?:is|are|lives?)\s+(?:now\s+)?(?:at|in)|are\s+the\s+files?)\b"
+    r"|^\s*(?:\$\s*)?(?:cat|less|head|tail|grep)\b", re.I | re.M)
+_LIST_OF_INPUTS = re.compile(r"\b(?:sources?|inputs?)\b", re.I)
+_LIST_ITEM = re.compile(r"[ \t]*(?:[-*]|\(?\w{1,3}[.)])[ \t]")
+_CHAIN = re.compile(r"&&|\|\||;|\|")
 
 
 def load_rules(path: Path = PERMISSIONS) -> tuple[list[str], list[str], list[str]] | None:
@@ -58,10 +79,30 @@ def _negated(text: str, start: int) -> bool:
     return bool(_NEG.search(text[line_start:start]))
 
 
+def _split_chain(cmdline: str) -> list[str]:
+    """Split on && || ; | outside quotes: the | in grep -E "a|b" doesn't start a new command."""
+    parts, last, quote, i = [], 0, "", 0
+    while i < len(cmdline):
+        ch = cmdline[i]
+        if quote:
+            quote = "" if ch == quote else quote
+        elif ch in "\"'" and cmdline.find(ch, i + 1) != -1:
+            quote = ch
+        elif m := _CHAIN.match(cmdline, i):
+            parts.append(cmdline[last:i])
+            last = i = m.end()
+            continue
+        i += 1
+    return [p.strip() for p in parts + [cmdline[last:]]]
+
+
 def _segments(cmdline: str) -> list[list[str]]:
-    cmdline = cmdline.strip().rstrip(".").strip("`")
+    cmdline = cmdline.strip()
+    if m := re.match(r"`([^`\n]+)`", cmdline):  # Run: `git diff a...b` (PR 5: what it does)
+        cmdline = m.group(1)
+    cmdline = cmdline.rstrip(".").strip("`")
     out = []
-    for part in re.split(r"\s*(?:&&|\|\||;|\|)\s*", cmdline):
+    for part in _split_chain(cmdline):
         try:
             words = shlex.split(part)
         except ValueError:
@@ -105,10 +146,36 @@ def _question_about(prompt: str, start: int, end: int) -> bool:
     return not re.match(r"\s*[Rr]un\b", sentence)  # "Run `x` and tell me: does it work?" still asks
 
 
+def _in_content(prompt: str):
+    spans = [f.span() for f in _CONTENT_FENCE.finditer(prompt)]
+    return lambda at: any(a <= at < b for a, b in spans)
+
+
+def _asks_to_read(prompt: str, start: int) -> bool:
+    """Does the sentence before the path, or the line that introduces its list, say to read it?"""
+    if prompt[max(0, start - 2):start] == "#!":
+        return False
+    begin = 0
+    for b in _SENTENCE_END.finditer(prompt, 0, start):
+        begin = b.end()
+    sentence = prompt[begin:start]
+    if any(not _NEG.search(sentence[:cue.start()] + " ") for cue in _READ_CUE.finditer(sentence)):
+        return True
+    lines = prompt[:start].split("\n")
+    if not _LIST_ITEM.match(lines[-1]):
+        return False
+    intro = next((ln for ln in reversed(lines[:-1]) if ln.strip() and not _LIST_ITEM.match(ln)), "")
+    return intro.rstrip().endswith(":") and bool(_READ_CUE.search(intro) or _LIST_OF_INPUTS.search(intro))
+
+
 def run_requests(prompt: str) -> list[str]:
     found = []
+    in_content = _in_content(prompt)
     for rx in (_RUN, _RUN_TICK):
         for m in rx.finditer(prompt):
+            line = prompt[prompt.rfind("\n", 0, m.start()) + 1:m.start()]
+            if in_content(m.start()) or _NOT_ASKED.search(line):
+                continue
             if not _negated(prompt, m.start()) and not _question_about(prompt, m.start(), m.start(1)):
                 found.append(m.group(1))
     return found
@@ -158,18 +225,19 @@ def lint(prompt: str, cwd: str, rules=None) -> list[str]:
                 elif not _covered(words, allow):
                     problems.append(f"run `{cmd}`: no allow rule covers `{words[0]}`; have agy read "
                                     "the check and run it yourself")
+    in_content = _in_content(prompt)
     for m in _BRANCH.finditer(prompt):
-        if not _negated(prompt, m.start()):
+        if not _negated(prompt, m.start()) and not in_content(m.start()):
             problems.append(f"'{m.group(0)}': agy works in the main checkout and `git checkout` is "
                             "denied; make the branch yourself before or after")
             break
     roots = [os.path.abspath(cwd)] + [r.rstrip("/") for r in (rules[2] if rules else [])]
     seen = set()
-    content = [f.span() for f in _CONTENT_FENCE.finditer(prompt)]
     for m in _PATH.finditer(prompt):
         raw = m.group(1).rstrip(".:!?")
         p = os.path.abspath(os.path.expanduser(raw))
-        if p in seen or _negated(prompt, m.start()) or any(a <= m.start() < b for a, b in content):
+        if (p in seen or p.startswith("/dev/") or _negated(prompt, m.start()) or in_content(m.start())
+                or not _asks_to_read(prompt, m.start())):
             continue
         seen.add(p)
         if not os.path.exists(p):
