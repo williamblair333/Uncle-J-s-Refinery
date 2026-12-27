@@ -120,10 +120,11 @@ def test_runner_config_isolation(runner):
     )
     options = shlex.split(container.get("options", ""))
     # QF f11: plus a per-job tmpfs over /opt/hostedtoolcache, so jobs never share the act-toolcache volume.
-    assert options == ["--network", "none", "-v", f"{HOST_DIR}:{JOB_DIR}:ro", "--tmpfs", "/opt/hostedtoolcache:exec"], (
-        f"runner options must be exactly --network none -v {HOST_DIR}:{JOB_DIR}:ro --tmpfs /opt/hostedtoolcache:exec"
+    assert options == ["-v", f"{HOST_DIR}:{JOB_DIR}:ro", "--tmpfs", "/opt/hostedtoolcache:exec"], (
+        f"runner options must be exactly -v {HOST_DIR}:{JOB_DIR}:ro --tmpfs /opt/hostedtoolcache:exec"
     )
-    assert "network" not in container, "container.network must be unset"
+    # The runner ignores --network inside options, so only this setting takes the network away.
+    assert container.get("network") == "none", "container.network must be none"
     assert container.get("privileged") is False
     assert container.get("force_pull") is False
     assert container.get("docker_host") == "-"
@@ -164,8 +165,7 @@ def test_bridge_socket_name_matches_workflow(bridge, workflow):
     assert listener, "Bridge ExecStart must specify a UNIX-LISTEN socket path"
     host_socket = Path(listener[1])
     assert str(host_socket.parent) == HOST_DIR
-    bridge_step = workflow["jobs"]["figure"]["steps"][0]
-    assert bridge_step["name"] == "bridge"
+    bridge_step = next(s for s in workflow["jobs"]["figure"]["steps"] if s.get("name") == "bridge")
     connect = re.search(r"\bUNIX-CONNECT:([^\s]+)", bridge_step["run"])
     assert connect, "Workflow bridge step must connect to a unix socket"
     assert connect[1] == f"{JOB_DIR}/{host_socket.name}"
@@ -175,8 +175,25 @@ def non_comment_lines(script: str) -> str:
     return "\n".join(line for line in script.splitlines() if not line.lstrip().startswith("#"))
 
 
+@pytest.mark.parametrize("cards,ok", [
+    (["lo"], True), (["eth0", "lo"], False), (["lo", "veth0"], False), (["lo", ".eth0"], False), (["eth0"], False), ([], False),
+])
+def test_first_step_fails_when_the_job_has_a_network(workflow, tmp_path, cards, ok):
+    step = workflow["jobs"]["figure"]["steps"][0]
+    assert set(step) == {"name", "run"} and step["name"] == "no-network", "nothing may skip or soften this step"
+    assert step["run"].count("/proc/net/dev") == 1
+    dev = tmp_path / "dev"
+    dev.write_text("Inter-|   Receive                |  Transmit\n face |bytes    packets errs|bytes    packets errs\n"
+                   + "".join(f"{card:>6}: 1296 16 0 1296 16 0\n" for card in cards))
+    result = subprocess.run(["bash", "-c", step["run"].replace("/proc/net/dev", str(dev))], capture_output=True, text=True)
+    assert (result.returncode == 0) is ok, result.stdout + result.stderr
+    assert ok or "must have no network card but lo" in result.stdout
+
+
 def test_bridge_checks_http_version(workflow):
-    bridge_code = non_comment_lines(workflow["jobs"]["figure"]["steps"][0]["run"])
+    bridge_code = non_comment_lines(
+        next(s["run"] for s in workflow["jobs"]["figure"]["steps"] if s.get("name") == "bridge")
+    )
     assert "curl " in bridge_code
     assert "http://127.0.0.1:3000/api/v1/version" in bridge_code
     assert "qf-version.json" in bridge_code

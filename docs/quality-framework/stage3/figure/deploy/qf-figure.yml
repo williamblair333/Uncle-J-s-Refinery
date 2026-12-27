@@ -7,7 +7,7 @@
 # checker checks the locked checkout. qfgate runs the pinned gate on the separate measurement directory.
 # Residual limit: a parser exploit in FreeCAD or Chrome running as qfgate could still forge that figure's outputs; it can't rewrite the root-owned gate or tooling.
 # FREECAD_CMD and CHROME_PATH come from the job image's ENV only; the build step refuses them if relative or builder-writable.
-# Jobs run with --network none; the only way out is /run/qf-figure/gitea.sock (from qf-figure-bridge.service),
+# Jobs run with no network (container.network "none" in the runner config; the first step checks it); the only way out is /run/qf-figure/gitea.sock (from qf-figure-bridge.service),
 # bridged locally to 127.0.0.1:3000. The daemon socket never enters a job.
 name: QF figure
 on: [pull_request]
@@ -16,6 +16,14 @@ jobs:
     runs-on: qf-figure
     timeout-minutes: 50
     steps:
+      - name: no-network
+        run: |
+          set -eu
+          cards="$(sed -n 's/^ *\([^:]*\):.*/\1/p' /proc/net/dev)"
+          if [ "$cards" != "lo" ]; then
+            echo "ERROR qf-figure: this job must have no network card but lo, and it has: $cards"
+            exit 1
+          fi
       - name: bridge
         run: |
           set -eu
