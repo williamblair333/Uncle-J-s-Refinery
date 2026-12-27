@@ -64,6 +64,12 @@ for the cloud models is a limit we chose, not one we measured. After a new bench
   For a longer text, start it with `HERETIC_CTX=131072 just heretic up -d`: 22 of 22 right at 60,000
   and 120,000 tokens. The first answer took 2.5 and 4.5 minutes, later ones about 6 seconds. It leaves
   6.3 GB of the graphics card free and Klarheit's model needs 6.9, so put it back with `just heretic up -d`.
+- **Searching the docs itself:** its tool calls are sound (95 searches, none malformed). On 29
+  questions worded unlike the docs (2026-12-27), a plain search put the right file first 7 times and
+  in the top five 12 times. Heretic choosing from one search of 15 sections got 14 and 19, in 13
+  seconds each. Letting it do up to three searches got 15 and 18, in 20 seconds. Asked to answer from
+  the sections it picked, it got 4 of 10 right, hedged once and said "not found" 5 times. It also said so
+  for all 4 questions the docs don't answer. Docs search matched by words only that day.
 - **Limits:** a 32,768-token window. Most questions took 7 to 60 seconds; the two longest texts took
   3 to 6 minutes. The first question after a reboot can take over two minutes.
 - **Privacy:** nothing leaves the machine.
