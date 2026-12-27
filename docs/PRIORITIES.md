@@ -35,7 +35,7 @@ framework closed on 2026-12-22 without reaching the goal, so it's scheduled here
 2. **The standard: finish the Refinery.** The trial of the new way of working ended 2026-12-24: stop, no
    gain over plain test-first (`docs/ENGINEERING-BAR.md`). Now the Refinery is finished completely, then
    the other projects in the order given there. Its rank is William's to set (2026-12-24).
-3. **Delegation sized to each model.** One capability card per model: context size read live,
+3. **Delegation sized to each model. Built** (2026-12-27). One capability card per model: context size read live,
    speed, privacy, and accuracy measured by task type on a bench. A planner then cuts XP
    stories to fit the card. A piece that fails its check is split smaller or moved up the
    ladder (Heretic, then agy or Codex, then Claude). Build the bench first.
@@ -87,8 +87,8 @@ framework closed on 2026-12-22 without reaching the goal, so it's scheduled here
 9. **Better image models.** Rank it higher when a book project next needs images.
     *(research-later.)*
 10. **Thinking chain: meta-question rate. Built** (`just meta-questions`, and a line in Monday's report).
-    It counts William's "why did I have to ask" questions. On 2026-12-27: 0.09 to 0.15 a session in the
-    weeks of 11-16 to 11-30, and 0.03 to 0.05 in the three weeks after.
+    It counts William's "why did I have to ask" questions. Per session in the eight weeks to 2026-12-27:
+    0.08, 0.01, 0.13, 0.15, 0.09, 0.03, 0.05, 0.03. The tool calls that flat: lower lately, not yet a proven drop.
     *(ROADMAP: Thinking chain.)*
 11. **vectorfall and Manifold-Augmented Graph Embedding.** Judge them only against the
     recall bench numbers. Low priority. *(research-later.)*
