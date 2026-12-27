@@ -686,7 +686,7 @@ def test_an_untracked_file_in_a_tracked_secret_named_folder_is_hidden(box):
 
 def test_the_command_line_agy_bin_still_gets_the_jail(box):
     fake = fake_agy(box["tmp"])
-    env = {"HOME": str(box["home"]), "PATH": os.environ["PATH"], "DELEGATE_LOCAL_ONLY": ""}
+    env = {"HOME": str(box["home"]), "PATH": os.environ["PATH"], "DELEGATE_LOCAL_ONLY": "", "DELEGATE_LOG": ""}
     r = subprocess.run([sys.executable, str(REPO / "scripts" / "ask_agy.py"), "--agy-bin", str(fake),
                         "--cwd", str(box["job"]), "hi"], capture_output=True, text=True, env=env)
     assert r.returncode == 0, r.stderr
