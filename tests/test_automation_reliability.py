@@ -145,7 +145,7 @@ def test_session_start_and_healthcheck_wire_the_check():
     assert "\ncheck_local_main_unpushed\n" in hc
 
 
-# ── 2. post-merge re-indexes on code-only merges ────────────────────────────
+# ── 2. post-merge re-indexes after every merge ────────────────────────────
 
 def _merge_repo(tmp_path, changed_file):
     repo = tmp_path / "repo"
@@ -170,22 +170,15 @@ def _merge_repo(tmp_path, changed_file):
     "hooks/discipline/foo.sh",
     "scripts/lib/thing.py",
     "scripts/no-extension-tool",
+    "docs/notes.md",  # healthcheck.sh compares the index stamp with HEAD, so every merge must move it
 ])
-def test_post_merge_reindexes_code_only_merge(tmp_path, changed):
+def test_post_merge_reindexes_after_every_merge(tmp_path, changed):
     repo, marker = _merge_repo(tmp_path, changed)
     env = {k: v for k, v in os.environ.items() if not k.startswith("TELEGRAM_")}
     r = subprocess.run(["bash", str(repo / ".git" / "hooks" / "post-merge")], cwd=repo,
                        capture_output=True, text=True, env=env)
     assert r.returncode == 0, r.stderr
     assert marker.exists(), (repo / "state" / "post-merge.log").read_text()
-
-
-def test_post_merge_docs_only_does_not_reindex_code(tmp_path):
-    repo, marker = _merge_repo(tmp_path, "docs/notes.md")
-    env = {k: v for k, v in os.environ.items() if not k.startswith("TELEGRAM_")}
-    subprocess.run(["bash", str(repo / ".git" / "hooks" / "post-merge")], cwd=repo,
-                   capture_output=True, text=True, env=env, check=True)
-    assert not marker.exists()
 
 
 # ── 3. 07:00 healthcheck-notify heals a stale index before reporting ────────

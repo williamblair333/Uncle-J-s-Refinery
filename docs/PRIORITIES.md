@@ -79,9 +79,8 @@ framework closed on 2026-12-22 without reaching the goal, so it's scheduled here
    *(research-later: One shared "watched run" helper; Telegram from the command line.)*
 6. **GEPA on one hook.** Evolve one hook's wording on half the hook labels and score it on
    the other half. *(research-later: LLM-driven evolution, the non-game half.)*
-7. **A search-count cap for agy web sweeps.** Filler work: 6 of 48 web runs hit their time limit
-   in December (to the 23rd), and a 25-step cap already stops the longest. The other small fixes once listed
-   here are done or no longer happen (checked 2026-12-23). *(ROADMAP.)*
+7. **A search-count cap for agy web sweeps. Dropped 2026-12-27:** 6 of 48 web runs hit their time limit on
+   12-01 to 12-22, and none of the 11 since. The step cap stops the longest. *(ROADMAP.)*
 8. **Skills across projects.** After the QF Stage 4 skill inventory decides which skills
     survive. Prefer looking skills up on demand to loading every project's skills
     everywhere, because each loaded skill costs context in every session.
