@@ -35,7 +35,7 @@ framework closed on 2026-12-22 without reaching the goal, so it's scheduled here
 2. **The standard: finish the Refinery.** The trial of the new way of working ended 2026-12-24: stop, no
    gain over plain test-first (`docs/ENGINEERING-BAR.md`). Now the Refinery is finished completely, then
    the other projects in the order given there. Its rank is William's to set (2026-12-24).
-3. **Delegation sized to each model.** One capability card per model: context size read live,
+3. **Delegation sized to each model. Built** (2026-12-27). One capability card per model: context size read live,
    speed, privacy, and accuracy measured by task type on a bench. A planner then cuts XP
    stories to fit the card. A piece that fails its check is split smaller or moved up the
    ladder (Heretic, then agy or Codex, then Claude). Build the bench first.
@@ -70,9 +70,8 @@ framework closed on 2026-12-22 without reaching the goal, so it's scheduled here
    made nothing up. Next: measure again once docs search also matches by meaning, and build a tool
    only if clearly more than half come back right.
    *(research-later: Local LLMs using the tools; Heretic on the whole stack with 1M context.)*
-5. **Watched-run helper: built 2026-12-23** (`just watched-run`). Next: use it for the commands
-   William is handed, in place of each script's own logging, and name it in CLAUDE.md after the
-   first real sudo command has gone through it. Same goal, added 2026-12-13:
+5. **Watched-run helper: built 2026-12-23** (`just watched-run`), and named in CLAUDE.md
+   for every command William is handed. Same goal, still open, added 2026-12-13:
    all Telegram work from the CLI as just recipes: create, maintain and delete bots, plus the
    daily chores (chat id, token check, test send, token rotation), so nothing needs the phone or
    a long one-liner pasted over SSH. Bot lifecycle needs a user-account client talking to
@@ -89,7 +88,9 @@ framework closed on 2026-12-22 without reaching the goal, so it's scheduled here
     *(ROADMAP: Projects reach each other's skills.)*
 9. **Better image models.** Rank it higher when a book project next needs images.
     *(research-later.)*
-10. **Thinking chain: meta-question rate.** The outcome metric that STANDARDS.md ranks #2.
+10. **Thinking chain: meta-question rate. Built** (`just meta-questions`, and a line in Monday's report).
+    It counts William's "why did I have to ask" questions. Per session in the eight weeks to 2026-12-27:
+    0.08, 0.01, 0.13, 0.15, 0.09, 0.03, 0.05, 0.03. The tool calls that flat: lower lately, not yet a proven drop.
     *(ROADMAP: Thinking chain.)*
 11. **vectorfall and Manifold-Augmented Graph Embedding.** Judge them only against the
     recall bench numbers. Low priority. *(research-later.)*
