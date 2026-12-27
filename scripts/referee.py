@@ -36,9 +36,9 @@ _spec.loader.exec_module(ask_agy)
 
 MAX_WORK_CHARS = 60_000
 # Pinned because agy also serves Claude models, and a Claude referee defeats the purpose.
-# Flash (medium) answered a 10 KB file review in ~3.5 min; agy's default model ran past 4.
-# Flash was retired 2026-12-02; Neon is Google's daily coding/review tier. Untimed so far.
-DEFAULT_MODEL = "gemini-4-neon-high"
+# Neon at medium since 2026-12-27. ask_agy review calls until then: medium answered 8 of 9
+# (median 2 min, all 8 right when checked), high 12 of 25 (median 7.5 min; most others ran out of time).
+DEFAULT_MODEL = "gemini-4-neon-medium"
 DEFAULT_TIMEOUT = 600
 VERDICTS = ("pass", "fail", "unsure")
 SEVERITIES = ("high", "medium", "low")

@@ -190,7 +190,7 @@ def test_cli_errors_are_json_on_stdout(tmp_path, capsys):
 
 def test_gemini_is_pinned_by_default(tmp_path):
     _, argv = judge(tmp_path, verdict())
-    assert argv[argv.index("--model") + 1].startswith("gemini")
+    assert argv[argv.index("--model") + 1] == "gemini-4-neon-medium"  # high mostly runs out of time
 
 
 def test_claude_model_is_refused(tmp_path):
