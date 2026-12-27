@@ -54,8 +54,9 @@ framework closed on 2026-12-22 without reaching the goal, so it's scheduled here
    Next: the models not measured yet.
    *(research-later: XP skill, design skill and delegation, third part.)*
 4. **Local models using the Uncle J tools, Heretic first.** Give Heretic the retrieval stack
-   so briefs don't have to carry everything. Then answer the long-context question: how far
-   can its context stretch before quality drops, measured on recall, not on "it loads".
+   so briefs don't have to carry everything. The long-context question is answered up to 120,000
+   tokens (2026-12-27): it found every planted fact (`docs/DELEGATION-CARDS.md`), and the wait for the
+   first answer, 4.5 minutes, is the limit. Not tested: longer texts, and reasoning over a long one.
    *(research-later: Local LLMs using the tools; Heretic on the whole stack with 1M context.)*
 5. **Watched-run helper: built 2026-12-23** (`just watched-run`). Next: use it for the commands
    William is handed, in place of each script's own logging, and name it in CLAUDE.md after the

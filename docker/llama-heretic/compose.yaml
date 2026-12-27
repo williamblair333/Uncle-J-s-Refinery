@@ -70,6 +70,11 @@ services:
       - "${HERETIC_CTX:-32768}"
       - -np
       - "${HERETIC_NP:-1}"
+      # Saved prompts kept in RAM. llama.cpp's default is 8192 MiB, and it was full on 12-27:
+      # 9.3 GB of private memory, the machine's swap used up, 1.5 tok/s. One saved prompt of
+      # 4k tokens takes about 300 MiB. Change it with HERETIC_CACHE_MB.
+      - --cache-ram
+      - "${HERETIC_CACHE_MB:-2048}"
       - -b
       - "2048"
       - -ub

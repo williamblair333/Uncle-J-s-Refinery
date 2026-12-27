@@ -99,8 +99,8 @@ The order of work is in `docs/PRIORITIES.md`; rank a new topic there when you ad
   the retrieval stack, so every brief has to carry everything it needs. Two questions:
   - **Full stack:** Heretic is the first test case for the next entry (local LLMs using the
     Uncle J tools the way Claude does).
-  - **1M context:** what is Qwen4-35B-A3B's native context, and how far can rope/YaRN scaling
-    stretch it before quality drops? What does the KV cache cost at 128k, 256k and 1M with
+  - **1M context:** the model was trained for 1,048,576 tokens, so it needs no rope or YaRN scaling.
+    Measured 2026-12-27: every planted fact found at 120,000 tokens, first answer after 4.5 minutes. What does the KV cache cost at 128k, 256k and 1M with
     llama.cpp KV quantization? Limits: 12 GB VRAM, 46 GB RAM. Bench long-context recall
     (needle tests plus a real repo-sized task), not just "it loads". If 1M can't fit, find
     the largest size that keeps quality and speed usable, and say whether more RAM changes it
