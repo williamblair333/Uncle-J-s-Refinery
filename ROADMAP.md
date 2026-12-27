@@ -66,9 +66,9 @@ Rank a new item there when you add it here.
   store so tokens stop piling up. William: revoke the leftover create tokens.
 - **Thinking chain** (agreed 2026-10-31: goal → problem choice → floor → ideas → proof → learning). Done:
   self-check hook (#249), `think-wider` skill with a build step (#251, #252), Refinery `STANDARDS.md` (#251, #253).
-  Open: `meta-question-rate` (the outcome metric, ranked #2 in STANDARDS.md); testing the 5 untested ideas in
-  STANDARDS.md (forget-at-will first: planted-fact probe); problem choice (step 2), a separate conversation
-  tied to the life goals.
+  Also done: `meta-question-rate` (the outcome metric, `just meta-questions`), and the ideas in STANDARDS.md
+  are tested. Open: problem choice (step 2), a separate conversation tied to the life goals; and forget-at-will
+  on the real store, which removes memory and so is William's call.
 - **[DONE 2026-10-30] Workarounds must surface the cause** — built as below (CHANGELOG 2026-10-30); open: RED/GREEN
   test of the skill trigger (3), and tuning the Stop hook from `~/.claude/state/workaround-scan.jsonl` hit counts. Claude routes around blocks to
   finish today's task and doesn't fix why it was blocked; William caught it twice on 10-30 (live campaign as test bed,

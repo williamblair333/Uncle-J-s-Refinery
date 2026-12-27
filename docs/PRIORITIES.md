@@ -68,9 +68,8 @@ framework closed on 2026-12-22 without reaching the goal, so it's scheduled here
    made nothing up. Next: measure again once docs search also matches by meaning, and build a tool
    only if clearly more than half come back right.
    *(research-later: Local LLMs using the tools; Heretic on the whole stack with 1M context.)*
-5. **Watched-run helper: built 2026-12-23** (`just watched-run`). Next: use it for the commands
-   William is handed, in place of each script's own logging, and name it in CLAUDE.md after the
-   first real sudo command has gone through it. Same goal, added 2026-12-13:
+5. **Watched-run helper: built 2026-12-23** (`just watched-run`), and named in CLAUDE.md
+   for every command William is handed. Same goal, still open, added 2026-12-13:
    all Telegram work from the CLI as just recipes: create, maintain and delete bots, plus the
    daily chores (chat id, token check, test send, token rotation), so nothing needs the phone or
    a long one-liner pasted over SSH. Bot lifecycle needs a user-account client talking to
@@ -87,7 +86,9 @@ framework closed on 2026-12-22 without reaching the goal, so it's scheduled here
     *(ROADMAP: Projects reach each other's skills.)*
 9. **Better image models.** Rank it higher when a book project next needs images.
     *(research-later.)*
-10. **Thinking chain: meta-question rate.** The outcome metric that STANDARDS.md ranks #2.
+10. **Thinking chain: meta-question rate. Built** (`just meta-questions`, and a line in Monday's report).
+    It counts William's "why did I have to ask" questions. On 2026-12-27: 0.09 to 0.15 a session in the
+    weeks of 11-16 to 11-30, and 0.03 to 0.05 in the three weeks after.
     *(ROADMAP: Thinking chain.)*
 11. **vectorfall and Manifold-Augmented Graph Embedding.** Judge them only against the
     recall bench numbers. Low priority. *(research-later.)*
