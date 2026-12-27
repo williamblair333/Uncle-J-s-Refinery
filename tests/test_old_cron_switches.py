@@ -1,6 +1,7 @@
 """Kill-switch tests for the older uncle-j-* cron scripts."""
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import sys
@@ -122,14 +123,83 @@ def test_cron_catchup_switch(tmp_path: Path, monkeypatch, capsys, off: str, args
         assert capsys.readouterr().out == "switched off by state/disabled-features (uncle-j-cron-catchup)\n"
 
 
-@pytest.mark.parametrize("off,said", [("uncle-j-wheelhouse", "NA disabled"), ("uncle-j-gpu-watch", "WARN no offline copy")])
-def test_health_does_not_warn_about_a_wheelhouse_switched_off(tmp_path: Path, off: str, said: str) -> None:
+def _old_code_stamp(root: Path) -> None:
+    (root / "state/jcodemunch-last-indexed.sha").write_text("0" * 40, encoding="utf-8")
+
+
+def _old_memory_index(root: Path) -> None:
+    index = root / ".uncle-j-memory/.memweave/index.sqlite"
+    index.parent.mkdir(parents=True)
+    index.touch()
+    os.utime(index, (0, 0))
+
+
+def _docs_index(root: Path, sections: list[str]) -> None:
+    """An index of a repo with one commit, recorded at another commit."""
+    docs = root / "docs-repo"
+    for args in (["init", "-q", str(docs)], ["-C", str(docs), "-c", "user.name=t", "-c", "user.email=t@example.invalid",
+                                              "commit", "-q", "--allow-empty", "--no-verify", "-m", "one"]):
+        subprocess.run(["git", *args], check=True, capture_output=True, timeout=15)
+    index = root / ".doc-index/local"
+    index.mkdir(parents=True)
+    (index / "Uncle-J-s-Refinery.json").write_text(
+        json.dumps({"sections": sections, "source_root": str(docs), "head_sha": "0" * 40}), encoding="utf-8")
+    (root / ".venv/bin").mkdir(parents=True)
+    (root / ".venv/bin/python").symlink_to(sys.executable)
+
+
+def _old_docs_index(root: Path) -> None:
+    _docs_index(root, ["one"])
+
+
+def _broken_docs_index(root: Path) -> None:
+    _docs_index(root, [])
+
+
+def _nothing(root: Path) -> None:
+    pass
+
+
+HEALTH = [
+    ("check_wheelhouse", "uncle-j-wheelhouse", _nothing, "WARN no offline copy"),
+    ("check_jcodemunch_index_fresh", "uncle-j-jcodemunch-reindex", _old_code_stamp, "BAD jcodemunch index is"),
+    ("check_memweave_fresh", "uncle-j-memweave-sync", _old_memory_index, "BAD memweave index stale"),
+    ("check_docmunch_indexed", "uncle-j-jdocmunch-reindex", _old_docs_index, "BAD jdocmunch Refinery index STALE"),
+    ("check_repo_scout", "uncle-j-repo-scout", _nothing, "WARN repo scout cron installed but no finished run"),
+]
+
+
+def _health(root: Path, check: str, off: str, setup) -> str:
     text = (REPO_ROOT / "healthcheck.sh").read_text(encoding="utf-8")
     functions = "".join(text[text.index(f"\n{name}() {{"):].split("\n}\n", 1)[0] + "\n}\n"
-                        for name in ("feature_disabled", "check_wheelhouse"))
-    (tmp_path / "state").mkdir()
-    (tmp_path / "state/disabled-features").write_text(f"{off}\n", encoding="utf-8")
-    stubs = 'step() { :; }; hint() { :; }; ok() { echo "OK $*"; }; na() { echo "NA $*"; }; warn() { echo "WARN $*"; }\n'
-    res = subprocess.run(["bash", "-uc", stubs + functions + "check_wheelhouse"], capture_output=True, text=True,
-                         env={**os.environ, "REPO_ROOT": str(tmp_path)}, timeout=15)
-    assert res.stdout.startswith(said) and not res.stderr, res
+                        for name in ("feature_disabled", check))
+    (root / "state").mkdir()
+    (root / "state/disabled-features").write_text(f"{off}\n", encoding="utf-8")
+    setup(root)
+    stubs = ('step() { :; }; hint() { :; }; record_fail() { :; }; not_here() { return 1; }; ok() { echo "OK $*"; }; '
+             'na() { echo "NA $*"; }; warn() { echo "WARN $*"; }; bad() { echo "BAD $*"; }; '
+             'scheduled_jobs() { echo uncle-j-repo-scout; }\n')
+    env = {**os.environ, "REPO_ROOT": str(root), "HOME": str(root)}
+    env.pop("WORKER_STACK", None)
+    res = subprocess.run(["bash", "-uc", stubs + functions + check], capture_output=True, text=True, env=env, timeout=30)
+    assert not res.stderr, res
+    return res.stdout
+
+
+@pytest.mark.parametrize("check,tag,setup,complaint", HEALTH, ids=[h[1] for h in HEALTH])
+def test_health_does_not_complain_about_a_job_switched_off(tmp_path: Path, check: str, tag: str, setup, complaint: str) -> None:
+    out = _health(tmp_path, check, tag, setup)
+    assert out.startswith("NA ") and "disabled on this host" in out and out.count("\n") == 1, out
+
+
+@pytest.mark.parametrize("check,tag,setup,complaint", HEALTH, ids=[h[1] for h in HEALTH])
+def test_health_still_complains_when_another_job_is_off(tmp_path: Path, check: str, tag: str, setup, complaint: str) -> None:
+    assert _health(tmp_path, check, "uncle-j-gpu-watch", setup).startswith(complaint)
+
+
+@pytest.mark.parametrize("check,tag,setup,complaint", [
+    ("check_memweave_fresh", "uncle-j-memweave-sync", _nothing, "BAD memweave index missing"),
+    ("check_docmunch_indexed", "uncle-j-jdocmunch-reindex", _broken_docs_index, "BAD jdocmunch Refinery index BROKEN"),
+], ids=["memory-missing", "docs-broken"])
+def test_the_switch_hides_only_an_old_index(tmp_path: Path, check: str, tag: str, setup, complaint: str) -> None:
+    assert _health(tmp_path, check, tag, setup).startswith(complaint)
