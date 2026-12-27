@@ -210,5 +210,6 @@ ideas:
     from: intelligence compartments + food-recall lot tracing + court sealing (think-wider build, 10-31)
     test: plant 50 distinctive facts across 10 topics in a copy of the store, forget 2 topics, rebuild, probe with paraphrases; then restore the key and rebuild
     kill: paraphrase probes still find a forgotten topic after purge, or the restore doesn't bring it back identical
-    status: untested
+    status: testing
+    evidence: Passed on an invented store on 2026-12-27 - 50 facts in 10 topics, two topics sealed with a key each and removed. The 40 searches for them (paraphrased question, a derived note's wording, the original wording, the answer itself) all found them before and none did after, the 160 for the other topics didn't change, and handing the keys back restored the files and the search results exactly. The words stayed in the index's bytes until it was compacted (FTS optimize, then VACUUM) or rebuilt. Topic tagging was tried apart from it - Heretic found all 24 lines about the two topics, passing mentions included, and flagged 4 that weren't, so a person has to confirm the list. Not covered - the raw session transcripts, which the nightly export reads again, and backups. Not built, because on the real store it removes memory, which is William's call
 ```

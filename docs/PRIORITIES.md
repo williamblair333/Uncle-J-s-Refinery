@@ -1,9 +1,9 @@
 # Priorities: what to research and build next
 
 This is the order of work outside the quality framework (QF). It covers every open item in
-`ROADMAP.md` (In Progress and Planned) and `docs/research-later.md`. QF was finished on
-2026-12-22 (`docs/quality-framework/PLAN.md`), so this list now comes first. QF's follow-up work,
-starting with secret scanner tuning, runs beside it.
+`ROADMAP.md` (In Progress and Planned) and `docs/research-later.md`. QF's planned steps were done
+on 2026-12-22 (`docs/quality-framework/PLAN.md`), but its goal isn't met yet, so that work goes on
+under item 2.
 
 Last ranked: 2026-12-12 (William and Claude).
 
@@ -57,6 +57,11 @@ framework closed on 2026-12-22 without reaching the goal, so it's scheduled here
    so briefs don't have to carry everything. The long-context question is answered up to 120,000
    tokens (2026-12-27): it found every planted fact (`docs/DELEGATION-CARDS.md`), and the wait for the
    first answer, 4.5 minutes, is the limit. Not tested: longer texts, and reasoning over a long one.
+   Measured the same day on this repository's docs: Heretic picks the right file from one search far
+   more often than the search ranks it first (14 of 29 questions against 7), but it answered only 4
+   of 10 questions from what it picked, mostly because the search had missed the right section. It
+   made nothing up. Next: measure again once docs search also matches by meaning, and build a tool
+   only if clearly more than half come back right.
    *(research-later: Local LLMs using the tools; Heretic on the whole stack with 1M context.)*
 5. **Watched-run helper: built 2026-12-23** (`just watched-run`). Next: use it for the commands
    William is handed, in place of each script's own logging, and name it in CLAUDE.md after the
