@@ -1940,6 +1940,32 @@ except Exception as e:
     fi
 }
 
+# ----- desktop bell: KWin's own bell effect, once turned off, stays off (advisory only) -----
+# On 2026-10-25 KWin rang about once a second under a Wine game. Only [Plugins] systembellEnabled=false in kwinrc
+# stops it. A missing setting means on, so a reset KDE profile brings the bell back. Many people want the bell, so
+# this warns only on a host where it has once been seen off (the marker file). It reads the saved setting, not the sound.
+check_kwin_bell() {
+    local rc="${XDG_CONFIG_HOME:-$HOME/.config}/kwinrc" seen="$REPO_ROOT/state/kwin-bell-off" value
+    if ! pgrep -u "$(id -u)" -x 'kwin_(x11|wayland)' >/dev/null 2>&1; then
+        return 0
+    fi
+    step "desktop bell"
+    # KDE adds [$i] to a group or key an administrator has locked; a hand-edited file may have spaces or CRLF.
+    value=$(awk -F= '{ gsub(/[ \t\r]|\[\$i\]/, "") } /^\[/ { on = ($0 == "[Plugins]"); next }
+                     on && $1 == "systembellEnabled" { v = tolower($2) } END { print v }' "$rc" 2>/dev/null) || true
+    if [ "$value" = "false" ]; then
+        ok "desktop bell: off in kwinrc"
+        [ -e "$seen" ] || { : > "$seen"; } 2>/dev/null \
+            || hint "couldn't write $seen, so a bell that comes back won't be reported"
+    elif [ -e "$seen" ]; then
+        warn "the desktop bell is on again: systembellEnabled is no longer false in $rc"
+        hint "turn it off: kwriteconfig6 --file kwinrc --group Plugins --key systembellEnabled false && qdbus6 org.kde.KWin /Effects org.kde.kwin.Effects.unloadEffect systembell"
+        hint "or, to keep the bell: rm $seen"
+    else
+        na "desktop bell: on, and never turned off here"
+    fi
+}
+
 # ----- /tmp space: inodes run out before bytes do (advisory only) -------------
 # On 2026-12-21 old test runs used up every inode of a /tmp with 87% of its bytes free: no session could start a
 # command and CI failed in clean-up. The folder count runs only when /tmp is filling up, under a timeout, because
@@ -2088,6 +2114,7 @@ check_ram_revisit
 check_host_drift
 check_login_path
 check_tmp_space
+check_kwin_bell
 check_docker_networks
 check_state_uncovered
 check_hook_switches
