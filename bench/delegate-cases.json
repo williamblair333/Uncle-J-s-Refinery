@@ -398,5 +398,109 @@
     },
     "good": "def align(a, b):\n    from functools import lru_cache\n    @lru_cache(None)\n    def f(i, j):\n        if not i or not j:\n            return [i+j, 1]\n        steps = [(i-1,j,1),(i,j-1,1),(i-1,j-1,2*(a[i-1]!=b[j-1]))]\n        if min(i,j)>=2 and a[i-2:i]==b[j-2:j][::-1]:\n            steps.append((i-2,j-2,1))\n        choices = [(f(x,y)[0]+w,f(x,y)[1]) for x,y,w in steps]\n        best = min(c for c,n in choices)\n        return [best,sum(n for c,n in choices if c==best)]\n    return f(len(a),len(b))",
     "bad": "def align(a, b):\n    from functools import lru_cache\n    @lru_cache(None)\n    def f(i, j):\n        if not i or not j:\n            return [i+j, 1]\n        steps = [(i-1,j,1),(i,j-1,1),(i-1,j-1,2*(a[i-1]!=b[j-1]))]\n        if min(i,j)>=2 and a[i-2:i]==b[j-2:j][::-1]:\n            steps.append((i-2,j-2,1))\n        choices = [(f(x,y)[0]+w,f(x,y)[1]) for x,y,w in steps]\n        best = min(c for c,n in choices)\n        return [best,max(n for c,n in choices if c==best)]\n    return f(len(a),len(b))"
+  },
+  {
+    "id": "limiter",
+    "kind": "review",
+    "level": 3,
+    "prompt": "Token-bucket limiter. rate (tokens per second, positive) and burst (capacity) are numbers; clock() never goes back.\nEach key starts full, refills continuously and never exceeds burst. allow(key, cost) takes cost tokens and returns True, or\ntakes nothing and returns False. wait(key, cost) returns the seconds until allow would succeed, 0 if it would now, and changes nothing.\nallow_all(keys, cost) charges every distinct key once, or none of them if any lacks tokens. Costs must be positive and at most burst;\notherwise all three raise ValueError. prune() forgets only keys whose removal changes no later answer, and returns how many.\nIdentify every line of this Python code that breaks that description (root causes only). Return only JSON {\"lines\":[...]} with their line numbers, empty if correct.\n1: class Limiter:\n2:     def __init__(self, rate, burst, clock):\n3:         self.rate = rate\n4:         self.burst = burst\n5:         self.clock = clock\n6:         self.buckets = {}\n7: \n8:     def _level(self, key, now):\n9:         tokens, last = self.buckets.get(key, (self.burst, now))\n10:         gained = (now - last) * self.rate\n11:         return min(self.burst, tokens + int(gained))\n12: \n13:     def allow(self, key, cost=1):\n14:         if cost <= 0 or cost > self.burst:\n15:             raise ValueError(\"cost\")\n16:         now = self.clock()\n17:         tokens = self._level(key, now)\n18:         if tokens < cost:\n19:             self.buckets[key] = (tokens, now)\n20:             return False\n21:         self.buckets[key] = (tokens - cost, now)\n22:         return True\n23: \n24:     def wait(self, key, cost=1):\n25:         if cost <= 0 or cost > self.burst:\n26:             raise ValueError(\"cost\")\n27:         missing = cost - self._level(key, self.clock())\n28:         return max(0, missing * self.rate)\n29: \n30:     def allow_all(self, keys, cost=1):\n31:         if cost <= 0 or cost > self.burst:\n32:             raise ValueError(\"cost\")\n33:         now = self.clock()\n34:         keys = set(keys)\n35:         levels = [self._level(k, now) for k in keys]\n36:         if levels and max(levels) < cost:\n37:             return False\n38:         for key, level in zip(keys, levels):\n39:             self.buckets[key] = (level - cost, now)\n40:         return True\n41: \n42:     def prune(self):\n43:         now = self.clock()\n44:         full = [k for k in self.buckets if self._level(k, now) >= 1]\n45:         for key in full:\n46:             del self.buckets[key]\n47:         return len(full)",
+    "check": {
+      "type": "lines",
+      "bugs": [
+        [
+          11
+        ],
+        [
+          36
+        ],
+        [
+          28
+        ],
+        [
+          44
+        ]
+      ]
+    },
+    "good": "{\"lines\": [11, 28, 36, 44]}",
+    "bad": "{\"lines\": [28, 36, 44]}"
+  },
+  {
+    "id": "slots",
+    "kind": "review",
+    "level": 3,
+    "prompt": "Meeting times. A span is a (start, end) pair of integers, end not included; a span with start >= end is empty.\nsubtract(span, busy) returns the parts of span not covered by any busy span, in order; busy may be unsorted, overlapping or outside span,\nand has no empty spans. merge(spans) joins overlapping or touching spans, drops empty ones and returns them in order. common(first, second)\nreturns the time in both lists, in order. first_slot(length, day, people) returns the earliest slot of that positive length\ninside day when nobody is busy, or None. people is a list of busy lists.\nIdentify every line of this Python code that breaks that description (root causes only). Return only JSON {\"lines\":[...]} with their line numbers, empty if correct.\n1: def subtract(span, busy):\n2:     start, end = span\n3:     free = []\n4:     for a, b in sorted(busy):\n5:         if a < start:\n6:             continue\n7:         if a >= end:\n8:             break\n9:         if a > start:\n10:             free.append((start, a))\n11:         start = max(start, b)\n12:     if start < end:\n13:         free.append((start, end))\n14:     return free\n15: \n16: \n17: def merge(spans):\n18:     out = []\n19:     for a, b in sorted(spans):\n20:         if a >= b:\n21:             continue\n22:         if out and a < out[-1][1]:\n23:             out[-1] = (out[-1][0], b)\n24:         else:\n25:             out.append((a, b))\n26:     return out\n27: \n28: \n29: def common(first, second):\n30:     first, second = merge(first), merge(second)\n31:     i = j = 0\n32:     out = []\n33:     while i < len(first) and j < len(second):\n34:         a = max(first[i][0], second[j][0])\n35:         b = min(first[i][1], second[j][1])\n36:         if a < b:\n37:             out.append((a, b))\n38:         if first[i][0] < second[j][0]:\n39:             i += 1\n40:         else:\n41:             j += 1\n42:     return out\n43: \n44: \n45: def first_slot(length, day, people):\n46:     free = [day]\n47:     for busy in people:\n48:         free = common(free, subtract(day, busy))\n49:     for a, b in free:\n50:         if b - a > length:\n51:             return (a, a + length)\n52:     return None",
+    "check": {
+      "type": "lines",
+      "bugs": [
+        [
+          5
+        ],
+        [
+          22
+        ],
+        [
+          23
+        ],
+        [
+          38
+        ],
+        [
+          50
+        ]
+      ]
+    },
+    "good": "{\"lines\": [5, 22, 23, 38, 50]}",
+    "bad": "{\"lines\": [22, 23, 38, 50]}"
+  },
+  {
+    "id": "store",
+    "kind": "review",
+    "level": 3,
+    "prompt": "A JSON key-value file. load() returns {} only when the file doesn't exist; unreadable or damaged data must raise, never look empty.\nsave(data) must leave either the whole old file or the whole new one, also if json.dump fails or the machine stops, and\nleaves no temporary file behind when it raises. The path may be on a different disk from the system's temporary folder.\nupdate(changes) sets keys, and removes those whose value is None (a missing one is fine); 0, \"\" and False are ordinary values.\nrename(old, new) returns False if old is missing, raises KeyError rather than overwrite another key, and changes nothing if both names are the same.\nOne process uses the file at a time.\nIdentify every line of this Python code that breaks that description (root causes only). Return only JSON {\"lines\":[...]} with their line numbers, empty if correct.\n1: import json\n2: import os\n3: import tempfile\n4: \n5: \n6: class Store:\n7:     def __init__(self, path):\n8:         self.path = path\n9: \n10:     def load(self):\n11:         try:\n12:             with open(self.path, encoding=\"utf-8\") as stream:\n13:                 data = json.load(stream)\n14:         except (OSError, ValueError):\n15:             return {}\n16:         if not isinstance(data, dict):\n17:             raise ValueError(\"not a store\")\n18:         return data\n19: \n20:     def save(self, data):\n21:         folder = os.path.dirname(os.path.abspath(self.path))\n22:         fd, temp = tempfile.mkstemp()\n23:         try:\n24:             with os.fdopen(fd, \"w\", encoding=\"utf-8\") as stream:\n25:                 json.dump(data, stream)\n26:                 stream.flush()\n27:                 os.fsync(stream.fileno())\n28:             os.replace(temp, self.path)\n29:         except BaseException:\n30:             os.unlink(temp)\n31:             raise\n32: \n33:     def update(self, changes):\n34:         data = self.load()\n35:         for key, value in changes.items():\n36:             if not value:\n37:                 data.pop(key, None)\n38:             else:\n39:                 data[key] = value\n40:         self.save(data)\n41:         return data\n42: \n43:     def rename(self, old, new):\n44:         data = self.load()\n45:         if old not in data:\n46:             return False\n47:         if new in data:\n48:             raise KeyError(new)\n49:         data[new] = data.pop(old)\n50:         self.save(data)\n51:         return True",
+    "check": {
+      "type": "lines",
+      "bugs": [
+        [
+          14
+        ],
+        [
+          22
+        ],
+        [
+          36
+        ],
+        [
+          47
+        ]
+      ]
+    },
+    "good": "{\"lines\": [14, 22, 36, 47]}",
+    "bad": "{\"lines\": [22, 36, 47]}"
+  },
+  {
+    "id": "expand",
+    "kind": "review",
+    "level": 3,
+    "prompt": "Expand ${NAME} and ${NAME:-default} in text. values maps names to strings. Values and defaults are expanded too, and defaults may hold\nnested ${...}. A default is used when the name is missing or empty. Without a default, a missing or empty name raises KeyError.\nA backslash makes the next character literal, also inside a default, where an escaped } doesn't close it; a backslash at the very end of\ntext stands for itself. A } outside ${...} is ordinary text. ${ without its } raises ValueError. More than 20 levels raise ValueError.\nIdentify every line of this Python code that breaks that description (root causes only). Return only JSON {\"lines\":[...]} with their line numbers, empty if correct.\n1: def expand(text, values, depth=0):\n2:     if depth > 20:\n3:         raise ValueError(\"loop\")\n4:     out = []\n5:     i = 0\n6:     while i < len(text):\n7:         ch = text[i]\n8:         if ch == \"\\\\\":\n9:             out.append(text[i + 1])\n10:             i += 2\n11:             continue\n12:         if text.startswith(\"${\", i):\n13:             end = closing(text, i + 2)\n14:             name, sep, default = text[i + 2:end].partition(\":-\")\n15:             if name in values:\n16:                 out.append(expand(values[name], values, depth + 1))\n17:             elif sep:\n18:                 out.append(default)\n19:             else:\n20:                 raise KeyError(name)\n21:             i = end + 1\n22:             continue\n23:         out.append(ch)\n24:         i += 1\n25:     return \"\".join(out)\n26: \n27: \n28: def closing(text, i):\n29:     level = 1\n30:     while i < len(text):\n31:         if text[i] == \"\\\\\":\n32:             i += 2\n33:             continue\n34:         if text.startswith(\"${\", i):\n35:             level = 1\n36:             i += 2\n37:             continue\n38:         if text[i] == \"}\":\n39:             level -= 1\n40:             if level == 0:\n41:                 return i\n42:         i += 1\n43:     raise ValueError(\"unclosed\")",
+    "check": {
+      "type": "lines",
+      "bugs": [
+        [
+          8,
+          9
+        ],
+        [
+          15
+        ],
+        [
+          18
+        ],
+        [
+          35
+        ]
+      ]
+    },
+    "good": "{\"lines\": [8, 15, 18, 35]}",
+    "bad": "{\"lines\": [15, 18, 35]}"
   }
 ]

@@ -4,7 +4,7 @@
     "light": ["local:heretic", "local:ask_local", "gemini-4-hydrogen-low"],
     "code": ["gemini-4-hydrogen-medium", "gemini-4-neon-medium", "claude-sonnet-5-5-medium"],
     "hard": ["claude-opus-5-5-high", "gemini-4-neon-high", "claude-sonnet-5-5-high", "gemini-4-hydrogen-high"],
-    "review": ["gemini-4-neon-high", "gemini-4-hydrogen-high"]
+    "review": ["gemini-4-neon-medium", "gemini-4-neon-high", "gemini-4-hydrogen-high"]
   },
   "quota_pools": [
     ["claude-opus-5-5-high", "claude-sonnet-5-5-high", "claude-sonnet-5-5-medium"]

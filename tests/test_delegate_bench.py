@@ -36,9 +36,9 @@ class DelegateBenchTests(unittest.TestCase):
 
     def test_cases(self):
         cases = bench.load_cases()
-        assert len({c["id"] for c in cases}) == len(cases) == 24
+        assert len({c["id"] for c in cases}) == len(cases) == 28
         assert bench.Counter(c["kind"] for c in cases) == dict.fromkeys(
-            ["extract", "classify", "lookup", "review", "reason", "code"], 4)
+            ["extract", "classify", "lookup", "reason", "code"], 4) | {"review": 8}
         for c in cases:
             if c["kind"] != "code":
                 assert bench.score(c, c["good"])[0] == "pass"
@@ -195,3 +195,11 @@ def test_right_answer_in_prose_is_format_not_fail():
     assert bench.score(case, f"{case['good']}\nNo, that's wrong.")[0] == "fail"
     (summary,) = bench.summarize([dict(model="m", kind="extract", level=1, outcome="format", seconds=1)])
     assert (summary["right"], summary["n"], summary["format"]) == (1, 1, 1)
+
+
+def test_median_time_leaves_out_calls_that_gave_no_reply():
+    row = dict(model="m", kind="review", level=3)
+    rows = [dict(row, outcome="pass", seconds=194), dict(row, outcome="fail", seconds=70),
+            dict(row, outcome="no_reply", seconds=0), dict(row, outcome="no_reply", seconds=0)]
+    assert next(bench.summarize(rows))["median_seconds"] == 132
+    assert next(bench.summarize(rows[2:]))["median_seconds"] == 0

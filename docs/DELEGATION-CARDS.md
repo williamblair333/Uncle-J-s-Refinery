@@ -1,7 +1,7 @@
 # Which helper model to give which work
 
-Measured on 2026-12-23 (Claude Opus on 2026-12-24, Neon medium and Claude Sonnet on 2026-12-26) with `just delegate-bench`: 24 questions with known answers, four for
-each kind of work. That's a small sample. A low score is a good reason not to send that work.
+Measured on 2026-12-23 (Claude Opus on 2026-12-24, Neon medium and Claude Sonnet on 2026-12-26) with `just delegate-bench`: 28 questions with known answers, four for
+each kind of work and eight for code review. That's a small sample. A low score is a good reason not to send that work.
 A full score isn't proof, so still check what comes back. To measure again, run
 `just delegate-bench --model <name>`; `--report` shows the saved results by kind and level.
 
@@ -11,9 +11,9 @@ A full score isn't proof, so still check what comes back. To measure again, run
 | Sort into labels | 4 of 4 | 1 of 4 | 1 of 1 | 1 of 1 | 1 of 1 | 1 of 1 | 1 of 1 |
 | Find facts in a long text | 3 of 4 | 3 of 4 | 1 of 1 | 1 of 1 | 1 of 1 | 1 of 1 | 1 of 1 |
 | Write code | 4 of 4 | 2 of 4 (both hard ones failed) | 1 of 1 | 1 of 1 | 1 of 1 | 1 of 1 | 1 of 1 |
-| Review code | 4 of 4 | 2 of 4 | 1 of 1 | 1 of 1 | 1 of 1 | 1 of 1 | 1 of 1 |
+| Review code | 12 of 12 (four questions asked twice) | 4 of 8 | 1 of 1 | 5 of 5 | 1 of 1 | 5 of 5 | 1 of 1 |
 | Reasoning | 4 of 4 | 3 of 4 | 1 of 1 | 1 of 1 | 1 of 1 | 1 of 1 | 1 of 1 |
-| **All** | **23 of 24** | **13 of 24** | **6 of 6, one hard question per kind** | **6 of 6, the same six questions** | **6 of 6, the same six questions** | **6 of 6, the same six questions** | **5 of 6, the same six questions** |
+| **All** | **31 of 32** | **15 of 28** | **6 of 6, one hard question per kind** | **10 of 10: the same six, and four harder reviews** | **6 of 6, the same six questions** | **10 of 10: the same six, and four harder reviews** | **5 of 6, the same six questions** |
 
 ## Let the planner pick
 
@@ -42,9 +42,12 @@ for the cloud models is a limit we chose, not one we measured. After a new bench
 - **Watch for:** adding up many lines of a long text. It got that wrong, and so did Heretic. Have
   it write a script that does the sum.
 - **Effort:** `ask_codex` runs it at high effort since 2026-12-26, except for `task="light"`. On four
-  harder code reviews with 17 planted bugs, asked twice, it found 32 of 34 at high and 25 of 34 at
-  its own default, where it often didn't think at all. Extra high also found 32, and took about twice
-  as long. High took about 16 seconds a question against 7. The scores in the table are from the default.
+  harder code reviews with 17 planted bugs, asked twice, it found all 34 at high, with 2 false alarms. At its own
+  default, where it often didn't think at all, it found 27, with 10 false alarms. Extra high did no better and took
+  about twice as long. High took about 17 seconds a question against 8. In the table, those four reviews are at
+  high and the rest at the default.
+  `DELEGATE_CODEX_EFFORT` sets another level. Codex refuses a misspelled one with an error that lists
+  the levels it knows.
 - **Privacy:** leaves the machine. It refuses in local-only projects.
 
 ## Heretic
@@ -69,16 +72,17 @@ for the cloud models is a limit we chose, not one we measured. After a new bench
 
 ## Gemini Neon
 
-- **Send it:** what Gemini Flash got wrong. On these six questions it was no better than Flash,
-  and slower on four of them: the hard reasoning question took about 5 minutes against 19 seconds.
+- **Send it:** what Neon at medium got wrong. It's no better on anything measured here, and slower: the four
+  harder reviews took it 8 minutes, against 4 at medium.
+- **Its record on real reviews is good:** all 11 that were checked by 2026-12-26 were right, about 7 minutes each.
 - **Watch for, limits, privacy:** as for Gemini Flash. Both share the 12 starts an hour.
 
 ## Gemini Neon, medium setting
 
-- **Send it:** the same work as Neon high. It got the same six questions right in 6 minutes
-  against 12, so try it first when Flash got something wrong and time matters.
-- **The planner doesn't pick it yet.** Six questions that every Gemini model gets right can't show
-  whether the high setting is worth its extra time on harder work.
+- **Send it:** code reviews, and what Gemini Flash got wrong. `ask_agy` tries it first for `task="review"` since
+  2026-12-26. It found all 17 planted bugs in the four harder reviews with no false alarm, once with the code in the
+  question and once when it had to open the files itself.
+- **Not known yet:** how it does on long, real reviews. Record each one with `delegate_verdict`.
 - **Watch for, limits, privacy:** as for Gemini Flash.
 
 ## Claude Opus 5.5 through agy
