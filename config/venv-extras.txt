@@ -1,9 +1,4 @@
 # Left over from the retired MemPalace trial: nothing requires or imports it. Delete this line once it's uninstalled.
 turbovec
-# Left over from installing langfuse outside the lock (until 2026-12-26): a newer openai needed them, the locked one
-# doesn't. Delete these lines once they're uninstalled.
-httpx2
-httpcore2
-truststore
 # install.sh force-reinstalls it from vendored source (same version as the lock), so uv sees a different build.
 pysqlite3
