@@ -1946,12 +1946,13 @@ except Exception as e:
 # this warns only on a host where it has once been seen off (the marker file). It reads the saved setting, not the sound.
 check_kwin_bell() {
     local rc="${XDG_CONFIG_HOME:-$HOME/.config}/kwinrc" seen="$REPO_ROOT/state/kwin-bell-off" value
-    if ! pgrep -u "$(id -u)" -x kwin_x11 >/dev/null 2>&1; then
+    if ! pgrep -u "$(id -u)" -x 'kwin_(x11|wayland)' >/dev/null 2>&1; then
         return 0
     fi
     step "desktop bell"
-    value=$(awk -F= '/^\[/ { on = ($0 == "[Plugins]"); next }
-                     on && $1 == "systembellEnabled" { v = $2 } END { print v }' "$rc" 2>/dev/null) || true
+    # KDE adds [$i] to a group or key an administrator has locked; a hand-edited file may have spaces or CRLF.
+    value=$(awk -F= '{ gsub(/[ \t\r]|\[\$i\]/, "") } /^\[/ { on = ($0 == "[Plugins]"); next }
+                     on && $1 == "systembellEnabled" { v = tolower($2) } END { print v }' "$rc" 2>/dev/null) || true
     if [ "$value" = "false" ]; then
         ok "desktop bell: off in kwinrc"
         [ -e "$seen" ] || { : > "$seen"; } 2>/dev/null \

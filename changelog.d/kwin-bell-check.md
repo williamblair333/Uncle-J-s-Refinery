@@ -1,1 +1,1 @@
-- `healthcheck.sh` warns when KDE's desktop bell is on again after it was turned off on that machine. It says nothing where the bell was never turned off.
+- `healthcheck.sh` warns when KDE's desktop bell is on again after it was turned off on that machine, under X11 or Wayland. It says nothing where the bell was never turned off.

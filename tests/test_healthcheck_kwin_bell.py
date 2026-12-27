@@ -12,9 +12,9 @@ _STUBS = ('step() { :; }\nok() { echo "OK $*"; }\nwarn() { echo "WARN $*"; }\n'
 OFF = "[Compositing]\nEnabled=true\n\n[Plugins]\nblurEnabled=true\nsystembellEnabled=false\n\n[Tiling]\npadding=4\n"
 
 
-def _run(tmp_path, kwinrc, running=True):
+def _run(tmp_path, kwinrc, running="kwin_x11"):
     (tmp_path / "state").mkdir(exist_ok=True)
-    (tmp_path / "pgrep").write_text(f"#!/bin/bash\nexit {0 if running else 1}\n")
+    (tmp_path / "pgrep").write_text(f"#!/bin/bash\n[[ {running} =~ ^(${{@: -1}})$ ]]\n")
     (tmp_path / "pgrep").chmod(0o755)
     (tmp_path / "kwinrc").unlink(missing_ok=True)
     if kwinrc is not None:
@@ -41,6 +41,20 @@ def test_a_bell_that_was_off_and_is_on_again_warns(tmp_path, later):
     assert "systembellEnabled false" in out[1]
 
 
+@pytest.mark.parametrize("old,new", [
+    ("bellEnabled=", "bellEnabled[$i]="), ("[Plugins]", "[Plugins][$i]"), ("=false", " = false"),
+    ("=false", "=False"), ("\n", "\r\n"),
+])
+def test_every_way_kde_writes_off_counts_as_off(tmp_path, old, new):
+    assert old in OFF
+    assert [line.split()[0] for line in _run(tmp_path, OFF.replace(old, new))] == ["OK"]
+
+
+def test_a_wayland_session_is_checked_too(tmp_path):
+    _run(tmp_path, OFF, running="kwin_wayland")
+    assert _run(tmp_path, None, running="kwin_wayland")[0].startswith("WARN ")
+
+
 def test_a_bell_nobody_turned_off_is_left_alone(tmp_path):
     for _ in range(2):
         assert [line.split()[0] for line in _run(tmp_path, None)] == ["NA"]
@@ -49,7 +63,7 @@ def test_a_bell_nobody_turned_off_is_left_alone(tmp_path):
 def test_silent_without_kwin(tmp_path):
     (tmp_path / "state").mkdir()
     (tmp_path / "state/kwin-bell-off").touch()
-    assert _run(tmp_path, None, running=False) == []
+    assert _run(tmp_path, None, running="kwin") == []
 
 
 def test_a_setting_that_cannot_be_recorded_says_so(tmp_path):
