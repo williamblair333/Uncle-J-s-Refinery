@@ -141,6 +141,7 @@ _TRY_AT_RE = re.compile(
     r"try\s+again\s+at\s+(?:([A-Za-z]{3,9})\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(\d{4}),?\s+)?"
     r"(\d{1,2}):(\d{2})\s*([AP]M)\b", re.I)
 _MAX_AT_SECONDS = 8 * 86400
+_FAR_AT_SECONDS = 86400
 _log_env = os.environ.get("DELEGATE_LOG")
 LOG_PATH = None if _log_env == "" else Path(_log_env or _REPO / "state" / "delegate.jsonl")
 _verdict_env = os.environ.get("DELEGATE_VERDICT_LOG")
@@ -362,8 +363,9 @@ def read_quota(now: float | None = None) -> dict[str, float]:
 
 def _try_again_at_seconds(text: str, now: float) -> int | None:
     """Seconds until Codex's "try again at 10:10 AM" (or "at Dec 2nd, 2026 9:00 PM"), read as
-    local wall-clock time. A time already passed today means tomorrow. None if absent or
-    more than _MAX_AT_SECONDS away."""
+    local wall-clock time. A time already passed today means tomorrow. None if absent.
+    A date more than _MAX_AT_SECONDS away gives one day: the free plan's window is 30 days, and a plan
+    that is renewed before then should be noticed."""
     m = _TRY_AT_RE.search(text or "")
     if not m:
         return None
@@ -381,7 +383,9 @@ def _try_again_at_seconds(text: str, now: float) -> int | None:
     except ValueError:
         return None
     secs = int(target.timestamp() - now)
-    return secs if 0 < secs <= _MAX_AT_SECONDS else None
+    if secs > _MAX_AT_SECONDS:
+        return _FAR_AT_SECONDS
+    return secs if secs > 0 else None
 
 
 def reset_seconds(text: str, now: float | None = None) -> int:
