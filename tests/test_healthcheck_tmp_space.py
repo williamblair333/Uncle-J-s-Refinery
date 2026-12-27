@@ -23,8 +23,8 @@ def _run(tmp_path, df, du="exit 99", find="printf '/tmp/e\\0'"):
                           env={**os.environ, "PATH": f"{tmp_path}:{os.environ['PATH']}"}).stdout.splitlines()
 
 
-def _df(inodes, size, target="/tmp"):
-    return f"echo Mounted IUse% Use%; echo {target} {inodes} {size}"
+def _df(inodes, size, target="/tmp", fstype="ext4", used_gb=0):
+    return f"echo Mounted IUse% Use% Type Used; echo {target} {inodes} {size} {fstype} {used_gb * 1024 * 1024}"
 
 
 @pytest.mark.parametrize("inodes,size", [("79%", "79%"), ("-", "5%")])
@@ -55,3 +55,29 @@ def test_an_incomplete_count_says_so(tmp_path):
 @pytest.mark.parametrize("df", [_df("99%", "99%", target="/"), "exit 1"])
 def test_skipped_when_tmp_is_not_its_own_volume(tmp_path, df):
     assert [line[:3] for line in _run(tmp_path, df)] == ["NA "]
+
+
+_SIZES = f'case "$*" in *--block-size=1M*) {_COUNTS};; *) exit 9;; esac'
+
+
+def test_a_tmp_kept_in_memory_warns_early_and_names_the_largest_by_size(tmp_path):
+    warned, hinted = _run(tmp_path, _df("51%", "50%", fstype="tmpfs", used_gb=12), _SIZES)
+    assert warned.startswith("WARN /tmp holds 12 GB") and "memory" in warned
+    assert hinted == "HINT largest folders by size: /tmp/a b (900 MB), /tmp/c (70 MB), /tmp/d (8 MB)"
+
+
+@pytest.mark.parametrize("fstype,used_gb", [("tmpfs", 7), ("ext4", 12)])
+def test_a_small_or_on_disk_tmp_stays_quiet(tmp_path, fstype, used_gb):
+    out = _run(tmp_path, _df("51%", "50%", fstype=fstype, used_gb=used_gb), f"touch {tmp_path}/counted")
+    assert len(out) == 1 and out[0].startswith("OK ")
+    assert not (tmp_path / "counted").exists()
+
+
+def test_the_memory_limit_can_be_raised(tmp_path, monkeypatch):
+    monkeypatch.setenv("TMP_MEM_WARN_GB", "20")
+    assert _run(tmp_path, _df("51%", "50%", fstype="tmpfs", used_gb=12))[0].startswith("OK ")
+
+
+def test_running_out_of_inodes_is_still_counted_by_files(tmp_path):
+    warned, hinted = _run(tmp_path, _df("99%", "50%", fstype="tmpfs", used_gb=12), _COUNTS)
+    assert "filling up" in warned and "by file count: /tmp/a b (900 files)" in hinted
