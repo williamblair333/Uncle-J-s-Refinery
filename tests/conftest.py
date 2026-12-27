@@ -93,6 +93,14 @@ for _name in ("UJ_HOOK_LOG", "UJ_HOOK_STATE_DIR", "DELEGATE_LOG_FILE"):
     os.environ.pop(_name, None)
 # The scout and gateway tests run the real code; its heartbeat must not land in the live folder.
 os.environ["UJ_HEARTBEAT_DIR"] = "/nonexistent/uj-heartbeat"
+# Calls to agy, Codex, Heretic and ask_local are counted from these logs; empty turns each off. A test of the
+# logging itself sets the variable to a temp file (2026-12-27: about 80 fake calls were in the live log).
+for _name in ("DELEGATE_LOG", "DELEGATE_VERDICT_LOG", "ASK_LOCAL_LOG"):
+    os.environ[_name] = ""
+os.environ["APPROVAL_GATE_LOG"] = os.devnull
+# A fake "out of quota" in the live file makes real calls skip that model until it runs out.
+_QUOTA_DIR = tempfile.TemporaryDirectory(prefix="uj-test-quota-")  # removed when pytest ends
+os.environ["DELEGATE_QUOTA_FILE"] = os.path.join(_QUOTA_DIR.name, "agy-quota.json")
 
 
 @pytest.fixture(autouse=True)
