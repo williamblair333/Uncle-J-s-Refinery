@@ -293,3 +293,24 @@ def test_silent_on_miss_off_switch_and_bad_input():
     r = subprocess.run([sys.executable, str(SCRIPT)], input="not json", capture_output=True,
                        text=True, timeout=10)
     assert r.returncode == 0 and r.stdout == ""
+
+
+# Prompts routed wrongly in the 30 days to 2026-12-27, shortened.
+@pytest.mark.parametrize("text", [
+    "You are the QF worker, started headless by the manager. Ask for a second opinion, then review plan.md.",
+    "Resume the QF worker: read review/qf-worker-handoff.md, then build the Stage 2 review runner per the plan.",
+    "said he couldn't contact you?\n<pasted_content id=\"e9\">Review first: check the plan.md</pasted_content id=\"e9\">",
+    "<pasted_content id=\"3d\">Send it through review, then show me the plan",
+    "send these to autark's inbox too for future review: /home/bill/RUNBOOK.md",
+    "I want a complete analysis using all the rules and tools",
+    "I want a proposal to go to the DM so put it in a separate file",
+])
+def test_text_that_isnt_williams_ask_is_not_routed(text):
+    assert sr.route(text, "/") == []
+
+
+def test_williams_words_around_a_paste_still_route():
+    text = "review this plan <pasted_content id=\"a\">step one, step two</pasted_content id=\"a\"> thanks"
+    assert "referee" in [s for s, _ in sr.route(text, "/")]
+    text = "<pasted_content id=\"a\">x</pasted_content id=\"a\"> get a second opinion"
+    assert "referee" in [s for s, _ in sr.route(text, "/")]

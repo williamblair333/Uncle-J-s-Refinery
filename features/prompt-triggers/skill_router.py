@@ -28,8 +28,9 @@ MAX_PROMPT = 3000          # longer prompts are pastes (transcripts, docs), not 
 # Either order: "review the plan" and "<path>.md ... please analyze / review" (2026-11-02 miss).
 # Doc-first needs a real file name: a bare "HANDOFF:" or "ROADMAP" in pasted text followed by a
 # later "review" is a quote, not an ask. "for review" / "under review" is the noun, not the ask.
-_VERB = (r"(?<!\bfor )(?<!\bunder )\b(?:review|analy[sz]e|evaluate|assess|critique|audit"
-         r"|look\s+over|go\s+over|thoughts\s+on)\b(?![-./])")   # not "audit-baselines.md"
+_VERB = (r"(?<!\bfor )(?<!\bunder )(?<!\bfuture )\b(?:review|analy[sz]e|evaluate|assess|critique|audit"
+         r"|look\s+over|go\s+over|thoughts\s+on)\b(?![-./])"   # not "audit-baselines.md"
+         r"(?!\s+(?:runner|budget|gate|mode|quota|folder|or)\b)")   # "the review runner": a noun
 _DOC = r"(?:\b(?:handoff|plan|proposal|design|spec|prd|brief|roadmap)\b|[\w-]\.(?:md|txt)\b)"
 _PATH = r"[\w-]\.(?:md|txt)\b"
 # A path has to start within 80 characters of the verb, not end there: "review" plus an 85-character
@@ -68,7 +69,9 @@ ROUTES = [
         r"|\bbetter\s+(?:way|approach|option)s?\b"
         r"|\bany\s+(?:other|better)\s+(?:ideas|options|approaches)\b"
         # partikus 2026-11-01: "I really wanted a statue and not a relief" went straight to torch
-        r"|\bI\s+(?:really\s+)?want(?:ed)?\s+(?:a|an|something)\b"
+        # ... but "I want a proposal / a complete analysis" asks for a document (bench 2026-12-27)
+        r"|\bI\s+(?:really\s+)?want(?:ed)?\s+(?:a|an|something)\b(?!\s+(?:complete|full|quick|short)\b)"
+        r"(?!\s+(?:\w+\s+)?(?:proposal|analysis|report|summary|list|copy)\b)"
         r"|\bI\s+(?:really\s+)?want(?:ed)?\s+to\s+(?:make|build|print|create)\b"
         # Klarheit 2026-11-04: "but what about other factors that may be important?", "and what
         # else?", "let's keep discussing" — design talk that matched nothing and got a thin answer.
@@ -209,9 +212,19 @@ DOC_PATH = re.compile(r"""(?<![\w.])((?:~|\.{0,2})?/?[^\s'"`<>()]+\.(?:md|txt))\
 DOC_MAX = 200_000
 
 
+# A manager starts its workers with a written brief. It names reviews, plans and second opinions
+# as standing orders, not asks: 13 of 50 routed prompts in the 30 days to 2026-12-27.
+WORKER_BRIEF = re.compile(r"(?:You are (?:the|a|an) (?:\w+ )?worker\b|Resume the \w+ worker\b"
+                          r"|Resume Uncle J's Refinery\b)", re.I)
+# What William pasted is someone else's text; an unclosed tag runs to the end.
+PASTED = re.compile(r"<pasted_content\b[^>]*>.*?(?:</pasted_content\b[^>]*>|\Z)", re.S)
+
+
 def is_from_bill(prompt: str) -> bool:
     """Harness messages also arrive as prompts; their text is agent output, not William's ask."""
     head = prompt.lstrip()[:400]
+    if WORKER_BRIEF.match(head):
+        return False
     return not (head.startswith(("<task-notification", "<command-", "<local-command",
                                  "<system-reminder>", "Base directory for this skill",
                                  "This session is being continued from a previous conversation",
@@ -221,8 +234,9 @@ def is_from_bill(prompt: str) -> bool:
 
 
 def own_words(prompt: str) -> str:
-    """William's text after any pasted terminal exchange. An agent reply starts with "●" and runs
-    to the next blank line; what follows is William's."""
+    """William's text without pasted blocks, and after any pasted terminal exchange. An agent reply
+    starts with "●" and runs to the next blank line; what follows is William's."""
+    prompt = PASTED.sub(" ", prompt)
     if "●" not in prompt:
         return prompt
     tail = prompt.rsplit("●", 1)[-1]
