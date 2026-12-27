@@ -23,6 +23,8 @@ It asks no model anything. It tries Heretic first, then Gemini, then Codex, and 
 
 - got fewer than three in four right on that kind of work, at the level you asked for or
   counting the easier levels too, or was never measured on it
+- was wrong more often than right on real work of that kind: the last 30 days, counted once eight
+  or more of its answers have been checked and recorded with `delegate_verdict`
 - would take private work off this machine
 - can't browse, when you add `--web`
 - has no room for one of the files

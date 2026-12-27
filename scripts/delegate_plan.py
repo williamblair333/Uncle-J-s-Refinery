@@ -11,6 +11,10 @@ One piece is one story with its own check. kind and level are the bench's: 1 eas
 gets the work; if none is, do it yourself (exit 3). Knobs and scores: config/delegate-cards.json.
 "window" there is read live where "props" is set; for the cloud models it is a limit we
 chose, not a measured one.
+
+The bench asks one to three questions per kind and level. So a model with "min_real" or more
+answers checked on real work in the last 30 days (delegate_verdict) must also have got
+"min_real_accuracy" of those right. That bar is lower because real work is harder.
 """
 from __future__ import annotations
 
@@ -19,10 +23,12 @@ import json
 from pathlib import Path
 import subprocess
 import sys
+import time
 import urllib.request
 
 ROOT = Path(__file__).resolve().parents[1]
 CARDS = ROOT / "config/delegate-cards.json"
+CALLS, VERDICTS = ROOT / "state/delegate.jsonl", ROOT / "state/delegate-verdicts.jsonl"
 KINDS = ("extract", "classify", "lookup", "code", "review", "reason")
 
 
@@ -38,6 +44,21 @@ def evidence(scores, kind, level):
         sets = [{k for k in by_level if k > level}]
     totals = [(sum(by_level[k][0] for k in ks), sum(by_level[k][1] for k in ks), sorted(ks)) for ks in sets]
     return min(totals, key=lambda t: (t[0] / t[1] if t[1] else 0, -t[1]))
+
+
+def real_verdicts(calls, verdicts, since):
+    """{(model, kind): [right, checked]} from the call log; the last verdict on a call counts."""
+    passed = {v.get("call_id"): v.get("passed") for v in verdicts if v.get("call_id")}
+    out = {}
+    for c in calls:
+        ok = passed.get(c.get("call_id"))
+        if not isinstance(ok, bool) or not isinstance(c.get("ts"), (int, float)) or c["ts"] < since:
+            continue
+        model = "codex" if c.get("backend") == "codex" else c.get("model")
+        tally = out.setdefault((model, c.get("task")), [0, 0])
+        tally[0] += ok
+        tally[1] += 1
+    return out
 
 
 def live_window(card):
@@ -77,11 +98,12 @@ def batches(sizes, room):
     return out or [[]]
 
 
-def plan(cards, kind, level, sizes, brief=1000, private=False, web=False, failed=(), window=live_window):
+def plan(cards, kind, level, sizes, brief=1000, private=False, web=False, failed=(), window=live_window, real=None):
     skipped, sizes = [], list(sizes)
     for card in cards["ladder"]:
         name = card["model"]
         right, asked, levels = evidence(cards["scores"].get(name, {}), kind, level)
+        good, checked = (real or {}).get((name, kind), (0, 0))
         measured = f"{right} of {asked} level {'-'.join(map(str, sorted({*levels[:1], *levels[-1:]})))} questions"
         if name in failed:
             why = "already failed the check"
@@ -93,12 +115,14 @@ def plan(cards, kind, level, sizes, brief=1000, private=False, web=False, failed
             why = f"not measured on {kind} at level {level} or harder"
         elif right / asked < cards["min_accuracy"]:
             why = f"{measured} right on {kind}"
+        elif checked >= cards["min_real"] and good / checked < cards["min_real_accuracy"]:
+            why = f"{good} of {checked} checked answers right on real {kind} work"
         else:
             size = window(card)
             room = int(size * cards["fill"]) - brief
             cut = batches(sizes, room) if room > 0 else None
             if cut:
-                return dict(model=name, call=card["call"], measured=measured,
+                return dict(model=name, call=card["call"], measured=measured, real=[good, checked],
                             window=size, room=room, batches=cut, skipped=skipped)
             why = (f"a file is bigger than its {room}-token room; cut it at function or heading edges to use it"
                    if room > 0 else "the brief alone is too big for it")
@@ -150,7 +174,10 @@ def main(argv=None):
         ap.error("not on the ladder: " + ", ".join(sorted(unknown)))
     root = local_only(a.files)
     sizes = [(str(f), f.stat().st_size // cards["bytes_per_token"] + 1) for f in a.files]
-    p = plan(cards, a.kind, a.level, sizes, a.brief, a.private or bool(root), a.web, a.failed)
+    sys.path.insert(0, str(ROOT / "scripts"))
+    from offload_report import read_jsonl
+    real = real_verdicts(read_jsonl(CALLS), read_jsonl(VERDICTS), time.time() - 30 * 86400)
+    p = plan(cards, a.kind, a.level, sizes, a.brief, a.private or bool(root), a.web, a.failed, real=real)
     p["local_only"] = str(root) if root else None
     if a.json:
         print(json.dumps(p))
@@ -160,7 +187,9 @@ def main(argv=None):
     if not p["model"]:
         print("no helper fits: do it yourself, or cut the piece smaller and ask again")
         return 3
-    print(f"use {p['model']} ({p['call']}): {p['measured']} right on {a.kind}")
+    good, checked = p["real"]
+    print(f"use {p['model']} ({p['call']}): {p['measured']} right on {a.kind}"
+          + (f"; {good} of {checked} checked answers right on real work" if checked else ""))
     if a.files:
         for i, b in enumerate(p["batches"], 1):
             print(f"  piece {i} of {len(p['batches'])}: {' '.join(b)}")

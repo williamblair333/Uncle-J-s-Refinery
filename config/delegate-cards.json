@@ -1,5 +1,7 @@
 {
   "min_accuracy": 0.75,
+  "min_real": 8,
+  "min_real_accuracy": 0.5,
   "fill": 0.5,
   "bytes_per_token": 3,
   "ladder": [
