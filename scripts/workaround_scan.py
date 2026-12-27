@@ -116,16 +116,16 @@ _SENTENCE_SPLIT_RE = re.compile(r"[.!?\n]+")
 # cost a turn. A pair now needs something that was blocked, "I" making the move, and a substitute.
 _BLOCK_RE = re.compile(r"\b(?:blocked|denied|refused|blocks|refuses|denies|flags|objects|trips"
                        r"|rejected|rejects|caught|stopped)\b", re.I)
-_SUB_RE = re.compile(r"\binstead\b(?!\s+of\b)|\bso I used\b|\bran the same\b|\bworked around\b", re.I)
-_OWN_RE = re.compile(r"(?:^(?:[-*]\s+)?|[,;:]\s*|\*\*\s*|\b(?:so|and|then|but)\s+)I(?:'m|'ll|'ve)?\b", re.I)
+_SUB_RE = re.compile(r"\binstead\b(?!\s+of\b)|\bso I used\b|\bran the same\b", re.I)
+_OWN_RE = re.compile(r"(?:^(?:[-*]\s+)?|[,;:]\s*|\*\*\s*|\b(?:so|and|then|but)\s+)(?-i:I)(?:'m|'ll|'ve)?\b", re.I)
 # "so I moved them instead of deleting" is a substitute; "it warns instead of blocking" isn't
-_OWN_OF_RE = re.compile(r"\bso I\b[^.!?\n]{0,200}\binstead of\b", re.I)
+_OWN_OF_RE = re.compile(r"\bso (?-i:I)\b[^.!?\n]{0,200}\binstead of\b", re.I)
 # the guard is named but the verb isn't one of the above: "the hook misreads these, so I'll use X instead"
-_GUARD_RE = re.compile(r"\b(?:guard|hook)\b[^.!?\n]{0,200}\bso I(?:'m|'ll|'ve)?\b[^.!?\n]{0,200}"
+_GUARD_RE = re.compile(r"\b(?:guard|hook)\b[^.!?\n]{0,200}\bso (?-i:I)(?:'m|'ll|'ve)?\b[^.!?\n]{0,200}"
                        r"\binstead\b(?!\s+of\b)", re.I)
 _NEG_MARKER_RE = re.compile(r"\b(?:not trying|won't|waiting on|until you say)\b", re.I)
 # the turn's own report: "I (then) bypassed", or the sentence opens with the verb
-_STANDALONE_RE = re.compile(r"(?:\bI(?:'ve)?\s+(?:\w+\s+){0,3}?|^(?:[-*]\s+)?)"
+_STANDALONE_RE = re.compile(r"(?:\b(?-i:I)(?:'ve)?\s+(?:\w+\s+){0,3}?|^(?:[-*]\s+)?)"
                             r"(?:worked around|routed around|bypassed|hand-fed|got (?:past|around))\b", re.I)
 _NEG_WINDOW_RE = re.compile(r"\b(?:\w+n't|not|no|never)\b", re.I)
 _NEG_PHRASE_RE = re.compile(

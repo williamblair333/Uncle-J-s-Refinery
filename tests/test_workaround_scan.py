@@ -225,6 +225,8 @@ def test_hook_script_fails_open_and_emits_json(tmp_path):
     "The villain refused to become a lich, and became that instead.",
     "- If a guard hook flags a redirect as a file write, split the command into smaller steps instead of bypassing it.",
     "My symlink bypassed the tools venv, and I missed the module.",
+    "The guard blocks the call instead, i.e. it refuses silently.",
+    "The guard blocked it, and I haven't worked around it.",
 ])
 def test_v3_no_hit_on_descriptions(text):
     assert ws.find_hits_v2(text) == []

@@ -29,7 +29,7 @@ MAX_PROMPT = 3000          # longer prompts are pastes (transcripts, docs), not 
 # Doc-first needs a real file name: a bare "HANDOFF:" or "ROADMAP" in pasted text followed by a
 # later "review" is a quote, not an ask. "for review" / "under review" is the noun, not the ask.
 _VERB = (r"(?<!\bfor )(?<!\bunder )(?<!\bfuture )\b(?:review|analy[sz]e|evaluate|assess|critique|audit"
-         r"|look\s+over|go\s+over|thoughts\s+on)\b(?![-./])"   # not "audit-baselines.md"
+         r"|look\s+over|go\s+over|thoughts\s+on)\b(?![-/]|\.\w)"   # not "audit-baselines.md"
          r"(?!\s+(?:runner|budget|gate|mode|quota|folder|or)\b)")   # "the review runner": a noun
 _DOC = r"(?:\b(?:handoff|plan|proposal|design|spec|prd|brief|roadmap)\b|[\w-]\.(?:md|txt)\b)"
 _PATH = r"[\w-]\.(?:md|txt)\b"
@@ -37,8 +37,7 @@ _PATH = r"[\w-]\.(?:md|txt)\b"
 # path matched nothing (2026-12-21, found when pytest-xdist made tmp_path longer).
 _LONG_PATH = rf"/\S{{0,400}}{_PATH}"
 PLAN_REVIEW = re.compile(rf"{_VERB}.{{0,80}}?(?:{_DOC}|{_LONG_PATH})|{_PATH}.{{0,160}}?{_VERB}", re.I | re.S)
-HANDOFF_REVIEW = re.compile(r"(?=.*?(?:\bhandoff\b|\b(?:status|todo|notes)\.md\b))" + PLAN_REVIEW.pattern,
-                            re.I | re.S)
+HANDOFF_NAMED = re.compile(r"\bhandoff\b|\b(?:status|todo|notes)\.md\b", re.I)
 
 # (skill, pattern, why). The wording comes from each skill's description in SKILL.md.
 ROUTES = [
@@ -222,7 +221,7 @@ PASTED = re.compile(r"<pasted_content\b[^>]*>.*?(?:</pasted_content\b[^>]*>|\Z)"
 
 def is_from_bill(prompt: str) -> bool:
     """Harness messages also arrive as prompts; their text is agent output, not William's ask."""
-    head = prompt.lstrip()[:400]
+    head = PASTED.sub(" ", prompt).lstrip()[:400]   # a pasted notification isn't one
     if WORKER_BRIEF.match(head):
         return False
     return not (head.startswith(("<task-notification", "<command-", "<local-command",
@@ -276,7 +275,7 @@ def route(prompt: str, cwd: str | None = None) -> list[tuple[str, str]]:
     seen = {s for s, _ in hits}
     if PLAN_REVIEW.search(text):
         extra = list(PLAN_SET)
-        if HANDOFF_REVIEW.search(text):
+        if HANDOFF_NAMED.search(text):
             extra.insert(0, ("verify-handoff-claims", "a handoff whose claims may be stale"))
         doc = doc_text(text, cwd)
         extra += [(s, why) for s, rx, why in DOC_ROUTES if doc and rx.search(doc)]

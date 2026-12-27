@@ -314,3 +314,16 @@ def test_williams_words_around_a_paste_still_route():
     assert "referee" in [s for s, _ in sr.route(text, "/")]
     text = "<pasted_content id=\"a\">x</pasted_content id=\"a\"> get a second opinion"
     assert "referee" in [s for s, _ in sr.route(text, "/")]
+
+
+# Found by an outside review of the 2026-12-27 change.
+def test_doc_first_review_with_a_full_stop_routes_without_the_handoff_skill():
+    for text in ("Check docs/plan.md and please review.", "Check docs/plan.md and please review"):
+        named = [s for s, _ in sr.route(text, "/")]
+        assert "referee" in named and "verify-handoff-claims" not in named
+
+
+def test_a_pasted_notification_does_not_hide_williams_question():
+    text = ("<pasted_content><task-notification>job failed</task-notification></pasted_content> "
+            "Why is this failing?")
+    assert [s for s, _ in sr.route(text, "/")] == ["occams-razor"]
