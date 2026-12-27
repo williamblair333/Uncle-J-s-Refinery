@@ -125,19 +125,16 @@ if echo "$CHANGED" | grep -qE '\.md$'; then
     fi
 fi
 
-# Code = anything under scripts/, hooks/, lib/, features/, or a source/config
-# extension anywhere.
-CODE_RE='^(scripts|hooks|lib|features)/|\.(py|sh|bash|ps1|ts|tsx|js|mjs|cjs|json|toml|ya?ml)$'
-if echo "$CHANGED" | grep -qE "$CODE_RE"; then
-    REINDEX="$PROJ_ROOT/scripts/jcodemunch-reindex.sh"
-    if [[ -f "$REINDEX" ]]; then
-        log "post-merge: code files changed — re-indexing jcodemunch..."
-        bash "$REINDEX" >> "$LOG" 2>&1 && \
-            log "post-merge: jcodemunch re-index complete" || \
-            log "post-merge: jcodemunch re-index failed (non-fatal)"
-    else
-        log "post-merge: code files changed but $REINDEX is missing — index left stale"
-    fi
+# Code index: after every pull, docs-only ones too. The health check compares the index's commit stamp with
+# HEAD, so skipping these made it report a stale index that wasn't (2026-12-27). Incremental, about 4 s.
+REINDEX="$PROJ_ROOT/scripts/jcodemunch-reindex.sh"
+if [[ -f "$REINDEX" ]]; then
+    log "post-merge: re-indexing jcodemunch..."
+    bash "$REINDEX" >> "$LOG" 2>&1 && \
+        log "post-merge: jcodemunch re-index complete" || \
+        log "post-merge: jcodemunch re-index failed (non-fatal)"
+else
+    log "post-merge: $REINDEX is missing — index left stale"
 fi
 
 # ------------------------------------------------------------------
