@@ -364,3 +364,39 @@ def test_every_expected_doc_exists(target):
 def test_paraphrase_tracks_cannot_be_seeded_over(repo, target):
     with pytest.raises(SystemExit):
         bench.main(["seed", "--target", target], root=repo)
+
+
+def _memory_run(repo, home, monkeypatch, commands, names, kept):
+    monkeypatch.setenv("HOME", str(home))
+    store = home / ".uncle-j-memory/memory"
+    store.mkdir(parents=True)
+    for name in kept:
+        (store / name).write_text("x")
+    bench.write_json(bench.probe_path(repo, "memory"), [
+        {"id": f"memory-{i:03}", "phrase": "Hit the private phrase" if name == "one.md" else "Miss the private phrase",
+         "expect": [name]} for i, name in enumerate(names, 1)])
+    return bench.main(["run", "--target", "memory", "--update-baseline"], root=repo, commands=commands)
+
+
+def test_a_probe_whose_file_left_the_store_is_left_out_and_named(repo, tmp_path, monkeypatch, fake_server, capsys):
+    names = ["one.md", "two.md", "three.md", "private-session.md"]
+    assert _memory_run(repo, tmp_path / "home", monkeypatch, fake_server, names, names[:3]) == 0
+    out = capsys.readouterr().out
+    assert "memory: probes=3 hits=1 recall@5=33.33%" in out
+    assert "memory: missed IDs: memory-002, memory-003\n" in out
+    assert "memory: left out, file no longer in the store: memory-004" in out
+    assert "private" not in out
+
+
+def test_many_files_gone_is_a_failure_not_a_better_score(repo, tmp_path, monkeypatch, fake_server, capsys):
+    names = ["one.md", "two.md", "three.md", "four.md"]
+    assert _memory_run(repo, tmp_path / "home", monkeypatch, fake_server, names, names[:2]) == 2
+    captured = capsys.readouterr()
+    assert "2 of 4 probes point at files that left the memory store" in captured.err
+    assert "recall@5" not in captured.out
+
+
+def test_no_store_leaves_nothing_out(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    probes = [{"id": "memory-001", "phrase": "x", "expect": ["one.md"]}]
+    assert bench.split_gone("memory", probes) == (probes, [])
