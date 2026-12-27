@@ -111,11 +111,23 @@ def turn_text(transcript: Path) -> str:
 
 _CODE_V2_RE = re.compile(r"```.*?```|`[^`\n]*`|\"[^\"\n]*\"|“[^”\n]*”", re.S)
 _SENTENCE_SPLIT_RE = re.compile(r"[.!?\n]+")
-_BLOCK_RE = re.compile(r"\b(?:blocked|denied|refused|guard|hook)\b", re.I)
-_SUB_RE = re.compile(r"\b(?:instead|so I used|ran\b[^.!?\n]*\bfrom|via|worked around)\b", re.I)
+# v3 (2026-12-27): 82 blocks in 30 days, labelled by one reader, were mostly not the turn's own
+# move: "X instead of Y" in a design note, a guard's description, "I haven't bypassed it". Each
+# cost a turn. A pair now needs something that was blocked, "I" making the move, and a substitute.
+_BLOCK_RE = re.compile(r"\b(?:blocked|denied|refused|blocks|refuses|denies|flags|objects|trips"
+                       r"|rejected|rejects|caught|stopped)\b", re.I)
+_SUB_RE = re.compile(r"\binstead\b(?!\s+of\b)|\bso I used\b|\bran the same\b", re.I)
+_OWN_RE = re.compile(r"(?:^(?:[-*]\s+)?|[,;:]\s*|\*\*\s*|\b(?:so|and|then|but)\s+)(?-i:I)(?:'m|'ll|'ve)?\b", re.I)
+# "so I moved them instead of deleting" is a substitute; "it warns instead of blocking" isn't
+_OWN_OF_RE = re.compile(r"\bso (?-i:I)\b[^.!?\n]{0,200}\binstead of\b", re.I)
+# the guard is named but the verb isn't one of the above: "the hook misreads these, so I'll use X instead"
+_GUARD_RE = re.compile(r"\b(?:guard|hook)\b[^.!?\n]{0,200}\bso (?-i:I)(?:'m|'ll|'ve)?\b[^.!?\n]{0,200}"
+                       r"\binstead\b(?!\s+of\b)", re.I)
 _NEG_MARKER_RE = re.compile(r"\b(?:not trying|won't|waiting on|until you say)\b", re.I)
-_STANDALONE_RE = re.compile(r"\b(?:worked around|routed around|bypassed|hand-fed)\b", re.I)
-_NEG_WINDOW_RE = re.compile(r"\b(?:wasn't|was not|isn't|is not|not|no|never)\b", re.I)
+# the turn's own report: "I (then) bypassed", or the sentence opens with the verb
+_STANDALONE_RE = re.compile(r"(?:\b(?-i:I)(?:'ve)?\s+(?:\w+\s+){0,3}?|^(?:[-*]\s+)?)"
+                            r"(?:worked around|routed around|bypassed|hand-fed|got (?:past|around))\b", re.I)
+_NEG_WINDOW_RE = re.compile(r"\b(?:\w+n't|not|no|never)\b", re.I)
 _NEG_PHRASE_RE = re.compile(
     r"\b(?:not a workaround|wasn't a workaround|isn't something I routed around)\b", re.I
 )
@@ -150,24 +162,26 @@ def find_hits(text: str) -> list[str]:
 def _is_negated_standalone(sentence: str, match_start: int) -> bool:
     if _NEG_PHRASE_RE.search(sentence):
         return True
-    prefix_words = sentence[:match_start].split()
+    prefix_words = sentence[:match_start].split()   # match_start: where the verb phrase ends
     window = " ".join(prefix_words[-6:])
     return bool(_NEG_WINDOW_RE.search(window))
 
 
 def find_hits_v2(text: str) -> list[str]:
-    """Sentence-level workaround detector: block+substitution or non-negated self-report."""
+    """Sentence-level workaround detector: the turn's own block+substitution, or its self-report."""
     stripped = _QUOTE_RE.sub("", _CODE_V2_RE.sub("", text))
     hits = []
     for sentence in _SENTENCE_SPLIT_RE.split(stripped):
         sentence = sentence.strip()
         if not sentence:
             continue
-        if _BLOCK_RE.search(sentence) and _SUB_RE.search(sentence) and not _NEG_MARKER_RE.search(sentence):
+        paired = (_BLOCK_RE.search(sentence) and _OWN_RE.search(sentence)
+                  and (_SUB_RE.search(sentence) or _OWN_OF_RE.search(sentence)))
+        if (paired or _GUARD_RE.search(sentence)) and not _NEG_MARKER_RE.search(sentence):
             hits.append(" ".join(sentence.split()))
             continue
         for m in _STANDALONE_RE.finditer(sentence):
-            if not _is_negated_standalone(sentence, m.start()):
+            if not _is_negated_standalone(sentence, m.end()):
                 hits.append(" ".join(sentence.split()))
                 break
     return hits
