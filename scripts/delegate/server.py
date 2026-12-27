@@ -266,6 +266,11 @@ def local_only_block(cwd: str, prompt: str = "", roots: list[Path] | None = None
     return None
 
 
+# What a log line may say about the kind of work: a made-up task could hold prompt text.
+# The last five, with code and review, are the kinds `just delegate-plan` counts verdicts by.
+_TASK_LABELS = {"light", "code", "hard", "review", "extract", "classify", "lookup", "reason"}
+
+
 def _log(backend: str, model: str | None, started: float, out: dict, cwd: str | None = None,
          task: str | None = None) -> None:
     out["call_id"] = uuid.uuid4().hex[:12]
@@ -276,7 +281,7 @@ def _log(backend: str, model: str | None, started: float, out: dict, cwd: str | 
     rec = {"ts": round(time.time(), 1), "backend": backend, "model": model,
            "project": project, "call_id": out["call_id"],
            "seconds": round(time.time() - started, 1), "ok": bool(out.get("ok"))}
-    if backend in ("agy", "codex"):
+    if backend in ("agy", "codex", "heretic"):
         rec["task"] = task
     if not out.get("ok"):
         rec["error"] = str(out.get("error", ""))[:200]
@@ -711,7 +716,7 @@ def run_agy(prompt: str, cwd: str | None = None, model: str | None = None,
         local = {"local:heretic": _heretic_raw, "local:ask_local": run_ask_local}
     refused = _refused(cwd, prompt)
     routing = load_routing()
-    log_task = task if task in {*routing["tiers"], "review"} else None   # a made-up task could hold prompt text
+    log_task = task if task in {*routing["tiers"], *_TASK_LABELS} else None
     if problems := brief_lint.lint(prompt, cwd):
         # agy would hit these denials mid-run and burn quota (2 failed jobs, 11-01); say so now
         out = {"ok": False, "error": "brief_lint", "problems": problems,
@@ -1234,7 +1239,7 @@ def run_codex(prompt: str, cwd: str | None = None, model: str | None = None,
                               "its backup in overwrote_uncommitted before restoring anything")
         elif dest:
             shutil.rmtree(dest, ignore_errors=True)
-    log_task = task if task in {*load_routing()["tiers"], "review"} else None   # same rule as run_agy
+    log_task = task if task in {*load_routing()["tiers"], *_TASK_LABELS} else None
     _log("codex", label, started, out, cwd=cwd, task=log_task)
     return out
 
@@ -1257,13 +1262,13 @@ def _with_files(prompt: str, files: list[str]) -> tuple[str, dict | None]:
 
 
 def run_heretic(prompt: str, system: str | None = None, think: bool = False, cwd: str | None = None,
-                files: list[str] | None = None) -> dict:
+                files: list[str] | None = None, task: str | None = None) -> dict:
     started = time.time()
     err = None
     if files:
         prompt, err = _with_files(prompt, files)
     out = err or _heretic_raw(prompt, system, think)
-    _log("heretic", "heretic", started, out, cwd=cwd)
+    _log("heretic", "heretic", started, out, cwd=cwd, task=task if task in _TASK_LABELS else None)
     return out
 
 
@@ -1474,18 +1479,19 @@ def build_server():
         directories. A spent usage limit is remembered and skipped until reset (default 1 h).
         branch selects or creates a local branch before launch when the worktree is clean,
         or uses the current branch as-is. sandbox_blocked lists reported sandbox blocks.
-        task (light, code, hard or review) only labels the call in the log, so results can be
-        compared by kind of work; it doesn't pick a model."""
+        task (light, code, hard, review, or a `just delegate-plan` kind) only labels the call in
+        the log, so results can be compared by kind of work; it doesn't pick a model."""
         return await _agy_tool(ctx, run_codex, timeout, prompt, cwd, model, edits=edits,
                                branch=branch, task=task, lock=_CODEX_LOCK, label="codex")
 
     @mcp.tool(name="ask_heretic")
     def _heretic(prompt: str, system: str | None = None, think: bool = False,
-                 files: list[str] | None = None) -> dict:
+                 files: list[str] | None = None, task: str | None = None) -> dict:
         """Ask the local Heretic model. Nothing leaves this machine; use for private or
         local-only material. think=True is much slower. files: absolute paths whose text goes
-        in front of the prompt, so you don't paste it; `just delegate-plan` says what fits."""
-        return run_heretic(prompt, system, think, files=files)
+        in front of the prompt, so you don't paste it; `just delegate-plan` says what fits.
+        task (extract, classify, lookup, code, review or reason) only labels the call in the log."""
+        return run_heretic(prompt, system, think, files=files, task=task)
 
     @mcp.tool(name="ask_openai")
     def _openai(prompt: str, system: str | None = None, model: str | None = None,

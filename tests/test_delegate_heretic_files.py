@@ -1,5 +1,6 @@
 """ask_heretic(files=...): file text joins the prompt; bad paths are refused before any model call."""
 import importlib.util
+import json
 from pathlib import Path
 
 import pytest
@@ -93,3 +94,17 @@ def test_too_long_prompt_is_not_called_unreachable(monkeypatch):
     out = mod._heretic_raw("x")
     assert "too long" in out["error"] and "unreachable" not in out["error"]
     assert "start it" not in out.get("hint", "")
+
+
+@pytest.mark.parametrize("task,label", [("lookup", "lookup"), (None, None), ("the patient said", None)])
+def test_the_kind_of_work_is_logged_but_never_free_text(d, monkeypatch, tmp_path, task, label):
+    monkeypatch.undo()
+    monkeypatch.setattr(d, "_heretic_raw", lambda *a, **k: {"ok": True, "text": "x"})
+    monkeypatch.setattr(d, "LOG_PATH", tmp_path / "log.jsonl")
+    d.run_heretic("hi", task=task)
+    assert json.loads((tmp_path / "log.jsonl").read_text())["task"] == label
+
+
+def test_every_kind_the_planner_uses_can_be_logged(d):
+    from scripts import delegate_plan
+    assert set(delegate_plan.KINDS) <= d._TASK_LABELS

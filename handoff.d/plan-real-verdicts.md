@@ -5,3 +5,4 @@
 - Dropped: a log field saying the planner chose the model. Sessions ran the planner on real work about four times in three days, so it would have counted almost nothing.
 - Next: name the planner in the verifiable-task skill, with a baseline run first (skills-red-green).
 - An outside review found one gap, fixed: a verdict or call without a call_id is ignored.
+- `ask_heretic` calls had no kind of work in the log, so Heretic could never be passed over (found by the agent's review). It now takes `task`, all three helpers accept the planner's kinds as a label, and the planner prints what to pass. Heretic's older calls stay uncounted. Sessions pick the new parameter up at their next start.

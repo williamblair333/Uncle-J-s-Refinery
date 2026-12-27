@@ -195,6 +195,9 @@ def main(argv=None):
             print(f"  piece {i} of {len(p['batches'])}: {' '.join(b)}")
     if p["call"] == "ask_heretic":
         print("  It can't open files itself: pass them as files=[absolute paths].")
+    # ask_agy takes these kinds as a label only when a model is named too
+    model = f"model={p['model']}, " if p["call"] == "ask_agy" else ""
+    print(f"  Pass {model}task={a.kind}, and record your check with delegate_verdict: the next pick counts it.")
     print("  Check the answer yourself. If it fails, cut the piece smaller, or rerun with "
           f"--failed {p['model']}.")
     return 0

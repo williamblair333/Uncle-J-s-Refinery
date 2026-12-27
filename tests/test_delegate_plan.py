@@ -123,3 +123,15 @@ def test_shipped_cards_name_every_ladder_model_once_and_have_scores():
     names = [c["model"] for c in cards["ladder"]]
     assert len(names) == len(set(names))
     assert set(cards["scores"]) >= {"heretic", "codex"}
+
+
+@pytest.mark.parametrize("failed,hint", [([], "Pass task=lookup,"), (["small"], "Pass model=big, task=lookup,")])
+def test_the_pick_says_how_to_get_the_answer_counted(monkeypatch, tmp_path, capsys, failed, hint):
+    ladder = [{**CARDS["ladder"][0], "call": "ask_heretic"}, {**CARDS["ladder"][1], "call": "ask_agy"}]
+    cards = {**CARDS, "ladder": ladder, "scores": {m: {"lookup": {"2": [1, 1]}} for m in ("small", "big")}}
+    (tmp_path / "cards.json").write_text(json.dumps(cards))
+    monkeypatch.setattr(dp, "CARDS", tmp_path / "cards.json")
+    monkeypatch.setattr(dp, "CALLS", tmp_path / "none")
+    monkeypatch.setattr(dp, "VERDICTS", tmp_path / "none")
+    assert dp.main(["--kind", "lookup", *(x for m in failed for x in ("--failed", m))]) == 0
+    assert hint in capsys.readouterr().out

@@ -1586,7 +1586,7 @@ def test_codex_tool_passes_the_task(monkeypatch):
 
 def test_other_backends_log_no_task(tmp_path, monkeypatch):
     monkeypatch.setattr(d, "LOG_PATH", tmp_path / "log.jsonl")
-    d._log("heretic", "m", time.time(), {"ok": True})
+    d._log("openai", "m", time.time(), {"ok": True})
     assert "task" not in json.loads(d.LOG_PATH.read_text())
 
 
