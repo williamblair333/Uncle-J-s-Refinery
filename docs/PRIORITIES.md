@@ -56,7 +56,9 @@ framework closed on 2026-12-22 without reaching the goal, so it's scheduled here
    other settings stay unmeasured. On real calls checked by then
    (Hydrogen 21 of 25 right, Neon medium 14 of 14), two of Hydrogen's four misses were skipped
    steps: quotes that weren't word for word, and tests that passed without the fix. The other two were a wrong fix
-   and an overlooked step. So the next gain is in the check the caller runs, not in the model picked.
+   and an overlooked step. The caller's check caught all four. Asked cold for a check on such jobs, Gemini Flash named
+   the right one for each, with or without the verifiable-task skill, so the skill stays as it is. Nothing is left to
+   build here; what remains is recording a verdict after each check.
    *(research-later: XP skill, design skill and delegation, third part.)*
 4. **Local models using the Uncle J tools, Heretic first.** Give Heretic the retrieval stack
    so briefs don't have to carry everything. The long-context question is answered up to 120,000
