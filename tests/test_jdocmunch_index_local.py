@@ -222,14 +222,40 @@ def test_embeddings_of_removed_sections_do_not_count(tmp_path):
     assert embed_plan(tmp_path, 1, "1", stale=5) == "REBUILD"
 
 
-def run_script(tmp_path: Path, fastembed: bool = True, model_works: bool = True, old_file: bool = False,
+def plan_with_file(tmp_path: Path, text: str) -> list[str]:
+    """The decisions for an unchanged index of one section "a", with this embeddings file."""
+    idx, src = tmp_path / "idx", tmp_path / "root"
+    idx.mkdir()
+    src.mkdir()
+    (idx / "proj.json").write_text(json.dumps({
+        "index_version": 3, "source_root": str(src), "indexed_at": "2999-01-01T00:00:00",
+        "sections": [{"content_hash": "a"}]}))
+    (idx / "proj.embeddings.jsonl").write_text(text)
+    script = (REPO_ROOT / "scripts/jdocmunch-reindex.sh").read_text(encoding="utf-8")
+    return [line[0] for line in reindex_plan_lines(script, idx, src, "1")]
+
+
+@pytest.mark.parametrize("line", ['{"hash":"a#pv1","vector":[1]}', '{"vector": [1], "hash": "a#pv1"}', '  {"hash" : "a"}'])
+def test_other_ways_to_write_the_same_line_are_read(tmp_path, line):
+    assert plan_with_file(tmp_path, '{"_header": true}\n' + line + "\n") == ["SKIP"]
+
+
+def test_an_unreadable_embeddings_file_warns_and_is_not_rebuilt_every_night(tmp_path):
+    assert plan_with_file(tmp_path, '{"_header": true}\n{"key": "a", "vector": [1]}\n') == ["WARN", "SKIP"]
+
+
+def test_a_file_with_only_a_header_is_word_only(tmp_path):
+    assert plan_with_file(tmp_path, '{"_header": true}\n') == ["REBUILD"]
+
+
+def run_script(tmp_path: Path, fastembed: bool = True, model_works: bool = True, old_file: str = "",
                local_only: str = "") -> tuple[list[str], str]:
     """The whole script on two word-only indexes, with a stub indexer and a stand-in for fastembed.
 
     Returns the indexer's calls and the script's output."""
     home, root = tmp_path / "home", tmp_path / "stack"
     idx = home / ".doc-index" / "local"
-    idx.mkdir(parents=True)
+    idx.mkdir(parents=True, exist_ok=True)
     (root / ".venv" / "bin").mkdir(parents=True)
     (root / "scripts" / "lib").mkdir(parents=True)
     (tmp_path / "lib").mkdir()
@@ -242,7 +268,7 @@ def run_script(tmp_path: Path, fastembed: bool = True, model_works: bool = True,
             "index_version": 3, "source_root": str(tmp_path / name), "indexed_at": "2999-01-01T00:00:00",
             "sections": [{"content_hash": "a"}]}))
         if old_file:
-            (idx / f"{name}.embeddings.jsonl").write_text('{"_header": true}\n')
+            (idx / f"{name}.embeddings.jsonl").write_text(old_file)
     script = (REPO_ROOT / "scripts/jdocmunch-reindex.sh").read_text(encoding="utf-8")
     real_root = "LOCAL_ONLY_ROOTS=(\n    /opt/proj/jaredrhod/vaults/brain\n"
     assert script.count(real_root) == 1
@@ -266,7 +292,7 @@ def run_script(tmp_path: Path, fastembed: bool = True, model_works: bool = True,
     return calls.read_text().splitlines() if calls.exists() else [], done.stdout
 
 
-@pytest.mark.parametrize("old_file", [False, True])
+@pytest.mark.parametrize("old_file", ["", '{"_header": true}\n'])
 @pytest.mark.parametrize("model_works", [True, False])
 def test_rebuilds_stop_when_the_first_one_gets_no_embeddings(tmp_path, model_works, old_file):
     calls, out = run_script(tmp_path, model_works=model_works, old_file=old_file)
@@ -281,3 +307,15 @@ def test_the_script_rebuilds_nothing_without_fastembed(tmp_path):
 def test_the_script_leaves_its_local_only_roots_alone(tmp_path):
     calls, _ = run_script(tmp_path, local_only="one")
     assert len(calls) == 1 and "--name two" in calls[0]
+
+
+def test_the_log_says_why_an_index_was_not_rebuilt(tmp_path):
+    calls, out = run_script(tmp_path, old_file='{"_header": true}\n{"key": "a"}\n')
+    assert calls == []
+    assert out.count("can't read its embeddings file") == 2
+
+
+def test_the_log_says_why_a_manifest_was_skipped(tmp_path):
+    (tmp_path / "home" / ".doc-index" / "local").mkdir(parents=True)
+    (tmp_path / "home" / ".doc-index" / "local" / "torn.json").write_text("{")
+    assert "torn — manifest unreadable" in run_script(tmp_path, fastembed=False)[1]
