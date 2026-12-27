@@ -215,6 +215,28 @@ def test_foreground_bash_is_not_a_watch(checker, tmp_path):
     assert checker.decide(hook(tmp_path, [prompt(), FG_BASH, tool_result()], HANDOFF))
 
 
+def _at(entry, minute):
+    return {**entry, "timestamp": f"2026-12-26T10:{minute:02d}:00.000Z"}
+
+
+@pytest.mark.parametrize("watch, start, later, asked, blocked", [
+    (MONITOR, "Monitor started (task m1, expires in 30m)", None, 29, False),
+    (MONITOR, "Monitor started (task m1, expires in 30m)", None, 31, True),
+    (MONITOR, "Monitor started (task m1, expires in 30m)", ("m1", "[Monitor expired after 30m]"), 20, True),
+    (MONITOR, "Monitor started (task m1, expires in 30m)", ("m1", "<event>=== DONE x rc=0</event>"), 20, False),
+    (MONITOR, "PreToolUse hook error: refused", None, 5, True),
+    (tool_use("Monitor", command="tail -F william-run.log"), "Monitor started (task m1, expires in 5m)", None, 6, True),
+    (BG_BASH, "Command running in background with ID: m1.", None, 5, True),
+], ids=["live", "past-its-deadline", "expired", "event-only", "never-started", "default-five-minutes", "background-bash"])
+def test_a_monitor_from_before_the_last_prompt(checker, tmp_path, watch, start, later, asked, blocked):
+    run_file(tmp_path)
+    entries = [_at(prompt(), 0), _at(watch, 0), _at(started(start), 0)]
+    if later:
+        entries.append(_at(notice(*later), 10))
+    entries.append(_at(prompt("QF manager heartbeat"), asked))
+    assert bool(checker.decide(hook(tmp_path, entries, HANDOFF))) is blocked
+
+
 def test_watch_armed_before_last_prompt_blocks(checker, tmp_path):
     run_file(tmp_path)
     entries = [prompt("first"), MONITOR, tool_result(), prompt("second")]
@@ -376,6 +398,19 @@ def test_an_approval_watch_no_longer_counts(checker, tmp_path):
 def test_a_critical_tier_ask_needs_no_qfbg(checker, tmp_path):
     text = ASK + "\nIt is critical-tier, so the merge bot merges it after your Approve."
     assert checker.decide(hook(tmp_path, [prompt()], text)) is None
+
+
+@pytest.mark.parametrize("line, blocked", [
+    ("The merge bot does the rest.", False),
+    ("The merge bot merges it once you approve.", False),
+    ("They merge by themselves after that.", False),
+    ("It then merges by itself.", False),
+    ("It can't merge by itself.", True),
+    ("The merge bot can never merge it.", True),
+    ("It does not merge automatically.", True),
+])
+def test_an_ask_that_says_the_bot_merges(checker, tmp_path, line, blocked):
+    assert bool(checker.decide(hook(tmp_path, [prompt()], f"{ASK}\n{line}"))) is blocked
 
 
 @pytest.mark.parametrize("text", [

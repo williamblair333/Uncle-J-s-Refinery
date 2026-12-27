@@ -8,6 +8,7 @@ checks it: the final message names such a file in code, and no watch on the log 
 since William's last message -> block once with the fix.
 """
 
+from datetime import datetime
 import json
 import os
 from pathlib import Path
@@ -124,16 +125,34 @@ def _content_text(content) -> str:
     return "\n".join(parts)
 
 
+def _seconds(entry: dict) -> float | None:
+    try:
+        return datetime.fromisoformat(str(entry.get("timestamp")).replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return None
+
+
+def _still_in_time(entry: dict, timeout_ms, now: float | None) -> bool:
+    """A Monitor's own deadline (5 minutes unless set, 30 at most) hasn't passed. Unknown times count as passed."""
+    start = _seconds(entry)
+    if start is None or now is None:
+        return False
+    limit = timeout_ms if isinstance(timeout_ms, (int, float)) else 300_000
+    return 0 <= now - start < min(limit, 1_800_000) / 1000
+
+
 def _watch_armed(entries: list[dict], wanted=lambda text: LOG_NAME in text) -> bool:
     """A live Monitor or background Bash whose input `wanted` accepts (default: names the log), started after
-    William's last message.
+    William's last message. A Monitor from before it counts too while its own deadline hasn't passed: heartbeat
+    prompts look like his messages, and most stops of 12-16 to 12-26 came while a watch was running.
 
     Live (q122, 12-16 15:4x): no later notification ends its task (Monitor expired, a <status> of completed/failed/
     killed/stopped, or a TaskStop on its id). A watch whose task id can't be read still counts, as before."""
     last = max((i for i, e in enumerate(entries) if _is_williams_message(e)), default=-1)
     watches: list[dict] = []
     ended: set[str] = set()
-    for entry in entries[last + 1:]:
+    now = next((s for e in reversed(entries) if (s := _seconds(e)) is not None), None)
+    for index, entry in enumerate(entries):
         content = (entry.get("message") or {}).get("content")
         if entry.get("type") == "assistant":
             for block in content or []:
@@ -145,8 +164,11 @@ def _watch_armed(entries: list[dict], wanted=lambda text: LOG_NAME in text) -> b
                     continue
                 watch = block.get("name") == "Monitor" or (
                     block.get("name") == "Bash" and inp.get("run_in_background") is True)
+                early = index <= last
+                if early and not (block.get("name") == "Monitor" and _still_in_time(entry, inp.get("timeout_ms"), now)):
+                    continue
                 if watch and wanted(json.dumps(inp)):
-                    watches.append({"use": block.get("id"), "task": None})
+                    watches.append({"use": block.get("id"), "task": None, "early": early})
             continue
         if entry.get("type") == "user":
             for block in content if isinstance(content, list) else []:
@@ -163,7 +185,7 @@ def _watch_armed(entries: list[dict], wanted=lambda text: LOG_NAME in text) -> b
         for task, body in _NOTICE.findall(text):
             if _ENDED.search(body):
                 ended.add(task)
-    return any(w["task"] is None or w["task"] not in ended for w in watches)
+    return any(not w["early"] if w["task"] is None else w["task"] not in ended for w in watches)
 
 
 # A Gitea web approval handed to William (12-18: #796, #804, #809) must also hand him what merges it, or he has to
@@ -174,6 +196,12 @@ def _watch_armed(entries: list[dict], wanted=lambda text: LOG_NAME in text) -> b
 _PULL_LINK = re.compile(r"https?://[^\s)`>\"'\]]+/pulls/(\d+)")
 _APPROVE = re.compile(r"\bapprove\b", re.IGNORECASE)
 _CRITICAL = re.compile(r"critical[- ]tier|tier[ :]+critical", re.IGNORECASE)
+
+# The same promise in other words. "can't merge by itself" and "the merge bot can never merge it" don't match.
+_BOT_MERGES = re.compile(
+    r"\bmerge bot\s+(?:then\s+|will\s+)?(?:does the rest|merges?)\b"
+    r"|(?<!not )(?<!n't )(?<!n’t )(?<!never )\bmerges?\s+(?:by\s+(?:itself|themselves)|on\s+(?:its|their)\s+own|automatically)\b",
+    re.IGNORECASE)
 
 
 def _approval_asks(text: str) -> list[str]:
@@ -195,7 +223,7 @@ def _qfbg_given(text: str, number: str) -> bool:
 
 
 def _unwatched_approvals(text: str, entries: list[dict]) -> list[str]:
-    if _CRITICAL.search(text):
+    if _CRITICAL.search(text) or _BOT_MERGES.search(text):
         return []   # the merge bot merges a critical-tier PR once William approves its head
     return [n for n in _approval_asks(text) if not _qfbg_given(text, n)]
 
