@@ -51,7 +51,12 @@ framework closed on 2026-12-22 without reaching the goal, so it's scheduled here
    The planner now weighs these verdicts too (2026-12-26). Sessions rarely run it, though the
    verifiable-task skill names it. That costs little: the routing `ask_agy` uses by itself already
    picks models that do well on real work (code 11 of 14 right, reviews 15 of 19).
-   Next: the models not measured yet.
+   Done 2026-12-27: Gemini Flash (Hydrogen, medium) got all 28 bench questions right. Helium and Carbon got the four
+   harder reviews right too, more slowly. The bench can't tell the Gemini models apart any more, so the
+   other settings stay unmeasured. On real calls checked by then
+   (Hydrogen 21 of 25 right, Neon medium 14 of 14), two of Hydrogen's four misses were skipped
+   steps: quotes that weren't word for word, and tests that passed without the fix. The other two were a wrong fix
+   and an overlooked step. So the next gain is in the check the caller runs, not in the model picked.
    *(research-later: XP skill, design skill and delegation, third part.)*
 4. **Local models using the Uncle J tools, Heretic first.** Give Heretic the retrieval stack
    so briefs don't have to carry everything. The long-context question is answered up to 120,000
