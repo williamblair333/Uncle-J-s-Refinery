@@ -44,6 +44,8 @@ BASELINE_PATH = Path("bench/recall-baseline.json")
 BASELINE_MAX_DROP = Decimal("0.10")
 HISTORY_METRICS = {target: target.replace("-", "_") for target in TARGETS}
 DEFAULT_MAX_DROP = Decimal("0.05")
+MEMORY_STORE = Path("~/.uncle-j-memory/memory")
+MAX_GONE = Decimal("0.25")
 
 
 def probe_path(root, target):
@@ -237,6 +239,22 @@ def score_target(root, target, probes, k, commands, index_root=None):
             process.kill()
 
 
+def split_gone(target, probes):
+    """Memory probes whose file has left the store, apart from the rest.
+
+    The nightly export removes sessions that turn out to be private, so no search can find them. Many gone at once
+    is a loss, not housekeeping, and must not pass as a better score.
+    """
+    store = MEMORY_STORE.expanduser()
+    if not target.startswith("memory") or not store.is_dir():
+        return probes, []
+    kept = [probe for probe in probes if any((store / Path(name).name).is_file() for name in probe["expect"])]
+    gone = [probe["id"] for probe in probes if probe not in kept]
+    if len(gone) > MAX_GONE * len(probes):
+        raise ValueError(f"{len(gone)} of {len(probes)} probes point at files that left the memory store")
+    return kept, gone
+
+
 def compare_baseline(scores, baseline):
     missing = scores.keys() - baseline.keys()
     if missing:
@@ -336,11 +354,14 @@ def run(args, root, commands):
             probes = json.loads(probe_path(root, target).read_text(encoding="utf-8"))
             if not probes or any(not PROBE_ID.fullmatch(probe["id"]) for probe in probes):
                 raise ValueError("empty probe set or invalid probe IDs")
+            probes, gone = split_gone(target, probes)
             missed = score_target(root, target, probes, args.k, commands, index_root)
         except (OSError, ValueError, KeyError, TypeError, StopIteration,
                 subprocess.CalledProcessError) as error:
             if target.startswith("memory"):
-                print(f"{target}: could not score probes. Check the private seed file and Memweave index.",
+                # Only split_gone's own message is safe to print: others can quote a private file.
+                reason = f" ({error})" if "left the memory store" in str(error) else ""
+                print(f"{target}: could not score probes{reason}. Check the private seed file and Memweave index.",
                       file=sys.stderr)
             else:
                 print(f"{target}: could not score probes ({error})", file=sys.stderr)
@@ -351,6 +372,8 @@ def run(args, root, commands):
         scores[target] = {"recall": score, "probes": count, "date": date.today().isoformat()}
         print(f"{target}: probes={count} hits={hits} recall@{args.k}={score:.2%}")
         print(f"{target}: missed IDs: {', '.join(missed) or 'none'}")
+        if gone:
+            print(f"{target}: left out, file no longer in the store: {', '.join(gone)}")
         if LOCK_RETRIES["count"]:
             print(f"{target}: {LOCK_RETRIES['count']} search(es) retried while memweave's store was locked by a sync")
         LOCK_RETRIES["count"] = 0
@@ -398,7 +421,7 @@ def main(argv=None, *, root=ROOT, commands=None):
     seed.add_argument("--target", choices=[t for t in TARGETS if not t.endswith("-paraphrase")], required=True)
     seed.add_argument("--n", type=positive_int, default=50)
     seed.add_argument("--seed", type=int, default=20261205)
-    seed.add_argument("--corpus", type=Path, default=Path("~/.uncle-j-memory/memory"))
+    seed.add_argument("--corpus", type=Path, default=MEMORY_STORE)
     seed.add_argument("--output", type=Path, help="Override the private memory probe destination")
     score = subparsers.add_parser("run")
     score.add_argument("--target", choices=TARGETS)
