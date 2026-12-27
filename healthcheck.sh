@@ -1970,10 +1970,14 @@ check_kwin_bell() {
 # On 2026-12-21 old test runs used up every inode of a /tmp with 87% of its bytes free: no session could start a
 # command and CI failed in clean-up. The folder count runs only when /tmp is filling up, under a timeout, because
 # counting a million files is the slow part. A /tmp on the root volume is skipped: its numbers are the whole disk's.
+# A tmpfs /tmp is kept in memory. On 2026-12-27 one held 12 GB of old test folders, half its size, while swap was
+# full and the local model ran at a tenth of its speed. So it also warns from TMP_MEM_WARN_GB (8) up.
 check_tmp_space() {
     step "/tmp space"
-    local target="" inodes="" bytes="" raw rc top note=""
-    read -r target inodes bytes < <(timeout 2 df --output=target,ipcent,pcent /tmp 2>/dev/null | tail -n1)
+    local target="" inodes="" bytes="" fstype="" used="" gb=0 raw rc top note="" by="file count" unit=" files" secs=1.5
+    local -a count=(--inodes)
+    read -r target inodes bytes fstype used \
+        < <(timeout 2 df -k --output=target,ipcent,pcent,fstype,used /tmp 2>/dev/null | tail -n1)
     if [ "$target" != "/tmp" ]; then
         na "/tmp space: /tmp isn't its own volume here"
         return
@@ -1981,22 +1985,27 @@ check_tmp_space() {
     inodes="${inodes%\%}"; bytes="${bytes%\%}"
     [[ "$inodes" =~ ^[0-9]+$ ]] || inodes=0      # "-": this filesystem has no inode limit
     [[ "$bytes" =~ ^[0-9]+$ ]] || bytes=0
-    if [ "$inodes" -lt 80 ] && [ "$bytes" -lt 80 ]; then
+    [ "$fstype" = tmpfs ] && [[ "$used" =~ ^[0-9]+$ ]] && gb=$((used / 1048576))
+    if [ "$inodes" -ge 80 ] || [ "$bytes" -ge 80 ]; then
+        warn "/tmp is filling up: ${inodes}% of inodes and ${bytes}% of bytes used"
+    elif [ "$gb" -ge "${TMP_MEM_WARN_GB:-8}" ]; then
+        warn "/tmp holds $gb GB, and here it's kept in memory, so other programs can't use that memory"
+        by="size"; unit=" MB"; secs=4; count=(--block-size=1M)
+    else
         ok "/tmp: ${inodes}% of inodes and ${bytes}% of bytes used"
         return
     fi
-    warn "/tmp is filling up: ${inodes}% of inodes and ${bytes}% of bytes used"
     raw=$(find /tmp -mindepth 1 -maxdepth 1 -type d -print0 2>/dev/null \
-          | timeout 1.5 du -x --inodes -s --files0-from=- 2>/dev/null
+          | timeout "$secs" du -x "${count[@]}" -s --files0-from=- 2>/dev/null
           exit "${PIPESTATUS[1]}")   # du's own: find fails too when a folder vanishes while it lists
     rc=$?
-    top=$(sort -rn <<<"$raw" | head -n3 | awk -F'\t' 'NF > 1 { printf "%s%s (%s files)", s, $2, $1; s = ", " }')
+    top=$(sort -rn <<<"$raw" | head -n3 | awk -F'\t' -v u="$unit" 'NF > 1 { printf "%s%s (%s%s)", s, $2, $1, u; s = ", " }')
     case "$rc" in
         0) ;;
-        124) note=" (stopped counting after 1.5 s, so a larger one may be missing)" ;;
+        124) note=" (stopped counting after $secs s, so a larger one may be missing)" ;;
         *) note=" (folders this account can't read aren't counted)" ;;
     esac
-    hint "largest folders by file count: ${top:-none counted}$note"
+    hint "largest folders by $by: ${top:-none counted}$note"
 }
 
 # ----- Docker address ranges: the built-in pools hold 31 networks (advisory only) -----
