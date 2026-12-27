@@ -57,6 +57,13 @@ for the cloud models is a limit we chose, not one we measured. After a new bench
   review you'd rely on.
 - **Watch for:** it often explains when told to return only JSON. Four of its 13 right answers
   needed unwrapping, and two more were right but had no JSON at all; those count as wrong here.
+- **Long texts:** it finds planted facts anywhere in its window. On 2026-12-27 it answered 88 of 88
+  questions right, on real project notes of 4,000, 12,000, 20,000 and 28,000 tokens with 12
+  near-identical facts spread through them (single facts, one list to gather, and two that weren't
+  there). Finding is all that measured: it doesn't show that it reasons well over a long text.
+  For a longer text, start it with `HERETIC_CTX=131072 just heretic up -d`: 22 of 22 right at 60,000
+  and 120,000 tokens. The first answer took 2.5 and 4.5 minutes, later ones about 6 seconds. It leaves
+  6.3 GB of the graphics card free and Klarheit's model needs 6.9, so put it back with `just heretic up -d`.
 - **Limits:** a 32,768-token window. Most questions took 7 to 60 seconds; the two longest texts took
   3 to 6 minutes. The first question after a reboot can take over two minutes.
 - **Privacy:** nothing leaves the machine.
