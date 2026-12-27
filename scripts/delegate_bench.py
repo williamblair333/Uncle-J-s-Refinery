@@ -153,7 +153,8 @@ def score(case, reply):
     if check["type"] != "answer":
         # The last fenced block: right content inside prose the prompt told the model to leave out.
         blocks = re.findall(r"\x60{3}(?:json)?\s*\n(.*?)\x60{3}", reply, re.S | re.I)
-        if blocks and matches(check, blocks[-1]):
+        # Or the last line, when the answer stands there bare after an explanation.
+        if any(matches(check, text) for text in blocks[-1:] + reply.strip().splitlines()[-1:]):
             return "format", ""
     return "fail", ""
 

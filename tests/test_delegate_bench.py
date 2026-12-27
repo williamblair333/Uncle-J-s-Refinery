@@ -189,5 +189,9 @@ def test_right_answer_in_prose_is_format_not_fail():
     good, bad = (f"Working...\n{fence}json\n{case[k]}\n{fence}\n" for k in ("good", "bad"))
     assert bench.score(case, good)[0] == "format"
     assert bench.score(case, bad)[0] == "fail"
+    good, bad = (f"The braces balance.\n\n{case[k]}\n" for k in ("good", "bad"))
+    assert bench.score(case, good)[0] == "format"
+    assert bench.score(case, bad)[0] == "fail"
+    assert bench.score(case, f"{case['good']}\nNo, that's wrong.")[0] == "fail"
     (summary,) = bench.summarize([dict(model="m", kind="extract", level=1, outcome="format", seconds=1)])
     assert (summary["right"], summary["n"], summary["format"]) == (1, 1, 1)

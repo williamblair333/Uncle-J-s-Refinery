@@ -1,19 +1,19 @@
 # Which helper model to give which work
 
-Measured on 2026-12-23 (Claude Opus on 2026-12-24) with `just delegate-bench`: 24 questions with known answers, four for
+Measured on 2026-12-23 (Claude Opus on 2026-12-24, Neon medium and Claude Sonnet on 2026-12-26) with `just delegate-bench`: 24 questions with known answers, four for
 each kind of work. That's a small sample. A low score is a good reason not to send that work.
 A full score isn't proof, so still check what comes back. To measure again, run
 `just delegate-bench --model <name>`; `--report` shows the saved results by kind and level.
 
-| Kind of work | Codex | Heretic (local) | Gemini Flash (`gemini-4-hydrogen-medium`) | Gemini Neon (`gemini-4-neon-high`) | Claude Opus 5.5 (`claude-opus-5-5-high`, through agy) |
-|---|---|---|---|---|---|
-| Pull out fields | 4 of 4 | 2 of 4 | 1 of 1 | 1 of 1 | 1 of 1 |
-| Sort into labels | 4 of 4 | 1 of 4 | 1 of 1 | 1 of 1 | 1 of 1 |
-| Find facts in a long text | 3 of 4 | 3 of 4 | 1 of 1 | 1 of 1 | 1 of 1 |
-| Write code | 4 of 4 | 2 of 4 (both hard ones failed) | 1 of 1 | 1 of 1 | 1 of 1 |
-| Review code | 4 of 4 | 2 of 4 | 1 of 1 | 1 of 1 | 1 of 1 |
-| Reasoning | 4 of 4 | 3 of 4 | 1 of 1 | 1 of 1 | 1 of 1 |
-| **All** | **23 of 24** | **13 of 24** | **6 of 6, one hard question per kind** | **6 of 6, the same six questions** | **6 of 6, the same six questions** |
+| Kind of work | Codex | Heretic (local) | Gemini Flash (`gemini-4-hydrogen-medium`) | Gemini Neon (`gemini-4-neon-high`) | Claude Opus 5.5 (`claude-opus-5-5-high`, through agy) | Gemini Neon (`gemini-4-neon-medium`) | Claude Sonnet 5.5 (`claude-sonnet-5-5-medium`, through agy) |
+|---|---|---|---|---|---|---|---|
+| Pull out fields | 4 of 4 | 2 of 4 | 1 of 1 | 1 of 1 | 1 of 1 | 1 of 1 | 0 of 1 |
+| Sort into labels | 4 of 4 | 1 of 4 | 1 of 1 | 1 of 1 | 1 of 1 | 1 of 1 | 1 of 1 |
+| Find facts in a long text | 3 of 4 | 3 of 4 | 1 of 1 | 1 of 1 | 1 of 1 | 1 of 1 | 1 of 1 |
+| Write code | 4 of 4 | 2 of 4 (both hard ones failed) | 1 of 1 | 1 of 1 | 1 of 1 | 1 of 1 | 1 of 1 |
+| Review code | 4 of 4 | 2 of 4 | 1 of 1 | 1 of 1 | 1 of 1 | 1 of 1 | 1 of 1 |
+| Reasoning | 4 of 4 | 3 of 4 | 1 of 1 | 1 of 1 | 1 of 1 | 1 of 1 | 1 of 1 |
+| **All** | **23 of 24** | **13 of 24** | **6 of 6, one hard question per kind** | **6 of 6, the same six questions** | **6 of 6, the same six questions** | **6 of 6, the same six questions** | **5 of 6, the same six questions** |
 
 ## Let the planner pick
 
@@ -69,6 +69,14 @@ for the cloud models is a limit we chose, not one we measured. After a new bench
   and slower on four of them: the hard reasoning question took about 5 minutes against 19 seconds.
 - **Watch for, limits, privacy:** as for Gemini Flash. Both share the 12 starts an hour.
 
+## Gemini Neon, medium setting
+
+- **Send it:** the same work as Neon high. It got the same six questions right in 6 minutes
+  against 12, so try it first when Flash got something wrong and time matters.
+- **The planner doesn't pick it yet.** Six questions that every Gemini model gets right can't show
+  whether the high setting is worth its extra time on harder work.
+- **Watch for, limits, privacy:** as for Gemini Flash.
+
 ## Claude Opus 5.5 through agy
 
 - **Send it:** hard work, when Gemini got it wrong. It got the same six questions right as both
@@ -78,10 +86,19 @@ for the cloud models is a limit we chose, not one we measured. After a new bench
 - **The planner doesn't pick it yet.** `ask_agy` uses it for its "hard" tier.
 - **Limits, privacy:** as for Gemini Flash. All agy models share the 12 starts an hour.
 
+## Claude Sonnet 5.5 through agy
+
+- **Send it:** code and reasoning. It took 8 to 63 seconds each, about as long as Opus.
+- **Watch for:** it explains when told to return only JSON, in three of the three questions that
+  asked for that. Two answers were right once unwrapped. The third had the right values plus a
+  field nobody asked for, which counts as wrong. It also counted a long list by eye, and said so.
+- **The planner doesn't pick it.** Opus and both Gemini models did better on the same questions.
+- **Limits, privacy:** as for Gemini Flash.
+
 ## Not measured yet
 
-The other Gemini models (`gemini-4-neon-medium`, `gemini-4-hydrogen-high` and `-low`) and
-the other Claude models that run through agy (Sonnet 5.5, and Opus 5.5 at low and medium).
+Through agy: Gemini Carbon and Helium, the other settings of Hydrogen and Neon, Opus 5.5 at low and
+medium, and Sonnet 5.5 at low and high. `agy models` lists them.
 
 `ask_local` uses the same Heretic server on this machine (checked with `local_status`), so the
 Heretic card covers it. On a machine where it points at another model, measure that one.
