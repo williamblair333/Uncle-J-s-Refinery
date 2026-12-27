@@ -233,7 +233,8 @@ def summarize(rows):
         yield dict(model=model, kind=kind, level=level, right=right, n=n,
                    accuracy=right / n if n else None, format=counts["format"],
                    no_reply=counts["no_reply"],
-                   median_seconds=statistics.median(r["seconds"] for r in group))
+                   median_seconds=statistics.median(
+                       [r["seconds"] for r in group if r["outcome"] != "no_reply"] or [0.0]))
 
 
 def main(argv=None):
