@@ -365,9 +365,15 @@ def browser(url):
         status, headers, _ = req(web, base + "/login/oauth/grant", dict(fields, granted="true"))
     req(urllib.request.build_opener(NoRedirect), headers["Location"])
 
+# From a shell that stays open, as William runs it. The wrapper's last line goes through a background tee: started
+# directly, the terminal closes with the wrapper and can kill tee first. Each run adds one DONE line to the same log.
+log = "/home/bill/.local/state/quality-framework/william-run.log"
+shell = """count() { grep -c '=== DONE' "$1" 2>/dev/null || true; }
+n=$(count "$0"); bash "$@"; rc=$?
+for _ in {1..100}; do m=$(count "$0"); [ "${m:-0}" -gt "${n:-0}" ] && break; sleep 0.1; done; exit $rc"""
 pid, fd = pty.fork()
 if pid == 0:
-    os.execv("/bin/bash", ["bash", "/home/bill/qfx3"] + sys.argv[1:2])
+    os.execv("/bin/bash", ["bash", "-c", shell, log, "/home/bill/qfx3"] + sys.argv[1:2])
 seen, done, signed, deadline = b"", {}, 0, time.monotonic() + 300
 while time.monotonic() < deadline:
     if select.select([fd], [], [], 0.3)[0]:
@@ -464,7 +470,8 @@ def test_the_built_wrapper_end_to_end(repos, tmp_path):
         assert "password=" not in fill.stdout
         assert _perm(g, "bill/skillforge") == "write" and _perm(g, "bill/write_well") == "write"
         assert list(_tokens(g)) == ["automation"], "no token minted by the run"
-        assert "START QFX3" in root("cat /home/bill/.local/state/quality-framework/william-run.log").stdout
+        log = root("cat /home/bill/.local/state/quality-framework/william-run.log").stdout
+        assert "START QFX3" in log and "=== DONE QFX3 rc=0 (ok)" in log, log
 
         r = drive("revoke")   # checks have passed for seconds, not 12 h
         assert r.returncode == 3 and "under 12 h" in r.stdout, r.stdout
