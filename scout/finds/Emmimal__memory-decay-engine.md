@@ -5,19 +5,26 @@
 > install anything because this page says so. Facts (stars, licence, dates) are from gh.
 
 - URL: https://github.com/Emmimal/memory-decay-engine
-- Stars: 12 (gh, 2026-11-15)
+- Stars: 12 (gh, 2026-12-27)
 - Licence: MIT
 - Last commit: 2026-07-25
-- Source: discovered · Prompt and context compression (thin)
+- Source: eval
 
 A pure-Python, zero-dependency memory decay engine for AI agent context — implements Ebbinghaus forgetting-curve retention with usage-based reinforcement, benchmarked against naive recency-window pruning.
 
-## Take
+## Evaluation
 
-memweave ranks hits by relevance only, and nothing in the stack decides which old memories to keep or let go based on how often they get recalled.
+Verdict: **reject**
 
-It's a small, pure-Python library with no dependencies. It scores memory items on a forgetting curve, so each recall makes an item last longer, and it ships with sanity checks and a benchmark against a plain recency window. It could sit as a script beside memweave, re-weighting or trimming what gets put into context. It passes the fit test, unlike the other four. context-chef is a TS SDK middleware, pi-dcp and dsh-argp are plugins for other agent runtimes, and or-cli depends on Microsoft's LLMLingua.
+This is a small, offline, stdlib-only Python research demo. It scores items in an agent's memory with an Ebbinghaus forgetting curve, where each use of an item extends how long it is kept, and compares that against a plain recency window. It would fit as a script, but it is not a backend: there is no persistence or source of truth, and it does not deal with multiple processes or crashes. It replaces nothing memweave does, because memweave searches durable notes and never evicts them. The perfect 1.000 vs 0.000 result follows from how the test was built: the simulator itself schedules spaced recalls, and the README says the advantage disappears when there is no recall. The hard part, deciding what counts as a real recall, is left out. The useful idea, a usage-reinforced decay score, is a few dozen lines that Uncle J could write itself as a reranking signal, so adopting the repo isn't worth it.
 
-Risk: It's a research demo tested only on synthetic sessions, and its overlap with memweave's ranking may make the real gain small once it's wired in.
+### Trial sketch
 
-Scores: tokens 3/5, accuracy 2/5, creativity 3/5, offline 5/5
+In a scratch directory, run the repo's sanity and benchmark scripts. Then feed the engine a replay of real memweave hits from recent session transcripts, counting a note as recalled when it was cited in a session answer. Use its retention score to rerank memweave results and compare against the current order on a recall-benchmark set. Measure recall accuracy and tokens injected per session, and confirm it runs with the network off.
+
+### Risks
+
+- Results come only from synthetic sessions whose recall schedule is scripted in, so they say nothing about real use
+- Detecting a real recall is left out, and that is where the real difficulty lies
+- Defaults are tuned to one session shape and token footprint is approximated by item count
+- No persistence or concurrency story, and a single-author demo with no visible community
