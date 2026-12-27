@@ -150,6 +150,7 @@ fi
 #   REINDEX <name> <source_root> <reason>
 #   SKIP    <name> <source_root> <reason>
 #   SCHEMA  <name> <source_root> <reason>
+#   WARN    <name> <source_root> <reason>   (extra line, beside the repo's own decision)
 #   REBUILD <name> <source_root> <reason>   (as REINDEX, but from scratch, to embed every section)
 # Decision logic lives here (rather than in bash) so the JSON parsing and the
 # mtime walk stay readable.
@@ -157,7 +158,7 @@ plan() {
     local can_embed=0
     "$PY" -c 'import importlib.util, sys; sys.exit(importlib.util.find_spec("fastembed") is None)' && can_embed=1
     "$PY" - "$IDX" "$EXPECTED_INDEX_VERSION" "$can_embed" ${LOCAL_ONLY_ROOTS[@]+"${LOCAL_ONLY_ROOTS[@]}"} <<'PY_EOF'
-import datetime, json, os, pathlib, subprocess, sys
+import datetime, json, os, pathlib, re, subprocess, sys
 
 idx = pathlib.Path(sys.argv[1])
 expected_version = int(sys.argv[2])
@@ -174,7 +175,8 @@ SIDECARS = (".related.json", ".terms.json", ".boilerplate.json", ".duplicates.js
 
 
 def emit(verdict, name, root, reason):
-    print(f"{verdict}\t{name}\t{root}\t{reason}")
+    # bash's read takes two tabs in a row as one, so an empty root would swallow the reason.
+    print(f"{verdict}\t{name}\t{root or '-'}\t{reason}")
 
 
 # realpath(source_root) -> [manifest names]. Populated as manifests are read;
@@ -199,17 +201,25 @@ def exclusions_changed(root, data):
     return bool(wanted) and wanted != set(data.get("corpus_shape_patterns") or [])
 
 
+HASH = re.compile(r'"hash"\s*:\s*"([^"#]+)')
+
+
 def word_only(name, data):
     """True when fewer than half of the index's different sections have an embedding."""
     wanted = {s.get("content_hash") for s in data.get("sections") or []} - {None, ""}
-    have = set()
+    have, lines = set(), 0
     try:
         with open(idx / f"{name}.embeddings.jsonl", encoding="utf-8") as fh:
-            for line in fh:  # a line is {"hash": "<content hash>#<version>", "vector": [...]}; the start is enough
-                if line.startswith('{"hash": "'):
-                    have.add(line[10:200].split('"')[0].split("#")[0])
+            for line in fh:  # {"hash": "<content hash>#<version>", "vector": [...]}, after one header line
+                lines += 1
+                if found := HASH.search(line):
+                    have.add(found[1])
     except OSError:
         pass
+    if lines > 1 and not have:
+        # A rebuild would write the same unreadable file, tonight and every night after.
+        emit("WARN", name, "", "can't read its embeddings file, so not rebuilt: did jdocmunch change the format?")
+        return False
     return len(wanted & have) * 2 < len(wanted)
 
 
@@ -419,6 +429,9 @@ while IFS=$'\t' read -r verdict name root reason; do
         SCHEMA)
             log "SCHEMA  $name — $reason"
             schema_error=1
+            ;;
+        WARN)
+            log "WARN    $name — $reason"
             ;;
         SKIP)
             log "skip    $name — $reason"
