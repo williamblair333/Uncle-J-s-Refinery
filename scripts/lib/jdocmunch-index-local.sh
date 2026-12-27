@@ -1,5 +1,6 @@
 # shellcheck shell=bash
-# run_index_local ROOT NAME — one repo's jdocmunch index refresh, through the CLI.
+# run_index_local ROOT NAME [rebuild] — one repo's jdocmunch index refresh, through the CLI.
+# With "rebuild" every file is parsed and embedded again; a local-only root ignores it.
 #
 # Sourced by scripts/jdocmunch-reindex.sh, and by tests/test_jdocmunch_index_local.py
 # with a stub CLI. The caller defines: JDOCMUNCH (the jdocmunch-mcp binary), PY (a
@@ -31,7 +32,7 @@
 # credential-bearing files out of both the corpus and the cached raw mirror under
 # ~/.doc-index. Do not remove them along with anything else.
 run_index_local() {
-    local root=$1 name=$2
+    local root=$1 name=$2 rebuild=${3:-}
     local local_only=0 extra_ignore="" pattern out rc
 
     # See LOCAL_ONLY_ROOTS in jdocmunch-reindex.sh for why these are forced off
@@ -55,6 +56,7 @@ run_index_local() {
             "$(printf '%s' "$extra_ignore" | paste -sd'|' -)" >>"$LOG"
     else
         printf 'mode: default (summaries/embeddings per environment) — %s\n' "$name" >>"$LOG"
+        [[ "$rebuild" == rebuild ]] && cli_args+=(--rebuild)
         # A repo can list what its docs index leaves out. Without the file the indexer keeps
         # the patterns stored in the index.
         if [[ -f "$root/config/docs-index-ignore.txt" ]]; then

@@ -702,6 +702,10 @@ tools can answer structurally.
   reads as "this corpus legitimately has none" — the jdoc#107/#109 data-loss shape. So a failed
   embed leaves stale-but-real vectors in place: read a weak semantic channel as `degraded`, not as
   evidence the corpus is unembedded.
+- **An index from before `fastembed` was installed stays word-only until it is rebuilt.** An ordinary
+  update embeds only the files that changed. `scripts/jdocmunch-reindex.sh` (01:30) rebuilds such an
+  index once, except local-only roots. By hand: `jdocmunch-mcp index-local --path DIR --name NAME
+  --rebuild`, in a shell, as a large folder takes longer than an MCP client waits.
 - **FastEmbed is a provider now, and merely INSTALLING it changes the default** (#127, v1.138.0,
   verified against installed 1.143.0 at `embeddings/provider.py:410,440,694,784-808`).
   `JDOCMUNCH_EMBEDDING_PROVIDER` accepts `fastembed` / `fast-embed` / `onnx`, and with nothing

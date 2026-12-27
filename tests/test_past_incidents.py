@@ -43,9 +43,9 @@ def test_install_guardrails_defines_every_helper_it_calls():
 
 # 2. HANDOFF "2026-08-08 — fix: jdocmunch-reindex .summary.json sidecar": the nightly doc reindex treated the
 #    <name>.summary.json sidecar that index_local writes as a repo manifest and failed with KeyError 'owner'.
-def reindex_plan_lines(script_text, idx, src):
+def reindex_plan_lines(script_text, idx, src, *more_args):
     body = re.search(r"^plan\(\) \{\n.*?<<'PY_EOF'\n(.*?)^PY_EOF\n", script_text, re.S | re.M).group(1)
-    out = subprocess.run(["python3", "-c", body, str(idx), "3"], capture_output=True, text=True, timeout=60)
+    out = subprocess.run(["python3", "-c", body, str(idx), "3", *more_args], capture_output=True, text=True, timeout=60)
     assert out.returncode == 0, out.stderr
     return [line.split("\t") for line in out.stdout.splitlines() if line.strip()]
 

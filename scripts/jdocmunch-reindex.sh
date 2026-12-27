@@ -10,6 +10,8 @@
 #   * git source root      -> current HEAD vs the manifest's recorded head_sha
 #   * non-git source root  -> newest file mtime in the tree vs manifest indexed_at
 #   * either               -> config/docs-index-ignore.txt vs the patterns the index was built with
+#   * either, and fastembed is installed -> an index mostly without embeddings is rebuilt: an
+#     ordinary update embeds only changed files, so an older index would stay word-only
 #
 # A repo whose source root has vanished is skipped, not fatal — one relocated
 # project must not stop the other eight from refreshing.
@@ -132,7 +134,8 @@ if ! mkdir "$LOCK" 2>/dev/null; then
     log "ERROR: cannot create lock dir $LOCK (disk full or TMPDIR not writable)"
     exit 1
 fi
-trap 'rmdir "$LOCK" 2>/dev/null || true' EXIT
+started="$(mktemp "${TMPDIR:-/tmp}/jdoc-rebuild-start.XXXXXX")"
+trap 'rm -f -- "$started"; rmdir "$LOCK" 2>/dev/null || true' EXIT
 
 if [[ ! -x "$JDOCMUNCH" ]]; then
     log "ERROR: jdocmunch-mcp not found at $JDOCMUNCH"
@@ -147,14 +150,20 @@ fi
 #   REINDEX <name> <source_root> <reason>
 #   SKIP    <name> <source_root> <reason>
 #   SCHEMA  <name> <source_root> <reason>
+#   REBUILD <name> <source_root> <reason>   (as REINDEX, but from scratch, to embed every section)
 # Decision logic lives here (rather than in bash) so the JSON parsing and the
 # mtime walk stay readable.
 plan() {
-    "$PY" - "$IDX" "$EXPECTED_INDEX_VERSION" <<'PY_EOF'
+    local can_embed=0
+    "$PY" -c 'import importlib.util, sys; sys.exit(importlib.util.find_spec("fastembed") is None)' && can_embed=1
+    "$PY" - "$IDX" "$EXPECTED_INDEX_VERSION" "$can_embed" ${LOCAL_ONLY_ROOTS[@]+"${LOCAL_ONLY_ROOTS[@]}"} <<'PY_EOF'
 import datetime, json, os, pathlib, subprocess, sys
 
 idx = pathlib.Path(sys.argv[1])
 expected_version = int(sys.argv[2])
+can_embed = sys.argv[3:4] == ["1"]
+# These keep --embeddings off, so they would look word-only every night.
+local_only = {os.path.realpath(root) for root in sys.argv[4:]}
 
 # Sidecar files share the <name>.*.json shape; only <name>.json is the manifest.
 # .summary.json is written by index_local itself alongside the manifest (same
@@ -188,6 +197,20 @@ def exclusions_changed(root, data):
     wanted = {line for line in lines if line and not line.startswith("#")}
     # The indexer keeps its stored patterns when it is given none, so an empty list changes nothing.
     return bool(wanted) and wanted != set(data.get("corpus_shape_patterns") or [])
+
+
+def word_only(name, data):
+    """True when fewer than half of the index's different sections have an embedding."""
+    wanted = {s.get("content_hash") for s in data.get("sections") or []} - {None, ""}
+    have = set()
+    try:
+        with open(idx / f"{name}.embeddings.jsonl", encoding="utf-8") as fh:
+            for line in fh:  # a line is {"hash": "<content hash>#<version>", "vector": [...]}; the start is enough
+                if line.startswith('{"hash": "'):
+                    have.add(line[10:200].split('"')[0].split("#")[0])
+    except OSError:
+        pass
+    return len(wanted & have) * 2 < len(wanted)
 
 
 def newest_mtime(root):
@@ -242,6 +265,10 @@ for manifest in sorted(idx.glob("*.json")):
 
     if exclusions_changed(root, data):
         emit("REINDEX", name, root, "config/docs-index-ignore.txt changed")
+        continue
+
+    if can_embed and os.path.realpath(root) not in local_only and word_only(name, data):
+        emit("REBUILD", name, root, "word-only index, and fastembed is installed")
         continue
 
     # git root -> compare HEAD against the recorded sha
@@ -382,6 +409,9 @@ skipped=0
 drifted=0
 # Manifests sharing one source root. Reported, never acted on — see the DUP case.
 duplicates=0
+# Set when a rebuild left an index without embeddings (no model, no network): the
+# rest of this run then does ordinary updates, and the next run tries again.
+embed_failed=0
 
 while IFS=$'\t' read -r verdict name root reason; do
     [[ -z "$verdict" ]] && continue
@@ -403,16 +433,24 @@ while IFS=$'\t' read -r verdict name root reason; do
             log "WARN    duplicate source root $root — manifests: $name ($reason)"
             duplicates=$((duplicates + 1))
             ;;
-        REINDEX)
+        REINDEX|REBUILD)
             drifted=$((drifted + 1))
+            rebuild=""
+            [[ "$verdict" == REBUILD && "$embed_failed" -eq 0 ]] && rebuild=rebuild
             if repo_locked "$name"; then
                 log "skip    $name — index lock held by another process"
                 skipped=$((skipped + 1))
                 continue
             fi
-            log "reindex $name — $reason"
-            if run_index_local "$root" "$name"; then
+            log "${rebuild:-reindex} $name — $reason"
+            touch "$started"
+            if run_index_local "$root" "$name" $rebuild; then
                 reindexed=$((reindexed + 1))
+                # Without a model the old file, if there is one, is left as it was.
+                if [[ -n "$rebuild" && ! "$IDX/$name.embeddings.jsonl" -nt "$started" ]]; then
+                    embed_failed=1
+                    log "WARN    $name — rebuilt, but without embeddings; no more rebuilds in this run"
+                fi
             else
                 log "ERROR   $name — index-local failed (see above)"
                 failed=$((failed + 1))

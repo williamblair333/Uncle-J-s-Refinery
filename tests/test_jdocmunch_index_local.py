@@ -11,6 +11,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 from tests.test_past_incidents import reindex_plan_lines
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -30,11 +32,11 @@ canonical_root() { printf '%s' "${1%/}"; }
 is_local_only() { [[ "$LOCAL_ONLY" == 1 ]]; }
 declare -A LOCAL_ONLY_IGNORE=( ["$ROOT"]=$'secret/a.md\nsecret dir/b.md' )
 source "$6"
-run_index_local "$ROOT" probe
+run_index_local "$ROOT" probe ${7:-}
 """
 
 
-def run(tmp_path: Path, stdout: str, rc: int = 0, local_only: bool = False):
+def run(tmp_path: Path, stdout: str, rc: int = 0, local_only: bool = False, rebuild: bool = False):
     stub = tmp_path / "jdocmunch-mcp"
     stub.write_text(STUB)
     stub.chmod(0o755)
@@ -43,7 +45,7 @@ def run(tmp_path: Path, stdout: str, rc: int = 0, local_only: bool = False):
     root = str(tmp_path / "root")
     proc = subprocess.run(
         ["bash", "-c", HARNESS, "h", str(stub), sys.executable, str(log), root,
-         "1" if local_only else "0", str(LIB)],
+         "1" if local_only else "0", str(LIB), *(["rebuild"] if rebuild else [])],
         env={"PATH": "/usr/bin:/bin", "ARGV_FILE": str(argv_file),
              "STUB_STDOUT": stdout, "STUB_RC": str(rc), "TMPDIR": str(tmp_path)},
         capture_output=True, text=True,
@@ -174,3 +176,108 @@ def test_an_empty_list_does_not_reindex_every_night(tmp_path):
 
 def test_a_repo_without_a_list_is_left_alone(tmp_path):
     assert plan_for(tmp_path, ["set-by-hand/"], None)[0] == "SKIP"
+
+
+def test_a_rebuild_is_passed_on(tmp_path):
+    assert "--rebuild" in run(tmp_path, OK, rebuild=True)[1]
+    assert "--rebuild" not in run(tmp_path, OK)[1]
+
+
+def test_a_local_only_root_is_never_rebuilt_with_embeddings(tmp_path):
+    argv = run(tmp_path, OK, local_only=True, rebuild=True)[1]
+    assert "--rebuild" not in argv
+    assert argv[argv.index("--embeddings") + 1] == "off"
+
+
+def embed_plan(tmp_path: Path, embedded: int | None, *more_args: str, stale: int = 0) -> str:
+    """The decision for an unchanged index of four different sections, of which some have an embedding."""
+    idx, src = tmp_path / "idx", tmp_path / "root"
+    idx.mkdir()
+    src.mkdir()
+    (idx / "proj.json").write_text(json.dumps({
+        "index_version": 3, "source_root": str(src), "indexed_at": "2999-01-01T00:00:00",
+        "sections": [{"content_hash": h} for h in "abcda"]}))
+    if embedded is not None:
+        (idx / "proj.embeddings.jsonl").write_text("".join(
+            json.dumps(row) + "\n" for row in [{"_header": True}] + [
+                {"hash": f"{h}#pv1", "vector": [0.1]} for h in [*"abcd"[:embedded], *map(str, range(stale))]]))
+    script = (REPO_ROOT / "scripts/jdocmunch-reindex.sh").read_text(encoding="utf-8")
+    return reindex_plan_lines(script, idx, src, *more_args)[0][0]
+
+
+@pytest.mark.parametrize("embedded,decision", [(None, "REBUILD"), (0, "REBUILD"), (1, "REBUILD"), (2, "SKIP"), (4, "SKIP")])
+def test_a_mostly_word_only_index_is_rebuilt(tmp_path, embedded, decision):
+    assert embed_plan(tmp_path, embedded, "1") == decision
+
+
+def test_nothing_is_rebuilt_without_fastembed(tmp_path):
+    assert embed_plan(tmp_path, None, "0") == "SKIP"
+
+
+def test_a_local_only_index_is_not_rebuilt_every_night(tmp_path):
+    assert embed_plan(tmp_path, None, "1", str(tmp_path / "root")) == "SKIP"
+
+
+def test_embeddings_of_removed_sections_do_not_count(tmp_path):
+    assert embed_plan(tmp_path, 1, "1", stale=5) == "REBUILD"
+
+
+def run_script(tmp_path: Path, fastembed: bool = True, model_works: bool = True, old_file: bool = False,
+               local_only: str = "") -> tuple[list[str], str]:
+    """The whole script on two word-only indexes, with a stub indexer and a stand-in for fastembed.
+
+    Returns the indexer's calls and the script's output."""
+    home, root = tmp_path / "home", tmp_path / "stack"
+    idx = home / ".doc-index" / "local"
+    idx.mkdir(parents=True)
+    (root / ".venv" / "bin").mkdir(parents=True)
+    (root / "scripts" / "lib").mkdir(parents=True)
+    (tmp_path / "lib").mkdir()
+    # -S keeps out the packages of the python that runs the tests, which may have the real one.
+    if fastembed:
+        (tmp_path / "lib" / "fastembed.py").write_text("")
+    for name in ("one", "two"):
+        (tmp_path / name).mkdir()
+        (idx / f"{name}.json").write_text(json.dumps({
+            "index_version": 3, "source_root": str(tmp_path / name), "indexed_at": "2999-01-01T00:00:00",
+            "sections": [{"content_hash": "a"}]}))
+        if old_file:
+            (idx / f"{name}.embeddings.jsonl").write_text('{"_header": true}\n')
+    script = (REPO_ROOT / "scripts/jdocmunch-reindex.sh").read_text(encoding="utf-8")
+    real_root = "LOCAL_ONLY_ROOTS=(\n    /opt/proj/jaredrhod/vaults/brain\n"
+    assert script.count(real_root) == 1
+    script = script.replace(real_root, f"LOCAL_ONLY_ROOTS=(\n    {tmp_path / (local_only or 'none')}\n")
+    (root / "scripts" / "jdocmunch-reindex.sh").write_text(script, encoding="utf-8")
+    (root / "scripts" / "lib" / LIB.name).write_text(LIB.read_text(encoding="utf-8"), encoding="utf-8")
+    python = root / ".venv" / "bin" / "python"
+    python.write_text(f'#!/bin/sh\nPYTHONPATH={tmp_path}/lib exec {sys.executable} -S "$@"\n')
+    stub = root / ".venv" / "bin" / "jdocmunch-mcp"
+    stub.write_text('#!/bin/sh\necho "$@" >> "$CALLS"\n'
+                    'if [ "$MODEL_WORKS" = 1 ]; then echo x > "$HOME/.doc-index/local/$5.embeddings.jsonl"; fi\n'
+                    'echo \'{"success": true}\'\n')
+    python.chmod(0o755)
+    stub.chmod(0o755)
+    calls = tmp_path / "calls"
+    done = subprocess.run(["bash", str(root / "scripts" / "jdocmunch-reindex.sh")], capture_output=True, text=True, timeout=60, env={
+        "PATH": "/usr/bin:/bin", "HOME": str(home), "TMPDIR": str(tmp_path), "CALLS": str(calls),
+        "MODEL_WORKS": "1" if model_works else "0"})
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert not list(tmp_path.glob("jdoc-*"))
+    return calls.read_text().splitlines() if calls.exists() else [], done.stdout
+
+
+@pytest.mark.parametrize("old_file", [False, True])
+@pytest.mark.parametrize("model_works", [True, False])
+def test_rebuilds_stop_when_the_first_one_gets_no_embeddings(tmp_path, model_works, old_file):
+    calls, out = run_script(tmp_path, model_works=model_works, old_file=old_file)
+    assert ["--rebuild" in call for call in calls] == [True, model_works]
+    assert ("without embeddings" in out) is not model_works
+
+
+def test_the_script_rebuilds_nothing_without_fastembed(tmp_path):
+    assert run_script(tmp_path, fastembed=False)[0] == []
+
+
+def test_the_script_leaves_its_local_only_roots_alone(tmp_path):
+    calls, _ = run_script(tmp_path, local_only="one")
+    assert len(calls) == 1 and "--name two" in calls[0]
