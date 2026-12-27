@@ -894,11 +894,12 @@ PY_EOF
     while IFS=$'\t' read -r status name detail; do
         [ -z "$status" ] && continue
         total=$((total + 1))
-        [ "$status" != "OK" ] && degraded=$((degraded + 1))
+        [ "$status" = "STALE" ] && feature_disabled "uncle-j-jdocmunch-reindex" && status="OFF"
+        [[ "$status" == OK || "$status" == OFF ]] || degraded=$((degraded + 1))
         if [ "$name" = "Uncle-J-s-Refinery" ]; then
             self_status="$status"
             self_detail="$detail"
-        elif [ "$status" != "OK" ]; then
+        elif [[ "$status" != OK && "$status" != OFF ]]; then
             warn "jdocmunch/$name: $detail"
         fi
     done <<<"$report"
@@ -906,6 +907,9 @@ PY_EOF
     case "$self_status" in
         OK)
             ok "jdocmunch: ${total} repo(s) indexed, Refinery index current — $self_detail"
+            ;;
+        OFF)
+            na "jdocmunch Refinery index is $self_detail; re-indexing is disabled on this host (state/disabled-features)"
             ;;
         STALE|BROKEN)
             bad "jdocmunch Refinery index $self_status — $self_detail"
@@ -998,6 +1002,10 @@ sys.exit(0 if isinstance(servers, dict) and "rea" in servers else 1)
 # ----- 9i. jcodemunch index not stale --------------------------------------
 check_jcodemunch_index_fresh() {
     step "jcodemunch — index up to date with git HEAD"
+    if feature_disabled "uncle-j-jcodemunch-reindex"; then
+        na "disabled on this host (state/disabled-features)"
+        return
+    fi
     local stamp="$REPO_ROOT/state/jcodemunch-last-indexed.sha"
     local current_head
     current_head=$(git -C "$REPO_ROOT" rev-parse HEAD 2>/dev/null || echo "unknown")
@@ -1365,6 +1373,8 @@ check_memweave_fresh() {
     age_h=$(( (now - mtime) / 3600 ))
     if (( age_h <= 48 )); then
         ok "memweave index fresh (${age_h}h old)"
+    elif feature_disabled "uncle-j-memweave-sync"; then
+        na "memweave index ${age_h}h old; its sync is disabled on this host (state/disabled-features)"
     else
         bad "memweave index stale (${age_h}h old, >48h) — nightly sync may have stopped"
         hint "run: bash $REPO_ROOT/scripts/memweave/sync_memory.sh --all"
@@ -1715,6 +1725,10 @@ check_permission_rules() {
 # Warn, never fail: a missed night (machine asleep at 04:15) loses one digest, not data.
 check_repo_scout() {
     step "repo scout — nightly run"
+    if feature_disabled "uncle-j-repo-scout"; then
+        na "disabled on this host (state/disabled-features)"
+        return
+    fi
     if [[ "$(scheduled_jobs)" != *uncle-j-repo-scout* ]]; then
         ok "repo scout cron not installed (skipped)"
         return
