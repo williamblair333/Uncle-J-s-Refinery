@@ -19,8 +19,8 @@ Backends, one tool each:
                A timeout or step limit may include partial_response.
 - ask_codex:   OpenAI Codex CLI (`codex exec --json --ephemeral`) on the ChatGPT login in
                ~/.codex, run inside the agy jail (features/antigravity/agy-jail) with Codex's
-               own read-only or workspace-write sandbox nested in it. CODEX_BIN, DELEGATE_CODEX_MODEL
-               and DELEGATE_CODEX_TIMEOUT (default 600 s) tune it. A usage-limit failure is
+               own read-only or workspace-write sandbox nested in it. CODEX_BIN, DELEGATE_CODEX_MODEL,
+               DELEGATE_CODEX_EFFORT (default high) and DELEGATE_CODEX_TIMEOUT (default 600 s) tune it. A usage-limit failure is
                recorded as "codex" in state/agy-quota.json and skipped until reset.
                branch selects or creates a local branch on the host before launch.
                sandbox_blocked lists reported sandbox blocks when present.
@@ -93,6 +93,9 @@ _AGY_LOCK = threading.Lock()  # one agy job at a time, as when the tools blocked
 _CODEX_LOCK = threading.Lock()  # one Codex job at a time; it runs alongside agy, not behind it
 CODEX_MODEL = os.environ.get("DELEGATE_CODEX_MODEL", "")  # empty: Codex's own default for the plan
 CODEX_TIMEOUT = int(os.environ.get("DELEGATE_CODEX_TIMEOUT", "600"))
+# At Codex's own default (medium) it often answers a code review without thinking at all: 25 of 34 planted bugs
+# found, against 32 of 34 at high (2026-12-26). Empty: Codex's default. task="light" always uses that.
+CODEX_EFFORT = os.environ.get("DELEGATE_CODEX_EFFORT", "high")
 CODEX_QUOTA_KEY = "codex"  # in state/agy-quota.json, so a spent ChatGPT window is skipped until reset
 _CODEX_LIMIT_RE = re.compile(r"usage limit|rate limit|too many requests|\b429\b", re.I)
 _CODEX_BLOCK_PATTERNS = {
@@ -1032,11 +1035,13 @@ def _write_surface_clearance(cwd: str) -> Path:
     return Path(name)
 
 
-def codex_cmd(binary: str, cwd: str, model: str | None, edits: bool) -> list[str]:
+def codex_cmd(binary: str, cwd: str, model: str | None, edits: bool, effort: str = "") -> list[str]:
     cmd = [binary, "exec", "--json", "--ephemeral", "--skip-git-repo-check",
            "--sandbox", "workspace-write" if edits else "read-only", "-C", cwd]
     if model:
         cmd += ["-m", model]
+    if effort:
+        cmd += ["-c", f"model_reasoning_effort={json.dumps(effort)}"]
     return cmd + ["-"]  # prompt on stdin: no argv length limit, not visible in ps
 
 
@@ -1140,7 +1145,7 @@ def run_codex(prompt: str, cwd: str | None = None, model: str | None = None,
               branch: str | None = None, task: str | None = None) -> dict:
     """One `codex exec` job inside the agy jail, on the ChatGPT subscription login.
 
-    task only labels the call in the log; it doesn't pick a model."""
+    task labels the call in the log, and "light" keeps Codex's default effort; it doesn't pick a model."""
     cwd = os.path.realpath(cwd or os.getcwd())
     model = model or CODEX_MODEL or None
     label = model or "codex-default"
@@ -1157,7 +1162,7 @@ def run_codex(prompt: str, cwd: str | None = None, model: str | None = None,
         return {"ok": False, "error": "quota exhausted", "model": label,
                 "detail": f"Codex usage limit; skipped until {_iso(quota[CODEX_QUOTA_KEY])}",
                 "hint": "fall back to ask_agy / ask_heretic, or do it yourself"}
-    cmd = ask_agy.jailed(codex_cmd(binary, cwd, model, edits), cwd)
+    cmd = ask_agy.jailed(codex_cmd(binary, cwd, model, edits, "" if task == "light" else CODEX_EFFORT), cwd)
     if cmd is None:
         return {"ok": False, "error": "no jail",
                 "detail": f"needs bubblewrap and {ask_agy.JAIL}; refusing to run Codex outside the jail"}
@@ -1479,8 +1484,9 @@ def build_server():
         directories. A spent usage limit is remembered and skipped until reset (default 1 h).
         branch selects or creates a local branch before launch when the worktree is clean,
         or uses the current branch as-is. sandbox_blocked lists reported sandbox blocks.
-        task (light, code, hard, review, or a `just delegate-plan` kind) only labels the call in
-        the log, so results can be compared by kind of work; it doesn't pick a model."""
+        task (light, code, hard, review, or a `just delegate-plan` kind) labels the call in the log,
+        so results can be compared by kind of work; it doesn't pick a model. Codex thinks at high
+        effort, except for light."""
         return await _agy_tool(ctx, run_codex, timeout, prompt, cwd, model, edits=edits,
                                branch=branch, task=task, lock=_CODEX_LOCK, label="codex")
 
