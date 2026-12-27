@@ -1130,6 +1130,73 @@ def read_estimate(tool, args):
     return "" if lines is None else str(lines * LINE_BYTES)
 
 
+MEASURE = os.environ.get("GG_MEASURE") == "1"
+MEASURE_CAP = 200000                # more than any limit worth setting; reading stops there
+# On some machines grep is ugrep, whose --save-config writes a file and whose --pager and
+# --filter start programs. So a search is run only when every option is one of these.
+PLAIN_GREP = re.compile(r"-[nHhiwxclLoEFPvsqab]*([ABCm][0-9]*|e.*)?|-[0-9]+|--(count|ignore-case|line-number|"
+                        r"fixed-strings|extended-regexp|only-matching|word-regexp|invert-match|no-filename|"
+                        r"with-filename|(after-|before-)?context(=[0-9]+)?|max-count(=[0-9]+)?|regexp(=.*)?)?", re.S)
+measured = 0
+
+
+def grep_output(tool, args, cwds):
+    """Bytes this exact search prints, as "=BYTES:KEY", or None when it can't be measured.
+    KEY names the search: its bytes cover all its files, so they count once. Only grep
+    with PLAIN_GREP options, and only over ordinary files."""
+    global measured
+    if tool not in ("grep", "egrep", "fgrep") or measured >= 20 or len(cwds) != 1:
+        return None
+    cwd = next(iter(cwds))
+    if not cwd.startswith("/") or any(DYN in a or VO in a or "\0" in a for a in args):
+        return None
+    import glob
+    # Sort the words into options, the pattern, and the files, which bash expands and we must too.
+    argv, files, k, pattern_seen = [], [], 0, False
+    while k < len(args):
+        a = args[k]; k += 1
+        if a.startswith("-") and a != "-":
+            if not PLAIN_GREP.fullmatch(a):
+                return None
+            argv.append(a)
+            if a == "--":
+                files += args[k:]; break
+            pattern_seen |= bool(re.match(r"-[A-Za-z]*e|--regexp", a))
+            if re.fullmatch(r"-[A-Za-z]*[ABCme]|--(regexp|max-count|(after-|before-)?context)", a) and k < len(args):
+                argv.append(args[k]); k += 1         # the option's value
+        else:
+            files.append(a)
+    if not pattern_seen:
+        argv += ["-e", files.pop(0)] if files else []
+    argv = [a for a in argv if a != "--"] + ["--"]
+    for a in files:
+        if "{" in a:
+            return None
+        path = os.path.join(cwd, HOME + a[1:] if a.startswith("~/") and HOME else a)
+        found = sorted(glob.glob(path)) if re.search(r"[*?[]", a) else [path]
+        for f in found:
+            if os.path.exists(f) and not os.path.isfile(f):
+                return None                          # a pipe or a device could hang or never end
+            # The name is printed with each match, so keep it as short as the command has it.
+            argv.append(os.path.relpath(f, cwd) if not a.startswith(("/", "~")) else f)
+    if argv[-1] == "--":
+        return None                                  # reads standard input, or no file matched
+    import subprocess
+    measured += 1
+    try:
+        run = subprocess.Popen(["timeout", "1", "grep", *({"egrep": ["-E"], "fgrep": ["-F"]}.get(tool, [])), *argv],
+                               cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        with run.stdout:
+            size = len(run.stdout.read(MEASURE_CAP))
+        rc = run.wait()
+        if rc == 124:
+            measured = 20                            # too slow: measure nothing more
+    except (OSError, ValueError):
+        return None
+    # 1 is "no match"; 2 is a missing file or a bad pattern, which print nothing when bash runs it either.
+    return f"={size}:{measured}" if rc in (0, 1, 2) and size < MEASURE_CAP else None
+
+
 # ── Wrappers ──────────────────────────────────────────────────────────────────
 def unwrap(words, cmd_cwds):
     """Strip command-position wrappers. Returns (words, flags, cwds) where flags may
@@ -1802,6 +1869,8 @@ class Analyzer:
                 dynamic_tool = True
         if dynamic_tool or b0 in READ_TOOLS:
             self.est = "" if dynamic_tool else read_estimate(b0, args)
+            if MEASURE and not dynamic_tool and not flags:
+                self.est = grep_output(b0, args, cwds) or self.est
             self.judge_tool(b0, args, cwds, piped_in, flags, dynamic_tool)
             self.est = ""
         elif b0 == "find":
@@ -1947,7 +2016,8 @@ dir_has_no_source() {
 # search or a big dump and not for `grep -n "def test" one_file.py` (2026-12-21: 275
 # blocks in 15 days, 109 followed by jcodemunch within three calls). So named files may
 # be read while the command's estimated output stays under SMALL_MAX bytes in total.
-# $1 = operand, $2 = bytes per file from read_estimate(), empty = whole file. Anything
+# $1 = operand, $2 = bytes per file from read_estimate(), empty = whole file, or
+# "=BYTES:KEY" from grep_output(): bytes for the whole search, counted once. Anything
 # that isn't an existing regular file, or can't be sized, is not a small read.
 # GREP_GUARD_SMALL_READ=0 turns this off.
 SMALL_MAX="${GREP_GUARD_SMALL_READ:-16000}"
@@ -1956,6 +2026,12 @@ SMALL_TOTAL=0
 small_read() {
   local tok="$1" est="$2" gm f size files=()
   (( SMALL_MAX > 0 )) || return 1
+  if [[ "$est" =~ ^=([0-9]{1,9}):([0-9]+)$ ]]; then
+    [[ "$SMALL_SEEN" == *" ${BASH_REMATCH[2]} "* ]] || SMALL_TOTAL=$((SMALL_TOTAL + BASH_REMATCH[1]))
+    SMALL_SEEN+=" ${BASH_REMATCH[2]} "
+    (( SMALL_TOTAL <= SMALL_MAX ))
+    return
+  fi
   [[ -z "$est" || "$est" =~ ^[0-9]{1,15}$ ]] || return 1
   gm=$(glob_matches "$tok") || return 1
   [[ -n "$gm" ]] || gm=$(abs_of "$tok")
@@ -1979,31 +2055,41 @@ USE_LEGACY=1
 if command -v python3 >/dev/null 2>&1; then
   # -S: skip site.py (~10 ms of a ~15 ms start; the analyzer is stdlib-only).
   # -E: ignore PYTHON* env vars, so PYTHONPATH/PYTHONSTARTUP can't swap in code.
-  RECORDS=$(printf '%s' "$CMD" | python3 -S -E -c "$GG_PROG" "$CWD_REAL" "${ROOTS[@]}" 2>/dev/null)
-  prc=$?
-  if [[ $prc -eq 2 ]]; then
-    deny=1; USE_LEGACY=0
-  elif [[ $prc -eq 0 ]]; then
-    USE_LEGACY=0
-    SESSION_CWD_REAL="$CWD_REAL"
-    while IFS=$'\x1f' read -r r_kind r_cwd r_path r_est; do
-      [[ -z "$r_kind" ]] && continue
-      CWD_REAL="$r_cwd"
-      case "$r_kind" in
-        D) deny=1 ;;
-        F) judge_file "$r_path" && ! small_read "$r_path" "$r_est" && deny=1 ;;
-        R) judge_recursive "$r_path" && ! small_read "$r_path" "$r_est" && deny=1 ;;
-        C) judge_cwd && deny=1 ;;
-        P) judge_prefix "$r_path" && deny=1 ;;
-        *) deny=1 ;;                         # unknown record: fail closed
-      esac
-      if [[ $deny -eq 1 ]]; then
-        [[ -n "${GREP_GUARD_DEBUG:-}" ]] && echo "grep-guard: record=$r_kind cwd=$r_cwd path=$r_path" >&2
-        break
-      fi
-    done <<< "$RECORDS"
-    CWD_REAL="$SESSION_CWD_REAL"
-  fi
+  # read_estimate() guesses 40 lines per search. When that guess would refuse the command,
+  # judge it again with the searches run and their output counted (2026-12-26: a grep that
+  # printed 7 lines was refused as 22 KB). Commands the guess lets through cost nothing extra.
+  SESSION_CWD_REAL="$CWD_REAL"
+  for measure in 0 1; do
+    deny=0; SMALL_TOTAL=0; SMALL_SEEN=""; USE_LEGACY=1
+    RECORDS=$(printf '%s' "$CMD" | GG_MEASURE=$measure python3 -S -E -c "$GG_PROG" "$CWD_REAL" "${ROOTS[@]}" 2>/dev/null)
+    prc=$?
+    if [[ $prc -eq 2 ]]; then
+      deny=1; USE_LEGACY=0
+    elif [[ $prc -eq 0 ]]; then
+      USE_LEGACY=0
+      SESSION_CWD_REAL="$CWD_REAL"
+      while IFS=$'\x1f' read -r r_kind r_cwd r_path r_est; do
+        [[ -z "$r_kind" ]] && continue
+        CWD_REAL="$r_cwd"
+        case "$r_kind" in
+          D) deny=1 ;;
+          F) judge_file "$r_path" && ! small_read "$r_path" "$r_est" && deny=1 ;;
+          R) judge_recursive "$r_path" && ! small_read "$r_path" "$r_est" && deny=1 ;;
+          C) judge_cwd && deny=1 ;;
+          P) judge_prefix "$r_path" && deny=1 ;;
+          *) deny=1 ;;                         # unknown record: fail closed
+        esac
+        if [[ $deny -eq 1 ]]; then
+          [[ -n "${GREP_GUARD_DEBUG:-}" ]] && echo "grep-guard: record=$r_kind cwd=$r_cwd path=$r_path" >&2
+          break
+        fi
+      done <<< "$RECORDS"
+      CWD_REAL="$SESSION_CWD_REAL"
+    fi
+    # A second pass that failed has measured nothing: the first one's refusal stands.
+    if [[ $measure -eq 1 && $USE_LEGACY -eq 1 ]]; then deny=1; USE_LEGACY=0; fi
+    [[ $deny -eq 1 && $USE_LEGACY -eq 0 && $SMALL_MAX -gt 0 && "$CMD" == *grep* ]] || break
+  done
 fi
 
 if [[ $USE_LEGACY -eq 1 ]]; then

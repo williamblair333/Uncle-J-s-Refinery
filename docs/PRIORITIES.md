@@ -48,8 +48,9 @@ framework closed on 2026-12-22 without reaching the goal, so it's scheduled here
    checked, agy replied to 57 of 104 and was right in 46 of 56, Heretic was right in 2 of 6
    (exact quotes are its weak spot). The checked calls weren't picked at random. So agy's
    problem is getting an answer at all, and Codex's is a wrong one: check Codex's findings first.
-   Next: the models not measured yet, and record in the call log when the planner chose the
-   model, since the count above can't tell the planner's choices from a session's own.
+   The planner now weighs these verdicts too (2026-12-26). Sessions had run it about four times in
+   three days, so next: name it in the skill they use before delegating, then the models not
+   measured yet.
    *(research-later: XP skill, design skill and delegation, third part.)*
 4. **Local models using the Uncle J tools, Heretic first.** Give Heretic the retrieval stack
    so briefs don't have to carry everything. Then answer the long-context question: how far

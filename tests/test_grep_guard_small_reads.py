@@ -80,10 +80,10 @@ LARGE = [
     "grep -m 2000 z big.py",
     "grep -100 z big.py",
     "cat mid.py; cat mid.py",
-    "grep -n -C 30 foo big.py",
-    "grep -n -A 200 foo big.py",
+    "grep -n -C 30 z big.py",
+    "grep -n -A 200 z big.py",
     "cat src/*.py",
-    "grep -n foo src/*.py",
+    "grep -n w src/*.py",
     "grep -rn foo .",
     "grep -rn foo src",
     "rg foo",
@@ -115,3 +115,77 @@ def test_limit_is_configurable_and_a_bad_value_means_off(repo):
     assert denied("cat small.py", repo, GREP_GUARD_SMALL_READ="500")
     assert not denied("cat src/m1.py mid.py", repo, GREP_GUARD_SMALL_READ="30000")
     assert denied("cat small.py", repo, GREP_GUARD_SMALL_READ="lots")
+
+
+@pytest.mark.parametrize("cmd", [
+    "grep -n -C 30 foo big.py",                       # the guess says 195 KB, it prints nothing
+    "grep -n -A 6 'w = 4444' -m 1 src/m1.py; sed -n 1,190p big.py",
+    "grep -n foo src/*.py",                           # 30 files, no match
+    "grep -n foo gone.py big.py mid.py src/m1.py src/m2.py src/m3.py src/m4.py 2>/dev/null",
+    "grep -nE 'foo|bar' src/m*.py | head -20",
+    "grep -n -C 30 foo {big,mid}.py; sed -n 1,190p big.py",
+])
+def test_a_search_is_judged_by_what_it_prints(repo, cmd):
+    assert not denied(cmd, repo)
+
+
+@pytest.mark.parametrize("cmd", [
+    "grep -n w src/*.py",                             # 30 files, all of every file
+    "grep -n -C 30 foo big.py; cat big.py",
+    "grep -n -C 9 z -m 900 big.py; grep -n -C 9 z -m 900 big.py",
+    "grep -rn foo .",
+])
+def test_a_search_that_prints_a_lot_is_still_blocked(repo, cmd):
+    assert denied(cmd, repo)
+
+
+def test_no_unlisted_option_reaches_the_measured_search(repo, tmp_path):
+    """ugrep, which is grep on some machines, writes files and starts programs with these."""
+    fake = tmp_path / "bin"
+    fake.mkdir()
+    ran = tmp_path / "ran"
+    (fake / "grep").write_text(f'#!/bin/sh\ncase " $* " in *foo*big.py*) echo "$@" >> {ran};; esac\nexec /usr/bin/grep "$@"\n')
+    (fake / "grep").chmod(0o755)
+    path = f"{fake}:{os.environ['PATH']}"
+    for option in ("--save-config=x", "--pager=sh", "--filter='*:sh'", "-r", "-Q", "-f list"):
+        denied(f"grep -C 30 {option} foo big.py; cat big.py", repo, PATH=path)
+        assert not ran.exists(), option
+    denied("grep -C 30 foo big.py; cat big.py", repo, PATH=path)
+    assert ran.exists()                               # the listed ones do run, so the check above means something
+
+
+def test_a_pipe_is_never_opened(repo):
+    os.mkfifo(repo / "pipe.py")
+    try:
+        denied("grep -n -C 30 foo pipe.py; cat big.py", repo)      # denied() gives up after 30 s
+    finally:
+        (repo / "pipe.py").unlink()
+
+
+def test_a_measuring_pass_that_fails_keeps_the_refusal(repo, tmp_path):
+    fake = tmp_path / "bin"
+    fake.mkdir()
+    (fake / "python3").write_text('#!/bin/sh\n[ "$GG_MEASURE" = 1 ] && exit 3\nexec /usr/bin/python3 "$@"\n')
+    (fake / "python3").chmod(0o755)
+    path = f"{fake}:{os.environ['PATH']}"
+    assert denied("grep -n -C 30 foo big.py", repo, PATH=path)
+    assert not denied("grep -n foo big.py", repo, PATH=path)
+
+
+@pytest.mark.parametrize("cmd", [
+    r"grep -n 'def \(one\|two\)' q.py",
+    'grep -nE "def (one|two)" q.py',
+    "grep -n -A2 -B1 -- '-x' q.py",
+    "grep -n 'a\\.b' q.py ./src/m1.py gone.py",
+    "grep -n -m1 4444 src/m[1-3].py",
+    "grep -c 4444 src/m?.py q.py",
+    "grep -e one -e 'two(' q.py",
+    "egrep -o 'o+|t.' q.py",
+    'grep -n "it\'s" q.py',
+])
+def test_the_count_is_what_bash_prints(repo, cmd):
+    (repo / "q.py").write_text("def one():\n    a.b = 1\n    axb = '-x'\ndef two():\n    \"it's\"\n    pass\n" * 3)
+    size = len(subprocess.run(["bash", "-c", cmd], cwd=repo, capture_output=True, stdin=subprocess.DEVNULL).stdout)
+    assert size > 1
+    assert not denied(cmd, repo, GREP_GUARD_SMALL_READ=str(size))
+    assert denied(cmd, repo, GREP_GUARD_SMALL_READ=str(size - 1))
