@@ -82,7 +82,10 @@ for the cloud models is a limit we chose, not one we measured. After a new bench
 - **Send it:** code reviews, and what Gemini Flash got wrong. `ask_agy` tries it first for `task="review"` since
   2026-12-26. It found all 17 planted bugs in the four harder reviews with no false alarm, once with the code in the
   question and once when it had to open the files itself.
-- **Not known yet:** how it does on long, real reviews. Record each one with `delegate_verdict`.
+- **Its record on reviews (2026-12-27):** it answered 8 of 9 calls, in 2 minutes at the median, and all 8 answers
+  held up when checked (one was a bench question). High answered 12 of 25, in 7.5 minutes; most of the others ran out of
+  time. So `scripts/referee.py` uses medium too.
+- **Not known yet:** how it does on long reviews. Record each one with `delegate_verdict`.
 - **Watch for, limits, privacy:** as for Gemini Flash.
 
 ## Claude Opus 5.5 through agy
