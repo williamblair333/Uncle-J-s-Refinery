@@ -1146,6 +1146,20 @@ def test_parse_codex_events_takes_last_message_and_usage():
     assert ev["usage"]["output_tokens"] == 3 and ev["commands"] == 1 and not ev["errors"]
 
 
+def test_codex_thinks_at_high_effort_except_for_light_work(monkeypatch, tmp_path):
+    seen = []
+    monkeypatch.setattr(d, "codex_bin", lambda: "/bin/codex")
+    monkeypatch.setattr(d, "codex_logged_in", lambda: True)
+    monkeypatch.setattr(d, "read_quota", dict)
+    monkeypatch.setattr(d, "_refused", lambda *a: None)
+    monkeypatch.setattr(d.ask_agy, "jailed", lambda cmd, cwd: seen.append(cmd))  # None: stops before a launch
+    for task, effort in ((None, "high"), ("review", "high"), ("light", None), ("code", "high")):
+        assert d.run_codex("x", cwd=str(tmp_path), task=task)["error"] == "no jail"
+        want = [] if effort is None else ["-c", f'model_reasoning_effort="{effort}"']
+        assert [a for a in seen[-1] if a == "-c" or "effort" in a] == want
+        assert seen[-1][-1] == "-"
+
+
 def test_codex_cmd_read_only_by_default_prompt_on_stdin():
     cmd = d.codex_cmd("/bin/codex", "/w", None, False)
     assert cmd[:2] == ["/bin/codex", "exec"] and cmd[-1] == "-"

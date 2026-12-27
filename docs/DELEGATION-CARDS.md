@@ -41,6 +41,10 @@ for the cloud models is a limit we chose, not one we measured. After a new bench
 - **Send it:** any of these kinds of work. It answered most questions in 8 to 15 seconds.
 - **Watch for:** adding up many lines of a long text. It got that wrong, and so did Heretic. Have
   it write a script that does the sum.
+- **Effort:** `ask_codex` runs it at high effort since 2026-12-26, except for `task="light"`. On four
+  harder code reviews with 17 planted bugs, asked twice, it found 32 of 34 at high and 25 of 34 at
+  its own default, where it often didn't think at all. Extra high also found 32, and took about twice
+  as long. High took about 16 seconds a question against 7. The scores in the table are from the default.
 - **Privacy:** leaves the machine. It refuses in local-only projects.
 
 ## Heretic
