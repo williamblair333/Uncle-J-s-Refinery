@@ -73,7 +73,9 @@ for the cloud models is a limit we chose, not one we measured. After a new bench
   On 2026-12-28, with docs search also matching by meaning, the same tests gave: plain search 18 of 29
   in the top five; Heretic choosing from 15 sections 20 first and 25 in the top five, in 19 seconds
   each; answers 9 of 10 right, one "not found", and again all 4 unanswerable ones refused. It made
-  nothing up in either run. Ten questions is a small set.
+  nothing up in either run. On 20 new questions from random sections it got 12 right, said "not
+  found" to 8, and refused all 12 with no answer, in 27 seconds each. So an answer can be used, but
+  "not found" doesn't mean the docs don't say.
 - **Limits:** a 32,768-token window. Most questions took 7 to 60 seconds; the two longest texts took
   3 to 6 minutes. The first question after a reboot can take over two minutes.
 - **Privacy:** nothing leaves the machine.
