@@ -21,6 +21,7 @@ EXPECTED_MANIFEST_FILES = (
     "scripts/qf_merge/deploy/qf-merge.timer",
     "scripts/qf_merge/qf_merge.py",
     "scripts/qf_merge/qfmc.py",
+    "scripts/qf_merge/regent.py",
 )
 
 

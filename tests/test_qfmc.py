@@ -1342,6 +1342,7 @@ class Tests(unittest.TestCase):
             ("inventory", "mv", q.STATE + "/inventory.json"),
             ("install token", "install", q.STATE + "/token"),
             ("install qf_merge.py", "install", q.STATE + "/qf_merge.py"),
+            ("install regent.py", "install", q.STATE + "/regent.py"),
             ("install qf-drift-repos.txt", "install", q.STATE + "/qf-drift-repos.txt"),
             ("install qf-gate-contexts.txt", "install", q.STATE + "/qf-gate-contexts.txt"),
             ("install qf-merge.timer", "install", q.SYSTEM + q.UNITS[0]),

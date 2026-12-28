@@ -1,0 +1,109 @@
+#!/usr/bin/env python3
+"""Ask William for one touch of his security key that approves one pull request. See docs/regent.md.
+
+Run it only right after he said "approved" about this PR in this session. It needs no login: the caller names the PR
+and its head commit, and the signed text it writes is posted as a review comment by someone else.
+"""
+
+import argparse
+import contextlib
+import fcntl
+import importlib.util
+import os
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+REGENT = Path(__file__).resolve().parents[1] / "qf_merge/regent.py"
+KEYS = Path(os.getenv("REGENT_KEYS") or Path.home() / ".config/regent")
+KEYGEN = os.getenv("REGENT_KEYGEN") or "/usr/bin/ssh-keygen"
+TOUCH_SECONDS = float(os.getenv("REGENT_TOUCH_SECONDS") or 30)
+LIFE = 3600
+
+
+def load_regent():
+    sys.dont_write_bytecode = True
+    spec = importlib.util.spec_from_file_location("regent", REGENT)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def signature(key, text, regent, seconds):
+    """The key's signature, or None and why not. An unplugged key fails at once; a plugged-in one waits for a touch."""
+    asking = subprocess.Popen([KEYGEN, "-Y", "sign", "-n", regent.NAMESPACE, "-f", str(key)], stdin=subprocess.PIPE,
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                              start_new_session=True)   # no terminal: it can't stop to ask for a PIN
+    try:
+        armored, words = asking.communicate(text.encode(), timeout=seconds)
+    except subprocess.TimeoutExpired:
+        return None, "no touch in time"
+    finally:
+        # Its helper does the waiting. Left alive, it would take the next touch, meant for something else.
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(asking.pid, signal.SIGKILL)
+        asking.wait()
+    if asking.returncode:
+        words = words.decode(errors="replace").strip().splitlines()
+        return None, words[-1] if words else f"ssh-keygen ended with {asking.returncode}"
+    return armored.decode("ascii"), None
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("repo", help="owner/name")
+    parser.add_argument("pr", type=int)
+    parser.add_argument("head", help="the full commit he approved, never a newer one")
+    parser.add_argument("--base", default="main")
+    parser.add_argument("--out", type=Path, required=True, help="where the signed comment goes")
+    args = parser.parse_args(argv)
+    regent = load_regent()
+    keys = sorted(path.with_suffix("") for path in KEYS.glob("*.pub"))
+    if not keys:
+        print(f"No approval keys in {KEYS}. Make them first: docs/regent.md, Install.")
+        return 1
+    now = int(time.time())
+    try:
+        text = regent.statement(args.repo, args.pr, args.head, args.base, now, now + LIFE)
+    except regent.Invalid as why:
+        print(f"Not asked: {why}")
+        return 2
+    with (KEYS / "lock").open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            print("Not asked: another approval is waiting for a touch.")
+            return 1
+        print(f"Touch the key to approve {args.repo} PR {args.pr}, commit {args.head[:12]}, into {args.base}. "
+              f"To refuse, don't touch it.", flush=True)
+        end, reasons = time.monotonic() + TOUCH_SECONDS, []
+        for key in keys:
+            left = end - time.monotonic()
+            armored, why = signature(key, text, regent, left) if left > 0 else (None, "no touch in time")
+            if armored:
+                break
+            reasons.append(f"{key.name}: {why}")
+        else:
+            print("Not approved. " + "; ".join(reasons))
+            return 1
+    comment = text + armored
+    # The bot's own check, so a signature it would refuse is found here and not after a silent wait.
+    with tempfile.TemporaryDirectory(prefix="regent-") as folder:
+        signers = Path(folder, "signers")
+        kind, blob = key.with_suffix(".pub").read_text(encoding="ascii").split()[:2]
+        signers.write_text(f'{regent.PRINCIPAL} namespaces="{regent.NAMESPACE}" {kind} {blob}\n', encoding="ascii")
+        try:
+            regent.check(comment, args.repo, args.pr, args.head, args.base, int(time.time()), 0, signers)
+        except regent.Invalid as why:
+            print(f"Not approved: the bot would refuse this signature ({why}).")
+            return 1
+    args.out.write_text(comment, encoding="ascii")
+    print(f"Signed with {key.name}. Post {args.out} unchanged as a review comment on the PR within an hour.")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
