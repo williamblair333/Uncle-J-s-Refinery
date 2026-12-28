@@ -28,13 +28,14 @@ The automatic handoff is written to `auto_handoff_path` (`HANDOFF.auto.md`), **n
 The new session is told to read its own handoff first and the automatic one as well if that is
 newer.
 
-qfwatch starts claude with `--session-id <uuid>`, keeps the id in `session_id_file`, and reads
-only that session's sample. Every session of every project writes into the same samples
-directory, so acting on "the newest sample" there would mean restarting the manager because
-some other project's session filled up. A session the watcher did not start has no recorded id:
+qfwatch starts claude with `--session-id <uuid>` and reads only that session's sample. It takes
+the id from the command line of the claude now running in the target's window, not from a file:
+a recorded id outlives its session, and would be used to judge the next one. Every session of
+every project writes into the same samples directory, so acting on "the newest sample" there would mean restarting the manager because
+some other project's session filled up. A session started by hand has no id on its command line:
 a target with `sample_fallback` (the worker, one session to one account) then uses the newest
-sample anyway, and the manager, whose directory holds every project, has no 80% trigger at all
-until the watcher has started it once.
+sample written since that claude started, and the manager, whose directory holds every project,
+has no 80% trigger at all until the watcher has started it once.
 
 The 70% line is the UserPromptSubmit hook's text. In a session qfwatch watches
 (`QFWATCH_TARGET` is set in its environment) that text says to write the handoff and then the
@@ -46,7 +47,8 @@ text, or never sees it, is still replaced.
 
 Two things are faults, reported to the target's `notify_argv` rather than passed over:
 
-- a claude process runs in the target's window but there is **no** sample for its session,
+- a claude process has run in the target's window for more than `stale_grace_seconds` (5
+  minutes) but there is **no** sample for its session,
   which usually means the hook is not wired in that account (`qfsession.py check-hook` says so,
   and qfwatch runs it at startup);
 - the sample is older than `sample_max_age_seconds` **and** the session's transcript is newer
@@ -59,16 +61,19 @@ as the tick is clean again.
 
 ## How a restart goes
 
-1. Refuse unless a handoff exists and is newer than `handoff_max_age_seconds` (15 minutes).
-   The 80% signal and the backstop write one first, so they pass this by having done the work.
-2. Refuse a second restart within `min_restart_gap_seconds` (10 minutes), and ignore a request
+1. Refuse a second restart within `min_restart_gap_seconds` (10 minutes), and ignore a request
    older than the last restart.
+2. Where `requires_handoff` is set and the newest handoff is missing or older than
+   `handoff_max_age_seconds` (15 minutes), write the automatic one beside it and go on. A
+   refusal here would leave the request standing for good, with nobody told.
 3. Write the new prompt: the standing-orders block and the facts footer of the newest prompt
    file, plus one line pointing at the handoff. The old job text is deliberately dropped.
 4. Open a new window (putting the tmux session back first where `ensure_session` is set, as
    `qfmstart` does), select it, and wait up to `start_verify_seconds` for a claude process to
    appear under it. "Up" then means more than that: still alive after `start_settle_seconds`,
-   and its own transcript written, so a claude that dies on a bad option does not count.
+   its own transcript written within `transcript_wait_seconds`, and alive after that, so a
+   claude that dies on a bad option does not count. The wait is long (90 s) because claude
+   writes the transcript only once its SessionStart hooks have run, 21 to 26 s on dma64.
 5. Only then close the old window. If the new session never came up, close the **new** window
    instead, keep the old session running, and report it. The restart word stays, so the next
    tick tries again once the ten minutes are up: `stamp_file` records the last attempt and
@@ -83,7 +88,7 @@ window and anything else in the session are untouched. The command line has only
 
 `scripts/qfwatch/precompact.py` is a PreCompact hook, installed into settings.json by
 `scripts/context_pct/install_settings.py install` along with the status line and the 70% text,
-and checked by `check-hook`. It for the case the 80% signal cannot cover:
+and checked by `check-hook`. It is for the case the 80% signal cannot cover:
 one turn that crosses the limit and compacts before the next poll. On automatic compaction, in
 a session where `QFWATCH_TARGET` is set, it writes the handoff (if the session wrote none), asks
 for a restart, and then blocks the compaction for up to `precompact_block_seconds` (5 minutes)
@@ -102,6 +107,7 @@ this.
 Add a target to `config/qfwatch.json`. Nothing in the code knows a path, a socket or a window
 name. A target needs its tmux socket and session, its window name, the working directory, window
 environment and shell to start it in, the files it uses (state word, attempt stamp, success
-stamp, session id, fault record, lock, log, both handoffs), where its context samples and
-transcripts land, and how to start claude. `requires_handoff` is false
-for a session whose handoff lives in the repo and is always current.
+stamp, fault record, lock, log, both handoffs), where its context samples and
+transcripts land, and how to start claude. tmux session names are matched exactly, so `qf`
+never means `qf-other`. `requires_handoff` is false for a session whose
+handoff lives in the repo and is always current.

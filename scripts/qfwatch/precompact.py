@@ -63,7 +63,8 @@ def main():
     age = qfsession.handoff_age(target)
     limit = qfsession.number(config, "handoff_max_age_seconds")
     if age is None or age > limit:
-        path = qfsession.build_handoff(target, "auto compaction was starting")
+        path = qfsession.build_handoff(target, "auto compaction was starting",
+                                       transcript=event.get("transcript_path"))
         qfsession.log(target, f"backstop wrote the automatic handoff to {path}")
     qfsession.write_file(target["state_file"], "restart\n")
     qfsession.log(target, "backstop asked qfwatch for a restart")

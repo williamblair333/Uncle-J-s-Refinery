@@ -16,6 +16,7 @@
   "stale_grace_seconds": 300,
   "start_verify_seconds": 30,
   "start_settle_seconds": 5,
+  "transcript_wait_seconds": 90,
   "precompact_block_seconds": 300,
   "targets": {
     "manager": {
@@ -32,7 +33,7 @@
       "handoff_path": "/opt/proj/Uncle-J-s-Refinery/review/quality-framework/MANAGER-HANDOFF.md",
       "prompt_path": "/home/bill/.local/state/quality-framework/qfm-prompt.txt",
       "prompt_mode": "fixed",
-      "prompt_text": "Read review/quality-framework/MANAGER-HANDOFF.md and resume as QF manager. William is rarely at the screen: every step that needs him goes by voice call (bash scripts/qf-alert.sh \"<one line>\") with the exact command; restart instructions too.\n",
+      "prompt_text": "Read review/quality-framework/MANAGER-HANDOFF.md, and review/quality-framework/MANAGER-HANDOFF.auto.md too if it is newer, and resume as QF manager. William is rarely at the screen: every step that needs him goes by voice call (bash scripts/qf-alert.sh \"<one line>\") with the exact command; restart instructions too.\n",
       "claude_argv": [
         "claude",
         "--dangerously-skip-permissions",
@@ -42,7 +43,6 @@
       "notify_argv": [],
       "requires_handoff": false,
       "auto_handoff_path": "/opt/proj/Uncle-J-s-Refinery/review/quality-framework/MANAGER-HANDOFF.auto.md",
-      "session_id_file": "/home/bill/.local/state/quality-framework/qfm-session-id",
       "success_file": "/home/bill/.local/state/quality-framework/qfmstart.done",
       "fault_file": "/home/bill/.local/state/quality-framework/qfwatch-fault.json",
       "transcript_dir": "/home/bill/.claude/projects/-opt-proj-Uncle-J-s-Refinery",
@@ -89,7 +89,6 @@
       "watch_pattern": "scratchpad/watch",
       "requires_handoff": true,
       "auto_handoff_path": "/home/agent/x1/state/qfagent/HANDOFF.auto.md",
-      "session_id_file": "/home/agent/x1/state/qfagent/session-id",
       "success_file": "/home/agent/x1/state/qfagent/qfastart.done",
       "fault_file": "/home/agent/x1/state/qfagent/qfwatch-fault.json",
       "shell_argv": [

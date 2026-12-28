@@ -10,8 +10,9 @@ window by hand:
 Three rules this file keeps, each learned the hard way:
   - It writes the automatic handoff to auto_handoff_path, never to handoff_path. The
     session's own handoff is hours of work and, for the manager, is not in git.
-  - It reads the context sample of ONE session id, the one it started. Every session of
-    every project writes into that directory, so "the newest sample" is somebody else's.
+  - It reads the context sample of ONE session: the id on the command line of the claude
+    running in the target's window. Every session of every project writes into that directory,
+    so "the newest sample" is somebody else's, and an id kept in a file outlives its session.
   - Only windows named by the target are ever listed, selected or killed.
 """
 
@@ -29,6 +30,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 CONFIG_PATH = Path(os.environ.get("QFWATCH_CONFIG") or ROOT / "config/qfwatch.json")
+SESSION_ID = re.compile(r"[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")
 HOOK_MARKERS = ("# refinery:context-pct-statusline", "# refinery:context-pct-prompt",
                 "# refinery:qfwatch-precompact")
 
@@ -136,9 +138,14 @@ def tmux(target, *args):
     return subprocess.run(argv + list(args), capture_output=True, text=True, check=False)
 
 
+def exact(target):
+    """The session by its exact name; a bare `-t qf` also matches a session called qf-other."""
+    return f"={target['tmux_session']}"
+
+
 def windows(target):
     """Window ids of the target's OWN windows, oldest first. Nothing else is listed."""
-    result = tmux(target, "list-windows", "-t", target["tmux_session"],
+    result = tmux(target, "list-windows", "-t", f"{exact(target)}:",
                   "-F", "#{window_id} #{window_name}")
     if result.returncode != 0:
         return []
@@ -166,36 +173,54 @@ def process_table():
         except OSError:
             continue
         after = stat.rpartition(")")[2].split()
-        if len(after) < 2:
+        if len(after) < 20:
             continue
-        table[int(entry.name)] = {"ppid": int(after[1]),
+        table[int(entry.name)] = {"ppid": int(after[1]), "start_ticks": int(after[19]),
                                   "argv": [token for token in argv if token]}
     return table
 
 
 def claude_under(pids, table=None):
-    """True when a claude process runs under any of these pids."""
+    """The claude process nearest to any of these pids, or None when none runs under them."""
     table = process_table() if table is None else table
     children = {}
     for pid, info in table.items():
         children.setdefault(info["ppid"], []).append(pid)
-    stack, seen = [int(pid) for pid in pids], set()
-    while stack:
-        pid = stack.pop()
+    queue, seen = [int(pid) for pid in pids], set()
+    while queue:
+        pid = queue.pop(0)
         if pid in seen:
             continue
         seen.add(pid)
         info = table.get(pid)
         if info and any(Path(token).name == "claude" for token in info["argv"]):
-            return True
-        stack += children.get(pid, [])
-    return False
+            return info
+        queue += children.get(pid, [])
+    return None
 
 
-def session_alive(target):
-    """True when one of the target's own windows holds a live claude."""
+def live_claude(target):
+    """The claude in the newest of the target's own windows that holds one, or None."""
     table = process_table()
-    return any(claude_under(pane_pids(target, window), table) for window in windows(target))
+    for window in reversed(windows(target)):
+        claude = claude_under(pane_pids(target, window), table)
+        if claude:
+            return claude
+    return None
+
+
+def started_at(process):
+    """When a process started, as a timestamp."""
+    uptime = float(Path("/proc/uptime").read_text(encoding="utf-8").split()[0])
+    return time.time() - uptime + process["start_ticks"] / os.sysconf("SC_CLK_TCK")
+
+
+def argv_session_id(argv):
+    """The id after --session-id. Its command line can't name another session, a file can."""
+    for option, value in zip(argv, argv[1:]):
+        if option == "--session-id" and SESSION_ID.fullmatch(value):
+            return value
+    return ""
 
 
 def armed_watches(pattern):
@@ -224,31 +249,34 @@ def read_sample(path):
     return sample
 
 
-def newest_sample(target):
-    """A last resort: the newest sample of ANY session writing to this directory."""
+def newest_sample(target, since):
+    """A last resort: the newest sample of ANY session in this directory, written after since."""
     directory = Path(target.get("context_state_dir") or "")
     newest = None
     if directory.is_dir():
         for path in sorted(directory.glob("*.json")):
             sample = read_sample(path)
-            if sample and (newest is None or float(sample["ts"]) > float(newest["ts"])):
+            if sample and float(sample["ts"]) > since and (
+                    newest is None or float(sample["ts"]) > float(newest["ts"])):
                 newest = sample
     return newest
 
 
-def session_sample(target):
-    """The sample of the session qfwatch started, with its id; never another session's.
+def session_sample(target, claude):
+    """(session id, sample) of this live claude; never those of a session before it.
 
-    Returns (session_id, sample). Without a recorded id, a target with sample_fallback set
-    may use the newest sample in the directory, which is right only where one account runs
-    one session; the manager's directory holds every project's sessions, so it does not.
+    A session started by hand has no id on its command line. A target with sample_fallback
+    then uses the newest sample written since that claude started, which is right only where
+    one account runs one session. The manager's directory holds every project's sessions, so
+    for the manager such a session stays unknown.
     """
-    session_id = read_text(target.get("session_id_file") or "")
-    if re.fullmatch(r"[0-9a-fA-F-]{36}", session_id or ""):
+    if claude is None:
+        return "", None
+    session_id = argv_session_id(claude["argv"])
+    if session_id:
         return session_id, read_sample(Path(target["context_state_dir"]) / f"{session_id}.json")
-    if target.get("sample_fallback"):
-        return "", newest_sample(target)
-    return "", None
+    sample = newest_sample(target, started_at(claude)) if target.get("sample_fallback") else None
+    return (Path(sample["path"]).stem if sample else ""), sample
 
 
 def transcript_path(target, session_id):
@@ -276,10 +304,13 @@ def check_hook():
 
 # --- the handoff ----------------------------------------------------------------------
 
-def build_handoff(target, reason):
-    """The handoff nobody wrote. Never written over the session's own handoff."""
+def build_handoff(target, reason, transcript=None):
+    """The handoff nobody wrote. Never written over the session's own handoff.
+
+    transcript: the session's transcript when the caller was told it, as the backstop is.
+    """
     lines = [f"# Handoff written by qfwatch ({reason})", "",
-             f"Written {time.strftime('%F %T')}, because the session wrote none itself.",
+             f"Written {time.strftime('%F %T')} by the watcher, not by the session.",
              f"It holds only what qfwatch can see from outside. {target['handoff_path']} and",
              "the transcript hold the rest; read whichever is newer than this file.",
              "", "## Re-arm these first"]
@@ -292,8 +323,10 @@ def build_handoff(target, reason):
     mail = sorted(path.name for path in mail_dir.glob("*.json")) if mail_dir.is_dir() else []
     lines += [f"- {name}" for name in mail] or ["- the inbox was empty."]
     lines += ["", "## Where the rest is"]
-    session_id, _ = session_sample(target)
-    path = transcript_path(target, session_id)
+    path = Path(transcript) if transcript else None
+    if path is None:
+        session_id, _ = session_sample(target, live_claude(target))
+        path = transcript_path(target, session_id)
     if path and path.exists():
         lines.append(f"- Transcript of the session that was replaced: {path}")
     lines += ["- The job in hand, its next step, and anything William said in that session are",
@@ -350,30 +383,40 @@ def write_prompt(target):
 # --- start, close, restart --------------------------------------------------------------
 
 def alive_and_logging(config, target, window_id, session_id):
-    """Up means: a claude still alive after it settles, with a transcript of its own.
+    """Up means: a claude that settles, writes its own transcript, and is alive after that.
 
     A claude that exits after three seconds - a bad option, a broken settings file - used to
-    count as up, and the old session was closed on the strength of it.
+    count as up, and the old session was closed on the strength of it. The transcript is waited
+    for, not looked at once: claude creates it only after its SessionStart hooks have run, 21 to
+    27 seconds after the start on dma64 (four starts, 2026-12-28).
     """
-    deadline = time.time() + number(config, "start_verify_seconds")
-    while True:
-        if claude_under(pane_pids(target, window_id)):
-            break
+    def alive():
+        return claude_under(pane_pids(target, window_id)) is not None
+
+    verify = number(config, "start_verify_seconds")
+    deadline = time.time() + verify
+    while not alive():
         if time.time() >= deadline:
-            say(f"no claude started in {window_id} within "
-                f"{int(number(config, 'start_verify_seconds'))}s")
+            say(f"no claude started in {window_id} within {verify:g}s")
             return False
         time.sleep(0.2)
-    settle = number(config, "start_settle_seconds")
-    time.sleep(settle)
-    if not claude_under(pane_pids(target, window_id)):
-        say(f"the claude in {window_id} did not last {int(settle)}s")
-        return False
+    settle, wait = (number(config, key) for key in
+                    ("start_settle_seconds", "transcript_wait_seconds"))
     path = transcript_path(target, session_id)
-    if path is not None and not path.exists():
-        say(f"the new session wrote no transcript at {path}")
-        return False
-    return True
+    deadline = time.time() + wait
+    time.sleep(settle)
+    while True:
+        # Look for the file first: a claude that wrote it and then died is not up.
+        written = path is None or path.exists()
+        if not alive():
+            say(f"the claude in {window_id} did not last")
+            return False
+        if written:
+            return True
+        if time.time() >= deadline:
+            say(f"the new session wrote no transcript at {path} within {wait:g}s")
+            return False
+        time.sleep(0.2)
 
 
 def start(config, target):
@@ -385,10 +428,10 @@ def start(config, target):
     command = (f'{inner} "$(cat {shlex.quote(str(prompt))})"; '
                'echo "claude exited rc=$?"; exec bash')
     if target.get("ensure_session") and \
-            tmux(target, "has-session", "-t", target["tmux_session"]).returncode != 0:
+            tmux(target, "has-session", "-t", exact(target)).returncode != 0:
         tmux(target, "new-session", "-d", "-s", target["tmux_session"], "-c", target["cwd"])
         say(f"the tmux session {target['tmux_session']} was gone: started it again")
-    new_window = ["new-window", "-P", "-F", "#{window_id}", "-t", target["tmux_session"],
+    new_window = ["new-window", "-P", "-F", "#{window_id}", "-t", f"{exact(target)}:",
                   "-n", target["window_name"], "-c", target["cwd"]]
     for key, value in (target.get("window_env") or {}).items():
         new_window += ["-e", f"{key}={value}"]
@@ -431,7 +474,7 @@ def close(target, keep=None, dry_run=False):
     return closed
 
 
-def restart(config, target, reason, handoff_ready=False):
+def restart(config, target, reason):
     """Start the new session and verify it BEFORE closing the old one. Never the reverse."""
     now = time.time()
     attempted = read_number(target["stamp_file"])
@@ -440,22 +483,24 @@ def restart(config, target, reason, handoff_ready=False):
         say(f"a restart was tried {int(now - attempted)}s ago: "
             f"not starting another within {int(gap)}s")
         return 1
-    if target.get("requires_handoff") and not handoff_ready:
-        age, limit = handoff_age(target), number(config, "handoff_max_age_seconds")
-        if age is None:
-            say(f"no handoff at {target['handoff_path']} or {target['auto_handoff_path']}: "
-                "refusing to restart")
-            return 1
-        if age > limit:
-            say(f"the newest handoff is {int(age / 60)} minutes old, older than "
-                f"{int(limit / 60)}: refusing to restart")
-            return 1
+    if target.get("requires_handoff"):
+        # Refusing here left the restart word standing for good, which also kept tick() from ever
+        # reaching the 80% check, and told nobody. A thin handoff beside the old one beats that.
+        age = handoff_age(target)
+        if age is None or age > number(config, "handoff_max_age_seconds"):
+            state = "missing" if age is None else f"{int(age / 60)} minutes old"
+            say(f"the newest handoff is {state}: writing the automatic one beside it")
+            build_handoff(target, f"{reason}; the session's own handoff was {state}")
     old = windows(target)
     # The attempt stamp paces the retries; the success stamp, written at the end, is what
     # decides whether a restart request is older than the last restart that happened.
     write_file(target["stamp_file"], f"{int(now)}\n")
     say(f"restart asked ({reason}): starting the new session, then closing the old one")
-    window_id, session_id = start(config, target)
+    try:
+        window_id, session_id = start(config, target)
+    except SystemExit as exc:       # no usable prompt file: report it like any other failed start
+        say(str(exc))
+        window_id = None
     if window_id is None:
         notify(target, "qfwatch could not start a replacement session",
                f"Target window {target['window_name']}: the new window did not come up, so the "
@@ -467,7 +512,6 @@ def restart(config, target, reason, handoff_ready=False):
         if window != window_id:
             tmux(target, "kill-window", "-t", window)
             say(f"closed the old window {window}")
-    write_file(target["session_id_file"], f"{session_id}\n")
     write_file(target["success_file"], f"{int(time.time())}\n")
     clear_fault(target)
     log(target, f"restart done ({reason}) -> {window_id} session {session_id}")
@@ -493,11 +537,14 @@ def tick(config, target, name):
             write_file(state, "watch\n")
         return code
 
-    if not session_alive(target):
+    claude = live_claude(target)
+    if claude is None:
         clear_fault(target)
         return 0
-    session_id, sample = session_sample(target)
+    session_id, sample = session_sample(target, claude)
     if sample is None:
+        if time.time() - started_at(claude) < number(config, "stale_grace_seconds"):
+            return 0        # it has only just started: no status line has been drawn yet
         notify(target, f"qfwatch sees no context sample for the {name}",
                "A claude process is running in that target's window, but there is no sample "
                f"for session {session_id or 'unknown'} in {target.get('context_state_dir')}. "
@@ -525,7 +572,7 @@ def tick(config, target, name):
     if pct >= number(config, "restart_pct"):
         say(f"the context is at {int(pct)}%: writing the automatic handoff, then restarting")
         build_handoff(target, f"the context was at {int(pct)}%")
-        return restart(config, target, f"the context was at {int(pct)}%", handoff_ready=True)
+        return restart(config, target, f"the context was at {int(pct)}%")
     clear_fault(target)
     return 0
 

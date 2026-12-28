@@ -44,7 +44,7 @@ EVERY=${1:-$(field poll_seconds)}
 if [ "$WINDOW" = 1 ]; then
   socket=$(field tmux_socket); session=$(field tmux_session)
   args=(tmux); [ -n "$socket" ] && args+=(-S "$socket")
-  "${args[@]}" new-window -d -t "$session" -n "qfwatch-$TARGET" -c "$ROOT" \
+  "${args[@]}" new-window -d -t "=$session:" -n "qfwatch-$TARGET" -c "$ROOT" \
     "bash -lc 'bash \"$HERE/qfwatch.sh\" --target \"$TARGET\" $EVERY; exec bash'" || exit 1
   echo "qfwatch for the $TARGET started in window qfwatch-$TARGET of tmux session $session"
   exit 0

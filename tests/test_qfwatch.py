@@ -73,11 +73,14 @@ def world(tmp_path):
     chats.mkdir()
     fake_claude.write_text(
         "#!/bin/bash\n"
-        "# Stand in for claude: record the transcript of the --session-id it was given.\n"
+        "# Stand in for claude: record the transcript of the --session-id it was given, late,\n"
+        "# because the real one writes it only after its SessionStart hooks have run.\n"
         'while [ $# -gt 0 ]; do [ "$1" = --session-id ] && id=$2; shift; done\n'
+        f"sleep $(cat {tmp_path}/transcript-delay)\n"
         f'[ -n "${{id:-}}" ] && echo "{{}}" > {chats}/"$id".jsonl\n'
         "sleep 300\n", encoding="utf-8")
     fake_claude.chmod(0o755)
+    (tmp_path / "transcript-delay").write_text("0.6", encoding="utf-8")
     notifier = binaries / "notify"
     notifier.write_text(f"#!/bin/bash\ncat \"$1\" >> {state}/notified.txt\n", encoding="utf-8")
     notifier.chmod(0o755)
@@ -90,15 +93,14 @@ def world(tmp_path):
     config = {
         "poll_seconds": 1, "restart_pct": 80, "min_restart_gap_seconds": 600,
         "handoff_max_age_seconds": 900, "sample_max_age_seconds": 600,
-        "start_verify_seconds": 10, "start_settle_seconds": 1,
-        "stale_grace_seconds": 60, "precompact_block_seconds": 300,
+        "start_verify_seconds": 10, "start_settle_seconds": 0.2,
+        "transcript_wait_seconds": 10, "stale_grace_seconds": 0, "precompact_block_seconds": 300,
         "targets": {"worker": {
             "tmux_socket": str(socket), "tmux_session": "scratch", "window_name": "qfa",
             "cwd": str(tmp_path), "window_env": {"PATH": f"{binaries}:{os.environ['PATH']}"},
             "state_file": str(state / "worker-restart"),
             "stamp_file": str(state / "qfastart.last"),
             "success_file": str(state / "qfastart.done"),
-            "session_id_file": str(state / "session-id"),
             "fault_file": str(state / "fault.json"),
             "log_file": str(state / "restart.log"),
             "lock_file": str(state / "qfwatch.lock"),
@@ -124,6 +126,26 @@ def world(tmp_path):
     yield {"config": path, "socket": socket, "state": state, "tmp": tmp_path,
            "samples": samples, "bin": binaries, "chats": chats, "claude": fake_claude}
     subprocess.run(["tmux", "-S", str(socket), "kill-server"], capture_output=True, check=False)
+
+
+def configure(world, **changes):
+    """Change the scratch config: worker={...} for the target, anything else at the top."""
+    config = json.loads(world["config"].read_text(encoding="utf-8"))
+    config["targets"]["worker"].update(changes.pop("worker", {}))
+    config.update(changes)
+    world["config"].write_text(json.dumps(config), encoding="utf-8")
+
+
+def run_session_with_id(world):
+    """Put a claude started with --session-id in the window, as qfwatch leaves it."""
+    tmux(world["socket"], "respawn-window", "-k", "-t", "=scratch:qfa", "bash", "-c",
+         f"{world['claude']} --session-id {SESSION_ID}; sleep 300")
+    transcript = world["chats"] / f"{SESSION_ID}.jsonl"
+    deadline = time.time() + 10
+    while not transcript.exists():
+        assert time.time() < deadline, "the fake session wrote no transcript"
+        time.sleep(0.05)
+    return transcript
 
 
 def windows(socket):
@@ -170,23 +192,55 @@ def test_a_new_window_that_does_not_start_leaves_the_old_session_running(world):
     assert (world["state"] / "worker-restart").read_text(encoding="utf-8").strip() == "restart"
 
 
-def test_no_handoff_means_no_restart(world):
-    (world["state"] / "HANDOFF.md").unlink()
+@pytest.mark.parametrize("own", ["missing", "an hour old"])
+def test_a_missing_or_old_handoff_does_not_leave_the_request_standing(world, own):
+    """Refusing left the word in place for good, kept the 80% check from running, told nobody."""
+    handoff = world["state"] / "HANDOFF.md"
+    if own == "missing":
+        handoff.unlink()
+    else:
+        old = time.time() - 3600
+        os.utime(handoff, (old, old))
     ask_restart(world)
     result = run(world["config"], SESSION, "tick", "--target", "worker")
-    assert result.returncode == 1
-    assert "no handoff" in result.stdout
-    assert names(world["socket"]) == ["qfa"]
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "the new session is up" in result.stdout
+    assert "asked by the session" in \
+        (world["state"] / "HANDOFF.auto.md").read_text(encoding="utf-8")
+    assert handoff.exists() == (own != "missing")
+    if handoff.exists():
+        assert handoff.read_text(encoding="utf-8") == "the session's own handoff\n"
 
 
-def test_a_handoff_older_than_the_limit_means_no_restart(world):
-    old = time.time() - 3600
+def test_a_start_that_keeps_failing_is_still_tried_when_the_handoff_has_aged(world):
+    configure(world, start_verify_seconds=0.4,
+              worker={"claude_argv": [str(world["tmp"] / "no-such-claude")]})
+    ask_restart(world)
+    assert run(world["config"], SESSION, "tick", "--target", "worker").returncode == 2
+    old = time.time() - 1200                              # the third try, twenty minutes later
     os.utime(world["state"] / "HANDOFF.md", (old, old))
+    (world["state"] / "qfastart.last").write_text(f"{int(time.time()) - 700}\n", encoding="utf-8")
+    again = run(world["config"], SESSION, "tick", "--target", "worker")
+    assert again.returncode == 2 and "starting the new session" in again.stdout, again.stdout
+    (world["state"] / "qfastart.last").write_text(f"{int(time.time()) - 700}\n", encoding="utf-8")
+    configure(world, start_verify_seconds=10, worker={"claude_argv": [str(world["claude"])]})
+    assert run(world["config"], SESSION, "tick", "--target", "worker").returncode == 0
+
+
+def test_a_fresh_handoff_is_not_joined_by_an_automatic_one(world):
     ask_restart(world)
-    result = run(world["config"], SESSION, "tick", "--target", "worker")
-    assert result.returncode == 1
-    assert "minutes old" in result.stdout
+    assert run(world["config"], SESSION, "tick", "--target", "worker").returncode == 0
+    assert not (world["state"] / "HANDOFF.auto.md").exists()
+
+
+def test_a_restart_without_a_prompt_file_is_reported(world):
+    for path in world["tmp"].glob("prompt-*.txt"):
+        path.unlink()
+    ask_restart(world)
+    assert run(world["config"], SESSION, "tick", "--target", "worker").returncode == 2
     assert names(world["socket"]) == ["qfa"]
+    assert "could not start a replacement" in \
+        (world["state"] / "notified.txt").read_text(encoding="utf-8")
 
 
 def test_a_second_restart_within_ten_minutes_is_refused(world):
@@ -251,7 +305,6 @@ def test_a_sample_at_eighty_percent_restarts_without_the_session_asking(world):
     assert "Handoff written by qfwatch" in \
         (world["state"] / "HANDOFF.auto.md").read_text(encoding="utf-8")
     assert names(world["socket"]) == ["qfa"]
-    assert (world["state"] / "session-id").read_text(encoding="utf-8").strip()
 
 
 def test_the_automatic_handoff_never_overwrites_the_session_s_own(world):
@@ -269,7 +322,7 @@ def test_the_automatic_handoff_never_overwrites_the_session_s_own(world):
 
 def test_only_this_session_s_own_sample_counts(world):
     """Every session of every project writes here; the newest file is usually somebody else."""
-    (world["state"] / "session-id").write_text(f"{SESSION_ID}\n", encoding="utf-8")
+    run_session_with_id(world)
     (world["samples"] / f"{SESSION_ID}.json").write_text(
         json.dumps({"pct": 40, "ts": time.time()}), encoding="utf-8")
     (world["samples"] / "another-project-session.json").write_text(
@@ -294,7 +347,7 @@ def test_a_quick_exit_is_not_a_live_session(world):
     """A claude that dies after a second used to count as up, and the old window was closed."""
     quick = world["tmp"] / "quick" / "claude"      # the watcher looks for a process named claude
     quick.parent.mkdir()
-    quick.write_text("#!/bin/bash\nsleep 0.3\n", encoding="utf-8")
+    quick.write_text("#!/bin/bash\nsleep 0.8\n", encoding="utf-8")
     quick.chmod(0o755)
     config = json.loads(world["config"].read_text(encoding="utf-8"))
     config["targets"]["worker"]["claude_argv"] = [str(quick)]
@@ -312,15 +365,78 @@ def test_a_session_without_its_transcript_is_not_a_live_session(world):
     mute.parent.mkdir()
     mute.write_text("#!/bin/bash\nsleep 300\n", encoding="utf-8")   # writes no transcript
     mute.chmod(0o755)
-    config = json.loads(world["config"].read_text(encoding="utf-8"))
-    config["targets"]["worker"]["claude_argv"] = [str(mute)]
-    world["config"].write_text(json.dumps(config), encoding="utf-8")
+    configure(world, transcript_wait_seconds=1, worker={"claude_argv": [str(mute)]})
     before = [window for window, name in windows(world["socket"]) if name == "qfa"]
     ask_restart(world)
     result = run(world["config"], SESSION, "tick", "--target", "worker")
     assert result.returncode == 2, result.stdout
     assert "wrote no transcript" in result.stdout
     assert [window for window, name in windows(world["socket"]) if name == "qfa"] == before
+
+
+def test_a_transcript_that_comes_late_is_waited_for(world):
+    """claude writes it 21 to 27 s after the start on dma64, long after it has settled."""
+    (world["tmp"] / "transcript-delay").write_text("2", encoding="utf-8")
+    configure(world, start_settle_seconds=0.5)
+    ask_restart(world)
+    result = run(world["config"], SESSION, "tick", "--target", "worker")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "the new session is up" in result.stdout
+    assert names(world["socket"]) == ["qfa"]
+
+
+def test_a_claude_that_dies_after_its_transcript_is_not_up(world):
+    dying = world["tmp"] / "dying" / "claude"
+    dying.parent.mkdir()
+    dying.write_text(world["claude"].read_text(encoding="utf-8").replace("sleep 300", "exit 1"),
+                     encoding="utf-8")
+    dying.chmod(0o755)
+    configure(world, worker={"claude_argv": [str(dying)]})
+    before = windows(world["socket"])
+    ask_restart(world)
+    result = run(world["config"], SESSION, "tick", "--target", "worker")
+    assert result.returncode == 2, result.stdout
+    assert "did not last" in result.stdout
+    assert windows(world["socket"]) == before
+
+
+@pytest.mark.parametrize("fallback", [True, False])
+def test_a_session_started_by_hand_is_not_read_through_the_one_before_it(world, fallback):
+    """The dead session's 95% sample is two minutes old; the new session has none yet."""
+    configure(world, worker={"sample_fallback": fallback})
+    (world["samples"] / f"{SESSION_ID}.json").write_text(
+        json.dumps({"pct": 95, "ts": time.time() - 120}), encoding="utf-8")
+    before = windows(world["socket"])
+    assert run(world["config"], SESSION, "tick", "--target", "worker").returncode == 0
+    assert windows(world["socket"]) == before
+    assert not (world["state"] / "HANDOFF.auto.md").exists()
+    # Its own first sample is what counts, and only where one account runs one session.
+    (world["samples"] / "by-hand.json").write_text(
+        json.dumps({"pct": 95, "ts": time.time()}), encoding="utf-8")
+    assert run(world["config"], SESSION, "tick", "--target", "worker").returncode == 0
+    assert (windows(world["socket"]) != before) == fallback
+
+
+def test_a_session_that_only_just_started_is_not_a_fault_yet(world):
+    configure(world, stale_grace_seconds=60)
+    assert run(world["config"], SESSION, "tick", "--target", "worker").returncode == 0
+    assert not (world["state"] / "notified.txt").exists()
+
+
+def test_a_tmux_session_with_a_longer_name_is_never_touched(world):
+    """tmux's `-t scratch` also matches scratch-other once scratch itself is gone."""
+    tmux(world["socket"], "new-session", "-d", "-s", "scratch-other", "-n", "qfa", "sleep 300")
+    tmux(world["socket"], "kill-session", "-t", "=scratch")
+    other = tmux(world["socket"], "list-windows", "-t", "=scratch-other:", "-F", "#{window_id}")
+    assert qfsession.windows(target_of(world)) == []
+    configure(world, worker={"ensure_session": True})
+    ask_restart(world)
+    result = run(world["config"], SESSION, "tick", "--target", "worker")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert tmux(world["socket"], "list-windows", "-t", "=scratch-other:",
+                "-F", "#{window_id}") == other
+    assert tmux(world["socket"], "list-windows", "-t", "=scratch:", "-F", "#{window_name}"
+                ).splitlines().count("qfa") == 1
 
 
 def test_a_failed_restart_is_retried_rather_than_aged_out(world):
@@ -371,11 +487,9 @@ def test_a_running_session_with_no_sample_is_a_fault(world):
 
 def test_an_idle_session_with_an_old_sample_is_not_a_fault(world):
     """No status line is rendered while a session waits for its next prompt."""
-    (world["state"] / "session-id").write_text(f"{SESSION_ID}\n", encoding="utf-8")
+    transcript = run_session_with_id(world)
     (world["samples"] / f"{SESSION_ID}.json").write_text(
         json.dumps({"pct": 42, "ts": time.time() - 4000}), encoding="utf-8")
-    transcript = world["chats"] / f"{SESSION_ID}.jsonl"
-    transcript.write_text("{}", encoding="utf-8")
     old = time.time() - 5000
     os.utime(transcript, (old, old))
     result = run(world["config"], SESSION, "tick", "--target", "worker")
@@ -384,10 +498,9 @@ def test_an_idle_session_with_an_old_sample_is_not_a_fault(world):
 
 
 def test_a_working_session_whose_sample_stopped_moving_is_a_fault(world):
-    (world["state"] / "session-id").write_text(f"{SESSION_ID}\n", encoding="utf-8")
+    run_session_with_id(world)
     (world["samples"] / f"{SESSION_ID}.json").write_text(
         json.dumps({"pct": 42, "ts": time.time() - 4000}), encoding="utf-8")
-    (world["chats"] / f"{SESSION_ID}.jsonl").write_text("{}", encoding="utf-8")
     result = run(world["config"], SESSION, "tick", "--target", "worker")
     assert result.returncode == 0
     assert "is stale" in (world["state"] / "notified.txt").read_text(encoding="utf-8")
@@ -416,9 +529,7 @@ def test_the_new_prompt_keeps_the_orders_and_the_facts_but_not_the_old_job(world
 def test_the_handoff_names_the_watchers_and_the_unanswered_mail(world):
     (world["tmp"] / "mail").mkdir()
     (world["tmp"] / "mail" / "20261228-a-job.json").write_text("{}", encoding="utf-8")
-    (world["chats"] / "session.jsonl").write_text("{}", encoding="utf-8")
-    (world["state"] / "session-id").write_text(f"{SESSION_ID}\n", encoding="utf-8")
-    (world["chats"] / f"{SESSION_ID}.jsonl").write_text("{}", encoding="utf-8")
+    run_session_with_id(world)
     watcher = world["tmp"] / "a-qfwatch-test-watch.py"
     watcher.write_text("import time\ntime.sleep(300)\n", encoding="utf-8")
     process = subprocess.Popen(["python3", str(watcher), "1043", HEAD],
@@ -447,6 +558,17 @@ def test_the_backstop_writes_a_handoff_and_blocks_automatic_compaction(world):
         (world["state"] / "HANDOFF.auto.md").read_text(encoding="utf-8")
     assert not (world["state"] / "HANDOFF.md").exists()
     assert (world["state"] / "worker-restart").read_text(encoding="utf-8").strip() == "restart"
+
+
+def test_the_backstop_names_the_transcript_it_was_given(world):
+    """A session qfwatch did not start has no id to look its transcript up by."""
+    (world["state"] / "HANDOFF.md").unlink()
+    transcript = world["chats"] / "by-hand.jsonl"
+    transcript.write_text("{}", encoding="utf-8")
+    event = json.dumps({"hook_event_name": "PreCompact", "trigger": "auto",
+                        "transcript_path": str(transcript)})
+    run(world["config"], PRECOMPACT, env={"QFWATCH_TARGET": "worker"}, stdin=event)
+    assert str(transcript) in (world["state"] / "HANDOFF.auto.md").read_text(encoding="utf-8")
 
 
 def test_the_backstop_keeps_blocking_while_the_window_lasts(world):
@@ -501,6 +623,8 @@ def test_the_shipped_config_describes_both_sessions():
         for key in ("tmux_session", "window_name", "cwd", "state_file", "stamp_file",
                     "lock_file", "context_state_dir", "handoff_path", "claude_argv"):
             assert target.get(key) not in (None, ""), f"{name} has no {key}"
+    assert Path(config["targets"]["manager"]["auto_handoff_path"]).name in \
+        config["targets"]["manager"]["prompt_text"]
     assert config["targets"]["manager"]["requires_handoff"] is False
     assert config["targets"]["worker"]["requires_handoff"] is True
     assert config["restart_pct"] >= config["targets"]["worker"].get("restart_pct", 0)
