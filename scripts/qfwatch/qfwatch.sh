@@ -65,8 +65,8 @@ exec 9> "$LOCK"
 flock -n 9 || { echo "qfwatch is already watching the $TARGET" >&2; exit 1; }
 
 echo "$(date '+%F %T') watching the $TARGET every ${EVERY}s, from $CONFIG"
-python3 -I "$SESSION" check-hook || echo "$(date '+%F %T') the line above means qfwatch cannot \
-see this account's context level: run scripts/context_pct/install_settings.py install"
+python3 -I "$SESSION" check-hook || echo "$(date '+%F %T') the line above means this account is \
+not wired for qfwatch: run scripts/context_pct/install_settings.py install"
 while :; do
   tick 9>&-
   sleep "$EVERY" 9>&-

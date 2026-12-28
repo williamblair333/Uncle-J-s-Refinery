@@ -64,13 +64,13 @@ def main():
     limit = qfsession.number(config, "handoff_max_age_seconds")
     if age is None or age > limit:
         path = qfsession.build_handoff(target, "auto compaction was starting")
-        qfsession.log(target, f"backstop wrote the handoff to {path}")
+        qfsession.log(target, f"backstop wrote the automatic handoff to {path}")
     qfsession.write_file(target["state_file"], "restart\n")
     qfsession.log(target, "backstop asked qfwatch for a restart")
 
     if block_for <= 0:
-        print(f"The session is about to be replaced. Keep the open work: see "
-              f"{target['handoff_path']}.")
+        print("The session is about to be replaced. Keep the open work: see "
+              f"{target['handoff_path']} and {target['auto_handoff_path']}.")
         return 0
     if now - first < block_for:
         print("Auto compaction held off: the handoff is written and qfwatch is restarting this "
@@ -82,10 +82,12 @@ def main():
     qfsession.notify(target, "qfwatch's backstop gave up holding off compaction",
                      f"Automatic compaction was held off for {int(block_for / 60)} minutes from "
                      f"{time.strftime('%F %T', time.localtime(first))} and no restart happened, "
-                     f"so this session is compacting. The handoff is at {target['handoff_path']}. "
+                     "so this session is compacting. The handoff is at "
+                     f"{target['auto_handoff_path']}. "
                      "Check that qfwatch is running for this target.")
     qfsession.log(target, "backstop let the compaction through; the restart never came")
-    print(f"Keep every open thread: the full handoff is at {target['handoff_path']}. Summarise "
+    print(f"Keep every open thread: the handoff is at {target['auto_handoff_path']} and the "
+          f"session's own at {target['handoff_path']}. Summarise "
           "the job in hand, its next step, every open PR with its head SHA, which watchers were "
           "armed, and any mail not yet answered.")
     return 0

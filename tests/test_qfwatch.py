@@ -9,17 +9,27 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import time
 from pathlib import Path
 
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts/qfwatch"))
+import qfsession  # noqa: E402
 SCRIPTS = ROOT / "scripts/qfwatch"
 SESSION = SCRIPTS / "qfsession.py"
 WATCH = SCRIPTS / "qfwatch.sh"
 PRECOMPACT = SCRIPTS / "precompact.py"
 HEAD = "a" * 40
+SESSION_ID = "11111111-2222-3333-4444-555555555555"
+
+
+def target_of(world):
+    """The target dict as qfsession reads it, for the calls that are not subcommands."""
+    qfsession.CONFIG_PATH = world["config"]
+    return qfsession.load_config()["targets"]["worker"]
 
 pytestmark = pytest.mark.skipif(shutil.which("tmux") is None, reason="tmux is not installed")
 
@@ -39,6 +49,17 @@ def run(config, *args, env=None, stdin=""):
                           capture_output=True, text=True, check=False, env=environment)
 
 
+def wait_for_claude(fake_claude, seconds=10):
+    """Wait for the fake claude to be running, rather than sleeping a fixed time."""
+    deadline = time.time() + seconds
+    while time.time() < deadline:
+        if subprocess.run(["pgrep", "-f", str(fake_claude)],
+                          capture_output=True, check=False).returncode == 0:
+            return
+        time.sleep(0.05)
+    raise AssertionError(f"the fake claude at {fake_claude} never started")
+
+
 @pytest.fixture
 def world(tmp_path):
     """A scratch tmux server, a fake claude, a fake notifier, and a config that uses them."""
@@ -48,7 +69,14 @@ def world(tmp_path):
     binaries = tmp_path / "bin"
     binaries.mkdir()
     fake_claude = binaries / "claude"
-    fake_claude.write_text("#!/bin/bash\nsleep 300\n", encoding="utf-8")
+    chats = tmp_path / "chats"
+    chats.mkdir()
+    fake_claude.write_text(
+        "#!/bin/bash\n"
+        "# Stand in for claude: record the transcript of the --session-id it was given.\n"
+        'while [ $# -gt 0 ]; do [ "$1" = --session-id ] && id=$2; shift; done\n'
+        f'[ -n "${{id:-}}" ] && echo "{{}}" > {chats}/"$id".jsonl\n'
+        "sleep 300\n", encoding="utf-8")
     fake_claude.chmod(0o755)
     notifier = binaries / "notify"
     notifier.write_text(f"#!/bin/bash\ncat \"$1\" >> {state}/notified.txt\n", encoding="utf-8")
@@ -62,23 +90,29 @@ def world(tmp_path):
     config = {
         "poll_seconds": 1, "restart_pct": 80, "min_restart_gap_seconds": 600,
         "handoff_max_age_seconds": 900, "sample_max_age_seconds": 600,
-        "start_verify_seconds": 20, "precompact_block_seconds": 300,
+        "start_verify_seconds": 10, "start_settle_seconds": 1,
+        "stale_grace_seconds": 60, "precompact_block_seconds": 300,
         "targets": {"worker": {
             "tmux_socket": str(socket), "tmux_session": "scratch", "window_name": "qfa",
             "cwd": str(tmp_path), "window_env": {"PATH": f"{binaries}:{os.environ['PATH']}"},
             "state_file": str(state / "worker-restart"),
             "stamp_file": str(state / "qfastart.last"),
+            "success_file": str(state / "qfastart.done"),
+            "session_id_file": str(state / "session-id"),
+            "fault_file": str(state / "fault.json"),
             "log_file": str(state / "restart.log"),
             "lock_file": str(state / "qfwatch.lock"),
             "context_state_dir": str(samples),
             "handoff_path": str(state / "HANDOFF.md"),
+            "auto_handoff_path": str(state / "HANDOFF.auto.md"),
             "prompt_dir": str(tmp_path), "prompt_mode": "newest",
             "prompt_glob": "prompt-*.txt", "orders_end": "END OF ORDERS",
             "facts_start": "--- facts ---",
-            "resume_line": "Read {handoff} first, re-arm what it lists, and go on.",
+            "resume_line": "Read {handoff} first, then {auto_handoff} if it is newer.",
+            "shell_argv": ["bash", "-c"], "ensure_session": False, "sample_fallback": True,
             "claude_argv": [str(fake_claude)],
             "notify_argv": [str(notifier)],
-            "mail_dir": str(tmp_path / "mail"), "transcript_dir": str(tmp_path / "chats"),
+            "mail_dir": str(tmp_path / "mail"), "transcript_dir": str(chats),
             "watch_pattern": "qfwatch-test-watch", "requires_handoff": True,
         }},
     }
@@ -86,13 +120,9 @@ def world(tmp_path):
     path.write_text(json.dumps(config), encoding="utf-8")
     tmux(socket, "new-session", "-d", "-s", "scratch", "-n", "qfa", "-c", str(tmp_path),
          "bash", "-c", f"PATH={binaries}:$PATH claude; sleep 300")
-    for _ in range(40):
-        if "claude" in tmux(socket, "list-panes", "-t", "scratch", "-F", "#{pane_pid}"):
-            break
-        time.sleep(0.25)
-    time.sleep(1.5)
+    wait_for_claude(fake_claude)
     yield {"config": path, "socket": socket, "state": state, "tmp": tmp_path,
-           "samples": samples, "bin": binaries}
+           "samples": samples, "bin": binaries, "chats": chats, "claude": fake_claude}
     subprocess.run(["tmux", "-S", str(socket), "kill-server"], capture_output=True, check=False)
 
 
@@ -126,7 +156,7 @@ def test_a_restart_starts_the_new_window_then_closes_the_old_one(world):
 def test_a_new_window_that_does_not_start_leaves_the_old_session_running(world):
     config = json.loads(world["config"].read_text(encoding="utf-8"))
     config["targets"]["worker"]["claude_argv"] = [str(world["tmp"] / "no-such-claude")]
-    config["start_verify_seconds"] = 3
+    config["start_verify_seconds"] = 1
     world["config"].write_text(json.dumps(config), encoding="utf-8")
     before = [window for window, name in windows(world["socket"]) if name == "qfa"]
     ask_restart(world)
@@ -192,15 +222,17 @@ def test_another_session_window_survives_a_restart(world):
     assert names(world["socket"]) == ["qfa", "qfwatch-worker", "williams-own"]
 
 
-def test_close_never_names_a_window_of_another_target(world):
+def test_close_never_names_a_window_of_another_target(world, capsys):
     tmux(world["socket"], "new-window", "-d", "-t", "scratch", "-n", "williams-own",
          "bash", "-c", "sleep 300")
     tmux(world["socket"], "new-window", "-d", "-t", "scratch", "-n", "qfa",
          "bash", "-c", "sleep 300")
-    result = run(world["config"], SESSION, "close", "--target", "worker", "--dry-run")
-    assert result.returncode == 0
-    assert "williams-own" not in result.stdout
-    assert len([line for line in result.stdout.splitlines() if "would close" in line]) == 1
+    target = target_of(world)
+    assert len(qfsession.windows(target)) == 2          # its own two, not the third
+    qfsession.close(target, dry_run=True)
+    printed = capsys.readouterr().out
+    assert "williams-own" not in printed
+    assert len([line for line in printed.splitlines() if "would close" in line]) == 1
     assert names(world["socket"]) == ["qfa", "qfa", "williams-own"]
 
 
@@ -216,8 +248,108 @@ def test_a_sample_at_eighty_percent_restarts_without_the_session_asking(world):
     result = run(world["config"], SESSION, "tick", "--target", "worker")
     assert result.returncode == 0, result.stdout + result.stderr
     assert "the context is at 81%" in result.stdout
-    handoff = (world["state"] / "HANDOFF.md").read_text(encoding="utf-8")
-    assert "Handoff written by qfwatch" in handoff
+    assert "Handoff written by qfwatch" in \
+        (world["state"] / "HANDOFF.auto.md").read_text(encoding="utf-8")
+    assert names(world["socket"]) == ["qfa"]
+    assert (world["state"] / "session-id").read_text(encoding="utf-8").strip()
+
+
+def test_the_automatic_handoff_never_overwrites_the_session_s_own(world):
+    """MANAGER-HANDOFF.md is gitignored and hours of work; nothing automatic may touch it."""
+    own = world["state"] / "HANDOFF.md"
+    own.write_text("hours of work\n", encoding="utf-8")
+    write_sample(world, 95)
+    assert run(world["config"], SESSION, "tick", "--target", "worker").returncode == 0
+    assert own.read_text(encoding="utf-8") == "hours of work\n"
+    event = json.dumps({"hook_event_name": "PreCompact", "trigger": "auto"})
+    run(world["config"], PRECOMPACT, env={"QFWATCH_TARGET": "worker"}, stdin=event)
+    assert own.read_text(encoding="utf-8") == "hours of work\n"
+    assert (world["state"] / "HANDOFF.auto.md").is_file()
+
+
+def test_only_this_session_s_own_sample_counts(world):
+    """Every session of every project writes here; the newest file is usually somebody else."""
+    (world["state"] / "session-id").write_text(f"{SESSION_ID}\n", encoding="utf-8")
+    (world["samples"] / f"{SESSION_ID}.json").write_text(
+        json.dumps({"pct": 40, "ts": time.time()}), encoding="utf-8")
+    (world["samples"] / "another-project-session.json").write_text(
+        json.dumps({"pct": 95, "ts": time.time() + 5}), encoding="utf-8")
+    result = run(world["config"], SESSION, "tick", "--target", "worker")
+    assert result.returncode == 0
+    assert "the context is at" not in result.stdout
+    assert not (world["state"] / "HANDOFF.auto.md").exists()
+
+
+def test_a_fault_is_reported_once_an_episode_not_once_a_tick(world):
+    for _ in range(3):
+        assert run(world["config"], SESSION, "tick", "--target", "worker").returncode == 0
+    reported = (world["state"] / "notified.txt").read_text(encoding="utf-8")
+    assert reported.count("no context sample") == 1
+    write_sample(world, 42)                      # the fault clears
+    assert run(world["config"], SESSION, "tick", "--target", "worker").returncode == 0
+    assert not (world["state"] / "fault.json").exists()
+
+
+def test_a_quick_exit_is_not_a_live_session(world):
+    """A claude that dies after a second used to count as up, and the old window was closed."""
+    quick = world["bin"] / "quick-claude"
+    quick.write_text("#!/bin/bash\nsleep 0.3\n", encoding="utf-8")
+    quick.chmod(0o755)
+    config = json.loads(world["config"].read_text(encoding="utf-8"))
+    config["targets"]["worker"]["claude_argv"] = [str(quick)]
+    world["config"].write_text(json.dumps(config), encoding="utf-8")
+    before = [window for window, name in windows(world["socket"]) if name == "qfa"]
+    ask_restart(world)
+    result = run(world["config"], SESSION, "tick", "--target", "worker")
+    assert result.returncode == 2, result.stdout
+    assert "did not last" in result.stdout
+    assert [window for window, name in windows(world["socket"]) if name == "qfa"] == before
+
+
+def test_a_session_without_its_transcript_is_not_a_live_session(world):
+    mute = world["bin"] / "mute-claude"
+    mute.write_text("#!/bin/bash\nsleep 300\n", encoding="utf-8")   # writes no transcript
+    mute.chmod(0o755)
+    config = json.loads(world["config"].read_text(encoding="utf-8"))
+    config["targets"]["worker"]["claude_argv"] = [str(mute)]
+    world["config"].write_text(json.dumps(config), encoding="utf-8")
+    before = [window for window, name in windows(world["socket"]) if name == "qfa"]
+    ask_restart(world)
+    result = run(world["config"], SESSION, "tick", "--target", "worker")
+    assert result.returncode == 2, result.stdout
+    assert "wrote no transcript" in result.stdout
+    assert [window for window, name in windows(world["socket"]) if name == "qfa"] == before
+
+
+def test_a_failed_restart_is_retried_rather_than_aged_out(world):
+    """The attempt stamp paces retries; only a restart that happened ages a request out."""
+    config = json.loads(world["config"].read_text(encoding="utf-8"))
+    config["targets"]["worker"]["claude_argv"] = [str(world["tmp"] / "no-such-claude")]
+    config["start_verify_seconds"] = 1
+    world["config"].write_text(json.dumps(config), encoding="utf-8")
+    ask_restart(world)
+    assert run(world["config"], SESSION, "tick", "--target", "worker").returncode == 2
+    assert not (world["state"] / "qfastart.done").exists()
+    # Ten minutes later the watcher tries again instead of calling the word stale.
+    (world["state"] / "qfastart.last").write_text(f"{int(time.time()) - 700}\n", encoding="utf-8")
+    config["targets"]["worker"]["claude_argv"] = [str(world["claude"])]
+    world["config"].write_text(json.dumps(config), encoding="utf-8")
+    result = run(world["config"], SESSION, "tick", "--target", "worker")
+    assert result.returncode == 0, result.stdout
+    assert "an old request" not in result.stdout
+    assert "the new session is up" in result.stdout
+
+
+def test_the_manager_start_puts_its_tmux_session_back(world):
+    """qfmstart does `has-session || new-session`; the watcher must keep doing it."""
+    config = json.loads(world["config"].read_text(encoding="utf-8"))
+    config["targets"]["worker"].update({"ensure_session": True, "shell_argv": ["bash", "-lc"]})
+    world["config"].write_text(json.dumps(config), encoding="utf-8")
+    tmux(world["socket"], "kill-session", "-t", "scratch", check=False)
+    ask_restart(world)
+    result = run(world["config"], SESSION, "tick", "--target", "worker")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "was gone: started it again" in result.stdout
     assert names(world["socket"]) == ["qfa"]
 
 
@@ -235,8 +367,25 @@ def test_a_running_session_with_no_sample_is_a_fault(world):
     assert "no context sample" in (world["state"] / "notified.txt").read_text(encoding="utf-8")
 
 
-def test_a_stale_sample_is_a_fault_not_a_silence(world):
-    write_sample(world, 42, age=4000)
+def test_an_idle_session_with_an_old_sample_is_not_a_fault(world):
+    """No status line is rendered while a session waits for its next prompt."""
+    (world["state"] / "session-id").write_text(f"{SESSION_ID}\n", encoding="utf-8")
+    (world["samples"] / f"{SESSION_ID}.json").write_text(
+        json.dumps({"pct": 42, "ts": time.time() - 4000}), encoding="utf-8")
+    transcript = world["chats"] / f"{SESSION_ID}.jsonl"
+    transcript.write_text("{}", encoding="utf-8")
+    old = time.time() - 5000
+    os.utime(transcript, (old, old))
+    result = run(world["config"], SESSION, "tick", "--target", "worker")
+    assert result.returncode == 0
+    assert not (world["state"] / "notified.txt").exists()
+
+
+def test_a_working_session_whose_sample_stopped_moving_is_a_fault(world):
+    (world["state"] / "session-id").write_text(f"{SESSION_ID}\n", encoding="utf-8")
+    (world["samples"] / f"{SESSION_ID}.json").write_text(
+        json.dumps({"pct": 42, "ts": time.time() - 4000}), encoding="utf-8")
+    (world["chats"] / f"{SESSION_ID}.jsonl").write_text("{}", encoding="utf-8")
     result = run(world["config"], SESSION, "tick", "--target", "worker")
     assert result.returncode == 0
     assert "is stale" in (world["state"] / "notified.txt").read_text(encoding="utf-8")
@@ -265,24 +414,23 @@ def test_the_new_prompt_keeps_the_orders_and_the_facts_but_not_the_old_job(world
 def test_the_handoff_names_the_watchers_and_the_unanswered_mail(world):
     (world["tmp"] / "mail").mkdir()
     (world["tmp"] / "mail" / "20261228-a-job.json").write_text("{}", encoding="utf-8")
-    (world["tmp"] / "chats").mkdir()
-    (world["tmp"] / "chats" / "session.jsonl").write_text("{}", encoding="utf-8")
+    (world["chats"] / "session.jsonl").write_text("{}", encoding="utf-8")
+    (world["state"] / "session-id").write_text(f"{SESSION_ID}\n", encoding="utf-8")
+    (world["chats"] / f"{SESSION_ID}.jsonl").write_text("{}", encoding="utf-8")
     watcher = world["tmp"] / "a-qfwatch-test-watch.py"
     watcher.write_text("import time\ntime.sleep(300)\n", encoding="utf-8")
     process = subprocess.Popen(["python3", str(watcher), "1043", HEAD],
                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
         time.sleep(0.5)
-        result = run(world["config"], SESSION, "handoff", "--target", "worker",
-                     "--reason", "a test")
-        assert result.returncode == 0, result.stderr
+        qfsession.build_handoff(target_of(world), "a test")
     finally:
         process.terminate()
         process.wait(timeout=10)
-    text = (world["state"] / "HANDOFF.md").read_text(encoding="utf-8")
+    text = (world["state"] / "HANDOFF.auto.md").read_text(encoding="utf-8")
     assert f"PR 1043 head {HEAD}" in text
     assert "20261228-a-job.json" in text
-    assert "session.jsonl" in text
+    assert f"{SESSION_ID}.jsonl" in text
     assert "mailbox Monitor" in text
 
 
@@ -398,3 +546,28 @@ def test_the_threshold_text_tells_a_watched_session_to_ask_for_a_restart(tmp_pat
     plain = ask({"QFWATCH_TARGET": ""})
     assert "give William the restart line" in plain
     assert "qfwatch" not in plain
+
+
+def test_install_settings_wires_the_backstop_and_check_hook_looks_for_it(tmp_path):
+    """The backstop is no use unless it is in settings.json; one install does both halves."""
+    home = tmp_path / ".claude"
+    home.mkdir()
+    (home / "settings.json").write_text("{}", encoding="utf-8")
+    environment = {**os.environ, "CLAUDE_HOME": str(home)}
+    install = subprocess.run(["python3", str(ROOT / "scripts/context_pct/install_settings.py"),
+                              "install"], capture_output=True, text=True, check=False,
+                             env=environment)
+    assert install.returncode == 0, install.stderr
+    settings = json.loads((home / "settings.json").read_text(encoding="utf-8"))
+    precompact = settings["hooks"]["PreCompact"][0]["hooks"][0]["command"]
+    assert precompact.endswith("# refinery:qfwatch-precompact")
+    assert "qfwatch/precompact.py" in precompact
+    checked = subprocess.run(["python3", "-I", str(SESSION), "check-hook"],
+                             capture_output=True, text=True, check=False, env=environment)
+    assert checked.returncode == 0, checked.stdout
+    assert "the context hook and the backstop are wired" in checked.stdout
+    uninstall = subprocess.run(["python3", str(ROOT / "scripts/context_pct/install_settings.py"),
+                                "uninstall"], capture_output=True, text=True, check=False,
+                               env=environment)
+    assert uninstall.returncode == 0, uninstall.stderr
+    assert json.loads((home / "settings.json").read_text(encoding="utf-8")) == {}

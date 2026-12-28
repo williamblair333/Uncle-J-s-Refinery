@@ -1,6 +1,8 @@
 {
   "_comment": [
     "Facts about every session qfwatch can restart. Add a target here, not new code.",
+    "The automatic handoff is written to auto_handoff_path and NEVER to handoff_path:",
+    "the session's own handoff is hours of work and, for the manager, is not in git.",
     "precompact_block_seconds assumes the auto-compact window is smaller than the model's",
     "real context window (dma64: 400k of 1M), so a blocked compaction can carry on.",
     "On a model whose real window IS the auto-compact window, blocking makes the request",
@@ -11,7 +13,9 @@
   "min_restart_gap_seconds": 600,
   "handoff_max_age_seconds": 900,
   "sample_max_age_seconds": 600,
+  "stale_grace_seconds": 300,
   "start_verify_seconds": 30,
+  "start_settle_seconds": 5,
   "precompact_block_seconds": 300,
   "targets": {
     "manager": {
@@ -36,7 +40,18 @@
         "/home/bill/.local/state/quality-framework/manager-settings.json"
       ],
       "notify_argv": [],
-      "requires_handoff": false
+      "requires_handoff": false,
+      "auto_handoff_path": "/opt/proj/Uncle-J-s-Refinery/review/quality-framework/MANAGER-HANDOFF.auto.md",
+      "session_id_file": "/home/bill/.local/state/quality-framework/qfm-session-id",
+      "success_file": "/home/bill/.local/state/quality-framework/qfmstart.done",
+      "fault_file": "/home/bill/.local/state/quality-framework/qfwatch-fault.json",
+      "transcript_dir": "/home/bill/.claude/projects/-opt-proj-Uncle-J-s-Refinery",
+      "shell_argv": [
+        "bash",
+        "-lc"
+      ],
+      "ensure_session": true,
+      "sample_fallback": false
     },
     "worker": {
       "tmux_socket": "/srv/qf-mail/tmux/qf.sock",
@@ -59,13 +74,30 @@
       "prompt_glob": "prompt-*.txt",
       "orders_end": "END OF STANDING ORDERS; the job follows.",
       "facts_start": "--- qfagent session facts",
-      "resume_line": "Read {handoff} first, re-arm what it lists, and go on from there.",
-      "claude_argv": ["claude", "--dangerously-skip-permissions"],
-      "notify_argv": ["/srv/qf-mail/bin/qfmail", "send", "qfwatch-fault"],
+      "resume_line": "Read {handoff} first, then {auto_handoff} as well if it is newer, re-arm what they list, and go on from there.",
+      "claude_argv": [
+        "claude",
+        "--dangerously-skip-permissions"
+      ],
+      "notify_argv": [
+        "/srv/qf-mail/bin/qfmail",
+        "send",
+        "qfwatch-fault"
+      ],
       "mail_dir": "/srv/qf-mail/to-agent",
       "transcript_dir": "/home/agent/x1/.claude/projects/-home-agent-x1-sessions-Uncle-J-s-Refinery",
       "watch_pattern": "scratchpad/watch",
-      "requires_handoff": true
+      "requires_handoff": true,
+      "auto_handoff_path": "/home/agent/x1/state/qfagent/HANDOFF.auto.md",
+      "session_id_file": "/home/agent/x1/state/qfagent/session-id",
+      "success_file": "/home/agent/x1/state/qfagent/qfastart.done",
+      "fault_file": "/home/agent/x1/state/qfagent/qfwatch-fault.json",
+      "shell_argv": [
+        "bash",
+        "-c"
+      ],
+      "ensure_session": false,
+      "sample_fallback": true
     }
   }
 }
