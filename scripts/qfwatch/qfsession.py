@@ -135,7 +135,11 @@ def tmux(target, *args):
     socket = target.get("tmux_socket")
     if socket:
         argv += ["-S", socket]
-    return subprocess.run(argv + list(args), capture_output=True, text=True, check=False)
+    # tmux gives a new window the PATH of the client that opens it and ignores `-e PATH=`
+    # (3.5a), so the client itself has to run with the target's PATH.
+    path = (target.get("window_env") or {}).get("PATH")
+    env = {**os.environ, "PATH": path} if path else None
+    return subprocess.run(argv + list(args), capture_output=True, text=True, check=False, env=env)
 
 
 def exact(target):

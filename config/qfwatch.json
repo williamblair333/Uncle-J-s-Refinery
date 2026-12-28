@@ -6,7 +6,9 @@
     "precompact_block_seconds assumes the auto-compact window is smaller than the model's",
     "real context window (dma64: 400k of 1M), so a blocked compaction can carry on.",
     "On a model whose real window IS the auto-compact window, blocking makes the request",
-    "fail: set precompact_block_seconds to 0 there, which turns blocking off."
+    "fail: set precompact_block_seconds to 0 there, which turns blocking off.",
+    "A PATH in window_env is also the PATH tmux itself is run with, because tmux gives a new",
+    "window its client's PATH. So it must hold tmux as well as claude: keep /usr/bin:/bin in it."
   ],
   "poll_seconds": 30,
   "restart_pct": 80,

@@ -175,6 +175,18 @@ def test_a_restart_starts_the_new_window_then_closes_the_old_one(world):
     assert "restart done" in (world["state"] / "restart.log").read_text(encoding="utf-8")
 
 
+def test_a_restart_finds_claude_on_the_targets_path_not_the_watchers(world):
+    """tmux gives a new window the PATH of the client that opens it and ignores `-e PATH=`."""
+    configure(world, start_verify_seconds=2, worker={"claude_argv": ["claude"]})
+    caller = os.pathsep.join(folder for folder in ("/usr/bin", "/bin")
+                             if not (Path(folder) / "claude").exists())
+    assert shutil.which("claude", path=caller) is None and shutil.which("tmux", path=caller)
+    ask_restart(world)
+    result = run(world["config"], SESSION, "tick", "--target", "worker", env={"PATH": caller})
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "the new session is up" in result.stdout
+
+
 def test_a_new_window_that_does_not_start_leaves_the_old_session_running(world):
     config = json.loads(world["config"].read_text(encoding="utf-8"))
     config["targets"]["worker"]["claude_argv"] = [str(world["tmp"] / "no-such-claude")]
