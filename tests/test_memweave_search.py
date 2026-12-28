@@ -25,7 +25,10 @@ _MODEL_DIR = Path(os.environ.get(
     os.path.expanduser("~/.code-index/models/all-MiniLM-L6-v2")))
 
 _model_missing = not (_MODEL_DIR / "model.onnx").exists()
-_memweave_missing = importlib.util.find_spec("memweave") is None
+# With scripts/ on sys.path (another test in the same run puts it there), our own scripts/memweave folder answers
+# to the name. Only the installed package has config.py.
+_spec = importlib.util.find_spec("memweave")
+_memweave_missing = not (_spec and _spec.origin and Path(_spec.origin).with_name("config.py").exists())
 
 sys.path.insert(0, str(_MW))
 
@@ -55,6 +58,14 @@ _requires_mw_cli = pytest.mark.skipif(
     _MW_PYTHON is None,
     reason="no .venv-memweave interpreter — memweave CLI not installed on this host",
 )
+
+
+def test_our_script_folder_is_not_taken_for_the_memweave_package():
+    env = {**os.environ, "PYTHONPATH": str(_REPO / "scripts")}
+    r = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider",
+                        f"{__file__}::test_search_store_finds_indexed_doc"],
+                       capture_output=True, text=True, env=env, cwd=_REPO, timeout=120)
+    assert r.returncode == 0, r.stdout[-1500:]
 
 
 @pytest.mark.skipif(_model_missing or _memweave_missing,

@@ -70,8 +70,9 @@ framework closed on 2026-12-22 without reaching the goal, so it's scheduled here
    Measured the same day on this repository's docs: Heretic picks the right file from one search far
    more often than the search ranks it first (14 of 29 questions against 7), but it answered only 4
    of 10 questions from what it picked, mostly because the search had missed the right section. It
-   made nothing up. Next: measure again once docs search also matches by meaning, and build a tool
-   only if clearly more than half come back right.
+   made nothing up. Measured again on 2026-12-28, with docs search also matching by meaning: the right
+   file first for 20 of 29, and 9 of 10 questions answered right. That passes the bar set for building
+   a tool (clearly more than half). Next: check it on new questions, then build it.
    *(research-later: Local LLMs using the tools; Heretic on the whole stack with 1M context.)*
 5. **Watched-run helper: built 2026-12-23** (`just watched-run`), and named in CLAUDE.md
    for every command William is handed. Same goal, still open, added 2026-12-13:
