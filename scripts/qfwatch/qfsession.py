@@ -388,7 +388,7 @@ def alive_and_logging(config, target, window_id, session_id):
     A claude that exits after three seconds - a bad option, a broken settings file - used to
     count as up, and the old session was closed on the strength of it. The transcript is waited
     for, not looked at once: claude creates it only after its SessionStart hooks have run, 21 to
-    27 seconds after the start on dma64 (four starts, 2026-12-28).
+    26 seconds after the start on dma64 (four starts, 2026-12-28).
     """
     def alive():
         return claude_under(pane_pids(target, window_id)) is not None

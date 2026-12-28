@@ -375,7 +375,7 @@ def test_a_session_without_its_transcript_is_not_a_live_session(world):
 
 
 def test_a_transcript_that_comes_late_is_waited_for(world):
-    """claude writes it 21 to 27 s after the start on dma64, long after it has settled."""
+    """claude writes it 21 to 26 s after the start on dma64, long after it has settled."""
     (world["tmp"] / "transcript-delay").write_text("2", encoding="utf-8")
     configure(world, start_settle_seconds=0.5)
     ask_restart(world)

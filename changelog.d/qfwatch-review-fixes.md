@@ -7,3 +7,4 @@
   It waits up to 90 s for a new session's transcript, writes the automatic handoff when the
   session's own is missing or old instead of refusing for good, and matches tmux names exactly.
   The test file follows these changes and runs in under 40 s (it took about 240 s).
+  `docs/qfwatch.md` names the automatic handoff by its setting, not by a path outside the repo.
