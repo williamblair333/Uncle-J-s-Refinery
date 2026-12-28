@@ -84,8 +84,12 @@ framework closed on 2026-12-22 without reaching the goal, so it's scheduled here
    a long one-liner pasted over SSH. Bot lifecycle needs a user-account client talking to
    BotFather; weigh holding that session on disk.
    *(research-later: One shared "watched run" helper; Telegram from the command line.)*
-6. **GEPA on one hook.** Evolve one hook's wording on half the hook labels and score it on
-   the other half. *(research-later: LLM-driven evolution, the non-game half.)*
+6. **GEPA on one hook. Dropped as written 2026-12-28:** the plan was to evolve a hook's wording on half the
+   hook labels and score it on the other half, but those labels can't score wording. Each says whether the
+   hook should have fired on an event, and `scripts/hook_bench.py` keys a fire by the event alone, so every
+   wording gets the same score. Scoring wording means replaying a turn with the message in it and judging what
+   the model does next. Build that only when a hook is measured to fire rightly and be ignored.
+   *(research-later: LLM-driven evolution, the non-game half.)*
 7. **A search-count cap for agy web sweeps. Dropped 2026-12-27:** 6 of 48 web runs hit their time limit on
    12-01 to 12-22, and none of the 11 since. The step cap stops the longest. *(ROADMAP.)*
 8. **Skills across projects.** After the QF Stage 4 skill inventory decides which skills
