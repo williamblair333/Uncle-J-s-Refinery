@@ -180,6 +180,8 @@ def host(desk, tmp_path):
     settings.write_text("TELEGRAM_BOT_TOKEN='12:abc'\nTELEGRAM_CHAT_ID=77\n")
     (tools / "sudo").write_text(SUDO.format(log=tmp_path / "sudo.log"))
     (tools / "sudo").chmod(0o755)
+    (tools / "id").write_text("#!/bin/sh\necho 1000\n")   # CI runs as root, which the installer refuses
+    (tools / "id").chmod(0o755)
     env = {**os.environ, "PATH": f"{tools}:{os.environ['PATH']}", "REGENT_KEYS": str(desk.keys),
            "REGENT_KEYGEN": str(desk.keygen), "REGENT_BOT_FOLDER": str(bot), "REGENT_SETTINGS": str(settings),
            "REGENT_TOUCH_SECONDS": "5"}
@@ -254,3 +256,10 @@ def test_an_old_merge_bot_is_left_alone(desk, host):
     (host.bot / "regent.py").unlink()
     done = host("a")
     assert done.returncode == 1 and "update it first" in done.stdout and not list(host.bot.iterdir())
+
+
+def test_the_installer_refuses_to_run_as_root(desk, host):
+    entry(desk, "a")
+    (host.bot.parent / "bin/id").write_text("#!/bin/sh\necho 0\n")
+    done = host("a")
+    assert done.returncode == 1 and "without sudo" in done.stdout and not host.log.exists()

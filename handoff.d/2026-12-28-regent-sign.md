@@ -6,3 +6,4 @@
   answered with a touch. Without the key list the bot ignores signatures.
 - `sign.py` kills the whole process group of `ssh-keygen`: its helper would otherwise go on waiting for a touch.
 - Open: a trial with the real keys. Not tested with a real key yet: how fast an entry made on another key fails.
+- CI runs as root and `install-bot.sh` refuses root, so its tests put a stand-in `id` on the PATH. Check with `unshare -r`.

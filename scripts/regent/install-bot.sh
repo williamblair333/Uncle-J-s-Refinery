@@ -12,7 +12,7 @@ user=${REGENT_BOT_USER:-ci-qfgate}
 settings=${REGENT_SETTINGS:-$root/.env}
 stop() { echo "STOP: $*. Nothing was installed."; exit 1; }
 
-[[ $EUID != 0 ]] || stop "run this as yourself, without sudo; it asks for sudo when it needs it"
+[[ $(id -u) != 0 ]] || stop "run this as yourself, without sudo; it asks for sudo when it needs it"
 if [[ ${1:-} == --undo ]]; then
     sudo rm -f -- "$bot/regent.allowed_signers" "$bot/regent-telegram"
     echo "OK approvals by key are off. Approving in the browser works as before."
