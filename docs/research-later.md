@@ -162,8 +162,9 @@ The order of work is in `docs/PRIORITIES.md`; rank a new topic there when you ad
     delegate briefs) and reads failure traces to pick changes. Our replay benches are ready
     scores. Nevergrad (MIT, 4.2k stars, no LLM) tunes numbers: retrieval weights, hook
     thresholds, a game copy's fitted formulas.
-  - **First test:** GEPA on one hook. Evolve its wording on half of
-    `bench/hook-labels.jsonl`, score it with `scripts/hook_bench.py` on the other half.
+  - **First test, dropped 2026-12-28:** GEPA on one hook's wording, scored with
+    `scripts/hook_bench.py` on `bench/hook-labels.jsonl`. The labels say whether a hook should have
+    fired, not whether its wording worked, so they give every wording the same score.
   - Stars as of 2026-11-30 (`gh api`). Full comparison on dma64 only:
     `review/alternatives/2026-11-30-llm-evolutionary-optimizers.md`.
 
