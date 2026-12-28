@@ -5,13 +5,13 @@ Templates and offline tests for running the Stage 3 figure evidence gate on an i
 ## Files
 
 - `qf-figure-bridge.service`: systemd system unit (runs as `ci-qfgate`) exposing `/var/lib/ci-qfgate/qf-figure/gitea.sock` (mode `0600`) and forwarding only to `TCP:127.0.0.1:3000` (Gitea).
-- `runner-config.yaml`: Gitea `act_runner` configuration for the `qf-figure` label (`--network none`, `docker_host: "-"`, mounts only `/var/lib/ci-qfgate/qf-figure:/run/qf-figure:ro`).
+- `runner-config.yaml`: Gitea `act_runner` configuration for the `qf-figure` label (`network: "none"`, `docker_host: "-"`, mounts only `/var/lib/ci-qfgate/qf-figure:/run/qf-figure:ro`).
 - `qf-figure.yml`: workflow template vendored into the figure repo at `.gitea/workflows/qf-figure.yml`.
 - `test_figure_deploy.py`: offline pytest suite (named apart from stage 2's `test_deploy.py`, since pytest can't collect two modules with one basename in one run) enforcing the isolation, token, and judge-provenance invariants.
 
 ## Invariants
 
-- **No network in jobs**: jobs run with `--network none`; the only reachable service is Gitea via `/run/qf-figure/gitea.sock` (mounted `:ro`) bridged to `127.0.0.1:3000`. The local `socat` relay is killed at the end of `fetch` and verified closed before `figures` and `build+check`.
+- **No network in jobs**: jobs run with `container.network: "none"`, and the workflow's first step fails if the job has any network card besides `lo`. A `--network` inside `container.options` does nothing: the runner ignores it. The only reachable service is Gitea via `/run/qf-figure/gitea.sock` (mounted `:ro`) bridged to `127.0.0.1:3000`. The local `socat` relay is killed at the end of `fetch` and verified closed before `figures` and `build+check`.
 - **No daemon socket in jobs**: `docker_host: "-"` keeps the daemon socket out of job containers (`DOCKER_HOST` is set only on the runner's own container).
 - **Token confinement**: `gitea.token` appears only in the `fetch` step's `env`; no later step sees it.
 - **No symlinks in PR tree**: `fetch` rejects any `HEAD` tree containing a `120000` symlink entry (`FAIL qf-figure: symlinks in the PR tree`).
@@ -37,7 +37,7 @@ Before export, root archives BASE `scripts/` and `justfile` into a separate read
 ## Threat model & residuals
 
 - **Process cleanup race (residual)**: A process forking faster than the kill rounds could still slip through. Per-phase cgroups with `cgroup.kill` are the full fix and require runner changes.
-- **What the gate protects**: catches figure evidence mistakes and isolates the judge (the job workspace, `../judge`, and `../manifests` are root-owned and not writable by `builder`, so `builder` cannot rename or tamper with them), the build from the judges (separate users and homes, builder processes killed and the tree made read-only before any check), symlinks (rejected right after `fetch`, closing symlinked `figures/`, `vendor/`, `out/`, `manifests/`, and `SOURCE.md`), the Gitea token (`fetch` step only, stripped before `builder` runs via `env -i`), the local `socat` relay (closed at the end of `fetch` and verified unreachable before the build), and the Docker daemon (`docker_host: "-"`, `--network none`, `:ro` socket mount).
+- **What the gate protects**: catches figure evidence mistakes and isolates the judge (the job workspace, `../judge`, and `../manifests` are root-owned and not writable by `builder`, so `builder` cannot rename or tamper with them), the build from the judges (separate users and homes, builder processes killed and the tree made read-only before any check), symlinks (rejected right after `fetch`, closing symlinked `figures/`, `vendor/`, `out/`, `manifests/`, and `SOURCE.md`), the Gitea token (`fetch` step only, stripped before `builder` runs via `env -i`), the local `socat` relay (closed at the end of `fetch` and verified unreachable before the build), and the Docker daemon (`docker_host: "-"`, `network: "none"`, `:ro` socket mount).
 - **Parser risk** remains. A parser exploit in FreeCAD or Chrome running as qfgate could still forge that figure's outputs. It can't rewrite the root-owned gate or tooling.
 - **A PR that edits `evidence.toml` supplies its own expected hashes**: by design, a changed figure needs a new manifest, and the reviewer sees the toml diff. A PASS means "the build reproduces the manifest in this PR", not "the figure didn't change".
 - **Replay** remains possible because PR code can emit old geometry. Review the generator and data changes even when the manifest matches.
