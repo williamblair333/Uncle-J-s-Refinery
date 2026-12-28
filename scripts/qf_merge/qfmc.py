@@ -129,7 +129,7 @@ class Session:
 OAUTH = "scripts/qf_merge/oauth_login.py"
 CLIENT = "config/qf-oauth-client.txt"
 DRIFT = "config/qf-drift-repos.txt"
-INSTALLED = ("scripts/qf_merge/qf_merge.py", DRIFT, "config/qf-gate-contexts.txt",
+INSTALLED = ("scripts/qf_merge/qf_merge.py", "scripts/qf_merge/regent.py", DRIFT, "config/qf-gate-contexts.txt",
              *("scripts/qf_merge/deploy/" + unit for unit in UNITS))
 _oauth = {}   # "module" and "client_id", set by use_pinned() from the bytes a wrapper verified
 _pinned = {}  # every file the wrapper verified, rel path -> bytes (q132: install() and repositories() use these)

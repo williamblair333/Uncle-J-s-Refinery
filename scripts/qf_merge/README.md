@@ -188,7 +188,7 @@ Entry points: `scripts/qf_merge/qf_merge.py` (scheduled by `scripts/qf_merge/dep
 ### Install
 
 Build the wrapper with `scripts/qf_merge/make_qfmc.py` as described above, then run `bash ~/qfmc`. The wrapper refuses
-to run (`QFMC checkout mismatch: ...`) unless the checkout HEAD, its cleanliness and all six installed files still match
+to run (`QFMC checkout mismatch: ...`) unless the checkout HEAD, its cleanliness and all installed files still match
 the build. It creates `qf-merger` and its token, and installs
 `qf_merge.py` with the lists under `/var/lib/ci-qfgate/merge`. It installs the units, sets collaborators and
 protection, and stops with `qf-merge.timer` off ("probe not run"). Then `bash ~/qfmc probe` runs the protected-file
