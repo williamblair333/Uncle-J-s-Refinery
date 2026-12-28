@@ -136,11 +136,11 @@ def configure(world, **changes):
     world["config"].write_text(json.dumps(config), encoding="utf-8")
 
 
-def run_session_with_id(world):
+def run_session_with_id(world, session_id=SESSION_ID):
     """Put a claude started with --session-id in the window, as qfwatch leaves it."""
     tmux(world["socket"], "respawn-window", "-k", "-t", "=scratch:qfa", "bash", "-c",
-         f"{world['claude']} --session-id {SESSION_ID}; sleep 300")
-    transcript = world["chats"] / f"{SESSION_ID}.jsonl"
+         f"{world['claude']} --session-id {session_id}; sleep 300")
+    transcript = world["chats"] / f"{session_id}.jsonl"
     deadline = time.time() + 10
     while not transcript.exists():
         assert time.time() < deadline, "the fake session wrote no transcript"
@@ -516,6 +516,63 @@ def test_a_working_session_whose_sample_stopped_moving_is_a_fault(world):
     result = run(world["config"], SESSION, "tick", "--target", "worker")
     assert result.returncode == 0
     assert "is stale" in (world["state"] / "notified.txt").read_text(encoding="utf-8")
+
+
+def stale_tick(world, transcript, written_ago, sample_ts, session_id=SESSION_ID):
+    """One tick with a transcript last written that long ago; returns the fault mail so far."""
+    (world["samples"] / f"{session_id}.json").write_text(
+        json.dumps({"pct": 42, "ts": sample_ts}), encoding="utf-8")
+    written = time.time() - written_ago
+    os.utime(transcript, (written, written))
+    result = run(world["config"], SESSION, "tick", "--target", "worker")
+    assert result.returncode == 0, result.stderr
+    mail = world["state"] / "notified.txt"
+    return mail.read_text(encoding="utf-8") if mail.exists() else ""
+
+
+def test_an_idle_session_that_wakes_is_not_a_fault_at_the_first_tick(world):
+    """The transcript is written at once, the status line a moment later; a tick fell between."""
+    configure(world, stale_grace_seconds=300)
+    transcript = run_session_with_id(world)
+    assert stale_tick(world, transcript, 0, time.time() - 4000) == ""
+
+
+def test_a_woken_session_that_works_on_without_a_sample_is_a_fault(world):
+    configure(world, stale_grace_seconds=300)
+    transcript = run_session_with_id(world)
+    sample_ts = time.time() - 4000
+    assert stale_tick(world, transcript, 400, sample_ts) == ""
+    assert stale_tick(world, transcript, 200, sample_ts) == ""
+    assert "is stale" in stale_tick(world, transcript, 50, sample_ts)
+
+
+def test_a_new_sample_starts_the_stale_clock_again(world):
+    configure(world, stale_grace_seconds=300)
+    transcript = run_session_with_id(world)
+    sample_ts = time.time() - 4000
+    assert stale_tick(world, transcript, 400, sample_ts) == ""
+    assert stale_tick(world, transcript, 200, sample_ts) == ""
+    assert stale_tick(world, transcript, 50, sample_ts + 1000) == ""
+
+
+def test_a_new_session_id_starts_the_stale_clock_again(world):
+    configure(world, stale_grace_seconds=300)
+    transcript = run_session_with_id(world)
+    sample_ts = time.time() - 4000
+    assert stale_tick(world, transcript, 400, sample_ts) == ""
+    assert stale_tick(world, transcript, 200, sample_ts) == ""
+    other = SESSION_ID.replace("1", "9")
+    transcript = run_session_with_id(world, other)
+    assert stale_tick(world, transcript, 50, sample_ts, other) == ""
+
+
+def test_a_session_that_went_idle_again_starts_the_stale_clock_again(world):
+    """Two short wakes an hour apart are not an hour of work."""
+    configure(world, stale_grace_seconds=300)
+    transcript = run_session_with_id(world)
+    sample_ts = time.time() - 8000
+    assert stale_tick(world, transcript, 3600, sample_ts) == ""
+    assert stale_tick(world, transcript, 0, sample_ts) == ""
 
 
 def test_no_claude_running_means_no_fault_and_no_restart(world):

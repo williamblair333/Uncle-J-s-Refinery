@@ -52,10 +52,22 @@ Two things are faults, reported to the target's `notify_argv` rather than passed
   minutes) but there is **no** sample for its session,
   which usually means the hook is not wired in that account (`qfsession.py check-hook` says so,
   and qfwatch runs it at startup);
-- the sample is older than `sample_max_age_seconds` **and** the session's transcript is newer
-  than the sample by more than `stale_grace_seconds`, i.e. the session is working but the
-  status line has stopped rendering. An idle session renders nothing, so an old sample on its
-  own is normal and is not reported.
+- the sample is older than `sample_max_age_seconds` **and** the session has kept writing its
+  transcript for `stale_grace_seconds` since qfwatch first saw it write past that sample, i.e.
+  the session is working but the status line has stopped rendering. An idle session renders
+  nothing, so an old sample on its own is normal and is not reported. Nor is the moment an idle
+  session wakes, when the transcript is already new and the status line has not rendered yet.
+
+For the second fault qfwatch keeps the start of that work in `<state_file>.working`, because
+each tick is a new process. The clock starts again with a new sample, with another session id,
+and when the transcript stood still for longer than `stale_grace_seconds`, which counts as idle.
+That has three limits, all of which delay or hide the report of a status line that is broken:
+
+- one tool call that runs longer than `stale_grace_seconds` restarts the clock;
+- a session that only ever works in bursts shorter than that, with longer idle gaps between
+  them, is never reported;
+- a poll interval longer than that makes every tick look like an idle gap, so keep it well below
+  (the default is 30 seconds).
 
 Each fault is reported once per episode, not once per tick, and the record is cleared as soon
 as the tick is clean again.
