@@ -4,11 +4,13 @@ import datetime
 import fcntl
 import fnmatch
 import functools
+import importlib.util
 import json
 import os
 from pathlib import Path
 import re
 import stat
+import sys
 import time
 import urllib.error
 import urllib.parse
@@ -54,8 +56,8 @@ def http(token, method, path, body=None):
             return response.code, {"message": raw.decode(errors="replace")}
 
 
-def read_token():
-    fd = os.open(TOKEN, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+def read_token(path=None):
+    fd = os.open(path or TOKEN, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     with os.fdopen(fd, "rb") as stream:
         info = os.fstat(fd)
         if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
@@ -65,6 +67,28 @@ def read_token():
         if not value or not value.isprintable():
             raise ValueError
         return value
+
+
+def telegram(text):
+    """Send William one message. regent-telegram holds "TOKEN CHAT", mode 600. Raises on failure."""
+    credential, chat = read_token(STATE / "regent-telegram").split()
+    req = urllib.request.Request(f"https://api.telegram.org/bot{credential}/sendMessage", method="POST",
+        headers={"Content-Type": "application/json"}, data=json.dumps({"chat_id": chat, "text": text}).encode())
+    with urllib.request.build_opener(NoRedirect).open(req, timeout=20) as response:
+        if json.loads(response.read()).get("ok") is not True:
+            raise RuntimeError
+
+
+def key_approvals(log):
+    """regent.py's waiting list, or None when it isn't installed. By path: python -I leaves this folder out."""
+    path = Path(__file__).with_name("regent.py")
+    if not path.exists():
+        return None
+    sys.dont_write_bytecode = True
+    spec = importlib.util.spec_from_file_location("regent", path)
+    regent = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(regent)
+    return regent.Waiting(STATE, telegram, log)
 
 
 def lines(path):
@@ -195,7 +219,7 @@ def contexts(latest, patterns):
                 return f"no required gates: {name} {latest[name]}"
 
 
-def reason(pr, repo, level, patterns, get, default, statuses):
+def reason(pr, repo, level, patterns, get, default, statuses, keys=None):
     root = "/repos/" + repo
     head = pr["head"]
     sha = head["sha"]
@@ -218,17 +242,26 @@ def reason(pr, repo, level, patterns, get, default, statuses):
         if not pr.get("updated_at") or now - chronology(pr, "updated_at")[0] < quiet:
             return "no required gates: quiet period"
     if level == "critical":
-        reviews = pages(get, root + f"/pulls/{pr['number']}/reviews")
-        approved = False
-        for review in sorted(reviews, key=lambda r: chronology(r, "submitted_at")):
+        reviews = sorted(pages(get, root + f"/pulls/{pr['number']}/reviews"),
+                         key=lambda r: chronology(r, "submitted_at"))
+        approved, asked = False, 0   # asked: when bill last requested changes
+        for review in reviews:
             if review["user"]["login"] != "bill" or review.get("dismissed"):
                 continue
             if review["state"] == "REQUEST_CHANGES":
                 approved = False
+                # No date, or Gitea's year 1 for "none": later than any signature.
+                when = chronology(review, "submitted_at")[0].timestamp()
+                asked = max(asked, when if when > 0 else float("inf"))
             elif review["state"] == "APPROVED" and review["commit_id"] == sha:
                 approved = True
         if not approved:
-            return "bill approval required"
+            if not keys:
+                return "bill approval required"
+            try:
+                return keys.why_not(pr, repo, default, [review.get("body") for review in reviews], asked)
+            except Exception as error:   # a fault here may only ever cost the key path
+                return f"bill approval required (key check failed: {type(error).__name__})"
 
 
 class Refusals:
@@ -314,6 +347,11 @@ def run(token, repos, gates, log, branches=None):
 
     refused = Refusals()
     stuck = Stuck()
+    try:
+        keys = key_approvals(log)
+    except Exception as error:
+        keys = None
+        log(f"approvals by key are off: {type(error).__name__}")
     merged_repos = set()
     attempts = errors = 0
     for repo in repos:
@@ -360,7 +398,7 @@ def run(token, repos, gates, log, branches=None):
                     elif attempts >= MAX_MERGES_PER_RUN:
                         why = "merge limit reached"
                     else:
-                        why = reason(pr, repo, level, patterns, get, default, statuses)
+                        why = reason(pr, repo, level, patterns, get, default, statuses, keys)
                     if why:
                         if rule.get("protected"):   # else one line for the whole repo, above
                             log(f"{prefix} skip {why}")

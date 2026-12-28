@@ -1,6 +1,6 @@
 """Check a pull request approval signed with William's security key.
 
-An approval is a PR comment holding a fixed statement and one SSH signature, nothing else. The signature is the
+An approval is a comment on the PR holding a fixed statement and one SSH signature, nothing else. The signature is the
 proof, so it doesn't matter who posted it. It counts for one repository, PR, head commit and base branch, for at
 most a day. Every doubt means "not approved". Standard library only: the merge bot runs it with python3 -I -S.
 
@@ -11,9 +11,11 @@ one, so the touch flag is read from the signature itself.
 import base64
 import binascii
 import hashlib
+import json
 import re
 import subprocess
 import tempfile
+import time
 from pathlib import Path
 
 NAMESPACE = "qf-approve"
@@ -24,6 +26,7 @@ KEYGEN = "/usr/bin/ssh-keygen"
 MAX_LIFE = 86400
 MAX_COMMENT = 4096
 MAX_TRIED = 20
+WAIT = 120
 USER_PRESENT = 0x01
 BEGIN, END = "-----BEGIN SSH SIGNATURE-----", "-----END SSH SIGNATURE-----"
 STATEMENT = re.compile(
@@ -153,3 +156,64 @@ def approval(comments, repo, pr, head, base, now, after, signers, keygen=KEYGEN)
         except (OSError, ValueError, subprocess.SubprocessError) as error:
             reasons.append(type(error).__name__)
     return None, reasons
+
+
+class Waiting:
+    """Holds each approval for two minutes after telling William which PR it is for.
+
+    His key has no screen, so he can't see what a touch signs. The message comes from the bot, which read the PR from
+    the signature, and in these minutes he can still request changes. Every pass checks the signature again; only the
+    first-seen time is kept on disk. No message, no merge."""
+
+    def __init__(self, state, send, log, clock=time.time):
+        self.path, self.off = state / "regent-pending.json", state / "regent.off"
+        self.signers = state / "regent.allowed_signers"
+        self.send, self.log, self.clock = send, log, clock
+
+    def _rows(self):
+        try:
+            rows = json.loads(self.path.read_text())
+            return {key: row for key, row in rows.items()
+                    if isinstance(row, dict) and isinstance(row.get("since"), (int, float))}
+        except FileNotFoundError:
+            return {}
+        except (OSError, ValueError, AttributeError):
+            self.log("regent-pending.json is unreadable: every wait starts over")
+            return {}
+
+    def _save(self, rows):
+        now = self.clock()
+        kept = {key: row for key, row in rows.items() if now - row["since"] < 2 * MAX_LIFE}
+        part = self.path.with_suffix(".tmp")
+        part.write_text(json.dumps(kept))
+        part.replace(self.path)
+
+    def why_not(self, pr, repo, base, comments, after):
+        """None when a signature approves this PR and its wait is over, else the reason. comments: oldest first."""
+        if self.off.exists() or not self.signers.exists():
+            return "bill approval required"
+        now, head, key = self.clock(), pr["head"]["sha"], f"{repo}#{pr['number']}"
+        found, reasons = approval(comments, repo, pr["number"], head, base, now, after, self.signers)
+        rows = self._rows()
+        if not found:
+            if rows.pop(key, None):
+                self._save(rows)
+            return "bill approval required" + (f" (signature refused: {reasons[0]})" if reasons else "")
+        row = rows.get(key)
+        if not row or (row.get("head"), row.get("signature")) != (head, found) or not 0 < row["since"] <= now:
+            # First a save without this PR: a folder that can't be written must not send a message every pass, and a
+            # crash after it must not leave a wait that he was never told about.
+            rows.pop(key, None)
+            self._save(rows)
+            try:
+                self.send(f"Approved with your key: {key}, {' '.join(str(pr.get('title')).split())[:120]}\n"
+                          f"Commit {head[:12]}. It merges in about {WAIT // 60} minutes. "
+                          f"To stop it, request changes: {pr.get('html_url')}/files")
+            except Exception as error:   # its text could hold the bot's credential
+                return f"approved by key, but the message failed ({type(error).__name__}): not merging"
+            self._save({**rows, key: {"head": head, "signature": found, "since": self.clock()}})
+            return "approved by key, waiting"
+        if now - row["since"] < WAIT:
+            return "approved by key, waiting"
+        self.log(f"{key} {head[:12]} approved by key, signature {found[:12]}")
+        return None
