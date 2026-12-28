@@ -86,7 +86,7 @@
       ],
       "mail_dir": "/srv/qf-mail/to-agent",
       "transcript_dir": "/home/agent/x1/.claude/projects/-home-agent-x1-sessions-Uncle-J-s-Refinery",
-      "watch_pattern": "scratchpad/watch",
+      "watch_pattern": "qfagent/watch",
       "requires_handoff": true,
       "auto_handoff_path": "/home/agent/x1/state/qfagent/HANDOFF.auto.md",
       "success_file": "/home/agent/x1/state/qfagent/qfastart.done",

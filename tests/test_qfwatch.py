@@ -698,3 +698,22 @@ def test_install_settings_wires_the_backstop_and_check_hook_looks_for_it(tmp_pat
                                env=environment)
     assert uninstall.returncode == 0, uninstall.stderr
     assert json.loads((home / "settings.json").read_text(encoding="utf-8")) == {}
+
+
+def test_the_shipped_worker_pattern_finds_a_watcher_in_the_workers_state_folder(tmp_path):
+    """The worker's PR watch scripts live beside its state file; a pattern that misses them makes
+    the automatic handoff say that no PR watcher was running."""
+    worker = json.loads((ROOT / "config/qfwatch.json").read_text(encoding="utf-8"))[
+        "targets"]["worker"]
+    script = tmp_path / Path(worker["state_file"]).parent.name / "watch.py"
+    script.parent.mkdir()
+    script.write_text("import time\nprint('up', flush=True)\ntime.sleep(60)\n", encoding="utf-8")
+    watcher = subprocess.Popen([sys.executable, str(script), "987654", HEAD],
+                               stdout=subprocess.PIPE, text=True)
+    try:
+        assert watcher.stdout.readline() == "up\n"
+        # Membership, not equality: a real watcher may be running on this machine.
+        assert ("watch.py", "987654", HEAD) in qfsession.armed_watches(worker["watch_pattern"])
+    finally:
+        watcher.kill()
+        watcher.communicate()
