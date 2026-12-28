@@ -4,6 +4,16 @@ Topics William flagged to look into when there's room. Newest first. When one is
 move it to the bottom under **Done** with a one-line verdict and a link to the write-up.
 The order of work is in `docs/PRIORITIES.md`; rank a new topic there when you add it here.
 
+- **One watcher that restarts any session before its context is full** (added 2026-12-28,
+  William). On 2026-12-28 a worker session that had run for three days compacted, because only
+  the manager session had a watcher that restarts it. That watcher (`qfwatch`) is being extended
+  with an option for the worker. The later step is to make it generic: any session, several at
+  once, and other LLM tools (Codex, agy, a local model). Questions: how to read the context level
+  of a tool that has no status line, what a handoff must hold when the model wrote none, how to
+  start and close each kind of session, how to watch a session of another Unix user, and what
+  exists already (tmux session managers, agent supervisors) before building. Start from what the
+  manager and worker version teaches.
+
 - **A local model sized to each Uncle J install** (added 2026-12-18, William, on tc-vmh-01).
   Every Uncle J install that goes out should consider a local LLM that fits the machine it runs
   on and, if the user approves, install it. dma64's lineup (Heretic, its quants, its GPU) won't
