@@ -642,6 +642,13 @@ def test_the_shipped_config_describes_both_sessions():
     assert config["restart_pct"] >= config["targets"]["worker"].get("restart_pct", 0)
 
 
+def test_every_shipped_target_tells_its_session_that_it_is_watched():
+    # Without QFWATCH_TARGET the 70% text and the PreCompact backstop do nothing in that session.
+    config = json.loads((ROOT / "config/qfwatch.json").read_text(encoding="utf-8"))
+    for name, target in config["targets"].items():
+        assert target["window_env"].get("QFWATCH_TARGET") == name
+
+
 def test_the_hook_check_reports_a_settings_file_without_the_markers(tmp_path):
     home = tmp_path / ".claude"
     home.mkdir()
