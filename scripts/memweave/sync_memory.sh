@@ -55,8 +55,20 @@ mkdir -p "$REPO/state"
 export PYTHONUTF8=1
 export PYTHONIOENCODING=utf-8
 
+# Tell "memweave was never installed for this account" apart from "its venv has gone".
+# The worker account (agent) has neither venv nor store, and this script runs from its Stop
+# hook on every single turn end: before 2026-12-28 that printed one ERROR line and exited 1
+# each time, so the session showed "Stop hook failed: exited with code 1" all day for a
+# feature that account does not have. No store and no venv is nothing to do, not a failure.
+# A store WITHOUT a venv is the real fault: transcripts are already indexed there and the
+# sync that keeps them current cannot run.
+STORE="${MEMWEAVE_WORKSPACE:-$HOME/.uncle-j-memory}"
 if [ ! -x "$VENV" ]; then
-  echo "[$(date -Iseconds)] sync ERROR — memweave venv missing at $VENV" >&2
+  if [ ! -d "$STORE" ]; then
+    echo "[$(date -Iseconds)] sync skipped — memweave is not installed for this account (no venv at $VENV, no store at $STORE)"
+    exit 0
+  fi
+  echo "[$(date -Iseconds)] sync ERROR — memweave venv missing at $VENV (the store $STORE exists, so its index is going stale)" >&2
   exit 1
 fi
 
