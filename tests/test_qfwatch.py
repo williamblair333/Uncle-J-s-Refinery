@@ -175,6 +175,18 @@ def test_a_restart_starts_the_new_window_then_closes_the_old_one(world):
     assert "restart done" in (world["state"] / "restart.log").read_text(encoding="utf-8")
 
 
+def test_a_restart_finds_claude_on_the_targets_path_not_the_watchers(world):
+    """tmux gives a new window the PATH of the client that opens it and ignores `-e PATH=`."""
+    configure(world, start_verify_seconds=2, worker={"claude_argv": ["claude"]})
+    caller = os.pathsep.join(folder for folder in ("/usr/bin", "/bin")
+                             if not (Path(folder) / "claude").exists())
+    assert shutil.which("claude", path=caller) is None and shutil.which("tmux", path=caller)
+    ask_restart(world)
+    result = run(world["config"], SESSION, "tick", "--target", "worker", env={"PATH": caller})
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "the new session is up" in result.stdout
+
+
 def test_a_new_window_that_does_not_start_leaves_the_old_session_running(world):
     config = json.loads(world["config"].read_text(encoding="utf-8"))
     config["targets"]["worker"]["claude_argv"] = [str(world["tmp"] / "no-such-claude")]
@@ -698,3 +710,22 @@ def test_install_settings_wires_the_backstop_and_check_hook_looks_for_it(tmp_pat
                                env=environment)
     assert uninstall.returncode == 0, uninstall.stderr
     assert json.loads((home / "settings.json").read_text(encoding="utf-8")) == {}
+
+
+def test_the_shipped_worker_pattern_finds_a_watcher_in_the_workers_state_folder(tmp_path):
+    """The worker's PR watch scripts live beside its state file; a pattern that misses them makes
+    the automatic handoff say that no PR watcher was running."""
+    worker = json.loads((ROOT / "config/qfwatch.json").read_text(encoding="utf-8"))[
+        "targets"]["worker"]
+    script = tmp_path / Path(worker["state_file"]).parent.name / "watch.py"
+    script.parent.mkdir()
+    script.write_text("import time\nprint('up', flush=True)\ntime.sleep(60)\n", encoding="utf-8")
+    watcher = subprocess.Popen([sys.executable, str(script), "987654", HEAD],
+                               stdout=subprocess.PIPE, text=True)
+    try:
+        assert watcher.stdout.readline() == "up\n"
+        # Membership, not equality: a real watcher may be running on this machine.
+        assert ("watch.py", "987654", HEAD) in qfsession.armed_watches(worker["watch_pattern"])
+    finally:
+        watcher.kill()
+        watcher.communicate()
