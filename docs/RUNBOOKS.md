@@ -647,7 +647,7 @@ The `open` runbook gate requires a Runbook section in the top-level README, a Ma
 
 #### Verify
 
-Run `python3 scripts/gitea_pr.py wait-ci "<sha>"`. A successful CI state prints `success` from the returned state. This command prints any terminal state and exits 0, so check the state itself. A deadline prints `DEADLINE` and exits 1. Opening prints `opened PR #{number}`. A confirmed merge normally prints `merged PR #{pr}`. Exit 1 covers refusals, deadlines and handled API errors or unknown merge outcomes. Argument errors exit 2.
+Run `python3 scripts/gitea_pr.py wait-ci "<sha>"`. A successful CI state prints `success` from the returned state. This command prints any terminal state and exits 0, so check the state itself. A deadline prints `DEADLINE` and exits 1; `DEADLINE: no CI reported` means nothing has reported a check on that commit, as in a repo without workflows. Opening prints `opened PR #{number}`. A confirmed merge normally prints `merged PR #{pr}`. Exit 1 covers refusals, deadlines and handled API errors or unknown merge outcomes. Argument errors exit 2.
 
 #### Undo
 

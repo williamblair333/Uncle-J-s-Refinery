@@ -28,6 +28,7 @@ STATUS_PATH = "/api/v1/repos/o/r/commits/abc123/status"
 BASE_PATH = "/api/v1/repos/o/r/branches/main"
 MERGE_PATH = f"{PR_PATH}/merge"
 NO_STATUSES = {"state": "pending", "total_count": 0, "statuses": None}
+RUNNING = {"state": "pending", "total_count": 1, "statuses": [{"context": "build", "status": "pending"}]}
 
 
 @dataclass
@@ -725,8 +726,17 @@ def test_merge_without_no_ci_refuses_pending_even_with_zero_statuses() -> None:
     with FakeGiteaServer(state) as srv:
         proc = run_cli(srv, "merge", "1")
     assert proc.returncode == 1
-    assert "STOP: CI state is pending" in proc.stdout
+    assert "STOP: no CI reported for this head" in proc.stdout
+    assert "pending" not in proc.stdout
     assert not any(r.method == "POST" for r in state.requests)
+
+
+def test_merge_still_says_pending_when_a_check_is_running() -> None:
+    state = FakeGiteaState(status_responses=[RUNNING])
+    with FakeGiteaServer(state) as srv:
+        proc = run_cli(srv, "merge", "1")
+    assert proc.returncode == 1
+    assert "STOP: CI state is pending" in proc.stdout
 
 
 def test_merge_405_while_open_exits_1_with_405_in_output() -> None:
@@ -888,6 +898,21 @@ def test_wait_ci_deadline_0_exits_1() -> None:
         proc = run_cli(srv, "wait-ci", "sha999", "--deadline", "0")
     assert proc.returncode == 1
     assert "DEADLINE" in proc.stdout
+
+
+@pytest.mark.parametrize("command, prefix", [
+    (("wait-ci", "sha999"), "DEADLINE"), (("merge-when-ready", "1"), "DEADLINE waiting for PR #1"),
+])
+@pytest.mark.parametrize("status, suffix", [(NO_STATUSES, ": no CI reported"), (RUNNING, "")])
+def test_a_deadline_says_when_no_ci_was_ever_reported(
+        command: tuple[str, ...], prefix: str, status: dict, suffix: str) -> None:
+    # 2026-12-28: Gitea answers "pending" for a commit nothing has reported on, so a repo without CI
+    # looked like a CI run that never finished.
+    state = FakeGiteaState(status_responses=[status])
+    with FakeGiteaServer(state) as srv:
+        proc = run_cli(srv, *command, "--deadline", "0")
+    assert proc.returncode == 1
+    assert prefix + suffix in proc.stdout.splitlines()
 
 
 @pytest.mark.parametrize("ci_state, code", [("success", 0), ("failure", 1), ("error", 1), ("warning", 1)])
