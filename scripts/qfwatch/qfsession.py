@@ -162,21 +162,28 @@ def pane_pids(target, window_id):
 
 # --- processes --------------------------------------------------------------------
 
+def argv_of(pid):
+    try:
+        raw = Path(f"/proc/{pid}/cmdline").read_bytes()
+    except OSError:
+        return []
+    return [token for token in raw.decode("utf-8", "replace").split("\0") if token]
+
+
 def process_table():
+    """Parent and start time of every process. Command lines are read only where needed."""
     table = {}
     for entry in Path("/proc").iterdir():
         if not entry.name.isdigit():
             continue
         try:
             stat = (entry / "stat").read_text(encoding="utf-8", errors="replace")
-            argv = (entry / "cmdline").read_bytes().decode("utf-8", "replace").split("\0")
         except OSError:
             continue
         after = stat.rpartition(")")[2].split()
         if len(after) < 20:
             continue
-        table[int(entry.name)] = {"ppid": int(after[1]), "start_ticks": int(after[19]),
-                                  "argv": [token for token in argv if token]}
+        table[int(entry.name)] = {"ppid": int(after[1]), "start_ticks": int(after[19])}
     return table
 
 
@@ -192,9 +199,9 @@ def claude_under(pids, table=None):
         if pid in seen:
             continue
         seen.add(pid)
-        info = table.get(pid)
-        if info and any(Path(token).name == "claude" for token in info["argv"]):
-            return info
+        argv = argv_of(pid) if pid in table else []
+        if any(Path(token).name == "claude" for token in argv):
+            return {**table[pid], "argv": argv}
         queue += children.get(pid, [])
     return None
 
@@ -226,8 +233,8 @@ def argv_session_id(argv):
 def armed_watches(pattern):
     """PR watchers the replaced session left running: (script, PR number, head)."""
     found = set()
-    for info in process_table().values():
-        argv = info["argv"]
+    for pid in process_table():
+        argv = argv_of(pid)
         script = next((token for token in argv if pattern in token and token.endswith(".py")), "")
         if not script:
             continue

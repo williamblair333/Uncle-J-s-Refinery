@@ -23,8 +23,9 @@ Two signals, both from `config/qfwatch.json`:
 | the word `restart` in the target's state file | the session itself, at `threshold_pct` (70%) | the session |
 | a context sample at `restart_pct` (80%) or more | `scripts/context_pct/statusline.py` | qfwatch |
 
-The automatic handoff is written to `auto_handoff_path` (the handoff's name with `.auto` before `.md`), **never** over
-`handoff_path`: the session's own handoff is hours of work, and the manager's is not in git.
+The automatic handoff is written to `auto_handoff_path` (the handoff's name with `.auto` before
+`.md`), **never** over `handoff_path`: the session's own handoff is hours of work, and the
+manager's is not in git.
 The new session is told to read its own handoff first and the automatic one as well if that is
 newer.
 

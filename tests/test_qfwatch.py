@@ -80,7 +80,7 @@ def world(tmp_path):
         f'[ -n "${{id:-}}" ] && echo "{{}}" > {chats}/"$id".jsonl\n'
         "sleep 300\n", encoding="utf-8")
     fake_claude.chmod(0o755)
-    (tmp_path / "transcript-delay").write_text("0.6", encoding="utf-8")
+    (tmp_path / "transcript-delay").write_text("0.3", encoding="utf-8")
     notifier = binaries / "notify"
     notifier.write_text(f"#!/bin/bash\ncat \"$1\" >> {state}/notified.txt\n", encoding="utf-8")
     notifier.chmod(0o755)
@@ -93,7 +93,7 @@ def world(tmp_path):
     config = {
         "poll_seconds": 1, "restart_pct": 80, "min_restart_gap_seconds": 600,
         "handoff_max_age_seconds": 900, "sample_max_age_seconds": 600,
-        "start_verify_seconds": 10, "start_settle_seconds": 0.2,
+        "start_verify_seconds": 10, "start_settle_seconds": 0.1,
         "transcript_wait_seconds": 10, "stale_grace_seconds": 0, "precompact_block_seconds": 300,
         "targets": {"worker": {
             "tmux_socket": str(socket), "tmux_session": "scratch", "window_name": "qfa",
