@@ -7,3 +7,5 @@
   itself; the manager has no 80% trigger until then, only the restart word.
 - Automatic handoffs go to `auto_handoff_path`. `review/quality-framework/MANAGER-HANDOFF.md`
   is gitignored, so overwriting it would lose work with no way back.
+- The watcher finds a live session by a process named exactly `claude`, so a fake session in
+  `tests/test_qfwatch.py` must be a file with that name.

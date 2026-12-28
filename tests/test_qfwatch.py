@@ -203,7 +203,7 @@ def test_a_request_older_than_the_last_restart_is_ignored(world):
     state.write_text("restart\n", encoding="utf-8")
     old = time.time() - 300
     os.utime(state, (old, old))
-    (world["state"] / "qfastart.last").write_text(f"{int(time.time()) - 120}\n", encoding="utf-8")
+    (world["state"] / "qfastart.done").write_text(f"{int(time.time()) - 120}\n", encoding="utf-8")
     result = run(world["config"], SESSION, "tick", "--target", "worker")
     assert result.returncode == 0
     assert "an old request" in result.stdout
@@ -292,7 +292,8 @@ def test_a_fault_is_reported_once_an_episode_not_once_a_tick(world):
 
 def test_a_quick_exit_is_not_a_live_session(world):
     """A claude that dies after a second used to count as up, and the old window was closed."""
-    quick = world["bin"] / "quick-claude"
+    quick = world["tmp"] / "quick" / "claude"      # the watcher looks for a process named claude
+    quick.parent.mkdir()
     quick.write_text("#!/bin/bash\nsleep 0.3\n", encoding="utf-8")
     quick.chmod(0o755)
     config = json.loads(world["config"].read_text(encoding="utf-8"))
@@ -307,7 +308,8 @@ def test_a_quick_exit_is_not_a_live_session(world):
 
 
 def test_a_session_without_its_transcript_is_not_a_live_session(world):
-    mute = world["bin"] / "mute-claude"
+    mute = world["tmp"] / "mute" / "claude"      # the watcher looks for a process named claude
+    mute.parent.mkdir()
     mute.write_text("#!/bin/bash\nsleep 300\n", encoding="utf-8")   # writes no transcript
     mute.chmod(0o755)
     config = json.loads(world["config"].read_text(encoding="utf-8"))
@@ -350,7 +352,7 @@ def test_the_manager_start_puts_its_tmux_session_back(world):
     result = run(world["config"], SESSION, "tick", "--target", "worker")
     assert result.returncode == 0, result.stdout + result.stderr
     assert "was gone: started it again" in result.stdout
-    assert names(world["socket"]) == ["qfa"]
+    assert names(world["socket"]).count("qfa") == 1      # beside new-session's own shell window
 
 
 def test_a_sample_below_the_threshold_changes_nothing(world):
@@ -442,7 +444,8 @@ def test_the_backstop_writes_a_handoff_and_blocks_automatic_compaction(world):
     assert result.returncode == 2, result.stdout + result.stderr
     assert "qfwatch is restarting this session" in result.stderr
     assert "Handoff written by qfwatch" in \
-        (world["state"] / "HANDOFF.md").read_text(encoding="utf-8")
+        (world["state"] / "HANDOFF.auto.md").read_text(encoding="utf-8")
+    assert not (world["state"] / "HANDOFF.md").exists()
     assert (world["state"] / "worker-restart").read_text(encoding="utf-8").strip() == "restart"
 
 
