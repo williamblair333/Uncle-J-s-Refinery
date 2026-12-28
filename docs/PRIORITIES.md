@@ -139,6 +139,8 @@ These are parked by William ("later" or "stow"), or by this ranking:
 - Multiplayer-AI viewer.
 - Dictation follow-ups.
 - OpenAI backend for delegate.
+- One watcher that restarts any session, of any LLM tool, before its context is full. Notes:
+  `docs/research-later.md`.
 - Remote comms. William now uses Remote Control, so ask whether anything more is still
   wanted before building.
 - Private download experiment. Its notes are in the gitignored `review/` folder.
