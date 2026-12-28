@@ -397,18 +397,41 @@ def test_a_transcript_that_comes_late_is_waited_for(world):
     assert names(world["socket"]) == ["qfa"]
 
 
-def test_a_claude_that_dies_after_its_transcript_is_not_up(world):
-    dying = world["tmp"] / "dying" / "claude"
+def test_a_claude_that_dies_after_its_transcript_is_not_up(world, monkeypatch, capsys):
+    """It dies once the watcher has seen it and waits for it to settle, however long that takes.
+
+    Dying after a fixed 0.3 s failed under load: one poll took longer, so the watcher never saw
+    it alive and said "no claude started" instead.
+    """
+    dying, die = world["tmp"] / "dying" / "claude", world["tmp"] / "die"
     dying.parent.mkdir()
-    dying.write_text(world["claude"].read_text(encoding="utf-8").replace("sleep 300", "exit 1"),
-                     encoding="utf-8")
+    dying.write_text(world["claude"].read_text(encoding="utf-8")
+                     .replace(f"sleep $(cat {world['tmp']}/transcript-delay)",
+                              f"while [ ! -e {die} ]; do sleep 0.05; done")
+                     .replace("sleep 300", "exit 1"), encoding="utf-8")
     dying.chmod(0o755)
-    configure(world, worker={"claude_argv": [str(dying)]})
-    before = windows(world["socket"])
+    settle = 0.123                                 # no other wait in the watcher has this length
+    configure(world, start_settle_seconds=settle, worker={"claude_argv": [str(dying)]})
+    before, transcripts = windows(world["socket"]), set(world["chats"].iterdir())
+    real_sleep = time.sleep
+
+    def sleep(seconds):
+        if seconds != settle:
+            return real_sleep(seconds)
+        die.touch()
+        deadline = time.time() + 60
+        while set(world["chats"].iterdir()) == transcripts or subprocess.run(
+                ["pgrep", "-f", str(dying)], capture_output=True, check=False).returncode == 0:
+            assert time.time() < deadline, "the fake claude did not write its transcript and die"
+            real_sleep(0.05)
+
     ask_restart(world)
-    result = run(world["config"], SESSION, "tick", "--target", "worker")
-    assert result.returncode == 2, result.stdout
-    assert "did not last" in result.stdout
+    target = target_of(world)
+    monkeypatch.setattr(time, "sleep", sleep)
+    code = qfsession.tick(qfsession.load_config(), target, "worker")
+    out = capsys.readouterr().out
+    assert code == 2, out
+    assert "did not last" in out
     assert windows(world["socket"]) == before
 
 
