@@ -303,6 +303,28 @@ def transcript_mtime(target, session_id):
         return 0.0
 
 
+def working_since(target, session_id, sample_ts, written, idle_gap):
+    """When this session was first seen writing its transcript past this old sample.
+
+    An idle session that wakes writes its transcript before its status line renders, so for a
+    moment it looks like one whose status line is broken. Only time tells them apart, and each
+    tick is a new process, so the start is kept in a file. It counts for one session and one
+    sample, and starts again when the transcript stood still for longer than idle_gap.
+    """
+    path = Path(f"{target['state_file']}.working")
+    since = written
+    try:
+        seen = json.loads(path.read_text(encoding="utf-8"))
+        if seen["session"] == session_id and seen["sample_ts"] == sample_ts and \
+                0 <= written - seen["written"] <= idle_gap:
+            since = float(seen["since"])
+    except (OSError, ValueError, KeyError, TypeError):
+        pass                        # no usable record: the clock starts now
+    write_file(path, json.dumps({"session": session_id, "sample_ts": sample_ts,
+                                 "since": since, "written": written}) + "\n")
+    return since
+
+
 def check_hook():
     """Which markers of the context hook and the backstop are missing from this account."""
     path = Path(os.environ.get("CLAUDE_HOME") or "~/.claude").expanduser() / "settings.json"
@@ -567,9 +589,12 @@ def tick(config, target, name):
     age = time.time() - float(sample["ts"])
     if age > number(config, "sample_max_age_seconds"):
         # An idle session renders no status line, so an old sample is normal. It is a fault
-        # only when the session is clearly working: its transcript is newer than its sample.
-        if transcript_mtime(target, session_id) > float(sample["ts"]) + \
-                number(config, "stale_grace_seconds"):
+        # only when the session has kept writing its transcript for the grace period since.
+        grace = number(config, "stale_grace_seconds")
+        sample_ts = float(sample["ts"])
+        written = transcript_mtime(target, session_id)
+        if written > sample_ts + grace and \
+                written - working_since(target, session_id, sample_ts, written, grace) >= grace:
             notify(target, f"qfwatch's context sample for the {name} is stale",
                    f"The newest sample ({sample.get('path')}) is {int(age / 60)} minutes old "
                    "while the session keeps writing its transcript, so it is working and the "
