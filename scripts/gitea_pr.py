@@ -214,9 +214,17 @@ def _get_combined_status(base_url: str, token: str, repo: str, sha: str) -> dict
     return data if isinstance(data, dict) else {}
 
 
+NO_CI_REPORTED = "no CI reported"
+
+
 def _get_commit_status(base_url: str, token: str, repo: str, sha: str) -> str:
-    """Fetch combined commit status state string."""
-    return str(_get_combined_status(base_url, token, repo, sha).get("state") or "")
+    """Combined commit status state, or NO_CI_REPORTED: Gitea says "pending" for a commit with no statuses."""
+    return _ci_state(_get_combined_status(base_url, token, repo, sha))
+
+
+def _ci_state(combined: dict[str, Any]) -> str:
+    state = str(combined.get("state") or "")
+    return NO_CI_REPORTED if state in ("", "pending") and not combined.get("statuses") else state
 
 
 FAILED_CI_STATES = ("failure", "error", "warning")
@@ -1358,8 +1366,8 @@ def cmd_merge(args: argparse.Namespace, base_url: str, repo: str, token: str) ->
         return _merge_without_ci(reads, str(args.pr), pr_data, sha)
 
     ci_state = reads.read(_get_commit_status, sha)
-    if not ci_state:
-        print("STOP: no CI result for this head yet; wait for CI, or use --no-ci in a repo without workflows")
+    if ci_state == NO_CI_REPORTED:
+        print("STOP: no CI reported for this head; wait for CI, or use --no-ci in a repo without workflows")
         return 1
     if ci_state != "success":
         print(f"STOP: CI state is {ci_state}")
@@ -1387,7 +1395,7 @@ def cmd_merge_when_ready(args: argparse.Namespace, base_url: str, repo: str, tok
                 sha = pr_data.get("head", {}).get("sha", "")
                 mergeable = pr_data.get("mergeable") is True
                 combined = reads.read(_get_combined_status, sha) if sha and not args.no_ci else {}
-                ci_state = str(combined.get("state") or "")
+                ci_state = _ci_state(combined)
             except GiteaTransientError as exc:
                 retries += 1
                 print(f"transient: {exc}; retrying")
@@ -1415,7 +1423,8 @@ def cmd_merge_when_ready(args: argparse.Namespace, base_url: str, repo: str, tok
 
             now = time.monotonic()
             if now >= end_time:
-                print(f"DEADLINE waiting for PR #{pr_str}")
+                no_ci = f": {ci_state}" if ci_state == NO_CI_REPORTED and not args.no_ci else ""
+                print(f"DEADLINE waiting for PR #{pr_str}{no_ci}")
                 _note_retries(retries)
                 return 1
 
@@ -1438,7 +1447,7 @@ def cmd_wait_ci(args: argparse.Namespace, base_url: str, repo: str, token: str) 
             retries += 1
             print(f"transient: {exc}; retrying")
             ci_state = ""
-        if ci_state not in ("", "pending"):
+        if ci_state not in ("", "pending", NO_CI_REPORTED):
             print(ci_state)
             _note_retries(retries)
             # f23: only success exits 0, so `wait-ci && merge` never trusts a failure, error or warning.
@@ -1446,7 +1455,7 @@ def cmd_wait_ci(args: argparse.Namespace, base_url: str, repo: str, token: str) 
 
         now = time.monotonic()
         if now >= end_time:
-            print("DEADLINE")
+            print(f"DEADLINE: {ci_state}" if ci_state == NO_CI_REPORTED else "DEADLINE")
             _note_retries(retries)
             return 1
 
