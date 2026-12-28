@@ -34,13 +34,20 @@ request changes at once, then switch the whole thing off (see Undo).
 
 ### Install
 
+Start a clean shell first and type the commands below in it. Nothing another program left in your terminal, such as a
+fake `sudo`, comes along. Leave it with `exit` when you're done.
+
+```bash
+/usr/bin/env -i HOME="$HOME" TERM="$TERM" PATH=/usr/sbin:/usr/bin:/sbin:/bin PYTHONNOUSERSITE=1 /bin/bash --noprofile --norc
+```
+
 With the first key plugged in:
 
 ```bash
 bash scripts/regent/enroll.sh a
 ```
 
-With the second key plugged in instead:
+With the second key plugged in instead. Wait about 5 seconds after swapping:
 
 ```bash
 bash scripts/regent/enroll.sh b
@@ -91,7 +98,7 @@ It must end with `Signed with a.` or `Signed with b.` The script checks the sign
   sudo -u ci-qfgate touch /var/lib/ci-qfgate/merge/regent.off
   ```
 
-- **A key is lost:** run `bash scripts/regent/install-bot.sh` again with only the names of the keys you still have.
+- **A key is lost:** in a clean shell (see Install), run `bash scripts/regent/install-bot.sh` again with only the names of the keys you still have.
 - **Remove it completely:** `bash scripts/regent/install-bot.sh --undo`, then delete `~/.config/regent`.
 
 ## When it doesn't work
@@ -99,6 +106,7 @@ It must end with `Signed with a.` or `Signed with b.` The script checks the sign
 | Message | Meaning |
 | --- | --- |
 | `device not found` | The key isn't plugged in, or this isn't the key the entry was made on. |
+| `Key enrollment failed: invalid format` | Seen when Enter came while the keys were being swapped. Wait 5 seconds and run it again. A YubiKey with firmware below 5.2.3 can't make this kind of entry. |
 | `no touch in time` | Nobody touched the key. Say "approved" again to retry. |
 | `another approval is waiting for a touch` | Two sessions asked at once. Finish the first one. |
 | `the bot would refuse this signature` | The entry was made for another use. Make a new one with `enroll.sh`. |
