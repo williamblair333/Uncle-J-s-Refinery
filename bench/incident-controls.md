@@ -1,6 +1,6 @@
 # Incident controls before 2026-12-05
 
-This audit reviewed HANDOFF and CHANGELOG for reported operational failures before 2026-12-05. It records **188 incidents**: **160** have a regression test or gate, **19** concern something since retired, and **9** still have no verified control.
+This audit reviewed HANDOFF and CHANGELOG for reported operational failures before 2026-12-05. It records **188 incidents**: **162** have a regression test or gate, **19** concern something since retired, and **7** still have no verified control.
 
 Rechecked on 2026-12-25: 25 incidents had gained a test that this list didn't mention, and the 15 retired ones were counted as open. Since then more incidents got a test (`tests/test_past_incidents_6.py` and the files numbered after it) or a link to a test that already existed. `tests/test_incident_controls.py` now fails when the totals above don't match the table, when an incident without a control is missing from the list at the end, when a linked test no longer exists, or when a link doesn't lead to its file and heading. Links name the entry's heading, because a line number is wrong after the next entry. CI has no indexers and no agy, so the two tests in `tests/test_installed_indexers.py` and the one in `tests/test_agy_fetch_server.py` run only where the stack is installed.
 
@@ -20,7 +20,7 @@ Dates use the recorded incident date where available and otherwise the entry dat
 | 2026-12-03 | Retrofit skipped William's own Gitea repositories. | [2026-12-03 — Stage 1 item 5: three guard fixes (the PR-gate change was dropped) (branch `fix/guard-fixes`, agent-bot fork)](../HANDOFF.md) | [`tests/test_retrofit.py::test_williams_gitea_and_github_repos_are_his`](../tests/test_retrofit.py) |
 | 2026-12-03 | Preflight trust check skipped registered worktrees. | [2026-12-03 — Stage 1 item 5: three guard fixes (the PR-gate change was dropped) (branch `fix/guard-fixes`, agent-bot fork)](../HANDOFF.md) | [`tests/test_preflight_gate.py::test_worktree_of_a_trusted_repo_runs_its_gates`](../tests/test_preflight_gate.py) |
 | 2026-12-03 | Break-glass falsely reported restore failure after PR #471 merged because null and empty lists compared unequal. | [2026-12-03 — Quality framework: plan approved, Stage 1 in progress](../HANDOFF.md) | [`docs/quality-framework/test_break_glass.py::test_null_saved_list_restores_ok_end_to_end`](../docs/quality-framework/test_break_glass.py) (manual suite outside `tests/`) |
-| 2026-12-03 | Live CI jobs received the host's root Docker socket. | [2026-12-03 session end — START HERE: item 6 plan waits for William's approval](../HANDOFF.md) | none found |
+| 2026-12-03 | Live CI jobs received the host's root Docker socket. | [2026-12-03 session end — START HERE: item 6 plan waits for William's approval](../HANDOFF.md) | in the gitea-infra repo: `tests/test-runner-toolcache.py` refuses a runner config that gives a job the host's Docker socket |
 | 2026-12-02 | Install verification could miss absent agy although offload would call it. | [2026-12-04 — tc-vmh-02 hand-back bug 5 (this PR)](../HANDOFF.md) | [`tests/test_verify_agy.py::test_agy_bin`](../tests/test_verify_agy.py) |
 | 2026-12-02 | Unwritable crontab aborted install and skipped later setup. | [2026-12-04 — tc-vmh-02 hand-back bug 3 (this PR)](../HANDOFF.md) | [`tests/test_check_crontab.py::test_install_skips_cron_step_instead_of_aborting`](../tests/test_check_crontab.py) |
 | 2026-12-02 | Digest repair missed upstream's changed hook and reported a warning on its native exemption. | [2026-12-04 — tc-vmh-02 hand-back bug 2 (this PR)](../HANDOFF.md) | [`tests/test_fix_guardrails_digest_upstream.py::test_upstream_native_exemption_is_ok_and_untouched`](../tests/test_fix_guardrails_digest_upstream.py) |
@@ -113,7 +113,7 @@ Dates use the recorded incident date where available and otherwise the entry dat
 | 2026-10-22 | Uncle J justfile work was wiped by an external mirror. | None found in HANDOFF. [2026-10-22 — justfiles in 18 repos; mirror-wiped work restored; branches archived](../CHANGELOG.md) | [`tests/test_past_incidents_10.py::test_waiting_flags_a_repo_whose_origin_is_github`](../tests/test_past_incidents_10.py) |
 | 2026-10-19 | A live Gitea credential was pasted in chat. | [2026-10-19 (ha-pi-01, later) — Pi fix merged; push to Gitea, not GitHub](../HANDOFF.md) | none found |
 | 2026-10-19 | Pi Wi-Fi outage made the host unreachable. | [2026-10-19 (ha-pi-01) — Wi-Fi outage fixed on host; PR branch ready but not pushed](../HANDOFF.md) | none found |
-| 2026-10-19 | Gitea was down while the Pi fix was ready to push. | [2026-10-19 (ha-pi-01) — Wi-Fi outage fixed on host; PR branch ready but not pushed](../HANDOFF.md) | none found |
+| 2026-10-19 | Gitea was down while the Pi fix was ready to push. | [2026-10-19 (ha-pi-01) — Wi-Fi outage fixed on host; PR branch ready but not pushed](../HANDOFF.md) | in the gitea-infra repo: the hourly health alert reports a Gitea that stopped when nobody meant it to; `tests/test-silent-failures.py` covers it |
 | 2026-10-18 | Overnight crons never ran while the host was powered off. | [2026-10-18 — cron catch-up installed](../HANDOFF.md) | [`tests/test_cron_catchup.py::test_overnight_gap_runs_nightly_jobs_in_schedule_order`](../tests/test_cron_catchup.py) |
 | 2026-10-18 | Session-stats cron exceeded Langfuse's maximum request limit. | [2026-10-18 — cron catch-up installed](../HANDOFF.md) | [`tests/test_past_incidents_5.py::test_session_stats_respects_langfuse_page_limit`](../tests/test_past_incidents_5.py) |
 | 2026-10-17 | Surface-write guard matched cp inside mcp and blocked a read-only call. | [2026-10-17 — live_preview stack tool (from the CLI-Anything review)](../HANDOFF.md) | [`tests/test_surface_write_guard.py::test_widening_does_not_block_ordinary_work[claude-mcp-add-abs]`](../tests/test_surface_write_guard.py) |
@@ -200,7 +200,6 @@ Dates use the recorded incident date where available and otherwise the entry dat
 ## Incidents still needing a control
 
 - **2026-12-04 · Drive isolation check found another OAuth client's files in the shared project.** Assert the backup credential's project ID is dedicated before allowing any remote backup.
-- **2026-12-03 · Live CI jobs received the host's root Docker socket.** Require the post-cutover runner probe to fail if a CI container can access the host socket.
 - **2026-12-02 · Restored tc-vmh-02 image lost system group ownership, SSH access and parts of the home setup.** Check image group ownership, SSH service availability and login files before releasing the image.
 - **2026-11-29 · Credential guard blocked literal /root prose in a Python heredoc.** Replay the literal heredoc and assert the decision allows it.
 - **2026-11-29 · Brief lint mistook /etc/modprobe.d and /proc/cmdline in flashcard text for reads.** Done: fixed by #563 (content-labelled fences are text); the xfail marker is removed.
@@ -208,4 +207,3 @@ Dates use the recorded incident date where available and otherwise the entry dat
 - **2026-10-22 · Heretic cited sources while giving a wrong Debian release date.** Pin a dated source excerpt and require the answer's date to match it.
 - **2026-10-19 · A live Gitea credential was pasted in chat.** Run a credential scan before sending chat text that includes terminal output.
 - **2026-10-19 · Pi Wi-Fi outage made the host unreachable.** Exercise watchdog loss, recovery and cooldown under a fake clock.
-- **2026-10-19 · Gitea was down while the Pi fix was ready to push.** Probe forge reachability and alert after consecutive failed checks.
