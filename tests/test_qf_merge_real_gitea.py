@@ -13,6 +13,7 @@ import urllib.request
 import pytest
 
 from scripts.qf_merge import qf_merge as m
+from tests.test_regent import Key, regent
 
 IMAGE = "docker.gitea.com/gitea:28.4.0"
 
@@ -147,6 +148,48 @@ def test_push_moves_pr_updated_at_on_real_gitea(gitea):
             break
         time.sleep(1)
     assert after > before, (before, after)
+
+
+def test_a_signed_review_comment_approves_on_real_gitea(gitea, monkeypatch, tmp_path):
+    """The bot's token has no issue scope, so the signature must arrive with the reviews. Anyone may post it, also the
+    PR's own author, and Gitea has to give the text back byte for byte or the signature breaks."""
+    url, auth, token = gitea
+    root = "/repos/bill/keyed"
+    _call(url, auth, "POST", "/user/repos", {"name": "keyed", "auto_init": True, "default_branch": "main"})
+    _call(url, auth, "PUT", root + "/collaborators/qf-merger", {"permission": "write"})
+    _call(url, auth, "POST", root + "/branch_protections", {"rule_name": "main", "enable_status_check": False})
+    _call(url, auth, "POST", root + "/branches", {"old_branch_name": "main", "new_branch_name": "change"})
+    _call(url, auth, "POST", root + "/contents/x.txt",
+          {"branch": "change", "message": "x", "content": base64.b64encode(b"x\n").decode()})
+    pr = _call(url, auth, "POST", root + "/pulls", {"title": "x", "base": "main", "head": "change"})
+    number, head = pr["number"], pr["head"]["sha"]
+    _call(url, auth, "POST", root + f"/statuses/{head}", {"state": "success", "context": "ci / test"})
+    for _ in range(30):
+        if _call(url, auth, "GET", root + f"/pulls/{number}").get("mergeable"):
+            break
+        time.sleep(1)
+    key, sent = Key(), []
+    (tmp_path / "regent.allowed_signers").write_text(key.line())
+    monkeypatch.setattr(m, "URL", url)
+    monkeypatch.setattr(m, "STATE", tmp_path)
+    monkeypatch.setattr(m, "telegram", sent.append)
+
+    def run():
+        lines = []
+        assert m.run(token, ["bill/keyed"], {}, lines.append) == 0
+        return " / ".join(lines)
+
+    assert "skip bill approval required" in run()
+    now = int(time.time())
+    text = regent.statement("bill/keyed", number, head, "main", now, now + 3600)
+    _call(url, auth, "POST", root + f"/pulls/{number}/reviews", {"event": "COMMENT", "body": text + key.sign(text)})
+    assert "approved by key, waiting" in run() and len(sent) == 1
+    path = tmp_path / "regent-pending.json"
+    rows = json.loads(path.read_text())
+    rows[f"bill/keyed#{number}"]["since"] -= 120
+    path.write_text(json.dumps(rows))
+    assert "approved by key, signature" in run()
+    assert _call(url, auth, "GET", root + f"/pulls/{number}")["merged"]
 
 
 @pytest.mark.parametrize("branch", ["trunk", "release/v4"])

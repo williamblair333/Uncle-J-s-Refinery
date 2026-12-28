@@ -206,6 +206,11 @@ probe and records a pass, and `bash ~/qfmc enable-timer` starts the timer only f
   the repo until the next `bash ~/qfmc`.
 - Tier comes from that branch's `.quality/tier`. A missing or unknown tier counts as critical and needs bill's approval on
   the head sha.
+- In a critical repo, an approval signed with William's security key counts like his web approval, if `regent.py` and
+  `regent.allowed_signers` are installed. The signature is posted as a review comment by anyone, and counts for one PR
+  at one head commit for at most a day. The bot first sends William a Telegram message naming the PR, then waits two
+  minutes. Requesting changes cancels it. If the message can't be sent, nothing merges. To turn this off, create
+  `/var/lib/ci-qfgate/merge/regent.off`; the web approval keeps working.
 - Required contexts come from that branch's protection (`status_check_contexts` when `enable_status_check`
   is true) plus any per-repo extras in `config/qf-gate-contexts.txt`. A repo whose default branch isn't protected
   is skipped. With an empty combined set, a PR merges only when every status on its head is green, or when the head has
