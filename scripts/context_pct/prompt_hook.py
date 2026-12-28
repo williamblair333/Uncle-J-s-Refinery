@@ -1,10 +1,33 @@
 """Tell Claude the last known usage and when to start the session handoff."""
 
 import json
+import os
 import sys
 import time
 
-from common import load_config, load_object, number, percentage, sample_path
+from common import ROOT, load_config, load_object, number, percentage, sample_path
+
+
+def handoff_note(display_pct, config):
+    """What to do at the threshold. A session qfwatch watches restarts itself; the rest tell William."""
+    target = os.environ.get("QFWATCH_TARGET", "").strip()
+    if target:
+        try:
+            watch = load_object((ROOT / "config/qfwatch.json").read_text(encoding="utf-8"))
+            paths = watch["targets"][target]
+            return (
+                f"\nContext is at {display_pct}: finish the current step, then write the handoff into "
+                f"{paths['handoff_path']} - the job in hand and its next step, every open PR with its full "
+                "head SHA, every watcher to re-arm, mail not yet answered, and anything William said in "
+                f"this session. Then write the single word restart into {paths['state_file']}: qfwatch "
+                "replaces this session with a fresh one that reads your handoff. Nothing else is needed."
+            )
+        except (OSError, KeyError, TypeError, ValueError):
+            pass
+    return (
+        f"\nContext is at {display_pct}: finish the current step, run the session-end-checklist skill, "
+        f"write the next-session handoff into {config['handoff_path']}, and give William the restart line."
+    )
 
 
 def usage_note(usage, config):
@@ -57,10 +80,7 @@ def main():
     display_pct = f"{int(pct)}%"
     context = f"context {display_pct}\nStart your reply with `context {display_pct}`."
     if pct >= percentage(config["threshold_pct"]):
-        context += (
-            f"\nContext is at {display_pct}: finish the current step, run the session-end-checklist skill, "
-            f"write the next-session handoff into {config['handoff_path']}, and give William the restart line."
-        )
+        context += handoff_note(display_pct, config)
     context += usage_note(sample.get("usage"), config)
     print(json.dumps({"hookSpecificOutput": {
         "hookEventName": "UserPromptSubmit",
