@@ -70,6 +70,10 @@ for the cloud models is a limit we chose, not one we measured. After a new bench
   seconds each. Letting it do up to three searches got 15 and 18, in 20 seconds. Asked to answer from
   the sections it picked, it got 4 of 10 right, hedged once and said "not found" 5 times. It also said so
   for all 4 questions the docs don't answer. Docs search matched by words only that day.
+  On 2026-12-28, with docs search also matching by meaning, the same tests gave: plain search 18 of 29
+  in the top five; Heretic choosing from 15 sections 20 first and 25 in the top five, in 19 seconds
+  each; answers 9 of 10 right, one "not found", and again all 4 unanswerable ones refused. It made
+  nothing up in either run. Ten questions is a small set.
 - **Limits:** a 32,768-token window. Most questions took 7 to 60 seconds; the two longest texts took
   3 to 6 minutes. The first question after a reboot can take over two minutes.
 - **Privacy:** nothing leaves the machine.
