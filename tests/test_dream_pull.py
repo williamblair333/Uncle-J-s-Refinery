@@ -326,6 +326,19 @@ def test_directory_cap_refuses_entire_directory(pull):
     assert "200" in pull.log.read_text()
 
 
+def test_alert_is_sent_without_being_spoken(pull):
+    alert = pull.home.parent / "voice.sh"
+    alert.write_text('echo "$QF_ALERT_VOICE" >> "$ALERT_FILE"\n')
+    pull.env["DREAM_PULL_ALERT"] = f'bash "{alert}"'
+    pull.env["QF_ALERT_VOICE"] = "1"
+    (pull.dreams / DREAM).write_bytes(b"good")
+    (pull.held / "unexpected.md").write_bytes(b"x")
+
+    pull.run()
+
+    assert pull.alerts.read_text() == "0\n"
+
+
 def test_refusals_across_directories_share_one_alert(pull):
     (pull.dreams / DREAM).write_text("dream")
     (pull.dreams / "dream-secret").touch()
