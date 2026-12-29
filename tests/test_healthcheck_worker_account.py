@@ -135,4 +135,29 @@ def test_stale_docs_index_fails_on_the_main_account(account):
 
 def test_broken_docs_index_still_fails_on_a_worker_account(account):
     docs_index(account, sections=[])
-    assert account()[0] == "failed=1 jdocmunch-index-stale"
+    last, log = account()
+    assert last == "failed=1 jdocmunch-index-stale"
+    assert index_command(account, account.stack).rstrip("\n") + " --rebuild\n" in log, log
+
+
+@pytest.mark.parametrize("content", ['{"source_root": "/x', "null", '{"sections": 1}'])
+@pytest.mark.parametrize("worker", [True, False])
+def test_unreadable_docs_index_is_moved_away_first(account, worker, content):
+    # index-local fails on a file cut short, even with --rebuild (2026-12-29)
+    docs_index(account, sections=[{}])
+    file = account.home / ".doc-index/local/Uncle-J-s-Refinery.json"
+    file.write_text(content)
+    stack = account.stack if worker else account.repo
+    last, log = account(registered=stack)
+    assert last != "failed=0"
+    command = index_command(account, stack).removeprefix("fix: ")
+    assert f"fix: mv {file}{{,.broken}} && {command}" in log, log
+
+
+def test_only_other_repos_indexed_is_skipped_on_a_worker_and_fails_on_the_main_account(account):
+    docs_index(account, sections=[{}])
+    index = account.home / ".doc-index/local"
+    (index / "Uncle-J-s-Refinery.json").rename(index / "other.json")
+    last, log = account()
+    assert last == "failed=0" and "index for Uncle-J-s-Refinery: not set up on this worker account" in log, log
+    assert "X   jdocmunch has no index for Uncle-J-s-Refinery" in account(registered=account.repo)[1]

@@ -852,15 +852,15 @@ for manifest in sorted(idx.glob("*.json")):
     try:
         with manifest.open() as fh:
             data = json.load(fh)
-    except Exception as exc:
+        # NB: sections is a list on disk; section_count only exists in the MCP
+        # layer's response, not in the manifest.
+        n_sections = len(data.get("sections") or [])
+    except Exception as exc:  # also JSON of another shape: a crash here would read as "no index"
         print(f"BROKEN\t{name}\tmanifest unreadable ({type(exc).__name__})")
         continue
 
     # A zero-section index does not error on search — it silently returns
     # nothing, which reads as "no results" rather than "index is broken".
-    # NB: sections is a list on disk; section_count only exists in the MCP
-    # layer's response, not in the manifest.
-    n_sections = len(data.get("sections") or [])
     if not n_sections:
         print(f"BROKEN\t{name}\tindex has 0 sections")
         continue
@@ -930,14 +930,21 @@ PY_EOF
                 hint "$(docs_index_command)"
             else
                 bad "jdocmunch Refinery index $self_status — $self_detail"
-                hint "bash $REPO_ROOT/scripts/jdocmunch-reindex.sh"
+                # The reindex job skips a broken index, and index-local can't replace an unreadable file.
+                case "$self_status:$self_detail" in
+                    STALE:*) hint "bash $REPO_ROOT/scripts/jdocmunch-reindex.sh" ;;
+                    BROKEN:"manifest unreadable"*) hint "$(printf 'mv %q{,.broken} && ' "$idx/Uncle-J-s-Refinery.json")$(docs_index_command)" ;;
+                    *) hint "$(docs_index_command) --rebuild" ;;
+                esac
                 record_fail "jdocmunch-index-stale"
             fi
             ;;
         *)
-            bad "jdocmunch has no index for Uncle-J-s-Refinery — project docs not searchable"
-            hint "$(docs_index_command)"
-            record_fail "jdocmunch-index-missing"
+            if ! not_here "jdocmunch index for Uncle-J-s-Refinery"; then
+                bad "jdocmunch has no index for Uncle-J-s-Refinery — project docs not searchable"
+                hint "$(docs_index_command)"
+                record_fail "jdocmunch-index-missing"
+            fi
             ;;
     esac
 
