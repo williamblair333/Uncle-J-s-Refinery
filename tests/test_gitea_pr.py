@@ -483,8 +483,10 @@ def test_merge_no_ci_repo_allowlist_entries() -> None:
     assert "bill/autark" in entries
     # qf-voice has required QF review checks since 2026-12-10, so merges must wait for CI.
     assert "bill/qf-voice" not in entries
-    # The repos that merged --no-ci before 12-18 stay listed (bill/me #800, gitea-infra #799, mtw2).
-    assert {"bill/mtw2", "bill/gitea-infra", "bill/me"} <= entries
+    # gitea-infra runs CI on trunk since 2026-12-29, so its merges must wait for it too.
+    assert "bill/gitea-infra" not in entries
+    # Two repos that merged --no-ci before 12-18 stay listed (bill/me #800, mtw2).
+    assert {"bill/mtw2", "bill/me"} <= entries
 
 
 # 12-18: bill/me #12 merged with --no-ci through an unmerged worktree's widened list. The list counts only as
