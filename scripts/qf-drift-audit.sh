@@ -108,17 +108,15 @@ if (( rc == 3 )); then
   alert "FAIL: $report"
   exit 1
 fi
-# Nightly: one alert per NEW finding (at most 10, then a count).
+# Nightly: one alert, however many findings are new. One settings change on many repos gave 11 calls in 8 seconds
+# (2026-12-19). Every finding is in the log, because cron appends the report to it.
 if (( rc == 1 && $# == 0 )); then
   new=$(grep '^NEW: ' <<<"$report" || true)
   if [[ -n "$new" ]]; then
     total=$(wc -l <<<"$new")
-    sent=0
-    while IFS= read -r line; do
-      if (( sent == 10 )); then alert "$((total - sent)) more new findings"; break; fi
-      alert "${line#NEW: }"
-      sent=$((sent + 1))
-    done <<<"$new"
+    first=${new%%$'\n'*}
+    first=${first#NEW: }
+    if (( total == 1 )); then alert "$first"; else alert "$total new findings. The first: $first"; fi
   else
     alert "$report"
   fi
