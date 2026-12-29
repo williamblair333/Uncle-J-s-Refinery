@@ -1,0 +1,1 @@
+- 2026-12-29: `bill/gitea-infra` is off `config/gitea-no-ci-repos.txt`, because it has CI on trunk now. `bill/autark` is next, but only after its own CI PR has merged and CI has run green on autark main.
