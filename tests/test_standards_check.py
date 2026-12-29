@@ -1,4 +1,6 @@
 import importlib.util
+import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -317,3 +319,57 @@ def test_session_start_hook_prints_one_standards_line(tmp_path):
     out = subprocess.run(["bash", str(hook)], cwd=p, capture_output=True, text=True, timeout=60).stdout
     standards = [ln for ln in out.splitlines() if ln.startswith("standards:") or ln.startswith("  ")]
     assert len(standards) == 1, out
+
+
+@pytest.fixture
+def bare_python3(tmp_path):
+    """A stack copy whose `python3` on PATH has no PyYAML, as on a fresh machine (2026-12-29)."""
+    stack, bin_dir = tmp_path / "stack", tmp_path / "bin"
+    shutil.copytree(REPO / "features/product-quality", stack / "features/product-quality")
+    shim(bin_dir / "python3", f'exec "{sys.executable}" -S "$@"')
+    env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}"}
+    env.pop("PYTHONPATH", None)
+    assert subprocess.run(["python3", "-c", "import yaml"], env=env, capture_output=True).returncode != 0
+    (tmp_path / "p").mkdir()
+    p = _git_project(tmp_path / "p", with_standards=True)
+
+    def run(*command):
+        return subprocess.run(command, cwd=p, env=env, capture_output=True, text=True, timeout=60)
+    run.stack = stack
+    run.hook = stack / "features/product-quality/hooks/product-md-check.sh"
+    run.script = stack / "features/product-quality/standards_check.py"
+    return run
+
+
+def shim(path, body):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(f"#!/bin/sh\n{body}\n")
+    path.chmod(0o755)
+
+
+def test_python3_without_pyyaml_uses_the_stack_venv(bare_python3):
+    shim(bare_python3.stack / ".venv/bin/python", f'exec "{sys.executable}" "$@"')
+    out = bare_python3("bash", str(bare_python3.hook)).stdout
+    assert "top gaps: bench-per-system" in out, out
+    # the command that line prints, and an exit code passed through
+    listed = bare_python3("sh", "-c", out.split("full list: ", 1)[1])
+    assert listed.returncode == 0 and "crash-capture [" in listed.stdout, listed.stderr
+    assert bare_python3("python3", str(bare_python3.script), "--check", "/nonexistent").returncode == 2
+
+
+def test_no_python_with_pyyaml_names_the_fix(bare_python3):
+    shim(bare_python3.stack / ".venv/bin/python", f'exec "{sys.executable}" -S "$@"')
+    r = bare_python3("bash", str(bare_python3.hook))
+    line = next(ln for ln in r.stdout.splitlines() if ln.startswith("standards:"))
+    assert r.returncode == 0 and f"run install.sh in {bare_python3.stack}" in line
+
+
+@pytest.mark.parametrize("second_run", ['exec "{py}" -S "$@"', "kill -9 $$"])
+def test_a_switch_that_fails_happens_once_and_still_names_the_fix(bare_python3, second_run):
+    # the probe passes, then the script gets no PyYAML after all, or the python dies
+    runs = bare_python3.stack / "runs"
+    shim(bare_python3.stack / ".venv/bin/python",
+         f'[ "$1" = -I ] && exit 0\necho run >> "{runs}"\n' + second_run.format(py=sys.executable))
+    r = bare_python3("python3", str(bare_python3.script), "--oneline", ".")
+    assert "run install.sh in" in r.stdout and "Traceback" not in r.stderr, r.stderr
+    assert len(r.stdout.splitlines()) == 1 and runs.read_text() == "run\n"

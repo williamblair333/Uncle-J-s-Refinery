@@ -8,8 +8,10 @@ a concise session-start summary.
 from __future__ import annotations
 
 import argparse
+import os
 import re
 import shlex
+import subprocess
 import sys
 from pathlib import Path
 
@@ -17,6 +19,10 @@ try:
     import yaml
 except ImportError:
     yaml = None
+
+
+STACK = Path(__file__).resolve().parents[2]
+SWITCHED = "STANDARDS_CHECK_SWITCHED"  # set for the second python, so there is never a third
 
 
 class StandardsError(Exception):
@@ -76,7 +82,7 @@ def _evidence_problem(ev: object) -> str:
 
 def load(project: Path | str) -> dict:
     if yaml is None:
-        raise StandardsError("PyYAML is not installed")
+        raise StandardsError(f"{sys.executable} has no PyYAML; run install.sh in {STACK}")
 
     project_path = Path(project)
     standards_file = project_path / "STANDARDS.md"
@@ -252,6 +258,31 @@ def oneline(project: Path | str, top: int = 3) -> str:
             f" · full list: {command}")
 
 
+def _python_with_yaml() -> str | None:
+    """The stack's own python, if it can import yaml: this checkout's venv, then the main checkout's.
+
+    The hook and the printed commands call plain python3, which often has no PyYAML. This is
+    scripts/lib/pick_python.sh in Python, because Git Bash paths are no use to a Windows python.
+    """
+    roots = [STACK]
+    try:
+        common = subprocess.run(["git", "-C", str(STACK), "rev-parse", "--path-format=absolute", "--git-common-dir"],
+                                capture_output=True, text=True, timeout=10)
+        if common.returncode == 0:
+            roots.append(Path(common.stdout.strip()).parent)
+    except (OSError, subprocess.SubprocessError):
+        pass  # no git: only this checkout is left to try
+    for root in roots:
+        for name in ("Scripts/python.exe", "bin/python", "bin/python3"):
+            python = root / ".venv" / name
+            try:
+                if subprocess.run([str(python), "-I", "-c", "import yaml"], capture_output=True, timeout=20).returncode == 0:
+                    return str(python)
+            except (OSError, subprocess.SubprocessError):
+                continue
+    return None
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("project", nargs="?", default=".", help="project directory")
@@ -292,4 +323,11 @@ def main() -> int:
 
 
 if __name__ == "__main__":
+    if yaml is None and not os.environ.get(SWITCHED) and (stack_python := _python_with_yaml()):
+        try:
+            code = subprocess.run([stack_python, __file__, *sys.argv[1:]], env={**os.environ, SWITCHED: "1"}).returncode
+        except OSError:
+            code = -1
+        if code >= 0:  # it didn't start or was killed: say what's missing instead
+            sys.exit(code)
     sys.exit(main())
