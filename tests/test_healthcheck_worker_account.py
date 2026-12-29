@@ -3,6 +3,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import time
 from pathlib import Path
 
@@ -79,3 +80,59 @@ def test_account_with_the_stack_jobs_is_never_a_worker(account):
 def test_main_checkout_that_lost_its_crontab_still_fails(account):
     last, log = account(registered=account.repo)
     assert last != "failed=0" and "job missing: uncle-j-auto-maintain" in log and "worker account" not in log
+
+
+def docs_index(account, **manifest):
+    """A docs index folder, with a Refinery index in it when `manifest` is given."""
+    index = account.home / ".doc-index/local"
+    index.mkdir(parents=True)
+    for checkout in (account.repo, account.stack):
+        script(checkout / ".venv/bin/python", f'#!/bin/sh\nexec "{sys.executable}" "$@"\n')
+    script(account.repo / "config/docs-index-ignore.txt", "# comment\n\nbench/probes-*.json\n", 0o644)
+    if manifest:
+        script(index / "Uncle-J-s-Refinery.json", json.dumps({"source_root": str(account.repo), **manifest}), 0o644)
+
+
+def stale_docs_index(account):
+    git = ["git", "-C", str(account.repo), "-c", "user.name=t", "-c", "user.email=t@t"]
+    for args in (["init", "-q"], ["commit", "-q", "--allow-empty", "-m", "a"], ["commit", "-q", "--allow-empty", "-m", "b"]):
+        subprocess.run([*git, *args], check=True)
+    old = subprocess.run([*git, "rev-parse", "HEAD~1"], check=True, capture_output=True, text=True).stdout.strip()
+    docs_index(account, sections=[{}], head_sha=old)
+
+
+def index_command(account, stack):
+    return (f"fix: {stack}/.venv/bin/jdocmunch-mcp index-local --path {account.repo} --name Uncle-J-s-Refinery "
+            "--no-ai-summaries --extra-ignore-pattern bench/probes-\\*.json\n")
+
+
+def test_docs_index_folder_with_no_index_is_skipped_on_a_worker_account(account):
+    docs_index(account)  # a stray lock file had made the folder (2026-12-29)
+    (account.home / ".doc-index/local/probe.json.lock").touch()
+    last, log = account()
+    assert last == "failed=0" and "jdocmunch index: not set up on this worker account" in log, log
+
+
+def test_docs_index_folder_with_no_index_fails_on_the_main_account(account):
+    docs_index(account)
+    log = account(registered=account.repo)[1]
+    assert "X   jdocmunch index has no repo manifests" in log
+    assert index_command(account, account.repo) in log, log
+
+
+def test_stale_docs_index_warns_on_a_worker_account(account):
+    stale_docs_index(account)
+    last, log = account()
+    assert last == "failed=0" and "W   jdocmunch Refinery index is stale — 1 commit(s) behind" in log, log
+    assert index_command(account, account.stack) in log, log
+
+
+def test_stale_docs_index_fails_on_the_main_account(account):
+    stale_docs_index(account)
+    log = account(registered=account.repo)[1]
+    assert "X   jdocmunch Refinery index STALE" in log and "jdocmunch-reindex.sh" in log, log
+
+
+def test_broken_docs_index_still_fails_on_a_worker_account(account):
+    docs_index(account, sections=[])
+    assert account()[0] == "failed=1 jdocmunch-index-stale"

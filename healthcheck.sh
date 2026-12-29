@@ -58,7 +58,8 @@ bad()  { printf '    X   %s\n' "$*" >&2; }
 na()   { printf '    --  %s\n' "$*" >&2; }
 # Worker account: jcodemunch is registered from another checkout's venv and this account has no
 # auto-maintain job, so install.sh and its crons never ran here. check_jcodemunch_path sets this
-# to that checkout. Call not_here only where something is MISSING; stale or broken must still fail.
+# to that checkout. Call not_here only where something is MISSING; broken must still fail, and so must
+# stale, except the docs index: no job here refreshes it, so check_docmunch_indexed warns instead.
 WORKER_STACK=""
 not_here() {
     [ -n "${WORKER_STACK:-}" ] && na "$1: not set up on this worker account (the stack is $WORKER_STACK)"
@@ -798,6 +799,17 @@ check_memory_staleness() {
     fi
 }
 
+# jdocmunch-reindex.sh only refreshes indexes that exist, so it can't be the fix for a missing one.
+docs_index_command() {
+    local pattern
+    printf '%q index-local --path %q --name Uncle-J-s-Refinery --no-ai-summaries' \
+        "${WORKER_STACK:-$REPO_ROOT}/.venv/bin/jdocmunch-mcp" "$REPO_ROOT"
+    while IFS= read -r pattern || [ -n "$pattern" ]; do
+        case "$pattern" in ""|\#*) continue ;; esac
+        printf ' --extra-ignore-pattern %q' "$pattern"
+    done 2>/dev/null <"$REPO_ROOT/config/docs-index-ignore.txt"
+}
+
 # ----- 9h. jdocmunch index populated and fresh -------------------------------
 # NB: this deliberately does NOT count entries in ~/.doc-index. That directory
 # holds exactly two entries (local/ and _savings.json) regardless of how many
@@ -813,7 +825,7 @@ check_docmunch_indexed() {
     if [ ! -d "$idx" ]; then
         not_here "jdocmunch index" && return
         bad "jdocmunch index is empty — docs not searchable via jdocmunch"
-        hint "bash $REPO_ROOT/scripts/jdocmunch-reindex.sh"
+        hint "$(docs_index_command)"
         record_fail "jdocmunch-empty-index"
         return
     fi
@@ -882,8 +894,9 @@ PY_EOF
     )
 
     if [ -z "$report" ]; then
+        not_here "jdocmunch index" && return
         bad "jdocmunch index has no repo manifests in $idx"
-        hint "bash $REPO_ROOT/scripts/jdocmunch-reindex.sh"
+        hint "$(docs_index_command)"
         record_fail "jdocmunch-empty-index"
         return
     fi
@@ -912,13 +925,18 @@ PY_EOF
             na "jdocmunch Refinery index is $self_detail; re-indexing is disabled on this host (state/disabled-features)"
             ;;
         STALE|BROKEN)
-            bad "jdocmunch Refinery index $self_status — $self_detail"
-            hint "bash $REPO_ROOT/scripts/jdocmunch-reindex.sh"
-            record_fail "jdocmunch-index-stale"
+            if [ "$self_status" = STALE ] && [ -n "${WORKER_STACK:-}" ]; then
+                warn "jdocmunch Refinery index is stale — $self_detail; no job refreshes it on this worker account"
+                hint "$(docs_index_command)"
+            else
+                bad "jdocmunch Refinery index $self_status — $self_detail"
+                hint "bash $REPO_ROOT/scripts/jdocmunch-reindex.sh"
+                record_fail "jdocmunch-index-stale"
+            fi
             ;;
         *)
             bad "jdocmunch has no index for Uncle-J-s-Refinery — project docs not searchable"
-            hint "bash $REPO_ROOT/scripts/jdocmunch-reindex.sh"
+            hint "$(docs_index_command)"
             record_fail "jdocmunch-index-missing"
             ;;
     esac
