@@ -573,18 +573,16 @@ def test_check_and_update_leave_state_alone(audit, gitea):
     assert audit.alerted.read_text() == "previous finding\n"
 
 
-def test_more_than_ten_new_findings_are_capped(audit, gitea):
+def test_many_new_findings_give_one_alert(audit, gitea):
     audit.seed()
     branches = [f"release-{i:02}" for i in range(12)]
     audit.rules["spore"].extend({"rule_name": name} for name in branches)
     result = audit.run(wrapper=True)
     assert result.returncode == 1
     assert result.stdout.splitlines() == [f"NEW: spore {name}: rule added" for name in branches]
-    messages = read_alerts(audit)
-    assert len(messages) == 11
-    for name, message in zip(branches[:10], messages):
-        assert message.startswith(f"QF drift audit: spore {name}: rule added")
-    assert messages[-1] == "QF drift audit: 2 more new findings… Log: state/qf-drift-audit.log"
+    message, = read_alerts(audit)
+    assert message.startswith("QF drift audit: 12 new findings. The first: spore release-00: rule added")
+    assert message.endswith("Log: state/qf-drift-audit.log")
 
 
 def test_alerted_unlink_failure(tmp_path, monkeypatch, capsys):
