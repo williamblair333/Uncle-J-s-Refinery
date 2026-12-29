@@ -219,7 +219,9 @@ def alert(message, notes):
         argv = shlex.split(command) if command else ["bash", str(root / "scripts/qf-alert.sh")]
         if not argv:
             raise ValueError("empty alert command")
-        subprocess.run([*argv, message], check=True, stdin=subprocess.DEVNULL, timeout=30)
+        # Telegram only: nothing here needs William at once, so it isn't spoken.
+        subprocess.run([*argv, message], check=True, stdin=subprocess.DEVNULL, timeout=30,
+                       env={**os.environ, "QF_ALERT_VOICE": "0"})
     except (OSError, ValueError, subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
         notes.append(f"alert failed: {exc}")
 
