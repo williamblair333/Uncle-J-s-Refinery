@@ -172,7 +172,7 @@ HEALTH = [
 def _health(root: Path, check: str, off: str, setup) -> str:
     text = (REPO_ROOT / "healthcheck.sh").read_text(encoding="utf-8")
     functions = "".join(text[text.index(f"\n{name}() {{"):].split("\n}\n", 1)[0] + "\n}\n"
-                        for name in ("feature_disabled", check))
+                        for name in ("feature_disabled", "docs_index_command", check))
     (root / "state").mkdir()
     (root / "state/disabled-features").write_text(f"{off}\n", encoding="utf-8")
     setup(root)
