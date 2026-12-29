@@ -14,6 +14,10 @@ browser. With regent mode he says "approved" to the session that showed him the 
 5. The signed text goes on the PR as a review comment. Who posts it doesn't matter: the signature is the proof.
 6. The merge bot sends him a Telegram message naming the PR, waits two minutes, checks everything again and merges.
 
+In a repo without CI it first waits until nobody has touched the PR for 15 minutes (`QUIET_MINUTES`). Posting the signed text
+starts that wait again, and so does any later comment. The merge then comes about 20 minutes after the touch: write nothing on
+the PR meanwhile, because the signature is good for one hour.
+
 To stop it in those minutes, request changes on the PR.
 
 An approval counts for one PR at one commit. A new push cancels it, and `sign.py` makes it last an hour. It doesn't work
