@@ -27,7 +27,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts" / "qf_merge"))
 import oauth_login as ol  # noqa: E402
 
-IMAGE = "docker.gitea.com/gitea:28.4.0"
+IMAGE = "docker.gitea.com/gitea:28.5.0"
 
 
 def _docker(*args, check=True):

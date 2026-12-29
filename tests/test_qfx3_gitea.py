@@ -35,7 +35,7 @@ sys.path.insert(0, str(ROOT / "scripts" / "qf_x3"))
 import make_qfx3  # noqa: E402
 import qfx3  # noqa: E402
 
-GITEA = "docker.gitea.com/gitea:28.4.0"
+GITEA = "docker.gitea.com/gitea:28.5.0"
 SUDO_IMAGE = "ghcr.io/catthehacker/ubuntu:act-24.04"
 UNIX_PW = "Unix-pw-1"
 

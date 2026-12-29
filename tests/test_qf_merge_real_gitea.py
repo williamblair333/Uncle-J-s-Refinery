@@ -15,7 +15,7 @@ import pytest
 from scripts.qf_merge import qf_merge as m
 from tests.test_regent import Key, regent
 
-IMAGE = "docker.gitea.com/gitea:28.4.0"
+IMAGE = "docker.gitea.com/gitea:28.5.0"
 
 
 def _docker(*args, check=True):

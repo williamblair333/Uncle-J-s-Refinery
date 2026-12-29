@@ -24,7 +24,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
 import qf_approval_watch as aw  # noqa: E402
 
-IMAGE = "docker.gitea.com/gitea:28.4.0"
+IMAGE = "docker.gitea.com/gitea:28.5.0"
 HEAD = "a" * 40
 OLD = "b" * 40
 
