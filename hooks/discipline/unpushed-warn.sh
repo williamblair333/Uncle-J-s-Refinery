@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Stop hook — warns when current branch has unpushed commits.
 # Non-blocking: outputs systemMessage only; never delays or blocks session exit.
+[[ "${UNPUSHED_WARN:-}" == "off" ]] && exit 0  # docs/discipline-hooks.md, "Switch one off"
 set -uo pipefail
 
 # Find repo root; exit cleanly if not in a git repo

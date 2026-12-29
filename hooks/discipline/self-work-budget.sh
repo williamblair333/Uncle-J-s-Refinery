@@ -2,6 +2,7 @@
 # PreToolUse hook for self-work budget — nudges Claude sessions to delegate
 # to Codex / agy / Heretic / local models instead of doing all work themselves.
 # FAIL OPEN: no jq, unparseable stdin, unwritable state -> allow.
+[[ "${SELF_WORK_BUDGET:-}" == "off" ]] && exit 0  # docs/discipline-hooks.md, "Switch one off"
 set -uo pipefail
 
 command -v jq >/dev/null 2>&1 || exit 0

@@ -8,6 +8,7 @@
 # (never fails the hook), so the log measures how often Claude spawned vs was told to offload.
 # FAIL OPEN: no jq, unparseable stdin, anything unexpected → allow. A broken advisory hook
 # must never lock Claude out of subagents.
+[[ "${OFFLOAD_CHECK:-}" == "off" ]] && exit 0  # docs/discipline-hooks.md, "Switch one off"
 set -uo pipefail
 
 STATE_LOG="${HOME:-/nonexistent}/.claude/state/offload-check.jsonl"

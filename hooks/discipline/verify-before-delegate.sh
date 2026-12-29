@@ -9,6 +9,7 @@
 #
 # Exempt: subagents (agent_id in the input), read-only Agent types (Explore, claude-code-guide,
 # statusline-setup). FAIL OPEN: no jq, bad input, no transcript, unwritable state -> allow.
+[[ "${VERIFY_BEFORE_DELEGATE:-}" == "off" ]] && exit 0  # docs/discipline-hooks.md, "Switch one off"
 set -uo pipefail
 command -v jq >/dev/null 2>&1 || exit 0
 INPUT=$(cat) || exit 0

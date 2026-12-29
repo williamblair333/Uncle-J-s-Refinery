@@ -12,6 +12,7 @@
 # to THAT segment's read-tool command. So `pytest a.py | tail -8` is allowed (a.py is
 # pytest's arg; tail reads stdin), while `cat a.py | grep x` is denied (cat reads a.py).
 # Behaviour is pinned by tests/test_grep_guard.py.
+[[ "${GREP_GUARD:-}" == "off" ]] && exit 0  # docs/discipline-hooks.md, "Switch one off"
 set -uo pipefail
 
 # Projects root differs by platform: /opt/proj on Linux, /c/opt/proj under Git

@@ -18,6 +18,7 @@
 #
 # The log keeps no prompt or result text: tool, kind, error code, a 200-char detail, project,
 # session id, and model when present. healthcheck.sh summarises the last 24 h at session start.
+[[ "${DELEGATE_TROUBLE:-}" == "off" ]] && exit 0  # docs/discipline-hooks.md, "Switch one off"
 set -uo pipefail
 
 PROJ_ROOTS="${UNCLE_J_PROJ_ROOT:+$UNCLE_J_PROJ_ROOT }/opt/proj /c/opt/proj"
