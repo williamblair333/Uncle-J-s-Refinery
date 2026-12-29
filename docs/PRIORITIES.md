@@ -102,8 +102,8 @@ framework closed on 2026-12-22 without reaching the goal, so it's scheduled here
     It counts William's "why did I have to ask" questions. Per session in the eight weeks to 2026-12-27:
     0.08, 0.01, 0.13, 0.15, 0.09, 0.03, 0.05, 0.03. The tool calls that flat: lower lately, not yet a proven drop.
     *(ROADMAP: Thinking chain.)*
-11. **vectorfall and Manifold-Augmented Graph Embedding.** Judge them only against the
-    recall bench numbers. Low priority. *(research-later.)*
+11. **vectorfall and Manifold-Augmented Graph Embedding. Dropped 2026-12-29:** the first has the word
+    ranking we already use, the second needs shopping records. *(research-later, Done.)*
 12. **A local model sized to each install.** Opt-in step in the installer that shortlists a
     model for the machine (llmfit or whichllm), measures it with llama-bench, and installs it
     on approval. Research only for now (William 12-18: no tokens this week). Builds on items

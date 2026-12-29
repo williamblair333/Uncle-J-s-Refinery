@@ -5,9 +5,9 @@
     "date": "2026-12-05"
   },
   "docs": {
-    "recall": 0.575,
+    "recall": 0.45,
     "probes": 40,
-    "date": "2026-12-05"
+    "date": "2026-12-29"
   },
   "memory": {
     "recall": 0.775,

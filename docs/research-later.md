@@ -213,12 +213,12 @@ The order of work is in `docs/PRIORITIES.md`; rank a new topic there when you ad
   Add one small model (TinyLettuce or HHEM) to catch only those errors. Lynx 8B
   is CC-BY-NC-4.0.
 
-- **vectorfall** (added 2026-10-31). Still to review. Find out whether
-  vectorfall is a library, product, or paper. Then check whether it could
-  help the tools that find relevant material, including memweave.
-
-- **Manifold-Augmented Graph Embedding** (added 2026-10-31). Still to
-  review. Could it help jcodemunch or jdocmunch find relevant code and docs
-  by looking at how they connect? Could it help memweave recall relevant material?
-
 ## Done
+
+- **vectorfall** (researched 2026-12-29). Not for us. [VectorFall](https://github.com/ahtx/vectorfall)
+  is a GPU lab of many small algorithms that agents reach over MCP. Its passage search is BM25, word
+  ranking like the docs search we have, so it can't lift the recall bench. It is also
+  non-commercial only (PolyForm). Read from its source and not run.
+- **Manifold-Augmented Graph Embedding** (researched 2026-12-29). Not for us.
+  [MAGE](https://arxiv.org/abs/2610.37409) recommends shop items. It needs pictures of the items and
+  records of what people bought together, and was tested on Amazon data only. Code and notes have neither.
