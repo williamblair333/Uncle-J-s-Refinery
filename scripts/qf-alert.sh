@@ -1,5 +1,5 @@
 #!/bin/bash
-# qf-alert.sh "<text>": send William one Telegram message through the stack's bot.
+# qf-alert.sh [--repeat] "<text>": send William one Telegram message through the stack's bot, and say it aloud.
 { set +x; } 2>/dev/null   # never trace this script: an inherited `bash -x` would print the token
 #
 # For ALERTs from Claude sessions (the quality-framework handoff rule: an ALERT goes to Telegram AND on screen).
@@ -20,6 +20,11 @@
 # Quiet hours come from qf-voice's config key `quiet` (default 22-07; see quiet_now below); QF_ALERT_QUIET overrides.
 # No speech in quiet hours; Telegram is still sent.
 #
+# --repeat: say it again every 2 minutes, up to 5 more times, until he types `qf-voice --ack-last` (William, 2026-12-29).
+# Only for a call where work is stopped until he acts. Telegram still gets it once, and quiet hours still win. The script
+# prints the command that stops it: the caller runs that as soon as it sees he has acted. A qf-voice without --repeat
+# speaks once; the log's last field then ends with repeat=unsupported instead of repeat=on.
+#
 # Env (tests only): QF_ALERT_ROOT overrides the stack root; it must be under ${TMPDIR:-/tmp}, and only then is curl
 # taken from PATH (a stub) instead of /usr/bin/curl. QF_ALERT_RETRY_WAIT: seconds between tries (default 2).
 set -uo pipefail
@@ -36,7 +41,9 @@ LOG="$ROOT/state/qf-alert.log"
 MAX=4000   # Telegram's limit is 4096 characters
 
 # An argument starting with "-" is a mistyped option, not a message: `--help` once went to William (2026-12-21, q180).
-if [ $# -ne 1 ] || [ -z "$1" ] || [[ "$1" == -* ]]; then echo "usage: qf-alert.sh \"<text>\"" >&2; exit 2; fi
+repeat='' stop=''
+if [ "${1:-}" = --repeat ]; then repeat=1; shift; fi
+if [ $# -ne 1 ] || [ -z "$1" ] || [[ "$1" == -* ]]; then echo "usage: qf-alert.sh [--repeat] \"<text>\"" >&2; exit 2; fi
 text=$1
 [ "${#text}" -le $MAX ] || text="${text:0:$MAX}…"
 
@@ -113,7 +120,18 @@ speak() {
   if voice=$(command -v qf-voice) && [ -x "$voice" ]; then
     id="$(date +%H%M%S)-$RANDOM"
     SPOKE="qf-voice-queued id=$id"
-    set -- timeout 10 "$voice" --id "$id" -- "$text"
+    set -- --id "$id" -- "$text"
+    if [ -n "$repeat" ]; then
+      # An older qf-voice refuses the flag, and nobody would hear anything.
+      if [[ "$(env -u TELEGRAM_BOT_TOKEN -u TELEGRAM_CHAT_ID timeout 5 "$voice" --help 2>&1)" == *"[--repeat]"* ]]; then
+        SPOKE+=" repeat=on"
+        stop="qf-voice --ack $id"
+        set -- --repeat "$@"
+      else
+        SPOKE+=" repeat=unsupported"
+      fi
+    fi
+    set -- timeout 10 "$voice" "$@"
   else
     if ! player=$(command -v pw-play); then
       why=no-pw-play
@@ -142,7 +160,8 @@ log() {   # result code; never fatal
   { mkdir -p "$(dirname "$LOG")" && printf '%s\t%s\t%s\t%s\tvoice=%s\n' "$(date '+%F %T')" "$1" "$2" \
       "$(printf '%s' "$text" | tr '\n\t' '  ')" "$SPOKE" >> "$LOG"; } 2>/dev/null || true
 }
-fail() { echo "FAIL: $1"; log FAIL "${2:--}"; exit 1; }
+tell_stop() { [ -z "$stop" ] || echo "It repeats. Stop it with: $stop"; }
+fail() { echo "FAIL: $1"; tell_stop; log FAIL "${2:--}"; exit 1; }
 
 # Only the two keys are read from .env, line by line; nothing in it is sourced or executed. The last assignment wins
 # (as when a shell sources it); an `export ` prefix, CRLF endings and one pair of matching quotes are accepted.
@@ -177,5 +196,6 @@ unset token
 [ "$rc" = 0 ] || fail "curl exit $rc (6 = DNS, 7 = connect, 28 = timeout, 35/60 = TLS)" "curl-$rc"
 [ "$code" = 200 ] || fail "Telegram answered HTTP $code" "$code"
 echo SENT
+tell_stop
 log SENT "$code"
 exit 0

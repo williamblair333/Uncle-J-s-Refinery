@@ -161,7 +161,8 @@ def test_test_root_outside_tmp_is_refused(tmp_path):
     assert not (root / "state" / "qf-alert.log").exists()
 
 
-@pytest.mark.parametrize("args", [[], [""], ["a", "b"]])
+@pytest.mark.parametrize("args", [[], [""], ["a", "b"], ["--repeat"], ["--repeat", ""], ["--repeat", "a", "b"],
+                                  ["--repeat", "--help"], ["a", "--repeat"]])
 def test_usage(tmp_path, args):
     _, _, env = make(tmp_path)
     assert run(env, *args).returncode == 2
@@ -527,3 +528,57 @@ def test_no_retry_when_telegram_may_have_the_message_or_a_retry_cannot_help(tmp_
     _, rec, env = flaky(tmp_path, [result, "http 200"])
     assert run(env, "hello").returncode == 1
     assert len((rec / "calls").read_text().splitlines()) == 1
+
+
+REPEAT_USAGE = "Usage: qf-voice {--check | --ack ID | --ack-last | [--repeat] [--id ID] [--] TEXT}"
+
+
+def usage_stub(tmp_path, usage):
+    """A qf-voice that answers --help like the real one (usage on stderr, exit 2) and records any other call."""
+    argv = voice_stub(tmp_path, "qf-voice")
+    stub = tmp_path / "bin/qf-voice"
+    stub.write_text(stub.read_text().replace(
+        "#!/bin/bash\n", f'#!/bin/bash\n[ "$1" = --help ] && {{ echo {shlex.quote(usage)} >&2; exit 2; }}\n', 1))
+    return argv
+
+
+def test_repeat_is_passed_on_and_says_how_to_stop_it(tmp_path):
+    root, rec, env = make(tmp_path)
+    voice_env(tmp_path, env)
+    argv = usage_stub(tmp_path, REPEAT_USAGE)
+    r = run(env, "--repeat", "please approve")
+    log = (root / "state/qf-alert.log").read_text()
+    match = re.search(r"\tvoice=qf-voice-queued id=([A-Za-z0-9_-]{1,32}) repeat=on\n\Z", log)
+    assert match, log
+    assert r.returncode == 0 and r.stdout == f"SENT\nIt repeats. Stop it with: qf-voice --ack {match[1]}\n"
+    assert read_voice_argv(argv) == ["--repeat", "--id", match[1], "--", "please approve"]
+    assert json.loads((rec / "body").read_text())["text"] == "please approve"
+
+
+def test_a_qf_voice_that_cannot_repeat_still_speaks_once(tmp_path):
+    root, _, env = make(tmp_path)
+    voice_env(tmp_path, env)
+    argv = usage_stub(tmp_path, "Usage: qf-voice [--id ID] [--] TEXT")
+    r = run(env, "--repeat", "please approve")
+    assert r.returncode == 0 and r.stdout == "SENT\n"
+    assert read_voice_argv(argv)[0] == "--id"
+    assert (root / "state/qf-alert.log").read_text().endswith(" repeat=unsupported\n")
+
+
+def test_repeat_in_quiet_hours_is_silent_and_promises_nothing(tmp_path):
+    root, _, env = make(tmp_path)
+    voice_env(tmp_path, env)
+    env.update(QF_ALERT_QUIET="22-07", QF_ALERT_HOUR="23")
+    argv = usage_stub(tmp_path, REPEAT_USAGE)
+    r = run(env, "--repeat", "please approve")
+    time.sleep(0.3)      # speech runs in the background
+    assert r.returncode == 0 and r.stdout == "SENT\n" and not argv.exists()
+    assert (root / "state/qf-alert.log").read_text().endswith("\tvoice=off\n")
+
+
+def test_a_repeat_can_be_stopped_when_telegram_fails(tmp_path):
+    _, _, env = make(tmp_path, code="500")
+    voice_env(tmp_path, env)
+    usage_stub(tmp_path, REPEAT_USAGE)
+    r = run(env, "--repeat", "please approve")
+    assert r.returncode == 1 and "Stop it with: qf-voice --ack " in r.stdout
