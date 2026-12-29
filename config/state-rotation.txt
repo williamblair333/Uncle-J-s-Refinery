@@ -91,3 +91,9 @@ file state/chat.log 1M 3
 # exempt state/hook-blocks.log: it rotates itself, see above
 file ~/.claude/state/mcp-tool-log.txt 1M 3
 dir state/agy-logs 30d -
+# 2026-12-29: gitea's logs. Its cron jobs append to them and nothing else rotated them. A PC without gitea has no such
+# files, and a missing file is skipped.
+file /opt/proj/gitea/state/win-runner-reaper.log 1M 3
+file /opt/proj/gitea/state/healthcheck-notify.log 1M 3
+file /opt/proj/gitea/state/notify-failed-runs.log 1M 3
+file ~/backups/gitea/backup.log 1M 3
