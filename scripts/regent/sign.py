@@ -22,6 +22,9 @@ KEYS = Path(os.getenv("REGENT_KEYS") or Path.home() / ".config/regent")
 KEYGEN = os.getenv("REGENT_KEYGEN") or "/usr/bin/ssh-keygen"
 TOUCH_SECONDS = float(os.getenv("REGENT_TOUCH_SECONDS") or 30)
 LIFE = 3600
+# Gitea refuses the bot's merge when a PR changes one of these, so a touch would be wasted (autark #260, 2026-12-29).
+# The rule itself is protected_file_patterns on each repo's branch, which only an admin can read.
+PROTECTED = (".gitea/workflows/", ".github/workflows/", ".quality/", "docs/quality-framework/")
 
 
 def load_regent():
@@ -30,6 +33,19 @@ def load_regent():
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
+
+
+def why_not(checkout, base, head):
+    """Why a touch can't merge this PR, or None. A PR that can't be read is a no."""
+    listing = subprocess.run(["git", "-C", str(checkout), "diff", "--name-only", "--no-renames", "-z",
+                              f"refs/remotes/origin/{base}...{head}", "--"], capture_output=True, check=False)
+    if listing.returncode:
+        return f"{checkout} doesn't have commit {head[:12]} or origin/{base}; fetch them first."
+    files = [name for name in listing.stdout.decode(errors="replace").split("\0") if name.startswith(PROTECTED)]
+    if files:
+        return (f"it changes protected files ({', '.join(files)}), which Gitea doesn't let the merge bot merge. "
+                f"William approves it in the web page and runs ~/qfbg.")
+    return None
 
 
 def signature(key, text, regent, seconds):
@@ -59,6 +75,9 @@ def main(argv=None):
     parser.add_argument("head", help="the full commit he approved, never a newer one")
     parser.add_argument("--base", default="main")
     parser.add_argument("--out", type=Path, required=True, help="where the signed comment goes")
+    look = parser.add_mutually_exclusive_group(required=True)
+    look.add_argument("--checkout", type=Path, help="a local clone with the commit, to see which files the PR changes")
+    look.add_argument("--no-checkout", action="store_true", help="skip that look, for a trial")
     args = parser.parse_args(argv)
     regent = load_regent()
     keys = sorted(path.with_suffix("") for path in KEYS.glob("*.pub"))
@@ -69,6 +88,9 @@ def main(argv=None):
     try:
         text = regent.statement(args.repo, args.pr, args.head, args.base, now, now + LIFE)
     except regent.Invalid as why:
+        print(f"Not asked: {why}")
+        return 2
+    if args.checkout and (why := why_not(args.checkout, args.base, args.head)):
         print(f"Not asked: {why}")
         return 2
     with (KEYS / "lock").open("a") as lock:

@@ -50,11 +50,11 @@ class Desk:
             "secret": key.secret.private_bytes_raw().hex()}))
         return key
 
-    def sign(self, *more, head=HEAD, seconds="5"):
+    def sign(self, *more, head=HEAD, seconds="5", checkout=("--no-checkout",)):
         env = {**os.environ, "REGENT_KEYS": str(self.keys), "REGENT_KEYGEN": str(self.keygen),
                "REGENT_TOUCH_SECONDS": seconds}
         return subprocess.run([sys.executable, ROOT / "scripts/regent/sign.py", REPO, str(PR), head, "--out", self.out,
-                               *more], env=env, capture_output=True, text=True, timeout=60, check=False)
+                               *checkout, *more], env=env, capture_output=True, text=True, timeout=60, check=False)
 
 
 @pytest.fixture
@@ -72,6 +72,65 @@ def test_one_touch_makes_a_comment_the_bot_accepts(desk, tmp_path):
     ask = dict(now=now, after=0, signers=tmp_path / "signers")
     assert regent.approval([desk.out.read_text()], REPO, PR, HEAD, "main", **ask)[0]
     assert not regent.approval([desk.out.read_text()], REPO, PR, HEAD, "main", **{**ask, "now": now + 3700})[0]
+
+
+@pytest.fixture
+def clone(tmp_path):
+    """A checkout with origin/main and a branch; commit(FILE) returns the head after adding FILE to the branch."""
+    folder = tmp_path / "clone"
+    def git(*args):
+        return subprocess.run(["git", "-C", folder, "-c", "user.name=t", "-c", "user.email=t@t", *args], check=True,
+                              capture_output=True, text=True).stdout.strip()
+    def commit(name):
+        (folder / name).parent.mkdir(parents=True, exist_ok=True)
+        (folder / name).write_text("x")
+        git("add", "-A")
+        git("commit", "-qm", name)
+        return git("rev-parse", "HEAD")
+    folder.mkdir()
+    git("init", "-q", "-b", "main")
+    commit(".gitea/workflows/old.yml")     # on main already, so not the PR's doing
+    git("update-ref", "refs/remotes/origin/main", "HEAD")
+    commit.folder, commit.git = folder, git
+    return commit
+
+
+@pytest.mark.parametrize("name", [".gitea/workflows/ci.yml", ".github/workflows/a.yml", ".quality/tier",
+                                  "docs/quality-framework/PLAN.md"])
+def test_a_protected_file_never_reaches_the_key(desk, clone, name):
+    desk.add("a")
+    clone("README.md")
+    done = desk.sign(head=clone(name), checkout=("--checkout", clone.folder))
+    assert done.returncode == 2 and not desk.out.exists()
+    assert name in done.stdout and "qfbg" in done.stdout and "Touch" not in done.stdout
+
+
+def test_a_protected_file_that_is_moved_away_counts_too(desk, clone):
+    desk.add("a")
+    clone.git("mv", ".gitea/workflows/old.yml", "old.yml")
+    clone.git("commit", "-qm", "move")
+    done = desk.sign(head=clone.git("rev-parse", "HEAD"), checkout=("--checkout", clone.folder))
+    assert done.returncode == 2 and ".gitea/workflows/old.yml" in done.stdout
+
+
+def test_other_files_are_signed(desk, clone):
+    desk.add("a")
+    done = desk.sign(head=clone("docs/a.md"), checkout=("--checkout", clone.folder))
+    assert done.returncode == 0, done.stdout + done.stderr
+
+
+def test_a_commit_or_base_that_isnt_there_is_not_signed(desk, clone):
+    desk.add("a")
+    head = clone("docs/a.md")
+    for more, commit in (([], HEAD), (["--base", "trunk"], head)):
+        done = desk.sign(*more, head=commit, checkout=("--checkout", clone.folder))
+        assert done.returncode == 2 and "fetch" in done.stdout and "Touch" not in done.stdout
+
+
+def test_leaving_the_check_out_takes_a_word(desk):
+    desk.add("a")
+    done = desk.sign(checkout=())
+    assert done.returncode == 2 and "--checkout" in done.stderr and not desk.out.exists()
 
 
 def test_the_key_that_is_plugged_in_is_found(desk):

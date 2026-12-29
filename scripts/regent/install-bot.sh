@@ -45,7 +45,7 @@ for name in "$@"; do
     mkdir "$work/$name"
     install -m 0600 -- "$keys/$name" "$keys/$name.pub" "$work/$name/"
     REGENT_KEYS="$work/$name" python3 "$here/sign.py" bill/key-check 1 "$(printf 'a%.0s' {1..40})" \
-        --out "$work/$name/comment" || stop "key $name didn't sign"
+        --no-checkout --out "$work/$name/comment" || stop "key $name didn't sign"
     read -r kind blob _ < "$work/$name/$name.pub"
     echo "william namespaces=\"qf-approve\" $kind $blob" >> "$work/list"
 done

@@ -9,7 +9,8 @@ browser. With regent mode he says "approved" to the session that showed him the 
 
 1. The session shows the PR: what it does, the link and the first 12 characters of its commit.
 2. William says "approved" in that session.
-3. The session runs `scripts/regent/sign.py`. The key blinks for 30 seconds at most.
+3. The session runs `scripts/regent/sign.py REPO N COMMIT --checkout FOLDER --out FILE`, where FOLDER is a local clone
+   with that commit. The key blinks for 30 seconds at most.
 4. He touches it. Not touching it is always a safe "no".
 5. The signed text goes on the PR as a review comment. Who posts it doesn't matter: the signature is the proof.
 6. The merge bot sends him a Telegram message naming the PR, waits two minutes, checks everything again and merges.
@@ -21,7 +22,8 @@ the PR meanwhile, because the signature is good for one hour.
 To stop it in those minutes, request changes on the PR.
 
 An approval counts for one PR at one commit. A new push cancels it, and `sign.py` makes it last an hour. It doesn't work
-for PRs that change protected files, because Gitea itself refuses to merge those without him.
+for PRs that change protected files, because Gitea itself refuses to merge those without him. `sign.py` looks for them
+in the clone and doesn't ask for a touch then.
 
 ## What the key can't do
 
@@ -88,7 +90,7 @@ message. A Telegram bot of its own, named in a separate settings file, closes th
 This asks for a touch and changes nothing, because nobody posts the result:
 
 ```bash
-python3 scripts/regent/sign.py bill/demo 1 "$(printf 'a%.0s' {1..40})" --out /tmp/regent-trial
+python3 scripts/regent/sign.py bill/demo 1 "$(printf 'a%.0s' {1..40})" --no-checkout --out /tmp/regent-trial
 ```
 
 It must end with `Signed with a.` or `Signed with b.` The script checks the signature with the merge bot's own code first.
@@ -111,6 +113,7 @@ It must end with `Signed with a.` or `Signed with b.` The script checks the sign
 | --- | --- |
 | `device not found` | The key isn't plugged in, or this isn't the key the entry was made on. |
 | `Key enrollment failed: invalid format` | Seen when Enter came while the keys were being swapped. Wait 5 seconds and run it again. A YubiKey with firmware below 5.2.3 can't make this kind of entry. |
+| `it changes protected files` | A touch can't merge this one. Approve it in the browser and run the `~/qfbg` command the session gives you. |
 | `no touch in time` | Nobody touched the key. Say "approved" again to retry. |
 | `another approval is waiting for a touch` | Two sessions asked at once. Finish the first one. |
 | `the bot would refuse this signature` | The entry was made for another use. Make a new one with `enroll.sh`. |
