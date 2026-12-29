@@ -23,7 +23,7 @@ import pytest
 
 from scripts.qf_merge import qfmc as q
 
-IMAGE = "docker.gitea.com/gitea:28.4.0"
+IMAGE = "docker.gitea.com/gitea:28.5.0"
 REPO = "Uncle-J-s-Refinery"
 APPROVED = "approved-repo"
 
