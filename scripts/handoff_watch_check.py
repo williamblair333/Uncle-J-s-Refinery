@@ -198,9 +198,10 @@ _APPROVE = re.compile(r"\bapprove\b", re.IGNORECASE)
 _CRITICAL = re.compile(r"critical[- ]tier|tier[ :]+critical", re.IGNORECASE)
 
 # The same promise in other words. "can't merge by itself" and "the merge bot can never merge it" don't match.
+# `(?<!ever )` covers both "never merge" and "not ever merge".
 _BOT_MERGES = re.compile(
     r"\bmerge bot\s+(?:then\s+|will\s+)?(?:does the rest|merges?)\b"
-    r"|(?<!not )(?<!n't )(?<!n’t )(?<!never )\bmerges?\s+(?:by\s+(?:itself|themselves)|on\s+(?:its|their)\s+own|automatically)\b",
+    r"|(?<!not )(?<!n't )(?<!n’t )(?<!ever )\bmerges?\s+(?:by\s+(?:itself|themselves)|on\s+(?:its|their)\s+own|automatically)\b",
     re.IGNORECASE)
 
 
@@ -252,14 +253,19 @@ _RUN_THIS = re.compile(r"\b(?:run|paste)\s+(?:these|this|the following|it)\b|\by
 _PR_API = re.compile(r"/api/v1/repos/\S*/pulls\b|\"Do\"\s*:\s*\"merge\"|gitea_pr\.py\s+(?:open|merge)", re.IGNORECASE)
 
 
+# "Don't click merge: the merge bot does it" tells William NOT to (12-29, a false block). The negation must stand
+# directly before the verb, so "Don't rebase, click Merge" still blocks.
+_NEGATED = re.compile(r"\b(?:(?:don['’]t|do not|not|never)(?: (?:need|have) to)?|no need to) $", re.IGNORECASE)
+
+
 def _pr_handoff(text: str) -> str | None:
     """The phrase that hands William PR mechanics without an allowed reason, else None."""
     if not text or _PR_ALLOWED.search(text):
         return None
     for pattern in _PR_HANDOFF:
-        match = pattern.search(text)
-        if match:
-            return match.group(0)
+        for match in pattern.finditer(text):
+            if not _NEGATED.search(text[max(match.start() - 40, 0):match.start()]):
+                return match.group(0)
     run, api = _RUN_THIS.search(text), _PR_API.search(text)
     if run and api:
         return f"{run.group(0)} ... {api.group(0)}"

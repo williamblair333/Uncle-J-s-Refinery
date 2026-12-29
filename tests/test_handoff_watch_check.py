@@ -408,6 +408,8 @@ def test_a_critical_tier_ask_needs_no_qfbg(checker, tmp_path):
     ("It can't merge by itself.", True),
     ("The merge bot can never merge it.", True),
     ("It does not merge automatically.", True),
+    ("It will never merge by itself.", True),
+    ("It will not ever merge by itself.", True),
 ])
 def test_an_ask_that_says_the_bot_merges(checker, tmp_path, line, blocked):
     assert bool(checker.decide(hook(tmp_path, [prompt()], f"{ASK}\n{line}"))) is blocked
@@ -443,8 +445,13 @@ def test_run_file_and_approval_ask_both_named(checker, tmp_path):
     "I can't open the PR myself from here, so here's the link.",
     "Waiting on your go-ahead to merge #12.",
     "You'll need to merge the PR in the browser.",
+    "Don't rebase, click Merge.",
+    "Don't click Create; click Merge.",
+    "Never click merge on #3. On #4, click merge.",
+    "You need to click merge.",
     "Run this in your own terminal:\n```\ncurl -X POST .../api/v1/repos/bill/me/pulls/3/merge -d '{\"Do\":\"merge\"}'\n```",
-], ids=["ready-for-you", "click-create", "click-merge", "i-cant", "your-go", "you-need-to", "run-this-api"])
+], ids=["ready-for-you", "click-create", "click-merge", "i-cant", "your-go", "you-need-to", "not-rebase-but-merge",
+        "not-create-but-merge", "second-one-is-an-ask", "need-to-click", "run-this-api"])
 def test_pr_mechanics_handoff_blocks_and_logs(checker, tmp_path, text):
     verdict = checker.decide(hook(tmp_path, [prompt()], text))
     assert verdict["decision"] == "block"
@@ -464,7 +471,12 @@ def test_pr_mechanics_handoff_blocks_and_logs(checker, tmp_path, text):
     "Merge-on-green is the manager's.",
     "We hit merge conflicts in the rebase; fixed them.",
     "I can't create the branch: permission denied, so I used a worktree.",
-], ids=["report", "protected-path", "critical-tier", "self-merge", "manager", "merge-conflicts", "branch-error"])
+    "Click Review, then Approve. Don't click merge: the merge bot merges after your Approve.",
+    "Don’t click **Merge**.",
+    "You don't need to click merge.",
+    "There's no need to press merge.",
+], ids=["report", "protected-path", "critical-tier", "self-merge", "manager", "merge-conflicts", "branch-error",
+        "dont-click", "curly-dont", "dont-need-to", "no-need-to"])
 def test_allowed_or_self_service_text_passes(checker, tmp_path, text):
     assert checker.decide(hook(tmp_path, [prompt()], text)) is None
 
