@@ -1,4 +1,5 @@
 """Shared test setup."""
+import atexit
 import os
 import shutil
 import stat
@@ -123,6 +124,13 @@ def _private_agy_logs(tmp_path_factory, monkeypatch):
     monkeypatch.setenv("DELEGATE_AGY_LOG_DIR", str(logs / "copies"))
     yield
     shutil.rmtree(logs, ignore_errors=True)     # the retention policy only covers tmp_path
+
+
+# render_gpu reads this once, at import. Without it a render on the host answered "the GPU is busy" to the
+# ask_local and local_chat tests: 19 failed while a video job ran on 2026-12-30.
+_gpu_state = tempfile.mkdtemp(prefix="render-gpu-state-")
+os.environ["UNCLE_J_RENDER_GPU_STATE"] = _gpu_state
+atexit.register(shutil.rmtree, _gpu_state, ignore_errors=True)
 
 
 # Modules whose GPU tests assume no freeplay game session is open on the host.

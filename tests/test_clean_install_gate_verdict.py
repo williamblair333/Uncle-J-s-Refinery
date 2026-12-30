@@ -67,3 +67,56 @@ def test_a_run_that_did_not_test_the_commit_records_no_pass_for_it(tmp_path, arg
     head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=tmp_path / "root", text=True).strip()
     report = tmp_path / "root/state/clean-install-gate.json"
     assert not report.exists() or json.loads(report.read_text())["git_head"] != head
+
+
+HERE = {"CLEAN_GATE_THROWAWAY": "1", "CI": "true"}
+
+
+def _here(tmp_path, changed, base="HEAD~1", **env):
+    """`--here BASE` after a commit that adds `changed`. A fake mkdir refuses /gate, so no test can ever start the
+    installer: "blocked, /gate exists" means that the gate had decided to run."""
+    root = tmp_path / "root"
+    (root / "scripts").mkdir(parents=True)
+    for name in ("clean-install-gate.sh", "gitea_pr.py"):
+        shutil.copy(REPO / "scripts" / name, root / "scripts")
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    fake = bin_dir / "mkdir"
+    fake.write_text(f'#!/usr/bin/env bash\n[ "$1" = /gate ] && exit 1\nexec {shutil.which("mkdir")} "$@"\n')
+    fake.chmod(0o755)
+    env = {"PATH": f"{bin_dir}:{os.environ['PATH']}", "HOME": str(tmp_path), "GATE_DOCKERENV": str(fake), **env}
+
+    def git(*args):
+        subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "-c", "user.name=t", "-c",
+                        "user.email=t@example.invalid", *args], cwd=root, env=env, check=True, capture_output=True)
+
+    git("init", "-q")
+    git("add", "-A")
+    git("commit", "-qm", "base")
+    (root / changed).parent.mkdir(parents=True, exist_ok=True)
+    with (root / changed).open("a") as f:
+        f.write("# changed\n")
+    git("add", "-A")
+    git("commit", "-qm", "change")
+    return subprocess.run(["bash", str(root / "scripts/clean-install-gate.sh"), "--here", *([base] if base else [])],
+                          env=env, capture_output=True, text=True, timeout=60)
+
+
+def test_here_skips_a_change_that_cannot_break_the_install(tmp_path):
+    res = _here(tmp_path, "docs/x.md", **HERE)
+    assert (res.returncode, "GATE: skipped" in res.stdout) == (0, True), res.stdout + res.stderr
+
+
+@pytest.mark.parametrize(("changed", "base"), [
+    ("install.sh", "HEAD~1"), ("hooks/x/y.sh", "HEAD~1"), ("scripts/clean-install-gate.sh", "HEAD~1"),
+    ("docs/x.md", "no-such-commit"), ("docs/x.md", None),
+])
+def test_here_runs_for_an_install_change_and_when_it_cannot_tell(tmp_path, changed, base):
+    res = _here(tmp_path, changed, base, **HERE)
+    assert (res.returncode, "/gate exists" in res.stdout) == (2, True), res.stdout + res.stderr
+
+
+@pytest.mark.parametrize("missing", ["CLEAN_GATE_THROWAWAY", "CI", "GATE_DOCKERENV"])
+def test_here_refuses_outside_a_throwaway_container(tmp_path, missing):
+    res = _here(tmp_path, "install.sh", **{**HERE, missing: "/nonexistent"})
+    assert (res.returncode, "--here needs" in res.stdout) == (2, True), res.stdout + res.stderr

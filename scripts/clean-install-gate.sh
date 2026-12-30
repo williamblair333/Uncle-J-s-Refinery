@@ -12,6 +12,8 @@
 # Usage:
 #   bash scripts/clean-install-gate.sh            # gate HEAD (what a clean clone gets)
 #   bash scripts/clean-install-gate.sh --worktree # gate tracked + untracked files as on disk
+#   bash scripts/clean-install-gate.sh --here [BASE]  # CI: gate HEAD in this throwaway container, no docker;
+#                                                 # with BASE, only if install, hook or settings files changed
 #   GATE_IMAGE=ubuntu:24.04 bash scripts/clean-install-gate.sh
 #   GATE_SHIM_PLUGIN_FAIL=1 bash scripts/clean-install-gate.sh   # red check: plugin installs fail, so must the gate
 #
@@ -118,11 +120,34 @@ CACHE="${GATE_CACHE:-$HOME/.cache/uncle-j-install-gate}"
 LOG="$REPO_ROOT/state/clean-install-gate.log"
 REPORT="$REPO_ROOT/state/clean-install-gate.json"
 
-command -v docker >/dev/null && docker info >/dev/null 2>&1 \
-    || { echo "GATE: blocked — docker unavailable"; exit 2; }
-
-work="$(mktemp -d)"
-trap 'rm -rf "$work"' EXIT
+here=0
+if [[ "${1:-}" == "--here" ]]; then
+    # The installer writes into /root and /usr/local: only a container that is thrown away may run it.
+    [[ "${CLEAN_GATE_THROWAWAY:-}" == 1 && "${CI:-}" == true && -f "${GATE_DOCKERENV:-/.dockerenv}" ]] \
+        || { echo "GATE: blocked — --here needs CLEAN_GATE_THROWAWAY=1, CI=true and a container"; exit 2; }
+    here=1
+    # An unknown BASE counts as "changed": a check that can't tell must run.
+    if [[ -n "${2:-}" ]] && changed="$(git -C "$REPO_ROOT" diff --name-only "$2" HEAD 2>/dev/null)" \
+        && printf '%s\n' "$changed" | python3 -c '
+import sys
+sys.path.insert(0, sys.argv[1])
+import gitea_pr
+paths = [line.strip() for line in sys.stdin if line.strip()]
+hits = [p for p in paths if p == "scripts/clean-install-gate.sh"
+        or any(gitea_pr._match_gate_pattern(p, pat) for pat in gitea_pr.GATE_PATH_PATTERNS)]
+print("install, hook or settings files changed:", *hits or ["none"], file=sys.stderr)
+sys.exit(10 if not hits else 0)' "$SCRIPT_DIR"; [[ $? -eq 10 ]]; then
+        echo "GATE: skipped — no install, hook or settings file changed"
+        exit 0
+    fi
+    work=/gate
+    mkdir "$work" || { echo "GATE: blocked — /gate exists, so this container isn't fresh"; exit 2; }
+else
+    command -v docker >/dev/null && docker info >/dev/null 2>&1 \
+        || { echo "GATE: blocked — docker unavailable"; exit 2; }
+    work="$(mktemp -d)"
+    trap 'rm -rf "$work"' EXIT
+fi
 if [[ "${1:-}" == "--worktree" ]]; then
     (cd "$REPO_ROOT" && git ls-files -co --exclude-standard -z \
         | xargs -0 tar -cf "$work/src.tar" --) \
@@ -138,12 +163,20 @@ fi
 cp "$0" "$work/gate.sh"
 mkdir -p "$CACHE/uv" "$(dirname "$LOG")"
 
-echo "clean-install gate: $IMAGE, log $LOG" >&2
-docker run --rm -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)" \
-    -e GATE_SHIM_PLUGIN_FAIL="${GATE_SHIM_PLUGIN_FAIL:-0}" \
-    -v "$work:/gate" -v "$CACHE/uv:/root/.cache/uv" "$IMAGE" \
-    bash /gate/gate.sh --inside >"$LOG" 2>&1
-drc=$?
+if [[ $here == 1 ]]; then
+    echo "clean-install gate: this container, log $LOG" >&2
+    mkdir -p /root/.cache/uv
+    HOME=/root bash "$work/gate.sh" --inside >"$LOG" 2>&1
+    drc=$?
+    tail -n 60 "$LOG" >&2    # the container and its log are gone after the job
+else
+    echo "clean-install gate: $IMAGE, log $LOG" >&2
+    docker run --rm -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)" \
+        -e GATE_SHIM_PLUGIN_FAIL="${GATE_SHIM_PLUGIN_FAIL:-0}" \
+        -v "$work:/gate" -v "$CACHE/uv:/root/.cache/uv" "$IMAGE" \
+        bash /gate/gate.sh --inside >"$LOG" 2>&1
+    drc=$?
+fi
 
 if [[ ! -f "$work/result" ]]; then
     echo "GATE: fail — container exited $drc before install.sh finished (see $LOG)"
