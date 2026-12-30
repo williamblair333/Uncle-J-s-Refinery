@@ -10,7 +10,7 @@ browser. With regent mode he says "approved" to the session that showed him the 
 1. The session shows the PR: what it does, the link and the first 12 characters of its commit.
 2. William says "approved" in that session.
 3. The session runs `scripts/regent/sign.py REPO N COMMIT --checkout FOLDER --out FILE`, where FOLDER is a local clone
-   with that commit. The key blinks for 30 seconds at most.
+   with that commit. The key blinks for 30 seconds at most, or as long as `REGENT_TOUCH_SECONDS` says.
 4. He touches it. Not touching it is always a safe "no".
 5. The signed text goes on the PR as a review comment. Who posts it doesn't matter: the signature is the proof.
 6. The merge bot sends him a Telegram message naming the PR, waits two minutes, checks everything again and merges.
@@ -78,7 +78,7 @@ The files in `~/.config/regent` are not secret. They are useless without the key
 | Setting | Default | What it does |
 | --- | --- | --- |
 | `REGENT_KEYS` | `~/.config/regent` | the folder with the key entries |
-| `REGENT_TOUCH_SECONDS` | `30` | how long the key waits for a touch |
+| `REGENT_TOUCH_SECONDS` | `30` | how long it keeps asking for a touch; the key stops by itself after about 30 seconds and is then asked again |
 | `REGENT_KEYGEN` | `/usr/bin/ssh-keygen` | the program that talks to the key |
 | `REGENT_SETTINGS` | the stack's `.env` | the file with `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` |
 
@@ -114,7 +114,8 @@ It must end with `Signed with a.` or `Signed with b.` The script checks the sign
 | `device not found` | The key isn't plugged in, or this isn't the key the entry was made on. |
 | `Key enrollment failed: invalid format` | Seen when Enter came while the keys were being swapped. Wait 5 seconds and run it again. A YubiKey with firmware below 5.2.3 can't make this kind of entry. |
 | `it changes protected files` | A touch can't merge this one. Approve it in the browser and run the `~/qfbg` command the session gives you. |
-| `no touch in time` | Nobody touched the key. Say "approved" again to retry. |
+| `no touch in time` | Nobody touched the key. Say "approved" again to retry. OpenSSH's own words for it, `incorrect passphrase supplied`, may follow; they aren't about a passphrase here. |
+| `the key wants its PIN` | The key refused at once. See if it's set to ask for the PIN every time: `ykman fido info`, "Always Require UV". |
 | `another approval is waiting for a touch` | Two sessions asked at once. Finish the first one. |
 | `the bot would refuse this signature` | The entry was made for another use. Make a new one with `enroll.sh`. |
 

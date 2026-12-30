@@ -24,6 +24,15 @@ text = sys.stdin.read()
 if plan["do"] == "wait":   # like ssh-keygen, which leaves the waiting to a helper of its own
     import subprocess
     subprocess.run(["sh", "-c", "sleep 3; touch " + key + ".touched"])
+if plan["do"] in ("tires", "tires-once"):   # a real key stops waiting by itself, and OpenSSH calls that a passphrase
+    asked = open(key + ".asked", "a+")
+    asked.write("x")
+    asked.seek(0)
+    if plan["do"] == "tires" or asked.read() == "x":
+        time.sleep(5.2)
+        sys.exit("Signing (stdin) failed: incorrect passphrase supplied to decrypt private key")
+if plan["do"] == "pin":
+    sys.exit("Signing (stdin) failed: incorrect passphrase supplied to decrypt private key")
 if plan["do"] == "refuse":
     sys.exit("Couldn't sign message: device not found")
 from tests.test_regent import Key, ed25519
@@ -156,6 +165,34 @@ def test_no_touch_gives_up_in_time_and_doesnt_try_the_next_key(desk):
     assert not desk.out.exists()
     time.sleep(4)   # nothing may be left behind that still takes a touch
     assert not (desk.keys / "a.touched").exists()
+
+
+def test_a_key_that_stops_waiting_is_asked_again(desk):
+    desk.add("a", do="tires-once")
+    done = desk.sign(seconds="20")
+    assert done.returncode == 0 and "Signed with a." in done.stdout, done.stdout + done.stderr
+
+
+def test_a_key_that_stopped_waiting_is_called_a_missed_touch(desk):
+    desk.add("a", do="tires")
+    start = time.monotonic()
+    done = desk.sign(seconds="6")
+    assert done.returncode == 1 and "a: no touch in time" in done.stdout and time.monotonic() - start < 10
+    assert not desk.out.exists()
+
+
+def test_with_both_keys_plugged_in_the_second_gets_its_turn(desk):
+    desk.add("a", do="tires")
+    desk.add("b")
+    done = desk.sign(seconds="12")
+    assert done.returncode == 0 and "Signed with b." in done.stdout, done.stdout + done.stderr
+
+
+def test_a_key_that_wants_its_pin_says_so_at_once(desk):
+    desk.add("a", do="pin")
+    start = time.monotonic()
+    done = desk.sign(seconds="20")
+    assert done.returncode == 1 and "a: the key wants its PIN" in done.stdout and time.monotonic() - start < 5
 
 
 @pytest.mark.parametrize("kind, why", [({"flags": 0}, "the key wasn't touched"),

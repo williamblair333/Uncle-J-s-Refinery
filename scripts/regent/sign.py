@@ -21,6 +21,7 @@ REGENT = Path(__file__).resolve().parents[1] / "qf_merge/regent.py"
 KEYS = Path(os.getenv("REGENT_KEYS") or Path.home() / ".config/regent")
 KEYGEN = os.getenv("REGENT_KEYGEN") or "/usr/bin/ssh-keygen"
 TOUCH_SECONDS = float(os.getenv("REGENT_TOUCH_SECONDS") or 30)
+GAVE_UP = 5     # a refusal comes at once; a key that answers "no" after this many seconds had waited for a touch
 LIFE = 3600
 # Gitea refuses the bot's merge when a PR changes one of these, so a touch would be wasted (autark #260, 2026-12-29).
 # The rule itself is protected_file_patterns on each repo's branch, which only an admin can read.
@@ -48,15 +49,43 @@ def why_not(checkout, base, head):
     return None
 
 
-def signature(key, text, regent, seconds):
-    """The key's signature, or None and why not. An unplugged key fails at once; a plugged-in one waits for a touch."""
+def signature(keys, text, regent, seconds):
+    """The key that signed and its signature, or None, None and why not, per key.
+
+    An unplugged key fails at once; a plugged-in one waits for a touch. It stops waiting by itself after about 30
+    seconds, and OpenSSH then says "incorrect passphrase" (2026-12-30). So the keys are asked in
+    turn until the time is over.
+    """
+    end, reasons, waiting = time.monotonic() + seconds, {}, list(keys)
+    while waiting:
+        for key in list(waiting):
+            begun = time.monotonic()
+            if begun >= end:
+                return None, None, {**reasons, **{k.name: reasons.get(k.name, "no touch in time") for k in waiting}}
+            armored, why = ask(key, text, regent, end - begun)
+            if armored:
+                return key, armored, None
+            if why is None:
+                continue
+            if time.monotonic() - begun >= GAVE_UP:
+                reasons[key.name] = f"no touch in time (the key's last answer: {why})"
+                continue
+            waiting.remove(key)
+            reasons[key.name] = why
+            if "incorrect passphrase" in why:
+                reasons[key.name] = f"the key wants its PIN, not only a touch ({why})"
+    return None, None, reasons
+
+
+def ask(key, text, regent, seconds):
+    """One request to the key: its signature, or None and its words, or None twice when the time ran out."""
     asking = subprocess.Popen([KEYGEN, "-Y", "sign", "-n", regent.NAMESPACE, "-f", str(key)], stdin=subprocess.PIPE,
                               stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                               start_new_session=True)   # no terminal: it can't stop to ask for a PIN
     try:
         armored, words = asking.communicate(text.encode(), timeout=seconds)
     except subprocess.TimeoutExpired:
-        return None, "no touch in time"
+        return None, None
     finally:
         # Its helper does the waiting. Left alive, it would take the next touch, meant for something else.
         with contextlib.suppress(ProcessLookupError):
@@ -101,15 +130,9 @@ def main(argv=None):
             return 1
         print(f"Touch the key to approve {args.repo} PR {args.pr}, commit {args.head[:12]}, into {args.base}. "
               f"To refuse, don't touch it.", flush=True)
-        end, reasons = time.monotonic() + TOUCH_SECONDS, []
-        for key in keys:
-            left = end - time.monotonic()
-            armored, why = signature(key, text, regent, left) if left > 0 else (None, "no touch in time")
-            if armored:
-                break
-            reasons.append(f"{key.name}: {why}")
-        else:
-            print("Not approved. " + "; ".join(reasons))
+        key, armored, reasons = signature(keys, text, regent, TOUCH_SECONDS)
+        if not armored:
+            print("Not approved. " + "; ".join(f"{name}: {why}" for name, why in sorted(reasons.items())))
             return 1
     comment = text + armored
     # The bot's own check, so a signature it would refuse is found here and not after a silent wait.
