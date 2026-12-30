@@ -237,7 +237,7 @@ def _settled(url, auth):
     assert q.probe_repo(auth, "check") is True
 
 
-RUNNER_IMAGE = "gitea/runner:2.2.0"
+RUNNER_IMAGE = "gitea/runner:6.2.1"
 JOB_IMAGE = "local/mx-runner:25"
 GATE_WORKFLOW = """name: QF gate
 on: [pull_request, push]
