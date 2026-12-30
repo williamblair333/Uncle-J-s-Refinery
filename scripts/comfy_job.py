@@ -1268,8 +1268,11 @@ def main(argv: list[str] | None = None) -> int:
         print(f"ComfyUI is not answering at {args.url}; start it: just comfy up -d", file=sys.stderr)
         return 2
     # Before the lease: a build takes minutes and needs no GPU, so Heretic stays up meanwhile.
-    if not comfy_up(args.url) and not ensure_image():
-        return 2
+    # Its own lock: a second job waits for the first one's build instead of repeating it.
+    if not comfy_up(args.url):
+        with hold_lock(LOCK_PATH.with_suffix(".build")):
+            if not ensure_image():
+                return 2
     for sig in (signal.SIGTERM, signal.SIGHUP):
         signal.signal(sig, _exit_on_signal)
     try:

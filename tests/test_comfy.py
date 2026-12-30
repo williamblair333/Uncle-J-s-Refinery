@@ -2,6 +2,7 @@
 comfy_job.py (workflow shape, history parsing, GPU notes). No container or GPU touched."""
 import hashlib
 import importlib.util
+import io
 import os
 import re
 import subprocess
@@ -242,7 +243,7 @@ def test_main_rejects_lora_flags_for_other_models(capsys):
 
 
 def test_main_passes_lora_strength_to_workflow_and_prefix(monkeypatch, tmp_path):
-    monkeypatch.setattr(cj, "hold_lock", lambda: None)
+    monkeypatch.setattr(cj, "hold_lock", lambda path=None: io.BytesIO())
     monkeypatch.setattr(cj, "restore_stale_park", lambda: [])
     monkeypatch.setattr(cj, "free_ram_for", lambda model, parked: None)
     monkeypatch.setattr(cj, "ram_gate", None)
@@ -572,7 +573,10 @@ def test_ensure_image_builds_only_a_missing_image(have, build_rc, ok, capsys):
 
 def test_main_builds_the_image_before_it_takes_the_gpu(monkeypatch):
     monkeypatch.setattr(cj, "comfy_up", lambda url: False)
-    monkeypatch.setattr(cj, "ensure_image", lambda: False)
+    locks = []
+    real = cj.hold_lock
+    monkeypatch.setattr(cj, "hold_lock", lambda path=None: locks.append(path) or real(path))
+    monkeypatch.setattr(cj, "ensure_image", lambda: locks != [cj.LOCK_PATH.with_suffix(".build")])
     monkeypatch.setattr(cj.render_gpu, "lease", lambda *a, **k: pytest.fail("took the GPU"))
     assert cj.main(["image", "x", "--ignore-klarheit"]) == 2
 
