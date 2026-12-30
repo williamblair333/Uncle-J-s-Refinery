@@ -78,11 +78,11 @@ framework closed on 2026-12-22 without reaching the goal, so it's scheduled here
    after the next improvement to docs search.
    *(research-later: Local LLMs using the tools; Heretic on the whole stack with 1M context.)*
 5. **Watched-run helper: built 2026-12-23** (`just watched-run`), and named in CLAUDE.md
-   for every command William is handed. Same goal, still open, added 2026-12-13:
-   all Telegram work from the CLI as just recipes: create, maintain and delete bots, plus the
-   daily chores (chat id, token check, test send, token rotation), so nothing needs the phone or
-   a long one-liner pasted over SSH. Bot lifecycle needs a user-account client talking to
-   BotFather; weigh holding that session on disk.
+   for every command William is handed. Same goal: all Telegram work from the command line, added 2026-12-13.
+   **The daily chores are built** (2026-12-29, `just telegram`): list and check the bots, find a chat id, send a
+   test, store a new token. Creating a bot waits until one is needed: we run one bot, and Telegram's way of doing
+   it (a "manager" bot, no user session on disk) needs a setting in BotFather that only William can switch on.
+   Deleting one stays in BotFather. How: `docs/RUNBOOKS.md`, Telegram bots.
    *(research-later: One shared "watched run" helper; Telegram from the command line.)*
 6. **GEPA on one hook. Dropped as written 2026-12-28:** the plan was to evolve a hook's wording on half the
    hook labels and score it on the other half, but those labels can't score wording. Each says whether the
@@ -111,6 +111,7 @@ framework closed on 2026-12-22 without reaching the goal, so it's scheduled here
 
 ## Waiting on a trigger
 
+- **Creating Telegram bots from the command line:** the next time a bot is needed (item 5).
 - **Local 125B model:** RAM of at least 120 GiB. `scripts/ram_revisit.sh` warns at session
   start.
 - **LLM evolution for games:** a fast copy of the game exists.
