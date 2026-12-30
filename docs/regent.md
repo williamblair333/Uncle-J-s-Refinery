@@ -5,6 +5,46 @@ browser. With regent mode he says "approved" to the session that showed him the 
 
 **It is off until the last Install step below is done.** Approving in the browser always works.
 
+## Without a session: `just approve`
+
+In a terminal, in the Refinery's folder:
+
+```bash
+just approve autark 260
+```
+
+It works for a pull request from anyone. It shows the title, the author, the checks, the text and the files. Type `d` to read
+the whole change, `yes` to approve, or Enter to stop. After `yes` your key blinks; touch it once. The approval is posted,
+the merge bot sends you a Telegram message that names the pull request, and merges it.
+
+It says so, and doesn't ask for a touch, when a touch can't get the pull request merged: it's closed, on hold, has
+conflicts, comes from a fork, or changes protected files. For protected files it prints the other command to use.
+
+### The desk
+
+`just approve` has no Gitea login. A small helper, `scripts/regent/desk.py`, runs as a service of the user `agent`, who
+has one. It can do two things: show a pull request, and post a text that is one signed approval of its current commit. It
+can't merge, push, or approve in its own name.
+
+Its log is `journalctl --user -u regent-desk`, as `agent`. Any program that runs as `bill` can ask the desk to show a pull
+request. It can't approve one without the touch.
+
+### Runbook
+
+For `just approve` and the desk (`scripts/regent/desk.py`). The keys themselves are in the Runbook further down.
+
+- **Get inputs:** the user `agent` with a checkout of the Refinery in which `git credential fill` finds its Gitea login, and
+  the two folders it shares with `bill`: `/srv/qf-mail/to-agent` and `/srv/agent-outbox`.
+- **Install:** as `agent`, in a checkout of the Refinery, with any open pull request to try it on:
+  `bash scripts/regent/install-desk.sh bill/autark 260`. It stops when the login doesn't work. It copies the
+  checkout's `credential.*` git settings to `~/.local/lib/regent-desk/gitconfig`, which only the desk uses. Run it again
+  after a change of the desk's files or of those settings.
+- **Configure:** `REGENT_DESK_IN` and `REGENT_DESK_OUT` are the two folders, for the installer and for `just approve`.
+  `REGENT_DESK_SECONDS` (60) is how long `just approve` waits for the desk. `GITEA_URL` is the server.
+- **Verify:** `just approve --check` says if the keys and the desk are there. `just approve autark 260 --dry-run` shows the
+  pull request and approves nothing. By hand: `python3 scripts/regent/approve.py --check`.
+- **Undo:** as `agent`, `bash scripts/regent/install-desk.sh --undo`.
+
 ## What happens
 
 1. The session shows the PR: what it does, the link and the first 12 characters of its commit.
@@ -117,6 +157,8 @@ It must end with `Signed with a.` or `Signed with b.` The script checks the sign
 | `no touch in time` | Nobody touched the key. Say "approved" again to retry. OpenSSH's own words for it, `incorrect passphrase supplied`, may follow; they aren't about a passphrase here. |
 | `the key wants its PIN` | The key refused at once. See if it's set to ask for the PIN every time: `ykman fido info`, "Always Require UV". |
 | `another approval is waiting for a touch` | Two sessions asked at once. Finish the first one. |
+| `The desk that reads and posts for you isn't running` | As `agent`: `systemctl --user status regent-desk`. After a reboot it starts by itself. |
+| `The desk didn't answer in time, so it isn't known` | Look at the pull request's page: a comment that starts with `regent-approve v1` means it was posted. |
 | `the bot would refuse this signature` | The entry was made for another use. Make a new one with `enroll.sh`. |
 
 If a signed PR doesn't merge, the bot's reason is in `/var/lib/ci-qfgate/merge/merge.log`.

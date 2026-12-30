@@ -354,6 +354,12 @@ tts *args:
 small *args:
     ./scripts/small.sh "$@"
 
+# approve a pull request with one touch of your security key: just approve autark 260 (docs/regent.md)
+[group('tools')]
+[positional-arguments]
+approve *args:
+    python3 scripts/regent/approve.py "$@"
+
 # ready-made tools across projects: just tools list [TERM] [--tools] | lint [REPO] [--all] | sync [--check] (docs/TOOLS-STANDARD.md)
 [group('tools')]
 [positional-arguments]
