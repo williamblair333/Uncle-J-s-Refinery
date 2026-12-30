@@ -262,6 +262,112 @@ def test_toolcache_bad_base64(toolcache):
     assert toolcache.check(["spore"], TOKEN) == ["toolcache: spore workflows unreadable"]
 
 
+def _steps(*steps, top=""):
+    return (top + "jobs:\n  unit:\n    steps:\n" + "".join(steps)).encode()
+
+
+@pytest.mark.parametrize("run", [
+    "pytest -q | tee log.txt",
+    "set -eu\n          python3 -m pytest tests 2>&1 | tail -5",
+    "FOO=1 uv run pytest \\\n            -q | tee log.txt",
+    "just test | tee log.txt",
+    "npm run test |& tee log.txt",
+    "cd app && cargo test | tee log.txt",
+    ".venv/bin/pytest -q | tee log.txt",
+    "# TODO: add pipefail\n          pytest -q | tee log.txt",
+    "make -j4 test | tee log.txt",
+    "npm --prefix web test | tee log.txt",
+    "just test-unit | tee log.txt",
+    "pytest tests/install -k add | tee log.txt",
+    "timeout 60 uv run --with x pytest | tee log.txt",
+    "OUT=$(pytest -q | tail -1 >log.txt)",
+    "(cd app && pytest) | tee log.txt",
+])
+def test_piped_test_without_pipefail_is_a_finding(toolcache, run):
+    toolcache.add(".gitea/workflows/ci.yml", _steps(f"      - run: |\n          {run}\n"))
+    findings = toolcache.check(["spore"], TOKEN)
+    assert len(findings) == 1 and findings[0].startswith("piped-test: spore:.gitea/workflows/ci.yml job unit pipes ")
+    assert "log.txt" not in findings[0]     # the command's name only: a line can hold a secret
+
+
+@pytest.mark.parametrize("step", [
+    "      - run: pytest -q\n",
+    "      - run: pytest -q || true\n",
+    "      - run: |\n          set -o pipefail\n          pytest -q | tee log.txt\n",
+    "      - run: pytest -q | tee log.txt\n        shell: bash\n",
+    "      - run: pip install pytest | tail -1\n",
+    "      - run: pytest -k 'a|b'\n",
+    "      - run: |\n          # pytest | tee log.txt\n          true\n",
+    "      - run: git ls-files | xargs pytest\n",
+    "      - run: pip list | grep pytest | head -1\n",
+    "      - run: grep pytest requirements.txt | wc -l\n",
+    "      - run: npm install test | tail -1\n",
+    "      - run: |\n          cat <<'EOF' > s.md\n          | Unit | pytest -q |\n          pytest | x\n          EOF\n",
+    "      - run: |\n          case $T in\n            pytest|tox) run_check ;;\n          esac\n",
+    "      - run: |\n          pytest -q | tee log.txt\n          exit ${PIPESTATUS[0]}\n",
+    "      - uses: actions/checkout@v4\n",
+])
+def test_piped_test_leaves_safe_steps_alone(toolcache, step):
+    toolcache.add(".gitea/workflows/ci.yml", _steps(step))
+    assert toolcache.check(["spore"], TOKEN) == []
+
+
+def test_piped_test_reads_the_default_shell(toolcache):
+    piped = "      - run: pytest | tee log.txt\n"
+    toolcache.add(".gitea/workflows/a.yml", _steps(piped, top="defaults: {run: {shell: bash}}\n"))
+    assert toolcache.check(["spore"], TOKEN) == []
+    toolcache.add(".gitea/workflows/b.yml", _steps(piped, top="defaults: {run: {shell: sh}}\n"))
+    assert len(toolcache.check(["spore"], TOKEN)) == 1
+
+
+@pytest.mark.parametrize("content", [b"jobs: [", b"jobs: [a, b]\n", b"- a\n", b"jobs: {unit: {steps: [text]}}\n", b"\xff\xfe\x00"])
+def test_piped_test_odd_file_is_a_finding_and_the_audit_goes_on(toolcache, content):
+    toolcache.add(".gitea/workflows/a.yml", content)
+    toolcache.add(".gitea/workflows/b.yml", MOUNT)
+    findings = toolcache.check(["spore"], TOKEN)
+    assert findings[0] == "piped-test: spore:.gitea/workflows/a.yml can't be read as a workflow"
+    assert findings[1].startswith("toolcache: spore:.gitea/workflows/b.yml")
+
+
+@pytest.mark.parametrize("bad", ["  other:\n", "  other: {steps: [text]}\n", "  other: {steps: [{run: true}]}\n",
+                                 "  2026-01-01: {}\n"])
+def test_piped_test_one_odd_job_does_not_hide_another(toolcache, bad):
+    toolcache.add(".gitea/workflows/ci.yml", _steps("      - run: pytest | tee log.txt\n") + bad.encode())
+    findings = toolcache.check(["spore"], TOKEN)
+    assert any("job unit pipes `pytest`" in line for line in findings)
+
+
+def test_piped_test_alias_bomb_is_stopped(toolcache):
+    lines = ["a0: &a0 [x,x,x,x,x,x,x,x,x,x]"]
+    lines += [f"a{n}: &a{n} [" + ",".join([f"*a{n - 1}"] * 10) + "]" for n in range(1, 10)]
+    toolcache.add(".gitea/workflows/a.yml", "\n".join(lines).encode())
+    assert toolcache.check(["spore"], TOKEN) == ["piped-test: spore:.gitea/workflows/a.yml can't be read as a workflow"]
+
+
+def test_piped_test_without_pyyaml_is_one_finding(toolcache, monkeypatch, tmp_path):
+    """dma64's system Python has no PyYAML: a finding for each workflow would be about a hundred a night."""
+    from scripts import qf_drift_audit as drift
+
+    monkeypatch.setattr(drift, "ROOT", tmp_path)
+    monkeypatch.setattr(drift.sys, "executable", str(tmp_path / "no-python"))
+    toolcache.add(".gitea/workflows/a.yml", b"jobs: {}\n")
+    toolcache.add(".gitea/workflows/b.yml", b"jobs: {}\n")
+    assert toolcache.check(["spore"], TOKEN) == [
+        "piped-test: workflows not checked, no Python here has PyYAML (run `uv sync --inexact`)"]
+
+
+def test_piped_test_reader_gets_no_token(monkeypatch, tmp_path):
+    from scripts import qf_drift_audit as drift
+
+    fake = tmp_path / ".venv/bin/python"
+    fake.parent.mkdir(parents=True)
+    fake.write_text('#!/bin/sh\necho "\\"token=$GITEA_TOKEN\\""\n')
+    fake.chmod(0o755)
+    monkeypatch.setattr(drift, "ROOT", tmp_path)
+    monkeypatch.setenv("GITEA_TOKEN", TOKEN)
+    assert drift.read_yaml(b"") == "token="
+
+
 def test_gitea_json_repo_url(monkeypatch):
     from scripts import qf_drift_audit as drift
 

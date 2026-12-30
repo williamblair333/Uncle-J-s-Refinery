@@ -14,6 +14,7 @@ import re
 import shlex
 import stat
 import subprocess
+import sys
 import tempfile
 import tomllib
 from urllib.error import HTTPError
@@ -868,6 +869,102 @@ WORKFLOW_DIRS = (".gitea/workflows/", ".github/workflows/")
 TOOLCACHE = b"act-toolcache"
 
 
+TEST_TOOLS = {"pytest", "py.test", "unittest", "tox", "nox", "ctest", "shellcheck", "nextest"}
+TASK_RUNNERS = {"just", "make", "npm", "pnpm", "yarn", "cargo", "go"}
+WRAPPERS = {"uv", "poetry", "pdm", "hatch", "pipenv", "env", "timeout", "time", "nice", "sudo", "npx", "xvfb-run", "coverage"}
+TEST_TARGET = re.compile(r"(?:tests?|ci|check|lint|nextest)(?:[-_:][\w:-]+)?")
+# BaseLoader keeps every value a string. The memory limit stops a small file whose aliases expand to gigabytes.
+YAML_TO_JSON = ("import json, resource, sys, yaml; resource.setrlimit(resource.RLIMIT_AS, (2**29, 2**29)); "
+                "print(json.dumps(yaml.load(sys.stdin.buffer.read(), Loader=yaml.BaseLoader)))")
+
+
+class NoYaml(Exception):
+    """No Python here can read YAML."""
+
+
+def read_yaml(content):
+    """YAML as JSON types, through the Refinery's own venv: cron's /usr/bin/python3 -E -s has no PyYAML on dma64.
+    The child gets an empty environment, so the audit's token doesn't reach it."""
+    for python in (str(ROOT / ".venv/bin/python"), sys.executable):
+        try:
+            if subprocess.run([python, "-I", "-c", "import yaml"], env={}, capture_output=True, timeout=30).returncode:
+                continue
+        except (OSError, subprocess.TimeoutExpired):
+            continue
+        done = subprocess.run([python, "-I", "-c", YAML_TO_JSON], input=content, env={}, capture_output=True,
+                              timeout=30, check=True)
+        return json.loads(done.stdout)
+    raise NoYaml
+
+
+def tested_by(stage):
+    """The test command this pipe stage runs, or None. Only the command counts: `grep pytest x` runs grep."""
+    words = [word.strip("(){}!") for word in stage.split()]
+    words = [word for word in words if word]
+    while words and (re.fullmatch(r"\w+=.*", words[0]) or words[0] in {"if", "then", "else", "do", "while"}):
+        words.pop(0)
+    if not words:
+        return None
+    first, rest = words[0].rsplit("/", 1)[-1], words[1:]
+    if first in TEST_TOOLS:
+        return first
+    if first.startswith("python") and "-m" in rest[:-1]:
+        module = rest[rest.index("-m") + 1]
+        return module if module in TEST_TOOLS else None
+    if first in WRAPPERS:
+        # The wrapped command starts at one of the next words; options and their values come before it.
+        return next((hit for n in range(len(rest)) if (hit := tested_by(" ".join(rest[n:])))), None)
+    if first in TASK_RUNNERS:
+        for word in rest:
+            if word in {"install", "add", "i"}:
+                return None
+            if TEST_TARGET.fullmatch(word):
+                return f"{first} {word}"
+    return None
+
+
+def piped_tests(run):
+    """Test commands in a step's script whose exit code a pipe hides. A `bash -c "..."` string isn't read."""
+    run = re.sub(r"\\\n", " ", run)
+    run = re.sub(r"<<-?\s*(['\"]?)(\w+)\1[^\n]*\n(?:.*?\n)??\s*\2(?=\n|$)", "", run, flags=re.S)
+    run = re.sub(r"(?m)(^|\s)#.*$", "", run)
+    if re.search(r"\bset\s+-[^\n;&|]*\bpipefail\b|\bPIPESTATUS\b", run):
+        return []
+    run = re.sub(r"'[^'\n]*'|\"[^\"\n]*\"", "''", run)                          # a | inside quotes is no pipe
+    run = re.sub(r"(?m)^\s*\(?[\w*.?-]+(?:\s*\|\s*[\w*.?-]+)*\)", "", run)     # nor is one in a case label
+    parts = re.split(r"\n|&&|\|\||;|\$\(|`", run)
+    # The last stage's exit code is the one that counts.
+    return [hit for part in parts for stage in part.split("|")[:-1] if (hit := tested_by(stage))]
+
+
+def check_piped_tests(where, content):
+    """gitea/runner 6.2.1 runs a step without `shell:` as `bash -e`, so `pytest | tee log` passes when pytest fails.
+    2.2.0 added pipefail. `shell: bash` still adds it (both tried on 6.2.1, 2026-12-29)."""
+    def shell(node):
+        return ((node.get("defaults") or {}).get("run") or {}).get("shell")
+
+    odd, findings = f"piped-test: {where} can't be read as a workflow", []
+    try:
+        workflow = read_yaml(content) or {}
+        default, jobs = shell(workflow), (workflow.get("jobs") or {}).items()
+    except NoYaml:
+        return ["piped-test: workflows not checked, no Python here has PyYAML (run `uv sync --inexact`)"]
+    except Exception:   # broken YAML or an odd shape, such as a list for a map: say so, never pass it silently
+        return [odd]
+    for name, job in jobs:
+        try:
+            for step in (job or {}).get("steps") or []:
+                used = step.get("shell") or shell(job) or default or ""
+                if used == "bash" or "pipefail" in used:
+                    continue
+                findings.extend(f"piped-test: {where} job {name} pipes `{command}`, so its failure doesn't fail the "
+                                "step; add `set -o pipefail` or `shell: bash`"
+                                for command in piped_tests(step.get("run") or ""))
+        except Exception:   # one odd job doesn't hide the others
+            findings.append(odd)
+    return findings
+
+
 def check_toolcache(repos, token):
     """QF f11b: a workflow on a repo's default branch that names `act-toolcache` can mount the runner's shared job
     cache itself (job-level container volumes are always allowed for it, act_runner v2.2.0 run_context.go:228-238),
@@ -897,6 +994,9 @@ def check_toolcache(repos, token):
                 content = b64decode("".join(blob["content"].split()), validate=True)
                 if TOOLCACHE in content:
                     findings.append(f"toolcache: {repo}:{path} names act-toolcache (shared job cache; QF f11)")
+                if path.endswith((".yml", ".yaml")):
+                    findings.extend(line for line in check_piped_tests(f"{repo}:{path}", content)
+                                    if line not in findings)
         except AuditError as error:
             findings.append(str(error))
         except (TypeError, ValueError, KeyError, AttributeError):
