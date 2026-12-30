@@ -97,6 +97,48 @@ def ask(key, text, regent, seconds):
     return armored.decode("ascii"), None
 
 
+def signed(repo, pr, head, base, checkout=None):
+    """Ask for the touch. (0, the signed comment, the key's name), or (exit code, None, None) after saying why."""
+    regent = load_regent()
+    keys = sorted(path.with_suffix("") for path in KEYS.glob("*.pub"))
+    if not keys:
+        print(f"No approval keys in {KEYS}. Make them first: docs/regent.md, Install.")
+        return 1, None, None
+    now = int(time.time())
+    try:
+        text = regent.statement(repo, pr, head, base, now, now + LIFE)
+    except regent.Invalid as why:
+        print(f"Not asked: {why}")
+        return 2, None, None
+    if checkout and (why := why_not(checkout, base, head)):
+        print(f"Not asked: {why}")
+        return 2, None, None
+    with (KEYS / "lock").open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            print("Not asked: another approval is waiting for a touch.")
+            return 1, None, None
+        print(f"Touch the key to approve {repo} PR {pr}, commit {head[:12]}, into {base}. "
+              f"To refuse, don't touch it.", flush=True)
+        key, armored, reasons = signature(keys, text, regent, TOUCH_SECONDS)
+        if not armored:
+            print("Not approved. " + "; ".join(f"{name}: {why}" for name, why in sorted(reasons.items())))
+            return 1, None, None
+    comment = text + armored
+    # The bot's own check, so a signature it would refuse is found here and not after a silent wait.
+    with tempfile.TemporaryDirectory(prefix="regent-") as folder:
+        signers = Path(folder, "signers")
+        kind, blob = key.with_suffix(".pub").read_text(encoding="ascii").split()[:2]
+        signers.write_text(f'{regent.PRINCIPAL} namespaces="{regent.NAMESPACE}" {kind} {blob}\n', encoding="ascii")
+        try:
+            regent.check(comment, repo, pr, head, base, int(time.time()), 0, signers)
+        except regent.Invalid as why:
+            print(f"Not approved: the bot would refuse this signature ({why}).")
+            return 1, None, None
+    return 0, comment, key.name
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("repo", help="owner/name")
@@ -108,45 +150,11 @@ def main(argv=None):
     look.add_argument("--checkout", type=Path, help="a local clone with the commit, to see which files the PR changes")
     look.add_argument("--no-checkout", action="store_true", help="skip that look, for a trial")
     args = parser.parse_args(argv)
-    regent = load_regent()
-    keys = sorted(path.with_suffix("") for path in KEYS.glob("*.pub"))
-    if not keys:
-        print(f"No approval keys in {KEYS}. Make them first: docs/regent.md, Install.")
-        return 1
-    now = int(time.time())
-    try:
-        text = regent.statement(args.repo, args.pr, args.head, args.base, now, now + LIFE)
-    except regent.Invalid as why:
-        print(f"Not asked: {why}")
-        return 2
-    if args.checkout and (why := why_not(args.checkout, args.base, args.head)):
-        print(f"Not asked: {why}")
-        return 2
-    with (KEYS / "lock").open("a") as lock:
-        try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            print("Not asked: another approval is waiting for a touch.")
-            return 1
-        print(f"Touch the key to approve {args.repo} PR {args.pr}, commit {args.head[:12]}, into {args.base}. "
-              f"To refuse, don't touch it.", flush=True)
-        key, armored, reasons = signature(keys, text, regent, TOUCH_SECONDS)
-        if not armored:
-            print("Not approved. " + "; ".join(f"{name}: {why}" for name, why in sorted(reasons.items())))
-            return 1
-    comment = text + armored
-    # The bot's own check, so a signature it would refuse is found here and not after a silent wait.
-    with tempfile.TemporaryDirectory(prefix="regent-") as folder:
-        signers = Path(folder, "signers")
-        kind, blob = key.with_suffix(".pub").read_text(encoding="ascii").split()[:2]
-        signers.write_text(f'{regent.PRINCIPAL} namespaces="{regent.NAMESPACE}" {kind} {blob}\n', encoding="ascii")
-        try:
-            regent.check(comment, args.repo, args.pr, args.head, args.base, int(time.time()), 0, signers)
-        except regent.Invalid as why:
-            print(f"Not approved: the bot would refuse this signature ({why}).")
-            return 1
+    code, comment, key = signed(args.repo, args.pr, args.head, args.base, args.checkout)
+    if code:
+        return code
     args.out.write_text(comment, encoding="ascii")
-    print(f"Signed with {key.name}. Post {args.out} unchanged as a review comment on the PR within an hour.")
+    print(f"Signed with {key}. Post {args.out} unchanged as a review comment on the PR within an hour.")
     return 0
 
 
