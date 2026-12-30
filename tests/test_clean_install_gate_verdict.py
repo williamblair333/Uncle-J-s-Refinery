@@ -72,8 +72,8 @@ def test_a_run_that_did_not_test_the_commit_records_no_pass_for_it(tmp_path, arg
 HERE = {"CLEAN_GATE_THROWAWAY": "1", "CI": "true"}
 
 
-def _here(tmp_path, changed, base="HEAD~1", **env):
-    """`--here BASE` after a commit that adds `changed`. A fake mkdir refuses /gate, so no test can ever start the
+def _here(tmp_path, changed, base="HEAD~1", moved_from=None, **env):
+    """`--here BASE` after a commit that adds `changed`, or moves `moved_from` there. A fake mkdir refuses /gate, so no test can ever start the
     installer: "blocked, /gate exists" means that the gate had decided to run."""
     root = tmp_path / "root"
     (root / "scripts").mkdir(parents=True)
@@ -91,11 +91,17 @@ def _here(tmp_path, changed, base="HEAD~1", **env):
                         "user.email=t@example.invalid", *args], cwd=root, env=env, check=True, capture_output=True)
 
     git("init", "-q")
+    if moved_from:
+        (root / moved_from).parent.mkdir(parents=True)
+        (root / moved_from).write_text("echo one\necho two\necho three\n")
     git("add", "-A")
     git("commit", "-qm", "base")
     (root / changed).parent.mkdir(parents=True, exist_ok=True)
-    with (root / changed).open("a") as f:
-        f.write("# changed\n")
+    if moved_from:
+        git("mv", moved_from, changed)
+    else:
+        with (root / changed).open("a") as f:
+            f.write("# changed\n")
     git("add", "-A")
     git("commit", "-qm", "change")
     return subprocess.run(["bash", str(root / "scripts/clean-install-gate.sh"), "--here", *([base] if base else [])],
@@ -113,6 +119,11 @@ def test_here_skips_a_change_that_cannot_break_the_install(tmp_path):
 ])
 def test_here_runs_for_an_install_change_and_when_it_cannot_tell(tmp_path, changed, base):
     res = _here(tmp_path, changed, base, **HERE)
+    assert (res.returncode, "/gate exists" in res.stdout) == (2, True), res.stdout + res.stderr
+
+
+def test_here_runs_when_a_hook_is_moved_away(tmp_path):
+    res = _here(tmp_path, "docs/a.sh", moved_from="hooks/a.sh", **HERE)
     assert (res.returncode, "/gate exists" in res.stdout) == (2, True), res.stdout + res.stderr
 
 

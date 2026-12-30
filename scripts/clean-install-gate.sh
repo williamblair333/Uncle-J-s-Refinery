@@ -127,7 +127,8 @@ if [[ "${1:-}" == "--here" ]]; then
         || { echo "GATE: blocked — --here needs CLEAN_GATE_THROWAWAY=1, CI=true and a container"; exit 2; }
     here=1
     # An unknown BASE counts as "changed": a check that can't tell must run.
-    if [[ -n "${2:-}" ]] && changed="$(git -C "$REPO_ROOT" diff --name-only "$2" HEAD 2>/dev/null)" \
+    # --no-renames: otherwise a hook moved to docs/ is listed under its new name only, and nothing runs.
+    if [[ -n "${2:-}" ]] && changed="$(git -C "$REPO_ROOT" diff --name-only --no-renames "$2" HEAD 2>/dev/null)" \
         && printf '%s\n' "$changed" | python3 -c '
 import sys
 sys.path.insert(0, sys.argv[1])

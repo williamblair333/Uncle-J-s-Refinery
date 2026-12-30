@@ -975,6 +975,24 @@ def test_gate_refuses_install_sh_without_report(tmp_path: Path) -> None:
     assert not any(r.method == "POST" and r.path.endswith("/pulls") for r in state.requests)
 
 
+def test_gate_sees_a_hook_that_is_moved_away(tmp_path: Path, monkeypatch, capsys) -> None:
+    def git(*args: str) -> None:
+        subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "-c", "user.name=t", "-c",
+                        "user.email=t@example.invalid", *args], cwd=tmp_path, check=True, capture_output=True)
+
+    git("init", "-q")
+    for folder in ("hooks", "docs"):
+        (tmp_path / folder).mkdir()
+    (tmp_path / "hooks/a.sh").write_text("echo one\necho two\necho three\n")
+    git("add", "-A")
+    git("commit", "-qm", "base")
+    git("mv", "hooks/a.sh", "docs/a.sh")
+    git("commit", "-qm", "move")
+    monkeypatch.chdir(tmp_path)
+    assert _gitea_pr_module()._check_clean_machine_gate("HEAD~1", "HEAD")[0] is False
+    assert "(hooks/a.sh)" in capsys.readouterr().out
+
+
 def test_gate_refuses_stale_report_for_old_sha(tmp_path: Path) -> None:
     clone, _ = _make_repo_with_branch(tmp_path, {"install.sh": "#!/bin/sh\n"})
     report_dir = clone / ".first-run-gate"
