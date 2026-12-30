@@ -26,6 +26,15 @@ cj.park_estimate_gib = lambda *a, **k: 100.0
 import pytest  # noqa: E402
 
 
+_ensure_image = cj.ensure_image
+
+
+@pytest.fixture(autouse=True)
+def _no_image_build(monkeypatch):
+    """Never build ComfyUI's image from the tests."""
+    monkeypatch.setattr(cj, "ensure_image", lambda: True)
+
+
 @pytest.fixture(autouse=True)
 def _no_live_ram_gate(monkeypatch, tmp_path):
     """Never take a lease in the live store (~/.claude/state/ram-gate) from the tests."""
@@ -544,6 +553,28 @@ class _Run:
     def __call__(self, cmd, **kw):
         self.calls.append(cmd)
         return type("R", (), {"returncode": self.rc, "stdout": "", "stderr": "boom"})()
+
+
+@pytest.mark.parametrize("have, build_rc, ok", [(True, 0, True), (False, 0, True), (False, 1, False)])
+def test_ensure_image_builds_only_a_missing_image(have, build_rc, ok, capsys):
+    calls = []
+
+    def run(cmd, **kw):
+        calls.append(cmd[1])
+        rc = {"config": 0, "image": 0 if have else 1, "build": build_rc}[cmd[1]]
+        assert cmd[1] != "build" or kw["timeout"] >= 1800
+        return type("R", (), {"returncode": rc, "stdout": "a/b:1\n", "stderr": "boom"})()
+
+    assert _ensure_image(run) is ok
+    assert calls == ["config", "image"] + ["build"] * (not have)
+    assert ("boom" in capsys.readouterr().err) is (not ok)
+
+
+def test_main_builds_the_image_before_it_takes_the_gpu(monkeypatch):
+    monkeypatch.setattr(cj, "comfy_up", lambda url: False)
+    monkeypatch.setattr(cj, "ensure_image", lambda: False)
+    monkeypatch.setattr(cj.render_gpu, "lease", lambda *a, **k: pytest.fail("took the GPU"))
+    assert cj.main(["image", "x", "--ignore-klarheit"]) == 2
 
 
 def test_start_comfy_waits_until_it_answers():

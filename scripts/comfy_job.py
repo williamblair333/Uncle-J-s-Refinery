@@ -1267,6 +1267,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.no_autostart and not comfy_up(args.url):
         print(f"ComfyUI is not answering at {args.url}; start it: just comfy up -d", file=sys.stderr)
         return 2
+    # Before the lease: a build takes minutes and needs no GPU, so Heretic stays up meanwhile.
+    if not comfy_up(args.url) and not ensure_image():
+        return 2
     for sig in (signal.SIGTERM, signal.SIGHUP):
         signal.signal(sig, _exit_on_signal)
     try:
@@ -1367,6 +1370,29 @@ def comfy_up(url: str) -> bool:
         return True
     except (urllib.error.URLError, OSError):
         return False
+
+
+def ensure_image(run=subprocess.run) -> bool:
+    """Build ComfyUI's image if it's gone (`docker image prune -a` takes it: no container keeps it).
+    `up -d` would build it too, but start_comfy's 300 s limit stops that halfway, every time."""
+    try:
+        r = run([str(COMFY_SH), "config", "--images"], capture_output=True, text=True, timeout=30)
+        names = r.stdout.split()
+        if r.returncode != 0 or not names:
+            return True  # start_comfy reports what is wrong with compose
+        if run(["docker", "image", "inspect", *names], capture_output=True, text=True,
+               timeout=30).returncode == 0:
+            return True
+        print(f"the image {' '.join(names)} is missing; building it, which takes minutes…",
+              file=sys.stderr)
+        r = run([str(COMFY_SH), "build"], capture_output=True, text=True, timeout=3600)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        print(f"could not build ComfyUI's image: {exc}", file=sys.stderr)
+        return False
+    if r.returncode != 0:
+        print(f"could not build ComfyUI's image; try: just comfy build\n"
+              f"{(r.stdout + r.stderr).strip()[-800:]}", file=sys.stderr)
+    return r.returncode == 0
 
 
 def start_comfy(url: str, run=subprocess.run, up=comfy_up, sleep=time.sleep,
