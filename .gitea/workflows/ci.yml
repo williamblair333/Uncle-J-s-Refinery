@@ -74,6 +74,27 @@ jobs:
           FIRST_RUN_GATE_THROWAWAY: "1"
         run: python3 features/product-quality/first_run_gate.py --here --json .
 
+  # ── 1c. The real installer on a clean machine (2026-12-30) ─────────────────
+  # Runs ./install.sh in this job's fresh container and checks what it registered, but only when
+  # an install, hook or settings file changed (the list: GATE_PATH_PATTERNS in scripts/gitea_pr.py);
+  # otherwise it ends in seconds. Before, only the hand-off on the author's PC asked for this, so a
+  # PR opened another way could merge without it.
+  clean-install:
+    name: Clean install (when the installer changed)
+    runs-on: mx-25
+    timeout-minutes: 25   # about 4 min on the main PC with a warm cache
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: clean-install-gate.sh --here
+        env:
+          CLEAN_GATE_THROWAWAY: "1"
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        # The checkout holds one commit. If the base can't be fetched, the gate runs in full.
+        run: |
+          git fetch -q --depth=1 origin "$BASE" || echo "base $BASE not fetched"
+          bash scripts/clean-install-gate.sh --here "$BASE"
+
   # ── 2. Python package installation on a fresh Debian/Ubuntu image ──────────
   install-smoke:
     name: Package install smoke test
