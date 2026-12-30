@@ -32,6 +32,7 @@ For operators setting up, checking, or removing the Refinery’s quality-framewo
 - [sudo-handoff-check Stop hook](#sudo-handoff-check-stop-hook)
 - [handoff-watch-check Stop hook](#handoff-watch-check-stop-hook)
 - [Memweave WAL](#memweave-wal)
+- [Telegram bots](#telegram-bots)
 - [Telegram work spool](#telegram-work-spool)
 - [Repo scout on the agent account](#repo-scout-on-the-agent-account)
 - [Invention guard](#invention-guard)
@@ -482,7 +483,7 @@ Restart Claude Code to load the settings. If a guard can't start because of a sy
 
 #### Configure
 
-Replace `<guard>` with a guard name. The supported names are `surface-write-guard`, `pretool-guard`, `token-guard`, `credential-guard`, `edit-surface-guard`, `session-edit-guard`, `push-guard`, `delete-guard`, `publish-guard`, or `preflight-gate`.
+Replace `<guard>` with a guard name. The supported names are `surface-write-guard`, `pretool-guard`, `token-guard`, `credential-guard`, `edit-surface-guard`, `session-edit-guard`, `push-guard`, `delete-guard`, `publish-guard`, `preflight-gate`, or `pipe-to-shell-guard`.
 
 Turn a guard off from your shell.
 
@@ -1273,6 +1274,26 @@ The root script that does steps 3 and 4 for William comes later. It runs after t
 #### Undo
 
 Put `uncle-j-repo-scout` in `disabled-features`, or remove agent's cron line, and restore bill's line from `features/repo-scout/install.sh`. Close the scout PR in Gitea if it's open. Run `git -C ~/scout-clone checkout main` to leave the branch; delete `~/scout-clone` when it's no longer wanted.
+
+## Telegram bots
+
+`just telegram` does the daily chores for our bots from the terminal. It reads each token from the settings file where it already lives, and never prints one or puts one on a command line.
+
+| Chore | Command |
+| --- | --- |
+| Which bots are there, and what uses each | `just telegram list` |
+| Does each token work, can the bot write to the chat, do messages pile up | `just telegram check` (exit 1 when something is wrong; the chat shows "typing…" for a moment) |
+| Find a chat's number | Send the bot a message in Telegram, then `just telegram chat-id BOT` |
+| Send a test | `just telegram send BOT "hello"` |
+| Store a new token | `just telegram set-token BOT` |
+
+**Add a bot.** Put it in `config/telegram-bots.toml`, or in `~/.config/uj-telegram/bots.toml` when it belongs to another project. The first file explains each line.
+
+**Change a token.** In Telegram, open @BotFather, send `/revoke` and pick the bot (menu names from memory, 2026-12-29). The old token stops at once, so alerts stop too until the next step. Then run `just telegram set-token BOT` in your own terminal and paste the new token; it stays hidden. The tool tries it first and refuses a token of another bot. It writes only the token's line, and then names what else needs the new token. There's no way back to the old token, because Telegram has cancelled it.
+
+**Create or delete a bot.** Not built. Telegram only lets a person do this, in a chat with @BotFather. Since 2026-04-03 a "manager" bot can also create bots from a link that a person confirms, and change those bots' tokens itself (core.telegram.org/bots/features, Managed Bots).
+
+**Verify.** `just telegram check` prints `OK` for each bot. **Undo.** Remove the recipe from the justfile; nothing runs in the background.
 
 ## Telegram work spool
 
