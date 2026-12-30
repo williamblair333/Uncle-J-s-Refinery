@@ -80,7 +80,7 @@ framework closed on 2026-12-22 without reaching the goal, so it's scheduled here
 5. **Watched-run helper: built 2026-12-23** (`just watched-run`), and named in CLAUDE.md
    for every command William is handed. Same goal: all Telegram work from the command line, added 2026-12-13.
    **The daily chores are built** (2026-12-29, `just telegram`): list and check the bots, find a chat id, send a
-   test, store a new token. Creating a bot waits until one is needed: we run one bot, and Telegram's way of doing
+   test, store a new token. Creating a bot waits until one is needed: new bots are rare, and Telegram's way of doing
    it (a "manager" bot, no user session on disk) needs a setting in BotFather that only William can switch on.
    Deleting one stays in BotFather. How: `docs/RUNBOOKS.md`, Telegram bots.
    *(research-later: One shared "watched run" helper; Telegram from the command line.)*
