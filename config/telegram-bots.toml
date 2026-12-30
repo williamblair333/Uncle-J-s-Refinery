@@ -1,0 +1,17 @@
+# The bots `just telegram` looks after (scripts/telegram_bots.py). No tokens here: only where each one is kept.
+# A bot of another project, or one that's nobody's business, goes in ~/.config/uj-telegram/bots.toml, same shape.
+#   file, token_key     the settings file (relative to this checkout, or ~/...) and the name of the token's line in it
+#   chat_key            the name of the chat's line in that file; without it `send` refuses and `check` skips the chat
+#   used_by             what stops working without this bot
+#   poller              set it when a program reads the bot's messages: `chat-id` then keeps away
+#   after_new_token     what to do after set-token, one line per step
+
+[refinery]
+file = ".env"
+token_key = "TELEGRAM_BOT_TOKEN"
+chat_key = "TELEGRAM_CHAT_ID"
+used_by = "alerts, the Telegram gateway and the merge bot's messages"
+poller = "the Telegram gateway"
+after_new_token = [
+    "the merge bot keeps its own copy: run `bash scripts/regent/install-bot.sh` again with the names of your keys",
+]

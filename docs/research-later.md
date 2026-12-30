@@ -31,7 +31,8 @@ The order of work is in `docs/PRIORITIES.md`; rank a new topic there when you ad
 - **Telegram from the command line, as `just` recipes** (added 2026-12-13). Setting up the QF
   approval bot took William several phone and terminal round trips: BotFather `/newbot`, pasting
   the token in vim, `/start`, a long getUpdates one-liner he couldn't copy-paste over SSH and tmux.
-  Goal (William): ALL Telegram work from the CLI, through just recipes (none built yet). That
+  Goal (William): ALL Telegram work from the CLI, through just recipes. The daily chores are built (`just telegram`, 2026-12-29); creating and deleting bots isn't. Since
+  2026-04-03 Telegram's managed bots can do that without a user login: see docs/RUNBOOKS.md, Telegram bots. That
   covers the whole bot lifecycle (create, rename, set description/commands/picture, rotate the
   token, delete) and day-to-day upkeep (find a chat id, check a token with getMe, send a test
   message, list updates and webhooks, list which bots exist and which service uses each). Tokens

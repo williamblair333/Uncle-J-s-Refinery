@@ -211,6 +211,11 @@ ram-bench *args:
 ci-alert *args:
     python3 scripts/ci_red_alert.py "$@"
 
+# Telegram bot chores: just telegram list | check [BOT] | chat-id BOT | send BOT "text" | set-token BOT (docs/RUNBOOKS.md, Telegram bots)
+[positional-arguments]
+telegram *args:
+    python3 scripts/telegram_bots.py "$@"
+
 # self-check bench: how often "check yourself" turns up a real correction (all transcripts)
 [positional-arguments]
 check-bench *args:
