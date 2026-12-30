@@ -274,6 +274,7 @@ def test_without_a_desk_it_says_so_at_once(tmp_path):
 
 def test_bills_group_can_read_the_answers_whatever_the_umask(tmp_path):
     house = House(tmp_path)
+    house.out.parent.chmod(0o2750)      # as /srv/agent-outbox: the desk's folder takes the flag and the group from it
     old = os.umask(0o077)
     try:
         house.open_desk()
@@ -404,6 +405,7 @@ def test_an_error_never_shows_the_credential(desk, tmp_path, monkeypatch):
 
 
 SYSTEMCTL = """#!/bin/bash
+[[ $* != *show-environment ]] || { [[ ! -e $HOME/other-home ]] || echo "HOME=$(<"$HOME/other-home")"; exit; }
 echo "$*" >> "$HOME/systemctl.log"
 [[ $XDG_RUNTIME_DIR == /run/user/* ]] || exit 1
 [[ $* == *daemon-reload* && -e $HOME/nobus ]] && exit 1
@@ -465,6 +467,22 @@ def test_the_installed_desk_answers_and_undo_removes_it(agent):
     done = agent("--undo")
     assert done.returncode == 0 and not made(agent.home), done.stdout + done.stderr
     assert not agent.house.out.exists()
+
+
+def test_it_installs_in_the_home_systemd_uses(agent, tmp_path):
+    """A session of agent can have another HOME than its account, and systemd doesn't look for units there."""
+    real = tmp_path / "real-home"
+    real.mkdir()
+    (real / "linger").write_text("yes\n")
+    (agent.home / "other-home").write_text(str(real))
+    done = agent("bill/autark", "42")
+    try:
+        assert done.returncode == 0, done.stdout + done.stderr
+        assert len(made(real)) == 6 and not made(agent.home)
+        assert agent("--undo").returncode == 0
+    finally:
+        if (real / "desk.pid").exists():
+            subprocess.run(["kill", (real / "desk.pid").read_text().strip()], check=False)
 
 
 def test_the_desk_gets_the_login_settings_in_their_order(agent):

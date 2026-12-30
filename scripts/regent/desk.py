@@ -185,8 +185,8 @@ def version():
 
 def main():
     os.environ["GIT_TERMINAL_PROMPT"] = "0"
-    OUT.mkdir(exist_ok=True)
-    OUT.chmod(0o2750)   # not by mkdir: agent's umask would lock bill's group out
+    os.umask(0o027)
+    OUT.mkdir(exist_ok=True)    # takes bill's group from its parent. No chmod: agent isn't in that group, so it would drop it
     with (OUT / ".lock").open("a") as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)

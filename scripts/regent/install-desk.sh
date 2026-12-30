@@ -4,7 +4,13 @@
 #   bash scripts/regent/install-desk.sh --undo        stop it and remove what this script made
 set -euo pipefail
 umask 077
+if [[ $* != --undo ]] && { (( $# != 2 )) || [[ ! $1 =~ ^bill/[A-Za-z0-9_.-]+$ || ! $2 =~ ^[1-9][0-9]*$ ]]; }; then
+    sed -n '2,4s/^# *//p' "$0"
+    exit 2
+fi
 export XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}    # some shells of agent have none
+home=$(systemctl --user show-environment 2>/dev/null | sed -n 's/^HOME=//p') || true
+export HOME=${home:-$HOME}      # where systemd looks for the unit; a session of agent can have another HOME
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 lib=$HOME/.local/lib/regent-desk
 unit=$HOME/.config/systemd/user/regent-desk.service
@@ -22,14 +28,10 @@ undo() {
     for folder in "$lib" "$out"; do [[ ! -d $folder ]] || rmdir "$folder" || echo "Left $folder: it isn't empty."; done
 }
 
-if [[ ${1:-} == --undo && $# == 1 ]]; then
+if [[ $1 == --undo ]]; then
     undo
     echo "The desk is removed. Approving on the web page keeps working."
     exit 0
-fi
-if (( $# != 2 )) || [[ ! $1 =~ ^bill/[A-Za-z0-9_.-]+$ || ! $2 =~ ^[1-9][0-9]*$ ]]; then
-    sed -n '2,4s/^# *//p' "$0"
-    exit 2
 fi
 [[ -O $(dirname "$out") ]] || {
     echo "STOP: run it as the owner of $(dirname "$out"), whose Gitea login the desk uses, not as $(id -un)."; exit 1; }
@@ -116,6 +118,8 @@ systemctl --user restart regent-desk.service
 want=$(sha256sum "$lib/desk.py" | cut -c1-12)
 for _ in {1..20}; do
     if [[ -n $(find "$out/alive" -newer "$unit" 2>/dev/null) && $(<"$out/alive") == "$want" ]]; then
+        [[ $(stat -c %g "$out/alive") == $(stat -c %g "$(dirname "$out")") ]] || {
+            echo "The desk's answers have the wrong group, so just approve can't read them."; back; }
         echo "The desk is open (version $want). Its log: journalctl --user -u regent-desk"
         exit 0
     fi
