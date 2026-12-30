@@ -15,11 +15,9 @@ from hooks_fail_closed import GUARDS  # noqa: E402
 PAGE = (ROOT / "docs/discipline-hooks.md").read_text(encoding="utf-8")
 SECTION = PAGE.split("### Switch one off\n")[1].split("\n### ")[0]
 SETTINGS, REST = SECTION.split("**A file,")
-FILES, NONE = REST.split("**No switch.**")
 HOOKS = {p.stem for p in (ROOT / "hooks/discipline").glob("*.sh")}
 BY_SETTING = dict(re.findall(r"^\| `([a-z-]+)\.sh`.*\| `([A-Z_]+)=off` \|$", SETTINGS, re.M))
-BY_FILE = set(re.findall(r"`([a-z-]+)`", FILES.split("Names:")[1]))
-WITHOUT = set(re.findall(r"`([a-z-]+)\.sh`", NONE))
+BY_FILE = set(re.findall(r"`([a-z-]+)`", REST.split("Names:")[1].split("\n\n")[0]))
 
 
 def code_of(hook):
@@ -35,7 +33,7 @@ def switch_in(code):
 
 
 def test_every_hook_is_listed_once():
-    listed = [*BY_SETTING, *(BY_FILE & HOOKS), *WITHOUT]
+    listed = [*BY_SETTING, *(BY_FILE & HOOKS)]
     assert sorted(listed) == sorted(HOOKS)
 
 
@@ -46,10 +44,6 @@ def test_each_setting_is_the_one_the_code_reads():
 
 def test_guard_names_are_the_ones_the_installer_wires():
     assert BY_FILE == set(GUARDS)
-
-
-def test_hooks_listed_without_a_switch_have_none():
-    assert not {hook: found for hook in WITHOUT if (found := switch_in(code_of(hook)))}
 
 
 SHELL = sorted(h for h in BY_SETTING if f'"${{{BY_SETTING[h]}:-}}"' in

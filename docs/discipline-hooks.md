@@ -33,7 +33,7 @@ or wired while the doctor said OK; this check closes that (q116).
 To see what's off now: `python3 scripts/hook_switches.py` prints a line for each, and nothing when all are on. The
 healthcheck runs it too.
 
-Three kinds. `tests/test_hook_switches.py` fails when a hook is missing here or a switch named here isn't in its code.
+Two kinds. `tests/test_hook_switches.py` fails when a hook is missing here or a switch named here isn't in its code.
 
 **A setting.** Put it under `env` in `~/.claude/settings.json`.
 
@@ -61,11 +61,13 @@ Three kinds. `tests/test_hook_switches.py` fails when a hook is missing here or 
 session from touching that folder. An empty file with the guard's name switches it off, and removing the file switches
 it on again. For example, `mkdir -p ~/.config/uj-guards/disabled && touch ~/.config/uj-guards/disabled/push-guard`.
 
-Names: `credential-guard`, `delete-guard`, `edit-surface-guard`, `preflight-gate`, `pretool-guard`, `publish-guard`,
-`push-guard`, `session-edit-guard`, `surface-write-guard`, `token-guard`.
+Names: `credential-guard`, `delete-guard`, `edit-surface-guard`, `pipe-to-shell-guard`, `preflight-gate`,
+`pretool-guard`, `publish-guard`, `push-guard`, `session-edit-guard`, `surface-write-guard`, `token-guard`.
 
-**No switch.** Remove the hook's entry from `~/.claude/settings.json` (see Undo): `pipe-to-shell-guard.sh`. It stops
-downloaded code from running unseen, and a setting would let any project's own settings file turn it off.
+A machine set up before 2026-12-29 may lack the switch for `pipe-to-shell-guard`, and then the file does nothing. To
+see: `python3 scripts/hooks_fail_closed.py --check` must say `pipe-to-shell-guard: 1 entries, 1 fail-closed`. If it
+says `0 entries`, run `bash scripts/repoint-pipe-guard.sh`; if it says `missing`, run
+`python3 scripts/hooks_fail_closed.py --apply`. Both take effect at the next session start.
 
 ### Verify
 - Terminal: `bash scripts/refinery-doctor.sh --check discipline-hooks` (or `just doctor`) prints `OK  all
