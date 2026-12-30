@@ -152,7 +152,7 @@ def test_manifest_urls_are_commit_pinned():
     assert rows and all(len(r) == 2 and pinned.match(r[1]) for r in rows)
     names = {Path(r[0]).name for r in rows}
     assert set(cj.IMAGE_MODELS.values()) | set(cj.VIDEO_MODELS.values()) <= names
-    assert set(cj.EDIT_MODELS.values()) <= names
+    assert set(cj.EDIT_MODELS.values()) | set(cj.I2V_MODELS.values()) <= names
     assert {unet for unet, _, _ in cj.FLUX3_MODELS.values()} <= names
 
 
@@ -338,6 +338,51 @@ def test_video_workflow_splits_steps_between_experts():
     assert lo["start_at_step"] == 3 and lo["add_noise"] == "disable"
     assert hi["return_with_leftover_noise"] == "enable"
     assert wf["11"]["inputs"]["length"] == 33
+
+
+def test_video_from_a_picture_and_to_a_picture():
+    wf = cj.video_workflow("she turns", 3, width=848, height=480, first="a.png")
+    _links_resolve(wf)
+    assert (wf["11"]["class_type"], wf["17"]["inputs"]["image"]) == ("WanImageToVideo", "a.png")
+    assert {wf[n]["inputs"]["unet_name"] for n in "12"} == {cj.I2V_MODELS["high"], cj.I2V_MODELS["low"]}
+    assert {wf[n]["inputs"]["lora_name"] for n in "34"} == {cj.I2V_MODELS["lora_high"], cj.I2V_MODELS["lora_low"]}
+    for n in ("12", "13"):      # both experts must see the picture
+        assert (wf[n]["inputs"]["positive"], wf[n]["inputs"]["negative"]) == (["11", 0], ["11", 1])
+    assert wf["12"]["inputs"]["latent_image"] == ["11", 2] and wf["13"]["inputs"]["latent_image"] == ["12", 0]
+    wf = cj.video_workflow("she turns", 3, first="a.png", last="b.png")
+    _links_resolve(wf)
+    assert wf["11"]["class_type"] == "WanFirstLastFrameToVideo"
+    assert wf["11"]["inputs"]["end_image"] == ["18", 0] and wf["18"]["inputs"]["image"] == "b.png"
+
+
+def test_text_to_video_is_unchanged_by_image_to_video():
+    wf = cj.video_workflow("waves", 3)
+    assert wf["11"]["class_type"] == "EmptyHunyuanLatentVideo" and "17" not in wf
+    assert wf["1"]["inputs"]["unet_name"] == cj.VIDEO_MODELS["high"]
+    assert wf["12"]["inputs"]["positive"] == ["8", 0] and wf["12"]["inputs"]["latent_image"] == ["11", 0]
+
+
+@pytest.mark.parametrize("picture, clip", [((1280, 720), (848, 480)), ((720, 1280), (480, 848)),
+                                           ((1024, 1024), (624, 624)), ((4000, 300), (2304, 256))])
+def test_video_size_keeps_the_pictures_shape(picture, clip):
+    assert cj.video_size(*picture) == clip
+
+
+def test_video_ref_is_checked_before_anything_starts(tmp_path, capsys):
+    image = pytest.importorskip("PIL.Image")
+    good, bad = tmp_path / "a.png", tmp_path / "bad.png"
+    image.new("RGB", (1280, 720)).save(good)
+    bad.write_bytes(b"no picture")
+    for args, words in ((["--ref", good, "--ref", good], "one --ref"), (["--last", good], "--last goes with"),
+                        (["--ref", good, "--last", tmp_path / "none.png"], "no such file"),
+                        (["--ref", bad], "can't open it"), (["--ref", good, "--model", "klein"], "leave --model out"),
+                        (["--ref", good, "--width", "640"], "both --width and --height"),
+                        (["--ref", good, "--width", "641", "--height", "480"], "multiple of 16"),
+                        (["--ref", good, "--frames", "10"], "multiple of 4"), (["--frames", "0"], "multiple of 4"),
+                        (["--width", "641"], "multiple of 16")):
+        assert cj.main(["video", "x", "--no-autostart", *map(str, args)]) == 2
+        assert words in capsys.readouterr().err
+    assert cj.main(["image", "x", "--no-autostart", "--ref", str(good), "--last", str(good)]) == 2
 
 
 def test_output_files_and_errors():
@@ -581,7 +626,7 @@ def test_bad_size_ref_or_denoise_exits_2_before_anything_runs(tmp_path, monkeypa
     assert cj.main(["image", "x", "--ref", str(img), "--denoise", "0"]) == 2
     assert cj.main(["video", "x", "--ref", str(img)]) == 2
     err = capsys.readouterr().err
-    assert "multiple of 16" in err and "no such file" in err and "images only" in err
+    assert "multiple of 16" in err and "no such file" in err and "open it as a picture" in err
 
 
 def test_ref_is_uploaded_once_comfy_is_up(tmp_path, monkeypatch):

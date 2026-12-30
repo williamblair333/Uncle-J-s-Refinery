@@ -334,7 +334,7 @@ lora *args:
 image prompt *args:
     python3 scripts/comfy_job.py image "$@"
 
-# one Wan 2.2 clip (832×480, 81 frames) → /opt/outputs/comfyui: just video "prompt" [--frames N]
+# one Wan 2.2 clip (832×480, 81 frames) → /opt/outputs/comfyui: just video "prompt" [--frames N] [--ref start.png [--last end.png]] (--ref: starts from that picture, in its shape)
 [positional-arguments]
 video prompt *args:
     python3 scripts/comfy_job.py video "$@"

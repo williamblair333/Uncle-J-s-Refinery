@@ -121,6 +121,13 @@ VIDEO_MODELS = {
     "clip": "umt5_xxl_fp8_e4m3fn_scaled.safetensors",
     "vae": "wan_2.1_vae.safetensors",
 }
+I2V_MODELS = {      # for a clip that starts from a picture; text encoder and VAE as above
+    "high": "Wan2.2-I2V-A14B-HighNoise-Q4_K_M.gguf",
+    "low": "Wan2.2-I2V-A14B-LowNoise-Q4_K_M.gguf",
+    "lora_high": "wan2.2_i2v_lightx2v_4steps_lora_v1_high_noise.safetensors",
+    "lora_low": "wan2.2_i2v_lightx2v_4steps_lora_v1_low_noise.safetensors",
+}
+VIDEO_PIXELS = 832 * 480
 # Wan's stock negative prompt (Chinese, from the Wan 2.2 ComfyUI template). With cfg 1 the
 # lightx2v LoRAs ignore it, but the sampler still needs a negative input.
 WAN_NEGATIVE = ("色调艳丽，过曝，静态，细节模糊不清，字幕，风格，作品，画作，画面，静止，整体发灰，"
@@ -790,20 +797,22 @@ def upload_image(url: str, path: Path, timeout: float = 60) -> str:
 
 def video_workflow(prompt: str, seed: int, width: int = 832, height: int = 480,
                    frames: int = 81, fps: int = 16, steps: int = 4,
-                   prefix: str = "video") -> dict:
-    """Wan 2.2 T2V A14B: high-noise expert for the first half of the steps, low-noise after.
+                   prefix: str = "video", first: str | None = None, last: str | None = None) -> dict:
+    """Wan 2.2 A14B: high-noise expert for the first half of the steps, low-noise after.
 
-    Per the ComfyUI Wan 2.2 14B template with the lightx2v 4-step LoRAs (cfg 1, shift 5).
+    Per the ComfyUI Wan 2.2 14B templates with the lightx2v 4-step LoRAs (cfg 1, shift 5).
+    first (an uploaded picture) makes it image-to-video; last also fixes the final frame.
     """
     split = steps // 2
-    return {
-        "1": {"class_type": "UnetLoaderGGUF", "inputs": {"unet_name": VIDEO_MODELS["high"]}},
-        "2": {"class_type": "UnetLoaderGGUF", "inputs": {"unet_name": VIDEO_MODELS["low"]}},
+    models = {**VIDEO_MODELS, **(I2V_MODELS if first else {})}
+    wf = {
+        "1": {"class_type": "UnetLoaderGGUF", "inputs": {"unet_name": models["high"]}},
+        "2": {"class_type": "UnetLoaderGGUF", "inputs": {"unet_name": models["low"]}},
         "3": {"class_type": "LoraLoaderModelOnly",
-              "inputs": {"model": ["1", 0], "lora_name": VIDEO_MODELS["lora_high"],
+              "inputs": {"model": ["1", 0], "lora_name": models["lora_high"],
                          "strength_model": 1.0}},
         "4": {"class_type": "LoraLoaderModelOnly",
-              "inputs": {"model": ["2", 0], "lora_name": VIDEO_MODELS["lora_low"],
+              "inputs": {"model": ["2", 0], "lora_name": models["lora_low"],
                          "strength_model": 1.0}},
         "5": {"class_type": "ModelSamplingSD3", "inputs": {"model": ["3", 0], "shift": 5.0}},
         "6": {"class_type": "ModelSamplingSD3", "inputs": {"model": ["4", 0], "shift": 5.0}},
@@ -834,6 +843,26 @@ def video_workflow(prompt: str, seed: int, width: int = 832, height: int = 480,
                "inputs": {"video": ["15", 0], "filename_prefix": prefix,
                           "format": "auto", "format.codec": "h264"}},
     }
+    if first:
+        wf["17"] = {"class_type": "LoadImage", "inputs": {"image": first}}
+        wf["11"] = {"class_type": "WanImageToVideo",
+                    "inputs": {"positive": ["8", 0], "negative": ["9", 0], "vae": ["10", 0],
+                               "width": width, "height": height, "length": frames,
+                               "batch_size": 1, "start_image": ["17", 0]}}
+        if last:
+            wf["18"] = {"class_type": "LoadImage", "inputs": {"image": last}}
+            wf["11"]["class_type"] = "WanFirstLastFrameToVideo"
+            wf["11"]["inputs"]["end_image"] = ["18", 0]
+        for sampler in ("12", "13"):
+            wf[sampler]["inputs"].update(positive=["11", 0], negative=["11", 1])
+        wf["12"]["inputs"]["latent_image"] = ["11", 2]
+    return wf
+
+
+def video_size(width: int, height: int) -> tuple[int, int]:
+    """The clip size for a picture: its shape, about as many pixels as 832x480, sides a multiple of 16."""
+    scale = (VIDEO_PIXELS / (width * height)) ** 0.5
+    return tuple(max(SIZE_MIN, round(side * scale / SIZE_STEP) * SIZE_STEP) for side in (width, height))
 
 
 def output_files(history: dict, prompt_id: str, root: Path = OUTPUT_ROOT) -> list[Path]:
@@ -1060,8 +1089,10 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--lora-strength", metavar="F", type=float,
                     help="flux3/flux3-base only: LoRA model strength (default: 1.0)")
     ap.add_argument("--frames", type=int, default=81, help="video only; 81 = 5 s at 16 fps")
+    ap.add_argument("--last", type=Path,
+                    help="video only, with --ref: the picture the clip ends on")
     ap.add_argument("--ref", type=Path, action="append", default=[],
-                    help=f"image only, repeatable (up to {MAX_REFS}): reference picture(s). With "
+                    help=f"video: the picture the clip starts from (one). image: repeatable (up to {MAX_REFS}): reference picture(s). With "
                          "klein the prompt calls them image 1, image 2, ... and can put their "
                          "characters in a new scene; with flux3/flux3-base they are <ref_image_0>, "
                          "<ref_image_1>, ...; with z-image (one ref) it is img2img")
@@ -1112,8 +1143,9 @@ def main(argv: list[str] | None = None) -> int:
     problems = []
     if not 0 <= seed < 2**64:
         problems.append(f"--seed {seed}: ComfyUI takes 0 to 2^64-1")
-    if args.kind == "image":
-        problems += [p for p in (check_size(args.width), check_size(args.height)) if p]
+    problems += [p for p in (check_size(args.width), check_size(args.height)) if p]
+    if args.kind == "video" and (args.frames < 1 or (args.ref and args.frames % 4 != 1)):
+        problems.append(f"--frames {args.frames}: must be a multiple of 4 plus 1, such as 49 or 81")
     region = None
     if args.region:
         if args.model in ("auto", "qwen"):
@@ -1151,6 +1183,27 @@ def main(argv: list[str] | None = None) -> int:
     if args.feather is not None and args.feather < 0:
         problems.append(f"--feather {args.feather}: must be 0 or more")
     model = pick_model(args.model, args.ref)
+    if args.last and (args.kind != "video" or not args.ref):
+        problems.append("--last goes with `video` and --ref")
+    if args.kind == "video" and args.ref:
+        if args.model != "auto":
+            problems.append("a video from a picture has one model (Wan 2.2 I2V); leave --model out")
+        if len(args.ref) > 1:
+            problems.append("a video starts from one --ref; the picture it ends on is --last")
+        model = "wan-i2v"
+        if args.last:
+            problems += [p for p in [check_ref(args.last)] if p]
+        if (args.width is None) != (args.height is None):
+            problems.append("give both --width and --height, or neither to keep the picture's shape")
+        elif args.width is None and not check_ref(args.ref[0]):
+            try:
+                from PIL import Image, ImageOps
+                with Image.open(args.ref[0]) as im:     # turned as ComfyUI turns it
+                    sizes["width"], sizes["height"] = video_size(*ImageOps.exif_transpose(im).size)
+            except ImportError:
+                problems.append("without Pillow (python3-pil), give --width and --height")
+            except (OSError, ValueError) as exc:
+                problems.append(f"--ref {args.ref[0]}: can't open it as a picture ({exc})")
     if model not in FLUX3_MODELS:
         if args.lora is not None:
             problems.append("--lora works with --model flux3 or flux3-base only")
@@ -1158,10 +1211,7 @@ def main(argv: list[str] | None = None) -> int:
             problems.append("--lora-strength works with --model flux3 or flux3-base only")
     lora_strength = 1.0 if args.lora_strength is None else args.lora_strength
     if args.ref:
-        if args.kind != "image":
-            problems.append("--ref works for images only")
-        else:
-            problems += [p for p in map(check_ref, args.ref) if p]
+        problems += [p for p in map(check_ref, args.ref) if p]
         if not 0 < args.denoise <= 1:
             problems.append(f"--denoise {args.denoise}: must be above 0 and at most 1")
     if model == "z-image" and len(args.ref) > 1:
@@ -1179,7 +1229,12 @@ def main(argv: list[str] | None = None) -> int:
 
     def build(workdir: Path) -> dict:
         if args.kind == "video":
-            return video_workflow(args.prompt, seed, frames=args.frames, prefix="video", **sizes)
+            names = [upload_image(args.url, p) for p in (*args.ref, *([args.last] if args.last else []))]
+            if names:
+                print(f"video from {args.ref[0]}{f' to {args.last}' if args.last else ''}, "
+                      f"{sizes['width']}×{sizes['height']}", file=sys.stderr)
+            return video_workflow(args.prompt, seed, frames=args.frames, prefix="video", **sizes,
+                                  **dict(zip(("first", "last"), names)))
         if model in FLUX3_MODELS and not args.ref:
             return flux3_workflow(args.prompt, seed, model, **sizes,
                                   upsample=not args.no_upsample, lora=args.lora,

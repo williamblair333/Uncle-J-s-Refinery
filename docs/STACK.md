@@ -208,12 +208,14 @@ It listens only on `127.0.0.1:8188`. The `--offline` flag keeps the web interfac
 |---|---|---|
 | Image | Z-Image-Turbo (bf16, Qwen3-4B fp8 text encoder) | `/opt/models/z-image-turbo/` |
 | Video | Wan 2.2 T2V A14B, GGUF Q4_K_M, lightx2v 4-step LoRAs | `/opt/models/wan2.2/` |
+| Video from a picture (`--ref`, `--last`) | Wan 2.2 I2V A14B, GGUF Q4_K_M, lightx2v 4-step LoRAs | `/opt/models/wan2.2/` |
 
 **Starting it.**
 ```bash
-just comfy-models                 # download + sha256-check the models (~47 GB; skips verified files)
+just comfy-models                 # download + sha256-check the models (~70 GB; skips verified files)
 just image "a red fox in snow"    # → /opt/outputs/comfyui/image_NNNNN_.png  (--seed, --width, --height)
 just video "a sailboat at dusk"   # → /opt/outputs/comfyui/video_NNNNN_.mp4  (--frames, default 81)
+just video "she turns her head" --ref start.png   # starts from that picture, in its shape (--last end.png: ends on that one)
 just comfy up -d / down           # only to keep it running between jobs (it builds on first run)
 ```
 `just image` / `just video` start ComfyUI themselves when it's down (after any Klarheit wait)

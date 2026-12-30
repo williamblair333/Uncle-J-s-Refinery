@@ -40,3 +40,10 @@ wan2.2/vae/wan_2.1_vae.safetensors https://huggingface.co/Comfy-Org/Wan-2.2/reso
 # lightx2v 4-step distill LoRAs (lightx2v, Apache 2.0): 4 steps instead of ~20.
 wan2.2/loras/wan2.2_t2v_lightx2v_4steps_lora_v1.1_high_noise.safetensors https://huggingface.co/Comfy-Org/Wan-2.2/resolve/ee6f4a40737a995bf5818954cfce6d59443b0f04/split_files/loras/wan2.2_t2v_lightx2v_4steps_lora_v1.1_high_noise.safetensors
 wan2.2/loras/wan2.2_t2v_lightx2v_4steps_lora_v1.1_low_noise.safetensors https://huggingface.co/Comfy-Org/Wan-2.2/resolve/ee6f4a40737a995bf5818954cfce6d59443b0f04/split_files/loras/wan2.2_t2v_lightx2v_4steps_lora_v1.1_low_noise.safetensors
+#
+# Wan 2.2 I2V A14B (Wan-AI, Apache 2.0): the image-to-video experts for `just video --ref`. Same quantizer,
+# text encoder and VAE as the T2V files above. Scan: review/alternatives/2026-12-30-image-to-video.md.
+wan2.2/diffusion_models/Wan2.2-I2V-A14B-HighNoise-Q4_K_M.gguf https://huggingface.co/QuantStack/Wan2.2-I2V-A14B-GGUF/resolve/6c6717459277b9cd1f72579d78a0fd62a79e57dc/HighNoise/Wan2.2-I2V-A14B-HighNoise-Q4_K_M.gguf
+wan2.2/diffusion_models/Wan2.2-I2V-A14B-LowNoise-Q4_K_M.gguf https://huggingface.co/QuantStack/Wan2.2-I2V-A14B-GGUF/resolve/6c6717459277b9cd1f72579d78a0fd62a79e57dc/LowNoise/Wan2.2-I2V-A14B-LowNoise-Q4_K_M.gguf
+wan2.2/loras/wan2.2_i2v_lightx2v_4steps_lora_v1_high_noise.safetensors https://huggingface.co/Comfy-Org/Wan-2.2/resolve/5df3a4a3ed0628002308022198249dbbbd045d09/split_files/loras/wan2.2_i2v_lightx2v_4steps_lora_v1_high_noise.safetensors
+wan2.2/loras/wan2.2_i2v_lightx2v_4steps_lora_v1_low_noise.safetensors https://huggingface.co/Comfy-Org/Wan-2.2/resolve/5df3a4a3ed0628002308022198249dbbbd045d09/split_files/loras/wan2.2_i2v_lightx2v_4steps_lora_v1_low_noise.safetensors
