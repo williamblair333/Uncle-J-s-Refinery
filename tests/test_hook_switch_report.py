@@ -12,6 +12,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 from hook_switches import SETTINGS  # noqa: E402
+from hooks_fail_closed import prefix  # noqa: E402
 
 STUBS = ('step() { :; }\nok() { echo "OK $*"; }\nwarn() { echo "WARN $*"; }\n'
          'na() { echo "NA $*"; }\nhint() { echo "HINT $*"; }\n')
@@ -23,7 +24,7 @@ def machine(tmp_path):
     (tmp_path / "home/.claude").mkdir(parents=True)
     (tmp_path / "repo/scripts").mkdir(parents=True)
     (tmp_path / "repo/.claude").mkdir()
-    for name in ("hook_switches.py", "hooks_fail_closed.py"):
+    for name in ("hook_switches.py", "hooks_fail_closed.py", "upstream_guard_switches.py"):
         shutil.copy(ROOT / "scripts" / name, tmp_path / "repo/scripts" / name)
     return tmp_path
 
@@ -67,6 +68,18 @@ def test_all_on_is_quiet(machine):
 def test_a_guard_switched_off_by_file_is_named(machine):
     switch(machine, "push-guard")
     assert report(machine) == ["OFF push-guard (switch file)"]
+
+
+def test_an_upstream_hook_is_off_only_when_it_looks_at_its_switch(machine):
+    plain = "~/.claude/hooks/scan-commit/scan-commit.sh"
+    settings = machine / "home/.claude/settings.json"
+    switch(machine, "scan-commit")
+    for command, said in [(prefix("scan-commit", None) + plain, "OFF scan-commit (switch file)"),
+                          (plain, "UNWIRED scan-commit")]:
+        settings.write_text(json.dumps({"hooks": {"PreToolUse": [
+            {"matcher": "Bash", "hooks": [{"type": "command", "command": command}]}]}}))
+        assert report(machine) == [said]
+    assert "upstream_guard_switches.py --apply" in health(machine)[0]
 
 
 def test_a_folder_or_a_dead_link_is_no_switch(machine):

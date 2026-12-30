@@ -64,6 +64,19 @@ it on again. For example, `mkdir -p ~/.config/uj-guards/disabled && touch ~/.con
 Names: `credential-guard`, `delete-guard`, `edit-surface-guard`, `pipe-to-shell-guard`, `preflight-gate`,
 `pretool-guard`, `publish-guard`, `push-guard`, `session-edit-guard`, `surface-write-guard`, `token-guard`.
 
+Four hooks come from the guardrails package (`install-guardrails.sh`) and have the same kind of switch file:
+
+| Switch file | What the hook blocks |
+|---|---|
+| `rm-root-guard` | `rm -rf` on `/`, `~` or `$HOME` ("Destructive delete") |
+| `exfil-guard` | sending data to ngrok, webhook.site and the like ("Potential data exfiltration") |
+| `bypass-flag-guard` | starting Claude Code with its permission checks off ("Cannot escalate permissions") |
+| `scan-commit` | a `git commit` whose staged lines look like a password or key |
+
+If one of these four fails, the command goes through. To see whether a machine has their switches:
+`python3 scripts/upstream_guard_switches.py --check`. If it says `NO SWITCH`, run it with `--apply`. Run it with `--undo`
+before the package's own uninstaller, which doesn't recognise a hook with a switch in front.
+
 A machine set up before 2026-12-29 may lack the switch for `pipe-to-shell-guard`, and then the file does nothing. To
 see: `python3 scripts/hooks_fail_closed.py --check` must say `pipe-to-shell-guard: 1 entries, 1 fail-closed`. If it
 says `0 entries`, run `bash scripts/repoint-pipe-guard.sh`; if it says `missing`, run
