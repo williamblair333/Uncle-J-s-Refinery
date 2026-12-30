@@ -248,6 +248,6 @@ def test_v3_hits_on_the_turns_own_move(text):
 def test_v3_long_line_is_fast():
     import time
     line = "I so I hook guard blocked, " * 4000
-    start = time.monotonic()
+    start = time.process_time()  # CPU time: a busy PC made this red in CI (2026-12-29, 2.95 s; 0.25 s alone)
     ws.find_hits_v2(line)
-    assert time.monotonic() - start < 2
+    assert time.process_time() - start < 2
