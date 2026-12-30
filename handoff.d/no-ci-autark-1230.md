@@ -1,0 +1,1 @@
+- 2026-12-30: `bill/autark` is off `config/gitea-no-ci-repos.txt`, because it has CI on main now (autark #260). Still listed: `bill/mafski`, `bill/mtw2` and `bill/me`.
