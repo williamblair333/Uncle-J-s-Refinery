@@ -151,13 +151,20 @@ def why_not(repo, number, pr, protected):
     return None
 
 
+LESS = "/usr/bin/less"
+
+
 def read_diff(pr):
     """The whole change in less, which shows control characters instead of obeying them."""
     note = "THE CHANGE IS TOO LONG: THIS IS ONLY ITS FIRST PART. Read the rest on the page.\n" if pr["diff_cut"] else ""
+    text = note + plain(pr["diff"]) + "\n" + note
+    if not os.path.exists(LESS):
+        print(text)     # safe without less too: plain() has already made the control characters visible
+        return
     with tempfile.NamedTemporaryFile("w", encoding="utf-8", prefix="regent-", suffix=".diff") as file:
-        file.write(note + plain(pr["diff"]) + "\n" + note)
+        file.write(text)
         file.flush()
-        subprocess.run(["/usr/bin/less", "--", file.name], check=False,
+        subprocess.run([LESS, "--", file.name], check=False,
                        env={"PATH": "/usr/bin:/bin", "TERM": os.getenv("TERM", "dumb"), "LANG": "C.UTF-8",
                             "LESSSECURE": "1", "LESSHISTFILE": "-"})
 

@@ -240,6 +240,16 @@ def test_a_pr_cant_draw_on_the_screen(house):
     assert "\x1b" not in said and "\u202e" not in said and said.count("<U+202E>") >= 5
 
 
+def test_without_less_the_change_is_printed_and_still_cant_draw(monkeypatch, capsys):
+    spec = importlib.util.spec_from_file_location("approve", ROOT / "scripts/regent/approve.py")
+    approve = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(approve)
+    monkeypatch.setattr(approve, "LESS", "/nowhere/less")
+    approve.read_diff({"diff": "+new\x1b[2J\n", "diff_cut": True})
+    said = capsys.readouterr().out
+    assert "+new<U+001B>[2J" in said and "\x1b" not in said and said.count("ONLY ITS FIRST PART") == 2
+
+
 def test_a_commit_pushed_after_he_read_it_is_not_approved(house):
     house.keys.add("a", do="tires-once")    # the touch takes a while, and the push comes meanwhile
     house.env["REGENT_TOUCH_SECONDS"] = "20"
@@ -464,7 +474,7 @@ def test_the_desk_gets_the_login_settings_in_their_order(agent):
     assert done.returncode == 0, done.stdout + done.stderr
     copied = subprocess.run(["git", "config", "--file", agent.home / ".local/lib/regent-desk/gitconfig", "--get-regexp", "."],
                             capture_output=True, text=True, check=True).stdout.splitlines()
-    end = copied.index("credential.helper ")
+    end = len(copied) - 1 - copied[::-1].index("credential.helper ")   # the last one: a clone may have its own
     assert "credential.http://127.0.0.1.helper bad" in copied[:end] and "desk-secret" in copied[end + 1]
 
 
