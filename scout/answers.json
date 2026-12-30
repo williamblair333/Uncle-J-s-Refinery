@@ -201,8 +201,8 @@
       "rung": 1
     },
     "1304521889": {
-      "answer": "yes",
-      "answered_at": "2026-12-27T09:15:03Z",
+      "answer": "maybe",
+      "answered_at": "2026-12-30T09:15:02Z",
       "eval": {
         "risks": [
           "Results come only from synthetic sessions whose recall schedule is scripted in, so they say nothing about real use",
@@ -215,9 +215,10 @@
         "verdict": "reject"
       },
       "evaluated": true,
+      "expired": true,
       "full_name": "Emmimal/memory-decay-engine",
       "reason": null,
-      "rung": 1
+      "rung": 2
     },
     "1350666319": {
       "answer": "no",
