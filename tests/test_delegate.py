@@ -964,6 +964,10 @@ def test_media_args_builds_flags_and_needs_absolute_ref():
         "--width", "1344", "--height", "768", "--seed", "5", "--denoise", "0.5"]
     assert d.media_args(ref_image="/x/a.png") == ["--ref", "/x/a.png"]
     assert "absolute" in d.media_args(ref_image="a.png")["error"]
+    assert d.media_args(ref_image="/x/a.png", last_image="/x/b.png", frames=49) == [
+        "--frames", "49", "--ref", "/x/a.png", "--last", "/x/b.png"]
+    for bad in ("b.png", ""):
+        assert "last_image" in d.media_args(ref_image="/x/a.png", last_image=bad)["error"]
     assert d.media_args(ref_image=["/x/a.png", "/x/b.png"], model="klein") == [
         "--model", "klein", "--ref", "/x/a.png", "--ref", "/x/b.png"]
     assert "absolute" in d.media_args(ref_image=["/x/a.png", "b.png"])["error"]

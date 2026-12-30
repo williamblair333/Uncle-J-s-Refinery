@@ -1286,19 +1286,20 @@ _SEED_RE = re.compile(r"\bseed (\d+)")
 
 def media_args(width: int | None = None, height: int | None = None, seed: int | None = None,
                ref_image: str | list[str] | None = None, denoise: float | None = None,
-               model: str | None = None) -> list[str] | dict:
-    """comfy_job.py options for make_image's extras, or {"error": ...} for a bad ref path."""
+               model: str | None = None, last_image: str | None = None,
+               frames: int | None = None) -> list[str] | dict:
+    """comfy_job.py options for make_image and make_video, or {"error": ...} for a bad ref path."""
     args: list[str] = []
     for flag, v in (("--width", width), ("--height", height), ("--seed", seed),
-                    ("--denoise", denoise), ("--model", model)):
+                    ("--denoise", denoise), ("--model", model), ("--frames", frames)):
         if v is not None:
             args += [flag, str(v)]
     refs = [ref_image] if isinstance(ref_image, str) else list(ref_image or [])
-    for r in refs:
+    for flag, name, r in [("--ref", "ref_image", r) for r in refs] + [("--last", "last_image", last_image)] * (last_image is not None):
         ref = Path(r).expanduser()
         if not ref.is_absolute():
-            return {"ok": False, "error": f"ref_image must be an absolute path: {r}"}
-        args += ["--ref", str(ref)]
+            return {"ok": False, "error": f"{name} must be an absolute path: {r}"}
+        args += [flag, str(ref)]
     return args
 
 
@@ -1534,9 +1535,20 @@ def build_server():
         return run_media("image", prompt, extra=extra)
 
     @mcp.tool(name="make_video")
-    def _video(prompt: str) -> dict:
-        """Text-to-video (Wan 2.2, ~8 min for 5 s). Returns saved file paths."""
-        return run_media("video", prompt)
+    def _video(prompt: str, ref_image: str | None = None, last_image: str | None = None,
+               frames: int | None = None, seed: int | None = None, width: int | None = None,
+               height: int | None = None) -> dict:
+        """Video, 16 frames a second (Wan 2.2, ~8 min for 5 s). Returns saved file paths and seed.
+
+        Without ref_image: text-to-video. ref_image (absolute path): the clip starts from that
+        picture and keeps its shape; say in the prompt what moves, not what is already in the
+        picture. last_image (with ref_image): the picture it ends on. frames: 81 by default (5 s),
+        a multiple of 4 plus 1. width and height: both or neither, multiples of 16.
+        """
+        extra = media_args(width, height, seed, ref_image, last_image=last_image, frames=frames)
+        if isinstance(extra, dict):
+            return extra
+        return run_media("video", prompt, extra=extra)
 
     @mcp.tool(name="speak")
     def _speak(text: str) -> dict:

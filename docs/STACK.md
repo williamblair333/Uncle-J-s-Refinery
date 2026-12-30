@@ -200,7 +200,7 @@ ASK_LOCAL_MODEL=heretic` from `config/ask_local.env`, so a reinstall keeps them.
 
 ## Image and video generation (ComfyUI)
 
-ComfyUI makes images and video on this machine. The Docker setup builds v0.45.0 locally from `docker/comfyui/Dockerfile` (re-pinned 2026-11-28 for FLUX 3 Klein; the v0.39.0 image stays built as the rollback tag). It uses a pinned upstream commit and adds city96/ComfyUI-GGUF.
+ComfyUI makes images and video on this machine. The Docker setup builds v0.45.0 locally from `docker/comfyui/Dockerfile` (re-pinned 2026-11-28 for FLUX 3 Klein; to go back to v0.39.0, build it again with the rollback commit named in the Dockerfile). It uses a pinned upstream commit and adds city96/ComfyUI-GGUF.
 
 It listens only on `127.0.0.1:8188`. The `--offline` flag keeps the web interface offline, and the Hugging Face libraries run offline too. Both models use the Apache 2.0 license, which allows commercial use. The licenses were rechecked on Hugging Face on 2026-10-23.
 
@@ -208,16 +208,20 @@ It listens only on `127.0.0.1:8188`. The `--offline` flag keeps the web interfac
 |---|---|---|
 | Image | Z-Image-Turbo (bf16, Qwen3-4B fp8 text encoder) | `/opt/models/z-image-turbo/` |
 | Video | Wan 2.2 T2V A14B, GGUF Q4_K_M, lightx2v 4-step LoRAs | `/opt/models/wan2.2/` |
+| Video from a picture (`--ref`, `--last`) | Wan 2.2 I2V A14B, GGUF Q4_K_M, lightx2v 4-step LoRAs | `/opt/models/wan2.2/` |
 
 **Starting it.**
 ```bash
-just comfy-models                 # download + sha256-check the models (~47 GB; skips verified files)
+just comfy-models                 # download + sha256-check the models (~70 GB; skips verified files)
 just image "a red fox in snow"    # → /opt/outputs/comfyui/image_NNNNN_.png  (--seed, --width, --height)
 just video "a sailboat at dusk"   # → /opt/outputs/comfyui/video_NNNNN_.mp4  (--frames, default 81)
+just video "she turns her head" --ref start.png   # starts from that picture, in its shape (--last end.png: ends on that one)
 just comfy up -d / down           # only to keep it running between jobs (it builds on first run)
 ```
 `just image` / `just video` start ComfyUI themselves when it's down (after any Klarheit wait)
 and stop it when the job ends; `--keep-up` leaves it running, `--no-autostart` exits instead.
+If the image is missing (`docker image prune -a` removes it, because no container keeps it), the job
+builds it first, once. That downloads several GB and can take over half an hour on a slow line.
 The web UI is at http://127.0.0.1:8188. `just image` / `just video` print the output path,
 the wall time and the peak VRAM, then unload the models.
 
@@ -232,6 +236,17 @@ the wall time and the peak VRAM, then unload the models.
 ComfyUI's dynamic VRAM offloads weights to RAM when other processes hold the GPU, so these
 ran beside Heretic without stopping it. Heretic fell asleep partway through the video, which
 gave ComfyUI more room.
+
+**Measured 2026-12-30** (same card, Heretic parked by the job, 81 frames, 4 steps, one clip each):
+
+| Job | Time | ComfyUI peak VRAM | Lowest free RAM |
+|---|---|---|---|
+| Video from a picture (`--ref`), 848×480 | 7.2 min | 9.6 GiB | 13.4 GiB |
+| From one picture to another (`--ref --last`), 848×480 | 7.2 min | 9.7 GiB | 14.0 GiB |
+| Video from text, 832×480 | 6.8 min | 7.5 GiB | 13.4 GiB |
+
+A 1280×720 picture gives an 848×480 clip. The prompt only needs to say what moves: the picture
+already sets the look.
 
 **FLUX 3 Klein** (Black Forest Labs, FLUX Kommunity License: gated on Hugging Face,
 commercial use allowed under $5M revenue). Files in `/opt/models/flux3-klein/`, int8 because
