@@ -231,7 +231,8 @@ ok "Python stack installed"
 # pysqlite3 bundles 3.51.3 (the fix). The .pth file applies the swap at every
 # venv process startup — covers mine crons, repair script, and MCP server.
 # Re-run after any `uv sync --reinstall` that wipes site-packages.
-SITE_PKGS="$STACK_ROOT/.venv/lib/python3.11/site-packages"
+# Asked, not assumed: with UV_PYTHON=3.12 the folder isn't python3.11, and the install stopped here.
+SITE_PKGS="$("$STACK_ROOT/.venv/bin/python3" -c 'import sysconfig; print(sysconfig.get_path("purelib"))')"
 step "Wiring pysqlite3 SQLite 3.51.3 patch into venv"
 # Check the bundled SQLite version — the PyPI wheel has 3.51.1 (still affected).
 # We need >= 3.51.3, so always build from source if the version check fails.

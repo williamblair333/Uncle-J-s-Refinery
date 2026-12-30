@@ -367,7 +367,7 @@ def _check_clean_machine_gate(base: str, head: str = "HEAD") -> tuple[bool, str]
     short_sha = head_sha[:7]
 
     diff_proc = subprocess.run(
-        ["git", "diff", "--name-only", f"{base}...{head_sha}"],
+        ["git", "diff", "--name-only", "--no-renames", f"{base}...{head_sha}"],
         cwd=repo_root,
         capture_output=True,
         text=True,
