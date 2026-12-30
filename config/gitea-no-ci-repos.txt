@@ -6,7 +6,6 @@
 # To add a repository: open a one-line Refinery PR; it merges on green, William not needed. It
 # counts once merged and fetched. The guard stops accidents and unmerged edits, not deliberate
 # tampering: a local `git update-ref refs/remotes/origin/main` can still fake the list.
-bill/autark
 bill/mafski
 bill/mtw2
 bill/me

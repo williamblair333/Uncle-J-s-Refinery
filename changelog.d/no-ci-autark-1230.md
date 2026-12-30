@@ -1,0 +1,1 @@
+- **Changed:** `config/gitea-no-ci-repos.txt` no longer lists `bill/autark`: its main now has `.gitea/workflows/ci.yml` and "CI / tests" ran green there, so `gitea_pr.py merge --no-ci` is refused for it and merges wait for CI.

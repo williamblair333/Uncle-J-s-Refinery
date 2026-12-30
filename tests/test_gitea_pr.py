@@ -480,7 +480,8 @@ def test_merge_no_ci_requires_listed_repo(no_ci_script: Path, allowlist: str | N
 def test_merge_no_ci_repo_allowlist_entries() -> None:
     config = SCRIPT_PATH.parent.parent / "config" / "gitea-no-ci-repos.txt"
     entries = {line.partition("#")[0].strip() for line in config.read_text(encoding="utf-8").splitlines()}
-    assert "bill/autark" in entries
+    # autark runs CI on main since 2026-12-30, so its merges must wait for it.
+    assert "bill/autark" not in entries
     # qf-voice has required QF review checks since 2026-12-10, so merges must wait for CI.
     assert "bill/qf-voice" not in entries
     # gitea-infra runs CI on trunk since 2026-12-29, so its merges must wait for it too.
