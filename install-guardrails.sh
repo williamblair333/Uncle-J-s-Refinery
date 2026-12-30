@@ -105,6 +105,11 @@ bash "$STACK_ROOT/scripts/fix-guardrails-push.sh" || warn "inline push rule left
 step "Replacing the inline pipe-to-shell rule by the repo's guard"
 bash "$STACK_ROOT/scripts/repoint-pipe-guard.sh" || warn "inline pipe-to-shell rule left as is — see message above"
 
+# Upstream's own hooks have no off switch, and its merge adds the plain ones back beside the switched ones. This runs
+# last: the repairs above look for the plain text.
+step "Giving the upstream hooks an off switch"
+python3 "$STACK_ROOT/scripts/upstream_guard_switches.py" --apply || warn "upstream hooks left without a switch — see message above"
+
 step "Guardrails installed"
 cat <<EOF
 

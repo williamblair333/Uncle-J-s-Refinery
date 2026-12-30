@@ -2,7 +2,8 @@
 """Say which hooks are switched off on this machine (docs/discipline-hooks.md, "Switch one off"). Read-only.
 
 Prints one line per finding: `OFF <what> (<where>)` for a hook that won't act, `STRAY <name>` for a switch file
-that names no guard, so the guard its owner meant is still on, and `UNREAD <file>` for settings it couldn't read.
+that names no guard, so the guard its owner meant is still on, `UNWIRED <name>` for a switch file whose hook doesn't
+look at it yet, and `UNREAD <file>` for settings it couldn't read.
 Prints nothing when every hook is on. Exit 0 either way.
 """
 import json
@@ -12,6 +13,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from hooks_fail_closed import GUARDS  # noqa: E402
+from upstream_guard_switches import UPSTREAM, without_switch  # noqa: E402
 
 # Kept equal to the table in the docs by tests/test_hook_switch_report.py.
 SETTINGS = {
@@ -45,7 +47,12 @@ def guard_files(home):
         return []
     except OSError:
         return [f"UNREAD {folder}"]
-    return [f"OFF {n} (switch file)" if n in GUARDS else f"STRAY {n}" for n in names]
+    try:
+        unwired = without_switch(json.loads((home / ".claude/settings.json").read_text(encoding="utf-8")))
+    except (OSError, ValueError, AttributeError, TypeError, RecursionError):  # settings_files() reports the file
+        unwired = set()
+    return [f"UNWIRED {n}" if n in unwired else
+            f"OFF {n} (switch file)" if n in GUARDS or n in UPSTREAM else f"STRAY {n}" for n in names]
 
 
 def settings_files(home, root):

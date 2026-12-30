@@ -2102,6 +2102,7 @@ check_hook_switches() {
         case "$line" in
             "OFF "*) warn "switched off: ${line#OFF }" ;;
             "STRAY "*) warn "the switch file ${line#STRAY } names no guard, so it switches nothing off" ;;
+            "UNWIRED "*) warn "the switch file ${line#UNWIRED } does nothing yet; run: python3 $REPO_ROOT/scripts/upstream_guard_switches.py --apply" ;;
             *) warn "couldn't read ${line#UNREAD }" ;;
         esac
     done <<<"$out"
