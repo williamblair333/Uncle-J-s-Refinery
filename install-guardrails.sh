@@ -100,14 +100,19 @@ bash "$STACK_ROOT/scripts/fix-guardrails-digest.sh" || warn "scan-commit left as
 step "Dropping the inline push rule if push-guard.sh covers it"
 bash "$STACK_ROOT/scripts/fix-guardrails-push.sh" || warn "inline push rule left as is — see message above"
 
+# Upstream's inline pipe-to-shell rule blocks `curl … | sha256sum` and has no off switch. Replace it by
+# hooks/discipline/pipe-to-shell-guard.sh, or drop it where that guard is wired.
+step "Replacing the inline pipe-to-shell rule by the repo's guard"
+bash "$STACK_ROOT/scripts/repoint-pipe-guard.sh" || warn "inline pipe-to-shell rule left as is — see message above"
+
 step "Guardrails installed"
 cat <<EOF
 
 What was added to ~/.claude/settings.json:
   - UserPromptSubmit → scan-secrets.sh (blocks pasted credentials)
   - PostToolUse (Read/WebFetch/Bash/mcp__.*) → prompt-injection-defender.sh
-  - PreToolUse Bash matchers: rm -rf, pipe-to-shell, git push main
-    (dropped again when push-guard.sh covers it),
+  - PreToolUse Bash matchers: rm -rf, pipe-to-shell (replaced by the repo's guard),
+    git push main (dropped again when push-guard.sh covers it),
     exfil to webhook.site/ngrok, --dangerously-skip-permissions
 
 Verify with:

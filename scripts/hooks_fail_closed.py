@@ -27,6 +27,7 @@ GUARDS = {
     "delete-guard": {"delete-guard.sh", "delete_guard.py"},
     "publish-guard": {"publish-guard.sh", "publish_guard.py"},
     "preflight-gate": {"preflight-gate.sh", "preflight_gate.py"},
+    "pipe-to-shell-guard": {"pipe-to-shell-guard.sh", "pipe_to_shell_guard.py"},
 }
 INTERPRETER = re.compile(r"(?:ba|da|z|k)?sh|python(?:[0-9.]+)?|node|perl|ruby")
 # Locate shell separators outside quotes and comments. shlex then decodes the

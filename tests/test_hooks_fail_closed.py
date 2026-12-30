@@ -119,6 +119,7 @@ def test_invalid_json_is_untouched(settings, action):
 @pytest.mark.parametrize("interpreter, guard, body", [
     ("bash", "surface-write-guard.sh", "if then\n"),
     ("/nonexistent/python3", "token-guard.py", "pass\n"),
+    ("bash", "pipe-to-shell-guard.sh", "if then\n"),
 ])
 def test_switch_bypasses_broken_guard(settings, tmp_path, interpreter, guard, body):
     script = tmp_path / guard
@@ -341,7 +342,7 @@ def test_wrapper_migration_and_complete_check(settings):
     names = (
         "surface-write-guard", "pretool-guard", "token-guard", "credential-guard",
         "edit-surface-guard", "session-edit-guard", "push-guard", "delete-guard",
-        "publish-guard", "preflight-gate",
+        "publish-guard", "preflight-gate", "pipe-to-shell-guard",
     )
     write_commands(settings, *(f"bash {name}.sh" for name in names))
     assert configure("--apply").returncode == 0
