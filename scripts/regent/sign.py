@@ -23,6 +23,7 @@ KEYGEN = os.getenv("REGENT_KEYGEN") or "/usr/bin/ssh-keygen"
 TOUCH_SECONDS = float(os.getenv("REGENT_TOUCH_SECONDS") or 30)
 GAVE_UP = 5     # a refusal comes at once; a key that answers "no" after this many seconds had waited for a touch
 LIFE = 3600
+LIST_LIFE = 7200    # the bot merges one PR per project and three in all per pass, so a long list needs longer
 # Gitea refuses the bot's merge when a PR changes one of these, so a touch would be wasted (autark #260, 2026-12-29).
 # The rule itself is protected_file_patterns on each repo's branch, which only an admin can read.
 PROTECTED = (".gitea/workflows/", ".github/workflows/", ".quality/", "docs/quality-framework/")
@@ -99,18 +100,32 @@ def ask(key, text, regent, seconds):
 
 def signed(repo, pr, head, base, checkout=None, refuse="To refuse, don't touch it."):
     """Ask for the touch. (0, the signed comment, the key's name), or (exit code, None, None) after saying why."""
+    now = int(time.time())
+    return touch(lambda regent: regent.statement(repo, pr, head, base, now, now + LIFE), [(repo, pr, head, base)],
+                 f"Touch the key to approve {repo} PR {pr}, commit {head[:12]}, into {base}. {refuse}",
+                 lambda: why_not(checkout, base, head) if checkout else None)
+
+
+def signed_list(rows, refuse):
+    """Like signed(), for one touch that approves every (repo, pr, head, base) in rows."""
+    now = int(time.time())
+    return touch(lambda regent: regent.list_statement(rows, now, now + LIST_LIFE), rows,
+                 f"Touch the key ONCE to approve {'this one' if len(rows) == 1 else f'these {len(rows)}'}. {refuse}")
+
+
+def touch(statement, rows, words, refused=lambda: None):
+    """One touch for the text that statement(regent) gives, checked for every row. Returns what signed() does."""
     regent = load_regent()
     keys = sorted(path.with_suffix("") for path in KEYS.glob("*.pub"))
     if not keys:
         print(f"No approval keys in {KEYS}. Make them first: docs/regent.md, Install.")
         return 1, None, None
-    now = int(time.time())
     try:
-        text = regent.statement(repo, pr, head, base, now, now + LIFE)
+        text = statement(regent)
     except regent.Invalid as why:
         print(f"Not asked: {why}")
         return 2, None, None
-    if checkout and (why := why_not(checkout, base, head)):
+    if why := refused():
         print(f"Not asked: {why}")
         return 2, None, None
     with (KEYS / "lock").open("a") as lock:
@@ -119,8 +134,7 @@ def signed(repo, pr, head, base, checkout=None, refuse="To refuse, don't touch i
         except BlockingIOError:
             print("Not asked: another approval is waiting for a touch.")
             return 1, None, None
-        print(f"Touch the key to approve {repo} PR {pr}, commit {head[:12]}, into {base}. {refuse}",
-              flush=True)
+        print(words, flush=True)
         key, armored, reasons = signature(keys, text, regent, TOUCH_SECONDS)
         if not armored:
             print("Not approved. " + "; ".join(f"{name}: {why}" for name, why in sorted(reasons.items())))
@@ -132,7 +146,8 @@ def signed(repo, pr, head, base, checkout=None, refuse="To refuse, don't touch i
         kind, blob = key.with_suffix(".pub").read_text(encoding="ascii").split()[:2]
         signers.write_text(f'{regent.PRINCIPAL} namespaces="{regent.NAMESPACE}" {kind} {blob}\n', encoding="ascii")
         try:
-            regent.check(comment, repo, pr, head, base, int(time.time()), 0, signers)
+            for repo, pr, head, base in rows:
+                regent.check(comment, repo, pr, head, base, int(time.time()), 0, signers)
         except regent.Invalid as why:
             print(f"Not approved: the bot would refuse this signature ({why}).")
             return 1, None, None

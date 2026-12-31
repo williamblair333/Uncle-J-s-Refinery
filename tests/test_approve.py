@@ -34,7 +34,7 @@ class Gitea(ThreadingHTTPServer):
         self.posted, self.tier, self.diff = [], "tier: critical\n", "diff --git a/x b/x\n+one new line\n"
         self.files = [{"filename": "docs/x.md", "status": "changed", "additions": 3, "deletions": 1}]
         self.checks = [{"context": "CI / tests", "status": "success", "id": 1, "created_at": "2026-12-30T10:00:00Z"}]
-        self.while_read = None
+        self.while_read, self.reviews, self.more = None, [], []     # more: further open PRs, as full rows
         self.pr = {"number": 42, "title": "Better docs", "user": {"login": "visitor"}, "body": "Why: it was unclear.",
                    "html_url": self.url + "/bill/autark/pulls/42", "state": "open", "merged": False, "draft": False,
                    "labels": [], "mergeable": True, "base": {"ref": "main"},
@@ -55,7 +55,25 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):   # noqa: N802
         gitea, path = self.server, self.path.partition("?")[0]
         assert self.headers["Authorization"] == "token desk-secret"
-        if path == PR:
+        other = next((pr for pr in gitea.more if (path + "/").removesuffix(".diff/").startswith(
+            f"/api/v1/repos/{pr['repo']}/pulls/{pr['number']}")
+            and path.split("/pulls/")[1].split("/")[0].split(".")[0] == str(pr["number"])), None)
+        if path in ("/api/v1/repos/bill/autark/pulls", "/api/v1/repos/bill/spore/pulls"):
+            rows = [{"number": pr["number"]} for pr in [gitea.pr, *gitea.more]
+                    if pr["state"] == "open" and path.startswith(f"/api/v1/repos/{pr.get('repo', 'bill/autark')}/")]
+            self.reply(rows, total=len(rows))
+        elif path in ("/api/v1/repos/bill/autark", "/api/v1/repos/bill/spore"):
+            self.reply({"default_branch": "main"})
+        elif path.endswith("/reviews"):
+            rows = other["reviews"] if other else gitea.reviews
+            self.reply(rows, total=len(rows))
+        elif other and path.endswith(".diff"):
+            self.reply(gitea.diff)
+        elif other and path.endswith("/files"):
+            self.reply(other["files"], total=len(other["files"]))
+        elif other:
+            self.reply(other)
+        elif path == PR:
             self.reply(gitea.pr)
         elif path == PR + ".diff":
             if gitea.while_read:

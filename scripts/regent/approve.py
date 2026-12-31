@@ -131,6 +131,11 @@ def summary(repo, number, pr):
     print()
 
 
+def protected_files(pr, protected):
+    return sorted({name for row in pr["files"] for name in (row["name"], row["was"])
+                   if name and f"{name}/".startswith(protected)})
+
+
 def why_not(repo, number, pr, protected):
     """Why a touch can't get this one merged, or None."""
     if pr["merged"]:
@@ -143,8 +148,9 @@ def why_not(repo, number, pr, protected):
         return "It comes from a copy of the project (a fork), which the merge bot never merges. Use the web page."
     if not pr["mergeable"]:
         return "It has conflicts, or Gitea is still working that out. Try again in a minute, else its author must fix it."
-    touched = sorted({name for row in pr["files"] for name in (row["name"], row["was"]) if name and f"{name}/".startswith(protected)})
-    if touched:
+    if pr["base"] != pr.get("default", pr["base"]):     # a desk from before 2027 doesn't say
+        return f"It goes into {line(pr['base'])}, not into {line(pr['default'])}, so the merge bot leaves it alone."
+    if touched := protected_files(pr, protected):
         return (f"It changes protected files ({', '.join(map(line, touched))}). A touch isn't enough for those.\n"
                 f"Approve it on the page above, then run:\n\n  bash ~/qfbg {repo} {number} --head {pr['head']}")
     if pr["tier"] != "critical":
