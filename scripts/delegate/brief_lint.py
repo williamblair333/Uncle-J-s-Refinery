@@ -234,8 +234,10 @@ def echoed_runs(prompt: str, text: str, n: int = 8) -> list[str]:
     return runs
 
 
-def lint(prompt: str, cwd: str, rules=None) -> list[str]:
-    """Problems with the brief, each naming the rule and the fix. Empty means send it."""
+def lint(prompt: str, cwd: str, rules=None, scratch: str = "") -> list[str]:
+    """Problems with the brief, each naming the rule and the fix. Empty means send it.
+
+    scratch: the host folder this job's sandbox shows as well (ask_agy.scratch_dir)."""
     problems: list[str] = []
     rules = load_rules() if rules is None else rules
     if rules is not None:
@@ -257,7 +259,11 @@ def lint(prompt: str, cwd: str, rules=None) -> list[str]:
             problems.append(f"'{m.group(0)}': agy works in the main checkout and `git checkout` is "
                             "denied; make the branch yourself before or after")
             break
-    roots = [os.path.abspath(cwd)] + [r.rstrip("/") for r in (rules[2] if rules else [])]
+    # The sandbox has its own empty /tmp, whatever agy's rules allow there: a review on 12-31 found no file.
+    roots = [os.path.abspath(cwd)] + [r.rstrip("/") for r in (rules[2] if rules else [])
+                                      if not (r.rstrip("/") + "/").startswith("/tmp/")]
+    if scratch:
+        roots.append(os.path.abspath(scratch))
     seen = set()
     for m in _PATH.finditer(prompt):
         raw = m.group(1).rstrip(".:!?")
@@ -273,5 +279,6 @@ def lint(prompt: str, cwd: str, rules=None) -> list[str]:
         if any(p == r or p.startswith(r + "/") for r in roots):
             continue
         problems.append(f"{raw}: outside agy's readable roots ({', '.join(roots)}); paste the "
-                        "needed lines into the brief instead")
+                        "needed lines into the brief instead"
+                        + (f", or copy the file to {scratch}" if scratch else ""))
     return problems

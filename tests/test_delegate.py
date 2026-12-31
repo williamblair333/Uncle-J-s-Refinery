@@ -1571,7 +1571,7 @@ def test_agy_log_records_the_task(tmp_path, monkeypatch, task):
 
 def test_agy_log_never_records_free_text_as_the_task(tmp_path, monkeypatch):
     monkeypatch.setattr(d, "LOG_PATH", tmp_path / "log.jsonl")
-    monkeypatch.setattr(d.brief_lint, "lint", lambda prompt, cwd: ["bad"])
+    monkeypatch.setattr(d.brief_lint, "lint", lambda prompt, cwd, **_: ["bad"])
     d.run_agy("hi", cwd=str(tmp_path), task="review this private thing")
     d.run_agy("hi", cwd=str(tmp_path), task="review")
     text = d.LOG_PATH.read_text()
