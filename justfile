@@ -360,6 +360,12 @@ small *args:
 approve *args:
     python3 scripts/regent/approve.py "$@"
 
+# every pull request that waits for you; once you've read them, one touch approves all: just approvals --touch (docs/regent.md)
+[group('tools')]
+[positional-arguments]
+approvals *args:
+    python3 scripts/regent/approvals.py "$@"
+
 # ready-made tools across projects: just tools list [TERM] [--tools] | lint [REPO] [--all] | sync [--check] (docs/TOOLS-STANDARD.md)
 [group('tools')]
 [positional-arguments]

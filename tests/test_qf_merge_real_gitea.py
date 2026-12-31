@@ -6,6 +6,7 @@ import json
 import secrets
 import shutil
 import subprocess
+import sys
 import time
 import urllib.error
 import urllib.request
@@ -13,6 +14,7 @@ import urllib.request
 import pytest
 
 from scripts.qf_merge import qf_merge as m
+from tests.test_approve import ROOT
 from tests.test_regent import Key, regent
 
 IMAGE = "docker.gitea.com/gitea:28.5.0"
@@ -81,6 +83,16 @@ def gitea():
         _docker("rm", "-f", name, check=False)
 
 
+def _settled(url, auth, path):
+    """Wait until Gitea keeps calling the PR mergeable: it says so at first, then takes it back while it checks."""
+    steady = 0
+    for _ in range(80):
+        steady = steady + 1 if _call(url, auth, "GET", path).get("mergeable") else 0
+        if steady == 4:
+            return
+        time.sleep(0.4)
+
+
 def _pr(url, auth, branch, status=None):
     _call(url, auth, "POST", "/repos/bill/demo/branches", {"old_branch_name": "main", "new_branch_name": branch})
     _call(url, auth, "POST", f"/repos/bill/demo/contents/{branch}.txt",
@@ -89,10 +101,7 @@ def _pr(url, auth, branch, status=None):
     if status:
         _call(url, auth, "POST", f"/repos/bill/demo/statuses/{pr['head']['sha']}",
               {"state": status, "context": "ci / test (pull_request)"})
-    for _ in range(30):   # wait until Gitea has computed mergeability
-        if _call(url, auth, "GET", f"/repos/bill/demo/pulls/{pr['number']}").get("mergeable"):
-            break
-        time.sleep(1)
+    _settled(url, auth, f"/repos/bill/demo/pulls/{pr['number']}")
     return pr["number"]
 
 
@@ -164,10 +173,7 @@ def test_a_signed_review_comment_approves_on_real_gitea(gitea, monkeypatch, tmp_
     pr = _call(url, auth, "POST", root + "/pulls", {"title": "x", "base": "main", "head": "change"})
     number, head = pr["number"], pr["head"]["sha"]
     _call(url, auth, "POST", root + f"/statuses/{head}", {"state": "success", "context": "ci / test"})
-    for _ in range(30):
-        if _call(url, auth, "GET", root + f"/pulls/{number}").get("mergeable"):
-            break
-        time.sleep(1)
+    _settled(url, auth, root + f"/pulls/{number}")
     key, sent = Key(), []
     (tmp_path / "regent.allowed_signers").write_text(key.line())
     monkeypatch.setattr(m, "URL", url)
@@ -190,6 +196,59 @@ def test_a_signed_review_comment_approves_on_real_gitea(gitea, monkeypatch, tmp_
     path.write_text(json.dumps(rows))
     assert "approved by key, signature" in run()
     assert _call(url, auth, "GET", root + f"/pulls/{number}")["merged"]
+
+
+def test_one_touch_for_two_prs_on_real_gitea(gitea, monkeypatch, tmp_path):
+    """From the desk's list to both merges: what Gitea answers for open PRs, reviews and files, and one signed list."""
+    url, auth, token = gitea
+    repos = ["bill/list-a", "bill/list-b"]
+    for repo in repos:
+        root = "/repos/" + repo
+        _call(url, auth, "POST", "/user/repos", {"name": repo[5:], "auto_init": True, "default_branch": "main"})
+        _call(url, auth, "PUT", root + "/collaborators/qf-merger", {"permission": "write"})
+        _call(url, auth, "POST", root + "/branch_protections", {"rule_name": "main", "enable_status_check": False})
+        _call(url, auth, "POST", root + "/branches", {"old_branch_name": "main", "new_branch_name": "change"})
+        _call(url, auth, "POST", root + "/contents/x.txt",
+              {"branch": "change", "message": "x", "content": base64.b64encode(b"x\n").decode()})
+        pr = _call(url, auth, "POST", root + "/pulls", {"title": "x", "base": "main", "head": "change"})
+        _call(url, auth, "POST", root + f"/statuses/{pr['head']['sha']}", {"state": "success", "context": "ci / test"})
+    monkeypatch.setenv("GITEA_URL", url)
+    monkeypatch.setenv("GITEA_TOKEN", token)
+    monkeypatch.syspath_prepend(str(ROOT / "scripts/regent"))
+    for name in ("regent", "qf_merge", "gitea_pr", "approve", "approvals"):
+        monkeypatch.delitem(sys.modules, name, raising=False)
+    import approvals
+    import desk
+    monkeypatch.setattr(desk.bot, "URL", url)
+
+    def ask(**words):
+        try:
+            return desk.answer(words)
+        except desk.Refused as why:
+            raise approvals.approve.Stop(str(why)) from None
+    monkeypatch.setattr(approvals.approve, "ask_desk", ask)
+    monkeypatch.setattr(approvals.approve, "desk_version", str)
+    monkeypatch.setattr(approvals, "governed", lambda: {*repos, "bill/nowhere"})
+    for repo in repos:
+        _settled(url, auth, f"/repos/{repo}/pulls/1")
+    found, unread = approvals.gather((".quality/",))
+    assert list(found) == [(repo, 1) for repo in repos] and len(unread) == 1 and "bill/nowhere" in unread[0], found
+    assert [group for group, _, _ in found.values()] == ["ready", "ready"], found
+
+    key, sent, now = Key(), [], int(time.time())
+    text = regent.list_statement([(*pr, row[2]["head"], row[2]["base"]) for pr, row in found.items()], now, now + 7200)
+    for repo in repos:
+        assert ask(do="post", repo=repo, pr=1, comment=text + key.sign(text)) == {"posted": True}
+    assert [row[:2] for row in approvals.gather(())[0].values()] == [("approved", "with your key")] * 2
+    (tmp_path / "regent.allowed_signers").write_text(key.line())
+    for name, value in (("URL", url), ("STATE", tmp_path), ("telegram", sent.append)):
+        monkeypatch.setattr(m, name, value)
+    lines = []
+    assert m.run(token, repos, {}, lines.append) == 0 and len(sent) == 2, lines
+    path = tmp_path / "regent-pending.json"
+    path.write_text(json.dumps({pr: {**row, "since": row["since"] - 120} for pr, row in json.loads(path.read_text()).items()}))
+    assert m.run(token, repos, {}, lines.append) == 0
+    assert all(_call(url, auth, "GET", f"/repos/{repo}/pulls/1")["merged"] for repo in repos), lines
 
 
 @pytest.mark.parametrize("branch", ["trunk", "release/v4"])

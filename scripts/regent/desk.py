@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """The approval desk: shows a pull request to `just approve` and posts what William's key signed. See docs/regent.md.
 
-It runs in agent's account, because bill has no Gitea login on dma64. It does two things and nothing else:
-show a PR, and post a comment that is one signed approval of that PR's current commit. It can't merge, push or approve
+It runs in agent's account, because bill has no Gitea login on dma64. It does three things and nothing else:
+name the open PRs, show one, and post a comment that is one signed approval of that PR's current commit. It can't merge, push or approve
 in its own name. A request is a file NAME.regent-ask in the mail folder; the answer is NAME.json in the desk folder.
 """
 
@@ -53,7 +53,7 @@ def getter(credential):
         if code == 404 and missing:
             return None
         if code == 404:
-            raise Refused("Gitea has no such pull request, or the desk's account can't see that project.")
+            raise Refused("Gitea has no such pull request or project, or the desk's account can't see it.")
         if code != 200:
             raise Refused(f"Gitea answered with error {code}.")
         return data
@@ -65,6 +65,37 @@ def state(pr):
     return pr["head"]["sha"], pr["base"]["ref"], pr.get("merge_base"), pr.get("updated_at")
 
 
+def login(row):
+    """Gitea gives no user for a deleted account, or for a review asked of a team."""
+    return (row.get("user") or {}).get("login") or "(nobody)"
+
+
+def approved(reviews, repo, number, head, base):
+    """How this commit is approved already: "web", "key" or "". Only for the screen: a signature isn't checked here."""
+    how, asked, now = "", 0, time.time()
+    for review in sorted(reviews, key=lambda row: bot.chronology(row, "submitted_at")):
+        if login(review) == "bill" and not review.get("dismissed"):
+            if review["state"] == "REQUEST_CHANGES":
+                when = bot.chronology(review, "submitted_at")[0].timestamp()
+                how, asked = "", max(asked, when if when > 0 else float("inf"))
+            elif review["state"] == "APPROVED" and review["commit_id"] == head:
+                how = "web"
+        try:
+            _, armored, rows, issued, expires = regent.read(review.get("body") or "")
+            if not regent.touched(armored) or expires - issued > regent.MAX_LIFE:
+                continue
+        except regent.Invalid:
+            continue
+        if (repo, str(number), head, base) in rows and asked < issued <= now < expires:
+            how = how or "key"
+    return how
+
+
+def opened(credential, repo):
+    """The numbers of a project's open PRs."""
+    return {"repo": repo, "open": [row["number"] for row in bot.pages(getter(credential), f"/repos/{repo}/pulls?state=open")]}
+
+
 def show(credential, repo, number):
     get, root = getter(credential), f"/repos/{repo}"
     pr = get(f"{root}/pulls/{number}")
@@ -74,37 +105,41 @@ def show(credential, repo, number):
     if not isinstance(diff, str):
         raise Refused("Gitea gave no readable diff.")
     files = [{"name": row["filename"], "was": row.get("previous_filename") or "", "status": row.get("status") or "",
-              "added": row.get("additions", 0), "removed": row.get("deletions", 0)}
+              "added": row.get("additions") or 0, "removed": row.get("deletions") or 0}
              for row in bot.pages(get, f"{root}/pulls/{number}/files")]
     if (pr.get("changed_files") or 0) > len(files):
         raise Refused("It changes more files than Gitea lists. Read it on the web page.")
+    reviews = list(bot.pages(get, f"{root}/pulls/{number}/reviews"))
     if state(get(f"{root}/pulls/{number}")) != state(pr):
         raise Refused("The pull request changed while it was being read. Try again.")
     return {
         "repo": repo, "pr": number,
-        "title": pr["title"], "author": pr["user"]["login"], "body": pr.get("body") or "", "url": pr["html_url"],
+        "title": pr["title"], "author": login(pr), "body": pr.get("body") or "", "url": pr["html_url"],
         "open": pr["state"] == "open", "merged": bool(pr.get("merged")), "parked": bot.parked(pr) or "",
         "mergeable": pr.get("mergeable") is True, "head": head, "base": pr["base"]["ref"],
         "fork": (pr["head"].get("repo") or {}).get("full_name") != repo,
+        "default": get(root)["default_branch"],
+        "approved": approved(reviews, repo, number, head, pr["base"]["ref"]),
         "tier": bot.tier(get, root, pr["base"]["ref"]), "checks": bot.head_statuses(get, root, head), "files": files,
         "diff": diff[:MAX_DIFF], "diff_cut": len(diff) > MAX_DIFF}
 
 
 def post(credential, repo, number, comment):
     """Post one signed approval. Anything else, also one word more, is refused."""
-    if not isinstance(comment, str) or len(comment) > regent.MAX_COMMENT:
+    if not isinstance(comment, str):
         raise Refused("That isn't a signed approval.")
-    found = regent.STATEMENT.match(comment)
     try:
-        if not found or not regent.touched(comment[found.end():]):
+        _, armored, rows, _, _ = regent.read(comment)
+        if not regent.touched(armored):
             raise Refused("That isn't a signed approval.")
     except regent.Invalid:
         raise Refused("That isn't a signed approval.") from None
-    if (found["repo"], found["pr"]) != (repo, str(number)):
+    row = next((row for row in rows if row[:2] == (repo, str(number))), None)
+    if not row:
         raise Refused("That approval is for another pull request.")
     root = f"/repos/{repo}"
     pr = getter(credential)(f"{root}/pulls/{number}")
-    if (pr["head"]["sha"], pr["base"]["ref"], pr["state"]) != (found["head"], found["base"], "open"):
+    if (pr["head"]["sha"], pr["base"]["ref"], pr["state"]) != (row[2], row[3], "open"):
         raise Refused("The pull request got a new commit after you read it, or was closed or moved. Nothing was posted.")
     code, _ = bot.http(credential, "POST", f"{root}/pulls/{number}/reviews", {"body": comment, "event": "COMMENT"})
     if code != 200:
@@ -116,6 +151,8 @@ def answer(ask):
     repo, number = ask.get("repo"), ask.get("pr")
     if not isinstance(repo, str) or not REPO.fullmatch(repo) or repo[5:] in (".", ".."):
         raise Refused("The project must be one of bill's, as bill/NAME.")
+    if ask.get("do") == "open":
+        return opened(cli.resolve_token(bot.URL), repo)
     if type(number) is not int or not 0 < number < 10**9:
         raise Refused("The pull request must be a number.")
     credential = cli.resolve_token(bot.URL)

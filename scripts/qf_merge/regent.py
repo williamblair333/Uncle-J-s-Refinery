@@ -1,8 +1,8 @@
 """Check a pull request approval signed with William's security key.
 
 An approval is a comment on the PR holding a fixed statement and one SSH signature, nothing else. The signature is the
-proof, so it doesn't matter who posted it. It counts for one repository, PR, head commit and base branch, for at
-most a day. Every doubt means "not approved". Standard library only: the merge bot runs it with python3 -I -S.
+proof, so it doesn't matter who posted it. A v1 statement names one repository, PR, head commit and base branch; a v2
+statement lists up to 20 of them, for one touch. It counts for exactly what it names, for at most a day. Every doubt means "not approved". Standard library only: the merge bot runs it with python3 -I -S.
 
 ssh-keygen checks the signature. It can't demand a touch for a signers file, and a plugged-in key can sign without
 one, so the touch flag is read from the signature itself.
@@ -37,6 +37,13 @@ STATEMENT = re.compile(
     r"base: (?P<base>[A-Za-z0-9_./-]+)\n"
     r"issued: (?P<issued>[1-9][0-9]{9})\n"
     r"expires: (?P<expires>[1-9][0-9]{9})\n")
+LIST = re.compile(
+    r"regent-approve v2\n"
+    r"(?P<rows>(?:approve: [A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+ [1-9][0-9]{0,8} (?:[0-9a-f]{40}|[0-9a-f]{64}) "
+    r"[A-Za-z0-9_./-]+\n){1,20})"
+    r"issued: (?P<issued>[1-9][0-9]{9})\n"
+    r"expires: (?P<expires>[1-9][0-9]{9})\n")
+SIGNATURE_ROOM = 600    # a signature takes about 400 characters of the comment
 
 
 class Invalid(ValueError):
@@ -49,6 +56,31 @@ def statement(repo, pr, head, base, issued, expires):
     if not STATEMENT.fullmatch(text):
         raise Invalid("a field doesn't fit the statement")
     return text
+
+
+def list_statement(rows, issued, expires):
+    """The statement for one touch that approves several PRs. rows: (repo, pr, head, base)."""
+    text = ("regent-approve v2\n" + "".join(f"approve: {repo} {pr} {head} {base}\n" for repo, pr, head, base in rows)
+            + f"issued: {issued}\nexpires: {expires}\n")
+    if len({(repo, str(pr)) for repo, pr, _, _ in rows}) != len(rows):
+        raise Invalid("a pull request is listed twice")
+    if not LIST.fullmatch(text) or len(text) > MAX_COMMENT - SIGNATURE_ROOM:
+        raise Invalid("a field doesn't fit the statement, or the list is too long")
+    return text
+
+
+def read(body):
+    """(statement, signature block, [(repo, pr, head, base)], issued, expires) of a comment. It checks no signature."""
+    if len(body) > MAX_COMMENT:
+        raise Invalid("too long")
+    body = body.replace("\r\n", "\n")
+    if found := STATEMENT.match(body):
+        rows = [(found["repo"], found["pr"], found["head"], found["base"])]
+    elif found := LIST.match(body):
+        rows = [tuple(line.split(" ")[1:]) for line in found["rows"].splitlines()]
+    else:
+        raise Invalid("not a statement")
+    return found.group(0), body[found.end():].strip() + "\n", rows, int(found["issued"]), int(found["expires"])
 
 
 def _string(buf, at):
@@ -111,18 +143,12 @@ def check(body, repo, pr, head, base, now, after, signers, keygen=KEYGEN):
 
     after: when William last asked for changes, or 0. Compared with the signed issue time, not the comment's own:
     anyone can post an old signature again."""
-    if len(body) > MAX_COMMENT:
-        raise Invalid("too long")
-    body = body.replace("\r\n", "\n")
-    found = STATEMENT.match(body)
-    if not found:
-        raise Invalid("not a statement")
-    text, armored = found.group(0), body[found.end():].strip() + "\n"
-    want = {"repo": repo, "pr": str(pr), "head": head, "base": base}
-    for name, value in want.items():
-        if found[name] != value:
+    text, armored, rows, issued, expires = read(body)
+    # The row for this PR, else any: then the first field that differs says why.
+    row = next((row for row in rows if row[:2] == (repo, str(pr))), rows[0])
+    for name, value, signed in zip(("repo", "pr", "head", "base"), (repo, str(pr), head, base), row, strict=True):
+        if signed != value:
             raise Invalid(f"signed for another {name}")
-    issued, expires = int(found["issued"]), int(found["expires"])
     if not 0 < expires - issued <= MAX_LIFE or not issued <= now < expires:
         raise Invalid("not valid at this time")
     if issued <= after:
