@@ -724,7 +724,7 @@ def run_agy(prompt: str, cwd: str | None = None, model: str | None = None,
     refused = _refused(cwd, prompt)
     routing = load_routing()
     log_task = task if task in {*routing["tiers"], *_TASK_LABELS} else None
-    if problems := brief_lint.lint(prompt, cwd):
+    if problems := brief_lint.lint(prompt, cwd, scratch=str(ask_agy.scratch_dir(cwd))):
         # agy would hit these denials mid-run and burn quota (2 failed jobs, 11-01); say so now
         out = {"ok": False, "error": "brief_lint", "problems": problems,
                "hint": "rewrite the brief: bare commands, no branching, paste out-of-repo content; "

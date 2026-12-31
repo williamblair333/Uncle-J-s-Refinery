@@ -259,3 +259,22 @@ def test_a_path_is_flagged_only_when_the_brief_asks_to_read_it(brief, flagged, t
     monkeypatch.setattr(bl.os.path, "exists", lambda p: True)
     rules = ([], [], [str(tmp_path) + "/"])
     assert (kinds(bl.lint(brief, str(tmp_path), rules)) == {"path"}) is flagged
+
+
+def test_a_file_in_tmp_is_refused_because_the_sandbox_has_its_own_tmp(tmp_path, monkeypatch):
+    # 12-31: the lint called /tmp/claude-1000 readable, agy's sandbox showed an empty /tmp, and the review read nothing.
+    monkeypatch.setattr(bl.os.path, "exists", lambda p: True)
+    problems = bl.lint("Read /tmp/claude-1000/qfr/swap.sh and review it.", "/opt/proj/x", RULES)
+    assert kinds(problems) == {"path"}
+    assert "/tmp/claude-1000," not in problems[0] and "/tmp/claude-1000)" not in problems[0]
+
+
+def test_the_jobs_scratch_folder_is_readable_and_named_in_a_refusal(tmp_path):
+    scratch = tmp_path / "agy-scratch" / "job-1"
+    other = tmp_path / "agy-scratch" / "job-2"
+    for folder in (scratch, other):
+        folder.mkdir(parents=True)
+        (folder / "swap.sh").write_text("true\n")
+    assert bl.lint(f"Read {scratch}/swap.sh and review it.", "/opt/proj/x", RULES, scratch=str(scratch)) == []
+    problems = bl.lint(f"Read {other}/swap.sh and review it.", "/opt/proj/x", RULES, scratch=str(scratch))
+    assert kinds(problems) == {"path"} and f"copy the file to {scratch}" in problems[0]

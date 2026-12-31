@@ -295,7 +295,7 @@ def test_an_older_desk_is_named(house, tmp_path):
     house.desk.wait()
     old = tmp_path / "desk.py"
     old.write_text((ROOT / "scripts/regent/desk.py").read_text().replace('== "open"', '== "never"')    # as before 12-31
-                   
+
                    .replace("HERE = Path(__file__).resolve().parent", f"HERE = Path({str(ROOT / 'scripts/regent')!r})"))
     house.desk = subprocess.Popen([sys.executable, old], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
                                   env={**house.env, "GITEA_TOKEN": "desk-secret"})
