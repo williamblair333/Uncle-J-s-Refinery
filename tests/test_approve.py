@@ -1,4 +1,4 @@
-"""just approve from question to posted approval: the real approve.py in a terminal, the real desk.py, a stand-in Gitea
+"""just approve from summary to posted approval: the real approve.py in a terminal, the real desk.py, a stand-in Gitea
 and a stand-in key."""
 
 import base64
@@ -6,6 +6,7 @@ import importlib.util
 import json
 import os
 import pty
+import signal
 import subprocess
 import sys
 import threading
@@ -20,6 +21,7 @@ from tests.test_regent_sign import Desk as Keys
 
 ROOT = Path(__file__).resolve().parents[1]
 HEAD, NEWER = "a" * 40, "b" * 40
+BLINK = "Touch the key to approve"
 PR = "/api/v1/repos/bill/autark/pulls/42"
 
 
@@ -98,13 +100,25 @@ class House:
             assert self.desk.poll() is None and time.monotonic() < end
             time.sleep(0.05)
 
-    def approve(self, typed, repo="autark"):
+    def approve(self, *more, stop_at=None):
+        """Run it in a terminal where nobody types. stop_at: press Ctrl-C once these words are on the screen."""
         master, slave = pty.openpty()
         try:
-            os.write(master, typed.encode())
-            return subprocess.run([sys.executable, ROOT / "scripts/regent/approve.py", repo, "42"], stdin=slave,
-                                  stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=self.env, timeout=60,
-                                  check=False)
+            with subprocess.Popen([sys.executable, ROOT / "scripts/regent/approve.py", "autark", "42", *more],
+                                  stdin=slave, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                                  env=self.env) as asking:
+                said = ""
+                while stop_at and stop_at not in said:
+                    row = asking.stdout.readline()
+                    assert row, said
+                    said += row
+                if stop_at:
+                    asking.send_signal(signal.SIGINT)
+                try:
+                    said += asking.communicate(timeout=60)[0]
+                finally:
+                    asking.kill()
+                return subprocess.CompletedProcess(asking.args, asking.returncode, said)
         finally:
             os.close(master)
             os.close(slave)
@@ -126,8 +140,8 @@ def house(tmp_path):
     house.close()
 
 
-def test_yes_and_a_touch_post_an_approval_the_bot_accepts(house, tmp_path):
-    done = house.approve("yes\n")
+def test_a_touch_alone_posts_an_approval_the_bot_accepts(house, tmp_path):
+    done = house.approve()
     assert done.returncode == 0, done.stdout
     for words in ("Better docs", "by visitor, into main, commit " + HEAD[:12], "all 1 passed", "Why: it was unclear.",
                   "docs/x.md", "Touch the key to approve bill/autark PR 42", "in about 5 minutes"):
@@ -141,22 +155,35 @@ def test_yes_and_a_touch_post_an_approval_the_bot_accepts(house, tmp_path):
     assert not list(house.inbox.iterdir()) and "desk-secret" not in done.stdout
 
 
-@pytest.mark.parametrize("typed", ["\n", "no\n", "approve\n", "\x04"])
-def test_anything_but_yes_stops_before_the_key(house, typed):
-    done = house.approve(typed)
-    assert done.returncode == 1 and "Nothing was approved" in done.stdout and "Touch the key" not in done.stdout
-    assert not house.gitea.posted
+def test_ctrl_c_while_the_key_blinks_posts_nothing(house):
+    house.keys.add("a", do="wait")
+    house.env["REGENT_TOUCH_SECONDS"] = "20"
+    start = time.monotonic()
+    done = house.approve(stop_at="Ctrl-C = stop, nothing is approved.")
+    assert done.returncode == 1 and "Stopped. Nothing was approved." in done.stdout, done.stdout
+    assert time.monotonic() - start < 10 and "Traceback" not in done.stdout and not house.gitea.posted
+    time.sleep(3.5)     # the stand-in's helper would have taken a touch by now
+    assert not (house.keys.keys / "a.touched").exists()
 
 
-def test_d_shows_the_change_and_asks_again(house):
-    done = house.approve("d\n\n")
-    assert "+one new line" in done.stdout and done.stdout.count("Approve it?") == 2 and not house.gitea.posted
+@pytest.mark.parametrize("flag", ["--diff", "-d"])
+def test_diff_shows_the_whole_change_before_the_key_blinks(house, flag):
+    said = house.approve(flag).stdout
+    assert said.index("Better docs") < said.index("+one new line") < said.index(BLINK) and len(house.gitea.posted) == 1
+    assert "+one new line" not in house.approve().stdout
+
+
+def test_ctrl_c_after_reading_the_change_posts_nothing(house):
+    house.keys.add("a", do="wait")
+    house.env["REGENT_TOUCH_SECONDS"] = "20"
+    done = house.approve("--diff", stop_at=BLINK)
+    assert done.returncode == 1 and "+one new line" in done.stdout and not house.gitea.posted
 
 
 def test_no_touch_posts_nothing(house):
     house.keys.add("a", do="wait")
     house.env["REGENT_TOUCH_SECONDS"] = "1"
-    done = house.approve("yes\n")
+    done = house.approve()
     assert done.returncode == 1 and "no touch in time" in done.stdout and not house.gitea.posted
 
 
@@ -179,8 +206,8 @@ def change(**new):
 ])
 def test_when_a_touch_cant_merge_it_it_isnt_asked_for(house, make, words):
     make(house.gitea)
-    done = house.approve("yes\n")
-    assert done.returncode == 1 and words in done.stdout and "Approve it?" not in done.stdout
+    done = house.approve()
+    assert done.returncode == 1 and words in done.stdout and BLINK not in done.stdout
     assert not house.gitea.posted
 
 
@@ -188,19 +215,19 @@ def test_when_a_touch_cant_merge_it_it_isnt_asked_for(house, make, words):
                                     {"head": {"sha": NEWER, "repo": {"full_name": "bill/autark"}}}])
 def test_a_pr_that_changes_while_it_is_read_is_not_shown(house, during):
     house.gitea.while_read = lambda: house.gitea.pr.update(during)
-    done = house.approve("yes\n")
-    assert "changed while it was being read" in done.stdout and "Approve it?" not in done.stdout
+    done = house.approve()
+    assert "changed while it was being read" in done.stdout and BLINK not in done.stdout
 
 
 def test_files_that_gitea_leaves_out_stop_it(house):
     house.gitea.pr["changed_files"] = 1001
-    assert "more files than Gitea lists" in house.approve("yes\n").stdout and not house.gitea.posted
+    assert "more files than Gitea lists" in house.approve().stdout and not house.gitea.posted
 
 
 def test_a_change_that_is_cut_says_so_first(house):
     house.gitea.diff = "+x\n" * 700_000
-    said = house.approve("\n").stdout
-    assert said.index("TOO LONG TO SHOW WHOLE") < said.index("Approve it?")
+    said = house.approve().stdout
+    assert said.index("TOO LONG TO SHOW WHOLE") < said.index(BLINK)
 
 
 def test_a_desk_answer_about_another_pr_is_refused(tmp_path):
@@ -214,21 +241,21 @@ def test_a_desk_answer_about_another_pr_is_refused(tmp_path):
         (house.out / f"{asks[0].stem}.json").write_text(json.dumps({"repo": "bill/decoy", "pr": 42, "head": HEAD}))
     threading.Thread(target=swap, daemon=True).start()
     try:
-        assert "about something else" in house.approve("yes\n").stdout
+        assert "about something else" in house.approve().stdout
     finally:
         house.close()
 
 
 def test_no_tier_file_counts_as_critical(house):
     house.gitea.tier = ""
-    assert "Approve it?" in house.approve("\n").stdout
+    assert BLINK in house.approve().stdout
 
 
 def test_failing_or_missing_checks_are_named(house):
     house.gitea.checks[0]["status"] = "failure"
-    assert "CI / tests: failure" in (said := house.approve("yes\n").stdout) and "once its checks pass" in said
+    assert "CI / tests: failure" in (said := house.approve().stdout) and "once its checks pass" in said
     house.gitea.checks = []
-    assert "none reported" in (said := house.approve("yes\n").stdout) and "about 20 minutes" in said
+    assert "none reported" in (said := house.approve().stdout) and "about 20 minutes" in said
 
 
 def test_a_pr_cant_draw_on_the_screen(house):
@@ -236,7 +263,7 @@ def test_a_pr_cant_draw_on_the_screen(house):
     house.gitea.pr.update(title="t" + trick, body="b" + trick, user={"login": "u" + trick})
     house.gitea.files[0]["filename"] = "f" + trick
     house.gitea.diff = "+d" + trick
-    said = house.approve("d\n\n").stdout
+    said = house.approve("--diff").stdout
     assert "\x1b" not in said and "\u202e" not in said and said.count("<U+202E>") >= 5
 
 
@@ -254,7 +281,7 @@ def test_a_commit_pushed_after_he_read_it_is_not_approved(house):
     house.keys.add("a", do="tires-once")    # the touch takes a while, and the push comes meanwhile
     house.env["REGENT_TOUCH_SECONDS"] = "20"
     threading.Timer(3, lambda: house.gitea.pr.update(head={"sha": NEWER, "repo": {"full_name": "bill/autark"}})).start()
-    done = house.approve("yes\n")
+    done = house.approve()
     assert done.returncode == 1 and "new commit after you read it" in done.stdout and not house.gitea.posted
 
 
@@ -262,12 +289,12 @@ def test_without_a_desk_it_says_so_at_once(tmp_path):
     house = House(tmp_path)
     try:
         start = time.monotonic()
-        done = house.approve("yes\n")
+        done = house.approve()
         assert done.returncode == 1 and "isn't running" in done.stdout and time.monotonic() - start < 5
         house.out.mkdir()
         (house.out / "alive").write_text("old")
         os.utime(house.out / "alive", (1, 1))
-        assert "isn't running" in house.approve("yes\n").stdout and not list(house.inbox.iterdir())
+        assert "isn't running" in house.approve().stdout and not list(house.inbox.iterdir())
     finally:
         house.close()
 
@@ -292,7 +319,10 @@ def run(house, *args):
 def test_a_dry_run_shows_it_and_asks_nothing(house):
     done = run(house, "autark", "42", "--dry-run")
     assert done.returncode == 0 and "Better docs" in done.stdout and "Nothing was approved" in done.stdout
-    assert "Approve it?" not in done.stdout and "Touch" not in done.stdout and not house.gitea.posted
+    assert "Touch" not in done.stdout and "+one new line" not in done.stdout
+    done = run(house, "autark", "42", "--dry-run", "--diff")
+    assert done.stdout.index("Better docs") < done.stdout.index("+one new line") < done.stdout.index("Dry run")
+    assert "Touch" not in done.stdout and not house.gitea.posted
 
 
 def test_check_names_the_keys_and_the_desk(house):
@@ -315,6 +345,7 @@ def test_it_wants_a_terminal(house):
     done = subprocess.run([sys.executable, ROOT / "scripts/regent/approve.py", "autark", "42"], input="yes\n",
                           capture_output=True, text=True, env=house.env, timeout=30, check=False)
     assert done.returncode == 1 and "in a terminal" in done.stdout
+    assert "Better docs" not in done.stdout and "Touch" not in done.stdout and not house.gitea.posted
 
 
 @pytest.fixture
@@ -459,7 +490,7 @@ def test_the_installed_desk_answers_and_undo_removes_it(agent):
     assert done.returncode == 0, done.stdout + done.stderr
     assert "commit " + HEAD[:12] in done.stdout and "The desk is open" in done.stdout
     assert len(made(agent.home)) == 6 and not (agent.home / ".gitconfig").exists()
-    said = agent.house.approve("yes\n")
+    said = agent.house.approve()
     assert said.returncode == 0 and len(agent.house.gitea.posted) == 1, said.stdout
     subprocess.run(["kill", (agent.home / "desk.pid").read_text().strip()], check=True)
     time.sleep(0.5)

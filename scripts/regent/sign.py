@@ -97,7 +97,7 @@ def ask(key, text, regent, seconds):
     return armored.decode("ascii"), None
 
 
-def signed(repo, pr, head, base, checkout=None):
+def signed(repo, pr, head, base, checkout=None, refuse="To refuse, don't touch it."):
     """Ask for the touch. (0, the signed comment, the key's name), or (exit code, None, None) after saying why."""
     regent = load_regent()
     keys = sorted(path.with_suffix("") for path in KEYS.glob("*.pub"))
@@ -119,8 +119,8 @@ def signed(repo, pr, head, base, checkout=None):
         except BlockingIOError:
             print("Not asked: another approval is waiting for a touch.")
             return 1, None, None
-        print(f"Touch the key to approve {repo} PR {pr}, commit {head[:12]}, into {base}. "
-              f"To refuse, don't touch it.", flush=True)
+        print(f"Touch the key to approve {repo} PR {pr}, commit {head[:12]}, into {base}. {refuse}",
+              flush=True)
         key, armored, reasons = signature(keys, text, regent, TOUCH_SECONDS)
         if not armored:
             print("Not approved. " + "; ".join(f"{name}: {why}" for name, why in sorted(reasons.items())))

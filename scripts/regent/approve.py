@@ -2,7 +2,8 @@
 # approve - show a pull request and approve it with one touch of the security key
 """just approve REPO NUMBER: read a pull request, approve it with one touch of the security key. See docs/regent.md.
 
-It shows the change, asks, waits for the touch and has the signed approval posted. The merge bot does the rest.
+It shows the pull request, waits for the touch, which is the yes, and has the signed approval posted. The merge bot does
+the rest.
 """
 
 import argparse
@@ -24,7 +25,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 IN = Path(os.getenv("REGENT_DESK_IN") or "/srv/qf-mail/to-agent")
 OUT = Path(os.getenv("REGENT_DESK_OUT") or "/srv/agent-outbox/desk")
-VERSION = "1.0"
+VERSION = "1.1"
 WAIT = float(os.getenv("REGENT_DESK_SECONDS") or 60)
 BODY_LINES = 25
 
@@ -114,7 +115,7 @@ def checks(found):
 def summary(repo, number, pr):
     print(f"\n{repo} #{number}: {line(pr['title'])}\n"
           f"  by {line(pr['author'])}, into {line(pr['base'])}, commit {pr['head'][:12]}\n"
-          f"  checks: {checks(pr['checks'])}\n  page: {line(pr['url'])}/files\n")
+          f"  checks: {checks(pr['checks'])}\n  page: {line(pr['url'])}/files  (or add --diff to read the change here)\n")
     body = plain(pr["body"]).strip().splitlines()
     for row in body[:BODY_LINES]:
         print(textwrap.fill(row, 110, initial_indent="  | ", subsequent_indent="  | ", replace_whitespace=False)
@@ -122,7 +123,7 @@ def summary(repo, number, pr):
     if len(body) > BODY_LINES:
         print(f"  | ... {len(body) - BODY_LINES} more lines on the page")
     if pr["diff_cut"]:
-        print("\n  THE CHANGE IS TOO LONG TO SHOW WHOLE HERE: d shows only its first part. Read it on the page.")
+        print("\n  THE CHANGE IS TOO LONG TO SHOW WHOLE HERE: --diff shows only its first part. Read it on the page.")
     print(f"\n  {len(pr['files'])} file{'s' * (len(pr['files']) != 1)}:")
     for row in pr["files"]:
         was = f" (was {line(row['was'])})" if row["was"] and row["was"] != row["name"] else ""
@@ -158,6 +159,7 @@ def read_diff(pr):
     """The whole change in less, which shows control characters instead of obeying them."""
     note = "THE CHANGE IS TOO LONG: THIS IS ONLY ITS FIRST PART. Read the rest on the page.\n" if pr["diff_cut"] else ""
     text = note + plain(pr["diff"]) + "\n" + note
+    sys.stdout.flush()
     if not os.path.exists(LESS):
         print(text)     # safe without less too: plain() has already made the control characters visible
         return
@@ -171,7 +173,7 @@ def read_diff(pr):
 
 def run(args):
     if not args.dry_run and not sys.stdin.isatty():
-        raise Stop("Run it yourself in a terminal: it asks a question before your key blinks.")
+        raise Stop("Run it yourself in a terminal: you have to see what you approve before your key blinks.")
     repo = args.repo if "/" in args.repo else f"bill/{args.repo}"
     pr = ask_desk(do="show", repo=repo, pr=args.pr)
     if (pr.get("repo"), pr.get("pr")) != (repo, args.pr) or not re.fullmatch("[0-9a-f]{40,64}", str(pr.get("head"))):
@@ -180,18 +182,12 @@ def run(args):
     sign = load_sign()
     if why := why_not(repo, args.pr, pr, sign.PROTECTED):
         raise Stop(why)
+    if args.diff:
+        read_diff(pr)
     if args.dry_run:
-        print("Dry run: here you would be asked, and your key would blink. Nothing was approved.")
+        print("Dry run: here your key would blink. Nothing was approved.")
         return 0
-    while True:
-        said = input("Approve it? yes = your key blinks, d = read the whole change, Enter = stop: ").strip().lower()
-        if said == "d":
-            read_diff(pr)
-        elif said in ("yes", "y"):
-            break
-        else:
-            raise Stop("Stopped. Nothing was approved.")
-    code, comment, _ = sign.signed(repo, args.pr, pr["head"], pr["base"])
+    code, comment, _ = sign.signed(repo, args.pr, pr["head"], pr["base"], refuse="Ctrl-C = stop, nothing is approved.")
     if code:
         return code
     try:
@@ -210,7 +206,8 @@ def main(argv=None):
     parser = argparse.ArgumentParser(prog="just approve", description=__doc__.splitlines()[0])
     parser.add_argument("repo", nargs="?", help="the project, such as autark")
     parser.add_argument("pr", nargs="?", type=int, help="the pull request's number")
-    parser.add_argument("--dry-run", action="store_true", help="show the pull request, ask nothing, approve nothing")
+    parser.add_argument("-d", "--diff", action="store_true", help="read the whole change first, then your key blinks")
+    parser.add_argument("--dry-run", action="store_true", help="show the pull request, no blink, approve nothing")
     parser.add_argument("--check", action="store_true", help="say if the keys and the desk are there; changes nothing")
     parser.add_argument("--version", action="version", version=f"approve {VERSION}")
     args = parser.parse_args(argv)
