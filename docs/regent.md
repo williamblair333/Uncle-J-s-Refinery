@@ -13,9 +13,16 @@ In a terminal, in the Refinery's folder:
 just approve autark 260
 ```
 
-It works for a pull request from anyone. It shows the title, the author, the checks, the text and the files. Type `d` to read
-the whole change, `yes` to approve, or Enter to stop. After `yes` your key blinks; touch it once. The approval is posted,
-the merge bot sends you a Telegram message that names the pull request, and merges it.
+It works for a pull request from anyone. It shows the title, the author, the checks, the text and the files, and then your key
+blinks. **The touch is the yes**: there is nothing to type. To stop, press Ctrl-C or don't touch the key for a minute, and
+nothing is approved. After the touch the approval is posted, the merge bot sends you a Telegram message that names the pull
+request, and merges it.
+
+To read the whole change first, add `--diff` (or `-d`). It opens in a reader; press `q` to leave it, and then your key blinks:
+
+```bash
+just approve autark 260 --diff
+```
 
 It says so, and doesn't ask for a touch, when a touch can't get the pull request merged: it's closed, on hold, has
 conflicts, comes from a fork, or changes protected files. For protected files it prints the other command to use.
