@@ -108,7 +108,7 @@ standards:
     bar: Every host (main, pi, tc-vmh-03) reports its Refinery commit, and health warns when one is behind main
     why: William syncs the hosts by hand and dislikes it; work on a host that isn't pushed is invisible
     status: partial
-    evidence: scripts/host_report.py --fetch --collect saves local and parallel SSH reports in state/host-reports/<host>.json. Healthcheck warns on behind >5, unpushed, dirty or stale reports, and since 2026-12-25 on a host listed in config/hosts.txt that has never reported (state/host-collect.json). The cron runs on the main PC. Since 2026-12-26 it also warns when two listed names reach one machine - tc-vmh-03's name led to tc-vmh-02, and both had counted as reached. Partial because the Pi isn't in config/hosts.txt, lvo-330 has never answered over SSH, and tc-vmh-03 isn't really checked.
+    evidence: scripts/host_report.py --fetch --collect saves local and parallel SSH reports in state/host-reports/<host>.json. Healthcheck warns on behind >5, unpushed, dirty or stale reports, and since 2026-12-25 on a host listed in config/hosts.txt that has never reported (state/host-collect.json). The cron runs on the main PC. Since 2026-12-26 it also warns when two listed names reach one machine - tc-vmh-03's name led to tc-vmh-02, and both had counted as reached. Since 2027-01-01 that warning stays while the machine is off; one night off had cleared it. lvo-330 reports too now, and the health check names it as behind. Partial because the Pi isn't in config/hosts.txt, and tc-vmh-03 isn't really checked until its SSH address is fixed.
   - id: deps-locked-and-committed
     area: release
     bar: uv.lock is committed whenever the venv changes; the stack never runs unlocked versions
@@ -161,8 +161,8 @@ standards:
     area: operations
     bar: A plan is called finished only when its goal is shown to be met by measured results, not when its steps are done
     why: a project manager closes on the owner's acceptance of the outcome; on 2026-12-22 the quality framework was called finished with its steps signed off, while most projects had never been scored against the engineering bar of the time, and William had to point it out on 12-24
-    status: partial
-    evidence: scripts/qf_finish_check.py prints GOAL NOT PROVEN at every session start until the plan names a results file (tests/test_qf_finish_check.py). Partial because it covers the QF plan only, and checks that the file exists, not what it proves
+    status: done
+    evidence: scripts/qf_finish_check.py prints GOAL NOT PROVEN at every session start until the plan names a results file (tests/test_qf_finish_check.py). Since 2027-01-01 that file has to hold a dated MEASURED line with N of N for each part of the goal, so 7 of 8 or a text without numbers stays unproven. The QF plan is the only plan of this kind found on 2027-01-01 in the other projects' top, docs and review folders (anatomy-lab was not searched). Whether the numbers are true is still for William to judge
   - id: reuse-across-projects
     area: architecture
     bar: A useful piece lives in one place with its own tests and version, other projects pull in just that piece, and an agent searches the owner's tools and then outside ones before writing a new one

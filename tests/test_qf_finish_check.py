@@ -5,6 +5,8 @@ import subprocess
 import sys
 import time
 
+import pytest
+
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts/qf_finish_check.py"
 
 PLAN = """# QF finish plan: critical path (written 2026-12-16 by manager)
@@ -161,7 +163,7 @@ def test_hook_mode_never_fails_the_hook(tmp_path):
 
 UNPROVEN = "# QF finish plan\n\n**FINISHED 2026-12-22: signed by William.**\n\n| day | step |\n|---|---|\n| 12-15 | old step DONE |\n"
 # The proof named here is the plan itself, so it exists wherever a test writes the plan.
-FINISHED = UNPROVEN + "\nGOAL MET: FINISH-PLAN.md\n"
+FINISHED = UNPROVEN + "\nGOAL MET: FINISH-PLAN.md\nMEASURED 2026-12-16: 3 of 3 projects\n"
 
 
 def test_a_finished_plan_is_quiet_in_the_hook_however_old(tmp_path):
@@ -206,8 +208,24 @@ def test_proof_that_does_not_exist_is_reported(tmp_path):
     p.write_text(UNPROVEN + "\nGOAL MET: scores.md\n")
     r = run(p)
     assert r.returncode == 1 and "GOAL NOT PROVEN" in r.stdout and "scores.md" in r.stdout
-    (tmp_path / "scores.md").write_text("x")
+    (tmp_path / "scores.md").write_text("MEASURED 2026-12-16: 3 of 3 projects pass their checks\n")
     assert run(p).returncode == 0
+
+
+@pytest.mark.parametrize("text, why", [
+    ("all projects look good", "no `MEASURED"),
+    ("MEASURED 2026-12-16: 7 of 8 projects", "7 of 8"),
+    ("MEASURED 2026-12-16: 8 of 8 projects\n- MEASURED 2026-12-16: 1 of 2 hosts", "1 of 2"),
+    ("MEASURED 2026-12-16: 0 of 0 projects", "0 of 0"),
+    ("MEASURED 2027-06-01: 8 of 8 projects", "still to come"),
+    ("MEASURED yesterday: 8 of 8 projects", "yesterday"),
+])
+def test_a_results_file_has_to_show_the_goal_is_met(tmp_path, text, why):
+    p = tmp_path / "FINISH-PLAN.md"
+    p.write_text(UNPROVEN + "\nGOAL MET: scores.md\n")
+    (tmp_path / "scores.md").write_text(text + "\n")
+    r = run(p)
+    assert r.returncode == 1 and "GOAL NOT PROVEN" in r.stdout and why in r.stdout
 
 
 def test_an_unfinished_plan_is_not_asked_for_proof(tmp_path):

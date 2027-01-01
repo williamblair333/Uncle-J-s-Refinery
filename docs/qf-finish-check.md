@@ -13,7 +13,7 @@ What it prints:
 | `OVERDUE` | a dated row whose day has passed and isn't marked done |
 | `TODAY (William)` | the steps dated today |
 | `NEXT` | the next undone row, when nothing is due today |
-| `GOAL NOT PROVEN` | the plan is marked finished, but no `GOAL MET:` line names a file that exists |
+| `GOAL NOT PROVEN` | the plan is marked finished, but no `GOAL MET:` line names a file whose measured results meet the goal |
 | `finished` | the plan is marked finished and no row is open (terminal only; the session-start hook prints nothing) |
 
 A plan row is a markdown table row whose first cell is a day, `12-17` or `2026-12-17`. A row with no year
@@ -27,7 +27,14 @@ The 24 h age check then stops. Undone rows are still reported. Delete the line i
 Finished steps don't prove that the goal was reached. On 2026-12-22 the plan was marked finished while its goal, projects at
 a professional standard, was not met, and William had to point that out. So a finished plan also needs a line such as
 `GOAL MET: goal-scores.md`, a path taken from the plan's folder. Add it only when William has agreed that the goal is met and
-the file holds the results he judged. The script checks that the file exists, not what it says.
+the file holds the results he judged. The file needs one line for each part of the goal:
+
+```text
+MEASURED 2026-12-22: 8 of 8 projects pass their checks
+```
+
+A missing line, a date still to come, or 7 of 8 keeps the plan at GOAL NOT PROVEN. The script can't tell whether the
+numbers are true.
 
 ## Runbook
 

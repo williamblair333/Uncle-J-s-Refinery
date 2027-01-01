@@ -6,13 +6,14 @@ Reads review/quality-framework/FINISH-PLAN.md and prints:
   OVERDUE           a dated row whose day has passed and is not marked DONE
   TODAY             the William steps dated today
   NEXT              the next undone row, when nothing is due today
-  GOAL NOT PROVEN   the plan is marked finished, but no line names an existing file that shows its goal is met
+  GOAL NOT PROVEN   the plan is marked finished, but no line names a file whose measured results meet its goal
 
 Plan rows are markdown table rows whose first cell is a day: `| 12-17 | step | unblocks |`
 (MM-DD or YYYY-MM-DD). A row counts as done when it contains DONE, a check mark or
 strikethrough. Exit 1 when anything is MISSING, STALE, OVERDUE or GOAL NOT PROVEN, else 0.
 A line starting `FINISHED YYYY-MM-DD` (bold is fine) ends the plan: its age no longer matters, but undone rows still count.
-It also needs a line `GOAL MET: <file>`, the file's path taken from the plan's folder.
+It also needs a line `GOAL MET: <file>`, the file's path taken from the plan's folder. That file needs a line
+`MEASURED YYYY-MM-DD: N of N <what was measured>` for each part of the goal; 7 of 8 is not met.
 --hook: print nothing when the plan's folder doesn't exist (a host without QF) or the plan is finished, and always exit 0.
 """
 from __future__ import annotations
@@ -32,6 +33,26 @@ DONE_RE = re.compile(r"(?<!NOT )\bDONE\b|✅|✓|~~|\[[xX]\]")
 FINISHED_LINE = "QF FINISH-PLAN finished"
 FINISHED_RE = re.compile(r"^(?:\*\*)?FINISHED (\d{4}-\d{2}-\d{2})\b", re.M)
 GOAL_RE = re.compile(r"^GOAL MET: (\S+)", re.M)
+MEASURED_RE = re.compile(r"^(?:[-*] )?MEASURED (\S+): (\d+) of (\d+)\b", re.M)
+
+
+def proof_problem(proof: Path, today: dt.date) -> str:
+    """Why this results file doesn't show the goal is met; empty when it does."""
+    if not proof.is_file():
+        return f"{proof.name} doesn't exist"
+    results = MEASURED_RE.findall(proof.read_text(encoding="utf-8", errors="replace"))
+    if not results:
+        return f"{proof.name} has no `MEASURED YYYY-MM-DD: N of N` line"
+    for day, met, total in results:
+        try:
+            measured = dt.date.fromisoformat(day)
+        except ValueError:
+            return f"{proof.name} has a result with the date {day}"
+        if measured > today:
+            return f"{proof.name} has a result dated {day}, which is still to come"
+        if int(met) != int(total) or int(total) == 0:
+            return f"{proof.name} says {met} of {total} on {day}"
+    return ""
 
 
 def _row_date(cell: str, today: dt.date) -> dt.date | None:
@@ -83,8 +104,8 @@ def check(plan: Path, today: dt.date, now: float) -> tuple[list[str], bool]:
         bad = True
     if finished:
         proof = GOAL_RE.search(text)
-        if not proof or not (plan.parent / proof.group(1)).is_file():
-            why = f"{proof.group(1)} doesn't exist" if proof else "no `GOAL MET: <file>` line"
+        why = proof_problem(plan.parent / proof.group(1), today) if proof else "no `GOAL MET: <file>` line"
+        if why:
             lines.append(f"QF FINISH-PLAN GOAL NOT PROVEN: marked finished {finished.group(1)}, but {why}. "
                          "The steps are done; don't tell William the goal is met")
             bad = True
