@@ -105,6 +105,7 @@ def check(plan: Path, today: dt.date, now: float) -> tuple[list[str], bool]:
     lines, bad = [], False
     text = plan.read_text(encoding="utf-8", errors="replace")
     finished = FINISHED_RE.search(text)
+    rows = parse_rows(text, today)
     age_h = (now - plan.stat().st_mtime) / 3600
     if age_h > STALE_HOURS and not finished:
         lines.append(f"QF FINISH-PLAN STALE: last edited {age_h:.0f} h ago (>{STALE_HOURS} h); rewrite it")
@@ -114,9 +115,9 @@ def check(plan: Path, today: dt.date, now: float) -> tuple[list[str], bool]:
         why = proof_problem(plan.parent / proof.group(1), today) if proof else "no `GOAL MET: <file>` line"
         if why:
             lines.append(f"QF FINISH-PLAN GOAL NOT PROVEN: marked finished {finished.group(1)}, but {why}. "
-                         "The steps are done; don't tell William the goal is met")
+                         "The steps are done; don't tell William the goal is met"
+                         + ("" if any(not done for _, _, done in rows) else "; write the next dated steps in the plan"))
             bad = True
-    rows = parse_rows(text, today)
     for day, step, done in rows:
         if day < today and not done:
             lines.append(f"QF FINISH-PLAN OVERDUE: {day:%m-%d} {step} (not marked DONE)")

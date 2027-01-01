@@ -203,6 +203,18 @@ def test_finished_without_proof_that_the_goal_is_met_is_reported(tmp_path):
     assert hook.returncode == 0 and "GOAL NOT PROVEN" in hook.stdout
 
 
+def test_finished_without_proof_asks_for_the_next_steps_only_when_there_are_none(tmp_path):
+    # 2026-12-22 to 2027-01-01: every session was told the goal wasn't proven, and nobody wrote the next dated steps.
+    p = tmp_path / "FINISH-PLAN.md"
+    p.write_text(UNPROVEN)
+    for extra in ((), ("--hook",)):
+        assert "write the next dated steps" in run(p, today="2027-01-20", age_h=1, extra=extra).stdout
+    p.write_text(UNPROVEN + "\n| 01-25 | Manager: measure it | proof |\n")
+    r = run(p, today="2027-01-20", age_h=1)
+    assert "GOAL NOT PROVEN" in r.stdout and "write the next dated steps" not in r.stdout
+    assert "NEXT: 01-25" in r.stdout
+
+
 def test_proof_that_does_not_exist_is_reported(tmp_path):
     p = tmp_path / "FINISH-PLAN.md"
     p.write_text(UNPROVEN + "\nGOAL MET: scores.md\n")

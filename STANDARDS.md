@@ -156,7 +156,7 @@ standards:
     bar: Every QF manager session works from a dated critical-path plan (review/quality-framework/FINISH-PLAN.md) that puts William's steps first, and a program says when the plan is missing, stale or late
     why: a project manager runs to a schedule with the owner's dated steps on the critical path; on 2026-12-16 the manager ran a reactive queue with no finish dates and William asked why there was no plan to finish
     status: partial
-    evidence: scripts/qf_finish_check.py (tests/test_qf_finish_check.py; just qf-finish-check) prints MISSING/STALE (over 24 h), OVERDUE undone rows and today's William step; a SessionStart hook in .claude/settings.json runs it in the main checkout (silent where review/quality-framework/ is absent, so worktree sessions and clean clones see nothing), and the QF heartbeat runs the recipe. Partial because it warns and never blocks
+    evidence: scripts/qf_finish_check.py (tests/test_qf_finish_check.py; just qf-finish-check) prints MISSING/STALE (over 24 h), OVERDUE undone rows and today's William step; a SessionStart hook in .claude/settings.json runs it in the main checkout (silent where review/quality-framework/ is absent, so worktree sessions and clean clones see nothing), and the QF heartbeat runs the recipe. From 2026-12-22 to 2027-01-01 the plan said finished with its goal unproven, and no session wrote the next one; the notice now asks for the next dated steps. A new plan is live since 2027-01-01. Partial until a week of sessions has kept it current
   - id: goal-proven-before-finished
     area: operations
     bar: A plan is called finished only when its goal is shown to be met by measured results, not when its steps are done

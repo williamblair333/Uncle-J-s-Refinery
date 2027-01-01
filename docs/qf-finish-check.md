@@ -13,7 +13,7 @@ What it prints:
 | `OVERDUE` | a dated row whose day has passed and isn't marked done |
 | `TODAY (William)` | the steps dated today |
 | `NEXT` | the next undone row, when nothing is due today |
-| `GOAL NOT PROVEN` | the plan is marked finished, but no `GOAL MET:` line names a file whose measured results meet the goal |
+| `GOAL NOT PROVEN` | the plan is marked finished, but no `GOAL MET:` line names a file whose measured results meet the goal. With no undone row left, it also asks for the next dated steps |
 | `finished` | the plan is marked finished and no row is open (terminal only; the session-start hook prints nothing) |
 
 A plan row is a markdown table row whose first cell is a day, `12-17` or `2026-12-17`. A row with no year
