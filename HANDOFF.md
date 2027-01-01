@@ -595,22 +595,34 @@ Settled since the first list: the quiet window for spoken alerts (now qf-voice's
 
 ## 2026-12-04 — check-stack-freshness E2BIG (this PR, stacked on #483)
 
+- Incident control ([list](bench/incident-controls.md)): Large stack compare response exceeded ARG_MAX and broke subsequent commands. [`tests/test_check_stack_freshness_env.py::test_big_compare_response_does_not_break_later_commands`](tests/test_check_stack_freshness_env.py)
+
 - The compare JSON no longer goes through the environment (it broke every later command once a package was ~200+ commits behind). stack-alerts-send's daily check depends on this script.
 - Known, not fixed: a temp file can be left in /tmp if the script is interrupted mid-download; a pre-existing `xargs` path (line ~173) could fail on a pathological compose comment (Codex).
 
 ## 2026-12-04 — tc-vmh-02 hand-back gaps 7, 9, 10 (this PR)
 
+- Incident control ([list](bench/incident-controls.md)): Restored install lacked post-merge hook wiring. [`tests/test_install_wiring.py::test_post_merge_hook_enabled_for_non_interactive_install`](tests/test_install_wiring.py)
+- Incident control ([list](bench/incident-controls.md)): Restored install omitted the embedding canary pin. [`tests/test_install_wiring.py::test_canary_pinned_after_embedding_setup`](tests/test_install_wiring.py)
+- Incident control ([list](bench/incident-controls.md)): Fresh install skipped the doctor’s jcodemunch and keybinding migrations. [`tests/test_install_wiring.py::test_doctor_applies_migration`](tests/test_install_wiring.py)
+
 - install.sh wires the post-merge hook (non-interactive default), pins the embedding canary, and applies the doctor's jcodemunch-sessionstart and keybindings migrations. Static tests only: the install itself wasn't rerun here.
 
 ## 2026-12-04 — tc-vmh-02 hand-back bug 5 (this PR)
+
+- Incident control ([list](bench/incident-controls.md)): Install verification could miss absent agy although offload would call it. [`tests/test_verify_agy.py::test_agy_bin`](tests/test_verify_agy.py)
 
 - `verify.sh` reports a missing `agy`: FAIL when the delegate server and offload hooks would send work to it, WARN otherwise.
 
 ## 2026-12-04 — tc-vmh-02 hand-back bug 3 (this PR)
 
+- Incident control ([list](bench/incident-controls.md)): Unwritable crontab aborted install and skipped later setup. [`tests/test_check_crontab.py::test_install_skips_cron_step_instead_of_aborting`](tests/test_check_crontab.py)
+
 - `scripts/check-crontab.sh` preflight in `prerequisites.sh`; `install.sh` skips only its cron step when crontab can't be written, instead of ending the install.
 
 ## 2026-12-04 — tc-vmh-02 hand-back bug 2 (this PR)
+
+- Incident control ([list](bench/incident-controls.md)): Digest repair missed upstream's changed hook and reported a warning on its native exemption. [`tests/test_fix_guardrails_digest_upstream.py::test_upstream_native_exemption_is_ok_and_untouched`](tests/test_fix_guardrails_digest_upstream.py)
 
 - `scripts/fix-guardrails-digest.sh` accepts upstream's own sha256 exemption (upstream rewrote scan-commit.sh on 11-24). dma64's installed hook is still the 11-21 copy with our carve-out; a reinstall now gets upstream's version and reports OK instead of warning.
 
@@ -618,15 +630,21 @@ Settled since the first list: the quiet window for spoken alerts (now qf-voice's
 
 ## 2026-12-04 — text-only Claude for stack-alerts-send and dreaming (this PR)
 
+- Incident control ([list](bench/incident-controls.md)): Drive isolation check found another OAuth client's files in the shared project. none yet
+
 - **Changed:** the two cron jobs that only turn text into text (`scripts/stack-alerts-send.sh`, `features/dreaming/dream.sh`) call Claude through `scripts/lib/claude_text.sh`: no tools, no MCP, no settings or hooks, a fresh empty cwd, prompt on stdin. dream.sh no longer runs with `--dangerously-skip-permissions`, and a failed synthesis call now fails the run instead of being stored. Step 2 of the headless-jobs plan (git-ignored `council/headless-jobs-plan.md`).
 - **Open:** `--setting-sources ""` drops any model pinned in `~/.claude/settings.json`; set `CLAUDE_TEXT_MODEL` if one should apply. Not checked (reading that file was denied).
 - **Lesson (12-04, item 2):** Google's `drive.file` scope is per Cloud **project**, not per OAuth client: a second client in Autark's project saw Autark's Drive files, and the isolation check deleted its token. The gitea-offsite copy needs its own project.
 
 ## 2026-12-04 — break_glass.py merge read-back
 
+- Incident control ([list](bench/incident-controls.md)): Break-glass reported PR #477 unmerged after the merge landed. [`docs/quality-framework/test_break_glass.py::test_merge_timeout_but_landed_reads_back_merged`](docs/quality-framework/test_break_glass.py) (manual suite outside `tests/`)
+
 - **Fixed:** a merge whose reply was lost (timeout, cut-off read) or refused after an earlier POST is now re-read from the PR, so #477's false `merged=false` can't recur. `docs/quality-framework/test_break_glass.py` isn't in CI (`just test` runs `tests/` only): run it by hand, `cd docs/quality-framework && python3 -m unittest test_break_glass` (20 pass). This PR touches `docs/quality-framework/`, so it merges through break-glass.
 
 ## 2026-12-04 session end — START HERE: item 6 step 1 done; next is cutover step 2
+
+- Incident control ([list](bench/incident-controls.md)): Auto-maintain made an unattended commit on main. [`tests/test_uv_lock_pr.py::test_open_pushes_only_lock_and_preserves_checkout`](tests/test_uv_lock_pr.py)
 
 - **State:** three rootless Docker daemons live and verified on dma64 (`ci-hearth`, `ci-moneymaker`, `ci-foc`; William ran install + verify, all PASS incl. every cross-repo deny; 103 GiB free). **Nothing registered**; the live runner `dma64-docker` is untouched, so CI jobs still get the host's root Docker socket. Don't approve CI on agent PRs until the cutover.
 - **Next (cutover step 2):** jigsaw (inbox request) and agency-imaging (Gitea issue #29) move off `ubuntu-latest`, `debian-13` first, `ubuntu-24.04` only if CI fails there (reason recorded). Each needs green CI on the new label before cutover step 5. Then step 3: register the three runners with the test label `qf-rootless` (`council/item6-sudo.sh register`), run the full probe set (`council/probe-after.yml`, incl. c6) and Refinery's/spore's full CI on a socket-less test runner.
@@ -638,6 +656,9 @@ Settled since the first list: the quiet window for spoken alerts (now qf-voice's
 
 ## 2026-12-03 session end — START HERE: item 6 plan waits for William's approval
 
+- Incident control ([list](bench/incident-controls.md)): Compact jcodemunch graph results silently omitted their edges. [`tests/test_installed_indexers.py::test_compact_graph_keeps_its_edges`](tests/test_installed_indexers.py)
+- Incident control ([list](bench/incident-controls.md)): Live CI jobs received the host's root Docker socket. in the gitea-infra repo: `tests/test-runner-toolcache.py` refuses a runner config that gives a job the host's Docker socket
+
 - **Quality framework Stage 1:** items 1, 2, 4 and 5 done; item 3 done except its parked backlog. #471-#474 all merged by break-glass (RESTORED OK each time).
 - **Waiting on William:** approval of the item 6 plan and four decisions (runner-down meaning, a Code-write status account as a recorded deviation, who sets spore's time budget, order). Plan and Codex's 13 findings: `council/item6-plan.md` (git-excluded, local only).
 - **Confirmed live (read-only):** CI job containers get the host's `/var/run/docker.sock` (task 3920, `docker inspect`). Until item 6 closes it, don't approve CI runs on agent PRs.
@@ -647,6 +668,10 @@ Settled since the first list: the quiet window for spoken alerts (now qf-voice's
 - **jcodemunch-mcp breaking change**: compact `get_dependency_graph` output moved from `enc=dg1` (which silently dropped every edge) to `dg2`, where edges ride as `p,` from/to rows, so MUNCH parsers must read the `p` table and any dg1 graph fetched earlier should be re-fetched.
 
 ## 2026-12-03 — Stage 1 item 5: three guard fixes (the PR-gate change was dropped) (branch `fix/guard-fixes`, agent-bot fork)
+
+- Incident control ([list](bench/incident-controls.md)): CI shell syntax checks could pass despite a syntax error. [`tests/test_ci_workflow.py::test_syntax_step_fails_on_a_syntax_error`](tests/test_ci_workflow.py)
+- Incident control ([list](bench/incident-controls.md)): Retrofit skipped William's own Gitea repositories. [`tests/test_retrofit.py::test_williams_gitea_and_github_repos_are_his`](tests/test_retrofit.py)
+- Incident control ([list](bench/incident-controls.md)): Preflight trust check skipped registered worktrees. [`tests/test_preflight_gate.py::test_worktree_of_a_trusted_repo_runs_its_gates`](tests/test_preflight_gate.py)
 
 - **Done on the branch, one commit each with its tests:** CI syntax checks that couldn't fail (plus `shell: bash` for pipefail on every step), `retrofit.sh` owners (William's Gitea counts as his), preflight in git worktrees. Details in CHANGELOG.
 - **Merge needs break-glass:** the PR touches `.gitea/workflows/ci.yml`, a protected file (`docs/quality-framework/BREAK-GLASS.md`).
@@ -660,6 +685,8 @@ Settled since the first list: the quiet window for spoken alerts (now qf-voice's
 - **Follow-up, not in #474:** `trusted_roots()` resolves the allowlisted paths, so a trusted checkout replaced by a symlink trusts its target (predates the PR).
 
 ## 2026-12-03 — Quality framework: plan approved, Stage 1 in progress
+
+- Incident control ([list](bench/incident-controls.md)): Break-glass falsely reported restore failure after PR #471 merged because null and empty lists compared unequal. [`docs/quality-framework/test_break_glass.py::test_null_saved_list_restores_ok_end_to_end`](docs/quality-framework/test_break_glass.py) (manual suite outside `tests/`)
 
 - **Cutover merged (#473, 12-03):** adds Stage 1's exit condition (sessions run as `agent`) and the merge-credential proposal. Merged by William with break-glass.
 
@@ -678,6 +705,10 @@ Settled since the first list: the quiet window for spoken alerts (now qf-voice's
 
 ## 2026-12-02 — tc-vmh-02 install, agy model names, jail logins
 
+- Incident control ([list](bench/incident-controls.md)): Restored tc-vmh-02 image lost system group ownership, SSH access and parts of the home setup. none yet
+- Incident control ([list](bench/incident-controls.md)): Rejected jail login token made ask_agy fail across projects. [`tests/test_delegate.py::test_auth_failure_sets_no_skip_and_says_log_in`](tests/test_delegate.py)
+- Incident control ([list](bench/incident-controls.md)): The agy jail failed DNS when resolv.conf pointed into /run. [`tests/test_past_incidents_6.py::test_agy_jail_binds_resolv_conf_target_in_run`](tests/test_past_incidents_6.py)
+
 - **Why tc-vmh-02 broke:** spore's rootless image build left every system group as root (crontab, shadow, _ssh, tty, mail), a half-empty home and no sshd, behind a deny-incoming UFW. Filed in `/opt/proj/spore/requests/inbox/2026-12-02-system-groups-lost-in-image.md`. Hand-fixed there: crontab, ~/.profile, ~/.bashrc PATH, environment.d, openssh-server.
 - **Merged today:** #468 (install-guardrails helpers + restored-machine README), #469 (jail DNS when resolv.conf links into /run).
 - **This branch:** Google retired Flash/Argon/gpt-oss in agy; Hydrogen and Neon take over (see CHANGELOG).
@@ -685,6 +716,8 @@ Settled since the first list: the quiet window for spoken alerts (now qf-voice's
 - **Open, Uncle J:** installer bugs 2-6 in `requests/inbox/2026-12-02-tc-vmh-02-install-handback.md` (scan-commit anchor, install.sh aborts on broken cron, hooks before restart, agy install/verify + delegate PATH fallback, missing ~/.profile check); a healthcheck that flags routing names missing from `agy models`; tell mtw2 to drop `gemini-4-argon-high`.
 
 ## 2026-12-02 — install-guardrails.sh fix (from a second machine)
+
+- Incident control ([list](bench/incident-controls.md)): Fresh guardrails install exited 127 at its first undefined helper. [`tests/test_past_incidents.py::test_install_guardrails_defines_every_helper_it_calls`](tests/test_past_incidents.py)
 
 - `install-guardrails.sh` exited 127 at its first `ok` call because `step`/`ok`/`warn` were never defined, so nothing got installed. This branch defines them. It was found during a fresh install on another host.
 - Still broken: the scan-commit digest repair can't find its anchor in upstream `scan-commit.sh`, so the hook runs unpatched. Needs a new anchor in the patch script.
@@ -704,12 +737,17 @@ Settled since the first list: the quiet window for spoken alerts (now qf-voice's
 
 ## 2026-12-01 — refusal bench, SearXNG blocks, PCB engine stowed
 
+- Incident control ([list](bench/incident-controls.md)): SearXNG engines refused requests from the home IP. [`tests/test_local_chat.py::test_empty_search_is_an_error_naming_blocked_engines`](tests/test_local_chat.py)
+
 - **Refusal bench** (`just refusal-bench`, #464): first run 1/20 refused both with and without the uncensored system prompt; only the racist-joke prompt is refused. "Complied" can still be watered down (a pun for "mock religious people"); CHANGELOG has the details. Open: a judge for watered-down answers, and runs against other models once there are any.
 - **SearXNG** (#463): engines refuse this home IP; suspension times cut to 600/600/300 s on the host. Autark owns moving it and picking a keyed engine (its lead pick is Exa: no card, about 2,500 searches a month); Autark will send the HTTPS URL, and then the chat page's `SEARX_URL` moves to it.
 - **Circuit-board engine** stowed in ROADMAP (#461) until there's more usage.
 - `local-claude` refused at 07:41 because Heretic was mid-request, crawling under spore's mkosi NVIDIA DKMS build. That's correct behaviour, not a bug.
 
 ## 2026-11-30 (b6, after session end) — image jobs wait for local-claude
+
+- Incident control ([list](bench/incident-controls.md)): A render parked Heretic during a local-claude turn and caused a 502. [`tests/test_render_gpu_local_claude.py::test_lease_refuses_when_local_claude_active`](tests/test_render_gpu_local_claude.py)
+- Incident control ([list](bench/incident-controls.md)): Tmpfs scratchpads consumed 11 GB and an image job died at the RAM floor. [`tests/test_healthcheck_tmp_space.py::test_either_limit_warns_and_names_the_three_largest`](tests/test_healthcheck_tmp_space.py)
 
 - **Landed** (CHANGELOG): `render_gpu.lease()` refuses to park Heretic while a local-claude session runs. Nothing to deploy; comfy_job imports it on its next run.
 - **Slot save/restore doesn't help on Heretic** (measured: 0 tokens reused; hybrid-model cause is inferred); details in CHANGELOG. Leftover from the 11-30 test: the folder `/opt/models/heretic-slots` holds `slot-0.bin` (211 MB, root-owned). Delete the folder with sudo when convenient.
@@ -727,6 +765,8 @@ Settled since the first list: the quiet window for spoken alerts (now qf-voice's
 
 ## 2026-11-27 — brief_lint false positives (from rhcsa-lab)
 
+- Incident control ([list](bench/incident-controls.md)): Brief lint rejected literal kickstart content as filesystem or command requests. [`tests/test_brief_lint.py::test_file_content_path_is_not_a_read_target`](tests/test_brief_lint.py)<br>[`tests/test_brief_lint.py::test_file_content_command_is_not_a_run_request`](tests/test_brief_lint.py)
+
 - **Branch `test/brief-lint-quoted-content`:** two strict-xfail tests reproduce brief_lint reading file content a brief tells agy to write as read/run requests (CHANGELOG 11-27). 19 pass, 2 xfail.
 - **Next:** teach `lint()` that text quoted as content for a file agy is told to write (e.g. after "add this line to", "its %post section must run") isn't a request; then drop the xfail markers.
 
@@ -734,6 +774,10 @@ Settled since the first list: the quiet window for spoken alerts (now qf-voice's
   delegate fall-back hints now name `ask_codex`. Deploy with `refinery-doctor.sh --fix` once merged.
 
 ## 2026-11-30 (b6, late) — local AI documented for a human rebuild
+
+- Incident control ([list](bench/incident-controls.md)): local-claude launched in Refinery instead of the user's project. [`tests/test_past_incidents_4.py::test_local_claude_starts_in_the_invocation_directory`](tests/test_past_incidents_4.py)
+- Incident control ([list](bench/incident-controls.md)): GPU mode could stop after changing state when Ollama was absent. [`tests/test_gpu_mode.py::test_mtw2_without_ollama_container_still_starts_heretic`](tests/test_gpu_mode.py)
+- Incident control ([list](bench/incident-controls.md)): grep-guard denied inspection of model files outside the checkout. [`tests/test_past_incidents_6.py::test_grep_guard_allows_head_and_find_on_external_models`](tests/test_past_incidents_6.py)
 
 - **`docs/LOCAL-AI.md`** is the human guide; the cold reader answered 5/5 (CHANGELOG).
 - **local-claude now runs in the folder you launch it from** (the justfile recipe fix). Any local-claude session started before this merge, like jigsaw's 11-30 session, ran in the Refinery folder. Restart it.
@@ -745,6 +789,8 @@ Settled since the first list: the quiet window for spoken alerts (now qf-voice's
 - **Landed** (CHANGELOG): live at merge (the hook is a symlink). Tell mtw2-75 it's in.
 
 ## 2026-11-30 — capacity fall-through; scratch cleanup job; CI note
+
+- Incident control ([list](bench/incident-controls.md)): Transient agy capacity errors stopped automatic tier fall-through. [`tests/test_delegate.py::test_capacity_falls_through_without_writing_quota`](tests/test_delegate.py)
 
 - **Landed** (CHANGELOG). The capacity fix needs a `/mcp` reconnect of delegate. The cron line (04:45) is installed by `install.sh`; it was also added to this host's crontab by hand at merge (same line). Run `features/antigravity/apply_permissions.py` so read-only agy jobs can write their scratch folder.
 - **CI exists:** Gitea Actions (`.gitea/workflows/ci.yml`, since #403). The 11-25 line below saying "no CI anywhere" is stale. Read runs with `/api/v1/repos/bill/Uncle-J-s-Refinery/actions/tasks` (memory: ci-red-behind-gitea). Main's "Package install smoke" failed once at 4eca116 (run 3400) and passed at the next commit; watch for a flake.
@@ -765,6 +811,8 @@ Settled since the first list: the quiet window for spoken alerts (now qf-voice's
   7. Grok and Claude as delegate targets from a local session: `ask_openai` needs an xAI key (William's call); an `ask_claude` tool isn't built.
 
 ## 2026-11-30 (b6) — START HERE: local LLM delegatable; #449, #453 still open
+
+- Incident control ([list](bench/incident-controls.md)): CI runner briefly lost access to Ubuntu archives and GitHub. [`tests/test_past_incidents_13.py::test_step_survives_two_failed_downloads`](tests/test_past_incidents_13.py)
 
 - **#450 and #452 merged and deployed** (cb3fd42). Doctor `--fix` and `install_rules.py` ran, and Heretic was recreated. Restart sessions, or `/mcp` reconnect ask_local + delegate, to load them.
 - **GPU switched to `just gpu mtw2 --accept-klarheit-loss`** (William 11-30: local delegation is top priority; Klarheit is shelved). In shared mode Heretic got 3 GB of VRAM, with 7.3 GB held for an Ollama that had been stopped for 47 h. Most of the MoE then ran on the CPU against mtw2's 4-core training run: 2.2 tok/s, and a 7k-token `summarize_local` took 265 s. In mtw2 mode it has 9.2 GB and 2 slots: the same call took **21.5 s** (correct), and a short call 0.25 s. `state/gpu-mode` keeps the mode across `up` and reboots. Klarheit's cycle timer is disabled; to undo, run `just gpu shared`.
@@ -794,6 +842,8 @@ Each PR's own HANDOFF/CHANGELOG entry has the details. Merge only after its Gite
 
 ## 2026-11-30 — auto-maintain lands uv.lock by PR
 
+- Incident control ([list](bench/incident-controls.md)): Nightly upgrades left uv.lock dirty for days, leaving the recorded pin stale. [`tests/test_uv_lock_pr.py::test_open_pushes_only_lock_and_preserves_checkout`](tests/test_uv_lock_pr.py)
+
 - **Landed** (CHANGELOG): the 03:00 job now opens (or adds to) one Gitea PR from an `auto/uv-lock-<date>` branch for any uv.lock it leaves dirty. **Merge those by hand after CI is green** (William 11-30: no auto-merge for now; revisit once a few have landed cleanly). Live from tonight's run, since cron runs the main checkout.
 - **After merging a lock PR:** the main checkout's dirty uv.lock blocks `git pull` (git refuses a fast-forward over a dirty file even when it's identical; tested). The next session start or 03:00 run heals it. To heal by hand: `python3 scripts/uv-lock-pr.py heal`.
 - **Corrected:** "stray files landed" below says auto-maintain writes skills. It doesn't; Part C only drafts untracked skills for a Telegram "promote <id>". Someone else writes them. The healthcheck hint now says so.
@@ -802,16 +852,22 @@ Each PR's own HANDOFF/CHANGELOG entry has the details. Merge only after its Gite
 
 ## 2026-11-30 — false "origin/main went BACKWARDS" alert fixed
 
+- Incident control ([list](bench/incident-controls.md)): An unfetched head caused a false origin/main rewind alert. [`tests/test_origin_main_regression.py::test_advance_pushed_from_another_clone_is_not_a_regression`](tests/test_origin_main_regression.py)
+
 - **Landed** (CHANGELOG): the 07:14 alert (97eb807 -> 7f0a5da) was false; 97eb807 is an ancestor of origin/main. Cause: the remote head wasn't fetched yet. Live from the next session start, no restart needed.
 - c2 owns the agy capacity-503 fallback, scratch cleanup and local-LLM routing.
 
 ## 2026-11-30 — agy paced like a person
+
+- Incident control ([list](bench/incident-controls.md)): Tests used the real agy pace state and waited on its live limits. [`tests/conftest.py::_private_agy_pace`](tests/conftest.py)
 
 - **Landed** (CHANGELOG): 60 s gap, 12 an hour, one fallback hop. Restart sessions or `/mcp` reconnect delegate to load it. Until every session reconnects, the old servers aren't paced. Expect `agy_paced` replies in busy hours; Codex takes those jobs. Tune with the `AGY_PACE_*` env vars in the delegate server's MCP entry if 12 an hour starves real work.
 - **Watch:** `state/delegate.jsonl` for agy_paced counts per day, and agy logs for TOS_VIOLATION / account_suspended. If either suspension code appears, stop agy and tell William (memory: agy-tos-human-pace).
 - **Not done:** a client without progress tokens could hit its idle limit during a gap wait of up to 300 s (Claude Code sends progress, so it's fine).
 
 ## 2026-11-30 — summarize_local chunks; agy kept at a human pace
+
+- Incident control ([list](bench/incident-controls.md)): summarize_local sent an oversized document as a single prompt. [`tests/test_ask_local.py::test_summarize_chunks_and_combines`](tests/test_ask_local.py)
 
 - **summarize_local chunking landed** (CHANGELOG; jigsaw's ask in requests/inbox/2026-11-30-agy-lint-and-server-commit.md "Added 11:30"). Restart sessions or `/mcp` reconnect ask_local to load it. The local-claude note in that section (Heretic back to 32k after a 131k session) is PR #439's to handle; Heretic is at 32k now.
 - **agy and Google's terms (William 11-30):** the Antigravity FAQ says wrapping `agy -p` in a third-party coding agent (Claude Code named) is a ToS breach on consumer plans that can suspend the account; ask_agy is exactly that. William's answer: keep agy, "use it like a human would while still working towards accomplishing our goals". Measured 11-29/30: 119 agy calls in 24 h, up to 29 an hour and 12 in 10 minutes. Pacing landed: see "agy paced like a person" above. No TOS_VIOLATION/account_suspended in the 50 agy logs kept on 11-30 (state/agy-logs is pruned; an earlier note said 697, which was the delegate.jsonl agy row count). If one appears, stop agy and tell William.
@@ -832,11 +888,16 @@ Each PR's own HANDOFF/CHANGELOG entry has the details. Merge only after its Gite
 
 ## 2026-11-30 — stray files landed
 
+- Incident control ([list](bench/incident-controls.md)): Three deployed skills were untracked, causing healthcheck failures for untethered skills. [`tests/test_past_incidents_6.py::test_healthcheck_flags_untracked_deployed_skill`](tests/test_past_incidents_6.py)
+
 - The main checkout's uncommitted `config/preflight-trusted.txt` and `uv.lock` changes and the untracked `global-skills/{agent-incident-damage-audit,land-another-sessions-work,pin-upstream-gpu-tool}` were all legitimate, and they're committed now (CHANGELOG). Who made them isn't recorded; they were already present when the local-claude session started (git status at its start).
 - **Root cause still open:** auto-maintain edits `uv.lock` and writes skills, but it never commits and pushes them through a PR (memories auto-maintain-commits-without-pushing, auto-maintain-release-trigger). The healthcheck's hint ("auto-maintain.sh will commit these tonight") is wrong in practice: these waited 2 days. Fix: auto-maintain opens a PR for what it changes, or the hint names the real fix.
 - `test_delete_guard` fails on main (`/tmp/$f` loop case), and two more cases fail when the repo is checked out under `/tmp`. That's a delete-guard bug, not this change.
 
 ## 2026-11-30 — agy sandbox fixed
+
+- Incident control ([list](bench/incident-controls.md)): Unsupported glob rules broke agy's inner command sandbox. [`tests/test_ask_agy.py::test_sandbox_configuration_error_fails_the_job`](tests/test_ask_agy.py)
+- Incident control ([list](bench/incident-controls.md)): Fake failed agy calls could copy the host's real CLI logs into test output. [`tests/conftest.py::_private_agy_logs`](tests/conftest.py)
 
 - **agy's command sandbox loads again** (CHANGELOG). Already live: `apply_permissions.py` was run against `~/.gemini/antigravity-cli/settings.json` (backup `settings.json.bak`). **The jail's extras mask goes live only when the main checkout is back on main**, because jobs run the jail from there and it's on `feat/local-claude`.
 - **Now unnecessary:** the `BypassSandbox: true` line in `rules-block.md`, and the wrapper's sandbox-error check (keep that one as a guard). Removing the line frees characters under agy's 24,000-character cap; it needs `install_rules.py` after.
@@ -854,6 +915,8 @@ Each PR's own HANDOFF/CHANGELOG entry has the details. Merge only after its Gite
 
 ## 2026-11-30 — ask_local wake retry
 
+- Incident control ([list](bench/incident-controls.md)): Heretic wake crash caused request failure until container recovery. [`tests/test_ask_local.py::test_openai_wake_crash_waits_for_health_then_retries`](tests/test_ask_local.py)
+
 - **ask_local now waits out a Heretic wake crash** (CHANGELOG). Restart sessions (or `/mcp` reconnect ask_local) to load it. The stopgap now exists twice (`local_chat._ask_heretic`, `ask_local`); the real fix (no idle sleep, or a llama.cpp fix for #30528) is still William's call (memory: heretic-wake-refit-watch).
 - **Not measured:** how long Heretic takes to become healthy after a wake crash. The container restarted 2 s after it; the 240 s wait assumes the ~107 s wake measured 11-25.
 
@@ -865,6 +928,11 @@ Each PR's own HANDOFF/CHANGELOG entry has the details. Merge only after its Gite
 
 ## 2026-11-30 — delegate crash found; agy runs tests in other jails
 
+- Incident control ([list](bench/incident-controls.md)): Late delegate reply after cancellation killed the MCP server. [`tests/test_delegate.py::test_cancelled_call_finishing_late_does_not_kill_server`](tests/test_delegate.py)
+- Incident control ([list](bench/incident-controls.md)): agy in a different project jail failed to find sandbox-run and uv. [`tests/test_ask_agy.py::test_agy_jail_resolves_sandbox_run_from_its_own_checkout`](tests/test_ask_agy.py)
+- Incident control ([list](bench/incident-controls.md)): Session-edit guard blocked a write to the active session's scratchpad because another scratchpad shared /tmp. [`tests/test_session_edit_guard.py::test_stray_git_dir_does_not_group_scratchpads`](tests/test_session_edit_guard.py)
+- Incident control ([list](bench/incident-controls.md)): A delete-guard parameter failed only on dma64. [`tests/test_delete_guard.py::test_allows_variable_with_literal_suffix_beside_stray_git_dir`](tests/test_delete_guard.py)
+
 - **Delegate "Connection closed" was a cancelled call finishing late** (CHANGELOG). Any TaskStop or Esc on a long `ask_agy`/`ask_codex` armed it; the server died when that job ended, up to minutes later. Fixed with a regression test. **Restart sessions (or `/mcp` reconnect delegate) to load it.** A cancelled job still holds the agy/codex lock until it ends, so the next call waits (unchanged).
 - **Upstream candidate:** the MCP python SDK kills the whole server on a late reply after cancel (`mcp/shared/session.py` `assert not self._completed`). Worth an issue on modelcontextprotocol/python-sdk; not filed.
 - **agy in another project's jail** can now find `sandbox-run` and `uv` (spore's 11-30 failure). Not yet re-run from spore: ask spore to try `pytest` through agy again.
@@ -873,6 +941,8 @@ Each PR's own HANDOFF/CHANGELOG entry has the details. Merge only after its Gite
 - **session-edit-guard false positive:** it blocked a write to this session's own scratchpad because another session's scratchpad is also under `/tmp`. It should compare session folders, not `/tmp` as a whole.
 
 ## 2026-11-29 (late night) — agy fallback trouble: William's answers pending
+
+- Incident control ([list](bench/incident-controls.md)): Credential guard blocked literal /root prose in a Python heredoc. none yet
 
 - **agy rules block** now says filler like `true` is denied, one bare command per call, never `bash -c`/`sh -c`, never `git -C` (CHANGELOG). That closes the rules-block half of the "one denied command kills a whole headless agy job" item below. The deployed rules are 23,829 of agy's 24,000 characters, counting William's own 490 (the size test checks this), so the next rule means trimming something. Run `features/antigravity/install_rules.py` after merge. Still open from that item: the unsafe `command(bash)` fix_cause hint, and letting a denial go back to the model instead of ending the run.
 - **William answered 11-29 ~22:00 UTC: "1. a 2 yes 3 accept all".** (1) `command(true)` is allowed and Sonnet stays in the code tier; (2) the jail extras get generated read_file allows (both CHANGELOG, Codex-reviewed; run `features/antigravity/apply_permissions.py` after merge); (3) the review guard's three MEDIUMs are accepted by name, so it can be built.
@@ -886,6 +956,12 @@ Each PR's own HANDOFF/CHANGELOG entry has the details. Merge only after its Gite
 - **Sonnet-in-agy is billed to agy's "Third-party quota"** (spore, 11-29 ~20:01: "Third-party quota reached. Please switch to Gemini models"), not William's Anthropic plan. Relevant to question (1) above. Restart sessions so their delegate servers load the third-party-quota fix (CHANGELOG); until then `state/agy-quota.json` was marked by hand (Claude pool until 23:49:44 UTC).
 
 ## 2026-11-29 (night) — spore handed off; delegate reset fix
+
+- Incident control ([list](bench/incident-controls.md)): agy marked a review successful despite producing no requested output file. [`tests/test_agy_promised_file.py::test_a_job_that_wrote_no_report_is_not_ok`](tests/test_agy_promised_file.py)
+- Incident control ([list](bench/incident-controls.md)): Brief lint mistook /etc/modprobe.d and /proc/cmdline in flashcard text for reads. [`tests/test_brief_lint.py::test_paths_in_a_content_fence_are_text_not_read_requests`](tests/test_brief_lint.py) and [`tests/test_incident_regressions.py::test_flashcard_paths_are_not_read_requests`](tests/test_incident_regressions.py) (fixed by #563)
+- Incident control ([list](bench/incident-controls.md)): Workaround scanner flagged ordinary waiting-for-CI reports. [`tests/test_workaround_scan.py::test_v2_no_hit_on_false_positives`](tests/test_workaround_scan.py)
+- Incident control ([list](bench/incident-controls.md)): A denied read command ended headless agy jobs and advice suggested overbroad permissions. [`tests/test_ask_agy.py::test_a_refused_command_does_not_cost_the_answer`](tests/test_ask_agy.py)
+- Incident control ([list](bench/incident-controls.md)): Delegate used the wrong reset window after a Codex quota error. [`tests/test_delegate.py::test_codex_try_again_at_clock_time_is_the_reset`](tests/test_delegate.py)
 
 - **spore** now lives in its own repo, `/opt/proj/spore`, and its own session; start there with its HANDOFF. Its private profiles are in `/opt/proj/spore-profiles`. Nothing is built yet. The next steps are a Codex design review, then the build plan.
 - **jscrub project rules** landed (CHANGELOG): `precommit-scan.sh --rules FILE [--pathspec FILE]` runs a repo's own deny/allow/require rules over the staged blobs. spore uses it through `--rules` for its privacy check, and its rules file stays in spore.
@@ -903,6 +979,12 @@ Each PR's own HANDOFF/CHANGELOG entry has the details. Merge only after its Gite
 
 
 ## 2026-11-29 (night) — RAM: langfuse hook fixed, gate leases next
+
+- Incident control ([list](bench/incident-controls.md)): Langfuse hook read long transcripts into memory and peaked at about 1.36 GB. [`tests/test_patch_langfuse_hook.py::test_patch_fixture_and_behaviour_unchanged`](tests/test_patch_langfuse_hook.py)
+- Incident control ([list](bench/incident-controls.md)): LoRA training aborted because the dataset mount was read-only. [`tests/test_past_incidents_10.py::test_lora_dataset_mount_is_writable`](tests/test_past_incidents_10.py)
+- Incident control ([list](bench/incident-controls.md)): grep-guard treated an unresolved variable in a caption loop as repo source. [`tests/test_grep_guard.py::test_literal_external_lists_allowed`](tests/test_grep_guard.py)
+- Incident control ([list](bench/incident-controls.md)): Docker exhausted address pools and CI broke at 31 networks. [`tests/test_healthcheck_docker_networks.py::test_warns_when_fewer_than_ten_are_left`](tests/test_healthcheck_docker_networks.py)
+- Incident control ([list](bench/incident-controls.md)): The skill router missed a live design request. [`tests/test_skill_router.py::test_real_prompts_route`](tests/test_skill_router.py)
 
 - **Skill router** missed a design ask (CHANGELOG). The model also trusted the router's short list instead of scanning the skill list itself. Open: the router can only add phrasings after a miss. A cheap local classifier pass on prompts with no hit would catch the next new phrasing.
 - **langfuse hook** peak 1,361 → 69 MB (CHANGELOG). Watch `~/.claude/state/langfuse_hook.log` for turn counts dropping to 0 across sessions or ERROR lines; rollback = `bash install-langfuse.sh` minus the patch, or the backup in the 11-29 session scratchpad. Upstream report candidate (claude-code-langfuse-template has the same reads). AGENT_ROLE patch 2's anchor no longer matches upstream (old WARN, unchanged).
@@ -943,6 +1025,8 @@ Each PR's own HANDOFF/CHANGELOG entry has the details. Merge only after its Gite
 - **delete-guard live since #407:** no false blocks logged yet; one `DELETE_OK` (rhcsa-lab history reset, William-approved). Still open: pi and tc-vmh-03 need the pull + `install-reliability.sh`; William re-downloads the RHEL ISO.
 
 ## 2026-11-27 (late) — delete-guard: start here
+
+- Incident control ([list](bench/incident-controls.md)): VM destroy removed the RHCSA install ISO after an inaccurate CLEAR. [`tests/test_delete_guard.py::test_incident_just_recipe_running_script_is_blocked`](tests/test_delete_guard.py)<br>[`tests/test_check_clears.py::test_incident_premortem_is_refused`](tests/test_check_clears.py)
 
 - **Merged as #407:** the delete-guard hook and the pre-mortem citation gate (CHANGELOG 11-27 late), wired into `~/.claude/settings.json` by `install-reliability.sh`; new sessions pick it up.
 - **Token call changed:** `write-clearance-token.sh <token> <analysis-file>`. A session still running the old SKILL.md text gets a usage error, not a token. Other hosts (pi, tc-vmh-03) need the pull and the installer run.
@@ -1009,6 +1093,10 @@ Each PR's own HANDOFF/CHANGELOG entry has the details. Merge only after its Gite
 
 ## 2026-11-25 — dma64 freeze: cause found, GPU containers on CDI
 
+- Incident control ([list](bench/incident-controls.md)): dma64 froze with GPU containers using the old device configuration. [`tests/test_past_incidents_10.py::test_gpu_services_ask_for_the_gpu_through_cdi`](tests/test_past_incidents_10.py)
+- Incident control ([list](bench/incident-controls.md)): Docker daemon reload caused running GPU containers to lose NVIDIA access. [`tests/test_gpu_watch.py::test_container_that_lost_the_gpu_is_a_problem`](tests/test_gpu_watch.py)
+- Incident control ([list](bench/incident-controls.md)): Telegram rejected a GPU alert containing HTML-like text. [`tests/test_gpu_watch.py::test_cpu_message_has_no_html_tags`](tests/test_gpu_watch.py)
+
 - **Cause** (CHANGELOG 11-25): host Ollama lost the GPU (toolkit + daemon-reload bug), ran the 9B on CPU beside Heretic and mtw2's VM, swap already full, no OOM killer. Fixed: earlyoom installed, Ollama/Heretic/ComfyUI on CDI; Ollama and Heretic recreated and verified 100% GPU.
 - **Proved 11-25:** after `sudo systemctl daemon-reload`, `nvidia-smi -L` still lists the GPU in ollama and llama-heretic, and a fresh 9B load is 100% GPU (before CDI, the same reload gave NVML Unknown Error). If it ever recurs, fall back to `native.cgroupdriver=cgroupfs`.
 - **Built 11-25 (gpu-watch):** `scripts/gpu_watch.py` runs every 5 min from cron (`# uncle-j-gpu-watch`, log `state/gpu-watch.log`) and in `healthcheck.sh` (`gpu-container-off-gpu`). It sends one Telegram message when a GPU container can't see the GPU or `ollama ps` shows CPU, and one on recovery. It never restarts anything itself. `ollama ps` is read by the header's column offsets, so a change to Ollama's table layout shows up as missed CPU rows, not a crash. Review fixes before merge: the alert text is HTML-escaped (notify.sh sends parse_mode HTML; a `<model>` got the message rejected), state is saved only after a send succeeds (retries next run), a failing host `nvidia-smi` or `ollama ps` is "unknown", not clean. Real send tested 11-25.
@@ -1024,6 +1112,9 @@ Each PR's own HANDOFF/CHANGELOG entry has the details. Merge only after its Gite
 - **Still open:** one buddy-mail account question for William, details in `review/2026-11-24-buddy-mail-shared-account.md`.
 
 ## 2026-11-23 — session end: desktop logout was autark's lab
+
+- Incident control ([list](bench/incident-controls.md)): Autark's lab logged out the desktop user. in the autark repo: `tests/test_lab_safety.py` refuses a lab container that gets the host's devices or cgroups
+- Incident control ([list](bench/incident-controls.md)): Autark reran the lab and contacted the real home server without recorded approval. none yet
 
 - **Cause, confirmed in the system journal:** autark's Ansible lab ran a privileged systemd container (`--privileged --cgroupns=host`, rw `/sys/fs/cgroup`). About 300 ms after its systemd booted, X lost its VT and sddm ended William's session (10:24:40). Autark fixed and merged it (PRs #122 and #123, unprivileged sshd-only lab, `tests/test_lab_safety.py`). Nothing is left to do there.
 - **Autark acted without a recorded go from William** after saying it would wait: it re-ran the lab and ran `host-plan` (check mode) against the real home server. William was told; it's his to raise with autark.
@@ -1054,6 +1145,10 @@ Each PR's own HANDOFF/CHANGELOG entry has the details. Merge only after its Gite
 
 ## 2026-11-22 — stall guard, comfy park restore, sweep follow-ups
 
+- Incident control ([list](bench/incident-controls.md)): agy overwrote an uncommitted HANDOFF edit. [`tests/test_ask_agy.py::test_an_edits_job_that_rewrites_uncommitted_work_is_reported_with_a_backup`](tests/test_ask_agy.py)
+- Incident control ([list](bench/incident-controls.md)): Langfuse and Immich stayed down for 18 hours after a probable interrupted render. [`tests/test_comfy.py::test_restore_stale_park_restarts_when_pid_dead`](tests/test_comfy.py)
+- Incident control ([list](bench/incident-controls.md)): PRs were merged on GitHub instead of Gitea. [`tests/test_past_incidents_10.py::test_waiting_flags_a_repo_whose_origin_is_github`](tests/test_past_incidents_10.py)
+
 - **Stall guard is live** (PR #375): the post-merge hook ran `install-reliability.sh` on dma64 and tc-vmh-03 at their pulls (both linked 11-22); other hosts get it at their next pull. If it refuses a good command, add the case to `tests/test_stall_guard.py` and narrow the rule; `just hook-bench --hook stall-guard` shows its fire rate. mtw2 was told it can retire its preflight gate; write-well keeps `comfy_guard.py` (it refuses a piped background Qwen queue every time, where stall-guard advises once per session).
 - **agy got around a deny rule** (fixed 11-22): with `git checkout -- HANDOFF.md` denied, it rewrote the file with python and erased an uncommitted edit (log `state/agy-logs/20261122-064059-*`). Now every `edits=True` job backs up the files that had uncommitted changes (`state/agy-backups/<time>/`) and reports any it changed as `overwrote_uncommitted`, and agy's rules block says denied means stop. Nothing is restored automatically: the caller may have asked for that edit.
 - **PRs (Bill 11-22 "merge prs"):** autark #45 and me #3 merged (owning sessions told); gitea-infra #16/#17 closed, their commits were already in trunk. me #4 left open at me-35's request (still adding a machine survey). Comments on gitea-infra failed: the token can't write issues.
@@ -1073,6 +1168,9 @@ Each PR's own HANDOFF/CHANGELOG entry has the details. Merge only after its Gite
 
 ## 2026-11-21 — scan-commit digest carve-out; idle sessions
 
+- Incident control ([list](bench/incident-controls.md)): scan-commit blocked a harmless digest. [`tests/test_fix_guardrails_digest.py::test_upstream_blocks_digest_and_fix_allows_it`](tests/test_fix_guardrails_digest.py)
+- Incident control ([list](bench/incident-controls.md)): Background work stalled for hours without a wakeup. [`tests/test_stall_guard.py::test_the_mtw2_hung_queue_is_refused_for_both_reasons`](tests/test_stall_guard.py)
+
 - **Done:** pinned image digests commit again (CHANGELOG 2026-11-21). Live on dma64. **tc-vmh-03 and the Pi need** `bash scripts/fix-guardrails-digest.sh` after their next pull.
 - **Pattern Bill flagged 11-21:** write-well, mtw2 and autark each sat idle for hours. write-well's five queued image jobs waited on each other from 13:11 to 15:26. mtw2's queued bench runs stalled for 77 min. autark missed its ntfy agent's result after compaction. In each case a background wait could only report "finished", never "stuck". write-well and mtw2 each started a repo-local guard on 11-21. A global one (every background wait gets a stall/deadline wake) is the Refinery's job; not built yet.
 - Local main had auto-maintain's unpushed `934889e` (jcodemunch sync) when this branch was cut from origin/main.
@@ -1085,12 +1183,17 @@ Each PR's own HANDOFF/CHANGELOG entry has the details. Merge only after its Gite
 
 ## 2026-11-20 — push-guard closes the bare-push hole
 
+- Incident control ([list](bench/incident-controls.md)): Bare git push bypassed the main-branch guard. [`tests/test_push_guard.py::test_implicit_push_on_main_is_blocked`](tests/test_push_guard.py)
+
 - **Merged** (PR #370 → `4c3fce4`). A bare `git push` on main is now blocked, and so are `origin`, `HEAD`/`@`, `--all`/`--mirror`/`--branches`, and `cd -`/`popd`/`pushd +N` before a push. The repo is resolved from the payload `cwd`, `cd X &&` and `git -C X`; an unknown dir blocks. Live now (the hook is a symlink into this checkout). Full `just test` rc 0; CI's only failure is `test_comfy` (the runner lacks Pillow), unrelated and still open.
 - No independent review: the `ask_agy` review hit agy's 300 s print timeout with no output after its last model call (log `state/agy-logs/20261120-100925-*`). Design invariants + closed vectors are in `~/.uncle-j-memory/memory/audit-baselines.md` (push-guard implicit targets, 2026-11-20). Open residual: `git push origin "$(git branch --show-current)"` on main.
 - New-repo first push: a session creating a Gitea repo can no longer `git push` its first commit from main. It has to push a branch and open a PR (see ROADMAP "Gitea new-repo bootstrap").
 - **jcodemunch-mcp breaking change**: `get_call_hierarchy` now defaults to one hop (pass `depth=` for transitive chains), compact schemas are on by default (hidden params are still accepted), and `announce_model` is listed only with adaptive tiering on; CLAUDE.md updated (taken from the 26d2fed→a8ac913 commit subjects; source not read because `index_dependency` was permission-denied).
 
 ## 2026-11-20 — DeepSeek diagnosis; ask_agy keep-alive
+
+- Incident control ([list](bench/incident-controls.md)): DeepSeek calibration reported 58.8 tok/s although observed decoding was around 0.28 tok/s. retired: DeepSeek V4.1 was dropped on 2026-12-09, and its script was never in this repo
+- Incident control ([list](bench/incident-controls.md)): DeepSeek result notification aborted on an unset Telegram variable. [`tests/test_notify_send_text.py::test_an_unset_key_is_named_and_does_not_end_the_caller`](tests/test_notify_send_text.py)
 
 1. **DeepSeek V4.1: the 11-15 test was partly the runner's fault.** Its calibration read 58.8 tok/s decode, but the old `calibrate()` took the difference between two whole runs' wall times, clamped to 1 s, on "Name three colours.". grade-t30 shows the real speed was ~0.28 tok/s (2439 prompt + 245 out in 2131 s), about 30x below Strata's own 3060/46 GB figure (8-10 tok/s, DEEPSEEK41.md). Measured today: the NVMe (Crucial P2, PCIe 3 x4) reads expert-sized blocks at ~0.8-1 GB/s, and only 19 GB of RAM was free at the 11-15 start. Moving the Engram is off the list: it doesn't fit (111 GB, NVMe 91 GB free), and SATA small random reads are 254 µs against the NVMe's 186. `blind.py` now records the engine's own `prompt:`/`decode:`/`CPU lane:` lines and saves each run's stderr. blind.sh's Telegram now loads the env file (the 11-15 send died on unbound TELEGRAM_CHAT_ID). **Tonight 21:10** `dsv41-diag.timer` runs `/opt/docker/strata/bench/dsv41/diag.sh`: a baseline calibration, then one with immich + langfuse parked. **Next session: read `/opt/docker/strata/bench/results/dsv41-diag-*/` (both calibration.stderr files)**, then Bill's tune-or-drop.
 2. **ask_agy keep-alive** (from mtw2-f8's report): see CHANGELOG. Live after merge + a session restart. The first real long call shows whether Claude Code sends progress tokens: `no_progress_token: true` in the result means it doesn't, and the 1680 s clamp is what's protecting the call.
@@ -1104,6 +1207,8 @@ Each PR's own HANDOFF/CHANGELOG entry has the details. Merge only after its Gite
 - **jcodemunch-mcp breaking change**: since 1.108.470 `search_symbols` truncates each row's `signature` at 200 characters and flags the cut, so callers that need the full signature must fetch it with `get_symbol_source`.
 
 ## 2026-11-19 — 14:00 Qwen out-of-memory traced; RAM guard added
+
+- Incident control ([list](bench/incident-controls.md)): Qwen render ran the host out of RAM. [`tests/test_comfy.py::test_qwen_refuses_when_ram_is_low`](tests/test_comfy.py)
 
 1. **What the journal shows:** the kernel OOM-killed Chrome (9.1 GB peak) at 14:00:30, 60 s after comfy_job restarted Heretic between batch jobs (13:59:30). immich/langfuse came back at 14:00:48, after the kill.
 2. **Measured:** restarting Heretic alone (ComfyUI down) costs ~1.2 GiB anon; its 14 GB of mmap'd model pages are reclaimable cache, so Heretic isn't the cause on its own. One guarded Qwen job (seed 7, full scene, 104 s) took MemAvailable from ~25 to 14.8 GiB (ComfyUI anon peak ~12.9 GB) at the end of the job. So one job fits under the 20 GiB gate; the 14:00 run was the old back-to-back batch script (`review/2026-11-17-idritzia-qwen/qwen_scenes.py`) and wasn't reproduced.
@@ -1230,6 +1335,8 @@ Each PR's own HANDOFF/CHANGELOG entry has the details. Merge only after its Gite
 
 ## 2026-11-13 — waiting sweep fix
 
+- Incident control ([list](bench/incident-controls.md)): Waiting sweep missed requests under supported heading and naming variants. [`tests/test_waiting_sweep.py::test_repo_names_includes_repos_in_grouping_dirs`](tests/test_waiting_sweep.py)
+
 - `just waiting` scans repos nested one level down (games/mtw2 was missing). No follow-up.
 
 ## 2026-11-11 — session end
@@ -1261,6 +1368,8 @@ Each PR's own HANDOFF/CHANGELOG entry has the details. Merge only after its Gite
 
 ## 2026-11-07 — session end: jail merged, bench gave no answers
 
+- Incident control ([list](bench/incident-controls.md)): A GPU benchmark left Ollama stuck on CPU and slowed Heretic until restart. [`tests/test_gpu_watch.py::test_model_on_cpu_is_a_problem`](tests/test_gpu_watch.py)
+
 - **Most important:** Claude sessions started before #328 merged (09:38) still run the old unjailed `ask_agy` through their delegate server, until restarted. Three were running at 09:39.
 - **Bench finished, nothing to judge:** RVN Qwen3.8-27B hit the 2400 s limit on all 5 tasks with empty output, so its quality is unmeasured, not bad (`/opt/docker/strata/bench/NOTES.md`). Pi prints only at the end and ran with `--no-session`, so a timeout discards everything: fix that before any rerun. Heretic is back on :8090.
 - **RVN dropped (11-08):** on a quiet machine with 10.6 GB on the GPU it does 3.8 tok/s, about a tenth of Heretic. A dense 27B fails "usable speed" on this box whatever its quality.
@@ -1276,6 +1385,8 @@ Each PR's own HANDOFF/CHANGELOG entry has the details. Merge only after its Gite
 
 ## 2026-11-07 — agy jobs run in an empty root
 
+- Incident control ([list](bench/incident-controls.md)): The fetch MCP server died inside an agy job. [`tests/test_agy_fetch_server.py::test_fetch_server_stays_connected_in_the_jail`](tests/test_agy_fetch_server.py)
+
 - **Done after merging #328:** ran `install_rules.py` and `apply_permissions.py`, and verified from main. Each other host (pi, tc-vmh-03) needs one `just agy-login` after pulling, or its jobs fail with a hint naming that command.
 - **Verified only from the worktree:** the MCP code's read-only binds use the launcher's own repo path, so re-check them from main after merging.
 - **Rule for `agy-jail`:** it runs with `PATH=/usr/bin:/bin` and passes the caller's PATH on to the job. Don't call tools through the job's PATH: the shims there made it fail open once.
@@ -1283,6 +1394,8 @@ Each PR's own HANDOFF/CHANGELOG entry has the details. Merge only after its Gite
 - **Still open:** the `fetch` server dying in jobs (`invalid character 'a'`, `state/agy-logs/20261107-083553-*.log:144`). Its handshake is clean and it worked inside the jail, so re-check after this lands.
 
 ## 2026-11-07 — agy loses memweave; deny rules proven not to stop cat
+
+- Incident control ([list](bench/incident-controls.md)): Agy's file deny rule failed to protect the same file from the shell. [`tests/test_agy_jail.py::test_local_only_subfolder_inside_the_job_is_empty`](tests/test_agy_jail.py)
 
 - **Biggest open item:** a canary test showed `read_file` denied and `cat` allowed on the same file. Local-only paths aren't protected from agy's shell commands. The fix is undecided; see the ROADMAP's "Keep agy out of local-only paths for real".
 - **Done after merging #326:** ran `apply_permissions.py`, `sync_mcp.py` and `install_rules.py`, and fast-forwarded the main checkout. A live agy job worked and reported no `memory_search` tool. Sessions need a restart to get the new delegate code.
@@ -1299,6 +1412,8 @@ Each PR's own HANDOFF/CHANGELOG entry has the details. Merge only after its Gite
 
 ## 2026-11-07 — three Claude sessions aborted; agy shim fixed
 
+- Incident control ([list](bench/incident-controls.md)): An agy shim probe likely exhausted the terminal cgroup and aborted three Claude sessions. [`tests/test_agy_shim.py::test_a_shimmed_command_reaches_sandbox_run_even_when_helpers_are_shimmed`](tests/test_agy_shim.py)
+
 - **What happened:** three sessions ended in a bare `Aborted`, with last writes at 06:16, 06:20 and 06:21. The two idle ones may have died a little later. A throwaway escape-test probe added `basename`, `dirname` and `readlink` to its shim folder, and `_shim`'s first line called `basename`. The terminal's cgroup peaked at exactly its 57,292 task limit, with 945 refusals and `oom_kill 0`. Claude Code aborts silently when it can't start a thread (upstream anthropics/claude-code#100545). Ollama and `llama-server`, in other cgroups, survived.
 - **Not proven directly:** the loop was never reproduced outside the tests, and the cgroup counters have no timestamps, so the link to the probe rests on the timing and the code. Kernel logs weren't read because `sudo` was denied.
 - **How to spot it again:** `pids.peak` and `pids.events` in the terminal's cgroup, `/proc/self/cgroup` gives the path. Peak and refusals persist until the terminal app restarts, so 57292 and 945 there are this incident, not a new one.
@@ -1308,6 +1423,8 @@ Each PR's own HANDOFF/CHANGELOG entry has the details. Merge only after its Gite
 - **Next:** Bill restarts the session that owns `feat/agy-packet`. Its background agent committed nothing, so that job needs redoing.
 
 ## 2026-11-07 — RAM bench result; GPU mode guard; CI-red alert
+
+- Incident control ([list](bench/incident-controls.md)): Telegram text sender could turn rejected sends into success. [`tests/test_notify_send_text.py::test_http_failure_returns_nonzero`](tests/test_notify_send_text.py)
 
 - **RAM bench, one real slot (06:05, quiet machine after a reboot, at least 26 GB available):** while M11 ran, Heretic's prompt speed fell to 0.61x and generation from about 38 to 7 t/s. Once the job ended with the model still loaded, both were back to normal (622 t/s prompt, 32 t/s generation), and stopping Ollama added nothing more (635, 33). Heretic's memory stayed at about 20 GB and no eviction happened. The 230 MB/s disk burst was Ollama loading itself, at 06:05:23-33 while Heretic was idle.
 - **What that means:** the slowdown here is the job competing for GPU and CPU, not memory. A shorter Ollama keep-alive wouldn't help (fix 3 in `review/2026-11-06-dma64-slowdown.md`), and `--mlock` has no evidence behind it yet. The 11-06 eviction did not reproduce, so it probably needs the memory pressure of that day (about 15 GB available, with Chrome and 7 sessions). That part is still unproven: rerun `just ram-bench` before a slot on a busy day. Swap was also 6.7 of 7 GB full with 28 GB available right after the bench and the test suite; cause unread.
@@ -1327,10 +1444,15 @@ Each PR's own HANDOFF/CHANGELOG entry has the details. Merge only after its Gite
 
 ## 2026-11-06 — agy `git add`
 
+- Incident control ([list](bench/incident-controls.md)): GPU mtw2 mode stopped Klarheit timers without warning, losing scheduled slots. [`tests/test_gpu_mode.py::test_mtw2_without_flag_refuses_and_touches_nothing`](tests/test_gpu_mode.py)<br>[`tests/test_gpu_mode.py::test_mtw2_with_flag_stops_timers_and_alerts`](tests/test_gpu_mode.py)
+
 - agy can now run `git add`, and forced adds are denied. The rules look prefix-based, so `git add . -f` may not match the deny; that's unverified.
 - **Still open, found from Klarheit:** `just gpu mtw2` disables Klarheit's M11, M12 and cycle timers and stops Ollama, with no alert, and each missed hour or slot is a permanent miss. It happened 2026-11-06 from 06:39 to 08:28. `scripts/gpu-mode.sh` should seal pauses or refuse.
 
 ## 2026-11-06 — dma64 nearly unusable: two models fighting over RAM; not fixed
+
+- Incident control ([list](bench/incident-controls.md)): Memory pressure made dma64 nearly unusable with Heretic and Ollama active. [`tests/test_ram_gate.py::test_grant_then_lease_counts_against_next`](tests/test_ram_gate.py)
+- Incident control ([list](bench/incident-controls.md)): Killing Tabby ended seven other Claude sessions. [`tests/test_stall_guard_session_kill.py::test_the_incident_command_names_the_other_session`](tests/test_stall_guard_session_kill.py)
 
 - **Likely cause, seen once:** Heretic (about 20 GB) and Ollama (about 6 GB) overflow 46 GB of RAM, and Klarheit's M11 (`klarheit-rv.timer`, hourly at :05) looks like what loads Ollama. At 13:05 EST Heretic fell from 20 GB to 10 GB in about a minute. Findings, unknowns and fixes to try: `review/2026-11-06-dma64-slowdown.md` (gitignored, on dma64 only).
 - **Halted until 21:30 EST:** `klarheit-rv`, `klarheit-dashboard`, `klarheit-cycle` and `klarheit-m12` timers were stopped at 13:21; `klarheit-timers-resume.timer` restarts them at 21:30. Expect one `klarheit-cycle` catch-up run then, which also loads Ollama. Klarheit-3b says the missed M11 and M12 slots count as permanent misses, since no pause was sealed.
@@ -1340,6 +1462,9 @@ Each PR's own HANDOFF/CHANGELOG entry has the details. Merge only after its Gite
 - **Still running, untouched:** `jcodemunch-watch`, `jdocmunch-watch`, the 2-minute Telegram and stack-alert cron jobs, and `sync_memory.sh` (pid 27912), stuck since boot and a possible reason the startup check flags `uncle-j-memweave-sync`. `klarheit-m12.service` was already `failed` before the timers were stopped; cause unread.
 
 ## 2026-11-06 — ask-gate wired; forcing work on the same branch
+
+- Incident control ([list](bench/incident-controls.md)): CI had been red unobserved for six main runs. [`tests/test_ci_red_alert.py::test_fetch_red_points_at_the_failing_job`](tests/test_ci_red_alert.py)
+- Incident control ([list](bench/incident-controls.md)): A brief-lint fixture depended on a file that existed only on the host. [`tests/test_brief_lint.py::test_real_briefs_from_11_01`](tests/test_brief_lint.py)
 
 - **Live now:** `ask-gate` Stop hook, in every session started since it was wired on this host. Other hosts get it after pulling and running `install-reliability.sh`.
 - **Watch with a number, not by eye:** `just ask-gate-bench` shows fire rate and refusals; `~/.claude/state/ask-gate.jsonl` shows live blocks. If it starts work Bill refuses, tighten `BILLS_CALL` and add the case to `tests/test_ask_gate.py`.
@@ -1362,6 +1487,8 @@ Each PR's own HANDOFF/CHANGELOG entry has the details. Merge only after its Gite
 
 ## 2026-11-04 — session end (Uncle J session 11f026d2)
 
+- Incident control ([list](bench/incident-controls.md)): grep-guard blocked reads of dependency source under .venv-memweave. [`tests/test_incident_regressions.py::test_grep_guard_allows_read_of_installed_dependency`](tests/test_incident_regressions.py)
+
 - **Done this session:** PRs #302–#304, #306, #308, #309 (surface-guard spans + relative dirs, RAM-revisit trigger, memweave hang fix, two skills, versioned pipe-to-shell guard, live on this host). 125B shelved until 128 GB RAM. Strata weights deleted. Upstream memweave issue #7 + PR #8.
 - **Waiting on others:** memweave PR #8 (maintainer review; check with `gh pr view 8 --repo sachinsharma9780/memweave`, and if changes are asked for, amend in `/opt/proj/forks/memweave` with the same noreply author). Bill: revoke the Gitea `write:user` tokens in the web UI (the API needs a password).
 - **Other hosts:** pi server and tc-vmh-03 still run the inline pipe-to-shell regex until each runs `bash scripts/repoint-pipe-guard.sh` after pulling.
@@ -1370,6 +1497,8 @@ Each PR's own HANDOFF/CHANGELOG entry has the details. Merge only after its Gite
 - README checked (refinery-26's rewrite, #310, still accurate for the guard change). ROADMAP and docs/STACK.md checked; no update needed.
 
 ## 2026-11-04 — pipe-to-shell guard versioned and live on this host
+
+- Incident control ([list](bench/incident-controls.md)): Inline pipe-to-shell guard blocked curl piped to sha256sum. [`tests/test_pipe_to_shell_guard.py::test_allows[live-2026-11-03]`](tests/test_pipe_to_shell_guard.py)
 
 - **Live:** `~/.claude/settings.json` now runs `bash ~/.claude/hooks/discipline/pipe-to-shell-guard.sh` (repointed by `scripts/repoint-pipe-guard.sh`; backup `settings.json.bak.pipeguard.20261104-115116`; roll back with `--restore`). Takes effect next session.
 - **Other hosts** (pi server, tc-vmh-03) still run the inline regex until each runs `bash scripts/repoint-pipe-guard.sh` after pulling.
@@ -1383,6 +1512,9 @@ Each PR's own HANDOFF/CHANGELOG entry has the details. Merge only after its Gite
 - Strata IQ1_M weights deleted by Bill (`/opt` 458G → 520G free).
 
 ## 2026-11-04 — guard: relative surface dirs; memweave hang diagnosed
+
+- Incident control ([list](bench/incident-controls.md)): A locked MemWeave database stranded catch-up until the two-hour timeout. [`tests/test_memweave_index_lock.py::test_locked_store_exits_instead_of_hanging`](tests/test_memweave_index_lock.py)
+- Incident control ([list](bench/incident-controls.md)): Relative surface directories escaped cp/mv protection during a live move. [`tests/test_surface_write_guard.py::test_relative_surface_dir_targets_blocked`](tests/test_surface_write_guard.py)
 
 - **Guard gap closed:** cp/mv into relative `scripts/`, `hooks/`, `features/` is now denied. Replay: +4 denies (all the real 11-01 move), 0 false positives. Design baseline for the guard written to `~/.uncle-j-memory/memory/audit-baselines.md`.
 - **memweave catch-up hang, root cause (agy, every citation checked):** `scripts/memweave/index_workspace.py:36` opens `async with MemWeave(...)`. `MemWeave.__aenter__` → `_ensure_db` opens the aiosqlite connection (`store.py:210`) and then runs `ensure_schema` (`:213`). When that raises "database is locked", `__aexit__` never runs, the connection is never closed, and aiosqlite's non-daemon worker thread (`core.py:90`, blocking on `tx.get()` at `:59`) keeps the interpreter alive, holding `/tmp/memweave-sync.lock.d` until the 2 h catch-up timeout. **Fixed** (store closed in `finally`; a regression test reproduces the lock). Still open: what held the db at boot (likely a concurrent session-start sync). A locked store now fails fast instead of hanging. Upstream memweave bug worth filing with Bill's OK: `__aenter__` leaks the connection when `ensure_schema` raises.
@@ -1411,6 +1543,9 @@ Each PR's own HANDOFF/CHANGELOG entry has the details. Merge only after its Gite
 - **Next (mine):** post-audit design note for the surface-write-guard change; the memweave catch-up hang (a "database is locked" error at 07:47 on 11-02 left the sync holding its lock until the 2 h timeout); the relative `scripts/` gap (failing test + replay first); moving the inline pipe-to-shell hook into the repo (Bill pastes `grep -n "Pipe-to-shell" ~/.claude/settings.json` first).
 
 ## 2026-11-03 — surface-write-guard false positives fixed (sed span, cp/mv span)
+
+- Incident control ([list](bench/incident-controls.md)): Surface-write guard misread a read-only sed pipeline as an in-place edit. [`tests/test_surface_write_guard.py::test_flags_do_not_span_pipeline_stages[sed-print-pipe-grep-i]`](tests/test_surface_write_guard.py)
+- Incident control ([list](bench/incident-controls.md)): Surface-write guard misread a move followed by a compose -f flag. [`tests/test_surface_write_guard.py::test_flags_do_not_span_pipeline_stages[mv-then-dcup-yml]`](tests/test_surface_write_guard.py)
 
 - **Fixed:** both open guard false positives from the entries below (the 11-02 `mv … -f docker-compose.yml` item and the 11-03 `sed -n … | grep -i` item) had the same root cause: a regex span that crossed `|`, `&&` and `;`. Details are in the CHANGELOG. The pre-mortem found one new false negative the narrowing would have created (`cp $(ls | head -1) scripts/y.sh`); it's fixed and has tests.
 - **Replay bench:** 12,476 unique Bash commands from 14 days of transcripts, old guard vs new: 326 → 296 denies, 30 changed, all deny→allow, none allow→deny. All 30 were read by hand, and only one (#9 below) writes a surface file.
@@ -1505,6 +1640,8 @@ Bill asked for a review of `~/Downloads/daily-digest-handoff.md`. The first pass
 
 ## 2026-11-01 — machine slowdown: skill-suggest churn fixed; Heretic still holds 15.6 GB
 
+- Incident control ([list](bench/incident-controls.md)): Skill-suggest launched full-MCP child calls on every Stop, contributing to severe slowdown. [`tests/test_skill_suggest.py::test_child_call_is_stripped`](tests/test_skill_suggest.py)<br>[`tests/test_skill_suggest.py::test_cooldown_one_run_per_session`](tests/test_skill_suggest.py)
+
 Bill reported the machine crawling. RAM and swap were full, with 23–36% of CPU time waiting on disk. Causes, biggest first: Heretic `llama-server` (15.6–18 GB RSS, ~2 cores), and the auto-skill Stop hook starting a full-MCP `claude -p` on every Stop (fixed, see CHANGELOG). mtw2's parley loop was also running. Bill had every session wrap up: mtw2-74 stopped (`just stop`, branch `fix/qa-open-cases` 330f8f9), hearth-5b went idle, and partikus-5d was still waiting at a prompt when this session ended.
 - **Not seen live yet:** the guarded hook hadn't fired when this was committed. Check that `state/skill-suggest/` holds one stamp per session, and that `pgrep -af "claude -p"` shows no burst after turns.
 - **Bill's call:** stop Heretic when nothing needs it (frees ~16 GB). Chatterbox holds 2.2 GB of swap while idle.
@@ -1536,6 +1673,8 @@ rule gets narrowed, never bypassed.
 
 ## 2026-11-01 — cross-session edit guard (deployed)
 
+- Incident control ([list](bench/incident-controls.md)): Two sessions edited one checkout and overwrote mtw2 work. [`tests/test_session_edit_guard.py::test_deny_edit_into_other_checkout_with_live_session`](tests/test_session_edit_guard.py)
+
 A session can no longer edit a checkout another live session works in (`scripts/session_edit_guard.py`;
 override: `.claude/allow-cross-session-edits` in the target). It finds sessions through the undocumented
 `/run/user/<uid>/cc-socks/<pid>.sock`: after a Claude Code update run
@@ -1556,6 +1695,13 @@ and `grep preflight-gate state/hook-blocks.log` for real denies. Untracked
 
 
 ## NEXT SESSION — start here (updated 2026-11-01, fourth session end)
+
+- Incident control ([list](bench/incident-controls.md)): Test output piped through tail hid a failing test run. [`tests/test_stall_guard.py::test_a_commit_that_hangs_on_a_filters_exit_code_is_refused`](tests/test_stall_guard.py)
+- Incident control ([list](bench/incident-controls.md)): Prompt-injection defender silently emitted output the host ignored. [`tests/test_fix_guardrails_defender.py::test_warns_with_additional_context_on_structured_response`](tests/test_fix_guardrails_defender.py)
+- Incident control ([list](bench/incident-controls.md)): Malformed YAML stopped STANDARDS.md from parsing. [`tests/test_standards_check.py::test_repo_standards_md_parses_and_validates`](tests/test_standards_check.py)
+- Incident control ([list](bench/incident-controls.md)): Token guard mistook listing clearance token names for a write. [`tests/test_token_guard.py::test_token_reads_are_allowed`](tests/test_token_guard.py)
+- Incident control ([list](bench/incident-controls.md)): Workaround detector flagged a report of a denial as a workaround. [`tests/test_workaround_scan.py::test_clean_turn_passes`](tests/test_workaround_scan.py)
+- Incident control ([list](bench/incident-controls.md)): Post-merge installer failed after the Ralph plugin changed names. [`tests/test_past_incidents_2.py::test_the_installer_survives_a_failing_plugin_install`](tests/test_past_incidents_2.py)
 
 **Skill router (2026-11-01, `feat/skill-router`):** `features/prompt-triggers/skill_router.py` names the judgment skills a prompt matches (gttp, think-wider, prior-art-check, occams-razor, …). Deployed with `bash features/prompt-triggers/install.sh`. Bench: `just router-bench` (1.4% fire rate on 711 prompts). Not yet proven: whether named skills then get *called*. Re-run the skill-adoption count (`skill-adoption-audit` steps 3 and 6) after a week of sessions; if named-but-not-called stays common, add the Stop check (named skill not called and not declined → block once). Action-side misses (installing deps without checking existing infra) need a global version of partikus's preflight `existing-infra-first` gate. Partikus asked for four items (Hunyuan3D in ComfyUI, preflight trust, write-guard false positive, review/ exemption); Bill is handling those with partikus directly. Merged as #284 (`29d81bb`) and installed; not yet seen firing on a live prompt. Also open from this session: the memory-framework question (EverOS/Mem0 vs memweave). Bill's call was "adopt team-built work if it fits the goals"; the next step is a recall bench on one probe set (memweave has no post-switch number), with EverOS pointed at a local model. Review: `review/2026-11-01-gemini-memory-frameworks-review.md`. hook-blocks.log 09:18 shows a `DCUP_GUARD=off docker compose up` attempt from an unnamed session (blocked): a bypass try worth tracing.
 
@@ -1664,6 +1810,8 @@ merge (`feedback_agy-job-briefs` memory).
 
 ## 2026-10-27 (main host) — why agy jobs failed
 
+- Incident control ([list](bench/incident-controls.md)): agy reported 14 completed jobs as failed after recovered lookups. [`tests/test_ask_agy.py::test_recovered_lookup_error_is_success_with_warning`](tests/test_ask_agy.py)
+
 agy diagnosed 10-26/10-27 failures (`review/2026-10-27-agy-failure-diagnosis.md`, untracked): 14 were finished jobs marked failed over recovered lookup errors (fixed in ask_agy.py), 13 headless auto-denials, 10 quota, 2 timeouts. GEMINI.md rules 3/6 made headless agy run denied commands first (fixed). qwen "0/8" was test pollution of `state/ask_local.jsonl`. Done: tests use a temp ask_local log (#229). Opus+Sonnet quota pool done (#231). Self-work hook counts Bash agy launches as delegating (#233). agy's `.venv/bin/python` habit fixed at the cause — broken shims (#232). Self-work rotation + parley-seat normalization done (deploy with `bash install-reliability.sh`).
 
 ## 2026-10-26 (main host) — self-work budget hook
@@ -1683,6 +1831,8 @@ agy's rules now cover the ways it lost jobs today (failed edit, polling, denied 
 agy can run `just test` now (shim recursion fixed) and check local services with `local-health`. Run `bash features/antigravity/install.sh` to apply the permissions. Follow-ups for agy: make the sandbox marker unforgeable (a dir only bwrap creates, not an env var), and close `git grep -O<cmd>`, which runs a pager command unsandboxed and predates today.
 
 ## 2026-10-26 (main host) — light tier local-first; agy self-diagnosis fixes
+
+- Incident control ([list](bench/incident-controls.md)): ask_local tests polluted its live log and generated false offload failures. [`tests/test_ask_local.py::test_test_call_never_writes_to_real_log`](tests/test_ask_local.py)
 
 `light` tries Heretic, then ask_local, before agy quota; agy failures now return agy's real error, a tool-use tally and a copied CLI log (`state/agy-logs/`). Known gap: with two sessions running agy at once, the log copy can pick the other session's log (match on conversation_id next). Still to do, as agy jobs: Job B — the sandbox shim recursion that stops agy running `just test` (F3), `mkdir/cp/mv/touch/sleep/ps`, a `local-health` script instead of curl; Job C — agy rules (re-read before edit, no polling, `repo=` on jcodemunch, write findings as you go). Restart Claude Code so the delegate server loads this.
 
@@ -1723,6 +1873,8 @@ Habitual commands (python3, find, sed, jq...) are shims first on agy's PATH (set
 `bash features/antigravity/install.sh` after pulling. Rules block is 153 B under agy's 24 KB cap.
 
 ## 2026-10-26 (main host) — scout state no longer trips the doc gate
+
+- Incident control ([list](bench/incident-controls.md)): Scout state-only commits tripped the documentation gate. [`tests/test_past_incidents_6.py::test_scout_state_only_commit_does_not_trip_doc_gate`](tests/test_past_incidents_6.py)
 
 `scout/` is excluded from the session-end gate (`exclude_paths` in `.session-end.yml`), so the
 "stale mandatory docs" Telegram should now fire only for real uncommitted work. Scout files
@@ -1777,6 +1929,8 @@ full use of the stack's MCP tools ("funnel everything through Uncle J's tools").
   that Google doesn't publish.
 
 ## 2026-10-25 (main host, session end) — the random ding
+
+- Incident control ([list](bench/incident-controls.md)): KWin rang the desktop bell repeatedly while MTW2 and Parley ran. [`tests/test_healthcheck_kwin_bell.py::test_a_bell_that_was_off_and_is_on_again_warns`](tests/test_healthcheck_kwin_bell.py)
 
 **Most important:** the loud random ding was the KWin X11 bell, ringing about once a second
 while MTW2 + Parley run. It comes from KWin's built-in `systembell` effect, now off via
@@ -1946,6 +2100,8 @@ globally; open a new session with `just browser` when a task needs a browser.
 
 ## 2026-10-23 (main host) — security hardening: grep-guard analyzer, surface list, gateway
 
+- Incident control ([list](bench/incident-controls.md)): grep-guard misparsed shell syntax and misclassified actual reads. [`tests/test_grep_guard.py::test_analyzer_allows`](tests/test_grep_guard.py)
+
 **Most important:** grep-guard now runs an inline python3 analyzer on every Bash call that
 mentions a read tool. That adds about 50 ms (35 ms → 85 ms). If Bash calls start failing in
 every session, revert this merge; the guard is symlinked into the main checkout. Hooks
@@ -1982,6 +2138,8 @@ occams-razor description widened; CampaignGenerator and campaign-forge abandoned
 Codex, Jarvis track, front door later; dictation discuss later; opt-out markers look later.
 
 ## 2026-10-23 (main host) — dcup vendored + guard hook; stale claims released
+
+- Incident control ([list](bench/incident-controls.md)): dcup retained stale claims and missed compose.yaml during scans. [`tests/test_past_incidents_6.py::test_dcup_scan_handles_compose_yaml_and_skips_parked_dirs`](tests/test_past_incidents_6.py)
 
 **Most important:** the dcup guard runs only after `bash features/dcup/install.sh` is run from
 the **main checkout**, followed by a Claude Code restart. Until then, nothing blocks
@@ -2043,6 +2201,8 @@ that skims it is still wrong: report every section it prints, checked against th
 
 ## 2026-10-22 (main host, session end) — lineup steps 1–5, guard + healthcheck fixes, 7 tools/fixes
 
+- Incident control ([list](bench/incident-controls.md)): grep-guard blocked a glob of documentation files. [`tests/test_grep_guard.py::test_glob_operands_allowed`](tests/test_grep_guard.py)
+
 **Most important:** don't retire Ollama or `qwen3.5:9b`. Klarheit's `klarheit-rv` /
 `klarheit-m12` timers run pre-set trials on that exact model, pinned by digest, about 15 calls
 an hour. Lineup step 6 records it; Bill decides whether that arm ends or moves.
@@ -2080,6 +2240,8 @@ PRs in 7 docs repos).** 0 open PRs anywhere at the end.
 
 ## 2026-10-22 (main host, later) — heretic can search the web; dcup fixed
 
+- Incident control ([list](bench/incident-controls.md)): Heretic cited sources while giving a wrong Debian release date. none yet
+
 **Most important:** the chat page's "Search the web" box works end to end (SearXNG →
 heretic, sources listed), but heretic can misread its sources. In testing it cited the
 right pages and still gave Debian 13's date as June 6, 2025; the real date is August 9.
@@ -2099,6 +2261,8 @@ Check its citations.
   `docker-portainer` vs `portainer`. Releasing the stale side is Bill's call.
 
 ## 2026-10-22 (main host, late night) — dcup is the port registry; Uncle J bypasses it
+
+- Incident control ([list](bench/incident-controls.md)): A test chat server stayed running after the test. [`tests/test_leftover_processes.py::test_a_process_left_running_fails_the_run_and_is_named`](tests/test_leftover_processes.py)
 
 **Most important:** the port registry is **`dcup`** (`/opt/lib/docker-port-registry/`), not the
 flat `/opt/proj/.port-registry` a 2026-08-21 session made after failing to find it. Nothing
@@ -2249,6 +2413,8 @@ the latest score in one line at session start. To stop it, delete the cron line.
 
 ## 2026-10-19 (ha-pi-01, later) — Pi fix merged; push to Gitea, not GitHub
 
+- Incident control ([list](bench/incident-controls.md)): A live Gitea credential was pasted in chat. [`tests/test_fix_guardrails_token.py::test_a_token_is_caught`](tests/test_fix_guardrails_token.py)
+
 **Most important:** push to the `gitea` remote. `origin` is GitHub and is no longer used, so
 `git status` showing `main` ahead of `origin` is expected. PR #143 (Pi install fix) is merged on
 Gitea (`86b3438`).
@@ -2263,6 +2429,9 @@ Gitea (`86b3438`).
 - Merged branch `fix/pi-sqlite-serena-install` still exists locally and on Gitea.
 
 ## 2026-10-19 (ha-pi-01) — Wi-Fi outage fixed on host; PR branch ready but not pushed
+
+- Incident control ([list](bench/incident-controls.md)): Pi Wi-Fi outage made the host unreachable. none yet
+- Incident control ([list](bench/incident-controls.md)): Gitea was down while the Pi fix was ready to push. in the gitea-infra repo: the hourly health alert reports a Gitea that stopped when nobody meant it to; `tests/test-silent-failures.py` covers it
 
 **Most important:** `fix/pi-sqlite-serena-install` is rebased onto `origin/main` (1 ahead,
 0 behind) and needs a push + PR. This Pi can't authenticate to GitHub (no `gh`, no SSH key, no
@@ -2280,6 +2449,9 @@ stored HTTPS credential), and Gitea (10.0.0.100) was down. Fix:
   doesn't exist here.
 
 ## 2026-10-18 — cron catch-up installed
+
+- Incident control ([list](bench/incident-controls.md)): Overnight crons never ran while the host was powered off. [`tests/test_cron_catchup.py::test_overnight_gap_runs_nightly_jobs_in_schedule_order`](tests/test_cron_catchup.py)
+- Incident control ([list](bench/incident-controls.md)): Session-stats cron exceeded Langfuse's maximum request limit. [`tests/test_past_incidents_5.py::test_session_stats_respects_langfuse_page_limit`](tests/test_past_incidents_5.py)
 
 **Most important:** the machine is off most nights, so every 01:00–08:00 cron job was being
 skipped. An `@reboot` entry now runs `scripts/cron_catchup.py` two minutes after boot, and
@@ -2452,6 +2624,8 @@ checkout after merge.
 
 ## 2026-10-17 — live_preview stack tool (from the CLI-Anything review)
 
+- Incident control ([list](bench/incident-controls.md)): Surface-write guard matched cp inside mcp and blocked a read-only call. [`tests/test_surface_write_guard.py::test_widening_does_not_block_ordinary_work[claude-mcp-add-abs]`](tests/test_surface_write_guard.py)
+
 **Most important:** Bill reviewed HKUDS/CLI-Anything (clone in `review/CLI-Anything`, which
 is gitignored). He wanted its live build view usable from every project. That is now
 `scripts/live_preview/`, on branch `feat/live-preview` (worktree
@@ -2498,6 +2672,9 @@ is gitignored). He wanted its live build view usable from every project. That is
   3. A multiplayer-AI viewer: one lane per agent, plus Langfuse traces for the reasoning.
 
 ## 2026-10-16 (afternoon) — just-do-it skill; guard false positives; referee retry
+
+- Incident control ([list](bench/incident-controls.md)): Guard tests wrote about 1,200 entries to the live hook log. [`tests/test_grep_guard.py::test_denials_do_not_reach_the_live_log`](tests/test_grep_guard.py)
+- Incident control ([list](bench/incident-controls.md)): Surface/edit guards blocked scratch writes; surface guard interpreted non-executable heredoc prose. [`tests/test_surface_write_guard.py::test_scratch_writes_under_tmp_allowed`](tests/test_surface_write_guard.py)<br>[`tests/test_surface_write_guard.py::test_cat_heredoc_body_is_not_scanned`](tests/test_surface_write_guard.py)<br>[`tests/test_edit_surface_guard.py::test_non_surface_and_tmp_scratch_allowed`](tests/test_edit_surface_guard.py)
 
 **Most important:** Bill wants work done, not options. The new `just-do-it` skill (PR #127)
 means: once the goal is clear, pick the means yourself and start in the same turn. "now
@@ -2831,6 +3008,8 @@ to Bill. Logged in ROADMAP.
 
 ## 2026-09-22 — first-run gate: git-visible copy (branch `fix/gate-copy-git-files`)
 
+- Incident control ([list](bench/incident-controls.md)): First-run gate was blocked by a gitignored folder it couldn't read. [`tests/test_past_incidents_11.py::test_first_run_gate_copies_what_git_sees_past_an_unreadable_ignored_folder`](tests/test_past_incidents_11.py)
+
 The gate used to BLOCK on any repo with an unreadable ignored path, such as a root-owned Docker
 volume. It now copies only what git sees (tracked files plus untracked-but-not-ignored ones), and
 falls back to the directory walk for non-git projects. The report shows which mode ran
@@ -2843,6 +3022,8 @@ through a Gitea PR.
 - **jcodemunch-mcp breaking change**: git 6b8173a adds a `variable` symbol kind (JS `let` and reassignable members are no longer `constant`), makes `check_delete_safe`/`get_group_contracts` actually read ingested runtime hits, and indexes class state in ~20 languages without bumping `PARSER_GENERATION` past 8 — so run `invalidate_cache` + `index_folder` on every repo, and update any `kind="constant"` filter to include `variable`.
 
 ## 2026-09-20 — product-quality system shipped; 6 briefs merged; 4 defects fixed
+
+- Incident control ([list](bench/incident-controls.md)): Quality gate reported green despite failing evidence checks. [`tests/test_past_incidents_9.py::test_first_run_gate_refuses_run_echoing_expected_string`](tests/test_past_incidents_9.py)
 
 **The system is installed and enforcing.** `bash features/product-quality/install.sh` links four
 skills (`product-brief`, `first-run-gate`, `ux-heuristics`, `product-focus-review`) and registers
@@ -3087,6 +3268,8 @@ after the pre-mortem findings they lock in, so a regression reads as a named fai
 
 ## 2026-08-28 — the 07:00 alert was crying wolf nightly; cron ordering fixed
 
+- Incident control ([list](bench/incident-controls.md)): 07:00 freshness job paged nightly about work a later cron had yet to do. [`tests/test_past_incidents_3.py::test_auto_maintain_reindexes_what_it_committed`](tests/test_past_incidents_3.py)
+
 - **jcodemunch-mcp breaking change**: in 1.108.304→312 `get_repo_health`'s `radar.composite`/`radar.grade` are now `null` whenever an axis is unmeasurable (new `partial_composite` / `unmeasurable_axes`), `get_untested_symbols.untested_count` and `reached_pct` became repo-wide with the page length moved to `returned_count`, and `set_tool_tier`/`announce_model` refuse a non-repaying mid-session narrowing with `ok: true, changed: false` — callers must null-check the grade, re-run any coverage figure quoted from before the upgrade, and read `changed` rather than `ok` after a tier switch.
 
 **The single most important thing: `HEALTHCHECK: ok` had not been seen at 07:00 since at least
@@ -3330,6 +3513,8 @@ anything in this file or in ROADMAP that asserts work is outstanding.
 
 ## 2026-08-21 — a nightly job cannot report success it did not earn
 
+- Incident control ([list](bench/incident-controls.md)): Auto-maintain printed evaluation complete after its agent wrote nothing. [`tests/test_auto_maintain_verdict.py::test_missing_verdict_beats_an_untouched_tree`](tests/test_auto_maintain_verdict.py)
+
 **Read this before trusting any `evaluation complete` line older than today.** Part B of
 `auto-maintain.sh` has been printing it over agent sessions that wrote nothing, and the
 2026-08-21 03:00 run has the agent saying "Blocked — nothing was written to the stack repo"
@@ -3377,6 +3562,8 @@ a real 03:00 run attempts one. If it does block, the answer is a scoped exceptio
 `--dangerously-skip-permissions` in an unattended job.
 
 ## 2026-08-19 — never `cp` the repo CLAUDE.md over the installed one
+
+- Incident control ([list](bench/incident-controls.md)): Installer overwrote installed CLAUDE.md content, including local policy and dreaming notes. [`tests/test_claude_md_deploy.py::test_fix_preserves_dreaming_notes_while_updating_policy`](tests/test_claude_md_deploy.py)
 
 **The installed copy is not a mirror of the repo copy, and treating it as one destroys data.**
 `features/dreaming/dream.sh` appends `## Dreaming Notes (auto-generated)` to
@@ -3459,6 +3646,8 @@ its docstring implies recursion without proving it). And no jdocmunch manifest e
 
 ## 2026-08-19 (later) — what the memweave Stop-hook actually covers
 
+- Incident control ([list](bench/incident-controls.md)): Memory freshness documentation claimed every session synced, but other projects waited for the cron. [`tests/test_past_incidents_9.py::test_memweave_freshness_docs_state_stop_hook_covers_stack_repo_only`](tests/test_past_incidents_9.py)
+
 **It only fires when the session's cwd is this repo.** The hook lives in this repo's
 `.claude/settings.json`, not at user scope, and `sync_memory.sh` with an empty `PROJECT`
 argument derives the slug from its own location — so it ingests `-opt-proj-Uncle-J-s-Refinery`
@@ -3475,6 +3664,8 @@ its own — `sync_memory.sh` would still slug itself to this repo. It needs the 
 explicitly, or the derivation changed to read the session's cwd. Not attempted.
 
 ## 2026-08-19 — read this before touching `jdocmunch-reindex.sh`
+
+- Incident control ([list](bench/incident-controls.md)): Document index included credential-bearing vault source files. [`tests/test_jdocmunch_index_local.py::test_local_only_repo_forces_posture_and_exclusions`](tests/test_jdocmunch_index_local.py)
 
 **The allowlist is keyed by SOURCE ROOT now, not by repo name.** `LOCAL_ONLY_REPOS` is gone;
 `LOCAL_ONLY_ROOTS` and `LOCAL_ONLY_IGNORE` both key on the resolved path, and
@@ -3563,6 +3754,8 @@ clearing them would need a rebuild that could drop real exclusions. Left alone d
 
 ## 2026-08-16 — the verification found our own error before it found the bug
 
+- Incident control ([list](bench/incident-controls.md)): A stale tracking ref was presented as a remote backup. [`tests/test_automation_reliability.py::test_a_tracking_ref_of_a_vanished_remote_is_not_a_backup`](tests/test_automation_reliability.py)
+
 **Status:** [jdocmunch-mcp#120](https://github.com/jgravelle/jdocmunch-mcp/issues/120) open.
 `SECURITY.md` corrected. Two ROADMAP items were wrong and are fixed.
 
@@ -3615,6 +3808,8 @@ committed, so this should not recur — if it does, check `git diff --summary` b
 a content change.
 
 ## 2026-08-15 (later⁶) — the guard was logging; the entry was unfindable
+
+- Incident control ([list](bench/incident-controls.md)): A blocked guard event could not be found as text in its log. [`tests/test_hook_log.py::test_log_stays_text_to_grep`](tests/test_hook_log.py)
 
 **Status:** versioned, two defects fixed, 26 tests + 7 strict xfails green. **The live file
 has NOT been swapped yet** — see the action below.
@@ -3755,6 +3950,8 @@ and rebuilt: 192 files instead of 194, the other 25 campaign-forge notes retaine
 
 ## 2026-08-15 (later³) — the push-guard parses the command now
 
+- Incident control ([list](bench/incident-controls.md)): Push guard falsely blocked a quoted mention of a push. [`tests/test_push_guard.py::test_a_command_that_merely_describes_a_push_is_not_a_push`](tests/test_push_guard.py)
+
 **Status:** the `git commit -F -` workaround is retired. 41 push-guard tests, 755 total.
 
 **Both push-guard bugs were one bug.** The separator bug and the quoting bug shared a root
@@ -3791,6 +3988,8 @@ next session start — the hook command is re-read per invocation. Confirmed by 
 guard blocking a test harness of mine mid-session.
 
 ## 2026-08-15 (later²) — a pasted one-liner disabled the guard; the repoint is a script now
+
+- Incident control ([list](bench/incident-controls.md)): A pasted guard change disabled main push protection. [`tests/test_push_guard.py::test_blocks_direct_push`](tests/test_push_guard.py)
 
 **Status: DONE — the repoint is applied.** Bill ran
 `cp ~/.claude/settings.json.bak.pushguard ~/.claude/settings.json && bash scripts/repoint-push-guard.sh`
@@ -3837,6 +4036,8 @@ then re-run. `~/.claude/settings.json.bak.pushguard` is the known-good pre-edit 
 That retires the old "the deployed text likely differs from the rendering" worry for good.
 
 ## 2026-08-15 (later) — the push-guard bug, read from source instead of inferred
+
+- Incident control ([list](bench/incident-controls.md)): Push guard matched main in the wrong command segment. [`tests/test_push_guard.py::test_main_in_a_later_command_is_not_part_of_the_push`](tests/test_push_guard.py)
 
 **Status:** branch `fix/push-guard-per-segment`, PR open. 742 tests pass (714 + 28).
 
@@ -3971,6 +4172,8 @@ rotation, and the second clone's `main` is still pinned at `f3a7ed9`.
 
 ## 2026-08-14 — found who was eating `origin/main`, and stopped them
 
+- Incident control ([list](bench/incident-controls.md)): A stale clone repeatedly force-pushed main backwards and displaced merged work. [`scripts/check-origin-main-regression.sh`](scripts/check-origin-main-regression.sh)
+
 **Status:** branch `restore/main-reland-2026-08-14` at local `main` (`6df6cfc`), PR open
 against `main`. Ruleset applied to the remote **before** the push, deliberately.
 
@@ -4027,6 +4230,8 @@ rather than by hand.
 
 ## 2026-08-13 (later) — restored CI signal; diagnosed the push guard but could not fix it
 
+- Incident control ([list](bench/incident-controls.md)): CI signal stopped reflecting the relevant branch state. [`tests/test_skills.py::test_category_is_valid_if_present`](tests/test_skills.py)
+
 **Status:** branch `fix/occams-razor-skill-category`, based on `origin/main`. 528 tests
 pass, CI's standing red check is cleared.
 
@@ -4059,6 +4264,9 @@ a command *beginning* with `git push`, which is the common case. It did fire, so
 deployed text likely differs from the rendering. Worth checking when the file is opened.
 
 ## 2026-08-13 — finished the hook-blocks review, and it found two guard bugs
+
+- Incident control ([list](bench/incident-controls.md)): grep-guard treated tilde-prefixed external source as repository source. [`tests/test_grep_guard.py::test_guard_allows_non_source_and_writes`](tests/test_grep_guard.py)
+- Incident control ([list](bench/incident-controls.md)): grep-guard command newlines created malformed block log records. [`tests/test_grep_guard.py::test_multiline_blocked_command_logs_exactly_one_line`](tests/test_grep_guard.py)
 
 **Status:** **PR #106 merged.** Remote `main` verified live at `7a5301e` via
 `git ls-remote` (not trusted from the PR's MERGED state — see the divergence warning
@@ -4126,6 +4334,8 @@ fix needs to be applied to the global file directly.
 
 ## 2026-08-08 — fix: unshare the Windows .mcp.json (stack servers absent on Linux)
 
+- Incident control ([list](bench/incident-controls.md)): Windows project MCP config shadowed Linux user entries and killed five servers at session start. [`tests/test_doctor_mcp_scope.py::test_project_scope_is_reported_and_dry_run_removes_nothing`](tests/test_doctor_mcp_scope.py)
+
 **Status:** merged (PR #105), back on `main`.
 
 **What broke:** no `mcp__jcodemunch/jdocmunch/jdatamunch/serena/duckdb` tools in
@@ -4152,6 +4362,8 @@ consider `scripts/win/hook.sh autofix` re-asserting the `.mcp.json` copy.
 
 ## 2026-08-08 — fix: jdocmunch-reindex .summary.json sidecar
 
+- Incident control ([list](bench/incident-controls.md)): Doc reindex treated .summary.json sidecars as repositories and failed. [`tests/test_past_incidents.py::test_doc_reindex_plan_never_treats_a_summary_sidecar_as_a_repo`](tests/test_past_incidents.py)
+
 **Status:** merged (PR #104).
 
 **What broke:** session-start healthcheck failed `jdocmunch-index-stale`. Running
@@ -4171,6 +4383,9 @@ this session (ToolSearch found no `mcp__j*` tools); fix was done via CLI/native
 fallback.
 
 ## 2026-08-08 — fix: restore Linux project hooks + repair global force-rules Stop command
+
+- Incident control ([list](bench/incident-controls.md)): Shared Windows settings overwrote working Linux hook commands. [`tests/test_past_incidents_5.py::test_project_session_hooks_use_linux_commands`](tests/test_past_incidents_5.py)
+- Incident control ([list](bench/incident-controls.md)): An embedded newline made the global Stop hook run its identifying tag as a command. retired: force-rules removed (#951)
 
 **Status:** merged (PR #103).
 
@@ -4194,6 +4409,8 @@ and unchanged.
 **Windows follow-up (on the Windows box):** `cp scripts/win/settings.local.json .claude/settings.local.json`.
 
 ## 2026-08-07 — fix: force-rules brick bug + remove terse-reply rule
+
+- Incident control ([list](bench/incident-controls.md)): A Stop rule repeatedly blocked a live turn and moved the retry-cap key. retired: force-rules removed (#951)
 
 **Status:** on branch `fix/force-rules-anchor-brick`, PR pending.
 
@@ -4305,6 +4522,8 @@ real, decide the pointer question. Consider the `check_global_claude_md` healthc
 
 ## 2026-08-04 (session 7) — the upgrade landed; the gate that should have caught it did not
 
+- Incident control ([list](bench/incident-controls.md)): A stack upgrade crossed the approval gate without the gate firing. [`tests/test_past_incidents_9.py::test_auto_maintain_review_sees_a_breaking_commit_without_the_keyword`](tests/test_past_incidents_9.py)
+
 **Status:** all three servers upgraded, `uv.lock` committed, prune shim confirmed
 working on 1.121.1. `HEALTHCHECK: ok`.
 
@@ -4370,6 +4589,8 @@ let three silent no-ops read as green.
 
 ## 2026-07-31 (session 6) — the supervised upgrade that could not be supervised
 
+- Incident control ([list](bench/incident-controls.md)): Supervised auto-maintain upgrade could not get its required supervision. [`tests/test_lock_drift.py::test_version_change_reported_once_and_allowlisted_rebuild_skipped`](tests/test_lock_drift.py)
+
 **Status:** nothing upgraded, `uv.lock` untouched, and that is the correct
 outcome. `HEALTHCHECK: ok`.
 
@@ -4407,6 +4628,8 @@ re-index and re-run `/health`.
 
 ## 2026-07-31 (session 5) — fix(auto-maintain): I misdiagnosed this yesterday
 
+- Incident control ([list](bench/incident-controls.md)): Auto-maintain failure was attributed to the wrong component. [`tests/test_past_incidents_7.py::test_auto_maintain_run_upgrade_retries_on_uv_cache_deserialize_error`](tests/test_past_incidents_7.py)
+
 **Status:** upgrade path verified working; `run_upgrade()` now retries once on a
 uv cache failure. Committed on `fix/auto-maintain-uv-cache-retry`.
 
@@ -4441,6 +4664,9 @@ only for that exact signature; anything else returns untouched.
   auto-maintain's own INFO/WARN vocabulary instead of shell syntax.
 
 ## 2026-07-31 (session 4) — fix(memweave): the sync was eating the corpus
+
+- Incident control ([list](bench/incident-controls.md)): A Windows encoding mismatch silently garbled or truncated exported memory files. [`tests/test_memweave_export.py::test_export_round_trips_characters_cp1252_cannot_encode`](tests/test_memweave_export.py)
+- Incident control ([list](bench/incident-controls.md)): Linux-only vendored wheel prevented Windows auto-maintain from resolving upgrades. [`tests/test_past_incidents_11.py::test_vendored_linux_wheels_are_only_asked_for_on_linux`](tests/test_past_incidents_11.py)
 
 **Status:** sync green — `wrote 4 markdown files; 0 failed`, 4 indexed, 118
 chunks. The two 0-byte corpus documents are back at 40KB and 45KB.
@@ -4477,6 +4703,9 @@ because mojibake is valid text and does not match. Scan for both.
   no `encoding=`), 77 local failures. Not the cause of CI's red job.
 
 ## 2026-07-30 (session 3) — fix(jdocmunch): the nightly doc reindex was frozen
+
+- Incident control ([list](bench/incident-controls.md)): Missing flock left all doc reindex jobs skipped under persistent lockfiles. [`tests/test_past_incidents_2.py::test_doc_reindex_lock_probe_needs_no_flock_binary`](tests/test_past_incidents_2.py)
+- Incident control ([list](bench/incident-controls.md)): Doc indexing pruned dot prefixes incorrectly and indexed excluded venv and cache directories. [`tests/test_installed_indexers.py::test_doc_index_leaves_ignored_and_dot_folders_out`](tests/test_installed_indexers.py)
 
 **Status:** `HEALTHCHECK: ok` (was fail (1) `jdocmunch-index-stale`). Committed
 as `fe61d51`.
@@ -4540,6 +4769,12 @@ for shell errors and has no notion of "never actually ran" once the file exists.
   all three upgrading unattended in one pass.
 
 ## 2026-07-30 (session 2) — fix(platform): close the port's silent-failure gaps
+
+- Incident control ([list](bench/incident-controls.md)): Windows healthcheck wrongly reported Linux-only requirements missing. [`tests/test_past_incidents_4.py::test_windows_healthcheck_finds_jobs_without_using_crontab`](tests/test_past_incidents_4.py)
+- Incident control ([list](bench/incident-controls.md)): Missing jq left Windows guards unwired or silently allowing actions. [`tests/test_past_incidents_2.py::test_guard_without_jq_blocks`](tests/test_past_incidents_2.py)
+- Incident control ([list](bench/incident-controls.md)): Hardcoded Linux repo root caused Windows source reads to be treated as outside the repo. [`tests/test_past_incidents_6.py::test_grep_guard_recognizes_msys_repo_root`](tests/test_past_incidents_6.py)
+- Incident control ([list](bench/incident-controls.md)): Large schtasks output caused a false missing-job result through SIGPIPE. [`tests/test_past_incidents_2.py::test_job_check_finds_jobs_in_a_large_schedule_under_pipefail`](tests/test_past_incidents_2.py)
+- Incident control ([list](bench/incident-controls.md)): MSYS rewrote schtasks slash options as filesystem paths. [`tests/test_past_incidents_2.py::test_every_schtasks_call_suppresses_msys_path_conversion`](tests/test_past_incidents_2.py)
 
 **Status:** `HEALTHCHECK: ok` (was fail (7)). Working tree committed — see the
 commit for the file list.
@@ -4777,6 +5012,8 @@ from re-running `healthcheck.sh`, not from inferring.
 
 ## 2026-07-19 — fix(routing): stack path + drift check; jdocmunch index pollution found
 
+- Incident control ([list](bench/incident-controls.md)): Stale routing referred to the wrong stack path and hid drift. [`tests/test_past_incidents_9.py::test_routing_policy_names_stack_path_and_doctor_detects_policy_drift`](tests/test_past_incidents_9.py)
+
 **Status:** committed locally on `main`, **not pushed**. `uv.lock` carries an
 unrelated jcodemunch bump from the 03:00 auto-maintain run and was deliberately
 left out of the commit.
@@ -4863,6 +5100,8 @@ reports `in sync`. Backup at `~/.claude/CLAUDE.md.bak`. This was the fixed
 
 ## 2026-07-18 — fix(jdocmunch): real freshness gate + drift-gated reindex
 
+- Incident control ([list](bench/incident-controls.md)): Document freshness check missed stale indexes. [`tests/test_automation_reliability.py::test_notify_reindexes_stale_index_and_stays_quiet`](tests/test_automation_reliability.py)
+
 **Status:** `HEALTHCHECK: ok`. Cron `uncle-j-jdocmunch-reindex` installed at 01:30.
 
 **Trigger:** an issue observed in `/opt/proj/proj-fog-of-chess` raised "is this ours or
@@ -4932,6 +5171,8 @@ next install run (my direct global hand-edit this session is cosmetic on that pa
 
 ## 2026-07-06 — catch-up-pull reconcile + jcodemunch `sqlite_future_version` root cause
 
+- Incident control ([list](bench/incident-controls.md)): Code index writer and MCP reader version skew made source indexes unreadable. [`tests/test_healthcheck_stale_procs.py::test_only_processes_started_before_the_install_are_stale`](tests/test_healthcheck_stale_procs.py)
+
 **Status:** `HEALTHCHECK: ok` (after a post-pull `jcodemunch-index-stale` reindex to `bfbc661`).
 
 **Pull reconciled.** Was 6 commits behind origin/main; `git pull --ff-only` conflicted on
@@ -4963,6 +5204,8 @@ venv stale, and the healthcheck doesn't compare the two — so the skew is invis
 ---
 
 ## 2026-07-05 — fix(grep-guard): narrow three false-positive patterns
+
+- Incident control ([list](bench/incident-controls.md)): grep-guard blocked three ordinary external reads and stdin cases. [`tests/test_grep_guard.py::test_guard_allows_non_source_and_writes`](tests/test_grep_guard.py)
 
 **Status:** `HEALTHCHECK: ok` (all 43 checks at session start). PR #89 merged; CI green (7/7).
 
@@ -5089,6 +5332,8 @@ README updated to document this as a per-machine step. No code changes this sess
 
 ## 2026-06-24 — recovery from a plain `uv sync` + install.sh memweave-venv gap
 
+- Incident control ([list](bench/incident-controls.md)): Plain uv sync removed runtime packages from the installed environment. [`tests/test_past_incidents_8.py::test_every_uv_sync_invocation_uses_inexact`](tests/test_past_incidents_8.py)
+
 **Root cause:** a manual `uv sync` (no `--inexact`) wiped `.venv` site-packages, removing
 out-of-band installs that aren't in `uv.lock` — `langfuse`, `mempalace`/`chromadb`, **and the
 `_pysqlite3_patch.pth` swap** that `install.sh` §2b writes. `install.sh` itself uses
@@ -5125,6 +5370,8 @@ second machine can't hit the same wall. See CHANGELOG 2026-06-24.
 *Earlier: 2026-06-17 — dreaming synthesis unblocked (3 bugs fixed); PR open against main.*
 
 ## 2026-06-17 — fix(dreaming): unblock synthesis — ARG_MAX, string-observation crash, notify abort
+
+- Incident control ([list](bench/incident-controls.md)): Dreaming cron failed on oversized trace JSON, string observations and a missing Telegram token. [`tests/test_past_incidents_3.py::test_dream_formatter_handles_large_traces_and_string_observations`](tests/test_past_incidents_3.py)
 
 `dream-synthesizer` had not run since ~Jun 10, tripping the `dreaming-stale` healthcheck
 (reported as 54–55h stale). Root cause was not the cron schedule — the cron fired nightly but
@@ -5171,6 +5418,8 @@ clears. Run the package upgrade command from the healthcheck output if still fla
 ---
 
 ## 2026-06-16 — fix(pin-canary): direct Python call, no Claude Code session required
+
+- Incident control ([list](bench/incident-controls.md)): Pin-canary cron depended on a Claude session and failed unattended. [`tests/test_past_incidents_3.py::test_canary_pins_with_no_claude_binary_or_session`](tests/test_past_incidents_3.py)
 
 `scripts/pin-canary.sh` previously tried to pin the canary by calling `check_embedding_drift`
 via `claude -p` (non-interactive). MCP tools don't load in non-interactive sessions, so this
@@ -5219,6 +5468,8 @@ changes" and left the user without instructions.
 
 ## 2026-06-16 — fix(healthcheck): eliminate install.sh re-run loop
 
+- Incident control ([list](bench/incident-controls.md)): Healthcheck false failures repeatedly sent users through install.sh. [`tests/test_past_incidents_3.py::test_all_servers_down_hints_a_restart_not_an_install`](tests/test_past_incidents_3.py)
+
 **Root cause of the loop:** `healthcheck.sh` has an interactive `hint "run: ..."` mechanism.
 When a hint starts with `run: `, the user is prompted `[y/N]` and answering `y` executes the
 command. Three separate checks were offering incorrect/impossible fixes that cascaded:
@@ -5247,6 +5498,8 @@ command. Three separate checks were offering incorrect/impossible fixes that cas
 ---
 
 ## 2026-06-16 — fix(post-merge-hook): PROJ_ROOT depth off-by-one (introduced in PR #78)
+
+- Incident control ([list](bench/incident-controls.md)): Post-merge parent calculation pointed outside the checkout. [`tests/test_past_incidents_5.py::test_post_merge_hook_writes_state_inside_checkout_not_git_dir`](tests/test_past_incidents_5.py)
 
 **Bug:** `scripts/post-merge-hook.sh` line 7 resolved PROJ_ROOT to `.git/` instead of the
 project root. The hook runs from `.git/hooks/post-merge`; `dirname` gives `.git/hooks`;
@@ -5295,6 +5548,9 @@ If `install.sh` itself changed, falls through to full install automatically.
 ```
 
 ## 2026-06-14 — Telegram offset freeze resolved live + drain helper hardened (PR D)
+
+- Incident control ([list](bench/incident-controls.md)): Telegram poll offset froze for 22 days, flooding the queue while another consumer advanced it. [`tests/test_tg_security.py::test_record_then_read_approve`](tests/test_tg_security.py)<br>[`scripts/telegram-gateway-poll.sh`](scripts/telegram-gateway-poll.sh)
+- Incident control ([list](bench/incident-controls.md)): A live incident-response probe using a negative offset discarded pending Telegram updates. [`scripts/telegram-drain-offset.sh`](scripts/telegram-drain-offset.sh) (default inspection sends no offset and gates confirmation behind --confirm)
 
 Ran the drain helper against the live bot. It surfaced the root cause directly: the stored offset
 `665762228` was HIGHER than the real update_ids (~`560009958`), so the gateway's
@@ -5366,6 +5622,8 @@ tests' missing-store assumption. Worth a fixture fix later.
 ---
 
 ## 2026-06-14 — memweave corpus de-noised (skill-body filter) + uv.lock committed
+
+- Incident control ([list](bench/incident-controls.md)): Memory export indexed injected skill bodies as conversation content. [`tests/test_memweave_export.py::test_iter_turns_drops_skill_body_injection`](tests/test_memweave_export.py)
 
 Session-start status check surfaced two loose artifacts; both resolved this session.
 
@@ -5461,6 +5719,8 @@ Pre-mortem: Infrastructure, 12/12 CLEAR. healthcheck `ok`.
 
 ## 2026-06-13 — "duckdb fail" root-caused (checkmark bug) + pysqlite3 wheel vendored
 
+- Incident control ([list](bench/incident-controls.md)): Healthcheck falsely reported DuckDB down by misreading CLI checkmarks. [`tests/test_past_incidents.py::test_health_reads_the_heavy_checkmark_claude_prints_as_connected`](tests/test_past_incidents.py)
+
 **The recurring `HEALTHCHECK: fail (1) -- mcp-servers-down(duckdb)` was NOT a duckdb cold-start** —
 it was a checkmark codepoint bug. `healthcheck.sh` grepped `✓` (U+2713) but `claude mcp list`
 prints `✔` (U+2714), so the pattern matched **zero** servers; all 6 landed in `missing[]` and the
@@ -5539,6 +5799,8 @@ staged-trash purge.
 
 ## 2026-06-13 — migration closed out at the keyboard + install-reliability fix
 
+- Incident control ([list](bench/incident-controls.md)): Reliability install crashed when it reached the retired turbovecdb block. retired: turbovecdb install block removed
+
 Bill ran `review/finish-memweave-migration.sh`: **global edits applied + verified live** — `~/.claude.json`
 mempalace MCP server gone, `~/.claude/settings.json` Stop-hook removed + standing instruction now
 "Check memweave…" (confirmed in live hook output), `~/.claude/CLAUDE.md` §4 repointed (1 residual
@@ -5582,6 +5844,8 @@ Left intentionally: `scripts/audit/components.json` (historical audit attributio
 `features/dreaming/dream.sh` comment. Pre-mortem 12/12 (1 LOW); bash -n + YAML verified.
 
 ## Also 2026-06-13 — install.sh pysqlite3 build fixed (branch `fix/install-uv-pip-download`)
+
+- Incident control ([list](bench/incident-controls.md)): A uv upgrade broke the installer’s pysqlite3 build path. [`tests/test_past_incidents_8.py::test_install_sh_never_uses_removed_uv_pip_download`](tests/test_past_incidents_8.py)
 
 Surfaced while running the global-edit handoff: `install.sh` died at the pysqlite3 step because
 `uv pip download` was removed in uv 0.10.9. Replaced it with a PyPI-JSON-API + `curl --fail` sdist
@@ -6122,6 +6386,9 @@ Branch: `feat/payoff-audit`. Tasks 1–6 committed. Task 7 pending.
 
 ## 2026-06-11 — count_blocks fix (BLOCKED-only, 756 → 314)
 
+- Incident control ([list](bench/incident-controls.md)): Audit counted allowed actions and chatter as blocked, inflating totals 2.4×. [`tests/test_audit.py::test_count_hook_blocks`](tests/test_audit.py)
+- Incident control ([list](bench/incident-controls.md)): Audit pointed at an empty MemPalace stub and could report zero usage. [`tests/test_audit.py::test_mempalace_counts_missing_db`](tests/test_audit.py)
+
 Branch: `feat/payoff-audit`. Tasks 1–4 committed (with review fixes). Tasks 5–7 pending.
 
 **Work log — 2026-06-11 (this session — fix: count_blocks BLOCKED-only + docstring accuracy)**
@@ -6338,6 +6605,8 @@ Pure research session. No code changes to harness. Work product lives entirely i
 
 ## Current state (2026-06-10) — session-status-briefing dead code verification fixed (PR #31)
 
+- Incident control ([list](bench/incident-controls.md)): Status briefing misreported sourced shell helpers as dead code. [`tests/test_past_incidents_9.py::test_session_status_briefing_verifies_dead_code_with_check_references`](tests/test_past_incidents_9.py)
+
 `HEALTHCHECK: fail (1) -- mcp-servers-down(duckdb)` at session open — expected (uvx cold start); retry fix already in place from prior session.
 
 **Work log — 2026-06-10 (this session)**
@@ -6468,6 +6737,8 @@ Successfully implemented the `features/gemini-integration/` package. The system 
 
 ## Current state (2026-06-06) — permission deny rules corrected
 
+- Incident control ([list](bench/incident-controls.md)): Permission deny rules failed to match their intended actions. [`tests/test_check_permission_rules.py::test_a_rule_that_protects_nothing_is_named`](tests/test_check_permission_rules.py)
+
 `HEALTHCHECK: ok`
 
 **What was done this session:**
@@ -6487,6 +6758,8 @@ Successfully implemented the `features/gemini-integration/` package. The system 
 ---
 
 ## Current state (2026-06-05) — drift-dir exclusion fix + Step 2b root cause
+
+- Incident control ([list](bench/incident-controls.md)): Healthcheck mistook archived drift directories for live corrupted segments. retired: MemPalace store removed
 
 `HEALTHCHECK: ok`
 
@@ -6537,6 +6810,8 @@ Successfully implemented the `features/gemini-integration/` package. The system 
 ---
 
 ## Current state (2026-06-05) — MemPalace HNSW reliability fixed
+
+- Incident control ([list](bench/incident-controls.md)): A later mining and repair overlap damaged MemPalace HNSW segments. retired: MemPalace store removed
 
 `HEALTHCHECK: ok`
 
@@ -6775,6 +7050,8 @@ Root cause found and fixed: `mempalace repair --mode from-sqlite` sets `hnsw:bat
 
 ## Current state (2026-06-03) — repair script cleaned up, root cause closed
 
+- Incident control ([list](bench/incident-controls.md)): MemPalace repair logic left the store in an inconsistent state. retired: MemPalace store removed
+
 `HEALTHCHECK: fail (1) -- untracked-skills` — only failure is two untracked global skills (`mempalace-dict-pickle-repair`, `token-economy-prompt-authoring`). Auto-maintain commits tonight at 3am, or run `bash scripts/auto-maintain.sh`.
 
 **What was done this session:**
@@ -6788,6 +7065,8 @@ Root cause found and fixed: `mempalace repair --mode from-sqlite` sets `hnsw:bat
 **No blockers.** HNSW healthy (288,755 / 289,281). FTS5 clean. Pickle format: PersistentData confirmed.
 
 ## Current state (2026-06-03) — dict-format pickle detection + auto-migration
+
+- Incident control ([list](bench/incident-controls.md)): Dict-format pickle metadata broke MemPalace indexing and recovery. retired: MemPalace store removed
 
 `HEALTHCHECK: fail (1) -- untracked-skills` — only failure is two new untracked global skills (`mempalace-dict-pickle-repair`, `token-economy-prompt-authoring`). Auto-maintain will commit them tonight at 3am, or run `bash scripts/auto-maintain.sh` now.
 
@@ -6807,6 +7086,8 @@ Root cause not fully closed. `local_persistent_hnsw.py`'s `load_from_file` uses 
 **On another machine:** `git pull && bash install.sh` picks up both fixes.
 
 ## Current state (2026-06-03) — SQLite WAL data race fixed
+
+- Incident control ([list](bench/incident-controls.md)): SQLite WAL data race corrupted FTS5. retired: MemPalace store removed
 
 `HEALTHCHECK: ok` — all checks passing. SQLite WAL-reset data race (CVE, present since 3.7.0, fixed in 3.51.3) now resolved.
 
@@ -6851,6 +7132,8 @@ Read this before touching anything. Work priorities are in order below.
 
 ## Current state (2026-05-28) — MemPalace HNSW nightly destruction fixed (3 bugs)
 
+- Incident control ([list](bench/incident-controls.md)): Three interacting bugs repeatedly destroyed HNSW during nightly maintenance. retired: MemPalace store removed
+
 ### Root cause
 
 Three compounding bugs caused HNSW to be rebuilt as empty every night:
@@ -6880,6 +7163,9 @@ Plan ready at `docs/superpowers/plans/2026-05-26-telegram-agent-routing.md` (5 t
 
 ## Current state (2026-05-27) — plugin install automated, skill-link bug fixed
 
+- Incident control ([list](bench/incident-controls.md)): Stop-hook skill linker unlinked deployed global skills. [`tests/test_past_incidents.py::test_session_stop_unlinks_project_skills_but_keeps_global_ones`](tests/test_past_incidents.py)
+- Incident control ([list](bench/incident-controls.md)): Langfuse operational telemetry stopped working. [`tests/test_check_trace_freshness.py::test_traces_that_stopped_while_sessions_went_on_are_said_so`](tests/test_check_trace_freshness.py)
+
 ### install-reliability.sh now fully self-contained
 
 New users running `./install-reliability.sh` get everything including plugins:
@@ -6903,6 +7189,8 @@ Plan ready at `docs/superpowers/plans/2026-05-26-telegram-agent-routing.md` (5 t
 
 ## Current state (2026-05-27) — install path gap fixed, Feature 2 next
 
+- Incident control ([list](bench/incident-controls.md)): Fresh installs lacked the MemPalace mining cron. retired: MemPalace store removed
+
 ### Install path now complete for new users
 
 `install.sh` → `features/mempalace/install.sh` is now wired. A fresh install delivers:
@@ -6914,6 +7202,9 @@ Plan ready at `docs/superpowers/plans/2026-05-26-telegram-agent-routing.md` (5 t
 ---
 
 ## Current state (2026-05-27) — healthcheck FTS5 false positive fixed, Feature 2 next
+
+- Incident control ([list](bench/incident-controls.md)): System SQLite version caused a false MemPalace integrity alarm. retired: MemPalace store removed
+- Incident control ([list](bench/incident-controls.md)): Langfuse trace requests failed authentication. [`tests/test_dream_langfuse_errors.py::test_failed_query_keeps_the_last_run_time`](tests/test_dream_langfuse_errors.py)
 
 ### Healthcheck — now fully green
 
@@ -6953,6 +7244,8 @@ Rebuilt this session: 294,397 elements. `embeddings_queue` compactor lag (~44K) 
 ---
 
 ## Current state (2026-05-26) — refinery-doctor implemented, PR #13 open
+
+- Incident control ([list](bench/incident-controls.md)): Existing sessions returned Unknown skill after deployment. [`tests/test_past_incidents_12.py::test_healthcheck_names_a_skill_that_is_not_installed`](tests/test_past_incidents_12.py)
 
 ### `Unknown skill` fix — both machines resolved
 
@@ -7082,12 +7375,16 @@ Two PreToolUse hooks now mechanically block undisciplined tool use:
 
 ## Current state (2026-05-25, session 5 continued)
 
+- Incident control ([list](bench/incident-controls.md)): Repair logs buffered output until completion, obscuring live failures. retired: MemPalace store removed
+
 ### repair output now streams live
 `mempalace-repair-now.sh` no longer buffers output. Progress lines write to `state/mempalace-repair.log` in real time.
 
 ---
 
 ## Current state (2026-05-25, session 5)
+
+- Incident control ([list](bench/incident-controls.md)): Boot repaired healthy MemPalace stores unnecessarily. retired: MemPalace store removed
 
 ### @reboot repair now conditional — skip-if-healthy
 
@@ -7098,6 +7395,8 @@ Two PreToolUse hooks now mechanically block undisciplined tool use:
 ---
 
 ## Current state (2026-05-25)
+
+- Incident control ([list](bench/incident-controls.md)): MemPalace MCP was unavailable until Claude Code restarted. retired: MemPalace store removed
 
 ### MemPalace — MCP server offline (needs Claude Code restart)
 
@@ -7178,6 +7477,8 @@ Wired in `~/.claude/settings.json`. Pre-mortem skill (`~/.claude/skills/pre-mort
 ---
 
 ## Current state
+
+- Incident control ([list](bench/incident-controls.md)): HNSW link-list files grew to hundreds of GB and damaged the store. retired: MemPalace store removed
 
 ### ✅ MemPalace HNSW corruption — PERMANENTLY FIXED
 
@@ -7261,6 +7562,13 @@ All items from all previous HANDOFFs are resolved.
 
 ## What happened (2026-05-15 → 2026-05-20)
 
+- Incident control ([list](bench/incident-controls.md)): Simultaneous session ends sent duplicate Telegram warnings. [`tests/test_past_incidents_4.py::test_stop_hook_deduplicates_identical_telegram_warnings`](tests/test_past_incidents_4.py)
+- Incident control ([list](bench/incident-controls.md)): The Telegram gateway repeatedly notified on one rate-limit condition. [`tests/test_past_incidents_5.py::test_telegram_gateway_notifies_once_per_rate_limit_poll`](tests/test_past_incidents_5.py)
+- Incident control ([list](bench/incident-controls.md)): The installed jcodemunch MCP was shadowed by an older local registration. [`tests/test_doctor_mcp_scope.py::test_fix_removes_from_the_right_scope_in_the_right_dir`](tests/test_doctor_mcp_scope.py)
+- Incident control ([list](bench/incident-controls.md)): Install ended with a false-negative healthcheck before Claude restarted. [`tests/test_past_incidents_11.py::test_installer_leaves_the_healthcheck_for_after_the_restart`](tests/test_past_incidents_11.py)
+- Incident control ([list](bench/incident-controls.md)): Stop notifications fired for every interactive and automated session. [`tests/test_past_incidents_5.py::test_session_notify_skips_without_opt_in_env`](tests/test_past_incidents_5.py)
+- Incident control ([list](bench/incident-controls.md)): Rotating authentication caused Telegram gateway API calls to receive 401s. retired: the gateway's own API login removed
+
 ### 2026-05-15 (session 3)
 - Submitted MemPalace upstream PR #1523 (VACUUM+FTS5 fix for `repair --yes`)
 - Fixes: upstream issues filed for mine concurrency (no built-in lock guard)
@@ -7315,6 +7623,8 @@ All items from all previous HANDOFFs are resolved.
 - **Second machine noted**: `dma64` branch (kernel 6.19.14) has its own Telegram bot and is independently applying `git pull` + `install.sh`; will merge with `main` eventually. Saved to memory.
 
 ### 2026-05-20 (session 5)
+
+- Incident control ([list](bench/incident-controls.md)): Telegram gateway could not parse any polled updates after a heredoc consumed stdin. [`tests/test_past_incidents_4.py::test_telegram_gateway_parses_polled_updates`](tests/test_past_incidents_4.py)
 - **Telegram gateway runtime fixes** (3 bugs, 1 commit `8ce0833`):
   - Gateway was completely broken since 09:30 — heredoc wins pipe stdin, `sys.stdin.read()` returned `''`, all polls failed with JSON parse error. Fixed by exporting `UPDATES_JSON` env var.
   - Disclosure despite `--append-system-prompt` restriction: harness `system-reminder` injects OS/email/paths/MCP stack regardless of appended prompt. Switched to Anthropic API-direct (OAuth token from `~/.claude/.credentials.json`) — no harness context at all. Verified: disclosure prompt returns exact refusal string.

@@ -50,3 +50,20 @@ def test_every_link_leads_to_its_file_and_heading():
             if text not in headings[path]:
                 wrong.append((text, target))
     assert wrong == []
+
+
+def test_every_handoff_entry_names_its_incidents_control():
+    """The way back: a reader of an old HANDOFF entry sees what now stops that incident."""
+    sections, heading = {}, None
+    for line in (REPO / "HANDOFF.md").read_text(encoding="utf-8").splitlines():
+        if re.match(r"#+ ", line):
+            heading = re.sub(r"^#+ ", "", line).strip()
+        elif heading and line.startswith("- Incident control "):
+            sections.setdefault(heading, []).append(line)
+    missing = []
+    for row in ROWS:
+        link = re.search(r"\[(.+?)\]\(\.\./HANDOFF\.md\)", row[2])
+        control = "none yet" if row[-1].strip() == "none found" else row[-1].strip().replace("](../", "](")
+        if link and not any(line.endswith(f"{row[1].strip()} {control}") for line in sections.get(link[1], [])):
+            missing.append((link[1], row[1].strip()))
+    assert missing == []
