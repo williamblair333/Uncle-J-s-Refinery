@@ -8,6 +8,7 @@ import subprocess
 from pathlib import Path
 
 HOOK_SRC = Path(__file__).resolve().parent.parent / "scripts" / "post-merge-hook.sh"
+DOCS_LIB = HOOK_SRC.parent / "lib" / "jdocmunch-index-local.sh"
 
 
 def _make_env(tmp_path: Path, *, force: bool = False) -> dict[str, str]:
@@ -56,11 +57,14 @@ def _setup_repo(tmp_path: Path, env: dict[str, str]) -> tuple[Path, Path]:
     hook_dst = scripts_dir / "post-merge-hook.sh"
     shutil.copy2(HOOK_SRC, hook_dst)
     hook_dst.chmod(0o755)
+    (scripts_dir / "lib").mkdir()
+    shutil.copy2(DOCS_LIB, scripts_dir / "lib")
 
     jdoc = main / ".venv" / "bin" / "jdocmunch-mcp"
     jdoc.parent.mkdir(parents=True)
     jdoc.write_text(
-        f"#!/usr/bin/env bash\nprintf 'jdoc %s\\n' \"$*\" >> '{calls_file}'\n",
+        f"#!/usr/bin/env bash\nprintf 'jdoc %s\\n' \"$*\" >> '{calls_file}'\n"
+        'echo "{\\"success\\": ${JDOC_SUCCESS:-true}}"\n',   # the real one exits 0 either way
         encoding="utf-8",
     )
     jdoc.chmod(0o755)
@@ -147,3 +151,31 @@ def test_linked_worktree_force_runs_hook(tmp_path: Path) -> None:
 
     calls = calls_file.read_text(encoding="utf-8")
     assert "jdoc " in calls
+
+
+def _merge_code_only(tmp_path: Path, env: dict[str, str]) -> tuple[Path, str, str]:
+    """Merge a branch without a .md file; return the repo, the indexer calls and the hook's log."""
+    main, calls_file = _setup_repo(tmp_path, env)
+    _git(main, "checkout", "-b", "side", env=env)
+    (main / "app.py").write_text("print('hi')\n", encoding="utf-8")
+    _git(main, "add", "app.py", env=env)
+    _git(main, "commit", "-m", "add py", env=env)
+    _git(main, "checkout", "main", env=env)
+    _git(main, "merge", "--no-ff", "--no-edit", "side", env=env)
+    log = (main / "state" / "post-merge.log").read_text(encoding="utf-8")
+    return main, calls_file.read_text(encoding="utf-8"), log
+
+
+def test_docs_index_follows_a_merge_without_markdown(tmp_path: Path) -> None:
+    """The index carries the commit it was built at, so skipping it left it behind HEAD."""
+    main, calls, log = _merge_code_only(tmp_path, _make_env(tmp_path))
+    assert f"jdoc index-local --path {main} --name main" in calls
+    assert "jdocmunch re-index complete" in log
+
+
+def test_failed_docs_index_is_logged_as_failed(tmp_path: Path) -> None:
+    """jdocmunch says "success": false and exits 0; the hook used to log that as complete."""
+    _, calls, log = _merge_code_only(tmp_path, {**_make_env(tmp_path), "JDOC_SUCCESS": "false"})
+    assert "jdocmunch re-index failed" in log
+    assert "jdocmunch re-index complete" not in log
+    assert "jcode" in calls
