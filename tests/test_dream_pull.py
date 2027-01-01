@@ -318,12 +318,23 @@ def test_busy_log_lock_exits_successfully(pull):
 def test_directory_cap_refuses_entire_directory(pull):
     (pull.dreams / DREAM).write_text("dream")
     (pull.held / HELD).write_text("held")
-    for index in range(200):
+    for index in range(5000):
         (pull.held / str(index)).touch()
     pull.run()
     assert not pull.pending.exists()
     assert pull.alerts.read_text().splitlines() == [REFUSAL.format(1)]
-    assert "200" in pull.log.read_text()
+    assert "5000" in pull.log.read_text()
+
+
+def test_a_year_of_old_notes_does_not_stop_the_pull(pull):
+    (pull.dreams / DREAM).write_text("dream")
+    for index in range(400):
+        day = date.today() - timedelta(days=10 + index)
+        (pull.dreams / f"dream-{day}.md").write_text("old")
+    pull.run()
+    assert (pull.out / DREAM).read_text() == "dream"
+    assert "skipped 400 old notes" in pull.log.read_text()
+    assert not pull.alerts.exists()
 
 
 def test_alert_is_sent_without_being_spoken(pull):
