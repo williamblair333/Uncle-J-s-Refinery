@@ -90,6 +90,23 @@ def test_paced_agy_is_expected_not_trouble(root):
     assert logged(root)[0]["kind"] == "paced"
 
 
+# The wording comes from the files that write it, so a reworded error can't turn back into "report this".
+OWN_MISTAKES = [
+    ("cwd_missing", "scripts/ask_agy.py", '"error": "cwd_missing"'),
+    ("local model cannot read files or edit", "scripts/delegate/server.py", '_LOCAL_CANNOT = "local model cannot read files or edit"'),
+    ("agy used more than 45 tool steps; stopped. Ask a narrower question.", "scripts/ask_agy.py",
+     'f"agy used more than {max_tool_steps} tool steps; stopped. Ask a narrower question."'),
+]
+
+
+@pytest.mark.parametrize("error, source, written", OWN_MISTAKES, ids=lambda v: v[:12])
+def test_a_wrong_call_is_not_reported_as_a_broken_backend(root, error, source, written):
+    assert written in (Path(__file__).resolve().parents[1] / source).read_text(encoding="utf-8")
+    ctx = context(run(root, {"tool_name": "mcp__delegate__ask_agy", "tool_response": {"ok": False, "error": error}}))
+    assert "fix it" in ctx and "Refinery session" not in ctx
+    assert logged(root)[0]["kind"] == "caller"
+
+
 def test_too_large_is_the_callers_to_fix(root):
     resp = {"error": "too_large", "chunks": 20, "detail": "Input would take 20 chunks (limit 12)."}
     ctx = context(run(root, {"tool_name": "mcp__ask_local__summarize_local", "tool_response": resp}))

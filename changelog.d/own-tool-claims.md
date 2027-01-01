@@ -16,3 +16,6 @@
   web fetch server.
 - The alternatives gate took the value of `git clone --reference-if-able` and three other options for the download target. A
   folder there let the download through without a scan (found in the review of #1091).
+- `delegate-trouble` told a session to report a broken backend when its own call was wrong: a folder that isn't there, a
+  question too broad for agy's step limit, or an edit asked of the local model. 9 of 30 such messages in 14 days. It says now
+  to fix the call.

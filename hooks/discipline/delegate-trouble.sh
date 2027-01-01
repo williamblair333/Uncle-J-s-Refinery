@@ -159,7 +159,8 @@ MODEL=$(jq -r '.model | strings' <<<"$ERR")
 case "$CODE" in
   brief_lint|bad_arguments|local_only|names_hit|not_allow_listed|no_files|file_not_found|\
   input_too_large|too_large|binary_file|path_refused|no_names_list|packet_too_large|not_text|\
-  schema_mismatch|invalid_json|"unknown task"*|"unknown local backend"*) KIND=caller ;;
+  schema_mismatch|invalid_json|cwd_missing|"local model cannot read files or edit"|\
+  "agy used more than "*"Ask a narrower question"*|"unknown task"*|"unknown local backend"*) KIND=caller ;;
   agy_paced) KIND=paced ;;   # agy runs at a human pace on purpose (William 11-30)
   *) KIND=backend ;;
 esac
