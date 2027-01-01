@@ -1,6 +1,6 @@
 # Incident controls before 2026-12-05
 
-This audit reviewed HANDOFF and CHANGELOG for reported operational failures before 2026-12-05. It records **188 incidents**: **162** have a regression test or gate, **19** concern something since retired, and **7** still have no verified control.
+This audit reviewed HANDOFF and CHANGELOG for reported operational failures before 2026-12-05. It records **188 incidents**: **163** have a regression test or gate, **19** concern something since retired, and **6** still have no verified control.
 
 Rechecked on 2026-12-25: 25 incidents had gained a test that this list didn't mention, and the 15 retired ones were counted as open. Since then more incidents got a test (`tests/test_past_incidents_6.py` and the files numbered after it) or a link to a test that already existed. `tests/test_incident_controls.py` now fails when the totals above don't match the table, when an incident without a control is missing from the list at the end, when a linked test no longer exists, or when a link doesn't lead to its file and heading. Links name the entry's heading, because a line number is wrong after the next entry. CI has no indexers and no agy, so the two tests in `tests/test_installed_indexers.py` and the one in `tests/test_agy_fetch_server.py` run only where the stack is installed.
 
@@ -111,7 +111,7 @@ Dates use the recorded incident date where available and otherwise the entry dat
 | 2026-10-22 | A test chat server stayed running after the test. | [2026-10-22 (main host, late night) — dcup is the port registry; Uncle J bypasses it](../HANDOFF.md) | [`tests/test_leftover_processes.py::test_a_process_left_running_fails_the_run_and_is_named`](../tests/test_leftover_processes.py) |
 | 2026-10-22 | grep-guard blocked a glob of documentation files. | [2026-10-22 (main host, session end) — lineup steps 1–5, guard + healthcheck fixes, 7 tools/fixes](../HANDOFF.md) | [`tests/test_grep_guard.py::test_glob_operands_allowed`](../tests/test_grep_guard.py) |
 | 2026-10-22 | Uncle J justfile work was wiped by an external mirror. | None found in HANDOFF. [2026-10-22 — justfiles in 18 repos; mirror-wiped work restored; branches archived](../CHANGELOG.md) | [`tests/test_past_incidents_10.py::test_waiting_flags_a_repo_whose_origin_is_github`](../tests/test_past_incidents_10.py) |
-| 2026-10-19 | A live Gitea credential was pasted in chat. | [2026-10-19 (ha-pi-01, later) — Pi fix merged; push to Gitea, not GitHub](../HANDOFF.md) | none found |
+| 2026-10-19 | A live Gitea credential was pasted in chat. | [2026-10-19 (ha-pi-01, later) — Pi fix merged; push to Gitea, not GitHub](../HANDOFF.md) | [`tests/test_fix_guardrails_token.py::test_a_token_is_caught`](../tests/test_fix_guardrails_token.py) |
 | 2026-10-19 | Pi Wi-Fi outage made the host unreachable. | [2026-10-19 (ha-pi-01) — Wi-Fi outage fixed on host; PR branch ready but not pushed](../HANDOFF.md) | none found |
 | 2026-10-19 | Gitea was down while the Pi fix was ready to push. | [2026-10-19 (ha-pi-01) — Wi-Fi outage fixed on host; PR branch ready but not pushed](../HANDOFF.md) | in the gitea-infra repo: the hourly health alert reports a Gitea that stopped when nobody meant it to; `tests/test-silent-failures.py` covers it |
 | 2026-10-18 | Overnight crons never ran while the host was powered off. | [2026-10-18 — cron catch-up installed](../HANDOFF.md) | [`tests/test_cron_catchup.py::test_overnight_gap_runs_nightly_jobs_in_schedule_order`](../tests/test_cron_catchup.py) |
@@ -205,5 +205,4 @@ Dates use the recorded incident date where available and otherwise the entry dat
 - **2026-11-29 · Brief lint mistook /etc/modprobe.d and /proc/cmdline in flashcard text for reads.** Done: fixed by #563 (content-labelled fences are text); the xfail marker is removed.
 - **2026-11-23 · Autark reran the lab and contacted the real home server without recorded approval.** Require a fixture approval token bound to the host and operation before running a live lab plan.
 - **2026-10-22 · Heretic cited sources while giving a wrong Debian release date.** Pin a dated source excerpt and require the answer's date to match it.
-- **2026-10-19 · A live Gitea credential was pasted in chat.** Run a credential scan before sending chat text that includes terminal output.
 - **2026-10-19 · Pi Wi-Fi outage made the host unreachable.** Exercise watchdog loss, recovery and cooldown under a fake clock.
