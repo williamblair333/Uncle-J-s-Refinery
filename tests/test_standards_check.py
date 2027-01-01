@@ -128,9 +128,22 @@ def test_evidence_in_words_only_is_told_what_to_write(tmp_path, evidence):
     assert len(said[0]) < 180
 
 
-def test_just_recipe_with_notes_is_evidence(tmp_path):
-    p = project(tmp_path, text=GOOD.replace("evidence: just up", "evidence: just up (start, record)"))
+@pytest.mark.parametrize("evidence", [
+    "just up (start, record)",
+    "just up; start and record",
+    '"`just up` starts and records"',  # gitea, 2027-01-01: refused as a false claim
+    '"`just up now`, then a look"',
+    '"`just up`"',
+])
+def test_just_recipe_with_notes_is_evidence(tmp_path, evidence):
+    p = project(tmp_path, text=GOOD.replace("evidence: just up", f"evidence: {evidence}"))
     assert not any("one-command-run" in x for x in sc.validate(sc.load(p), p))
+
+
+def test_a_missing_recipe_in_backticks_is_a_short_false_claim(tmp_path):
+    p = project(tmp_path, text=GOOD.replace("evidence: just up", 'evidence: "`just nowhere` ' + "does it all " * 30 + '"'))
+    said = [x for x in sc.validate(sc.load(p), p) if "one-command-run" in x]
+    assert len(said) == 1 and "false claim" in said[0] and "just nowhere" in said[0] and len(said[0]) < 180
 
 
 @pytest.mark.parametrize("field", ["id", "bar", "status"])
