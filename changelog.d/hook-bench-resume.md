@@ -10,3 +10,4 @@
 - jcodemunch's `hook-sessionstart` is no longer registered, and `scripts/refinery-doctor.sh --fix` and `install.sh` take it
   out. After a compaction or resume it showed "restored" searches from a journal that all sessions on the host share:
   26 of 34 such messages in 14 days were another session's, often from another project.
+- The hook bench's row in STANDARDS.md says what is measured now.

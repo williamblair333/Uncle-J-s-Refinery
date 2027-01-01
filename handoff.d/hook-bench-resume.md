@@ -5,4 +5,4 @@
   17 health messages hid which check had failed (fixed). 26 of the 34 snapshots were another session's, 2 partly;
   that hook is taken out. `skill-link.sh` and `review-check.sh` never printed anything.
 - Other hosts: `bash scripts/refinery-doctor.sh --check jcodemunch-sessionstart --fix` after their next pull.
-- The rows in STANDARDS.md follow with the next change to that file.
+- STANDARDS.md: the evidence of behaviour-bench-per-hook is brought up to date; it stays partial.
