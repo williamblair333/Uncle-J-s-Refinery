@@ -123,6 +123,13 @@ def test_skip_takes_the_numbers_of_his_list(house):
     assert house.run("--skip", "1").returncode == 2 and house.run("--touch", "--skip", "x").returncode == 2
 
 
+def test_every_skip_counts_when_it_is_given_twice(house):
+    house.run()
+    done = house.run("--touch", "--skip", "1", "-s", "2")
+    assert done.stdout.count("you skipped it") == 2 and "Nothing is left" in done.stdout
+    assert done.returncode == 1 and not house.gitea.posted
+
+
 def test_a_dry_run_shows_what_a_touch_would_approve(house):
     house.run()
     done = house.run("--touch", "--dry-run", "--skip", "2", terminal=False)

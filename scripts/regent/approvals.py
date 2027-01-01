@@ -207,7 +207,7 @@ def numbers(text):
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="just approvals", description=__doc__.splitlines()[0])
     parser.add_argument("-t", "--touch", action="store_true", help="approve what your last list showed, with one touch")
-    parser.add_argument("-s", "--skip", type=numbers, default=set(), metavar="N,N", help="numbers to leave out")
+    parser.add_argument("-s", "--skip", type=numbers, action="append", default=[], metavar="N,N", help="numbers to leave out")
     parser.add_argument("--dry-run", action="store_true", help="with --touch: show what it would approve, no blink")
     parser.add_argument("--check", action="store_true", help="say if the keys and the desk are there; changes nothing")
     parser.add_argument("--version", action="version", version=f"approvals {VERSION}")
@@ -221,7 +221,7 @@ def main(argv=None):
             raise approve.Stop("Run it yourself in a terminal: you have to see what you approve before your key blinks.")
         rows = seen() if args.touch else None
         sign = approve.load_sign()
-        return touch_all(rows, args.skip, sign, args.dry_run) if args.touch else show_list(*gather(sign.PROTECTED))
+        return touch_all(rows, set().union(*args.skip), sign, args.dry_run) if args.touch else show_list(*gather(sign.PROTECTED))
     except approve.Stop as why:
         print(why)
         return 1
