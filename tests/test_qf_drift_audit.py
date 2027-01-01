@@ -691,6 +691,19 @@ def test_many_new_findings_give_one_alert(audit, gitea):
     assert message.endswith("Log: state/qf-drift-audit.log")
 
 
+def test_under_cron_the_log_has_every_finding_once(audit, gitea):
+    """The alert names only the first finding and sends the reader to the log, which had nothing but counts."""
+    audit.seed()
+    audit.rules["spore"].extend({"rule_name": f"release-{i:02}"} for i in range(3))
+    with audit.log.open("a") as log:      # as the cron line does: >> LOG 2>&1
+        done = subprocess.run(["bash", str(audit.root / "scripts/qf-drift-audit.sh")], cwd=audit.root, env=audit.env,
+                              stdout=log, stderr=log, timeout=10, check=False)
+    assert done.returncode == 1
+    text = audit.log.read_text()
+    assert [text.count(f"NEW: spore release-{i:02}: rule added") for i in range(3)] == [1, 1, 1]
+    assert TOKEN not in text
+
+
 def test_alerted_unlink_failure(tmp_path, monkeypatch, capsys):
     from scripts import qf_drift_audit as drift
 
