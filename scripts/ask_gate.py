@@ -151,7 +151,7 @@ def decide(hook: dict) -> dict | None:
     return {"decision": "block", "reason": idle} if idle else None
 
 
-# Refinery 2027-01-01: the manager session logged "quiet" 110 times and told William "nothing is due" from a note
+# Refinery 2027-01-01: the manager session logged "quiet" some 40 times in four days and told William "nothing is due" from a note
 # three days old, while 10 of 23 standards were open. He had to ask. A repo that keeps state/open-work.json says
 # for every open STANDARDS.md item what it waits for; without a current entry for each, an idle reply is refused.
 IDLE = re.compile(
