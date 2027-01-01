@@ -282,7 +282,7 @@ tools can answer structurally.
   and friends. (This bullet previously claimed `meta_fields: []` stripped it, leaving only
   `_meta.absence_evidence`; corrected 2026-08-21 after every call in a working session returned a
   populated verdict.) Treat a bare empty result as `degraded` until the verdict says otherwise.
-- Run `check_embedding_drift` (or via `/health`) to catch index staleness before it silently degrades retrieval quality.
+- Run `check_embedding_drift` to catch index staleness before it silently degrades retrieval quality.
 - **A store written across an embedding-model change holds two vector widths, and the matrix
   silently drops one of them** (#500, verified against 1.108.288 at `tools/embed_repo.py:411` and
   `storage/embedding_store.py:109`). For four releases the comment claimed model-change detection

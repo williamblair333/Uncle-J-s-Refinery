@@ -152,3 +152,13 @@ def test_what_the_docs_say_about_our_own_scripts_holds(own):
 def test_a_repo_file_that_is_gone_is_reported():
     gone = {**FACT, "package": tool_claims.REPO, "file": "scripts/no_such_file.py", "code": ["x"]}
     assert "is gone" in tool_claims.check_fact(gone, {"D.md": "limit is 20"}, {}, tool_claims.read_installed)[0]
+
+
+def test_every_failure_name_in_the_readme_table_is_one_healthcheck_reports():
+    table = (ROOT / "README.md").read_text(encoding="utf-8").split("| Banner says | Fix |", 1)[1].split("\n\n", 1)[0]
+    first_cells = [row.split("|")[1] for row in table.splitlines()[2:]]
+    names = [name.split("(")[0] for cell in first_cells for name in re.findall(r"`([^`]+)`", cell)]
+    source = (ROOT / "healthcheck.sh").read_text(encoding="utf-8")
+    reported = {name.split("(")[0] for name in re.findall(r'^\s*record_fail "([^"]+)"', source, re.MULTILINE)}
+    assert len(names) > 8
+    assert [name for name in names if name not in reported] == []

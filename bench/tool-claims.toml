@@ -1292,3 +1292,644 @@ says = '`SEARXNG_URL`, default `https://search.home.arpa`'
 package = "repo"
 file = "scripts/local_chat/server.py"
 code = ['environ\.get\("SEARXNG_URL", "https://search\.home\.arpa"\)']
+
+[[fact]]
+id = "readme-whisper-port-model"
+doc = "README.md"
+says = 'Speech to text (whisper.cpp large-v3-turbo, `127.0.0.1:8092`)'
+package = "repo"
+file = "docker/whisper/compose.yaml"
+code = ['^\s+- "127\.0\.0\.1:8092:8080"$', 'whisper-server -m /models/ggml-large-v3-turbo']
+
+[[fact]]
+id = "readme-chatterbox-port"
+doc = "README.md"
+says = 'speech in a cloned voice (Chatterbox Nano, `127.0.0.1:8093`)'
+package = "repo"
+file = "docker/chatterbox/compose.yaml"
+code = ['^\s+image: refinery/chatterbox-nano:', '^\s+- "127\.0\.0\.1:8093:8080"$']
+
+[[fact]]
+id = "readme-comfyui-port"
+doc = "README.md"
+says = 'ComfyUI on `127.0.0.1:8188`.'
+package = "repo"
+file = "docker/comfyui/compose.yaml"
+code = ['^  comfyui:$', '^\s+- "127\.0\.0\.1:8188:8188"$']
+
+[[fact]]
+id = "readme-llama-small-port"
+doc = "README.md"
+says = 'Qwen3.5-2B/4B Heretic on a CPU llama-server (`127.0.0.1:8096`)'
+package = "repo"
+file = "docker/llama-small/compose.yaml"
+code = ['^\s+- "127\.0\.0\.1:\$\{SMALL_PORT:-8096\}:8080"$', '^\s+- /opt/models/gguf/\$\{SMALL_MODEL:-qwen3\.5-2b-heretic\}:/models:ro$']
+
+[[fact]]
+id = "readme-browser-show-justfile"
+doc = "README.md"
+says = '`browser-show` opens a visible window'
+package = "repo"
+file = "justfile"
+code = ['^browser \*args:\n\s+claude "\$@" --mcp-config "\$\(\./scripts/firefox-mcp\.sh --config\)"$', '^browser-show \*args:\n\s+claude "\$@" --mcp-config "\$\(FIREFOX_MCP_SHOW=1 \./scripts/firefox-mcp\.sh --config\)"$']
+
+[[fact]]
+id = "readme-browser-show-headless"
+doc = "README.md"
+says = '`browser-show` opens a visible window'
+package = "repo"
+file = "scripts/firefox-mcp.sh"
+code = ['^\[\[ "\$\{FIREFOX_MCP_SHOW:-0\}" != 1 \]\] && headless=\(--headless\)$']
+
+[[fact]]
+id = "readme-vault-fields"
+doc = "README.md"
+says = 'get one field (username, password, totp, uri, notes).'
+package = "repo"
+file = "scripts/buddy_vault.py"
+code = ['^FIELDS = \("username", "password", "totp", "uri", "notes"\)$']
+
+[[fact]]
+id = "readme-chat-commands-and-state"
+doc = "README.md"
+says = '`/image`, `/video` and `/speak` show results in the page. Conversations are saved in `state/local_chat/`.'
+package = "repo"
+file = "scripts/local_chat/server.py"
+code = ['^CHATS = ROOT / "state" / "local_chat"$', '^COMMAND = re\.compile\(r"\^/\(image\|video\|speak\)']
+
+[[fact]]
+id = "readme-auto-skill-draft-path"
+doc = "README.md"
+says = 'it saves a draft `SKILL.md` to `state/skill-drafts/<id>-skill-draft.md`.'
+package = "repo"
+file = "scripts/skill-suggest.sh"
+code = ['^DRAFTS_DIR="\$REPO_ROOT/state/skill-drafts"$', '^DRAFT_FILE="\$DRAFTS_DIR/\$\{SHORT_ID\}-skill-draft\.md"$']
+
+[[fact]]
+id = "readme-skill-library"
+doc = "README.md"
+says = 'Whole third-party skill collections live in a **skill library** next to the repo (`../skill-library`). Nothing loads it, so it costs no tokens. Commands: `just skill-lib sync`, `just skill-lib list [filter]`, `just skill-lib add <skill>` (scans it with cisco-ai-skill-scanner, then copies it in with its `LICENSE` and an `UPSTREAM` note; run `just skills` afterwards)'
+package = "repo"
+file = "scripts/skill_library.py"
+code = ['Path\(repo_root\)\.resolve\(\)\.parent / "skill-library"', '^\s+worst, detail = scan\(src\)$[\s\S]+^\s+shutil\.copytree\(src, target, symlinks=False\)$[\s\S]+^\s+\(target / "LICENSE"\)\.write_text\(', '^\s+\(target / "UPSTREAM"\)\.write_text\(', '^\s+sub\.add_parser\("sync"\)$', '^\s+p_list = sub\.add_parser\("list"\)$', '^\s+p_add = sub\.add_parser\("add"\)$']
+
+[[fact]]
+id = "readme-skill-links"
+doc = "README.md"
+says = "Links `global-skills/` and each project's `skills/` into `~/.claude/skills/` at session start. Also links `global-skills/` into `~/.agents/skills/` (Codex, Copilot CLI) and `~/.gemini/skills/` (Antigravity CLI)"
+package = "repo"
+file = "scripts/skill-link.sh"
+code = ['^CLAUDE_SKILLS="\$HOME/\.claude/skills"$', '^  link_skill_dirs "\$PROJ_ROOT/global-skills" "link"$', '^  link_agents_skills "\$PROJ_ROOT/global-skills" "\$HOME/\.agents/skills"$', '^  link_agents_skills "\$PROJ_ROOT/global-skills" "\$HOME/\.gemini/skills"$']
+
+[[fact]]
+id = "readme-jcodemunch-init"
+doc = "README.md"
+says = 'Runs `jcodemunch-mcp init --yes --hooks --audit --client none`.'
+package = "repo"
+file = "install.sh"
+code = ['^\s+"\$\{EXE\[jcodemunch\]\}" init --yes --hooks --audit --client none ']
+
+[[fact]]
+id = "readme-mcp-timeout-install"
+doc = "README.md"
+says = "Sets `MCP_TIMEOUT=60000` in Claude Code's settings."
+package = "repo"
+file = "install.sh"
+code = ['^\s+env\["MCP_TIMEOUT"\] = "60000"$']
+
+[[fact]]
+id = "readme-langfuse-sdk-uvlock"
+doc = "README.md"
+says = "Installs `langfuse` 3, at the version in `uv.lock`, into the stack's venv."
+package = "repo"
+file = "install-langfuse.sh"
+code = ['^\(cd "\$STACK_ROOT" && "\$UV" sync --quiet --inexact --frozen --group tracing\)$']
+
+[[fact]]
+id = "readme-langfuse-cpumax"
+doc = "README.md"
+says = '`./clickhouse/cpu.max.override` should hold the single line `max 100000`.'
+package = "repo"
+file = "install-langfuse.sh"
+code = ['^printf .max 100000\\n. > "\$TEMPLATE_DIR/clickhouse/cpu\.max\.override"$']
+
+[[fact]]
+id = "readme-post-merge-reliability"
+doc = "README.md"
+says = 'When `global-skills/` or the reliability installer changed, it reruns `install-reliability.sh` for you'
+package = "repo"
+file = "scripts/post-merge-hook.sh"
+code = ['^if echo "\$CHANGED" \| grep -qE .\^\(global-skills/\|install-reliability\\\.sh\).; then$[\s\S]+^\s+bash "\$INSTALL_REL"']
+
+[[fact]]
+id = "readme-webhook-push-pr"
+doc = "README.md"
+says = '| `push` | Runs `verify.sh` and sends the result to Telegram | | `pull_request` opened or updated | Fetches the diff, has Claude review it, and posts the review as a GitHub comment |'
+package = "repo"
+file = "scripts/github-webhook-server.py"
+code = ['^    verify_script = PROJ_ROOT / "verify\.sh"$[\s\S]+^\s+telegram_send\(', '^    if action not in \("opened", "synchronize", "reopened"\):$[\s\S]+^\s+diff = fetch_pr_diff\(repo, pr_number\)$[\s\S]+^\s+review = run_claude\(prompt\)$[\s\S]+^\s+github_comment\(repo, pr_number, comment_body\)$']
+
+[[fact]]
+id = "readme-tg-work"
+doc = "README.md"
+says = '`/work <message>` sends the message to a project agent with full context'
+package = "repo"
+file = "scripts/telegram-gateway-poll.sh"
+code = ['^\s+\{"name": "work",\s+"prefix": "/work",']
+
+[[fact]]
+id = "readme-tg-promote-scope"
+doc = "README.md"
+says = '`promote <id> global` / `promote <id> project` installs a skill draft from `state/skill-drafts/`.'
+package = "repo"
+file = "scripts/telegram-gateway-poll.sh"
+code = ['^\s+promote_confirm = re\.match\(r.\^promote\\s\+\(\[a-f0-9\]\{6,32\}\)\\s\+\(global\|project\)\\s\*\$., cmd_line, re\.IGNORECASE\)$', '^\s+skill_dir = install_skill\(draft_path, skill_name, scope\)$']
+
+[[fact]]
+id = "readme-dreaming-output-memweave"
+doc = "README.md"
+says = 'It saves a dated report in `~/.claude/dreaming-output/` and adds it to memweave so later sessions can find it.'
+package = "repo"
+file = "features/dreaming/dream.sh"
+code = ['^MEMWEAVE_STORE="\$HOME/\.uncle-j-memory/memory"$', '^DREAMING_OUTPUT_DIR="\$\{DREAMING_OUTPUT_DIR:-\$HOME/\.claude/dreaming-output\}"$', '^OUTPUT_FILE="\$DREAMING_OUTPUT_DIR/dream-\$\(date \+%Y-%m-%d\)\.md"$', 'cp "\$OUTPUT_FILE" "\$MEMWEAVE_STORE/dream-\$\(date \+%Y-%m-%d\)\.md"']
+
+[[fact]]
+id = "readme-session-stats-report"
+doc = "README.md"
+says = 'It reads the past 7 days of Langfuse records and writes a Markdown table with the date, project, traces (turns) and observations'
+package = "repo"
+file = "features/session-stats/stats.sh"
+code = ['^DAYS=7$', '^\s+"\| Date \| Project \| Traces \| Observations \|",$']
+
+[[fact]]
+id = "readme-delegate-tools"
+doc = "README.md"
+says = 'Its tools: `ask_agy`, `ask_agy_packet`, `ask_codex`, `ask_heretic`, `ask_openai` (off until `OPENAI_API_KEY` and `DELEGATE_OPENAI_MODEL` are set in its environment), `make_image`, `make_video`, `speak`, `delegate_status`, and `delegate_verdict`'
+package = "repo"
+file = "scripts/delegate/server.py"
+code = ['^\s+@mcp\.tool\(name="delegate_status"\)$', '^\s+@mcp\.tool\(name="ask_agy"\)$', '^\s+@mcp\.tool\(name="ask_heretic"\)$', '^\s+@mcp\.tool\(name="ask_openai"\)$', '^\s+@mcp\.tool\(name="make_image"\)$', '^\s+@mcp\.tool\(name="make_video"\)$', '^\s+@mcp\.tool\(name="speak"\)$', '^\s+@mcp\.tool\(name="ask_agy_packet"\)$', '^\s+@mcp\.tool\(name="ask_codex"\)$', '^\s+mcp\.tool\(name="delegate_verdict"\)']
+
+[[fact]]
+id = "readme-delegate-local-only"
+doc = "README.md"
+says = 'Calls that would leave the machine are refused inside any folder listed in `config/delegate-local-only.txt`.'
+package = "repo"
+file = "scripts/delegate/server.py"
+code = ['^LOCAL_ONLY_FILE = _REPO / "config" / "delegate-local-only\.txt"$', '^\s+root = local_only_block\(cwd, prompt\)$[\s\S]+^\s+return \{"ok": False, "error": "local_only",']
+
+[[fact]]
+id = "readme-delegate-log"
+doc = "README.md"
+says = 'Every call is logged to `state/delegate.jsonl`.'
+package = "repo"
+file = "scripts/delegate/server.py"
+code = ['^LOG_PATH = None if _log_env == "" else Path\(_log_env or _REPO / "state" / "delegate\.jsonl"\)$']
+
+[[fact]]
+id = "readme-delegate-light-local-first"
+doc = "README.md"
+says = '`light` tries Heretic and the local Ollama model first, for prompts that name no file and need no edits.'
+package = "repo"
+file = "scripts/delegate/server.py"
+code = ['^\s+if edits or _PATHLIKE\.search\(prompt\) or _relative_paths\(cwd or os\.getcwd\(\), prompt\):$']
+
+[[fact]]
+id = "readme-delegate-light-routing"
+doc = "README.md"
+says = '`light` tries Heretic and the local Ollama model first, for prompts that name no file and need no edits.'
+package = "repo"
+file = "config/delegate-routing.json"
+code = ['^\s+"light": \["local:heretic", "local:ask_local",']
+
+[[fact]]
+id = "readme-scout-gh-api"
+doc = "README.md"
+says = 'Stars, license and dates come from `gh api`, never from the model.'
+package = "repo"
+file = "scripts/scout/gh.py"
+code = ['^\s+stars=int\(d\.get\("stargazers_count", 0\)\),$', '^\s+license=lic\.get\("spdx_id"\) if isinstance\(lic, dict\) else None,$']
+
+[[fact]]
+id = "readme-scout-inbox-first"
+doc = "README.md"
+says = 'Repos you list in `scout/inbox.md` are scouted first.'
+package = "repo"
+file = "scripts/scout/run.py"
+code = ['^SOURCE_RANK = \{"eval": 0, "inbox": 1,']
+
+[[fact]]
+id = "readme-scout-answers-no-repeat"
+doc = "README.md"
+says = 'Answers are saved in `scout/answers.json`, and a find you said no to is never sent again.'
+package = "repo"
+file = "scripts/scout/store.py"
+code = ['^\s+return self\.root / "scout" / "answers\.json"$', '^def is_known\(data: dict, repo_id: int\) -> bool:\n\s+return str\(repo_id\) in data\.get\("finds", \{\}\)$']
+
+[[fact]]
+id = "readme-skill-gate-once"
+doc = "README.md"
+says = "`skill_gate.py` holds Claude's first other tool call, once, until the named skills have run."
+package = "repo"
+file = "features/prompt-triggers/skill_gate.py"
+code = ['^\s+if not left or state\.get\("denied"\):\n\s+return 0$', '^\s+if not write\(path, \{\*\*state, "denied": True\}\):$']
+
+[[fact]]
+id = "readme-alt-scan-skip"
+doc = "README.md"
+says = 'Putting `ALT_SCAN_SKIP="<reason>"` before the command skips the gate and logs the reason to `~/.claude/state/alternatives-scan/gate.jsonl`.'
+package = "repo"
+file = "features/prompt-triggers/alternatives_gate.py"
+code = ['^\s+if name == "ALT_SCAN_SKIP" and value\.strip\(\):$', 'os\.path\.join\(scan\.state_dir\(\), "gate\.jsonl"\)', '^\s+log\(\{"skip": skipped\[0\]\[1\], "targets": \[t for t, _ in skipped\]\}\)$']
+
+[[fact]]
+id = "readme-wheelhouse-dir-and-old"
+doc = "README.md"
+says = 'It saves the copies in `state/wheelhouse/` (ignored by Git) and keeps the previous build as `<venv>.old`.'
+package = "repo"
+file = "scripts/wheelhouse.sh"
+code = ['^HOUSE="\$\{WHEELHOUSE_DIR:-\$ROOT/state/wheelhouse\}"$', '^  if \[ -d "\$HOUSE/\$name" \]; then mv "\$HOUSE/\$name" "\$HOUSE/\$name\.old"; fi$']
+
+[[fact]]
+id = "readme-context-threshold-actions"
+doc = "README.md"
+says = 'At or above the threshold, Claude is also asked to finish the current step, run `session-end-checklist`, write the handoff, and give William the restart line.'
+package = "repo"
+file = "scripts/context_pct/prompt_hook.py"
+code = ['run the session-end-checklist skill,', 'write the next-session handoff into \{config\[.handoff_path.\]\}, and give William the restart line\.']
+
+[[fact]]
+id = "readme-healthcheck-fix-line"
+doc = "README.md"
+says = 'Each failure includes a `fix:` line with the command to run.'
+package = "repo"
+file = "healthcheck.sh"
+code = ['^    printf .        fix: %s\\n. "\$\*" >&2$']
+
+[[fact]]
+id = "readme-healthcheck-session-start"
+doc = "README.md"
+says = 'A hook runs `healthcheck.sh --quick` when each Claude Code session opens'
+package = "repo"
+file = "scripts/session-start-autofix.sh"
+code = ['^\s+bash "\$REPO_ROOT/healthcheck\.sh" --quick 2>&1 \|\| true\)$']
+
+[[fact]]
+id = "readme-healthcheck-table-fixes"
+doc = "README.md"
+says = '`mcp-servers-down(jcodemunch)` etc'
+package = "repo"
+file = "healthcheck.sh"
+code = ['^\s+hint "run: \$REPO_ROOT/install\.sh --auto-register"\n\s+record_fail "mcp-servers-down\(\$\{missing\[0\]\}\)"$']
+
+[[fact]]
+id = "readme-healthcheck-jcodemunch-scope"
+doc = "README.md"
+says = '`jcodemunch-wrong-scope`'
+package = "repo"
+file = "healthcheck.sh"
+code = ['^\s+hint "run: claude mcp remove jcodemunch -s local ; claude mcp remove jcodemunch -s project"\n\s+record_fail "jcodemunch-wrong-scope"$']
+
+[[fact]]
+id = "readme-healthcheck-mcp-timeout"
+doc = "README.md"
+says = '`mcp-timeout`'
+package = "repo"
+file = "healthcheck.sh"
+code = ['^\s+hint "re-run: \$REPO_ROOT/install\.sh    # step 5b rewrites the setting"\n\s+record_fail "mcp-timeout"$']
+
+[[fact]]
+id = "readme-healthcheck-langfuse-unhealthy"
+doc = "README.md"
+says = '`langfuse-unhealthy`'
+package = "repo"
+file = "healthcheck.sh"
+code = ['^\s+hint "run: docker compose -f \$compose up -d"\n\s+record_fail "langfuse-unhealthy"$']
+
+[[fact]]
+id = "readme-healthcheck-langfuse-sdk"
+doc = "README.md"
+says = '`langfuse-sdk-missing`'
+package = "repo"
+file = "healthcheck.sh"
+code = ['or re-run install-langfuse\.sh\)"\n\s+record_fail "langfuse-sdk-missing"$']
+
+[[fact]]
+id = "readme-healthcheck-cron-missing"
+doc = "README.md"
+says = '`cron-missing(...)`'
+package = "repo"
+file = "healthcheck.sh"
+code = ['^\s+hint "run: bash \$REPO_ROOT/install\.sh   \(re-registers crons\)"\n\s+fi\n\s+record_fail "cron-missing\(\$\{missing\[0\]\}\)"$']
+
+[[fact]]
+id = "readme-healthcheck-post-merge-missing"
+doc = "README.md"
+says = '`post-merge-hook-missing`'
+package = "repo"
+file = "healthcheck.sh"
+code = ['^\s+hint "run: ln -sfn \$expected_target \$hook"\n\s+record_fail "post-merge-hook-missing"$']
+
+[[fact]]
+id = "readme-healthcheck-gpu-off"
+doc = "README.md"
+says = '`gpu-container-off-gpu`'
+package = "repo"
+file = "healthcheck.sh"
+code = ['^\s+hint "docker restart the container named above, then re-check: python3 \$REPO_ROOT/scripts/gpu_watch\.py"\n\s+record_fail "gpu-container-off-gpu"$']
+
+[[fact]]
+id = "readme-healthcheck-secrets"
+doc = "README.md"
+says = '`secrets`'
+package = "repo"
+file = "healthcheck.sh"
+code = ['^\s+hint "add the file to \.gitignore or rotate the key and redact"\n\s+record_fail "secrets"$']
+
+[[fact]]
+id = "readme-healthcheck-hook-no-fire"
+doc = "README.md"
+says = '`hook-no-fire`'
+package = "repo"
+file = "healthcheck.sh"
+code = ['^\s+hint "check: tail -5 \$log ; and: \$py -c .from langfuse import Langfuse. ; and: test -r \$hook ; and: grep LANGFUSE_ \$settings"\n\s+record_fail "hook-no-fire"$']
+
+[[fact]]
+id = "readme-qf-alert-quiet"
+doc = "README.md"
+says = "`QF_ALERT_QUIET=HH-HH` in a caller's environment overrides it for that caller."
+package = "repo"
+file = "scripts/qf-alert.sh"
+code = ['^\s+local spec=\$\{QF_ALERT_QUIET-22-07\} hour start end$']
+
+[[fact]]
+id = "readme-tg-promote-alone"
+doc = "README.md"
+says = '`promote <id>` alone installs it for every project'
+package = "repo"
+file = "scripts/telegram-gateway-poll.sh"
+code = ['^                skill_dir = install_skill\(draft_path, skill_name, .global.\)$']
+
+[[fact]]
+id = "readme-vault-list"
+doc = "README.md"
+says = "list (each item's id, name and address)"
+package = "repo"
+file = "scripts/buddy_vault.py"
+code = ['^    return \{"items": \[\{"id": i\.get\("id"\), "name": i\.get\("name"\),\n\s+"uri": ']
+
+[[fact]]
+id = "readme-stack-behind-warns"
+doc = "README.md"
+says = 'Packages behind their newest version are only a warning in the full output, never a failure.'
+package = "repo"
+file = "healthcheck.sh"
+code = ['^        warn "one or more packages behind HEAD']
+not_code = ['record_fail "stack-not-at-head']
+
+[[fact]]
+id = "readme-healthcheck-docker-down"
+doc = "README.md"
+says = '`docker info` says whether Docker itself is running'
+package = "repo"
+file = "healthcheck.sh"
+code = ['^\s+hint "check: docker info [^\n]*\n\s+record_fail "docker-down"$']
+
+[[fact]]
+id = "readme-install-auto-register-user"
+doc = "README.md"
+says = 'runs `claude mcp add -s user ...` for each MCP server'
+package = "repo"
+file = "install.sh"
+code = ['^\s+if ! claude mcp add -s user "\$name" "\$@"; then$']
+
+[[fact]]
+id = "readme-install-cron-step"
+doc = "README.md"
+says = 'Sets up cron jobs, which run upkeep tasks on a schedule.'
+package = "repo"
+file = "install.sh"
+code = ['^\s+install_cron "\$tag" "\$line"$']
+
+[[fact]]
+id = "readme-guardrails-defender-fix"
+doc = "README.md"
+says = '`scripts/fix-guardrails-defender.sh` (run by `install-guardrails.sh`) installs a repaired copy from `hooks/guardrails/`.'
+package = "repo"
+file = "install-guardrails.sh"
+code = ['^bash "\$STACK_ROOT/scripts/fix-guardrails-defender\.sh"']
+
+[[fact]]
+id = "readme-guardrails-push-fix"
+doc = "README.md"
+says = "`scripts/fix-guardrails-push.sh` drops this rule again when this repo's own `push-guard.sh` is wired and blocks"
+package = "repo"
+file = "install-guardrails.sh"
+code = ['^bash "\$STACK_ROOT/scripts/fix-guardrails-push\.sh"']
+
+[[fact]]
+id = "readme-langfuse-settings-env"
+doc = "README.md"
+says = 'Adds the Stop hook and the `LANGFUSE_*` settings to `~/.claude/settings.json`.'
+package = "repo"
+file = "install-langfuse.sh"
+code = ['^\s+"LANGFUSE_HOST":', '^\s+"LANGFUSE_PUBLIC_KEY":', '^\s+"LANGFUSE_SECRET_KEY":', '^\s+"TRACE_TO_LANGFUSE":\s+"true",']
+
+[[fact]]
+id = "readme-stack-alerts-env"
+doc = "README.md"
+says = 'You need a Telegram bot token and your chat ID'
+package = "repo"
+file = "features/stack-alerts/install.sh"
+code = ['^write_env_var "\$ENV_FILE" "TELEGRAM_BOT_TOKEN"', '^write_env_var "\$ENV_FILE" "TELEGRAM_CHAT_ID"']
+
+[[fact]]
+id = "readme-github-webhook-systemd"
+doc = "README.md"
+says = 'It sets up a background service for your Linux user and registers the webhook on GitHub.'
+package = "repo"
+file = "features/github-webhook/install.sh"
+code = ['^systemctl --user enable "\$SERVICE_NAME"$', '^HOOK_RESPONSE=\$\(gh api "repos/\$\{GITHUB_REPO\}/hooks"']
+
+[[fact]]
+id = "readme-dreaming-env-file"
+doc = "README.md"
+says = '`DREAMING_CRON_SCHEDULE` in `state/dreaming.env`'
+package = "repo"
+file = "features/dreaming/install.sh"
+code = ['^ENV_FILE="\$STATE_DIR/dreaming\.env"$', '^write_env_var "\$ENV_FILE" "DREAMING_CRON_SCHEDULE" "\$SCHEDULE"$']
+
+[[fact]]
+id = "readme-dreaming-slash-cmd"
+doc = "README.md"
+says = 'or from inside Claude Code: /dream'
+package = "repo"
+file = "features/dreaming/install.sh"
+code = ['^CMD_SRC="\$SCRIPT_DIR/dream\.md"$', '^CMD_DST="\$\{HOME\}/\.claude/commands/dream\.md"$']
+
+[[fact]]
+id = "readme-stats-slash-cmd"
+doc = "README.md"
+says = 'or from inside Claude Code: /stats'
+package = "repo"
+file = "features/session-stats/install.sh"
+code = ['^CMD_SRC="\$SCRIPT_DIR/stats\.md"$', '^CMD_DST="\$\{HOME\}/\.claude/commands/stats\.md"$']
+
+[[fact]]
+id = "readme-auto-skill-uninstall"
+doc = "README.md"
+says = 'bash features/auto-skill/install.sh --uninstall'
+package = "repo"
+file = "features/auto-skill/install.sh"
+code = ['^if \[\[ "\$\{1:-\}" == "--uninstall" \]\]; then$']
+
+[[fact]]
+id = "readme-skill-manager-hooks"
+doc = "README.md"
+says = "When you open a session, a hook adds the skills from that project's `skills/` folder. Another hook removes them when the session ends."
+package = "repo"
+file = "features/skill-manager/install.sh"
+code = ['^\s+\("SessionStart", session_marker, session_cmd\),$', '^\s+\("Stop", stop_marker, stop_cmd\),$']
+
+[[fact]]
+id = "readme-ralph-cron-flags"
+doc = "README.md"
+says = 'bash features/ralph-cron/install.sh --list'
+package = "repo"
+file = "features/ralph-cron/install.sh"
+code = ['^if \[\[ "\$\{1:-\}" == "--list" \]\]; then$']
+
+[[fact]]
+id = "readme-ralph-cron-uninstall"
+doc = "README.md"
+says = 'bash features/ralph-cron/install.sh --uninstall MARKER'
+package = "repo"
+file = "features/ralph-cron/install.sh"
+code = ['^if \[\[ "\$\{1:-\}" == "--uninstall" \]\]; then$']
+
+[[fact]]
+id = "readme-product-quality-skills"
+doc = "README.md"
+says = 'Skills installed: `product-brief` (write the brief), `first-run-gate` (read a gate result), `product-focus-review` (judge features against the core job), and `ux-heuristics`'
+package = "repo"
+file = "features/product-quality/install.sh"
+code = ['^SKILLS=\(product-brief first-run-gate ux-heuristics product-focus-review\)$']
+
+[[fact]]
+id = "readme-clean-room-profile"
+doc = "README.md"
+says = 'start claude under ~/.claude-investigator'
+package = "repo"
+file = "scripts/clean-room-investigator.sh"
+code = ['^PROFILE="\$\{CLEAN_ROOM_CONFIG_DIR:-\$HOME/\.claude-investigator\}"$', '^export CLAUDE_CONFIG_DIR="\$PROFILE"$']
+
+[[fact]]
+id = "readme-clean-room-init"
+doc = "README.md"
+says = 'mark the investigator workspace once'
+package = "repo"
+file = "scripts/clean-room-investigator.sh"
+code = ['^MARKER="\.clean-room-investigator"$', '^if \[ "\$\{1:-\}" = "--init" \]; then$']
+
+[[fact]]
+id = "readme-scout-microsoft"
+doc = "README.md"
+says = "A find fails the fit test if it's Microsoft software (GitHub and LinkedIn included) or depends on it"
+package = "repo"
+file = "scripts/scout/judge.py"
+code = ['^\s+"William rules out Microsoft software, including GitHub- and LinkedIn-owned projects "$']
+
+[[fact]]
+id = "readme-prompt-triggers-skill-name"
+doc = "README.md"
+says = 'spots a skill name in your message (`just-do-it`, `pre-mortem`, or any name written as `/name`)'
+package = "repo"
+file = "features/prompt-triggers/skill_name_trigger.py"
+code = ['^\s+slash = re\.search\(rf"\(\?<!\[\\w/\.-]\)/\{esc\}\(\?!\[\\w-]\)", prompt, re\.I\)$', '^\s+bare = "-" in name and re\.search\(rf"\(\?<!\[\\w/\.-]\)\{esc\}\(\?!\[\\w-]\)", prompt, re\.I\)$']
+
+[[fact]]
+id = "readme-prompt-triggers-ignore-notif"
+doc = "README.md"
+says = 'It ignores task and system notifications.'
+package = "repo"
+file = "features/prompt-triggers/skill_name_trigger.py"
+code = ['^\s+return not \(head\.startswith\("<task-notification"\) or "<task-notification>" in head$']
+
+[[fact]]
+id = "readme-wheelhouse-venvs"
+doc = "README.md"
+says = 'For `.venv` and `.venv-memweave`, `scripts/wheelhouse.sh` saves the exact package versions'
+package = "repo"
+file = "scripts/wheelhouse.sh"
+code = ['^DEFAULT_VENVS=\(\.venv \.venv-memweave\)$']
+
+[[fact]]
+id = "readme-doctor-env-backup"
+doc = "README.md"
+says = 'With `--fix`, the doctor keeps a backup in `.env.bak`. It writes the new contents to `.env.tmp` and then renames that file into place.'
+package = "repo"
+file = "scripts/refinery-doctor.sh"
+code = ['^\s+cp "\$ENV_FILE" "\$\{ENV_FILE\}\.bak"$', '^\s+printf .%s. "\$new_content" > "\$\{ENV_FILE\}\.tmp"$', '^\s+mv "\$\{ENV_FILE\}\.tmp" "\$ENV_FILE"$']
+
+[[fact]]
+id = "readme-doctor-exit-codes"
+doc = "README.md"
+says = 'Exit code 0 means the settings are current. Exit code 1 means changes are pending.'
+package = "repo"
+file = "scripts/refinery-doctor.sh"
+code = ['^\s+printf .DOCTOR: ok\\n.\n\s+exit 0$', '^\s+printf .DOCTOR: %d migration\(s\) available \(run --fix to apply\)\\n. "\$migrations_pending"$[\s\S]{0,60}^\s+exit 1$']
+
+[[fact]]
+id = "readme-qf-alert-quiet-now"
+doc = "README.md"
+says = '`qf-voice --quiet-now` prints `quiet` or `speaking`.'
+package = "repo"
+file = "scripts/qf-alert.sh"
+code = ['^\s+if \[ "\$rc" = 0 \] && \[ "\$out" = quiet \]; then return 0; fi$', '^\s+if \[ "\$rc" = 1 \] && \[ "\$out" = speaking \]; then return 1; fi$']
+
+[[fact]]
+id = "readme-justfile-common"
+doc = "README.md"
+says = 'The common ones: `just health`, `just test`, `just doctor --fix`, `just reindex`, `just recall "…"`, `just referee "…" --diff main`, `just audit`, `just install-gate`, and `just waiting`'
+package = "repo"
+file = "justfile"
+code = ['^health \*args:$', '^test \*args:$', '^doctor \*args:$', '^reindex:$', '^recall query:$', '^audit:$', '^install-gate \*args:$', '^waiting \*args:$']
+
+[[fact]]
+id = "readme-jmunch-console-port"
+doc = "README.md"
+says = 'starts jMunch Console (browser page for the MCP tools → :8765)'
+package = "repo"
+file = "scripts/jmunch-console.sh"
+code = ['^PORT="\$\{1:-8765\}"$']
+
+[[fact]]
+id = "readme-credential-guard-fail-open"
+doc = "README.md"
+says = 'Runs before **every** tool call, shell and MCP included.'
+package = "repo"
+file = "scripts/install-discipline-hooks.sh"
+code = ['^\s+\{"matcher":"\*","hooks":\[\{"type":"command","command":"bash ~/\.claude/hooks/discipline/credential-guard\.sh \|\| exit 1","timeout":10\}\]\}$']
+
+[[fact]]
+id = "readme-unpushed-warn"
+doc = "README.md"
+says = 'Stop hook: warns when the branch is ahead of the remote'
+package = "repo"
+file = "hooks/discipline/unpushed-warn.sh"
+code = ['^COUNT=\$\(timeout 5 git -C "\$REPO_ROOT" log "@\{u\}\.\.HEAD" --oneline 2>/dev/null \| wc -l \| tr -d . .\) \|\| exit 0$']
+
+[[fact]]
+id = "readme-install-deploys-policy"
+doc = "README.md"
+says = '`install.sh` already put `CLAUDE.md` in `~/.claude/`'
+package = "repo"
+file = "install.sh"
+code = ['^_CLAUDE_SRC="\$STACK_ROOT/CLAUDE\.md"$', '--check claude-md-sync']
+
+[[fact]]
+id = "readme-prerequisites-managers"
+doc = "README.md"
+says = 'It also knows `dnf`, `pacman`, `zypper` and `brew`'
+package = "repo"
+file = "prerequisites.sh"
+code = ['^elif has dnf; ', '^elif has pacman; ', '^elif has zypper; ', '^elif has brew; ']
