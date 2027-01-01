@@ -61,8 +61,8 @@ SETTINGS = [("project", REPO / ".claude" / "settings.json"),
             ("global", Path.home() / ".claude" / "settings.json")]
 REPLAYED = ("PreToolUse", "PostToolUse", "UserPromptSubmit", "Stop")
 SESSION_START = "SessionStart"
-SESSION_SOURCE_NOTE = ("Transcripts do not reliably distinguish resume from startup. "
-                       "The base event for each recent transcript uses startup.")
+SESSION_SOURCE_NOTE = ("A resume is counted when a hook printed something at it, since only then does the "
+                       "transcript record it. A transcript with no such record counts as one startup.")
 TIMEOUT = 20
 RESPONSE_CAP = 20_000   # chars of serialised tool_response kept per PostToolUse event
 # Top-level stdout JSON fields Claude Code acts on. JSON output with none of them is dropped
@@ -130,6 +130,7 @@ def load_hooks(cfg: dict, settings=SETTINGS) -> list[dict]:
                         status, note = "not_replayed", "PostToolUse: not in post_tool_replay"
                     hooks.append({"name": hook_name(cmd, cfg), "event": event, "scope": scope,
                                   "matcher": group.get("matcher", ""), "command": cmd,
+                                  "status_message": h.get("statusMessage") or "",
                                   "status": status, "note": note})
     return hooks
 
@@ -350,9 +351,20 @@ def events_from(path: Path, since: float) -> list[dict]:
     return events
 
 
+def recorded_start(entry: dict) -> tuple[str, dict] | None:
+    """The source (startup, resume, clear, compact...) and record of a SessionStart hook that printed something."""
+    record = entry.get("attachment")
+    if not isinstance(record, dict):
+        return None
+    event, _, source = str(record.get("hookName") or "").partition(":")
+    return (source, record) if event == SESSION_START and source else None
+
+
 def session_starts_from(path: Path, since: float) -> list[dict]:
-    """One base event plus one per recent compaction, coalescing boundary and summary."""
+    """The first start, each recorded later one (resume, clear), and one per recent compaction
+    (boundary and summary count once)."""
     session = cwd = None
+    first, talked, later = "startup", False, {}  # later: one start's hooks share a toolUseID
     compact_points = []
     boundary_pending = False
     for line_no, entry in enumerate(iter_events(path), 1):
@@ -360,6 +372,14 @@ def session_starts_from(path: Path, since: float) -> list[dict]:
             continue
         session = session or entry.get("sessionId")
         cwd = cwd or entry.get("cwd")
+        start = recorded_start(entry)
+        if start and start[0] not in ("startup", "compact"):
+            timestamp = _epoch(entry.get("timestamp", ""))
+            if not talked:
+                first = start[0]
+            elif timestamp is None or timestamp >= since:
+                later.setdefault(start[1].get("toolUseID") or line_no, start[0])
+        talked = talked or entry.get("type") in ("user", "assistant")
         boundary = entry.get("subtype") == "compact_boundary"
         summary = entry.get("isCompactSummary")
         if boundary or (summary and not boundary_pending):
@@ -374,8 +394,44 @@ def session_starts_from(path: Path, since: float) -> list[dict]:
         return []
     base = {"event": SESSION_START, "session": session or path.stem, "cwd": cwd,
             "transcript_path": str(path.resolve())}
-    return [{**base, "source": "startup", "point": "start"},
+    return [{**base, "source": first, "point": "start"},
+            *({**base, "source": source, "point": point} for point, source in later.items()),
             *({**base, "source": "compact", "point": point} for point in compact_points)]
+
+
+def recorded_outputs(days: float, hooks: list[dict], events: list[dict], root: Path = PROJECTS) -> list[dict]:
+    """What SessionStart hooks really printed, read from the transcripts. This covers the hooks that
+    aren't replayed. A record names a hook by its statusMessage, or by its command if it has none."""
+    since = time.time() - days * 86400
+    by_record = {h["status_message"] or h["command"]: h for h in hooks}
+    found: dict[str, dict] = {}
+    for path in root.glob("*/*.jsonl"):
+        if path.stat().st_mtime < since:
+            continue
+        for entry in iter_events(path):
+            start = recorded_start(entry) if isinstance(entry, dict) else None
+            output = str(start[1].get("stdout") or "").strip() if start else ""
+            timestamp = _epoch(entry.get("timestamp", "")) if output else None
+            if not output or (timestamp is not None and timestamp < since):
+                continue
+            source, record = start
+            key = str(record.get("command") or "")
+            row = found.setdefault(key, {"sources": Counter(), "outputs": []})
+            row["sources"][source] += 1
+            row["outputs"].append(output)
+    for h in hooks:  # a hook that never printed is a result too
+        found.setdefault(h["status_message"] or h["command"], {"sources": Counter(), "outputs": []})
+    rows = []
+    for key, row in found.items():
+        hook = by_record.get(key)
+        rows.append({"name": hook["name"] if hook else key[:60],
+                     "status": hook["status"] if hook else "not in settings",
+                     "events": sum(applies(hook, e) for e in events) if hook else None,
+                     "fires": len(row["outputs"]), "sources": dict(row["sources"]),
+                     "distinct": len(set(row["outputs"])),
+                     "median_bytes": statistics.median(len(o.encode()) for o in row["outputs"])
+                     if row["outputs"] else None})
+    return sorted(rows, key=lambda r: -r["fires"])
 
 
 def collect_events(days: float, root: Path = PROJECTS, event: str | None = None) -> list[dict]:
@@ -775,7 +831,7 @@ def skill_rows(events: list[dict], labels: dict) -> list[dict]:
 
 
 def render(rows: list[dict], skipped: list[dict], skills: list[dict], prompts: int, days: float,
-           samples: int, session_start_count: int | None = None) -> str:
+           samples: int, session_start_count: int | None = None, recorded: list[dict] | None = None) -> str:
     out = [f"hook bench — last {days:g} days, transcripts in {PROJECTS}", ""]
     if session_start_count is not None:
         out.extend([f"SessionStart events collected: {session_start_count}", SESSION_SOURCE_NOTE, "",
@@ -792,6 +848,13 @@ def render(rows: list[dict], skipped: list[dict], skills: list[dict], prompts: i
         if skipped:
             out.append("\nnot replayed:")
             out.extend(f"  {h['name']} ({h['scope']}) — {h['status']}: {h['note']}" for h in skipped)
+        if recorded is not None:
+            out.append("\nrecorded in the transcripts (real starts; only a hook that printed something is recorded):")
+            out.append(f"  {'hook':38} {'starts':>7} {'fires':>6} {'distinct':>8} {'med bytes':>10}  sources")
+            for r in recorded:
+                sources = ", ".join(f"{k} {n}" for k, n in sorted(r["sources"].items())) or "—"
+                out.append(f"  {r['name'][:38]:38} {'—' if r['events'] is None else r['events']:>7} {r['fires']:>6} "
+                           f"{r['distinct']:>8} {'—' if r['median_bytes'] is None else round(r['median_bytes']):>10}  {sources}")
         return "\n".join(out)
     out.append(f"{'hook':28} {'event':16} {'events':>7} {'fires':>6} {'rate':>7} {'err':>5} "
                f"{'false/lab':>9} {'repl-only':>9} {'live-only':>9}")
@@ -1092,6 +1155,9 @@ def main(argv=None) -> int:
                     temp_path.replace(samples_out)
                 finally:
                     temp_path.unlink(missing_ok=True)
+    recorded = recorded_outputs(a.days, hooks, events, PROJECTS) if a.event == SESSION_START and not from_dir else None
+    if recorded and a.hook:
+        recorded = [r for r in recorded if a.hook in r["name"]]
     prompts = sum(1 for e in events if e["event"] == "UserPromptSubmit")
     skills = skill_rows(events, labels)
     if a.skill:
@@ -1100,11 +1166,11 @@ def main(argv=None) -> int:
         report = {"days": a.days, "hooks": rows, "not_replayed": skipped,
                   "skills": skills, "prompts": prompts}
         if a.event == SESSION_START:
-            report.update(source_note=SESSION_SOURCE_NOTE, session_start_events=len(events))
+            report.update(source_note=SESSION_SOURCE_NOTE, session_start_events=len(events), recorded=recorded)
         print(json.dumps(report, indent=1, default=str))
     else:
         print(render(rows, skipped, skills, prompts, a.days, a.samples,
-                     session_start_count=len(events) if a.event == SESSION_START else None))
+                     session_start_count=len(events) if a.event == SESSION_START else None, recorded=recorded))
     return 0
 
 

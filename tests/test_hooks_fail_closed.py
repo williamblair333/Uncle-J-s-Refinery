@@ -3,6 +3,7 @@
 import importlib.util
 import json
 import os
+import re
 from pathlib import Path
 import shlex
 import shutil
@@ -457,3 +458,34 @@ def test_wrapper_regex_still_reads_shlex_quoted_paths(path):
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     assert module.WRAPPER.match(f"[ -f {shlex.quote(path)} ] && exit 0; bash x.sh")
+
+
+def test_session_start_shows_the_failing_check(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    scripts = tmp_path / "checkout/scripts"
+    scripts.mkdir(parents=True)
+    (tmp_path / "checkout/state").mkdir()
+    for name in ("check-origin-main-regression.sh", "check-local-main-unpushed.sh",
+                 "check-freeplay-session-age.sh", "uv-lock-pr.py"):
+        (scripts / name).write_text("")
+    startup = scripts / "session-start-autofix.sh"
+    shutil.copyfile(ROOT / "scripts/session-start-autofix.sh", startup)
+    # the line formats come from the real health check
+    helpers = "\n".join(line for line in (ROOT / "healthcheck.sh").read_text().splitlines()
+                        if re.match(r"(step|ok|warn|bad)\(\)", line))
+    assert helpers.count("\n") == 3
+
+    def shown(body):
+        (tmp_path / "checkout/healthcheck.sh").write_text(helpers + "\n" + body)
+        out = subprocess.check_output(["bash", str(startup)], text=True, timeout=10)
+        return out.splitlines()
+
+    fix = "printf '        fix: %s\\n' "
+    failing = (f"step dreaming; bad 'last run 142h ago'; {fix} 'run the cron'; step docs; warn old; {fix} index; "
+               "step 'login PATH'; ok fine; printf '\\nHEALTHCHECK: fail (1) -- dreaming-stale\\n'")
+    assert shown(failing) == [
+        "==> dreaming", "    X   last run 142h ago", "        fix: run the cron",
+        "HEALTHCHECK: fail (1) -- dreaming-stale (warnings: 1; bash healthcheck.sh --quick shows them)"]
+    assert shown("step a; ok b; printf '\\nHEALTHCHECK: ok\\n'") == ["HEALTHCHECK: ok"]
+    assert shown("step a; echo 'healthcheck.sh: line 9: syntax error'") == [
+        "==> a", "healthcheck.sh: line 9: syntax error"]

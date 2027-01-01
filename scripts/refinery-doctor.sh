@@ -179,12 +179,13 @@ check_jdocmunch_watch_dropin() {
     esac
 }
 
-# jcodemunch's compaction restore is two hooks: hook-precompact (registered by older
-# `jcodemunch-mcp init`) and hook-sessionstart (added later; init merges it only on a
-# re-run that also rewrites CLAUDE.md). With only the first half, nothing is restored.
-# Adds just the SessionStart entry, reusing the exe string the existing hooks carry.
+# jcodemunch's hook-sessionstart shows "restored" state after a compaction or resume. It reads one journal that
+# every session on the host writes, with no session id, so it shows whichever session searched last: 26 of 34
+# snapshots in the 14 days to 2027-01-01 were another session's, some from another project (jcodemunch 1.108.572,
+# cli/hooks/snapshot.py). This check added the hook until then; now it takes it out. A session that wants its own
+# state calls get_session_snapshot.
 check_jcodemunch_sessionstart() {
-    step "jcodemunch-sessionstart — compaction restore hook in ~/.claude/settings.json"
+    step "jcodemunch-sessionstart — no hook that shows another session's state"
     local settings="$HOME/.claude/settings.json"
     if [[ ! -f "$settings" ]]; then
         info "settings.json not found — skipping"
@@ -201,25 +202,25 @@ except (OSError, ValueError) as e:
     print(f"unreadable {e}")
     sys.exit(0)
 hooks = data.get("hooks") or {}
-cmds = [(ev, h.get("command", "")) for ev, groups in hooks.items()
-        for g in groups or [] for h in g.get("hooks", [])]
-if any(ev == "SessionStart" and "jcodemunch-mcp" in c and " hook-sessionstart" in c
-       for ev, c in cmds):
-    print("present")
-    sys.exit(0)
-exe = next((c.split(" hook-")[0] for _, c in cmds
-            if "jcodemunch-mcp" in c and " hook-" in c), None)
-if exe is None:
-    print("no-jcodemunch")
+def ours(h):
+    c = h.get("command", "")
+    return "jcodemunch-mcp" in c and " hook-sessionstart" in c
+groups = hooks.get("SessionStart") or []
+if not any(ours(h) for g in groups for h in g.get("hooks", [])):
+    print("absent")
     sys.exit(0)
 if not fix:
-    print("missing")
+    print("registered")
     sys.exit(0)
-hooks.setdefault("SessionStart", []).append({
-    "matcher": "compact|resume|fork",
-    "hooks": [{"type": "command", "command": f"{exe} hook-sessionstart"}],
-})
-data["hooks"] = hooks
+kept = []
+for g in groups:
+    rest = [h for h in g.get("hooks", []) if not ours(h)]
+    if rest or not g.get("hooks"):
+        kept.append({**g, "hooks": rest} if g.get("hooks") else g)
+if kept:
+    hooks["SessionStart"] = kept
+else:
+    del hooks["SessionStart"]
 shutil.copy2(path, path + ".bak")
 tmp = path + ".tmp"
 with open(tmp, "w", encoding="utf-8") as f:
@@ -230,14 +231,13 @@ print("fixed")
 PY
 )
     case "$state" in
-        present)       ok "hook-sessionstart registered" ;;
-        no-jcodemunch) info "no jcodemunch hooks installed — skipping" ;;
+        absent)        ok "jcodemunch's hook-sessionstart isn't registered" ;;
         unreadable*)   info "settings.json ${state} — skipping" ;;
-        missing|fixed)
-            migration "jcodemunch hook-sessionstart missing — compaction restore never fires"
-            suggest "run: $0 --fix   # adds SessionStart (compact|resume|fork) entry"
+        registered|fixed)
+            migration "jcodemunch hook-sessionstart shows another session's state after a compaction or resume"
+            suggest "run: $0 --fix   # removes that one SessionStart entry"
             record_migration "jcodemunch-sessionstart"
-            [[ "$state" == fixed ]] && fixed "added jcodemunch hook-sessionstart (backup: ${settings}.bak)"
+            [[ "$state" == fixed ]] && fixed "removed jcodemunch hook-sessionstart (backup: ${settings}.bak)"
             ;;
         *) info "check failed (python3 output: ${state:-none}) — skipping" ;;
     esac
