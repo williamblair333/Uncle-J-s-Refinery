@@ -4,6 +4,8 @@
 - `scripts/tool_claims.py` also checks sentences about this repo's own scripts (`package = "repo"` in
   `bench/tool-claims.toml`). 14 sentences in CLAUDE.md, such as refusal codes, log files and off switches, are tied to the
   code that makes them true. So are 38 sentences in README.md: schedules, limits, ports, off switches, last output lines.
+- A test fails when a skill that the model can start by itself has no recorded run with and without it
+  (`tests/test_skill_red_green.py`). All 39 have one.
 
 ### Fixed
 - `scripts/qf_finish_check.py`: a results file with a `MEASURED` line in another form, such as `7/8`, no longer counts as
