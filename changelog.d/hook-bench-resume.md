@@ -7,3 +7,6 @@
 ### Fixed
 - The session-start message shows the failing health check with its fix. It used to show the last five lines, so in
   14 days 17 failures came with an unrelated "OK" and warnings were cut off. It now also counts the warnings.
+- jcodemunch's `hook-sessionstart` is no longer registered, and `scripts/refinery-doctor.sh --fix` and `install.sh` take it
+  out. After a compaction or resume it showed "restored" searches from a journal that all sessions on the host share:
+  26 of 34 such messages in 14 days were another session's, often from another project.

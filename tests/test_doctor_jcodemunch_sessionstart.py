@@ -1,11 +1,7 @@
 """refinery-doctor's jcodemunch-sessionstart check.
 
-jcodemunch's compaction restore is two hooks: `hook-precompact` notes the session
-before compaction, and `hook-sessionstart` (SessionStart, matcher
-compact|resume|fork) injects the working-state journal afterwards. `jcodemunch-mcp
-init` added the second half in a later release and only merges it on a re-run, which
-also rewrites CLAUDE.md and other hooks. Hosts installed earlier therefore had the
-PreCompact half alone, so nothing was ever restored. The doctor adds just that entry.
+jcodemunch's `hook-sessionstart` injects "restored" state after a compaction or resume from one journal that all
+sessions on the host share, so it mostly showed another session's searches. The doctor takes that entry out.
 
 Everything runs against a temp HOME. No writes to the real ~/.claude.
 """
@@ -41,20 +37,15 @@ def settings_of(home: Path) -> dict:
     return json.loads((home / ".claude" / "settings.json").read_text())
 
 
-def sessionstart_commands(home: Path) -> list[str]:
-    return [h["command"]
-            for g in settings_of(home)["hooks"].get("SessionStart", [])
-            for h in g["hooks"]]
+OTHER = {"type": "command", "command": "/x/product-md-check.sh"}
+RESTORE = {"type": "command", "command": f"{EXE} hook-sessionstart"}
+PRECOMPACT = [{"matcher": "", "hooks": [{"type": "command", "command": f"{EXE} hook-precompact"}]}]
+WITH_RESTORE = {"PreCompact": PRECOMPACT,
+                "SessionStart": [{"hooks": [OTHER]}, {"matcher": "compact|resume|fork", "hooks": [RESTORE]}]}
 
 
-PRECOMPACT_ONLY = {
-    "PreCompact": [{"matcher": "", "hooks": [{"type": "command", "command": f"{EXE} hook-precompact"}]}],
-    "SessionStart": [{"hooks": [{"type": "command", "command": "/x/product-md-check.sh"}]}],
-}
-
-
-def test_missing_entry_is_reported_and_dry_run_writes_nothing(tmp_path):
-    home = write_settings(tmp_path, PRECOMPACT_ONLY)
+def test_entry_is_reported_and_dry_run_writes_nothing(tmp_path):
+    home = write_settings(tmp_path, WITH_RESTORE)
     before = (home / ".claude" / "settings.json").read_bytes()
     r = run_doctor(home)
     assert r.returncode == 1
@@ -62,39 +53,32 @@ def test_missing_entry_is_reported_and_dry_run_writes_nothing(tmp_path):
     assert (home / ".claude" / "settings.json").read_bytes() == before
 
 
-def test_fix_adds_entry_with_existing_exe_and_matcher(tmp_path):
-    home = write_settings(tmp_path, PRECOMPACT_ONLY)
+def test_fix_removes_only_that_entry_and_leaves_backup(tmp_path):
+    home = write_settings(tmp_path, WITH_RESTORE)
     r = run_doctor(home, "--fix")
     assert "FIXED" in r.stderr, r.stderr
-    groups = settings_of(home)["hooks"]["SessionStart"]
-    added = [g for g in groups if "hook-sessionstart" in g["hooks"][0]["command"]]
-    assert len(added) == 1
-    assert added[0]["matcher"] == "compact|resume|fork"
-    assert added[0]["hooks"][0]["command"] == f"{EXE} hook-sessionstart"
-
-
-def test_fix_preserves_everything_else_and_leaves_backup(tmp_path):
-    home = write_settings(tmp_path, PRECOMPACT_ONLY)
-    run_doctor(home, "--fix")
-    s = settings_of(home)
-    assert s["model"] == "keep-me"
-    assert s["hooks"]["PreCompact"] == PRECOMPACT_ONLY["PreCompact"]
-    assert "/x/product-md-check.sh" in sessionstart_commands(home)
+    assert settings_of(home) == {"model": "keep-me", "hooks": {
+        "PreCompact": PRECOMPACT, "SessionStart": [{"hooks": [OTHER]}]}}
     backup = json.loads((home / ".claude" / "settings.json.bak").read_text())
-    assert backup["hooks"] == PRECOMPACT_ONLY
+    assert backup["hooks"] == WITH_RESTORE
+    again = run_doctor(home, "--fix")
+    assert again.returncode == 0 and "FIXED" not in again.stderr, again.stderr
 
 
-def test_fix_is_idempotent(tmp_path):
-    home = write_settings(tmp_path, PRECOMPACT_ONLY)
+def test_fix_keeps_a_hook_in_the_same_group(tmp_path):
+    home = write_settings(tmp_path, {"SessionStart": [{"matcher": "compact", "hooks": [RESTORE, OTHER]}]})
     run_doctor(home, "--fix")
-    r = run_doctor(home, "--fix")
-    assert r.returncode == 0, r.stderr
-    assert sum("hook-sessionstart" in c for c in sessionstart_commands(home)) == 1
+    assert settings_of(home)["hooks"] == {"SessionStart": [{"matcher": "compact", "hooks": [OTHER]}]}
 
 
-def test_no_jcodemunch_hooks_means_skip_not_install(tmp_path):
-    """No jcodemunch hooks at all is an install choice, not drift."""
-    hooks = {"Stop": [{"hooks": [{"type": "command", "command": "/x/stop.sh"}]}]}
+def test_fix_drops_an_empty_event(tmp_path):
+    home = write_settings(tmp_path, {"PreCompact": PRECOMPACT, "SessionStart": [{"hooks": [RESTORE]}]})
+    run_doctor(home, "--fix")
+    assert settings_of(home)["hooks"] == {"PreCompact": PRECOMPACT}
+
+
+def test_without_the_entry_nothing_changes(tmp_path):
+    hooks = {"PreCompact": PRECOMPACT, "SessionStart": [{"hooks": [OTHER]}]}
     home = write_settings(tmp_path, hooks)
     r = run_doctor(home, "--fix")
     assert r.returncode == 0, r.stderr
