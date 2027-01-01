@@ -327,3 +327,23 @@ def test_a_pasted_notification_does_not_hide_williams_question():
     text = ("<pasted_content><task-notification>job failed</task-notification></pasted_content> "
             "Why is this failing?")
     assert [s for s, _ in sr.route(text, "/")] == ["occams-razor"]
+
+
+# Three write-well sessions, 2026-12-28 to 2027-01-01: each was sent to ten review skills.
+@pytest.mark.parametrize("text", [
+    "Read HANDOFF.md in .claude/worktrees/x, then continue The Third Door: the outside review from section IV on.",
+    "Read HANDOFF.md in .claude/worktrees/x, then continue. Yes to the three fixes from the VIIIc review.",
+    "Read the NEWEST line in HANDOFF.md in the x worktree (/a/b) and continue. Then go over the tool",
+])
+def test_picking_up_a_handoff_is_not_a_plan_review(text):
+    assert sr.route(text, "/") == []
+
+
+@pytest.mark.parametrize("text", [
+    "Read HANDOFF.md, then continue. Review docs/plan.md first",
+    "Read HANDOFF.md and review it",
+    "Read HANDOFF.md, review it, then continue",
+    "read handoff.md and critique the plan before we continue",
+])
+def test_a_review_asked_for_next_to_a_handoff_still_routes(text):
+    assert "referee" in [s for s, _ in sr.route(text, "/")]

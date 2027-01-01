@@ -7,7 +7,8 @@ names in it and tells the model to call the Skill tool for each one first.
 
 A name counts when it appears as `/name`, or as a hyphenated name on its own
 (`just-do-it`, `pre-mortem`). Single-word names (`judge`, `wizard`, `teach`) count
-only in the `/name` form, since they are ordinary words in a sentence.
+only in the `/name` form, since they are ordinary words in a sentence. Names inside a pasted
+block or a worker's start-up brief don't count: that text isn't William asking.
 
 Never blocks and never fails loudly: any error means no output.
 """
@@ -15,6 +16,8 @@ import json
 import os
 import re
 import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 SKILL_DIRS = [os.path.expanduser("~/.claude/skills")]
 
@@ -61,8 +64,9 @@ MAX_NAMED = 3
 def main():
     try:
         data = json.load(sys.stdin)
-        prompt = data.get("prompt") or ""
-        if not is_from_bill(prompt):
+        from skill_router import PASTED, WORKER_BRIEF
+        prompt = PASTED.sub(" ", data.get("prompt") or "")
+        if not is_from_bill(prompt) or WORKER_BRIEF.match(prompt.lstrip()):
             return 0
         names = named_skills(prompt, installed_skills())
     except Exception:

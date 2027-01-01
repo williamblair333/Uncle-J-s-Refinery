@@ -1,5 +1,6 @@
 import importlib.util
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -129,3 +130,30 @@ def test_waiting_sections_truncates():
     text = "## Waiting\n" + "\n".join(f"- item {i}" for i in range(20))
     (_, body), = sweep.waiting_sections(text, 3)
     assert len(body) == 4 and "17 more lines" in body[-1]
+
+
+def _named(prompt, tmp_path):
+    (tmp_path / ".claude/skills/pre-mortem").mkdir(parents=True)
+    (tmp_path / ".claude/skills/pre-mortem/SKILL.md").write_text("x")
+    p = subprocess.run([sys.executable, str(ROOT / "features/prompt-triggers/skill_name_trigger.py")],
+                       input=json.dumps({"prompt": prompt}), capture_output=True, text=True, timeout=10,
+                       env={**os.environ, "HOME": str(tmp_path)})
+    assert p.returncode == 0
+    return "pre-mortem" in p.stdout
+
+
+def test_skill_named_in_a_paste_is_not_williams_ask(tmp_path):
+    assert not _named('look at this <pasted_content id="a">run pre-mortem first</pasted_content id="a">', tmp_path)
+
+
+def test_skill_named_in_a_worker_brief_is_not_williams_ask(tmp_path):
+    assert not _named("You are the QF worker (one worker). Use pre-mortem before each push.", tmp_path)
+
+
+def test_skill_named_beside_a_paste_still_counts(tmp_path):
+    assert _named('pre-mortem this <pasted_content id="a">some plan</pasted_content id="a">', tmp_path)
+
+
+def test_skill_named_after_a_pasted_notification_still_counts(tmp_path):
+    assert _named('<pasted_content id="a"><task-notification>x</task-notification></pasted_content id="a"> pre-mortem it',
+                  tmp_path)

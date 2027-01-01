@@ -215,6 +215,10 @@ DOC_MAX = 200_000
 # as standing orders, not asks: 13 of 50 routed prompts in the 30 days to 2026-12-27.
 WORKER_BRIEF = re.compile(r"(?:You are (?:the|a|an) (?:\w+ )?worker\b|Resume the \w+ worker\b"
                           r"|Resume Uncle J's Refinery\b)", re.I)
+# "Read HANDOFF.md in X, then continue" picks work up; a "review" further on is part of that work.
+# Only this clause is skipped, so "..., then continue. Review plan.md" still asks for a review.
+RESUME = re.compile(r"\A\s*(?:please\s+)?(?:read|open|see|resume)\b[^\n]{0,200}?\bhandoff\b[^\n]{0,200}?"
+                    r"\b(?:continue|resume|carry\s+on|pick\s+up)\b", re.I)
 # What William pasted is someone else's text; an unclosed tag runs to the end.
 PASTED = re.compile(r"<pasted_content\b[^>]*>.*?(?:</pasted_content\b[^>]*>|\Z)", re.S)
 
@@ -273,7 +277,9 @@ def route(prompt: str, cwd: str | None = None) -> list[tuple[str, str]]:
             seen.add(skill)
     hits = hits[:MAX_SKILLS]
     seen = {s for s, _ in hits}
-    if PLAN_REVIEW.search(text):
+    pickup = RESUME.match(text)
+    asked = text[pickup.end():] if pickup and not re.search(_VERB, pickup[0], re.I) else text
+    if PLAN_REVIEW.search(asked):
         extra = list(PLAN_SET)
         if HANDOFF_NAMED.search(text):
             extra.insert(0, ("verify-handoff-claims", "a handoff whose claims may be stale"))
