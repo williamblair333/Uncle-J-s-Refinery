@@ -177,7 +177,7 @@ jobs:
   test-suite:
     name: pytest (full suite)
     runs-on: mx-25
-    timeout-minutes: 30   # usually 4-8 min
+    timeout-minutes: 30   # one process took 17-18 min on 2027-01-01; three take about 7.5 min
     permissions:
       contents: read
     steps:
@@ -233,10 +233,10 @@ jobs:
             echo "uv sync failed (try $try), retrying in 15 s"; sleep 15
           done
 
-      # nice: the runner shares dma64 with the desktop. Serial on purpose (no -n auto):
-      # gitea asked for it, so one suite can't take every core on the host.
+      # nice, and three processes at most: the runner shares dma64 with the desktop, so one suite
+      # mustn't take every core on the host (gitea asked for that).
       - name: pytest tests/
-        run: nice -n 10 .venv/bin/python -m pytest -q tests -rfs
+        run: nice -n 10 .venv/bin/python scripts/run_suite.py -j 3 tests
 
   # ── 5. jscrub: unit tests + read-only repo audit ─────────────────────────
   # audit-repo.sh runs check-vendor, then a live-positive canary (a temp file
