@@ -13,7 +13,8 @@ Plan rows are markdown table rows whose first cell is a day: `| 12-17 | step | u
 strikethrough. Exit 1 when anything is MISSING, STALE, OVERDUE or GOAL NOT PROVEN, else 0.
 A line starting `FINISHED YYYY-MM-DD` (bold is fine) ends the plan: its age no longer matters, but undone rows still count.
 It also needs a line `GOAL MET: <file>`, the file's path taken from the plan's folder. That file needs a line
-`MEASURED YYYY-MM-DD: N of N <what was measured>` for each part of the goal; 7 of 8 is not met.
+`MEASURED YYYY-MM-DD: N of N <what was measured>` for each part of the goal; 7 of 8 is not met,
+and neither is a file with a MEASURED line in any other form (`7/8`).
 --hook: print nothing when the plan's folder doesn't exist (a host without QF) or the plan is finished, and always exit 0.
 """
 from __future__ import annotations
@@ -34,13 +35,19 @@ FINISHED_LINE = "QF FINISH-PLAN finished"
 FINISHED_RE = re.compile(r"^(?:\*\*)?FINISHED (\d{4}-\d{2}-\d{2})\b", re.M)
 GOAL_RE = re.compile(r"^GOAL MET: (\S+)", re.M)
 MEASURED_RE = re.compile(r"^(?:[-*] )?MEASURED (\S+): (\d+) of (\d+)\b", re.M)
+# Any line that starts with the word, whatever mark-up stands before it, so a result in another form isn't skipped.
+MEASURED_LINE_RE = re.compile(r"^[^\w\n]*MEASURED\b.*", re.M)
 
 
 def proof_problem(proof: Path, today: dt.date) -> str:
     """Why this results file doesn't show the goal is met; empty when it does."""
     if not proof.is_file():
         return f"{proof.name} doesn't exist"
-    results = MEASURED_RE.findall(proof.read_text(encoding="utf-8", errors="replace"))
+    text = proof.read_text(encoding="utf-8", errors="replace")
+    for line in MEASURED_LINE_RE.findall(text):
+        if not MEASURED_RE.match(line):
+            return f"{proof.name} has a result that isn't in the form `MEASURED YYYY-MM-DD: N of N`: {line.strip()[:80]}"
+    results = MEASURED_RE.findall(text)
     if not results:
         return f"{proof.name} has no `MEASURED YYYY-MM-DD: N of N` line"
     for day, met, total in results:

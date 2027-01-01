@@ -241,6 +241,10 @@ def test_a_clone_of_a_local_folder_is_no_download(command):
 @pytest.mark.parametrize("command,target", [
     ("git clone -q --depth 1 https://github.com/o/r.git src", "https://github.com/o/r.git"),
     ("git clone git@github.com:o/r.git", "git@github.com:o/r.git"),
+    # The folder is the option's value; taken for the target, it let the download through.
+    ("git clone --reference-if-able /srv/cache/r https://github.com/o/r.git", "https://github.com/o/r.git"),
+    ("git clone --bundle-uri /srv/r.bundle https://github.com/o/r.git", "https://github.com/o/r.git"),
+    ("git clone --server-option x --ref-format files https://github.com/o/r.git", "https://github.com/o/r.git"),
     ("git clone github.com:/o/r.git", "github.com:/o/r.git"),
     ('git clone -q "$url" x', "$url"),
     ("git clone file://evil.example/share/r x", "file://evil.example/share/r"),

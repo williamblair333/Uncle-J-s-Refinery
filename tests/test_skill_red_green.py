@@ -1,5 +1,6 @@
 """scripts/skill_red_green.py: deterministic grading of stored red/green skill runs."""
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -35,6 +36,30 @@ def test_pass_min_counts_distinct_dimensions():
 def test_stored_results_grade_all_green():
     """The committed results: every green run passes its criteria."""
     assert srg.main([]) == 0
+
+
+def untested(skills: Path, cases: list[dict], results: Path) -> list[str]:
+    """Skills the model can start by itself that have no case with both runs stored."""
+    tested = {c["skill"] for c in cases if all((results / f"{c['id']}.{run}.txt").is_file() for run in ("red", "green"))}
+    startable = {skill.parent.name for skill in skills.glob("*/SKILL.md")
+                 if not re.search(r"^disable-model-invocation:\s*true\s*$", skill.read_text(encoding="utf-8").split("---")[1],
+                                  re.MULTILINE)}
+    return sorted(startable - tested)
+
+
+def test_every_skill_the_model_can_start_has_a_recorded_run():
+    """A new skill needs a case in cases.json and both runs, or `disable-model-invocation: true`."""
+    assert untested(ROOT / "global-skills", CASES["cases"], srg.BENCH / "results") == []
+
+
+def test_a_skill_without_both_runs_is_named(tmp_path):
+    for name, extra in (("new", ""), ("half", ""), ("done", ""), ("off", "disable-model-invocation: true\n")):
+        (tmp_path / name).mkdir()
+        (tmp_path / name / "SKILL.md").write_text(f"---\nname: {name}\n{extra}---\nbody\n")
+    for run in ("h.red", "d.red", "d.green"):
+        (tmp_path / f"{run}.txt").write_text("x")
+    cases = [{"id": "h", "skill": "half"}, {"id": "d", "skill": "done"}]
+    assert untested(tmp_path, cases, tmp_path) == ["half", "new"]
 
 
 def test_prompt_mode_prefixes_green_only(capsys):

@@ -422,6 +422,8 @@ tools can answer structurally.
   complete** — silence there means the window was covered. Tri-state: `complete: null` is "could not
   establish", never "fine". `git_history` sits in the body as well as in `_meta` (checked in
   installed 1.108.560), so a default install that strips `_meta` still shows it.
+  In a partial clone (made with `--filter`) both can add `history_note`: a file that was renamed and changed in one commit
+  counts as a new file from there on (installed 1.108.572, `git_read.py:46,224`). The note holds the repair command.
 - **Churn read ZERO for every index rooted below the git top level, and zero reads as a cold file**
   (#685, v1.108.319, verified at `tools/get_hotspots.py:54`, `tools/winnow_symbols.py:74`,
   `tools/get_changed_symbols.py:47,174`, `tools/get_delivery_metrics.py:152,156`). `git log

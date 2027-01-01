@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check what the agent docs say about the munch tools against the installed packages.
+"""Check what the agent docs say about the munch tools, and about this repo's own scripts, against the code.
 
 CLAUDE.md, AGENTS.md and docs/ROUTING-REFERENCE.md tell every session which tools exist, what their parameters are
 and how to read their answers. Three checks:
@@ -7,6 +7,7 @@ and how to read their answers. Three checks:
   call   `search_ast(category=...)` in backticks: the tool exists and takes that parameter (from the live schema)
   name   any `snake_case` name in backticks still occurs in the installed code, comments and docstrings not counted
   fact   an entry in bench/tool-claims.toml: the sentence is still in the doc and the code still backs it
+         (package = "repo": the file is one of this repo's own)
 
 Exit 0: every claim holds. 1: a claim is wrong, or a fact needs rereading. 2: could not check (package, server or
 document missing, facts file unreadable).
@@ -29,6 +30,7 @@ DOCS = ("CLAUDE.md", "AGENTS.md", "docs/ROUTING-REFERENCE.md")
 FACTS = "bench/tool-claims.toml"
 SERVERS = {"jcodemunch-mcp": "jcodemunch_mcp", "jdatamunch-mcp": "jdatamunch_mcp", "jdocmunch-mcp": "jdocmunch_mcp"}
 OWN_TOOL_CODE = ("scripts/delegate", "scripts/ask_local", "scripts/memweave")
+REPO = "repo"  # a fact's package when the file is this repo's own, path from the root
 UNIVERSAL_PARAMS = {"format"}  # accepted by every jcodemunch tool although no schema lists it
 SERVER_TIMEOUT = 60
 # A jcodemunch server with a new index folder offers 6 tools and hides some parameters; this asks for everything.
@@ -175,7 +177,7 @@ def load_facts(path: Path) -> list[dict]:
 
 
 def read_installed(package: str, name: str) -> str | None:
-    path = package_dir(package) / name
+    path = (ROOT if package == REPO else package_dir(package)) / name
     return path.read_text(encoding="utf-8") if path.is_file() else None
 
 
@@ -189,6 +191,8 @@ def check(root: Path) -> list[str]:
     words = installed_words(root)
     problems = [problem for doc, text in docs.items() for problem in check_doc(doc, text, tools, words)]
     for fact in load_facts(root / FACTS):
+        if fact["doc"] not in docs:  # a document whose facts are checked, but not every name in it, such as README.md
+            docs[fact["doc"]] = (root / fact["doc"]).read_text(encoding="utf-8")
         problems += check_fact(fact, docs, schemas, read_installed)
     return problems
 

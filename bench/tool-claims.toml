@@ -7,6 +7,7 @@
 # says      words copied from the document (line breaks don't matter)
 # tool, param, default, required    checked against the live tool schema; use this when you can
 # file, code, not_code              patterns the installed module must have, or must not have
+# package = "repo"                  the file is one of this repo's own, path from the root
 
 [[fact]]
 id = "content-hits-default"
@@ -873,3 +874,421 @@ says = "`compare_release` deltas that come back `null` with a `not_comparable` r
 package = "jcodemunch_mcp"
 file = "tools/analyze_perf.py"
 code = ['^            if base_val is None:\n                missing\[base_key\] = \([^)]*\)\n                entry\[name\] = None$', '^            entry\["not_comparable"\] = missing$']
+
+# This repo's own scripts.
+
+[[fact]]
+id = "own-local-only"
+doc = "CLAUDE.md"
+says = "refuse with `error: local_only`"
+package = "repo"
+file = "scripts/delegate/server.py"
+code = ['return \{"ok": False, "error": "local_only",$']
+
+[[fact]]
+id = "own-local-only-list"
+doc = "CLAUDE.md"
+says = "under `config/delegate-local-only.txt`"
+package = "repo"
+file = "scripts/delegate/server.py"
+code = ['^LOCAL_ONLY_FILE = _REPO / "config" / "delegate-local-only\.txt"$']
+
+[[fact]]
+id = "own-openai-not-configured"
+doc = "CLAUDE.md"
+says = "`not_configured` until a key is set"
+package = "repo"
+file = "scripts/delegate/server.py"
+code = ['^    if not key or not model:\n        return \{"ok": False, "error": "not_configured",$']
+
+[[fact]]
+id = "own-agy-default-model"
+doc = "CLAUDE.md"
+says = "Gemini Hydrogen by default"
+package = "repo"
+file = "scripts/delegate/server.py"
+code = ['^AGY_MODEL = os\.environ\.get\("DELEGATE_AGY_MODEL", "gemini-[\d.]+-hydrogen']
+
+[[fact]]
+id = "own-delegate-log"
+doc = "CLAUDE.md"
+says = "Calls are logged to `state/delegate.jsonl`"
+package = "repo"
+file = "scripts/delegate/server.py"
+code = ['_REPO / "state" / "delegate\.jsonl"\)$']
+
+[[fact]]
+id = "own-ask-local-log"
+doc = "CLAUDE.md"
+says = "calls are logged to `state/ask_local.jsonl`"
+package = "repo"
+file = "scripts/ask_local/server.py"
+code = ['_REPO / "state" / "ask_local\.jsonl"\)$']
+
+[[fact]]
+id = "own-handoff-check-switch"
+doc = "CLAUDE.md"
+says = "(`PR_HANDOFF_CHECK=off` turns that check off)"
+package = "repo"
+file = "scripts/handoff_watch_check.py"
+code = ['os\.environ\.get\("PR_HANDOFF_CHECK"\) != "off"$']
+
+[[fact]]
+id = "own-handoff-update"
+doc = "CLAUDE.md"
+says = "(`--update <N>` for an open PR)"
+package = "repo"
+file = "scripts/agit_handoff.py"
+code = ['add_argument\("--update", type=pr_number']
+
+[[fact]]
+id = "own-watched-run-rc"
+doc = "CLAUDE.md"
+says = "The wait ends with the log's end and `rc=N`"
+package = "repo"
+file = "scripts/watched-run.sh"
+code = ['^  echo "rc=\$code"$']
+
+[[fact]]
+id = "own-watched-run-last"
+doc = "CLAUDE.md"
+says = "(`--last` if he already ran it)"
+package = "repo"
+file = "scripts/watched-run.sh"
+code = ['^ +--last\) last=1']
+
+[[fact]]
+id = "own-speech-guard"
+doc = "CLAUDE.md"
+says = "`just doctor` (speech-guard) flags it"
+package = "repo"
+file = "scripts/refinery-doctor.sh"
+code = ['^ +step "speech-guard ']
+
+[[fact]]
+id = "own-governed-repos"
+doc = "CLAUDE.md"
+says = "Governed repos (`config/qf-drift-repos.txt`)"
+package = "repo"
+file = "scripts/regent/approvals.py"
+code = ['^REPOS = .*"config/qf-drift-repos\.txt"\)$']
+
+[[fact]]
+id = "own-memory-no-index"
+doc = "CLAUDE.md"
+says = "A missing/empty store returns `no_index` (MCP)"
+package = "repo"
+file = "scripts/memweave/mw_mcp.py"
+code = ['return \{"error": "no_index",$']
+
+[[fact]]
+id = "own-memory-nightly"
+doc = "CLAUDE.md"
+says = "the nightly 02:30 cron covers every project"
+package = "repo"
+file = "install.sh"
+code = ['uncle-j-memweave-sync\|30 2 \* \* \* .*sync_memory\.sh --all ']
+
+[[fact]]
+id = "readme-python-311"
+doc = "README.md"
+says = 'environment in `.venv/` with `uv venv --python 3.11`'
+package = "repo"
+file = "install.sh"
+code = ['^\[ -d \.venv \] \|\| uv venv --python 3\.11$']
+
+[[fact]]
+id = "readme-memweave-312"
+doc = "README.md"
+says = '`.venv-memweave` (Python 3.12)'
+package = "repo"
+file = "install.sh"
+code = ['uv venv "\$STACK_ROOT/\.venv-memweave" --python 3\.12']
+
+[[fact]]
+id = "readme-mcp-timeout"
+doc = "README.md"
+says = "Sets `MCP_TIMEOUT=60000` in Claude Code's settings"
+package = "repo"
+file = "install.sh"
+code = ['^    env\["MCP_TIMEOUT"\] = "60000"$']
+
+[[fact]]
+id = "readme-ten-servers"
+doc = "README.md"
+says = '`install.sh --auto-register` registers ten MCP servers'
+package = "repo"
+file = "install.sh"
+code = ['(?s)\A(?:(?!\bmcp_add [a-z]).)*(?:\bmcp_add [a-z](?:(?!\bmcp_add [a-z]).)*){10}\Z']
+
+[[fact]]
+id = "readme-skip-optional"
+doc = "README.md"
+says = '`--skip-optional` leaves out two of them: DuckDB, and `ask_local`'
+package = "repo"
+file = "install.sh"
+code = ['^    \[ "\$SKIP_OPTIONAL" -eq 0 \] && mcp_add duckdb ', '^    \[ "\$SKIP_OPTIONAL" -eq 0 \] && mcp_add ask_local ', '(?s)\A(?!(?:.*?"\$SKIP_OPTIONAL" -eq 0 \] && mcp_add){3})']
+
+[[fact]]
+id = "readme-memweave-0230"
+doc = "README.md"
+says = '(`uncle-j-memweave-sync`, 02:30)'
+package = "repo"
+file = "install.sh"
+code = ['"uncle-j-memweave-sync\|30 2 \* \* \* ']
+
+[[fact]]
+id = "readme-health-0700"
+doc = "README.md"
+says = 'The daily health check failed (07:00, from `healthcheck-notify.sh`)'
+package = "repo"
+file = "install.sh"
+code = ['"uncle-j-healthcheck-notify\|0 7 \* \* \* ']
+
+[[fact]]
+id = "readme-langfuse-retries"
+doc = "README.md"
+says = '`docker compose up -d`, retrying up to 3 times'
+package = "repo"
+file = "install-langfuse.sh"
+code = ['^for attempt in 1 2 3; do$']
+
+[[fact]]
+id = "readme-langfuse-port"
+doc = "README.md"
+says = 'http://localhost:3050'
+package = "repo"
+file = "install-langfuse.sh"
+code = ['^LANGFUSE_URL="http://localhost:3050"$']
+
+[[fact]]
+id = "readme-gateway-2min"
+doc = "README.md"
+says = 'checks your Telegram bot every 2 minutes'
+package = "repo"
+file = "features/telegram-gateway/install.sh"
+code = ['^CRON_ENTRY="\*/2 \* \* \* \* ']
+
+[[fact]]
+id = "readme-dreaming-0200"
+doc = "README.md"
+says = 'runs daily at 2 AM by default (`DREAMING_CRON_SCHEDULE`'
+package = "repo"
+file = "features/dreaming/install.sh"
+code = ['^SCHEDULE="\$\{DREAMING_CRON_SCHEDULE:-0 2 \* \* \*\}"$']
+
+[[fact]]
+id = "readme-stats-sunday"
+doc = "README.md"
+says = 'runs every Sunday at 8 AM by default'
+package = "repo"
+file = "features/session-stats/install.sh"
+code = ['^SCHEDULE="\$\{STATS_CRON_SCHEDULE:-0 8 \* \* 0\}"$']
+
+[[fact]]
+id = "readme-stats-no-tokens"
+doc = "README.md"
+says = "It can't show tokens, because the Langfuse hook records none"
+package = "repo"
+file = "features/session-stats/stats.sh"
+code = ['^    "\| Date \| Project \| Traces \| Observations \|",$', 'Tokens: not recorded']
+
+[[fact]]
+id = "readme-auto-skill-cooldown"
+doc = "README.md"
+says = 'at most once per session every 30 minutes (`SKILL_SUGGEST_COOLDOWN`, in seconds), one run at a time'
+package = "repo"
+file = "scripts/skill-suggest.sh"
+code = ['^COOLDOWN="\$\{SKILL_SUGGEST_COOLDOWN:-1800\}"$', '^flock -n 9 \|\| exit 0$']
+
+[[fact]]
+id = "readme-auto-skill-preview"
+doc = "README.md"
+says = 'a 300-character preview'
+package = "repo"
+file = "scripts/skill-suggest.sh"
+code = ['^PREVIEW=.*\| head -c 300\)"$']
+
+[[fact]]
+id = "readme-auto-skill-headless"
+doc = "README.md"
+says = 'never runs on a repeated stop or in a headless `claude -p` session'
+package = "repo"
+file = "scripts/skill-suggest.sh"
+code = ['data\.get\(.stop_hook_active.\)', '== "sdk-cli" \]\] && exit 0$']
+
+[[fact]]
+id = "readme-auto-skill-off"
+doc = "README.md"
+says = 'Turn it off with `SKILL_SUGGEST=off`'
+package = "repo"
+file = "scripts/skill-suggest.sh"
+code = ['^\[\[ "\$\{SKILL_SUGGEST:-\}" == "off" \]\] && exit 0$']
+
+[[fact]]
+id = "readme-agy-servers"
+doc = "README.md"
+says = '(without `delegate` and `memweave`) plus a web fetch server'
+package = "repo"
+file = "features/antigravity/sync_mcp.py"
+code = ['^SKIP = \("delegate", "memweave"\)$', '^AGY_EXTRA = \{"fetch": ']
+
+[[fact]]
+id = "readme-cli-log"
+doc = "README.md"
+says = 'marked `"via": "cli"`'
+package = "repo"
+file = "scripts/ask_agy.py"
+code = ['"via": "cli"']
+
+[[fact]]
+id = "readme-work-budget"
+doc = "README.md"
+says = 'once for every 20 of its own Read, Edit or Bash calls'
+package = "repo"
+file = "hooks/discipline/self-work-budget.sh"
+code = ['^BUDGET="\$\{SELF_WORK_BUDGET:-20\}"$']
+
+[[fact]]
+id = "readme-scout-0415"
+doc = "README.md"
+says = 'nightly at 04:15 (SCOUT_TIME=HH:MM to change)'
+package = "repo"
+file = "features/repo-scout/install.sh"
+code = ['^SCOUT_TIME="\$\{SCOUT_TIME:-04:15\}"$']
+
+[[fact]]
+id = "readme-scout-off"
+doc = "README.md"
+says = 'Scouting stays off until you set `reviewed: true`'
+package = "repo"
+file = "scripts/scout/run.py"
+code = ['^    if not store\.map_reviewed\(paths\.map\):\n        store\.log\(paths, "discover: map not reviewed yet; skipping"\)$']
+
+[[fact]]
+id = "readme-router-three"
+doc = "README.md"
+says = 'names up to 3 for the turn'
+package = "repo"
+file = "features/prompt-triggers/skill_router.py"
+code = ['^MAX_SKILLS = 3$', 'hits\[:MAX_SKILLS\]']
+
+[[fact]]
+id = "readme-router-off"
+doc = "README.md"
+says = 'Turn it off with `SKILL_ROUTER_OFF=1`'
+package = "repo"
+file = "features/prompt-triggers/skill_router.py"
+code = ['^    if os\.environ\.get\("SKILL_ROUTER_OFF"\):$']
+
+[[fact]]
+id = "readme-gate-off"
+doc = "README.md"
+says = 'Turn it off with `SKILL_GATE_OFF=1`'
+package = "repo"
+file = "features/prompt-triggers/skill_gate.py"
+code = ['^    if os\.environ\.get\("SKILL_GATE_OFF"\):$']
+
+[[fact]]
+id = "readme-alt-14-days"
+doc = "README.md"
+says = 'a scan of that target in the last 14 days'
+package = "repo"
+file = "features/prompt-triggers/alternatives_scan.py"
+code = ['^FRESH_DAYS = 14$']
+
+[[fact]]
+id = "readme-alt-off"
+doc = "README.md"
+says = '`ALT_GATE_OFF=1` turns it off'
+package = "repo"
+file = "features/prompt-triggers/alternatives_gate.py"
+code = ['^    if os\.environ\.get\("ALT_GATE_OFF"\):$']
+
+[[fact]]
+id = "readme-wheelhouse-10-days"
+doc = "README.md"
+says = "there are no copies or they're over 10 days old"
+package = "repo"
+file = "healthcheck.sh"
+code = ['^        if \(\( age_d <= 10 \)\); then$', 'warn "no offline copy of \$v yet"']
+
+[[fact]]
+id = "readme-rea-wall"
+doc = "README.md"
+says = 'adding `clean-room-wall` to `state/disabled-features`'
+package = "repo"
+file = "healthcheck.sh"
+code = ['^    if feature_disabled "clean-room-wall"; then$']
+
+[[fact]]
+id = "readme-health-last-line"
+doc = "README.md"
+says = '`HEALTHCHECK: ok` or `HEALTHCHECK: fail (<n>) -- <first failing check>`'
+package = "repo"
+file = "healthcheck.sh"
+code = ['^    printf .\\nHEALTHCHECK: ok\\n.$', '^    printf .\\nHEALTHCHECK: fail \(%d\) -- %s\\n. ']
+
+[[fact]]
+id = "readme-doctor-last-line"
+doc = "README.md"
+says = '`DOCTOR: ok` or `DOCTOR: N migration(s) available`'
+package = "repo"
+file = "scripts/refinery-doctor.sh"
+code = ['^    printf .DOCTOR: ok\\n.\n    exit 0$', 'printf .DOCTOR: %d migration\(s\) available']
+
+[[fact]]
+id = "readme-context-70"
+doc = "README.md"
+says = 'at 70% the session is told to wrap up'
+package = "repo"
+file = "config/context-pct.json"
+code = ['^  "threshold_pct": 70,$']
+
+[[fact]]
+id = "readme-context-600"
+doc = "README.md"
+says = '600-second freshness limit'
+package = "repo"
+file = "config/context-pct.json"
+code = ['^  "max_age_seconds": 600,$']
+
+[[fact]]
+id = "readme-ralph-gate"
+doc = "README.md"
+says = '`get_pr_risk_profile < 0.65`, `get_untested_symbols == 0`'
+package = "repo"
+file = "ralph-harness.sh"
+code = ['^RISK_THRESHOLD="0\.65"$', 'risk < \$threshold AND untested_count == 0']
+
+[[fact]]
+id = "readme-alert-voice-off"
+doc = "README.md"
+says = '`QF_ALERT_VOICE=0`'
+package = "repo"
+file = "scripts/qf-alert.sh"
+code = ['^  \[ "\$\{QF_ALERT_VOICE:-\}" != 0 \] \|\| return$']
+
+[[fact]]
+id = "readme-mail-read-only"
+doc = "README.md"
+says = 'Never changes or deletes mail'
+package = "repo"
+file = "scripts/buddy_mail.py"
+code = ['conn\.select\("INBOX", readonly=True\)', '(?s)\A(?!.*\.(?:store|expunge)\()(?!.*\.select\((?![^\n]*readonly=True))']
+
+[[fact]]
+id = "readme-chat-port"
+doc = "README.md"
+says = 'Web page at `http://127.0.0.1:8091`'
+package = "repo"
+file = "scripts/local_chat/server.py"
+code = ['add_argument\("--port", type=int, default=8091\)']
+
+[[fact]]
+id = "readme-chat-search"
+doc = "README.md"
+says = '`SEARXNG_URL`, default `https://search.home.arpa`'
+package = "repo"
+file = "scripts/local_chat/server.py"
+code = ['environ\.get\("SEARXNG_URL", "https://search\.home\.arpa"\)']

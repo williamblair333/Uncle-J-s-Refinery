@@ -33,7 +33,7 @@ the file holds the results he judged. The file needs one line for each part of t
 MEASURED 2026-12-22: 8 of 8 projects pass their checks
 ```
 
-A missing line, a date still to come, or 7 of 8 keeps the plan at GOAL NOT PROVEN. The script can't tell whether the
+A missing line, a date still to come, 7 of 8, or a `MEASURED` line in another form (7/8 in place of 7 of 8) keeps the plan at GOAL NOT PROVEN. The script can't tell whether the
 numbers are true.
 
 ## Runbook
