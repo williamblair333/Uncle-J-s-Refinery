@@ -780,7 +780,7 @@ It runs automatically:
 
 ### Config drift check
 
-`healthcheck.sh` asks "is it running?" The doctor asks "are the settings up to date?" `refinery-doctor.sh` looks for renamed settings, MCP servers registered at an old scope, and template values that still need filling in. It also checks whether `~/.claude/CLAUDE.md` matches the repo and whether Alt+V is set up for image paste. It looks for `hook-sessionstart`, the jcodemunch hook that restores context after Claude condenses a long conversation.
+`healthcheck.sh` asks "is it running?" The doctor asks "are the settings up to date?" `refinery-doctor.sh` looks for renamed settings, MCP servers registered at an old scope, and template values that still need filling in. It also checks whether `~/.claude/CLAUDE.md` matches the repo and whether Alt+V is set up for image paste. It takes out jcodemunch's `hook-sessionstart`, which shows one session's searches in another after Claude condenses a long conversation.
 
 ```bash
 bash scripts/refinery-doctor.sh            # dry-run: report only
