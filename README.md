@@ -130,7 +130,7 @@ Everything else here (memweave, Serena, Context7, DuckDB, Superpowers, Ralph, th
 | **Small CPU model** | `just small` | Qwen3.5-2B/4B Heretic on a CPU llama-server (`127.0.0.1:8096`), for hosts without a GPU (Pi, tc-vmh-03). Code: `docker/llama-small/` |
 | **Quiet browser** | `just browser` / `just browser-show` | A Claude session with Mozilla's Firefox DevTools MCP. The Firefox profile contacts only the sites you visit. `browser-show` opens a visible window, so you can watch and step in for captchas or 2FA. Code: `scripts/firefox-mcp.sh` |
 | **Buddy mail** | `just mail` | The buddy's Gmail over IMAP/SMTP: check, list, search, read, send. Never changes or deletes mail. Reads an app password from `~/.config/uncle-j/buddy-mail.env` (0600, you write it). Code: `scripts/buddy_mail.py` |
-| **Buddy vault** | `just vault` | The buddy's own Vaultwarden account through the official `bw` CLI: status, list (names only), get one field (username, password, totp, uri, notes). Read-only. Reads its login from `~/.config/uncle-j/buddy-vault.env` (0600, you write it). Code: `scripts/buddy_vault.py` |
+| **Buddy vault** | `just vault` | The buddy's own Vaultwarden account through the official `bw` CLI: status, list (each item's id, name and address), get one field (username, password, totp, uri, notes). Read-only. Reads its login from `~/.config/uncle-j/buddy-vault.env` (0600, you write it). Code: `scripts/buddy_vault.py` |
 | **Live view** | live_preview | Watch a build step by step in a browser. A project publishes one image per step; a local page shows the newest image and the step history. MCP tools `preview_publish` and `preview_watch`, plus `just preview …`, from any project. Code: `scripts/live_preview/` (viewer copied from CLI-Anything, Apache-2.0) |
 | **Delegation** | delegate | MCP server that hands work to models other than Claude: agy (Gemini), Heretic (local), an OpenAI-compatible API, and local image, video and speech. See [section 22](#22-antigravity-cli-agy--the-off-claude-agent-optional) |
 | **Shorter output** | jOutputMunch | Instruction rules that cut output tokens by 25–40% |
@@ -261,7 +261,6 @@ cd Uncle-J-s-Refinery
 ./prerequisites.sh          # git, node, claude via your distro's package manager
 ./install.sh --auto-register
 ./verify.sh                 # expect all PASS
-cp CLAUDE.md.merged ~/.claude/CLAUDE.md
 ./install-reliability.sh
 ./install-guardrails.sh
 ./install-langfuse.sh
@@ -283,7 +282,7 @@ The script uses your package manager to install Git, the long-term support relea
 ./prerequisites.sh
 ```
 
-It supports **Debian/Ubuntu** (`apt-get`). On other distros, install the prerequisites by hand.
+It is tested on **Debian/Ubuntu** (`apt-get`). It also knows `dnf`, `pacman`, `zypper` and `brew`, but nobody has tested those.
 
 ### 2. Python stack and MCP server registration
 
@@ -297,7 +296,7 @@ The script runs these setup steps in order.
 2. Creates an isolated Python environment in `.venv/` with `uv venv --python 3.11`.
 3. Runs `uv sync`, which installs jcodemunch-mcp, jdatamunch-mcp and jdocmunch-mcp from their GitHub repos. `uv.lock` pins each to an exact commit.
 4. Downloads Serena and DuckDB MCP ahead of time with `uvx`, a command that fetches and runs Python tools, so the first launch is faster.
-5. Runs `jcodemunch-mcp init --yes --hooks --audit`. This adds the enforcement hooks to `~/.claude/settings.json` and appends the routing rules to `~/.claude/CLAUDE.md`.
+5. Runs `jcodemunch-mcp init --yes --hooks --audit --client none`. This adds the enforcement hooks to `~/.claude/settings.json` and appends the routing rules to `~/.claude/CLAUDE.md`.
 6. With `--auto-register`, runs `claude mcp add -s user ...` for each MCP server.
 7. Sets `MCP_TIMEOUT=60000` in Claude Code's settings. The default of 30 s is too short for Serena and MotherDuck to start the first time.
 8. Sets up cron jobs, which run upkeep tasks on a schedule.
@@ -320,8 +319,10 @@ Each Refinery server should show `✓ Connected`. The three Google services (Dri
 
 ### 5. Global routing policy
 
+`install.sh` already put `CLAUDE.md` in `~/.claude/`. After you edit the repo's copy, run this to install it again. Notes that the dreaming job added to the installed file are kept:
+
 ```bash
-cp CLAUDE.md.merged ~/.claude/CLAUDE.md
+bash scripts/refinery-doctor.sh --fix --check claude-md-sync
 ```
 
 This file gives Claude standing instructions for every project. It tells Claude to check the code index before reading a file and search past sessions before looking on the web. The jOutputMunch rules tell Claude to cut filler from replies.
@@ -508,7 +509,7 @@ A job checks your Telegram bot every 2 minutes. It's for **approvals and alerts*
 **Commands you can send:**
 - `/work <message>` sends the message to a project agent with full context (working directory set to PROJ_ROOT, CLAUDE.md loaded). This agent has no limits on what it may tell you.
 - `promote <id> global` / `promote <id> project` installs a skill draft from `state/skill-drafts/`.
-- `promote <id>` asks Claude to decide the scope first, then asks you to confirm.
+- `promote <id>` alone installs it for every project, the same as `promote <id> global`. It doesn't ask you to confirm.
 
 **Messages it sends you on its own:**
 - The daily health check failed (07:00, from `healthcheck-notify.sh`)
@@ -654,7 +655,7 @@ just agy-login                                             # one more sign-in: j
 
 In agy you run a skill with `/name`. Skills don't start on their own in print mode. `features/antigravity/README.md` covers the install, the permission test table to rerun after agy updates, and why `ask_agy.py` exists: agy reports success even when a command was blocked.
 
-**The delegate MCP server** (`scripts/delegate/server.py`, registered at user scope by `install.sh`) puts agy and the local models in every project's tool list. Its tools: `ask_agy`, `ask_heretic`, `ask_openai` (off until `OPENAI_API_KEY` and `DELEGATE_OPENAI_MODEL` are set in its environment), `make_image`, `make_video`, `speak`, and `delegate_status`. `CLAUDE.md` tells Claude to delegate bounded work by default.
+**The delegate MCP server** (`scripts/delegate/server.py`, registered at user scope by `install.sh`) puts agy, Codex and the local models in every project's tool list. Its tools: `ask_agy`, `ask_agy_packet`, `ask_codex`, `ask_heretic`, `ask_openai` (off until `OPENAI_API_KEY` and `DELEGATE_OPENAI_MODEL` are set in its environment), `make_image`, `make_video`, `speak`, `delegate_status`, and `delegate_verdict` (records whether an answer passed your check). `CLAUDE.md` tells Claude to delegate bounded work by default.
 
 - Calls that would leave the machine are refused inside any folder listed in `config/delegate-local-only.txt`.
 - Every call is logged to `state/delegate.jsonl`. Shell runs of `scripts/ask_agy.py` are logged there too, marked `"via": "cli"`.
@@ -776,7 +777,7 @@ The script only reads; it never repairs anything. Each failure includes a `fix:`
 
 It runs automatically:
 - **At session start.** A hook runs `healthcheck.sh --quick` when each Claude Code session opens, and shows the result as a system reminder. Outside this repo it does nothing.
-- **On `/health`.** This slash command runs `healthcheck.sh --full` mid-session.
+- **When you ask.** Run `./healthcheck.sh --full` at any time.
 
 ### Config drift check
 
@@ -811,15 +812,17 @@ The banner's `fix:` line says what to run. Common causes:
 | `mcp-servers-down(jcodemunch)` etc | `./install.sh --auto-register` |
 | `jcodemunch-wrong-scope` | `claude mcp remove jcodemunch -s local ; claude mcp remove jcodemunch -s project` |
 | `mcp-timeout` | Rerun `./install.sh`; it rewrites `MCP_TIMEOUT=60000` |
-| `docker-down` / `langfuse-unhealthy` | `docker compose -f claude-code-langfuse-template/docker-compose.yml up -d` |
+| `docker-down` | `docker info` says whether Docker itself is running; start it if it isn't |
+| `langfuse-unhealthy` | `docker compose -f claude-code-langfuse-template/docker-compose.yml up -d` |
 | `langfuse-sdk-missing` | Rerun `./install-langfuse.sh` |
-| `memweave-store-empty` | `bash scripts/memweave/sync_memory.sh --all` rebuilds the store from the Markdown files |
+| `memweave-index-missing` / `memweave-index-stale` | `bash scripts/memweave/sync_memory.sh --all` rebuilds the index from the Markdown files |
 | `cron-missing(...)` | Rerun `./install.sh`; it registers the cron jobs in step 6d |
-| `stack-not-at-head` | `uv lock --upgrade-package jcodemunch-mcp --upgrade-package jdatamunch-mcp --upgrade-package jdocmunch-mcp && uv sync --inexact` |
 | `post-merge-hook-missing` | `ln -sfn "$STACK_ROOT/scripts/post-merge-hook.sh" "$STACK_ROOT/.git/hooks/post-merge"` |
 | `gpu-container-off-gpu` | `docker restart <container>` for the one named, then `python3 scripts/gpu_watch.py`. If it recurs, check the container uses CDI (`driver: cdi`) and `/etc/cdi/nvidia.yaml` exists |
 | `secrets` | Look at the matches it found; add the files to `.gitignore` or remove the secrets |
-| `hook-no-fire` / `trace-api` (full mode) | `tail -5 ~/.claude/state/langfuse_hook.log`, then check that `from langfuse import Langfuse` works in the stack venv |
+| `hook-no-fire` (full mode) | `tail -5 ~/.claude/state/langfuse_hook.log`, then check that `from langfuse import Langfuse` works in the stack venv |
+
+Packages behind their newest version are only a warning in the full output, never a failure. To upgrade them: `uv lock --upgrade-package jcodemunch-mcp --upgrade-package jdatamunch-mcp --upgrade-package jdocmunch-mcp && uv sync --inexact`.
 
 ### Pasting an image does nothing
 
@@ -935,8 +938,8 @@ docker compose up -d
 
 ```bash
 grep -c jOutputMunch ~/.claude/CLAUDE.md
-# expect 1 or more; if 0, re-run step 5
-cp CLAUDE.md.merged ~/.claude/CLAUDE.md
+# expect 1 or more; if 0:
+bash scripts/refinery-doctor.sh --fix --check claude-md-sync
 ```
 
 ### Reset everything
@@ -966,8 +969,7 @@ Then start again from step 2.
 ```
 Uncle-J-s-Refinery/
 ├── README.md                           ← this file
-├── CLAUDE.md                           ← base routing policy
-├── CLAUDE.md.merged                    ← full policy: routing + security + jOutputMunch (cp to ~/.claude/)
+├── CLAUDE.md                           ← full policy: routing + security + jOutputMunch (install.sh puts it in ~/.claude/)
 ├── AGENTS.md                           ← the same policy, for other agents
 ├── CHANGELOG.md                        ← version history
 ├── HANDOFF.md                          ← hand-off notes between sessions + work log
@@ -1081,12 +1083,12 @@ Uncle-J-s-Refinery/
 │
 ├── tests/
 │   ├── __init__.py
-│   ├── test_auto_maintain_verdict.py   ← 20 tests for lib/eval-verdict.sh: all six Part B branches,
+│   ├── test_auto_maintain_verdict.py   ← tests for lib/eval-verdict.sh: all six Part B branches,
 │   │                                     the VERDICT format, and the wiring. Copying the lib back
 │   │                                     inline or adding `set -e` fails CI
-│   ├── test_session_end_check.py       ← 10 tests for scripts/session-end-check.sh
+│   ├── test_session_end_check.py       ← tests for scripts/session-end-check.sh
 │   ├── test_surface_write_guard.py     ← tests for the surface-write guard; KNOWN_GAPS are strict expected failures, so closing a gap fails CI until the list is updated
-│   ├── test_vault_session_check.py     ← 18 tests for scripts/vault-session-check.sh; it must always exit 0 and never put file content in a warning
+│   ├── test_vault_session_check.py     ← tests for scripts/vault-session-check.sh; it must always exit 0 and never put file content in a warning
 │   └── test_tg_security.py             ← tests for scripts/lib/tg_security.py
 │
 ├── state/                              ← runtime state (gitignored except .gitkeep)
@@ -1129,7 +1131,7 @@ Cloned at install time (gitignored):
 
 ```
 ~/.claude/
-├── CLAUDE.md                           ← routing + security + jOutputMunch (from step 5)
+├── CLAUDE.md                           ← routing + security + jOutputMunch (from install.sh)
 ├── settings.json                       ← hooks, env vars, permissions.deny
 ├── .claude.json                        ← MCP server registrations (managed by `claude mcp add`)
 ├── skills/
@@ -1140,7 +1142,6 @@ Cloned at install time (gitignored):
 ├── commands/
 │   ├── dream.md                        ← /dream slash command
 │   ├── stats.md                        ← /stats slash command
-│   ├── health.md                       ← /health slash command
 │   └── ...
 ├── hooks/
 │   ├── discipline/                     ← blocking PreToolUse guards + Stop hook (step 6)
