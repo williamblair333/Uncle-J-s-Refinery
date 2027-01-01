@@ -249,10 +249,19 @@ def test_installer_change_with_a_pass_for_its_head_goes_out(repo, installer_chan
     assert (repo / "letter").exists()
 
 
+def test_the_check_also_runs_from_a_subfolder(repo, installer_change, monkeypatch):
+    Path("docs").mkdir()
+    monkeypatch.chdir("docs")
+    assert "clean-machine gate" in run(*installer_change, ok=False).stderr
+    assert not (repo / "letter").exists()
+
+
 def test_a_branch_cannot_remove_the_installer_test_to_get_by(repo, installer_change):
     git("rm", "-q", "scripts/clean-install-gate.sh")
     git("commit", "-m", "no gate")
-    assert "clean-machine gate" in run(*installer_change, ok=False).stderr
+    Path(".first-run-gate").mkdir()
+    Path(".first-run-gate/report.json").write_text(f'{{"state": "pass", "git_head": "{git("rev-parse", "HEAD")}"}}')
+    assert "bash scripts/clean-install-gate.sh" in run(*installer_change, ok=False).stderr
 
 
 def test_an_override_is_written_into_the_pr_body(repo, installer_change, monkeypatch):

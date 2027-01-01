@@ -4,7 +4,6 @@
 import argparse
 from contextlib import contextmanager
 from datetime import datetime, timedelta
-import fcntl
 import fnmatch
 import glob
 import gzip
@@ -72,6 +71,7 @@ def rotation_lock(path, check):
         # A first dry run must leave no lockfile behind.
         yield True
         return
+    import fcntl  # here, not at the top: Windows has none, and the size report (--uncovered) needs no lock
     with os.fdopen(fd, "rb"):
         try:
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)

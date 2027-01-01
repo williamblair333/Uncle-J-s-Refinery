@@ -387,7 +387,10 @@ def _check_clean_machine_gate(base: str, head: str = "HEAD") -> tuple[bool, str]
         return True, ""
 
     # A repo with its own installer test needs a pass of that one; the first-run gate checks far less.
-    if (Path(repo_root) / "scripts" / "clean-install-gate.sh").is_file():
+    # The base is asked too, so a branch that removes the test isn't sent to the easier gate.
+    in_base = subprocess.run(["git", "cat-file", "-e", f"{base}:scripts/clean-install-gate.sh"],
+                             cwd=repo_root, capture_output=True, check=False).returncode == 0
+    if in_base or (Path(repo_root) / "scripts" / "clean-install-gate.sh").is_file():
         report_path = Path(repo_root) / "state" / "clean-install-gate.json"
         command = "bash scripts/clean-install-gate.sh"
     else:
