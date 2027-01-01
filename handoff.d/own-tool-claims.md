@@ -5,3 +5,4 @@
 - Finish check: a `MEASURED` line in the wrong form makes the results file unproven (found in the review of #1095).
 - Standard skills-red-green: a new skill can't come in without its recorded test. The 55 skills that only a person can
   start are still untested; three of them were used, once each, in the transcripts on the main PC.
+- Alternatives gate: four more `git clone` options that take a value are known, so their value isn't taken for the target.

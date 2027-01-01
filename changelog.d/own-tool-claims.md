@@ -14,3 +14,5 @@
   Langfuse hook sends no usage. README.md, docs/STACK.md, the report's README and the `/stats` command say so now.
 - README.md said agy gets the same 8 MCP servers as Claude. It gets Claude's list without `delegate` and `memweave`, plus a
   web fetch server.
+- The alternatives gate took the value of `git clone --reference-if-able` and three other options for the download target. A
+  folder there let the download through without a scan (found in the review of #1091).

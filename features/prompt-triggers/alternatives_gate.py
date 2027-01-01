@@ -26,7 +26,8 @@ PIPE_SH = re.compile(r"\b(?:curl|wget)\b[^|;&]*?(https?://\S+)[^|;&]*\|\s*(?:sud
 DOWNLOADS = {("git", "clone"), ("hf", "download"), ("huggingface-cli", "download"),
              ("ollama", "pull"), ("docker", "pull")}
 # Options whose next word is their value, not the download target (referee 2026-11-03).
-VALUE_OPTS = {"--depth", "-b", "--branch", "-o", "--origin", "--filter", "--reference", "-c",
+VALUE_OPTS = {"--depth", "-b", "--branch", "-o", "--origin", "--filter", "--reference",
+              "--reference-if-able", "--server-option", "--ref-format", "--bundle-uri", "-c",
               "--config", "-j", "--jobs", "--template", "--separate-git-dir", "--shallow-since",
               "--shallow-exclude", "-u", "--upload-pack", "--platform", "--repo-type", "--revision",
               "--local-dir", "--cache-dir", "--include", "--exclude", "--token", "-C",
