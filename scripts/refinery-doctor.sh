@@ -179,6 +179,47 @@ check_jdocmunch_watch_dropin() {
     esac
 }
 
+# Takes the hooks of one event whose command contains every given text out of settings.json; the rest stays as it is.
+# Prints absent, registered (dry run), fixed or unreadable.
+remove_settings_hook() {  # settings-file event text...
+    python3 - "$1" "$FIX_MODE" "${@:2}" <<'PY'
+import json, os, shutil, sys
+path, fix, event, parts = sys.argv[1], sys.argv[2] == "true", sys.argv[3], sys.argv[4:]
+try:
+    with open(path, encoding="utf-8") as f:
+        data = json.load(f)
+except (OSError, ValueError) as e:
+    print(f"unreadable {e}")
+    sys.exit(0)
+hooks = data.get("hooks") or {}
+def ours(h):
+    return all(p in h.get("command", "") for p in parts)
+groups = hooks.get(event) or []
+if not any(ours(h) for g in groups for h in g.get("hooks", [])):
+    print("absent")
+    sys.exit(0)
+if not fix:
+    print("registered")
+    sys.exit(0)
+kept = []
+for g in groups:
+    rest = [h for h in g.get("hooks", []) if not ours(h)]
+    if rest or not g.get("hooks"):
+        kept.append({**g, "hooks": rest} if g.get("hooks") else g)
+if kept:
+    hooks[event] = kept
+else:
+    del hooks[event]
+shutil.copy2(path, path + ".bak")
+tmp = path + ".tmp"
+with open(tmp, "w", encoding="utf-8") as f:
+    json.dump(data, f, indent=2, ensure_ascii=False)
+    f.write("\n")
+os.replace(tmp, path)
+print("fixed")
+PY
+}
+
 # jcodemunch's hook-sessionstart shows "restored" state after a compaction or resume. It reads one journal that
 # every session on the host writes, with no session id, so it shows whichever session searched last: 26 of 34
 # snapshots in the 14 days to 2027-01-01 were another session's, some from another project (jcodemunch 1.108.572,
@@ -192,44 +233,7 @@ check_jcodemunch_sessionstart() {
         return
     fi
     local state
-    state=$(python3 - "$settings" "$FIX_MODE" <<'PY'
-import json, os, shutil, sys
-path, fix = sys.argv[1], sys.argv[2] == "true"
-try:
-    with open(path, encoding="utf-8") as f:
-        data = json.load(f)
-except (OSError, ValueError) as e:
-    print(f"unreadable {e}")
-    sys.exit(0)
-hooks = data.get("hooks") or {}
-def ours(h):
-    c = h.get("command", "")
-    return "jcodemunch-mcp" in c and " hook-sessionstart" in c
-groups = hooks.get("SessionStart") or []
-if not any(ours(h) for g in groups for h in g.get("hooks", [])):
-    print("absent")
-    sys.exit(0)
-if not fix:
-    print("registered")
-    sys.exit(0)
-kept = []
-for g in groups:
-    rest = [h for h in g.get("hooks", []) if not ours(h)]
-    if rest or not g.get("hooks"):
-        kept.append({**g, "hooks": rest} if g.get("hooks") else g)
-if kept:
-    hooks["SessionStart"] = kept
-else:
-    del hooks["SessionStart"]
-shutil.copy2(path, path + ".bak")
-tmp = path + ".tmp"
-with open(tmp, "w", encoding="utf-8") as f:
-    json.dump(data, f, indent=2, ensure_ascii=False)
-    f.write("\n")
-os.replace(tmp, path)
-print("fixed")
-PY
-)
+    state=$(remove_settings_hook "$settings" SessionStart "jcodemunch-mcp" " hook-sessionstart")
     case "$state" in
         absent)        ok "jcodemunch's hook-sessionstart isn't registered" ;;
         unreadable*)   info "settings.json ${state} — skipping" ;;
@@ -238,6 +242,32 @@ PY
             suggest "run: $0 --fix   # removes that one SessionStart entry"
             record_migration "jcodemunch-sessionstart"
             [[ "$state" == fixed ]] && fixed "removed jcodemunch hook-sessionstart (backup: ${settings}.bak)"
+            ;;
+        *) info "check failed (python3 output: ${state:-none}) — skipping" ;;
+    esac
+}
+
+# pr-check.sh is a Stop hook from June 2026 that no installer writes. It told the person at the screen to run
+# `gh pr create`, 1,260 times in the 30 days to 2027-01-01. On a repo whose origin is Gitea it asks GitHub for
+# the open PR, finds none and always speaks. unpushed-warn covers the useful half.
+check_pr_check_hook() {
+    step "pr-check-hook — no Stop hook that asks for a GitHub PR at every stop"
+    local settings="$HOME/.claude/settings.json"
+    if [[ ! -f "$settings" ]]; then
+        info "settings.json not found — skipping"
+        return
+    fi
+    local state
+    # no slash in front: Git Bash would turn it into a Windows path
+    state=$(remove_settings_hook "$settings" Stop "hooks/discipline/pr-check.sh")
+    case "$state" in
+        absent)      ok "pr-check.sh isn't registered" ;;
+        unreadable*) info "settings.json ${state} — skipping" ;;
+        registered|fixed)
+            migration "the leftover pr-check.sh Stop hook asks for a GitHub PR at every stop"
+            suggest "run: $0 --fix   # removes that one Stop entry, the file stays"
+            record_migration "pr-check-hook"
+            [[ "$state" == fixed ]] && fixed "removed the pr-check.sh Stop hook (backup: ${settings}.bak)"
             ;;
         *) info "check failed (python3 output: ${state:-none}) — skipping" ;;
     esac
@@ -672,6 +702,7 @@ run_check embed-model
 run_check mcp-scope
 run_check jcodemunch-sessionstart
 run_check standing-reminders
+run_check pr-check-hook
 run_check jdocmunch-watch-dropin
 run_check claude-md-sync
 run_check dcup-guard
