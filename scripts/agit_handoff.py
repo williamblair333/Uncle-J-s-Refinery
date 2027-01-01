@@ -62,7 +62,8 @@ def clean_install_note(base, head):
 
     Only for a repo that has the installer test. The base is asked, so a branch can't remove the test to get by.
     """
-    if not git("ls-tree", "--name-only", base, "--", "scripts/clean-install-gate.sh"):
+    # --full-tree: without it git looks for the path below the current folder, finds nothing, and the check is skipped.
+    if not git("ls-tree", "--full-tree", "--name-only", base, "--", "scripts/clean-install-gate.sh"):
         return ""
     import gitea_pr  # beside this script; most hand-offs never need it
 

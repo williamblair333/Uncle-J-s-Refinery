@@ -361,3 +361,17 @@ def test_install_cron_collapses_duplicate_tagged_lines(rotation, fake_crontab):
     run("", "--install-cron")
     new, = run("", "--print-cron").splitlines()
     assert fake_crontab.read_text() == new + "\n" + OTHERS
+
+
+def test_the_size_report_works_without_fcntl(tmp_path):
+    """Windows has no fcntl, and the health check asks for the report there too."""
+    (tmp_path / "state").mkdir()
+    (tmp_path / "rules").write_text("")
+    env = {**os.environ, "QF_ROT_ROOT": str(tmp_path), "QF_ROT_HOME": str(tmp_path),
+           "QF_ROT_CONFIG": str(tmp_path / "rules")}
+    # None in sys.modules makes the import fail, also where fcntl is built into the interpreter.
+    code = ("import runpy, sys; sys.modules['fcntl'] = None; sys.argv = sys.argv[1:]; "
+            "runpy.run_path(sys.argv[0], run_name='__main__')")
+    result = subprocess.run([sys.executable, "-c", code, str(SCRIPT), "--uncovered"], env=env,
+                            capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
