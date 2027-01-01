@@ -219,6 +219,10 @@ def test_proof_that_does_not_exist_is_reported(tmp_path):
     ("MEASURED 2026-12-16: 0 of 0 projects", "0 of 0"),
     ("MEASURED 2027-06-01: 8 of 8 projects", "still to come"),
     ("MEASURED yesterday: 8 of 8 projects", "yesterday"),
+    # A result in another form must not be skipped because a good line stands next to it.
+    ("MEASURED 2026-12-16: 8 of 8 projects\nMEASURED 2026-12-16: 7/8 hosts", "7/8 hosts"),
+    ("MEASURED 2026-12-16: 8 of 8 projects\n  - **MEASURED 2026-12-16: 1 of 2 hosts**", "1 of 2 hosts"),
+    ("MEASURED 2026-12-16: 8 of 8 projects\nMEASURED 2026-12-16 1 of 2 hosts", "1 of 2 hosts"),
 ])
 def test_a_results_file_has_to_show_the_goal_is_met(tmp_path, text, why):
     p = tmp_path / "FINISH-PLAN.md"
