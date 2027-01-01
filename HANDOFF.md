@@ -630,7 +630,7 @@ Settled since the first list: the quiet window for spoken alerts (now qf-voice's
 
 ## 2026-12-04 — text-only Claude for stack-alerts-send and dreaming (this PR)
 
-- Incident control ([list](bench/incident-controls.md)): Drive isolation check found another OAuth client's files in the shared project. none yet
+- Incident control ([list](bench/incident-controls.md)): Drive isolation check found another OAuth client's files in the shared project. in the gitea-infra repo: `scripts/install-offsite-copy.sh drive-auth` deletes a new token that can see any file it didn't make, and stops
 
 - **Changed:** the two cron jobs that only turn text into text (`scripts/stack-alerts-send.sh`, `features/dreaming/dream.sh`) call Claude through `scripts/lib/claude_text.sh`: no tools, no MCP, no settings or hooks, a fresh empty cwd, prompt on stdin. dream.sh no longer runs with `--dangerously-skip-permissions`, and a failed synthesis call now fails the run instead of being stored. Step 2 of the headless-jobs plan (git-ignored `council/headless-jobs-plan.md`).
 - **Open:** `--setting-sources ""` drops any model pinned in `~/.claude/settings.json`; set `CLAUDE_TEXT_MODEL` if one should apply. Not checked (reading that file was denied).
@@ -705,7 +705,7 @@ Settled since the first list: the quiet window for spoken alerts (now qf-voice's
 
 ## 2026-12-02 — tc-vmh-02 install, agy model names, jail logins
 
-- Incident control ([list](bench/incident-controls.md)): Restored tc-vmh-02 image lost system group ownership, SSH access and parts of the home setup. none yet
+- Incident control ([list](bench/incident-controls.md)): Restored tc-vmh-02 image lost system group ownership, SSH access and parts of the home setup. in the spore repo: the boot check of every image compares the system groups and the login files (`tests/test_smoke.py::test_login_marker_reports_system_groups`, `test_login_marker_without_home_check`); SSH isn't in it, since a profile chooses whether to have it
 - Incident control ([list](bench/incident-controls.md)): Rejected jail login token made ask_agy fail across projects. [`tests/test_delegate.py::test_auth_failure_sets_no_skip_and_says_log_in`](tests/test_delegate.py)
 - Incident control ([list](bench/incident-controls.md)): The agy jail failed DNS when resolv.conf pointed into /run. [`tests/test_past_incidents_6.py::test_agy_jail_binds_resolv_conf_target_in_run`](tests/test_past_incidents_6.py)
 
