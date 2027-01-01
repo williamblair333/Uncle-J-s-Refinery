@@ -243,6 +243,59 @@ PY
     esac
 }
 
+# The "STANDING INSTRUCTION" prompt hooks are a person's own entries; no installer writes them. Claude Code runs
+# them for automated notices too: 2,792 of 5,285 times in the 14 days to 2027-01-01. This puts a test for a notice
+# in front of each and leaves its words alone. When grep can't tell, the reminder prints.
+check_standing_reminders() {
+    step "standing-reminders — prompt reminders stay silent on automated notices"
+    local settings="$HOME/.claude/settings.json"
+    if [[ ! -f "$settings" ]]; then
+        info "settings.json not found — skipping"
+        return
+    fi
+    local state
+    state=$(python3 - "$settings" "$FIX_MODE" <<'PY'
+import json, os, shutil, sys
+path, fix = sys.argv[1], sys.argv[2] == "true"
+TEST = """grep -qE '"prompt": *"(<task-notification>|\\[SYSTEM NOTIFICATION)' || """
+try:
+    with open(path, encoding="utf-8") as f:
+        data = json.load(f)
+except (OSError, ValueError) as e:
+    print(f"unreadable {e}")
+    sys.exit(0)
+todo = [h for g in (data.get("hooks") or {}).get("UserPromptSubmit") or [] for h in g.get("hooks", [])
+        if h.get("command", "").startswith("echo 'STANDING INSTRUCTION")]
+if not todo:
+    print("done")
+    sys.exit(0)
+if not fix:
+    print("open")
+    sys.exit(0)
+for h in todo:
+    h["command"] = TEST + h["command"]
+shutil.copy2(path, path + ".bak")
+tmp = path + ".tmp"
+with open(tmp, "w", encoding="utf-8") as f:
+    json.dump(data, f, indent=2, ensure_ascii=False)
+    f.write("\n")
+os.replace(tmp, path)
+print("fixed")
+PY
+)
+    case "$state" in
+        done)        ok "no reminder that also prints on notices" ;;
+        unreadable*) info "settings.json ${state} — skipping" ;;
+        open|fixed)
+            migration "the STANDING INSTRUCTION reminders print on automated notices too"
+            suggest "run: $0 --fix   # adds a test for a notice in front of each"
+            record_migration "standing-reminders"
+            [[ "$state" == fixed ]] && fixed "reminders stay silent on notices (backup: ${settings}.bak)"
+            ;;
+        *) info "check failed (python3 output: ${state:-none}) — skipping" ;;
+    esac
+}
+
 check_claude_md_sync() {
     step "claude-md-sync — ~/.claude/CLAUDE.md vs repo CLAUDE.md"
     local repo_src="$REPO_ROOT/CLAUDE.md"
@@ -618,6 +671,7 @@ check_discipline_hooks() {
 run_check embed-model
 run_check mcp-scope
 run_check jcodemunch-sessionstart
+run_check standing-reminders
 run_check jdocmunch-watch-dropin
 run_check claude-md-sync
 run_check dcup-guard

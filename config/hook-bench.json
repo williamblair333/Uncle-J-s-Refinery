@@ -12,8 +12,7 @@
     "skill-link.sh",
     "skill-suggest.sh",
     "review-check.sh",
-    "session-start-autofix.sh",
-    "echo 'STANDING INSTRUCTION"
+    "session-start-autofix.sh"
   ],
   "live_state": {
     "session-end-check.sh": "reads the repo's current CHANGELOG/HANDOFF state",
