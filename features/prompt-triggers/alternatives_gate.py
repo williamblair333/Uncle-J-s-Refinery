@@ -8,7 +8,7 @@ installers whose target no scan in the last 14 days covers (alternatives_scan.py
 deny says how to clear it: run the alternatives-scan skill, or prefix the command with
 ALT_SCAN_SKIP="<reason>" when it isn't an adoption (your own repo, a rebuild). Skips are logged.
 
-Allowed without a scan: the Gitea host and localhost. FAIL OPEN on any error. ALT_GATE_OFF=1
+Allowed without a scan: the Gitea host, localhost and a `git clone` of a local folder. FAIL OPEN on any error. ALT_GATE_OFF=1
 turns it off. Every deny and skip appends to gate.jsonl in the scan state dir.
 """
 import json
@@ -32,6 +32,9 @@ VALUE_OPTS = {"--depth", "-b", "--branch", "-o", "--origin", "--filter", "--refe
               "--local-dir", "--cache-dir", "--include", "--exclude", "--token", "-C",
               "--git-dir", "--work-tree"}
 SHELLS = {"bash", "sh", "zsh", "dash"}
+# git reads these as a folder on this machine, never as a host. 12 of the gate's 18 refusals in the 30 days to
+# 2027-01-01 were such clones.
+LOCAL_SOURCE = re.compile(r"/|\.{1,2}(?:/|$)|~|file:///")
 
 
 def host(target: str) -> str:
@@ -76,7 +79,9 @@ def _segment_targets(words: list[str], depth: int) -> list[tuple[str, str | None
             next(it, None)
         elif not w.startswith("-"):
             args.append(w)
-    return [(args[0], skip)] if args else []
+    if not args or (prog == "git" and LOCAL_SOURCE.match(args[0])):
+        return []
+    return [(args[0], skip)]
 
 
 HEREDOC = re.compile(r"<<-?\s*(['\"]?)(\w+)\1[^\n]*\n.*?\n\s*\2\s*(?:\n|$)", re.S)

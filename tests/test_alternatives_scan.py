@@ -222,3 +222,29 @@ def test_alternatives_scan_survives_the_cap():
     names = [s for s, _ in sr.route(prompt)]
     assert len([n for n in names if n != "alternatives-scan"]) == sr.MAX_SKILLS
     assert "alternatives-scan" in names
+
+
+@pytest.mark.parametrize("command", [
+    # Real refusals, 2026-12-17 to 2026-12-30: nothing is downloaded.
+    "git clone -q --no-checkout /opt/proj/Uncle-J-s-Refinery $D && git -C $D checkout -q --detach",
+    "git clone -q --no-hardlinks . /tmp/qfm/here/repo",
+    "git clone -q --bare . ../me.git",
+    "git clone -q --bare --shared /opt/proj/autark $T 2>&1 | tail -1",
+    "git clone ../other x",
+    "git clone ~/src/thing",
+    "git clone file:///opt/proj/autark x",
+])
+def test_a_clone_of_a_local_folder_is_no_download(command):
+    assert gate.targets(command) == []
+
+
+@pytest.mark.parametrize("command,target", [
+    ("git clone -q --depth 1 https://github.com/o/r.git src", "https://github.com/o/r.git"),
+    ("git clone git@github.com:o/r.git", "git@github.com:o/r.git"),
+    ("git clone github.com:/o/r.git", "github.com:/o/r.git"),
+    ('git clone -q "$url" x', "$url"),
+    ("git clone file://evil.example/share/r x", "file://evil.example/share/r"),
+    ("docker pull ./x", "./x"),
+])
+def test_everything_else_is_still_a_download(command, target):
+    assert gate.targets(command) == [target]
