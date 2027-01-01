@@ -91,3 +91,32 @@ def test_two_listed_names_for_one_machine_warn_about_the_wrong_one(tmp_path, mon
     assert out[0].startswith("OK h1:")
     assert out[1:] == ["WARN nick: SSH to this name reaches h1, which config/hosts.txt lists too, so nick itself "
                        "is not checked; fix its SSH address or remove the name"]
+
+
+def test_a_wrong_address_stays_known_while_the_machine_is_off(tmp_path, monkeypatch):
+    # 2027-01-01: tc-vmh-02 was off for one night, and the warning about tc-vmh-03's address was gone.
+    import sys
+    monkeypatch.syspath_prepend(str(_REPO / "scripts"))
+    sys.modules.pop("host_report", None)
+    import host_report
+    (tmp_path / "config").mkdir()
+    (tmp_path / "config/hosts.txt").write_text("h1\nnick\n")
+    answers = {}
+
+    def read_remote(name):
+        if name not in answers:
+            raise ValueError("SSH connection failed (exit 255)")
+        return json.dumps({**_report(head="abc1234", branch="main"), "host": answers[name]}).encode()
+
+    def collect(**now):
+        answers.clear()
+        answers.update(now)
+        host_report.collect_hosts(tmp_path, "local")
+        return {n: e.get("same_as") for n, e in json.loads((tmp_path / "state/host-collect.json").read_text()).items()}
+
+    monkeypatch.setattr(host_report, "read_remote", read_remote)
+    assert collect(h1="h1", nick="h1") == {"h1": None, "nick": "h1"}
+    assert collect() == {"h1": None, "nick": "h1"}
+    assert collect(nick="h1") == {"h1": None, "nick": "h1"}
+    assert collect(h1="h1", nick="nick") == {"h1": None, "nick": None}
+    assert collect() == {"h1": None, "nick": None}

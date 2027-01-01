@@ -407,6 +407,7 @@ def collect_hosts(root: Path, local: str) -> None:
                 continue
             pending[name] = pool.submit(read_remote, name)
 
+        listed = {name.lower() for name in pending}
         # Serialize writes in config order so the first successful alias wins.
         for name, future in pending.items():
             old = previous.get(name)
@@ -418,6 +419,8 @@ def collect_hosts(root: Path, local: str) -> None:
             try:
                 report = validate_report(future.result(), local)
                 host = report["host"]
+                if name.lower() != host.lower() and host.lower() in listed:
+                    status[name]["same_as"] = host   # also when the host's own name doesn't answer today
                 if host.lower() in saved:
                     print(f"{name} alias for {host}, already collected via {saved[host.lower()]}")
                     status[name]["last_ok"] = now
@@ -432,6 +435,9 @@ def collect_hosts(root: Path, local: str) -> None:
             except (OSError, ValueError) as exc:
                 print(f"WARN {name}: {exc}")
                 status[name]["error"] = str(exc)
+                # A machine that is off says nothing about where its name leads: keep what was known.
+                if old.get("same_as") and str(old["same_as"]).lower() in listed:
+                    status[name]["same_as"] = old["same_as"]
     try:
         save_state_json(status_path, status)
     except OSError as exc:
