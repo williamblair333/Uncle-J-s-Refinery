@@ -789,7 +789,7 @@ Nothing to install; run: `python3 scripts/hook_bench.py`.
 
 - `--days` defaults to 7. `--max-events` defaults to 800 per hook, with 0 for all. `--samples` defaults to 3 per hook.
 - `--hook NAME --against REF` compares one installed linked hook in Git and the working tree on a random sample of matching events (including events from `--from`, seed 0 via `--seed`, half the CPUs via `--jobs`) and exits 3 for differences or 1 for new errors.
-- `--hook` filters by hook-name substring. `--skill` filters by skill name and suppresses hooks. `--event` selects PreToolUse, PostToolUse, UserPromptSubmit, Stop or SessionStart. All default to unset. Normal replay excludes SessionStart unless explicitly selected.
+- `--hook` filters by hook-name substring. `--skill` filters by skill name and suppresses hooks. `--event` selects PreToolUse, PostToolUse, UserPromptSubmit, Stop or SessionStart. All default to unset. Normal replay excludes SessionStart unless explicitly selected. With SessionStart the report also counts what each hook really printed, read from the transcripts, which covers the hooks that aren't replayed.
 - `--samples-out` defaults to unset. Set it to an outside-repo file for private SessionStart sample JSONL.
 - `--json` defaults to false. `--label` defaults to unset and accepts `KEY true|false [note...]`, appending the verdict to `bench/hook-labels.jsonl`.
 - `--export` and `--from` default to unset and select a bundle destination or source. Use an ignored path or a directory outside the repo for exports. Export cannot be combined with an event filter or an input bundle. `--with-responses` defaults to false and includes PostToolUse events carrying tool output when exporting.

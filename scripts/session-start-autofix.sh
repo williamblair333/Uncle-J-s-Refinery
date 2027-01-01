@@ -135,5 +135,19 @@ if [[ -n "$guard_check_pending" ]]; then
 fi
 
 # ── Display final healthcheck output ─────────────────────────────────────────
-echo "$HEALTH_OUT" | tail -5
+# Each failing check with its fix, and the result line. The last five lines, shown before, were whichever check
+# runs last: a failure came with an unrelated OK, and warnings were cut off. No result line: the check broke.
+printf '%s\n' "$HEALTH_OUT" | awk '
+    { tail[NR % 5] = $0 }
+    /^==> /          { head = $0; bad = 0; next }
+    /^    X   /      { if (head != "") print head; head = ""; print substr($0, 1, 200); bad = 1; next }
+    /^    W   /      { warnings++ }
+    /^        fix: / { if (bad) print substr($0, 1, 200) }
+    /^HEALTHCHECK: / { result = $0 }
+    !/^        /     { bad = 0 }
+    END {
+        if (result == "") { for (i = NR + 1; i <= NR + 5; i++) if (tail[i % 5] != "") print tail[i % 5]; exit }
+        if (warnings) result = result " (warnings: " warnings "; bash healthcheck.sh --quick shows them)"
+        print result
+    }'
 exit 0

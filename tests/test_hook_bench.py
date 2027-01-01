@@ -319,6 +319,44 @@ def test_session_start_extraction(tmp_path, monkeypatch):
     assert [hb.applies(compact_only, e) for e in compact_events] == [False, True, True]
 
 
+def _start(source, use_id, **kw):
+    record = {"type": "hook_success", "hookEvent": "SessionStart", "hookName": f"SessionStart:{source}",
+              "toolUseID": use_id, "stdout": "hi", "command": "true # quiet", **kw}
+    return {**_entry("attachment", ""), "attachment": record}
+
+
+def test_session_start_counts_recorded_resumes(tmp_path):
+    later = tmp_path / "later.jsonl"
+    # two hooks print at one resume: one start
+    later.write_text("\n".join(map(json.dumps, [
+        _start("startup", "a"), _entry("user", "go"), _start("resume", "b"), _start("resume", "b"),
+        _entry("user", "more"), _start("clear", "c"), _start("compact", "d")])))
+    assert [e["source"] for e in hb.session_starts_from(later, 0)] == ["startup", "resume", "clear"]
+    assert len({hb.event_key("x", e) for e in hb.session_starts_from(later, 0)}) == 3
+    assert [e["source"] for e in hb.session_starts_from(later, 2**33)] == ["startup"]
+    first = tmp_path / "first.jsonl"
+    first.write_text("\n".join(map(json.dumps, [_start("resume", "b"), _entry("user", "go")])))
+    assert [e["source"] for e in hb.session_starts_from(first, 0)] == ["resume"]
+
+
+def test_recorded_outputs_cover_skipped_and_silent_hooks(tmp_path):
+    project = tmp_path / "p"
+    project.mkdir()
+    (project / "s.jsonl").write_text("\n".join(map(json.dumps, [
+        _start("startup", "a", command="Checking..."), _start("resume", "b", command="Checking...", stdout="ho"),
+        _start("startup", "a", command="plugin-hook"), _start("startup", "a", stdout=" "), _entry("user", "go")])))
+    settings = _settings(tmp_path, {"SessionStart": [{"hooks": [
+        {"command": "bash review-check.sh", "statusMessage": "Checking..."}, {"command": "true # quiet"}]}]})
+    hooks = hb.load_hooks({"skip": ["review-check.sh"]}, settings=settings)
+    events = hb.collect_events(14, root=tmp_path, event="SessionStart")
+    rows = {r["name"]: r for r in hb.recorded_outputs(14, hooks, events, tmp_path)}
+    checked = rows["review-check.sh"]
+    assert (checked["status"], checked["fires"], checked["distinct"]) == ("skip", 2, 2)
+    assert checked["sources"] == {"startup": 1, "resume": 1}
+    assert rows["plugin-hook"]["status"] == "not in settings" and rows["plugin-hook"]["events"] is None
+    assert (rows["quiet"]["fires"], rows["quiet"]["median_bytes"]) == (0, None)
+
+
 def test_session_start_cli_metrics_and_samples(tmp_path, monkeypatch, capsys):
     monkeypatch.setenv("HOME", str(tmp_path))
     projects = tmp_path / ".claude" / "projects"
