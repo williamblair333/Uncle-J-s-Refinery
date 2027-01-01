@@ -168,3 +168,106 @@ def test_hook_script_blocks_and_fails_open(tmp_path):
     assert "generator" not in logged          # counts only, no reply text
     r = subprocess.run(["bash", str(HOOK)], input="not json", capture_output=True, text=True, env=env)
     assert r.returncode == 0 and r.stdout == ""
+
+
+# --- a reply that says nothing is due, 2027-01-01 ---------------------------------------------------------------
+TODAY = ag.datetime.date(2027, 1, 1)
+STANDARDS = """# Bar
+```yaml
+phase: x
+standards:
+  - id: one
+    bar: a
+    status: partial
+    evidence: b
+  - id: two
+    status: done
+  - id: three
+    status: open
+ideas:
+  - id: four
+    status: open
+```
+"""
+IDLE_REPLIES = [
+    "Quiet: no new mail, no open Refinery PR, the watch is running, and nothing is due that doesn't need William.",
+    "Nothing is due without you.",
+    "All quiet.",
+    "The mail watch is active until about 13:56, and nothing else is due without William.",
+    "Nothing new, the monitor is armed, and nothing is left to do without you until after the 01:30 run.",
+    "I have nothing left to do here.",
+]
+NOT_IDLE = [
+    "Nothing for you to do.",
+    "You have nothing new to do, William.",
+    "Nothing is waiting for you right now.",
+    "Quiet hours still win.",
+    "The Monitor expired after 30 quiet minutes; re-armed with the same filter.",
+    "The note said \"nothing is due\", and that was wrong.",
+]
+
+
+def _repo(tmp_path, ledger):
+    (tmp_path / ".git").mkdir()
+    (tmp_path / "state").mkdir()
+    (tmp_path / "STANDARDS.md").write_text(STANDARDS)
+    if ledger is not None:
+        (tmp_path / "state" / "open-work.json").write_text(ledger if isinstance(ledger, str) else json.dumps(ledger))
+    return str(tmp_path)
+
+
+def _entry(waits="event", why="needs an installer PR", checked="2026-12-30"):
+    return {"waits_for": waits, "why": why, "checked": checked}
+
+
+@pytest.mark.parametrize("text", IDLE_REPLIES)
+def test_an_idle_reply_is_refused_while_open_work_has_no_entry(tmp_path, text):
+    reason = ag.idle_claim(text, _repo(tmp_path, {}), TODAY)
+    assert "- one: no entry" in reason and "- three: no entry" in reason
+    assert "two" not in reason and "four" not in reason
+
+
+@pytest.mark.parametrize("text", NOT_IDLE)
+def test_other_replies_pass(tmp_path, text):
+    assert ag.idle_claim(text, _repo(tmp_path, {}), TODAY) is None
+
+
+def test_a_current_ledger_backs_the_idle_reply(tmp_path):
+    cwd = _repo(tmp_path, {"one": _entry(), "three": _entry("2027-01-25")})
+    assert ag.idle_claim("Nothing is due.", cwd, TODAY) is None
+
+
+@pytest.mark.parametrize("entry,why", [
+    (_entry(checked="2026-12-28"), "last checked 2026-12-28"),
+    (_entry(checked="2027-01-02"), "last checked 2027-01-02"),
+    (_entry(checked=None), "no date"),
+    (_entry(why=" "), "no reason"),
+    (_entry("2027-01-01"), "its date, 2027-01-01, has come"),
+    (_entry("nobody"), "can be done now"),
+])
+def test_an_entry_that_excuses_nothing(tmp_path, entry, why):
+    reason = ag.idle_claim("Nothing is due.", _repo(tmp_path, {"one": entry, "three": _entry()}), TODAY)
+    assert f"- one: {why}" in reason and "- three:" not in reason
+
+
+def test_a_broken_ledger_is_no_excuse_and_no_ledger_is_no_rule(tmp_path):
+    (tmp_path / "a").mkdir()
+    (tmp_path / "b").mkdir()
+    assert ag.idle_claim("Nothing is due.", _repo(tmp_path / "a", "{"), TODAY)
+    assert ag.idle_claim("Nothing is due.", _repo(tmp_path / "b", None), TODAY) is None
+
+
+def test_the_hook_blocks_an_idle_reply_once_also_from_a_subfolder(tmp_path, monkeypatch):
+    monkeypatch.delenv("ASK_GATE", raising=False)
+    monkeypatch.setenv("CLAUDE_CODE_ENTRYPOINT", "cli")
+    hook = {"cwd": _repo(tmp_path, {}) + "/state", "last_assistant_message": "Nothing is due."}
+    assert ag.decide(hook)["decision"] == "block"
+    assert ag.decide({**hook, "stop_hook_active": True}) is None
+
+
+def test_the_plain_reader_agrees_with_the_yaml_one_on_this_repo():
+    yaml = pytest.importorskip("yaml")
+    text = (REPO / "STANDARDS.md").read_text()
+    block = text.split("```yaml\n", 1)[1].split("\n```", 1)[0]
+    want = [i["id"] for i in yaml.safe_load(block)["standards"] if i["status"] in ("open", "partial")]
+    assert want and ag.open_standards(text) == want
