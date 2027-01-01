@@ -115,14 +115,24 @@ fi
 # scripts/auto-maintain.sh produces no ACTIONS. They used to sit after that exit,
 # so such a merge logged "maintenance/docs only" and left the index stale.
 # ------------------------------------------------------------------
-if echo "$CHANGED" | grep -qE '\.md$'; then
-    JDOCMUNCH="$PROJ_ROOT/.venv/bin/jdocmunch-mcp"
-    if [[ -x "$JDOCMUNCH" ]]; then
-        log "post-merge: markdown changed — re-indexing jdocmunch docs..."
-        "$JDOCMUNCH" index-local --path "$PROJ_ROOT" >> "$LOG" 2>&1 && \
-            log "post-merge: jdocmunch re-index complete" || \
-            log "post-merge: jdocmunch re-index failed (non-fatal)"
+# Docs index: after every pull too, for the same reason as the code index below. jdocmunch exits 0 when it
+# fails, so the nightly job's function runs it: that one reads "success" in the answer.
+JDOCMUNCH="$PROJ_ROOT/.venv/bin/jdocmunch-mcp"
+DOCS_LIB="$PROJ_ROOT/scripts/lib/jdocmunch-index-local.sh"
+if [[ -x "$JDOCMUNCH" && -f "$DOCS_LIB" ]]; then
+    PY="$PROJ_ROOT/.venv/bin/python"
+    [[ -x "$PY" ]] || PY=python3
+    is_local_only() { return 1; }   # this repo is public; the lib asks for every root
+    # shellcheck source=lib/jdocmunch-index-local.sh
+    source "$DOCS_LIB"
+    log "post-merge: re-indexing jdocmunch docs..."
+    if run_index_local "$PROJ_ROOT" "$(basename "$PROJ_ROOT")"; then
+        log "post-merge: jdocmunch re-index complete"
+    else
+        log "post-merge: jdocmunch re-index failed (non-fatal)"
     fi
+elif [[ -x "$JDOCMUNCH" ]]; then
+    log "post-merge: $DOCS_LIB is missing — docs index left stale"
 fi
 
 # Code index: after every pull, docs-only ones too. The health check compares the index's commit stamp with
