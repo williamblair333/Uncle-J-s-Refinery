@@ -193,3 +193,28 @@ def test_a_message_that_mentions_heredocs_is_parsed():
 def test_real_heredoc_bodies_are_still_dropped():
     command = "cat <<A <<'B'\ngit push\nA\ngit tag it's\nB\ngit commit -F - <<-EOF\ngit reset\n\tEOF\ngit log"
     assert [call.subcommand for call in cdg.parse_git_calls(command, "/r")] == ["commit", "log"]
+
+
+NESTED = (  # from the command refused on 2026-12-25 23:34: shlex ends inside a quote
+    "room=$(python3 size.py); sed -i \"s/leaves $(printf \"%'d\" $room | cut -c1-9)/; s/^- It/- William's user\" f.txt\n"
+)
+
+
+@pytest.mark.parametrize("tail,calls", [
+    ("git add -A && git commit -q -m \"text: it's done\" && git log --oneline -1", ["add", "commit", "log"]),
+    ("(cd sub && git commit -qm x)", ["commit"]),
+    ("git -C /w commit -qm x", ["commit"]),
+    ("git status --short | head -3", ["status"]),
+])
+def test_quotes_inside_a_substitution_dont_break_it(tail, calls):
+    with pytest.raises(ValueError):
+        cdg.shlex.split(NESTED + tail)
+    found = cdg.parse_git_calls(NESTED + tail, "/r")
+    assert [call.subcommand for call in found] == calls
+
+
+def test_such_a_commit_is_checked_and_not_refused_as_broken(staged_repo):
+    repo, gate = staged_repo
+    (repo / ".session-end.yml").write_text("mandatory: [CHANGELOG.md]\n")
+    reason = gate(command=NESTED + "git commit -qm x")
+    assert reason and "internal error" not in reason and "CHANGELOG.md" in reason

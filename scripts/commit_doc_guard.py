@@ -77,11 +77,17 @@ def strip_heredocs(command: str) -> str:
 
 
 def _tokens(command: str) -> list[str]:
-    lex = shlex.shlex(strip_heredocs(command).replace("\n", " ; "),
-                      posix=True, punctuation_chars=";&|()")
+    text = strip_heredocs(command).replace("\n", " ; ")
+    lex = shlex.shlex(text, posix=True, punctuation_chars=";&|()")
     lex.whitespace_split = True
     lex.commenters = "#"
-    return list(lex)
+    try:
+        return list(lex)
+    except ValueError:
+        # shlex doesn't know that quotes start afresh inside "$(...)", so it can reach the end inside a quote, and
+        # a good commit was refused (2026-12-25). Read it with the quotes blanked instead: a mention can then count
+        # as a commit and is checked like one. Only a quoted `git -C` path with a space in it gets past this.
+        return re.findall(r"&&|\|\||[;&|()]|[^\s;&|()]+", re.sub(r"[\"'`\\]", " ", text))
 
 
 def _segments(tokens: list[str]) -> list[list[str]]:
