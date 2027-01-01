@@ -55,10 +55,12 @@ def _evidence_ok(project: Path, ev: str) -> bool:
     The leading token is the claim; text after it ("games/qa/instant.toml; siege and
     towns done") is commentary. A bare leading word ("tests cover it") is prose, not a
     path, even when a directory of that name exists, so it needs a `/` or a `.`.
+    A recipe may stand in backticks, as Markdown writes it.
     """
+    ev = re.sub(r"^`(just [^`]+)`", r"\1 ", ev)
     if ev.startswith("just "):
         rest = ev[len("just "):].strip()
-        return bool(rest) and _has_just_recipe(project, rest.split()[0])
+        return bool(rest) and _has_just_recipe(project, rest.split()[0].rstrip(";,:"))
     try:
         if (project / ev).exists():
             return True
@@ -73,10 +75,10 @@ def _evidence_problem(ev: object) -> str:
     text = " ".join(ev.split()) if isinstance(ev, str) else ""
     if not text:
         return "no evidence given"
+    short = text if len(text) <= 60 else text[:60].rsplit(" ", 1)[0] + "…"
     lead = text.split()[0].strip("`").rstrip(";,:")
     if lead == "just" or "/" in lead or "." in lead:
-        return f"false claim — evidence {text} not found"
-    short = text if len(text) <= 60 else text[:60].rsplit(" ", 1)[0] + "…"
+        return f"false claim — evidence {short} not found"
     return f'evidence must start with a repo file or `just <recipe>`, then notes; it says "{short}"'
 
 
