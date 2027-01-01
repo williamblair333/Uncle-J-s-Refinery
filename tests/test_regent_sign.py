@@ -313,6 +313,14 @@ def test_the_installer_switches_it_on_for_the_keys_that_answered(desk, host):
     assert [path.name for path in host.bot.iterdir()] == ["regent.py"]
 
 
+def test_the_installer_says_when_approvals_are_paused(desk, host):
+    entry(desk, "a")
+    (host.bot / "regent.off").touch()
+    done = host("a")
+    assert done.returncode == 0 and "PAUSED" in done.stdout and "are on" not in done.stdout
+    assert (host.bot / "regent.off").exists() and (host.bot / "regent.allowed_signers").exists()
+
+
 @pytest.mark.parametrize("args, plan, why", [
     (("a", "b"), {}, "no key entry 'b'"), (("a", "a"), {}, "named twice"), (("a",), {"do": "refuse"}, "didn't sign"),
     (("a",), {"flags": 0}, "didn't sign"), (("../a",), {}, "no key entry")])
