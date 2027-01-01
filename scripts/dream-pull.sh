@@ -118,7 +118,8 @@ dir_flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
 # needs only search. O_NOFOLLOW with O_DIRECTORY still refuses a symlinked component.
 ancestor_flags = os.O_PATH | os.O_DIRECTORY | os.O_NOFOLLOW
 file_flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
-max_entries = 200
+# The source folder keeps every old note, one more a day, so this has to leave years of room.
+max_entries = 5000
 max_run_bytes = 8 * 1024 * 1024
 
 

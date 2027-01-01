@@ -1222,7 +1222,7 @@ Install with `bash scripts/dream-pull.sh --install-cron` as bill. This adds a se
 | `DREAM_PULL_STALE_HOURS` | `26`, measured from local midnight on the newest accepted dream filename date |
 | `DREAM_PULL_ALERT` | `bash <repo>/scripts/qf-alert.sh` |
 
-Both source directories and their files must belong to the configured source UID. The pull fails if the default account cannot be resolved. Each source directory must be on the same device as its parent and contain at most 200 entries. Dream filenames may date back up to three local calendar days. Held filenames must carry a timestamp within the preceding 72 hours. Source files must be regular files with one hard link, valid UTF-8, no NUL bytes, and a modification time no more than five minutes in the future.
+Both source directories and their files must belong to the configured source UID. The pull fails if the default account cannot be resolved. Each source directory must be on the same device as its parent and contain at most 5000 entries (old notes stay there and are skipped). Dream filenames may date back up to three local calendar days. Held filenames must carry a timestamp within the preceding 72 hours. Source files must be regular files with one hard link, valid UTF-8, no NUL bytes, and a modification time no more than five minutes in the future.
 
 Each run can write up to 8 MiB across all destinations. A dream written to both destinations counts twice toward the file and byte limits. Identical files use no copy budget. If an existing destination is more than two days old by modification time, the pull refuses a differing source and preserves the destination.
 
