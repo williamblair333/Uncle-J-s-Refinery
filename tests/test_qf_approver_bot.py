@@ -1,10 +1,12 @@
 import json
 import re
+import signal
 import socket
 import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from queue import Empty, Queue
 from threading import Thread
 from unittest.mock import Mock
@@ -301,3 +303,58 @@ def test_replay_over_socket(bot):
     bot.updates.put(dict(update(old), update_id=92))
     bot.updates.put(dict(update(new, "deny"), update_id=93))
     assert second.result(timeout=4)["decision"] == "denied"
+
+
+STOP_ME = """
+import sys, time
+from scripts.qf_approver import service, telegram
+telegram.Channel.__init__.__defaults__ = (sys.argv.pop(1), 900, time.time)
+service.main()
+"""
+
+
+def test_stop_denies_and_logs_what_is_waiting(tmp_path):
+    """The real service with a request waiting for 15 minutes: systemd's stop signal ends it at once, and the log says so."""
+    try:
+        api = ThreadingHTTPServer(("127.0.0.1", 0), Bot)
+    except PermissionError:
+        pytest.skip("loopback bind prohibited by sandbox")
+    api.messages, api.fail = [], False
+    api.sent, api.updates, api.polls = Queue(), Queue(), Queue()
+    api.backlog = dict(update("aaaaaaaaaaaa-abcdef"), update_id=90)
+    api.address = str(tmp_path / "s")
+    (tmp_path / "bot-token").write_text(TOKEN)
+    (tmp_path / "chat-id").write_text(str(CHAT))
+    thread = Thread(target=api.serve_forever, args=(0.01,))
+    thread.start()
+    running = subprocess.Popen(
+        [sys.executable, "-c", STOP_ME, f"http://127.0.0.1:{api.server_port}", "--socket", api.address,
+         "--state-dir", str(tmp_path / "state"), "--approval-dir", str(tmp_path)],
+        cwd=Path(__file__).parents[1], stderr=subprocess.PIPE, text=True)
+    try:
+        for _ in range(2):      # the second poll comes after the backlog is skipped, so the channel is ready
+            api.polls.get(timeout=10)
+        with ThreadPoolExecutor(1) as pool:
+            reply = pool.submit(call, api)
+            api.sent.get(timeout=5)
+            running.send_signal(signal.SIGTERM)
+            running.wait(timeout=5)
+            assert reply.result(timeout=5)["decision"] == "denied"
+        assert running.returncode == 0
+        record = json.loads((tmp_path / "state/actions.log").read_text())
+        assert (record["decision"], record["reason"]) == ("denied", "not approved")
+    finally:
+        running.kill()
+        running.communicate()
+        api.shutdown()
+        api.server_close()
+        thread.join()
+
+
+def test_closed_channel_takes_no_new_request(monkeypatch):
+    channel = telegram.Channel(TOKEN, CHAT, wait_seconds=0)
+    channel.ready.set()
+    monkeypatch.setattr(channel, "_post", Mock())
+    channel.close()
+    assert service.decide(REQUEST, 0, channel) == ("denied", "approval channel error")
+    channel._post.assert_not_called()

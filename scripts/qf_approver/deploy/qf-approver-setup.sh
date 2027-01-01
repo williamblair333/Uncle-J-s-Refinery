@@ -32,7 +32,7 @@ LOG=$LOG_DIR/william-run.log
 # sha256 pins of the reviewed files (tests/test_qf_approver_setup.py fails when one changes without a re-pin).
 declare -A PIN=(
   [deploy/qf-approver.service]=5884c6ae0cb10bd7455201cc40bdb3edbd657854c90be7cfdace491864a122ff
-  [telegram.py]=17cff6b49775e6caa8553ff6a73985ef6a7851510a8e9faaf7727c9d2ee3c76f
+  [telegram.py]=62e4e0782abc1658eaa5edd874d769e108903dcca5fe16b585058c209f500ecb
   [service.py]=463961a109160ef9baa24730943439cf1f6b57f6a77556b0f4d3f83aba637273
   [log.py]=3a826f7b5c222a1dcbb947fdaf579cda54e16d423d16e0d0d3afc1275ed09b37
   [cli.py]=00f38dc7996dc99f13db83520bbf2e72e3c2b75d374b33f372a8177e77611c23

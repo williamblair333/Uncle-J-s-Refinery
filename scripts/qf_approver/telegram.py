@@ -62,7 +62,14 @@ class Channel:
         self._thread.start()
 
     def close(self):
-        self._stop.set()
+        # Wake every waiting request: it is denied and logged now. Without this a stop hung until systemd
+        # killed the service (90 s), and the request left no line in the log.
+        with self._lock:
+            self._stop.set()
+            for entry in self.pending.values():
+                if entry["result"] is None:
+                    entry["result"] = "stopped"
+                    entry["event"].set()
 
     def _skip_backlog(self):
         backlog = self._post("getUpdates", offset=-1, timeout=0)
@@ -93,6 +100,8 @@ class Channel:
             raise ValueError("figure in approval message")
         event = threading.Event()
         with self._lock:
+            if self._stop.is_set():
+                raise OSError("approval channel closed")
             if code in self.pending:
                 raise ValueError("duplicate approval code")
             entry = dict(event=event, result=None, created=self.clock(), request=request.copy())
