@@ -542,7 +542,7 @@ doc = "docs/ROUTING-REFERENCE.md"
 says = "Check for `error` before reading `commits`."
 package = "jcodemunch_mcp"
 file = "tools/get_churn_rate.py"
-code = ['^        and not os\.path\.exists\(os\.path\.join\(cwd, file_path\)\)\n    \):\n        return \{\n            "error": \($']
+code = ['^        and not \(\(on_disk := join_local\(cwd, file_path\)\) and on_disk\.exists\(\)\)\n    \):\n        return \{\n            "error": \($']
 
 [[fact]]
 id = "ref-history-null-unknown"
