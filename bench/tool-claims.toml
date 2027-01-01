@@ -7,6 +7,7 @@
 # says      words copied from the document (line breaks don't matter)
 # tool, param, default, required    checked against the live tool schema; use this when you can
 # file, code, not_code              patterns the installed module must have, or must not have
+# package = "repo"                  the file is one of this repo's own, path from the root
 
 [[fact]]
 id = "content-hits-default"
@@ -873,3 +874,117 @@ says = "`compare_release` deltas that come back `null` with a `not_comparable` r
 package = "jcodemunch_mcp"
 file = "tools/analyze_perf.py"
 code = ['^            if base_val is None:\n                missing\[base_key\] = \([^)]*\)\n                entry\[name\] = None$', '^            entry\["not_comparable"\] = missing$']
+
+# This repo's own scripts.
+
+[[fact]]
+id = "own-local-only"
+doc = "CLAUDE.md"
+says = "refuse with `error: local_only`"
+package = "repo"
+file = "scripts/delegate/server.py"
+code = ['return \{"ok": False, "error": "local_only",$']
+
+[[fact]]
+id = "own-local-only-list"
+doc = "CLAUDE.md"
+says = "under `config/delegate-local-only.txt`"
+package = "repo"
+file = "scripts/delegate/server.py"
+code = ['^LOCAL_ONLY_FILE = _REPO / "config" / "delegate-local-only\.txt"$']
+
+[[fact]]
+id = "own-openai-not-configured"
+doc = "CLAUDE.md"
+says = "`not_configured` until a key is set"
+package = "repo"
+file = "scripts/delegate/server.py"
+code = ['^    if not key or not model:\n        return \{"ok": False, "error": "not_configured",$']
+
+[[fact]]
+id = "own-agy-default-model"
+doc = "CLAUDE.md"
+says = "Gemini Hydrogen by default"
+package = "repo"
+file = "scripts/delegate/server.py"
+code = ['^AGY_MODEL = os\.environ\.get\("DELEGATE_AGY_MODEL", "gemini-[\d.]+-hydrogen']
+
+[[fact]]
+id = "own-delegate-log"
+doc = "CLAUDE.md"
+says = "Calls are logged to `state/delegate.jsonl`"
+package = "repo"
+file = "scripts/delegate/server.py"
+code = ['_REPO / "state" / "delegate\.jsonl"\)$']
+
+[[fact]]
+id = "own-ask-local-log"
+doc = "CLAUDE.md"
+says = "calls are logged to `state/ask_local.jsonl`"
+package = "repo"
+file = "scripts/ask_local/server.py"
+code = ['_REPO / "state" / "ask_local\.jsonl"\)$']
+
+[[fact]]
+id = "own-handoff-check-switch"
+doc = "CLAUDE.md"
+says = "(`PR_HANDOFF_CHECK=off` turns that check off)"
+package = "repo"
+file = "scripts/handoff_watch_check.py"
+code = ['os\.environ\.get\("PR_HANDOFF_CHECK"\) != "off"$']
+
+[[fact]]
+id = "own-handoff-update"
+doc = "CLAUDE.md"
+says = "(`--update <N>` for an open PR)"
+package = "repo"
+file = "scripts/agit_handoff.py"
+code = ['add_argument\("--update", type=pr_number']
+
+[[fact]]
+id = "own-watched-run-rc"
+doc = "CLAUDE.md"
+says = "The wait ends with the log's end and `rc=N`"
+package = "repo"
+file = "scripts/watched-run.sh"
+code = ['^  echo "rc=\$code"$']
+
+[[fact]]
+id = "own-watched-run-last"
+doc = "CLAUDE.md"
+says = "(`--last` if he already ran it)"
+package = "repo"
+file = "scripts/watched-run.sh"
+code = ['^ +--last\) last=1']
+
+[[fact]]
+id = "own-speech-guard"
+doc = "CLAUDE.md"
+says = "`just doctor` (speech-guard) flags it"
+package = "repo"
+file = "scripts/refinery-doctor.sh"
+code = ['^ +step "speech-guard ']
+
+[[fact]]
+id = "own-governed-repos"
+doc = "CLAUDE.md"
+says = "Governed repos (`config/qf-drift-repos.txt`)"
+package = "repo"
+file = "scripts/regent/approvals.py"
+code = ['^REPOS = .*"config/qf-drift-repos\.txt"\)$']
+
+[[fact]]
+id = "own-memory-no-index"
+doc = "CLAUDE.md"
+says = "A missing/empty store returns `no_index` (MCP)"
+package = "repo"
+file = "scripts/memweave/mw_mcp.py"
+code = ['return \{"error": "no_index",$']
+
+[[fact]]
+id = "own-memory-nightly"
+doc = "CLAUDE.md"
+says = "the nightly 02:30 cron covers every project"
+package = "repo"
+file = "install.sh"
+code = ['uncle-j-memweave-sync\|30 2 \* \* \* .*sync_memory\.sh --all ']

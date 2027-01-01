@@ -40,7 +40,7 @@ def test_the_facts_file_is_sound_without_the_packages():
     sentence_only = ("id", "doc", "says", "package")
     problems = [p for f in facts for p in tool_claims.check_fact({k: f[k] for k in sentence_only}, docs, {}, None)]
     assert facts and problems == []
-    assert {f["package"] for f in facts} <= set(tool_claims.SERVERS.values())
+    assert {f["package"] for f in facts} <= {*tool_claims.SERVERS.values(), tool_claims.REPO}
     for pattern in (p for f in facts for p in (*f.get("code", []), *f.get("not_code", []))):
         re.compile(pattern, re.MULTILINE)
 
@@ -136,3 +136,19 @@ def test_a_server_that_fails_is_not_a_pass(monkeypatch):
         monkeypatch.setattr(tool_claims, "_list_tools", listing)
         with pytest.raises(tool_claims.CannotCheck, match=reason):
             tool_claims.live_schemas()
+
+
+OWN = [f for f in tool_claims.load_facts(ROOT / tool_claims.FACTS) if f["package"] == tool_claims.REPO]
+
+
+@pytest.mark.parametrize("own", OWN, ids=lambda f: f["id"])
+def test_what_the_docs_say_about_our_own_scripts_holds(own):
+    # Needs no munch package, so a machine without them checks these too.
+    docs = {own["doc"]: (ROOT / own["doc"]).read_text(encoding="utf-8")}
+    assert tool_claims.check_fact(own, docs, {}, tool_claims.read_installed) == []
+    assert tool_claims.check_fact(own, docs, {}, lambda package, name: "") != []
+
+
+def test_a_repo_file_that_is_gone_is_reported():
+    gone = {**FACT, "package": tool_claims.REPO, "file": "scripts/no_such_file.py", "code": ["x"]}
+    assert "is gone" in tool_claims.check_fact(gone, {"D.md": "limit is 20"}, {}, tool_claims.read_installed)[0]
