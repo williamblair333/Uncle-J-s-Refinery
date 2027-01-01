@@ -395,6 +395,18 @@ def test_an_approval_watch_no_longer_counts(checker, tmp_path):
         proc.wait()
 
 
+@pytest.mark.parametrize("other", ["#1109 is open and merges by itself.",
+                                   "Approve #68 too, critical-tier: https://gitea.home.arpa/bill/r/pulls/68"])
+def test_another_pr_that_merges_by_itself_does_not_excuse_this_one(checker, tmp_path, other):
+    assert checker._unwatched_approvals(other + "\n\n" + ASK, []) == ["90901"]
+    assert checker._unwatched_approvals(ASK + "\n\n" + other, []) == ["90901"]
+
+
+def test_the_number_of_a_list_item_is_not_another_pr(checker):
+    line = "**#2 Approve this** (critical-tier: the merge bot merges after your Approve)"
+    assert checker._unwatched_approvals(line + "\n\n" + ASK, []) == []
+
+
 def test_a_critical_tier_ask_needs_no_qfbg(checker, tmp_path):
     text = ASK + "\nIt is critical-tier, so the merge bot merges it after your Approve."
     assert checker.decide(hook(tmp_path, [prompt()], text)) is None

@@ -109,8 +109,9 @@ if (( rc == 3 )); then
   exit 1
 fi
 # Nightly: one alert, however many findings are new. One settings change on many repos gave 11 calls in 8 seconds
-# (2026-12-19). Every finding is in the log, because cron appends the report to it.
+# (2026-12-19). The findings go into the log here, because show_report leaves them out under cron.
 if (( rc == 1 && $# == 0 )); then
+  printf '%s\n' "$report" >> "$LOG"
   new=$(grep '^NEW: ' <<<"$report" || true)
   if [[ -n "$new" ]]; then
     total=$(wc -l <<<"$new")
