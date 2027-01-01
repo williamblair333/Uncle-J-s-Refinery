@@ -193,3 +193,68 @@ def test_a_message_that_mentions_heredocs_is_parsed():
 def test_real_heredoc_bodies_are_still_dropped():
     command = "cat <<A <<'B'\ngit push\nA\ngit tag it's\nB\ngit commit -F - <<-EOF\ngit reset\n\tEOF\ngit log"
     assert [call.subcommand for call in cdg.parse_git_calls(command, "/r")] == ["commit", "log"]
+
+
+NESTED = (  # from the command refused on 2026-12-25 23:34: shlex ends inside a quote
+    "room=$(python3 size.py); sed -i \"s/leaves $(printf \"%'d\" $room | cut -c1-9)/; s/^- It/- William's user\" f.txt\n"
+)
+
+
+@pytest.mark.parametrize("tail,calls", [
+    ("git add -A && git commit -q -m \"text: it's done\" && git log --oneline -1", ["add", "commit", "log"]),
+    ("(cd sub && git commit -qm x)", ["commit"]),
+    ("git -C /w commit -qm x", ["commit"]),
+    ("git status --short | head -3", ["status"]),
+])
+def test_quotes_inside_a_substitution_dont_break_it(tail, calls):
+    with pytest.raises(ValueError):
+        cdg.shlex.split(NESTED + tail)
+    found = cdg.parse_git_calls(NESTED + tail, "/r")
+    assert [call.subcommand for call in found] == calls
+
+
+def test_such_a_commit_is_checked_and_not_refused_as_broken(staged_repo):
+    repo, gate = staged_repo
+    (repo / ".session-end.yml").write_text("mandatory: [CHANGELOG.md]\n")
+    reason = gate(command=NESTED + "git commit -qm x")
+    assert reason and "internal error" not in reason and "CHANGELOG.md" in reason
+
+
+TRAP = "echo \"a $(printf \"%'d\" 5) b's\"\n"     # good bash that shlex can't read
+
+
+@pytest.mark.parametrize("command,want", [
+    ('git commit -qm x', "CHANGELOG.md"),
+    ('GIT_AUTHOR_NAME="A B" git commit -qm x', "CHANGELOG.md"),
+    ('GIT_AUTHOR_NAME="A B" git commit --no-verify -qm x', "--no-verify"),
+    ('git -c user.name="A B" commit -qm x', "CHANGELOG.md"),
+    ('git -c user.name="A B" commit --no-verify -qm x', "--no-verify"),
+    ('git commit --no-verify -qm x', "--no-verify"),
+    ('git -C "{repo}" commit -qm x', "CHANGELOG.md"),
+    ('cd "{repo}" && git commit -qm x', "CHANGELOG.md"),
+    ('git commit -qm "say why -a matters"', "CHANGELOG.md"),
+    ('git commit -qm "drop the -n flag"', "CHANGELOG.md"),
+    ('git commit -qm "explain -m chk: messages"', "CHANGELOG.md"),
+    ('echo "note (git add x)"; git commit -qm x', "CHANGELOG.md"),
+    ('grep "a; git commit" f', None),
+    ('ls # git commit', None),
+    ('echo "$(git commit -qm x)"', "CHANGELOG.md"),
+])
+def test_quotes_in_a_substitution_change_no_verdict(staged_repo, tmp_path, command, want):
+    repo, gate = staged_repo
+    (repo / ".session-end.yml").write_text("mandatory: [CHANGELOG.md]\n")
+    spaced = tmp_path / "a b"
+    spaced.symlink_to(repo)
+    command = command.replace("{repo}", str(spaced))
+    with pytest.raises(ValueError):
+        cdg.shlex.split(TRAP + command)
+    reasons = [gate(command=TRAP + command)]
+    if "$(" not in command:     # the last case is new: a commit inside "$(...)" is only seen on this path
+        reasons.append(gate(command=command))
+    for reason in reasons:
+        assert (want in reason and "internal error" not in reason) if want else reason is None
+
+
+def test_what_still_cant_be_read_stays_refused(staged_repo):
+    _, gate = staged_repo
+    assert "internal error" in gate(command="echo \"it's $(date)\" it's\ngit commit -qm x")
