@@ -223,10 +223,21 @@ def _qfbg_given(text: str, number: str) -> bool:
                           text))
 
 
+def _bot_merges(text: str, number: str) -> bool:
+    """The reply says the merge bot merges this PR. A paragraph that names only other PRs says nothing about it.
+
+    "#2" is mostly an item of a list, so a number below 100 is a PR only when the reply links that PR."""
+    linked = set(_PULL_LINK.findall(text))
+    for paragraph in re.split(r"\n[ \t]*\n", text):
+        if _CRITICAL.search(paragraph) or _BOT_MERGES.search(paragraph):
+            named = [n for n in re.findall(r"(?:#|\bPR\s+|/pulls/)(\d+)", paragraph) if n in linked or len(n) > 2]
+            if not named or number in named:
+                return True
+    return False
+
+
 def _unwatched_approvals(text: str, entries: list[dict]) -> list[str]:
-    if _CRITICAL.search(text) or _BOT_MERGES.search(text):
-        return []   # the merge bot merges a critical-tier PR once William approves its head
-    return [n for n in _approval_asks(text) if not _qfbg_given(text, n)]
+    return [n for n in _approval_asks(text) if not _qfbg_given(text, n) and not _bot_merges(text, n)]
 
 
 # PR mechanics handed to William (open, click merge, rebase): sessions open and merge their own PRs with gitea_pr.py
