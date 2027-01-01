@@ -76,18 +76,28 @@ def strip_heredocs(command: str) -> str:
     return "\n".join(out)
 
 
-def _tokens(command: str) -> list[str]:
-    text = strip_heredocs(command).replace("\n", " ; ")
+def _lex(text: str) -> list[str]:
     lex = shlex.shlex(text, posix=True, punctuation_chars=";&|()")
     lex.whitespace_split = True
     lex.commenters = "#"
+    return list(lex)
+
+
+def _tokens(command: str) -> list[str]:
+    text = strip_heredocs(command).replace("\n", " ; ")
     try:
-        return list(lex)
+        return _lex(text)
     except ValueError:
-        # shlex doesn't know that quotes start afresh inside "$(...)", so it can reach the end inside a quote, and
-        # a good commit was refused (2026-12-25). Read it with the quotes blanked instead: a mention can then count
-        # as a commit and is checked like one. Only a quoted `git -C` path with a space in it gets past this.
-        return re.findall(r"&&|\|\||[;&|()]|[^\s;&|()]+", re.sub(r"[\"'`\\]", " ", text))
+        # shlex doesn't know that quotes start afresh inside "$(...)". Take the substitutions out, innermost first,
+        # and read each as a command of its own. What still can't be read raises, and a commit is then refused.
+        inner: list[str] = []
+        while (m := re.search(r"\$\(([^()]*)\)", text)):
+            inner.append(m.group(1))
+            text = text[:m.start()] + "SUBST" + text[m.end():]
+        out = _lex(text)
+        for part in inner:
+            out += [";", *_lex(part)]
+        return out
 
 
 def _segments(tokens: list[str]) -> list[list[str]]:
