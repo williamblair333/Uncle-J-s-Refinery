@@ -12,12 +12,16 @@ the bench), so the reason tells the model to keep the question when it depends o
 Questions about merging, pushing, deleting, posting, spending and the like pass untouched: those
 are outward-facing or hard to undo, and asking first is right.
 
+It also blocks once when a reply says nothing is due while the repo's own ledger shows open work
+(idle_claim below; Refinery 2027-01-01).
+
 Kill switch: ASK_GATE=off. Hits are logged (cwd and chars, no content) to
 ~/.claude/state/ask-gate.jsonl. Bench: `just ask-gate-bench` replays real transcripts and reports
 the fire rate and what William replied.
 """
 import argparse
 import collections
+import datetime
 import glob
 import json
 import os
@@ -141,9 +145,85 @@ def decide(hook: dict) -> dict | None:
     if not text and isinstance(path, str) and path:
         text = turn_text(Path(path))
     ask = final_ask(text)
-    if not ask:
+    if ask:
+        return {"decision": "block", "reason": REASON.format(ask=ask[:200])}
+    idle = idle_claim(text, hook.get("cwd"))
+    return {"decision": "block", "reason": idle} if idle else None
+
+
+# Refinery 2027-01-01: the manager session logged "quiet" 110 times and told William "nothing is due" from a note
+# three days old, while 10 of 23 standards were open. He had to ask. A repo that keeps state/open-work.json says
+# for every open STANDARDS.md item what it waits for; without a current entry for each, an idle reply is refused.
+IDLE = re.compile(
+    r"^(?:all\s+)?quiet\b(?!\s+hours)|\bnothing(?:\s+(?:else|new|more))?(?:\s+is|['’]s)?\s+(?:due\b|left\s+to\s+do\b)", re.I)
+IDLE_MAX_DAYS = 3
+_ITEM = re.compile(r"^\s*- id:\s*(\S+)((?:\n(?!\s*- id:|\w|```).*)*)", re.M)
+_STATUS = re.compile(r"^\s+status:\s*['\"]?([\w/]+)", re.M)
+
+IDLE_REASON = (
+    "You said nothing is due, but state/open-work.json doesn't back that up for these open standards:\n{rows}\n"
+    "Don't repeat an old note. Read the item in STANDARDS.md, then start the first one you can do without William, "
+    "or write down what it waits for: {{\"ID\": {{\"waits_for\": \"william\" | \"event\" | \"YYYY-MM-DD\", "
+    "\"why\": \"...\", \"checked\": \"YYYY-MM-DD\"}}}}. If this session has another job than the repo's open "
+    "standards, keep your reply as it is.")
+
+
+def _claims_idle(text: str) -> bool:
+    flat = _MENTION.sub(" ", text)
+    return any(IDLE.search(s.strip().lstrip("*_-# ")) for s in re.split(r"(?<=[.!?:])\s+|\n", flat))
+
+
+def open_standards(text: str) -> list[str]:
+    """Ids of the open and partial items, read without a YAML library: the hook's python may have none."""
+    found = []
+    for item in _ITEM.finditer(text.split("\nideas:")[0]):
+        status = _STATUS.search(item.group(2))
+        if status and status.group(1) in ("open", "partial"):
+            found.append(item.group(1))
+    return found
+
+
+def _unbacked(entry, today: datetime.date) -> str | None:
+    """Why this ledger entry doesn't excuse idling, or None when it does."""
+    if not isinstance(entry, dict):
+        return "no entry"
+    try:
+        age = (today - datetime.date.fromisoformat(str(entry.get("checked")))).days
+    except ValueError:
+        return "no date it was checked"
+    if not 0 <= age <= IDLE_MAX_DAYS:
+        return f"last checked {entry['checked']}"
+    if not str(entry.get("why") or "").strip():
+        return "no reason given"
+    waits = entry.get("waits_for")
+    if waits in ("william", "event"):
         return None
-    return {"decision": "block", "reason": REASON.format(ask=ask[:200])}
+    try:
+        return None if datetime.date.fromisoformat(str(waits)) > today else f"its date, {waits}, has come"
+    except ValueError:
+        return "can be done now"
+
+
+def idle_claim(text: str, cwd, today: datetime.date | None = None) -> str | None:
+    """The refusal for a reply that claims idle in a repo whose ledger doesn't support it."""
+    if not isinstance(cwd, str) or not cwd or not _claims_idle(text):
+        return None
+    here = Path(cwd)
+    root = next((d for d in (here, *here.parents) if (d / ".git").exists()), None)
+    if root is None or not (root / "state" / "open-work.json").is_file():
+        return None
+    try:
+        standards = (root / "STANDARDS.md").read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    try:
+        ledger = json.loads((root / "state" / "open-work.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        ledger = {}
+    ledger = ledger if isinstance(ledger, dict) else {}
+    today = today or datetime.date.today()
+    rows = [f"- {i}: {why}" for i in open_standards(standards) if (why := _unbacked(ledger.get(i), today))]
+    return IDLE_REASON.format(rows="\n".join(rows)) if rows else None
 
 
 def _log(hook: dict, chars: int) -> None:

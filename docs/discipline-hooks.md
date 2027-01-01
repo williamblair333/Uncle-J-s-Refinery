@@ -40,7 +40,7 @@ Two kinds. `tests/test_hook_switches.py` fails when a hook is missing here or a 
 | Hook | Setting |
 | --- | --- |
 | `answer-first.sh` | `ANSWER_FIRST=off` |
-| `ask-gate.sh` | `ASK_GATE=off` |
+| `ask-gate.sh` (also refuses "nothing is due" while `state/open-work.json` lacks a current entry for an open standard) | `ASK_GATE=off` |
 | `chance-check.sh` (not wired) | `CHANCE_CHECK=off` |
 | `delegate-trouble.sh` | `DELEGATE_TROUBLE=off` |
 | `grep-guard.sh` | `GREP_GUARD=off` |
