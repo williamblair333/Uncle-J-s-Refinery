@@ -107,7 +107,7 @@ class House:
         self.inbox.mkdir()
         self.env = {**os.environ, "REGENT_DESK_IN": str(self.inbox), "REGENT_DESK_OUT": str(self.out),
                     "GITEA_URL": self.gitea.url, "REGENT_KEYS": str(self.keys.keys), "TERM": "dumb",
-                    "REGENT_KEYGEN": str(self.keys.keygen), "REGENT_TOUCH_SECONDS": "3", "REGENT_DESK_SECONDS": "15"}
+                    "REGENT_KEYGEN": str(self.keys.keygen), "REGENT_TOUCH_SECONDS": "20", "REGENT_DESK_SECONDS": "15"}
         self.desk = None
 
     def open_desk(self):
@@ -271,9 +271,11 @@ def test_no_tier_file_counts_as_critical(house):
 
 def test_failing_or_missing_checks_are_named(house):
     house.gitea.checks[0]["status"] = "failure"
-    assert "CI / tests: failure" in (said := house.approve().stdout) and "once its checks pass" in said
+    said = house.approve().stdout   # not inside the assert: pytest would call it again to word a failure
+    assert "CI / tests: failure" in said and "once its checks pass" in said, said
     house.gitea.checks = []
-    assert "none reported" in (said := house.approve().stdout) and "about 20 minutes" in said
+    said = house.approve().stdout
+    assert "none reported" in said and "about 20 minutes" in said, said
 
 
 def test_a_pr_cant_draw_on_the_screen(house):
