@@ -95,6 +95,10 @@ bash "$STACK_ROOT/scripts/fix-guardrails-defender.sh" || warn "defender left as 
 step "Repairing upstream scan-commit digest check"
 bash "$STACK_ROOT/scripts/fix-guardrails-digest.sh" || warn "scan-commit left as is — see message above"
 
+# Upstream's secret list has no entry for a Gitea token (40 hex, no prefix), so one pasted in chat got through.
+step "Adding Gitea tokens to the secret list"
+bash "$STACK_ROOT/scripts/fix-guardrails-token.sh" || warn "secret list left as is — see message above"
+
 # Upstream's inline "git push main" rule matches raw text. Drop it when hooks/discipline/push-guard.sh
 # is wired and blocks; otherwise it stays (q137).
 step "Dropping the inline push rule if push-guard.sh covers it"
