@@ -63,4 +63,9 @@ if ! sudo cat "$bot/regent.allowed_signers" | cmp -s - "$work/list"; then
     echo "FAILED: the installed list differs from the checked one. It was taken out again, so approvals by key are off."
     exit 1
 fi
+if sudo test -e "$bot/regent.off"; then
+    echo "The keys are installed for: $*. But approvals by key are PAUSED, because this file is there: $bot/regent.off"
+    echo "To end the pause: sudo rm $bot/regent.off"
+    exit 0
+fi
 echo "OK approvals by key are on for: $*. To switch them off: bash $here/install-bot.sh --undo"

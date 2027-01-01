@@ -14,7 +14,7 @@ MODE="fix"
 if [[ "${1:-}" == "--check" ]]; then MODE="check"; shift; fi
 LIST="${1:-${HOME}/.claude/hooks/patterns/secrets.json}"
 NAME="Gitea token (40 hex after a word like token, or alone)"
-REGEX="(?i)(?<![a-z])(?:[a-z0-9]+_)*(?:token|password|passwd|secret)s?(?:\\s+(?:is|was))?[\"'\`]?\\s*[:= ]\\s*[\"'\`]?[0-9a-f]{40}(?![0-9a-f])|\\A\\s*[0-9a-f]{40}\\s*\\z"
+REGEX="(?i)(?<![a-z])(?:[a-z0-9]+_)*(?:token|password|passwd|secret)s?(?:\\s+(?:is|was))?[\"'\`]?\\s*[:=\\s]\\s*[\"'\`]?[0-9a-f]{40}(?![0-9a-f])|\\A\\s*[0-9a-f]{40}\\s*\\z"
 
 if [[ ! -f "$LIST" ]]; then
   echo "    OK  no secret list at $LIST — nothing to add to"

@@ -43,6 +43,7 @@ def _hits(path, prompt):
 @pytest.mark.parametrize("before,after", [
     ("here is the gitea token: ", ""), ("", ""), ("\n", "\n"), ("GITEA_TOKEN=", ""), ('export TOKEN="', '"'),
     ("the token is ", ""), ("password ", " for bill"), ('{"token": "', '"}'), ("my secret: `", "` ok"),
+    ("here is the gitea token\n", ""), ("password\r\n\n", "\n"),
 ])
 def test_a_token_is_caught(patched, before, after):
     assert any("Gitea" in n for n in _hits(patched, before + T + after))

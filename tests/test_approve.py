@@ -460,8 +460,10 @@ SYSTEMCTL = """#!/bin/bash
 echo "$*" >> "$HOME/systemctl.log"
 [[ $XDG_RUNTIME_DIR == /run/user/* ]] || exit 1
 [[ $* == *daemon-reload* && -e $HOME/nobus ]] && exit 1
-[[ $* == *restart* && ! -e $HOME/broken ]] || exit 0
+[[ $* != *daemon-reload* || ! -e $HOME/broken ]] || sleep 1   # the old desk gives a sign of life meanwhile
+[[ $* == *restart* ]] || exit 0
 [[ ! -e $HOME/desk.pid ]] || kill "$(<"$HOME/desk.pid")"
+[[ ! -e $HOME/broken ]] || exit 0
 unit=$HOME/.config/systemd/user/regent-desk.service
 unset GITEA_TOKEN GIT_CONFIG_COUNT
 cd "$HOME"
@@ -566,9 +568,7 @@ def test_an_update_that_fails_puts_the_old_desk_back(agent, fault):
     assert agent("bill/autark", "42").returncode == 0
     old = agent.home / ".local/lib/regent-desk/regent.py"
     old.write_text(old.read_text() + "# old\n")
-    (agent.house.out / "alive").write_text("old")
-    subprocess.run(["kill", (agent.home / "desk.pid").read_text().strip()], check=True)
-    (agent.home / fault).touch()
+    (agent.home / fault).touch()    # the old desk still runs, as in a real update
     done = agent("bill/autark", "42")
     assert done.returncode == 1 and "put back" in done.stdout and len(made(agent.home)) == 6
     assert old.read_text().endswith("# old\n")

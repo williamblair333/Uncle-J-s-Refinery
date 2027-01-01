@@ -115,6 +115,7 @@ EOF
 systemctl --user daemon-reload
 systemctl --user enable regent-desk.service
 systemctl --user restart regent-desk.service
+rm -f "$out/alive"   # the old desk wrote it until it stopped; only the new one may answer for itself
 want=$(sha256sum "$lib/desk.py" | cut -c1-12)
 for _ in {1..20}; do
     if [[ -n $(find "$out/alive" -newer "$unit" 2>/dev/null) && $(<"$out/alive") == "$want" ]]; then
