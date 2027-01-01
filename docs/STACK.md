@@ -478,7 +478,7 @@ Every worker inherits `MCP_TIMEOUT=60000`. The global jCodeMunch PreToolUse and 
 
 ## Session Stats (weekly efficiency reporter)
 
-Session Stats shows how much each project used Claude's tools. By default it runs every Sunday at 8 AM and pulls the past 7 days of traces from Langfuse. It groups them by date and project. The Markdown table shows trace counts, tool calls, and token use. A `⚠ high` flag marks sessions above 40k tokens.
+Session Stats shows how much each project used Claude's tools. By default it runs every Sunday at 8 AM and pulls the past 7 days of traces from Langfuse. It groups them by date and project. The Markdown table shows the number of traces (turns) and observations (the steps inside them, such as tool calls). Tokens aren't in it, because the Langfuse hook records none.
 
 The scheduled job runs `features/session-stats/stats.sh`. Use `/stats` inside Claude Code to run it on demand.
 

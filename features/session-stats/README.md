@@ -5,10 +5,9 @@ Session Stats shows how much work Claude Code did across projects in the past 7 
 ## What it does
 
 1. Reads Langfuse credentials from the environment settings in `~/.claude/settings.json`.
-2. Queries `/api/public/traces?limit=500&fromTimestamp=<7-days-ago>`
-3. Groups traces, or records of activity, by date and project. It counts traces, tool calls, and tokens, the chunks of text a model processes.
-4. Marks sessions that use more than 40k tokens as `⚠ high`.
-5. In `--cron` mode, writes output to:
+2. Queries `/api/public/traces` for the past 7 days, 100 at a time, up to 5,000.
+3. Groups traces, or records of activity, by date and project. It counts traces and observations, the steps inside a trace, such as tool calls. Tokens aren't counted, because the Langfuse hook records none.
+4. In `--cron` mode, writes output to:
    - `~/.claude/dreaming-output/stats-YYYY-MM-DD.md` (picked up by dreaming on next run)
    - `state/stats-weekly.md` (human reference)
 

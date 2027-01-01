@@ -3,8 +3,12 @@
 ### Added
 - `scripts/tool_claims.py` also checks sentences about this repo's own scripts (`package = "repo"` in
   `bench/tool-claims.toml`). 14 sentences in CLAUDE.md, such as refusal codes, log files and off switches, are tied to the
-  code that makes them true.
+  code that makes them true. So are 38 sentences in README.md: schedules, limits, ports, off switches, last output lines.
 
 ### Fixed
 - `scripts/qf_finish_check.py`: a results file with a `MEASURED` line in another form, such as `7/8`, no longer counts as
   proof. The line was skipped, so one good line next to it was enough.
+- The docs said that Langfuse and the weekly session report count tokens and flag sessions over 40k. Neither does: the
+  Langfuse hook sends no usage. README.md, docs/STACK.md, the report's README and the `/stats` command say so now.
+- README.md said agy gets the same 8 MCP servers as Claude. It gets Claude's list without `delegate` and `memweave`, plus a
+  web fetch server.

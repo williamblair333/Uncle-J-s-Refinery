@@ -95,7 +95,7 @@ One install sets up ten MCP servers, an offline memory store shared by all your 
 | Claude forgets everything between sessions | memweave saves past sessions and decisions as Markdown files and searches them offline | "What did we decide about auth?" finds sessions from months ago |
 | Replies are padded with preamble and summaries | jOutputMunch rules in Claude's instructions remove the padding | 25–40% fewer output tokens |
 | Destructive commands run without a check | Four guard layers: secret scanner, prompt-injection warning, shell-command rules, code-reviewer subagent | `rm -rf`, piping a download into a shell, and direct pushes to main are blocked before they run |
-| You can't see what Claude did | Langfuse, running locally in Docker, records every turn with its tool calls, timings, and token counts | Full session replay in a local web page |
+| You can't see what Claude did | Langfuse, running locally in Docker, records every turn with its tool calls and timings | Full session replay in a local web page |
 
 ---
 
@@ -144,12 +144,12 @@ Everything else here (memweave, Serena, Context7, DuckDB, Superpowers, Ralph, th
 | | dwarvesf guardrails | A secret scanner on every prompt, and a prompt-injection warning on tool output |
 | | Shell-command rules | Block destructive `rm`, piping a download into a shell, direct pushes to main, sending data to webhook services, and permission-skipping flags |
 | | credential-guard | Runs before **every** tool call, shell and MCP included. No tool may touch credential files (`~/.ssh`, cloud CLI logins, `.env*`, private keys, `/etc/shadow` and others), not even to read them. If the guard itself breaks, it lets calls through. Code: `hooks/discipline/credential-guard.sh` |
-| **Observability** | Langfuse | Runs locally in Docker. Records every turn with tool calls, timings and token counts |
+| **Observability** | Langfuse | Runs locally in Docker. Records every turn with tool calls and timings |
 | **Optional features** | Stack alerts | Daily job checks whether each package is behind its GitHub repo. Claude judges whether the update matters and sends a Telegram message with buttons. Tap ✅ to upgrade |
 | | Telegram gateway | Approvals and alerts by Telegram: skill promotion, health-check failures, Ralph stalls, dreaming results, notes after `git pull` |
 | | Telegram notify | Sends a Telegram message when each Claude session ends |
 | | Dreaming | Daily: mines Langfuse traces for repeated mistakes and working methods, then writes them to memweave and CLAUDE.md |
-| | Session stats | Weekly Langfuse report. Flags sessions that used many tokens, and feeds dreaming |
+| | Session stats | Weekly Langfuse report: activity by day and project. Feeds dreaming |
 | | Auto-skill | At session end, reads the transcript and may draft a SKILL.md to `state/skill-drafts/`. Asks you by Telegram before installing it |
 | | Skill manager | Links `global-skills/` and each project's `skills/` into `~/.claude/skills/` at session start. Also links `global-skills/` into `~/.agents/skills/` (Codex, Copilot CLI) and `~/.gemini/skills/` (Antigravity CLI), so other agents see the same skills. Full list: [`docs/SKILLS.md`](docs/SKILLS.md). Whole third-party skill collections live in a **skill library** next to the repo (`../skill-library`). Nothing loads it, so it costs no tokens. Commands: `just skill-lib sync`, `just skill-lib list [filter]`, `just skill-lib add <skill>` (scans it with cisco-ai-skill-scanner, then copies it in with its `LICENSE` and an `UPSTREAM` note; run `just skills` afterwards) |
 | | Agent library | `code-reviewer` in `global-agents/`, linked to `~/.claude/agents/`. It also covers silent failures and shell security. Five other ECC agents were dropped on 2026-10-23; see docs/RELIABILITY.md |
@@ -378,7 +378,7 @@ It also adds five `PreToolUse` shell-command rules. They block:
 ./install-langfuse.sh
 ```
 
-Open the local Langfuse page to see what Claude did on a turn. A turn has a prompt, a reply, and any tool calls in between. Langfuse records all of them, along with timings and token counts.
+Open the local Langfuse page to see what Claude did on a turn. A turn has a prompt, a reply, and any tool calls in between. Langfuse records all of them, along with timings. It doesn't get token counts: the hook sends none.
 
 **If Docker isn't installed (Linux):**
 
@@ -556,7 +556,7 @@ It runs daily at 2 AM by default (`DREAMING_CRON_SCHEDULE` in `state/dreaming.en
 
 ### 16. Session stats — weekly efficiency report (optional)
 
-The weekly report shows which sessions used the most tokens. It reads the past 7 days of Langfuse records and writes a Markdown table with the date, project, traces, tool calls, and token count. It flags sessions over 40k tokens. Dreaming reads the report on its next run.
+The weekly report shows which projects Claude worked in, and how much. It reads the past 7 days of Langfuse records and writes a Markdown table with the date, project, traces (turns) and observations (the steps inside them, such as tool calls). It can't show tokens, because the Langfuse hook records none. Dreaming reads the report on its next run.
 
 ```bash
 bash features/session-stats/install.sh
@@ -643,7 +643,7 @@ Sessions in a marked workspace never go into the memweave store. `healthcheck.sh
 
 ### 22. Antigravity CLI (agy) — the off-Claude agent (optional)
 
-Gemini CLI stopped serving personal Google accounts on 2026-06-18. Antigravity CLI (`agy`, part of a Google AI Pro subscription) replaces it. One command gives it the stack: read-only shell and MCP permission rules, the same 8 MCP servers Claude runs, the routing rules (`~/.gemini/GEMINI.md` includes `CLAUDE.md`), and every global skill.
+Gemini CLI stopped serving personal Google accounts on 2026-06-18. Antigravity CLI (`agy`, part of a Google AI Pro subscription) replaces it. One command gives it the stack: read-only shell and MCP permission rules, the MCP servers Claude runs (without `delegate` and `memweave`) plus a web fetch server, the routing rules (`~/.gemini/GEMINI.md` includes `CLAUDE.md`), and every global skill.
 
 ```bash
 bash features/antigravity/install.sh                       # after installing and signing in to agy

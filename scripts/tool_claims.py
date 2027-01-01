@@ -191,6 +191,8 @@ def check(root: Path) -> list[str]:
     words = installed_words(root)
     problems = [problem for doc, text in docs.items() for problem in check_doc(doc, text, tools, words)]
     for fact in load_facts(root / FACTS):
+        if fact["doc"] not in docs:  # a document whose facts are checked, but not every name in it, such as README.md
+            docs[fact["doc"]] = (root / fact["doc"]).read_text(encoding="utf-8")
         problems += check_fact(fact, docs, schemas, read_installed)
     return problems
 

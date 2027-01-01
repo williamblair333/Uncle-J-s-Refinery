@@ -1,5 +1,5 @@
 ---
-description: Show a weekly session efficiency table from Langfuse — traces, tool calls, tokens, and high-token flags
+description: Show a weekly activity table from Langfuse — traces and observations by day and project
 allowed-tools: Bash
 ---
 
@@ -17,9 +17,7 @@ Steps:
 
 3. Print the markdown table as-is. Do not reformat it.
 
-4. After the table, note any rows flagged ⚠ high and suggest:
-   - Check those sessions for large file reads that jcodemunch could have replaced
-   - Check if memweave was queried at the start (prior-art-check)
+4. If a line under the table says `Truncated`, say that older traces are missing from it.
 
 5. If Langfuse credentials are missing or the API is unreachable, say so
    and suggest: `bash /opt/proj/Uncle-J-s-Refinery/install-langfuse.sh`

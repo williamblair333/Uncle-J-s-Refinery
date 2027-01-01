@@ -36,7 +36,7 @@ def test_every_claim_in_the_docs_holds_for_the_installed_packages():
 def test_the_facts_file_is_sound_without_the_packages():
     """The part a machine without the munch packages can check: the test above skips there."""
     facts = tool_claims.load_facts(ROOT / tool_claims.FACTS)
-    docs = {name: (ROOT / name).read_text(encoding="utf-8") for name in tool_claims.DOCS}
+    docs = {name: (ROOT / name).read_text(encoding="utf-8") for name in {f["doc"] for f in facts}}
     sentence_only = ("id", "doc", "says", "package")
     problems = [p for f in facts for p in tool_claims.check_fact({k: f[k] for k in sentence_only}, docs, {}, None)]
     assert facts and problems == []
