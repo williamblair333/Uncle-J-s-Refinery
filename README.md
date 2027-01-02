@@ -146,7 +146,7 @@ Everything else here (memweave, Serena, Context7, DuckDB, Superpowers, Ralph, th
 | | credential-guard | Runs before **every** tool call, shell and MCP included. No tool may touch credential files (`~/.ssh`, cloud CLI logins, `.env*`, private keys, `/etc/shadow` and others), not even to read them. If the guard itself breaks, it lets calls through. Code: `hooks/discipline/credential-guard.sh` |
 | **Observability** | Langfuse | Runs locally in Docker. Records every turn with tool calls and timings |
 | **Optional features** | Stack alerts | Daily job checks whether each package is behind its GitHub repo. Claude judges whether the update matters and sends a Telegram message with buttons. Tap ✅ to upgrade |
-| | Telegram gateway | Approvals and alerts by Telegram: skill promotion, health-check failures, Ralph stalls, dreaming results, notes after `git pull` |
+| | Telegram gateway | Approvals and alerts by Telegram: skill promotion, health-check failures, Ralph stalls, dreaming results |
 | | Telegram notify | Sends a Telegram message when each Claude session ends |
 | | Dreaming | Daily: mines Langfuse traces for repeated mistakes and working methods, then writes them to memweave and CLAUDE.md |
 | | Session stats | Weekly Langfuse report: activity by day and project. Feeds dreaming |
@@ -518,7 +518,6 @@ A job checks your Telegram bot every 2 minutes. It's for **approvals and alerts*
 - A Ralph loop reached its maximum iterations without finishing
 - A dreaming run finished
 - Someone from an unknown `chat_id` tried to use the bot, or an injection attempt was blocked
-- A summary after `git pull` (new features, install steps, skills that need action)
 
 It needs stack alerts (section 10) first, because it uses the same bot token and chat ID.
 
