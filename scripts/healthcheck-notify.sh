@@ -31,8 +31,15 @@ log "Running healthcheck..."
 # Capture stdout+stderr merged; healthcheck exits 1 on failure. It takes about 20 seconds. Without a limit, one
 # that hangs is never reported: this script would wait with it.
 HC_LIMIT="${QF_HEALTHCHECK_LIMIT:-900}"
+HC_OUT=""
+trap '[[ -z "$HC_OUT" ]] || rm -f "$HC_OUT"' EXIT
 run_healthcheck() {
-    FULL_OUTPUT=$(timeout -k 10 "$HC_LIMIT" bash "$PROJ_ROOT/healthcheck.sh" 2>&1) && HC_EXIT=0 || HC_EXIT=$?
+    # To a file, not $( ): that waits until every program holding the output is gone, also one that ignores the stop
+    # signal. A new file each time, so such a program can't write into the second check's output.
+    HC_OUT=$(mktemp)
+    timeout -k 10 "$HC_LIMIT" bash "$PROJ_ROOT/healthcheck.sh" > "$HC_OUT" 2>&1 && HC_EXIT=0 || HC_EXIT=$?
+    FULL_OUTPUT=$(cat "$HC_OUT")
+    rm -f "$HC_OUT"
     if [[ "$HC_EXIT" -eq 124 || "$HC_EXIT" -eq 137 ]]; then
         FULL_OUTPUT="    X   the health check didn't finish within $HC_LIMIT seconds; its last line: $(tail -1 <<< "$FULL_OUTPUT")
 $FULL_OUTPUT"

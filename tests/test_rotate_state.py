@@ -119,6 +119,29 @@ def test_jsonl_rotation_finishes_one_that_was_cut_off(rotation, jsonl_rotation, 
         b'{"event":"previous rotation"}\n', JSONL_PAYLOAD.encode()}
 
 
+@pytest.mark.parametrize("live", ['{"event":"live"}\n', None])
+def test_a_cut_off_rotation_is_finished_with_a_small_live_feed_or_none(rotation, live):
+    state, _, run = rotation
+    feed = state / "feed.jsonl"
+    rotating = state / "feed.jsonl.rotating"
+    rotating.write_text(JSONL_PAYLOAD)
+    if live:
+        feed.write_text(live)
+    rule = "jsonl state/feed.jsonl 5M 6\n"
+
+    assert f"would rotate {feed}" in run(rule, "--check")
+    assert rotating.read_text() == JSONL_PAYLOAD
+    assert not list(state.glob("*.gz"))
+
+    run(rule)
+    assert run(rule) == ""   # the night after has nothing left to do
+
+    assert not rotating.exists()
+    archive, = state.glob("feed.jsonl.*.gz")
+    assert gzip.decompress(archive.read_bytes()) == JSONL_PAYLOAD.encode()
+    assert (feed.read_text() if feed.exists() else None) == live
+
+
 def test_jsonl_rotation_reports_a_leftover_that_is_no_file(rotation, jsonl_rotation, capsys):
     state, _, _ = rotation
     feed = state / "feed.jsonl"

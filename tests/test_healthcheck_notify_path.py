@@ -1,7 +1,12 @@
 """scripts/healthcheck-notify.sh: it finds what the health check needs, and a failure always reaches William."""
+import os
 import pathlib
 import shutil
+import signal
 import subprocess
+import time
+
+import pytest
 
 SCRIPT = pathlib.Path(__file__).resolve().parents[1] / "scripts" / "healthcheck-notify.sh"
 
@@ -45,3 +50,35 @@ def test_a_failure_line_cannot_break_the_html_message(tmp_path):
 def test_a_health_check_that_hangs_is_reported(tmp_path):
     sent = notify(tmp_path, 'echo "Docker:"\nsleep 300\n', QF_HEALTHCHECK_LIMIT="1")
     assert "didn't finish within 1 seconds; its last line: Docker:" in sent
+
+
+@pytest.fixture
+def stubborn(tmp_path):
+    """A health check whose child ignores the stop signal and keeps the output open. The child is killed afterwards."""
+    pid = tmp_path / "pid"
+    yield f"""echo "Docker:"
+bash -c 'trap "" TERM; echo $$ > "{pid}"; exec sleep 120'
+"""
+    os.kill(int(pid.read_text()), signal.SIGKILL)
+
+
+def test_a_program_that_ignores_the_stop_signal_cannot_hold_up_the_alert(tmp_path, stubborn):
+    temp = tmp_path / "temp"
+    temp.mkdir()
+    sent = notify(tmp_path, stubborn, QF_HEALTHCHECK_LIMIT="1", TMPDIR=str(temp))
+    assert "didn't finish within 1 seconds; its last line: Docker:" in sent
+    assert not list(temp.iterdir())
+
+
+def test_the_output_file_is_removed_when_the_alert_job_is_stopped(tmp_path):
+    temp = tmp_path / "temp"
+    temp.mkdir()
+    # The health check stops the job that started it: its parent is timeout, and timeout's parent is the script.
+    with pytest.raises(AssertionError):
+        notify(tmp_path, f'ls "{temp}" > "{tmp_path}/seen"\nkill -TERM "$(cut -d" " -f4 /proc/$PPID/stat)"\n',
+               TMPDIR=str(temp))
+    assert (tmp_path / "seen").read_text().strip()
+    deadline = time.monotonic() + 5
+    while list(temp.iterdir()) and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert not list(temp.iterdir())

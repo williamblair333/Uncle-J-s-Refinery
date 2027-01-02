@@ -113,19 +113,24 @@ def _publish_gzip(source_file, archive, parent):
             os.close(directory)
 
 
+def rotating_path(source):
+    return source.with_name(source.name + ".rotating")
+
+
 def rename_rotate(source, archive, limit, grace=RENAME_GRACE):
     """Rotate an append-only jsonl feed by rename, so no line is lost (copytruncate drops what lands between its copy
     and its truncate). Writers that open after the rename create a fresh live file; readers also read <feed>.rotating
     while this runs."""
-    if source.stat().st_size <= limit:
-        return False
-    rotating = source.with_name(source.name + ".rotating")
+    rotating = rotating_path(source)
     if os.path.lexists(rotating):
-        # An earlier run was cut off (this PC is often switched off). Finish that one, never overwrite it; the live feed's
-        # turn comes the next night. Until 2027-01-02 this only reported an error, each night, and the feed kept growing.
+        # An earlier run was cut off (this PC is often switched off). Finish that one, whatever the live feed's size, and
+        # never overwrite it; the live feed's turn comes the next night. Until 2027-01-02 this only reported an error,
+        # each night, and the feed kept growing.
         if not stat.S_ISREG(rotating.lstat().st_mode):
             raise RuntimeError(f"{rotating} is no regular file")
         print(f"finishing the rotation that was cut off: {rotating}")
+    elif source.stat().st_size <= limit:
+        return False
     else:
         os.rename(source, rotating)
         time.sleep(grace)
@@ -241,6 +246,9 @@ class Rotation:
             try:
                 path = self.resolve_target(Path(match), allow_jsonl=kind == "jsonl")
                 if path is None:
+                    continue
+                if kind == "jsonl" and os.path.lexists(rotating_path(path)):
+                    self.rotate(path, limit, keep, by_rename=True)   # finish it, even with a small live feed or none
                     continue
                 try:
                     info = path.stat()
