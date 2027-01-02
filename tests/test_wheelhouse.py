@@ -2,7 +2,9 @@
 
 import os
 from pathlib import Path
+import shlex
 import subprocess
+import time
 
 import pytest
 
@@ -67,6 +69,59 @@ def test_a_failed_step_keeps_the_copies(tmp_path: Path, answer: dict[str, str]) 
     assert "FAIL .venv" in res.stdout
     assert (house / ".venv" / "built-at").read_text() == "good"
     assert (house / ".venv.old" / "built-at").read_text() == "older"
+
+
+def test_a_venv_on_the_systems_python_is_refused_not_archived(tmp_path: Path) -> None:
+    root = tmp_path / "root"
+    (root / ".venv" / "bin").mkdir(parents=True)
+    (root / ".venv" / "bin" / "python").symlink_to("/usr/bin/env")   # any program in /usr/bin
+    res = subprocess.run(["bash", str(REPO / "scripts/wheelhouse.sh"), "build", ".venv"], capture_output=True, text=True,
+                         timeout=60, env={"PATH": os.environ["PATH"], "HOME": str(tmp_path), "REFINERY_ROOT": str(root),
+                                          "WHEELHOUSE_DIR": str(tmp_path / "house")})
+    assert res.returncode == 1 and "the system's Python in /usr" in res.stdout, res.stdout + res.stderr
+
+
+@pytest.mark.parametrize(("freeze", "proven"), [("alpha==1\n", True), ("other==1\n", False)])
+def test_only_a_rebuild_with_every_package_proves_a_copy(tmp_path: Path, freeze: str, proven: bool) -> None:
+    copy, fakes = tmp_path / "house" / ".venv", tmp_path / "fakes"
+    python = tmp_path / "tmp" / "unused"
+    fakes.mkdir()
+    (copy / "wheels").mkdir(parents=True)
+    (copy / "wheels" / "alpha.whl").write_text("")
+    for name, text in (("built-at", "now"), ("python-name", "cpython-3.11-test"), ("requirements.txt", "alpha==1\n")):
+        (copy / name).write_text(text)
+    python.parent.mkdir()
+    for name, text in (("uv", '#!/bin/sh\n[ "$1 $2" != "pip freeze" ] || printf "%s" "$FAKE_FREEZE"\n'), ("tar", "#!/bin/sh\n")):
+        (fakes / name).write_text(text)
+        (fakes / name).chmod(0o755)
+    res = subprocess.run(["bash", str(REPO / "scripts/wheelhouse.sh"), "verify", ".venv"], capture_output=True, text=True,
+                         timeout=60, env={"PATH": f"{fakes}:{os.environ['PATH']}", "HOME": str(tmp_path),
+                                          "REFINERY_ROOT": str(tmp_path), "WHEELHOUSE_DIR": str(tmp_path / "house"),
+                                          "TMPDIR": str(python.parent), "FAKE_FREEZE": freeze})
+    assert (res.returncode == 0) is proven, res.stdout + res.stderr
+    assert (copy / "verified-at").exists() is proven
+
+
+@pytest.mark.parametrize(("files", "said"), [
+    ({}, "warn no offline copy"),
+    ({"built-at": 0}, "warn offline copy of .venv is built but not proven"),
+    ({"built-at": 0, "verified-at": 12}, "warn offline copy of .venv was last proven 12d ago"),
+    ({"built-at": 1, "verified-at": 1}, "ok offline copy of .venv rebuilt it offline 1d ago"),
+])
+def test_the_health_check_counts_only_proven_copies(tmp_path: Path, files: dict[str, int], said: str) -> None:
+    text = (REPO / "healthcheck.sh").read_text()
+    body = text[text.index("check_wheelhouse() {"):]
+    copy = tmp_path / "state" / "wheelhouse" / ".venv"
+    copy.mkdir(parents=True)
+    for name, days in files.items():
+        (copy / name).write_text("")
+        then = time.time() - days * 86400 - 60
+        os.utime(copy / name, (then, then))
+    script = ("step() { :; }; hint() { :; }; feature_disabled() { return 1; }\n"
+              'warn() { echo "warn $*"; }; ok() { echo "ok $*"; }\n'
+              f"REPO_ROOT={shlex.quote(str(tmp_path))}\n{body[:body.index(chr(10) + '}' + chr(10)) + 3]}check_wheelhouse\n")
+    res = subprocess.run(["bash", "-c", script], capture_output=True, text=True, timeout=30)
+    assert said in res.stdout.splitlines()[0], res.stdout + res.stderr
 
 
 def test_a_good_build_replaces_the_copies_and_keeps_the_previous(tmp_path: Path) -> None:
