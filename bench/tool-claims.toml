@@ -1544,10 +1544,10 @@ code = ['^\s+if name == "ALT_SCAN_SKIP" and value\.strip\(\):$', 'os\.path\.join
 [[fact]]
 id = "readme-wheelhouse-dir-and-old"
 doc = "README.md"
-says = 'It saves the copies in `state/wheelhouse/` (ignored by Git) and keeps the previous build as `<venv>.old`.'
+says = 'It saves the copies in `state/wheelhouse/` (ignored by Git) and keeps the previous build as `<venv>.old`. An older copy that has rebuilt its environment offline stays until a newer one has done so too.'
 package = "repo"
 file = "scripts/wheelhouse.sh"
-code = ['^HOUSE="\$\{WHEELHOUSE_DIR:-\$ROOT/state/wheelhouse\}"$', '^  if \[ -d "\$HOUSE/\$name" \]; then mv "\$HOUSE/\$name" "\$HOUSE/\$name\.old"; fi$']
+code = ['^HOUSE="\$\{WHEELHOUSE_DIR:-\$ROOT/state/wheelhouse\}"$', '^  if \[ -f "\$HOUSE/\$name\.old/verified-at" \] && \[ ! -f "\$HOUSE/\$name/verified-at" \]; then$', '^    if \[ -d "\$HOUSE/\$name" \]; then mv "\$HOUSE/\$name" "\$HOUSE/\$name\.old"; fi$']
 
 [[fact]]
 id = "readme-context-threshold-actions"
