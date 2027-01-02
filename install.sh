@@ -275,8 +275,9 @@ if [ "$_need_build" = "yes" ]; then
   unzip -j "$TMP_SRC/amalg.zip" "*/sqlite3.c" "*/sqlite3.h" -d "$TMP_SRC/"
   # uv 0.10.9 removed `uv pip download`; fetch the pinned sdist straight from PyPI instead
   # (curl+python3+tar — no uv-subcommand coupling, so it survives future uv bumps).
-  _PYSQLITE_SDIST_URL=$(again curl -sSL --fail "https://pypi.org/pypi/pysqlite3/0.6.0/json" \
-    | python3 -c "import sys,json;print(next(u['url'] for u in json.load(sys.stdin)['urls'] if u['packagetype']=='sdist'))")
+  # Into a file, not a pipe: a second try would add its answer to the half one of the first.
+  again curl -sSL --fail "https://pypi.org/pypi/pysqlite3/0.6.0/json" -o "$TMP_SRC/pypi.json"
+  _PYSQLITE_SDIST_URL=$(python3 -c "import sys,json;print(next(u['url'] for u in json.load(sys.stdin)['urls'] if u['packagetype']=='sdist'))" < "$TMP_SRC/pypi.json")
   again curl -sSL --fail "$_PYSQLITE_SDIST_URL" -o "$TMP_SRC/pysqlite3-0.6.0.tar.gz"
   tar xz -C "$TMP_SRC" -f "$TMP_SRC"/pysqlite3-*.tar.gz
   cp "$TMP_SRC/sqlite3.c" "$TMP_SRC/sqlite3.h" "$TMP_SRC/pysqlite3-0.6.0/"

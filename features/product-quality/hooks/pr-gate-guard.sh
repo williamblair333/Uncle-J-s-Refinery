@@ -45,12 +45,14 @@ if [ "${PRODUCT_GATE_OVERRIDE:-0}" = "1" ] || [ "$unmarked" = "0" ]; then
 fi
 
 # `cd /other/repo && gh pr create`: the PR is for that repo, not for the session's folder. Only a plain path at the
-# very start is read. With a second cd, a variable or a path that isn't there, the session's folder stays the one
+# very start is read, and "cd" counts only where a command starts, not in a title or in /opt/ci-cd. With a second cd,
+# a variable, "cd -" or a path that isn't there, the session's folder stays the one
 # that is checked.
-leading_cd=$'^[[:space:]]*cd[[:space:]]+["\']?([A-Za-z0-9_./~+-]+)["\']?[ \t]*(&&|;|\n)'
+leading_cd=$'^[[:space:]]*cd[[:space:]]+["\']?([A-Za-z0-9_./~+][A-Za-z0-9_./~+-]*)["\']?[ \t]*(&&|;|\n)'
 if [[ "$command_text" =~ $leading_cd ]]; then
   folder="${BASH_REMATCH[1]}"
-  if [ "$(grep -Eow 'cd|pushd|popd' <<< "$command_text" | wc -l)" = 1 ]; then
+  starts='(^|[;&|({]|(then|do|else)[[:space:]])[[:space:]]*(cd|pushd|popd)([[:space:];&|)]|$)'
+  if [ "$(grep -Eo "$starts" <<< "$command_text" | wc -l)" = 1 ]; then
     cd -- "${folder/#\~\//$HOME/}" 2>/dev/null || true
   fi
 fi

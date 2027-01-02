@@ -4,6 +4,7 @@ import signal
 import socket
 import subprocess
 import sys
+import time
 from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -108,10 +109,14 @@ class Bot(BaseHTTPRequestHandler):
         self.wfile.write(json.dumps(dict(ok=True, result=result)).encode())
 
 
+class Api(ThreadingHTTPServer):
+    daemon_threads = False      # closing it waits for its threads: one that still wrote as Python ended crashed the run
+
+
 @pytest.fixture
 def bot(tmp_path):
     try:
-        api = ThreadingHTTPServer(("127.0.0.1", 0), Bot)
+        api = Api(("127.0.0.1", 0), Bot)
     except PermissionError:
         pytest.skip("loopback bind prohibited by sandbox")
     with api, service.open_server(tmp_path / "s", tmp_path / "state") as server:
@@ -316,7 +321,7 @@ service.main()
 def test_stop_denies_and_logs_what_is_waiting(tmp_path):
     """The real service with a request waiting for 15 minutes: systemd's stop signal ends it at once, and the log says so."""
     try:
-        api = ThreadingHTTPServer(("127.0.0.1", 0), Bot)
+        api = Api(("127.0.0.1", 0), Bot)
     except PermissionError:
         pytest.skip("loopback bind prohibited by sandbox")
     api.messages, api.fail = [], False
@@ -337,6 +342,8 @@ def test_stop_denies_and_logs_what_is_waiting(tmp_path):
         with ThreadPoolExecutor(1) as pool:
             reply = pool.submit(call, api)
             api.sent.get(timeout=5)
+            # A stop in the instant of the connection closes it unanswered; client.py takes that as not approved.
+            time.sleep(0.3)
             running.send_signal(signal.SIGTERM)
             running.wait(timeout=5)
             assert reply.result(timeout=5)["decision"] == "denied"

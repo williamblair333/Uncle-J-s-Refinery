@@ -38,3 +38,9 @@ def test_every_download_that_must_work_is_tried_again():
             and re.match(r"\s*(\[.*\|\| )?(uv (sync|venv)|uv pip install --python \"\$STACK_ROOT/\.venv-memweave)\b|.*(?<!again )\bcurl -", x)]
     assert bare == []
     assert len(re.findall(r"\bagain (?:uv|download_uv|curl)\b", INSTALL)) == 9
+
+
+def test_no_second_try_writes_into_a_pipe():
+    """It would add its answer to the half one of the first try. download_uv is tried again as a whole."""
+    joined = INSTALL.replace("\\\n", " ")
+    assert [x for x in joined.splitlines() if re.search(r"\bagain \w.*[^|]\|[^|]", x)] == []
