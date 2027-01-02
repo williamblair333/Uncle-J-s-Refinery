@@ -25,6 +25,10 @@
 
 set -uo pipefail
 
+# Give way to the desktop: indexing takes over three cores. Here, so that it holds inside the container too; docker's
+# own --cpu-shares does nothing on a kernel with the PDS scheduler (Liquorix).
+renice -n 10 -p $$ >/dev/null 2>&1 || true
+
 # ── inside the container ─────────────────────────────────────────────────────
 if [[ "${1:-}" == "--inside" ]]; then
     set -e
