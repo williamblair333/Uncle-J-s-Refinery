@@ -123,9 +123,37 @@ def segments(command: str) -> list[list[str]]:
     return out
 
 
+ASSIGNMENT = re.compile(r"([A-Za-z_]\w*)=(.*)", re.S)
+VARIABLE = re.compile(r"\$(?:\{(\w+)\}|(\w+))")
+
+
+def _expand(word: str, known: dict[str, list[str]]) -> str:
+    """The word with the variables this command set itself. Of several values the one that needs a scan wins."""
+    def value(m: re.Match) -> str:
+        values = known.get(m.group(1) or m.group(2)) or [m.group(0)]
+        return next((v for v in values if not LOCAL_SOURCE.match(v) and host(v) not in OWN_HOSTS), values[-1])
+    return VARIABLE.sub(value, word)
+
+
+def _remember(words: list[str], known: dict[str, list[str]]) -> None:
+    """Note `W=/some/path` for the commands after it. `W=x cmd` sets it for cmd only, so that isn't noted."""
+    if words and words[0] in ("export", "local", "readonly", "declare"):
+        words = words[1:]
+    found = [ASSIGNMENT.fullmatch(w) for w in words]
+    if words and found[0] and (all(found) or "`" in words[0]):
+        for m in filter(None, found):
+            name, value = m.groups()
+            if value.endswith("$") or "`" in value:      # $(...) or `...`: what it holds is unknown
+                value = "$" + name
+            known.setdefault(name, []).append(value)
+
+
 def targets_with_skip(command: str, depth: int = 0) -> list[tuple[str, str | None]]:
     out = [(m.group(1), None) for m in PIPE_SH.finditer(HEREDOC.sub("\n", command))]
+    known = {"HOME": [os.path.expanduser("~")]}
     for words in segments(command):
+        words = [_expand(w, known) for w in words]
+        _remember(words, known)
         out += _segment_targets(words, depth)
     return [(t, s) for t, s in out if host(t) not in OWN_HOSTS]
 

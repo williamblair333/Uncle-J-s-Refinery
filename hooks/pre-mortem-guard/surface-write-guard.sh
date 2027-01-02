@@ -583,6 +583,8 @@ fi
 hook_log_append "$LOG" "$(date '+%Y-%m-%d %H:%M:%S') BLOCKED surface-write-guard${clearance_error:+ $clearance_error} $LOG_TAIL"
 
 why="BLOCKED: Bash write to surface file detected.\n\nSurface files (scripts, hooks, config) need a pre-mortem first. Run the /pre-mortem skill, then retry this command: the clearance covers Bash, Edit and Write in this session for two hours.\n\nFor a scratch file, use the Write tool with a path under /tmp: that needs no clearance."
+# The skill's last step asks for the session id. %b below expands escapes, so only a plain id is shown.
+[[ "$SESSION_ID" == unknown || "$SESSION_ID" == *[!A-Za-z0-9._-]* ]] || why+="\n\nSession id for the clearance step: $SESSION_ID"
 # Cleared and still refused: may_name_clearance said no. "Run the pre-mortem" would be wrong advice.
 if [[ "$SESSION_ID" != unknown ]] && declare -F clearance_valid >/dev/null && clearance_valid "$SESSION_ID"; then
   why="BLOCKED: Bash write to surface file detected.\n\nYour pre-mortem clearance is valid; do not run it again. This command is refused because part of its text could stand for the clearance file: a wildcard (even the * in code like a * b), an escape, printf -v, base64, or its name. Clearance never covers that file.\n\nMake this change with the Write or Edit tool instead."
