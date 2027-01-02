@@ -1,8 +1,10 @@
 """scripts/regent/sign.py and enroll.sh with a stand-in ssh-keygen that signs like a security key."""
 
 import fcntl
+import importlib.util
 import json
 import os
+import signal
 import subprocess
 import sys
 import time
@@ -69,6 +71,38 @@ class Desk:
 @pytest.fixture
 def desk(tmp_path):
     return Desk(tmp_path)
+
+
+@pytest.fixture
+def sign(desk, monkeypatch):
+    spec = importlib.util.spec_from_file_location("sign", ROOT / "scripts/regent/sign.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    monkeypatch.setattr(module, "KEYGEN", str(desk.keygen))
+    return module
+
+
+def test_ctrl_c_while_the_request_starts_ends_it(desk, sign, monkeypatch):
+    desk.add("a", do="wait")
+    start, begun = subprocess.Popen, []
+
+    def interrupted(*args, **more):
+        begun.append(start(*args, **more))
+        os.kill(os.getpid(), signal.SIGINT)
+        return begun[0]
+
+    monkeypatch.setattr(sign.subprocess, "Popen", interrupted)
+    with pytest.raises(KeyboardInterrupt):
+        sign.ask(desk.keys / "a", "text", regent, 20)
+    assert begun[0].poll() == -signal.SIGKILL
+    assert signal.SIGINT not in signal.pthread_sigmask(signal.SIG_BLOCK, ())
+
+
+def test_ctrl_c_works_after_a_request_that_could_not_start(desk, sign, monkeypatch):
+    monkeypatch.setattr(sign, "KEYGEN", str(desk.keys / "missing"))
+    with pytest.raises(FileNotFoundError):
+        sign.ask(desk.keys / "a", "text", regent, 20)
+    assert signal.SIGINT not in signal.pthread_sigmask(signal.SIG_BLOCK, ())
 
 
 def test_one_touch_makes_a_comment_the_bot_accepts(desk, tmp_path):
