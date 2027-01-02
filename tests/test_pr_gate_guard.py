@@ -74,3 +74,37 @@ def test_the_override_in_the_command_is_honoured_and_said(project, command):
     r = run(project, command)
     assert r.returncode == 0
     assert "override in effect" in r.stderr
+
+
+@pytest.mark.parametrize("command", [
+    "cd {} && gh pr create",
+    "cd '{}' && git push && gh pr create",
+    "cd {}; gh pr create",
+    "cd {}\ngh pr create",
+])
+def test_the_folder_the_command_goes_to_is_the_one_checked(project, tmp_path, command):
+    """Until 2027-01-02 the session's folder was checked, whatever repo the PR was for."""
+    r = run(tmp_path, command.format(project))
+    assert r.returncode == 2, r.stderr
+    assert "no gate report found" in r.stderr
+    r = run(project, command.format(tmp_path))
+    assert r.returncode == 0
+    assert "not a git repo" in r.stderr
+
+
+@pytest.mark.parametrize("command", [
+    "cd {} && cd - && gh pr create",
+    "cd {} && ls; popd; gh pr create",
+    "(cd {} && ls); gh pr create",
+    "git push; cd {}/missing && gh pr create",
+    "cd {}/missing && gh pr create",
+    "cd $D && gh pr create",
+])
+def test_any_other_change_of_folder_leaves_the_sessions_folder_checked(project, tmp_path, command):
+    r = run(project, command.replace("{}", str(tmp_path)))
+    assert r.returncode == 2, r.stderr
+
+
+def test_a_folder_under_home_is_found(project, tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(project.parent))
+    assert run(tmp_path, f"cd ~/{project.name} && gh pr create").returncode == 2
