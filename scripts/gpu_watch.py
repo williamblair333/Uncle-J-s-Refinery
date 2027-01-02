@@ -11,6 +11,8 @@ The containers now use CDI, which survives a daemon-reload; this catches a relap
                          Also starts llama-heretic again when a crash or power cut took it
                          down: Docker's own restart can run before the GPU is ready, and then
                          gives up (exit 128, 40 hours unnoticed in 2026-12). Three tries a boot.
+                         And starts the containers again that an image job stopped for its memory
+                         when that job died before it could (killed, power cut).
 """
 from __future__ import annotations
 
@@ -33,6 +35,7 @@ except ImportError:
 
 ROOT = Path(os.environ.get("QF_GPU_WATCH_ROOT") or Path(__file__).resolve().parents[1])
 STATE = ROOT / "state" / "gpu-watch.json"
+PARKED = ROOT / "state" / "comfy-parked.json"   # comfy_job.PARK_MARKER
 HERETIC_TRIES = ROOT / "state" / "heretic-boot.json"
 BOOT_ID = Path("/proc/sys/kernel/random/boot_id")
 MAX_TRIES = 3
@@ -173,6 +176,17 @@ def restart_heretic(run=run_cmd) -> str | None:
     return f"llama-heretic is down after a crash and {MAX_TRIES} starts didn't bring it back"
 
 
+def restore_parked(run=run_cmd) -> str | None:
+    """Start what a dead image job left stopped; a living job's containers stay as they are.
+
+    Without this, Immich stayed down until somebody made the next picture."""
+    if not PARKED.exists():
+        return None
+    script = Path(__file__).resolve().parent / "comfy_job.py"
+    rc, out = run([sys.executable, str(script), "--restore-parked"], timeout=240)
+    return None if rc == 0 and out.endswith("nothing parked") else out or f"comfy_job.py ended with {rc}"
+
+
 def _message(res: Result) -> str:
     down = [p for p in res.problems if p.startswith("llama-heretic is down")]
     if len(down) == len(res.problems):
@@ -245,6 +259,9 @@ def main(argv=None) -> int:
             down = restart_heretic()
         except OSError as exc:
             print(f"gpu-watch: llama-heretic restart failed: {exc}", file=sys.stderr)
+        parked = restore_parked()
+        if parked:
+            print(f"{time.strftime('%F %T')} gpu-watch: containers of a dead image job: {parked}")
     res = check()
     if down and res.state in ("ok", "problem"):
         res.problems.append(down)

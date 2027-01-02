@@ -24,7 +24,10 @@ print((data.get("tool_input") or {}).get("command", ""))' 2>/dev/null)"
 
 # Match an actual invocation, not a mention. `echo "gh pr create"` or a comment
 # about it is not a PR; blocking those trains people to reach for the override.
-printf '%s' "$command_text" | grep -Eq '(^|[;&|]|&&|\|\|)[[:space:]]*(sudo[[:space:]]+)?gh[[:space:]]+pr[[:space:]]+create\b' || exit 0
+# Settings in front of it count too: `GH_TOKEN=x gh pr create` used to pass unseen.
+setting="[A-Za-z_][A-Za-z0-9_]*=(\"[^\"]*\"|'[^']*'|[^[:space:];&|\"']*)[[:space:]]+"
+invocation="$(printf '%s' "$command_text" | grep -Eo \
+  "(^|[;&|])[[:space:]]*(sudo[[:space:]]+)?(env[[:space:]]+)?(${setting})*gh[[:space:]]+pr[[:space:]]+create\b")" || exit 0
 
 allow_with_note() { printf '%s\n' "product-quality: $*" >&2; exit 0; }
 block() {
@@ -34,7 +37,10 @@ block() {
   exit 2
 }
 
-if [ "${PRODUCT_GATE_OVERRIDE:-0}" = "1" ]; then
+# The override as people type it is part of the command, so it isn't in this hook's environment.
+# Every PR command in the line needs its own.
+unmarked="$(printf '%s\n' "$invocation" | grep -Evc '(^|[;&|[:space:]])PRODUCT_GATE_OVERRIDE=1[[:space:]]')"
+if [ "${PRODUCT_GATE_OVERRIDE:-0}" = "1" ] || [ "$unmarked" = "0" ]; then
   allow_with_note "override in effect — PR created without a gate pass"
 fi
 

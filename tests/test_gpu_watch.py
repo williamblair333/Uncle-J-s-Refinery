@@ -312,3 +312,44 @@ def test_cron_finds_freeplay_and_reports_heretic_down(tmp_path, monkeypatch):
     assert game_seen == [True]
     assert len(sent) == 1
     assert "just heretic up -d" in sent[0] and "off the GPU" not in sent[0]
+
+
+def test_containers_of_a_dead_image_job_are_started_again(tmp_path, monkeypatch):
+    import os
+    import subprocess
+    monkeypatch.setattr(gw, "PARKED", tmp_path / "comfy-parked.json")
+    calls = []
+
+    def run(cmd, timeout=30):
+        calls.append(cmd)
+        return 0, "restarted immich_server"
+    assert gw.restore_parked(run) is None and calls == []      # no image job stopped anything
+    gw.PARKED.write_text("{}")
+    assert gw.restore_parked(run) == "restarted immich_server"
+    assert calls[0][1].endswith("scripts/comfy_job.py") and calls[0][2] == "--restore-parked"
+    assert gw.restore_parked(lambda *a, **k: (0, "nothing parked")) is None    # its job still runs
+    assert "could not restart" in gw.restore_parked(lambda *a, **k: (1, "could not restart x"))
+
+    # The real script, a dead job's marker and a fake docker: the name and the answer have to fit.
+    root = tmp_path / "checkout"
+    (root / "scripts").mkdir(parents=True)
+    (root / "state").mkdir()
+    for src in SCRIPT.parent.glob("*.py"):
+        (root / "scripts" / src.name).symlink_to(src)
+    for name in ("comfy_job.py", "gpu_watch.py"):      # these two look for the checkout from their own path
+        (root / "scripts" / name).unlink()
+        (root / "scripts" / name).write_text((SCRIPT.parent / name).read_text())
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    (bin_dir / "docker").write_text(f'#!/bin/sh\necho "$*" >> {tmp_path}/docker.log\n')
+    (bin_dir / "docker").chmod(0o755)
+    dead = subprocess.Popen(["true"])
+    dead.wait()
+    marker = root / "state" / "comfy-parked.json"
+    marker.write_text(json.dumps({"pid": dead.pid, "names": ["immich_server"], "at": "x"}))
+    monkeypatch.setenv("PATH", f"{bin_dir}:{os.environ['PATH']}")
+    monkeypatch.setattr(gw, "PARKED", marker)
+    monkeypatch.setattr(gw, "__file__", str(root / "scripts" / "gpu_watch.py"))
+    assert "restarted immich_server" in gw.restore_parked()
+    assert (tmp_path / "docker.log").read_text() == "start immich_server\n"
+    assert not marker.exists()
