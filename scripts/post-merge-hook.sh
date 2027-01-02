@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# git post-merge hook: detect what changed in a pull and alert the user.
+# git post-merge hook: detect what changed in a pull and tell whoever pulled.
 # Installed by install.sh as .git/hooks/post-merge.
 # Safe to re-run; exits 0 always (hook failures must not block the merge).
 set -uo pipefail
@@ -59,29 +59,29 @@ while IFS= read -r f; do
     feature="${BASH_REMATCH[1]}"
     # Only flag if this file was ADDED (not modified)
     if git diff ORIG_HEAD HEAD --diff-filter=A --name-only 2>/dev/null | grep -qF "$f"; then
-      ACTIONS+=("🆕 New feature: <b>${feature}</b> — run: bash features/${feature}/install.sh")
+      ACTIONS+=("🆕 New feature: ${feature} — run: bash features/${feature}/install.sh")
     fi
   fi
 done <<< "$CHANGED"
 
 # install.sh itself changed
 if echo "$CHANGED" | grep -qE "^install\.sh$"; then
-  ACTIONS+=("🔧 <b>install.sh</b> updated — re-run ./install.sh to apply new setup steps")
+  ACTIONS+=("🔧 install.sh updated — re-run ./install.sh to apply new setup steps")
 fi
 
 # CLAUDE.md routing policy changed
 if echo "$CHANGED" | grep -qE "^CLAUDE\.md$"; then
-  ACTIONS+=("📋 <b>CLAUDE.md</b> updated — copy to ~/.claude/CLAUDE.md if you use global routing")
+  ACTIONS+=("📋 CLAUDE.md updated — copy to ~/.claude/CLAUDE.md if you use global routing")
 fi
 
 # verify.sh changed — new checks may catch config drift
 if echo "$CHANGED" | grep -qE "^verify\.sh$"; then
-  ACTIONS+=("✅ <b>verify.sh</b> updated — run ./verify.sh to check for new requirements")
+  ACTIONS+=("✅ verify.sh updated — run ./verify.sh to check for new requirements")
 fi
 
 # healthcheck.sh changed — re-run to pick up fixes or new probes
 if echo "$CHANGED" | grep -qE "^healthcheck\.sh$"; then
-  ACTIONS+=("🩺 <b>healthcheck.sh</b> updated — run bash ./healthcheck.sh to see current state")
+  ACTIONS+=("🩺 healthcheck.sh updated — run bash ./healthcheck.sh to see current state")
 fi
 
 # New scripts
@@ -164,7 +164,7 @@ BODY=""
 for action in "${ACTIONS[@]}"; do
   BODY+="• ${action}"$'\n'
 done
-BODY+=$'\n'"<code>cd $PROJ_ROOT && ./verify.sh</code> to check current state."
+BODY+=$'\n'"cd $PROJ_ROOT && ./verify.sh to check current state."
 
 FULL_MSG="${HEADER}"$'\n\n'"${BODY}"
 
@@ -172,19 +172,13 @@ log "post-merge actions:"
 for action in "${ACTIONS[@]}"; do log "  $action"; done
 
 # ------------------------------------------------------------------
-# Deliver: Telegram if configured, terminal otherwise
+# Show it to whoever pulled. Not by Telegram: that is for what William himself has to do, and these went out
+# 76 times in December 2026. What a pull leaves unwired, the hourly health check reports.
 # ------------------------------------------------------------------
-if [[ -n "${TELEGRAM_BOT_TOKEN:-}" && -n "${TELEGRAM_CHAT_ID:-}" ]]; then
-  source "$PROJ_ROOT/lib/notify.sh"
-  notify_send_text "$FULL_MSG" && log "post-merge: Telegram alert sent." || \
-    log "post-merge: Telegram send failed — see above."
-else
-  echo ""
-  echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
-  # Strip HTML tags for terminal output
-  echo "$FULL_MSG" | sed 's/<[^>]*>//g'
-  echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
-  echo ""
-fi
+echo ""
+echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+printf '%s\n' "$FULL_MSG"
+echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+echo ""
 
 exit 0

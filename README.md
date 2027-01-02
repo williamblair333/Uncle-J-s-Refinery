@@ -462,7 +462,7 @@ uv lock --upgrade-package jcodemunch-mcp --upgrade-package jdatamunch-mcp \
   --upgrade-package jdocmunch-mcp && uv sync --inexact
 ```
 
-**Post-merge hook.** `install.sh` installs a `git post-merge` hook that runs after every `git pull`. When `global-skills/` or the reliability installer changed, it reruns `install-reliability.sh` for you: it removes dead skill links and adds new ones. For bigger changes (new cron jobs, changes to `install.sh` or `CLAUDE.md`), it lists what you need to do, by Telegram or in the terminal.
+**Post-merge hook.** `install.sh` installs a `git post-merge` hook that runs after every `git pull`. When `global-skills/` or the reliability installer changed, it reruns `install-reliability.sh` for you: it removes dead skill links and adds new ones. For bigger changes (new cron jobs, changes to `install.sh` or `CLAUDE.md`), it lists what you need to do in the terminal and in `state/post-merge.log`.
 
 ### 11. GitHub webhook server (optional)
 
