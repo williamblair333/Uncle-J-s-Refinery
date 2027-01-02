@@ -5,6 +5,7 @@ from __future__ import annotations
 import http.server
 import json
 import os
+import re
 import runpy
 import shutil
 import subprocess
@@ -2191,3 +2192,22 @@ def test_merge_does_not_retry_merge_post_after_403(rotating_credentials: dict[st
         ("GET", STATUS_PATH, f"token {NEW_TOKEN}"),
         ("POST", MERGE_PATH, f"token {NEW_TOKEN}"),
     ]
+
+
+def test_every_registered_hook_is_on_the_gate_list() -> None:
+    """A hook outside hooks/ used to merge without a clean install. A new one must be added to GATE_PATH_PATTERNS."""
+    root = Path(__file__).resolve().parents[1]
+    gitea_pr = _gitea_pr_module()
+    found = {"scripts/post-merge-hook.sh", "scripts/session-end-check.sh"}      # git hooks, linked by install.sh
+    for source in (".claude/settings.json", "scripts/context_pct/install_settings.py", "features/prompt-triggers/install.sh",
+                   "features/dcup/install.sh"):
+        text = (root / source).read_text().replace('" / "', "/")
+        for name in re.findall(r"[\w./-]+\.(?:sh|py)\b", text):
+            for folder in (root, (root / source).parent, (root / source).parent.parent):
+                for path in (folder / name.lstrip("/"), folder / "scripts" / name.rpartition("scripts/")[2]):
+                    if path.is_file():
+                        found.add(path.resolve().relative_to(root).as_posix())
+    assert {"scripts/skill-link.sh", "scripts/context_pct/prompt_hook.py", "scripts/qfwatch/precompact.py",
+            "features/prompt-triggers/skill_router.py", "features/dcup/dcup_guard.py"} <= found
+    missing = {path for path in found if not any(gitea_pr._match_gate_pattern(path, p) for p in gitea_pr.GATE_PATH_PATTERNS)}
+    assert not missing

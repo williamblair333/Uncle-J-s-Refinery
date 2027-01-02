@@ -50,6 +50,21 @@ GATE_PATH_PATTERNS: tuple[str, ...] = (
     "features/*/hooks/**",
     ".claude/settings*.json",
     "**/settings*.json",
+    # Hooks that live outside hooks/ (the Refinery's). On 2027-01-01, 19 of its 55 hook files were missing here, so
+    # a change to them merged without a clean install. tests/test_gitea_pr.py fails when a registered one is missing.
+    "features/*/*.py",
+    "scripts/context_pct/*.py",
+    "scripts/memweave/*",
+    "scripts/qfwatch/precompact.py",
+    "scripts/commit-doc-guard.sh",
+    "scripts/post-merge-hook.sh",
+    "scripts/qf_finish_check.py",
+    "scripts/review-check.sh",
+    "scripts/session-end-check.sh",
+    "scripts/session-notify.sh",
+    "scripts/session-start-autofix.sh",
+    "scripts/skill-link.sh",
+    "scripts/skill-suggest.sh",
 )
 
 
