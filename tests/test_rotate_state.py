@@ -95,23 +95,43 @@ def test_jsonl_rotation_preserves_writes_during_grace(rotation, jsonl_rotation, 
     assert not (state / "feed.jsonl.rotating").exists()
 
 
-def test_jsonl_rotation_reports_existing_rotating_file(rotation, jsonl_rotation, capsys):
+def test_jsonl_rotation_finishes_one_that_was_cut_off(rotation, jsonl_rotation, monkeypatch):
     state, _, _ = rotation
     feed = state / "feed.jsonl"
     rotating = state / "feed.jsonl.rotating"
     feed.write_text(JSONL_PAYLOAD)
     rotating.write_text('{"event":"previous rotation"}\n')
-    before = {path: (path.stat(), path.read_bytes()) for path in (feed, rotating)}
+    monkeypatch.setattr(rotate_state.time, "sleep", lambda _: None)
+    rule = ("jsonl", "state/feed.jsonl", 1024, 6)
+
+    jsonl_rotation.apply(*rule)
+
+    assert not jsonl_rotation.failed
+    assert not rotating.exists()
+    archive, = state.glob("feed.jsonl.*.gz")
+    assert gzip.decompress(archive.read_bytes()) == b'{"event":"previous rotation"}\n'
+    assert feed.read_text() == JSONL_PAYLOAD
+
+    jsonl_rotation.apply(*rule)   # the next night
+
+    assert not feed.exists()
+    assert {gzip.decompress(path.read_bytes()) for path in state.glob("feed.jsonl.*.gz")} == {
+        b'{"event":"previous rotation"}\n', JSONL_PAYLOAD.encode()}
+
+
+def test_jsonl_rotation_reports_a_leftover_that_is_no_file(rotation, jsonl_rotation, capsys):
+    state, _, _ = rotation
+    feed = state / "feed.jsonl"
+    feed.write_text(JSONL_PAYLOAD)
+    (state / "elsewhere").write_text("keep")
+    (state / "feed.jsonl.rotating").symlink_to(state / "elsewhere")
 
     jsonl_rotation.apply("jsonl", "state/feed.jsonl", 1024, 6)
 
     assert jsonl_rotation.failed
-    assert f"{rotating} exists" in capsys.readouterr().err
-    assert set(state.iterdir()) == set(before)
-    for path, (info, contents) in before.items():
-        assert path.stat().st_ino == info.st_ino
-        assert path.stat().st_mtime_ns == info.st_mtime_ns
-        assert path.read_bytes() == contents
+    assert "is no regular file" in capsys.readouterr().err
+    assert feed.read_text() == JSONL_PAYLOAD
+    assert (state / "elsewhere").read_text() == "keep"
 
 
 @pytest.mark.parametrize("check", [False, True])

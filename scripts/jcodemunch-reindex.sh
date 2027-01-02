@@ -91,7 +91,8 @@ if ! mkdir "$LOCK" 2>/dev/null; then
     log "ERROR: cannot create lock dir $LOCK (disk full or TMPDIR not writable)"
     exit 1
 fi
-trap 'rmdir "$LOCK" 2>/dev/null || true' EXIT
+# This replaces the trap above, so it removes the temp file as well.
+trap 'rm -f "$RUN_OUT"; rmdir "$LOCK" 2>/dev/null || true' EXIT
 
 if [[ ! -x "$JCODEMUNCH" ]]; then
     log "ERROR: jcodemunch-mcp not found at $JCODEMUNCH"

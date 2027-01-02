@@ -120,10 +120,15 @@ def rename_rotate(source, archive, limit, grace=RENAME_GRACE):
     if source.stat().st_size <= limit:
         return False
     rotating = source.with_name(source.name + ".rotating")
-    if os.path.lexists(rotating):  # an earlier run stopped halfway: finish that one first, never overwrite it
-        raise RuntimeError(f"{rotating} exists; a previous rotation didn't finish")
-    os.rename(source, rotating)
-    time.sleep(grace)
+    if os.path.lexists(rotating):
+        # An earlier run was cut off (this PC is often switched off). Finish that one, never overwrite it; the live feed's
+        # turn comes the next night. Until 2027-01-02 this only reported an error, each night, and the feed kept growing.
+        if not stat.S_ISREG(rotating.lstat().st_mode):
+            raise RuntimeError(f"{rotating} is no regular file")
+        print(f"finishing the rotation that was cut off: {rotating}")
+    else:
+        os.rename(source, rotating)
+        time.sleep(grace)
     with rotating.open("rb") as moved:
         _publish_gzip(moved, archive, source.parent)
     rotating.unlink()
