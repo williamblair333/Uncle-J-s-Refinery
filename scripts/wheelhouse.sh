@@ -111,6 +111,7 @@ verify_one() {
   else
     log "FAIL verify $name: offline rebuild failed"; rc=1
   fi
+  [ "$rc" = 0 ] || rm -f "$HOUSE/$name/verified-at"   # an older proof no longer counts
   rm -rf "$tmp"
   return $rc
 }

@@ -90,6 +90,7 @@ def test_only_a_rebuild_with_every_package_proves_a_copy(tmp_path: Path, freeze:
     fakes.mkdir()
     (copy / "wheels").mkdir(parents=True)
     (copy / "wheels" / "alpha.whl").write_text("")
+    (copy / "verified-at").write_text("an older proof")
     for name, text in (("built-at", "now"), ("python-name", "cpython-3.11-test"), ("requirements.txt", "alpha==1\n")):
         (copy / name).write_text(text)
     python.parent.mkdir()
@@ -102,6 +103,7 @@ def test_only_a_rebuild_with_every_package_proves_a_copy(tmp_path: Path, freeze:
                                           "TMPDIR": str(python.parent), "FAKE_FREEZE": freeze})
     assert (res.returncode == 0) is proven, res.stdout + res.stderr
     assert (copy / "verified-at").exists() is proven
+    assert not proven or "older" not in (copy / "verified-at").read_text()
 
 
 @pytest.mark.parametrize(("files", "said"), [

@@ -81,6 +81,8 @@ def test_the_override_in_the_command_is_honoured_and_said(project, command):
     "cd '{}' && git push && gh pr create",
     "cd {}; gh pr create",
     "cd {}\ngh pr create",
+    "cd {} && gh pr create --title 'Follow a leading cd'",
+    "cd {} && ls /opt/ci-cd && gh pr create",
 ])
 def test_the_folder_the_command_goes_to_is_the_one_checked(project, tmp_path, command):
     """Until 2027-01-02 the session's folder was checked, whatever repo the PR was for."""
@@ -99,10 +101,18 @@ def test_the_folder_the_command_goes_to_is_the_one_checked(project, tmp_path, co
     "git push; cd {}/missing && gh pr create",
     "cd {}/missing && gh pr create",
     "cd $D && gh pr create",
+    "cd {} && if true; then cd /; fi; gh pr create",
+    "cd {} && { pushd / ; } && gh pr create",
+    "cd {} && ls;cd; gh pr create",
 ])
 def test_any_other_change_of_folder_leaves_the_sessions_folder_checked(project, tmp_path, command):
     r = run(project, command.replace("{}", str(tmp_path)))
     assert r.returncode == 2, r.stderr
+
+
+def test_cd_minus_is_not_read_as_a_folder(project, tmp_path, monkeypatch):
+    monkeypatch.setenv("OLDPWD", str(tmp_path))
+    assert run(project, "cd - && gh pr create").returncode == 2
 
 
 def test_a_folder_under_home_is_found(project, tmp_path, monkeypatch):
