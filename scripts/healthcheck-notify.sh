@@ -28,8 +28,17 @@ source "$PROJ_ROOT/lib/notify.sh"
 [[ -d "${HOME:-}/.local/bin" ]] && PATH="$PATH:$HOME/.local/bin"
 
 log "Running healthcheck..."
-# Capture stdout+stderr merged; healthcheck exits 1 on failure
-FULL_OUTPUT=$(bash "$PROJ_ROOT/healthcheck.sh" 2>&1) && HC_EXIT=0 || HC_EXIT=$?
+# Capture stdout+stderr merged; healthcheck exits 1 on failure. It takes about 20 seconds. Without a limit, one
+# that hangs is never reported: this script would wait with it.
+HC_LIMIT="${QF_HEALTHCHECK_LIMIT:-900}"
+run_healthcheck() {
+    FULL_OUTPUT=$(timeout -k 10 "$HC_LIMIT" bash "$PROJ_ROOT/healthcheck.sh" 2>&1) && HC_EXIT=0 || HC_EXIT=$?
+    if [[ "$HC_EXIT" -eq 124 || "$HC_EXIT" -eq 137 ]]; then
+        FULL_OUTPUT="    X   the health check didn't finish within $HC_LIMIT seconds; its last line: $(tail -1 <<< "$FULL_OUTPUT")
+$FULL_OUTPUT"
+    fi
+}
+run_healthcheck
 
 # A stale jcodemunch index is the one failure this job can fix itself. A direct
 # commit to main after the 03:10 reindex cron, with no session or merge since,
@@ -40,7 +49,7 @@ if [[ "$HC_EXIT" -ne 0 ]] && printf '%s\n' "$FULL_OUTPUT" \
     log "jcodemunch index stale — reindexing before reporting"
     if bash "$PROJ_ROOT/scripts/jcodemunch-reindex.sh" >> "$LOG" 2>&1; then
         log "jcodemunch reindex OK — re-running healthcheck"
-        FULL_OUTPUT=$(bash "$PROJ_ROOT/healthcheck.sh" 2>&1) && HC_EXIT=0 || HC_EXIT=$?
+        run_healthcheck
     else
         log "jcodemunch reindex FAILED — reporting original result"
     fi
@@ -59,8 +68,9 @@ FAIL_COUNT=$(printf '%s\n' "$SUMMARY" | grep -oP '(?<=fail \()\d+' || echo "?")
 
 MSG="🔴 <b>Health check failed</b> (${FAIL_COUNT} issue(s))"
 if [[ -n "$FAILURES" ]]; then
+    # The message is HTML: with a bare < or & in a failure line Telegram refuses all of it.
     MSG="${MSG}
-$(printf '%s\n' "$FAILURES" | sed 's/^/• /')"
+$(printf '%s\n' "$FAILURES" | sed 's/&/\&amp;/g; s/</\&lt;/g; s/>/\&gt;/g; s/^/• /')"
 fi
 MSG="${MSG}
 
