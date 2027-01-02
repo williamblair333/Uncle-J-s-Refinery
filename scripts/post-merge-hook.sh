@@ -173,7 +173,7 @@ for action in "${ACTIONS[@]}"; do log "  $action"; done
 
 # ------------------------------------------------------------------
 # Show it to whoever pulled. Not by Telegram: that is for what William himself has to do, and these went out
-# 76 times in December 2026. What a pull leaves unwired, the hourly health check reports.
+# 76 times in December 2026. What a pull leaves unwired, the daily health check reports.
 # ------------------------------------------------------------------
 echo ""
 echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
