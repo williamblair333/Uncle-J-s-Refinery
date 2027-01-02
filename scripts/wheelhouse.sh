@@ -35,6 +35,10 @@ build_one() {
   local name="$1" venv="$ROOT/$1" new pyroot want got skip_re
   [ -x "$venv/bin/python" ] || { log "FAIL $name: no venv at $venv"; return 1; }
   pyroot="$(python_root "$name")"
+  case "$pyroot" in
+    /|/usr|/usr/local)   # the archive would hold the whole system
+      log "FAIL $name: $venv runs on the system's Python in $pyroot; make it with 'uv venv --managed-python'"; return 1 ;;
+  esac
   new="$HOUSE/$name.new"
   rm -rf "$new"; mkdir -p "$new/wheels"
   skip_re="^($(IFS='|'; echo "${SKIP[*]}"))([ =@]|$)"
@@ -95,6 +99,7 @@ verify_one() {
     missing=$(comm -23 <(names < "$HOUSE/$name/requirements.txt") \
                        <(uv pip freeze --quiet --python "$tmp/venv/bin/python" | names))
     if [ -z "$missing" ]; then
+      date -u +%FT%TZ > "$HOUSE/$name/verified-at"   # healthcheck.sh reads its age
       log "OK verify $name: all $(names < "$HOUSE/$name/requirements.txt" | wc -l) packages rebuilt offline"
     else log "FAIL verify $name: missing after rebuild: $(echo $missing)"; rc=1; fi
   else

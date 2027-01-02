@@ -1656,11 +1656,18 @@ check_wheelhouse() {
             hint "run: just wheelhouse cron"
             continue
         fi
+        # A copy counts once it has rebuilt the venv offline; each build starts without that proof.
+        f="${f%built-at}verified-at"
+        if [[ ! -f "$f" ]]; then
+            warn "offline copy of $v is built but not proven: no offline rebuild of it has passed"
+            hint "check: tail -20 $REPO_ROOT/state/wheelhouse.log ; prove: just wheelhouse verify"
+            continue
+        fi
         age_d=$(( ($(date +%s) - $(stat -c %Y "$f")) / 86400 ))
         if (( age_d <= 10 )); then
-            ok "offline copy of $v built ${age_d}d ago"
+            ok "offline copy of $v rebuilt it offline ${age_d}d ago"
         else
-            warn "offline copy of $v is ${age_d}d old (>10) — weekly cron likely failing"
+            warn "offline copy of $v was last proven ${age_d}d ago (>10) — weekly cron likely failing"
             hint "check: tail -20 $REPO_ROOT/state/wheelhouse.log ; fix: just wheelhouse cron"
         fi
     done
