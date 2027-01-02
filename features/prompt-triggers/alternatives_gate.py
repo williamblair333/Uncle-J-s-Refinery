@@ -88,6 +88,9 @@ def _segment_targets(words: list[str], depth: int) -> list[tuple[str, str | None
 HEREDOC = re.compile(r"<<-?\s*(['\"]?)(\w+)\1[^\n]*\n.*?\n\s*\2\s*(?:\n|$)", re.S)
 
 
+REDIRECT = re.compile(r"[&|]?[<>][<>&|]*")
+
+
 def segments(command: str) -> list[list[str]]:
     """Simple commands as word lists. Heredoc bodies are data, not commands (2026-11-03: a memory
     note mentioning `git clone` in a heredoc was denied), and quotes are respected before any
@@ -101,12 +104,18 @@ def segments(command: str) -> list[list[str]]:
             tokens = list(lex)
         except ValueError:
             continue                       # unbalanced quotes: not a command we can read
-        cur = []
+        cur, redirected = [], False
         for tok in tokens:
-            if tok and set(tok) <= set(";&|()"):
+            if tok and set(tok) <= set(";&|()"):    # first: a quoted ">" looks like a redirection, and must not eat the ;
                 if cur:
                     out.append(cur)
-                cur = []
+                cur, redirected = [], False
+            elif REDIRECT.fullmatch(tok):  # drop `2>&1` and `> log`: `git clone -h 2>&1` was read as a clone of "2"
+                if cur and cur[-1].isdigit():
+                    cur.pop()
+                redirected = True
+            elif redirected:
+                redirected = False
             else:
                 cur.append(tok)
         if cur:

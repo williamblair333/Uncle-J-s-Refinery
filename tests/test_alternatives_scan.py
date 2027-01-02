@@ -252,3 +252,20 @@ def test_a_clone_of_a_local_folder_is_no_download(command):
 ])
 def test_everything_else_is_still_a_download(command, target):
     assert gate.targets(command) == [target]
+
+
+@pytest.mark.parametrize("command,expected", [
+    ("git clone -h 2>&1 | head -5", []),
+    ("docker pull --help > /tmp/help.txt", []),
+    ("docker pull >log 2>&1 evil/image", ["evil/image"]),
+    ("git clone https://github.com/a/b 2>/dev/null", ["https://github.com/a/b"]),
+    ("git clone -h 2>&1; ollama pull x", ["x"]),
+    ("echo hi &> log && ollama pull x", ["x"]),
+    ('echo ">"; ollama pull x', ["x"]),          # a quoted > must not hide the next command (agent's review)
+    ('echo ">" && ollama pull x', ["x"]),
+    ("grep -c '>' && ollama pull x", ["x"]),
+    ("echo \\> && ollama pull x", ["x"]),
+])
+def test_a_redirection_is_no_target(command, expected):
+    """A session that read git's help was refused on 2027-01-01: the 2 of 2>&1 counted as what it clones."""
+    assert gate.targets(command) == expected
