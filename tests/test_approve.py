@@ -118,8 +118,8 @@ class House:
             assert self.desk.poll() is None and time.monotonic() < end
             time.sleep(0.05)
 
-    def approve(self, *more, stop_at=None):
-        """Run it in a terminal where nobody types. stop_at: press Ctrl-C once these words are on the screen."""
+    def approve(self, *more, stop_at=None, stop=signal.SIGINT):
+        """Run it in a terminal where nobody types. stop_at: press Ctrl-C (or send stop) once these words are on the screen."""
         master, slave = pty.openpty()
         try:
             with subprocess.Popen([sys.executable, ROOT / "scripts/regent/approve.py", "autark", "42", *more],
@@ -131,7 +131,7 @@ class House:
                     assert row, said
                     said += row
                 if stop_at:
-                    asking.send_signal(signal.SIGINT)
+                    asking.send_signal(stop)
                 try:
                     said += asking.communicate(timeout=60)[0]
                 finally:
@@ -173,11 +173,12 @@ def test_a_touch_alone_posts_an_approval_the_bot_accepts(house, tmp_path):
     assert not list(house.inbox.iterdir()) and "desk-secret" not in done.stdout
 
 
-def test_ctrl_c_while_the_key_blinks_posts_nothing(house):
+@pytest.mark.parametrize("stop", [signal.SIGINT, signal.SIGHUP, signal.SIGTERM], ids=["ctrl-c", "window closed", "kill"])
+def test_a_stop_while_the_key_blinks_ends_the_request(house, stop):
     house.keys.add("a", do="wait")
     house.env["REGENT_TOUCH_SECONDS"] = "20"
     start = time.monotonic()
-    done = house.approve(stop_at="Ctrl-C = stop, nothing is approved.")
+    done = house.approve(stop_at="Ctrl-C = stop, nothing is approved.", stop=stop)
     assert done.returncode == 1 and "Stopped. Nothing was approved." in done.stdout, done.stdout
     assert time.monotonic() - start < 10 and "Traceback" not in done.stdout and not house.gitea.posted
     time.sleep(3.5)     # the stand-in's helper would have taken a touch by now

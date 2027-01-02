@@ -22,6 +22,7 @@ KEYS = Path(os.getenv("REGENT_KEYS") or Path.home() / ".config/regent")
 KEYGEN = os.getenv("REGENT_KEYGEN") or "/usr/bin/ssh-keygen"
 TOUCH_SECONDS = float(os.getenv("REGENT_TOUCH_SECONDS") or 30)
 GAVE_UP = 5     # a refusal comes at once; a key that answers "no" after this many seconds had waited for a touch
+STOPS = (signal.SIGINT, signal.SIGHUP, signal.SIGTERM)     # Ctrl-C, the closed window, and kill
 LIFE = 3600
 LIST_LIFE = 7200    # the bot merges one PR per project and three in all per pass, so a long list needs longer
 # Gitea refuses the bot's merge when a PR changes one of these, so a touch would be wasted (autark #260, 2026-12-29).
@@ -80,8 +81,8 @@ def signature(keys, text, regent, seconds):
 
 def ask(key, text, regent, seconds):
     """One request to the key: its signature, or None and its words, or None twice when the time ran out."""
-    # A Ctrl-C while it starts waits until the finally below can end it. 3 of 80 quick ones left it alive (2027-01-02).
-    held = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGINT})
+    # A stop while it starts waits until the finally below can end it. 3 of 80 quick Ctrl-Cs left it alive (2027-01-02).
+    held = signal.pthread_sigmask(signal.SIG_BLOCK, STOPS)
     try:
         asking = subprocess.Popen([KEYGEN, "-Y", "sign", "-n", regent.NAMESPACE, "-f", str(key)],
                                   stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
@@ -141,6 +142,9 @@ def touch(statement, rows, words, refused=lambda: None):
         except BlockingIOError:
             print("Not asked: another approval is waiting for a touch.")
             return 1, None, None
+        for stop in STOPS:      # a closed window used to end only this tool, and the request took the next touch
+            if signal.getsignal(stop) == signal.SIG_DFL:
+                signal.signal(stop, signal.default_int_handler)
         print(words, flush=True)
         key, armored, reasons = signature(keys, text, regent, TOUCH_SECONDS)
         if not armored:
