@@ -80,10 +80,17 @@ def signature(keys, text, regent, seconds):
 
 def ask(key, text, regent, seconds):
     """One request to the key: its signature, or None and its words, or None twice when the time ran out."""
-    asking = subprocess.Popen([KEYGEN, "-Y", "sign", "-n", regent.NAMESPACE, "-f", str(key)], stdin=subprocess.PIPE,
-                              stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                              start_new_session=True)   # no terminal: it can't stop to ask for a PIN
+    # A Ctrl-C while it starts waits until the finally below can end it. 3 of 80 quick ones left it alive (2027-01-02).
+    held = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGINT})
     try:
+        asking = subprocess.Popen([KEYGEN, "-Y", "sign", "-n", regent.NAMESPACE, "-f", str(key)],
+                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                  start_new_session=True)   # no terminal: it can't stop to ask for a PIN
+    except BaseException:
+        signal.pthread_sigmask(signal.SIG_SETMASK, held)
+        raise
+    try:
+        signal.pthread_sigmask(signal.SIG_SETMASK, held)
         armored, words = asking.communicate(text.encode(), timeout=seconds)
     except subprocess.TimeoutExpired:
         return None, None
