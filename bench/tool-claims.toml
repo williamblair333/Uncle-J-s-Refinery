@@ -995,7 +995,7 @@ doc = "README.md"
 says = 'environment in `.venv/` with `uv venv --python 3.11`'
 package = "repo"
 file = "install.sh"
-code = ['^\[ -d \.venv \] \|\| uv venv --python 3\.11$']
+code = ['^\[ -d \.venv \] \|\| again uv venv --python 3\.11$']
 
 [[fact]]
 id = "readme-memweave-312"

@@ -54,6 +54,17 @@ first_line=$(wc -l < "$log")
 current_step=Setup
 printf -v retry 'bash %q --yes' "$SCRIPT"
 step()  { current_step="$*"; printf '\n==> %s\n' "$*"; }
+# Put in front of a download: a name lookup or a connection that failed once usually works a moment later.
+again() {
+    local try
+    for try in 1 2 3; do
+        "$@" && return 0
+        (( try == 3 )) && return 1
+        printf '    try %s of 3 failed, trying again in %s s: %s\n' "$try" "${INSTALL_RETRY_WAIT:-15}" "$*" >&2
+        sleep "${INSTALL_RETRY_WAIT:-15}"
+    done
+}
+download_uv() { curl -LsSf https://astral.sh/uv/install.sh | sh; }
 ok()    { printf '    OK  %s\n' "$*"; }
 warn() {
     local reason=${1//$'\n'/ }
@@ -133,7 +144,7 @@ if [[ "$UPDATE" == "1" && "$SELF_UPDATED" == "1" ]]; then
 
     if echo "$SECTIONS" | grep -q "^uv_sync$"; then
         step "Syncing Python dependencies (pyproject.toml/uv.lock changed)"
-        uv sync --inexact
+        again uv sync --inexact
         ok "Python stack updated"
     fi
 
@@ -179,7 +190,7 @@ ok "python3 $(python3 -c 'import sys;print(f"{sys.version_info.major}.{sys.versi
 
 if ! has uv; then
     step "Installing uv"
-    curl -LsSf https://astral.sh/uv/install.sh | sh
+    again download_uv
     # shellcheck disable=SC1091
     export PATH="$HOME/.local/bin:$PATH"
     has uv || fatal "uv install succeeded but not on PATH. Open a new shell and re-run." "manual: add the uv binary directory to PATH and reopen your shell"
@@ -214,7 +225,7 @@ fi
 
 # --- 2. Create venv and install Python stack --------------------------------
 step "Creating .venv with uv"
-[ -d .venv ] || uv venv --python 3.11
+[ -d .venv ] || again uv venv --python 3.11
 ok ".venv ready at $STACK_ROOT/.venv"
 
 step "Installing Python stack (jCodeMunch, jDataMunch, jDocMunch)"
@@ -222,7 +233,7 @@ step "Installing Python stack (jCodeMunch, jDataMunch, jDocMunch)"
 # install-langfuse.sh). Without this, re-running install.sh after
 # install-langfuse.sh silently deletes the Langfuse SDK and breaks the
 # Stop hook.
-uv sync --inexact
+again uv sync --inexact
 ok "Python stack installed"
 
 # --- 2b. Patch venv to use pysqlite3 (SQLite 3.51.3) instead of stdlib sqlite3 ---
@@ -260,13 +271,13 @@ if [ "$_need_build" = "yes" ]; then
   echo "pysqlite3 SQLite version '$_psql_ver' < 3.51.3 — building from source"
   SQLITE_AMALG_URL="https://www.sqlite.org/2026/sqlite-amalgamation-3510300.zip"
   TMP_SRC=$(mktemp -d)
-  curl -sL "$SQLITE_AMALG_URL" -o "$TMP_SRC/amalg.zip"
+  again curl -sSL --fail "$SQLITE_AMALG_URL" -o "$TMP_SRC/amalg.zip"
   unzip -j "$TMP_SRC/amalg.zip" "*/sqlite3.c" "*/sqlite3.h" -d "$TMP_SRC/"
   # uv 0.10.9 removed `uv pip download`; fetch the pinned sdist straight from PyPI instead
   # (curl+python3+tar — no uv-subcommand coupling, so it survives future uv bumps).
-  _PYSQLITE_SDIST_URL=$(curl -sSL --fail "https://pypi.org/pypi/pysqlite3/0.6.0/json" \
+  _PYSQLITE_SDIST_URL=$(again curl -sSL --fail "https://pypi.org/pypi/pysqlite3/0.6.0/json" \
     | python3 -c "import sys,json;print(next(u['url'] for u in json.load(sys.stdin)['urls'] if u['packagetype']=='sdist'))")
-  curl -sSL --fail "$_PYSQLITE_SDIST_URL" -o "$TMP_SRC/pysqlite3-0.6.0.tar.gz"
+  again curl -sSL --fail "$_PYSQLITE_SDIST_URL" -o "$TMP_SRC/pysqlite3-0.6.0.tar.gz"
   tar xz -C "$TMP_SRC" -f "$TMP_SRC"/pysqlite3-*.tar.gz
   cp "$TMP_SRC/sqlite3.c" "$TMP_SRC/sqlite3.h" "$TMP_SRC/pysqlite3-0.6.0/"
   uv pip install "$TMP_SRC/pysqlite3-0.6.0/" --python "$STACK_ROOT/.venv/bin/python3" --force-reinstall
@@ -305,7 +316,7 @@ ok "sqlite3 in venv now: $ACTUAL (via $_SRC)"
 # match the project's existing loose-dep convention; a breaking major would only
 # surface at the import check below (WARN, non-fatal).
 step "Provisioning .venv-memweave (offline memory store, Python 3.12)"
-[ -d "$STACK_ROOT/.venv-memweave" ] || uv venv "$STACK_ROOT/.venv-memweave" --python 3.12
+[ -d "$STACK_ROOT/.venv-memweave" ] || again uv venv "$STACK_ROOT/.venv-memweave" --python 3.12
 # memweave (the library) pulls litellm etc.; the runtime injects OnnxMiniLMProvider
 # so no network is hit at query time. onnxruntime/tokenizers/numpy back that provider
 # (listed explicitly so they survive even if memweave drops one as a transitive dep).
@@ -313,7 +324,7 @@ step "Provisioning .venv-memweave (offline memory store, Python 3.12)"
 # the stack venv's version. All pinned to what dma64 runs (2026-12-06, `uv pip list --python
 # .venv-memweave/bin/python`), so a fresh install can't pull a numpy or memweave nobody has tested.
 # To upgrade: bump these, re-run this step, and check `just recall-bench --target memory`.
-uv pip install --python "$STACK_ROOT/.venv-memweave/bin/python" \
+again uv pip install --python "$STACK_ROOT/.venv-memweave/bin/python" \
     memweave==0.2.1 onnxruntime==1.26.0 tokenizers==0.23.1 numpy==2.4.6 mcp==1.27.0
 if "$STACK_ROOT/.venv-memweave/bin/python" -c "from memweave import MemWeave, MemoryConfig" 2>/dev/null; then
     ok ".venv-memweave ready (memweave + ONNX provider importable)"
