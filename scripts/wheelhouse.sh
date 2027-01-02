@@ -12,7 +12,8 @@
 #   wheelhouse.sh cron                   build then verify (the weekly cron job)
 #
 # Copies live in $WHEELHOUSE_DIR (default state/wheelhouse, gitignored). The previous build is
-# kept as <venv>.old until the next one succeeds. Exit 0 only if every venv succeeded.
+# kept as <venv>.old until the next one succeeds; one that rebuilt its venv offline (verified-at)
+# isn't given up for one that never did. Exit 0 only if every venv succeeded.
 set -euo pipefail
 
 ROOT="${REFINERY_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
@@ -68,8 +69,13 @@ build_one() {
     log "FAIL $name: $got wheels for $want requirements"; return 1
   fi
   date -u +%FT%TZ > "$new/built-at"
-  rm -rf "$HOUSE/$name.old"
-  if [ -d "$HOUSE/$name" ]; then mv "$HOUSE/$name" "$HOUSE/$name.old"; fi
+  if [ -f "$HOUSE/$name.old/verified-at" ] && [ ! -f "$HOUSE/$name/verified-at" ]; then
+    log "KEEP $name.old: the last copy proven to rebuild; the unproven one after it is replaced"
+    rm -rf "${HOUSE:?}/$name"
+  else
+    rm -rf "$HOUSE/$name.old"
+    if [ -d "$HOUSE/$name" ]; then mv "$HOUSE/$name" "$HOUSE/$name.old"; fi
+  fi
   mv "$new" "$HOUSE/$name"
   log "OK $name: $got wheels, $(du -sh "$HOUSE/$name" | cut -f1), python $(basename "$pyroot")"
 }

@@ -694,7 +694,7 @@ bash features/prompt-triggers/install.sh --uninstall
 
 ### 25. Wheelhouse — rebuild the venvs with no network (optional)
 
-A wheelhouse keeps the files you need to rebuild a Python environment offline. A rebuild normally needs PyPI, GitHub, and the uv cache. For `.venv` and `.venv-memweave`, `scripts/wheelhouse.sh` saves the exact package versions, the Python interpreter, and a wheel for each package. A wheel is a ready-to-install Python package file. The script builds wheels for Git dependencies locally. It saves the copies in `state/wheelhouse/` (ignored by Git) and keeps the previous build as `<venv>.old`.
+A wheelhouse keeps the files you need to rebuild a Python environment offline. A rebuild normally needs PyPI, GitHub, and the uv cache. For `.venv` and `.venv-memweave`, `scripts/wheelhouse.sh` saves the exact package versions, the Python interpreter, and a wheel for each package. A wheel is a ready-to-install Python package file. The script builds wheels for Git dependencies locally. It saves the copies in `state/wheelhouse/` (ignored by Git) and keeps the previous build as `<venv>.old`. An older copy that has rebuilt its environment offline stays until a newer one has done so too.
 
 ```bash
 just wheelhouse build                   # refresh the copies

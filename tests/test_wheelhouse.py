@@ -27,7 +27,7 @@ while [ $# -gt 0 ]; do case "$1" in -czf) : > "$2" ;; esac; shift; done
 """
 
 
-def _build(tmp_path: Path, **answer: str) -> tuple[subprocess.CompletedProcess[str], Path]:
+def _build(tmp_path: Path, proven: tuple[str, ...] = (), **answer: str) -> tuple[subprocess.CompletedProcess[str], Path]:
     root = tmp_path / "root"
     python = tmp_path / "cpython-3.11-test" / "bin" / "python3"
     python.parent.mkdir(parents=True)
@@ -39,6 +39,8 @@ def _build(tmp_path: Path, **answer: str) -> tuple[subprocess.CompletedProcess[s
     for name, text in ((".venv", "good"), (".venv.old", "older")):
         (house / name).mkdir(parents=True)
         (house / name / "built-at").write_text(text)
+    for name in proven:
+        (house / name / "verified-at").write_text("then")
     fakes = tmp_path / "fakes"
     fakes.mkdir()
     for name, text in (("uv", FAKE_UV), ("uvx", FAKE_UVX), ("tar", FAKE_TAR)):
@@ -129,3 +131,17 @@ def test_a_good_build_replaces_the_copies_and_keeps_the_previous(tmp_path: Path)
     assert res.returncode == 0, res.stdout + res.stderr
     assert sorted(w.name for w in (house / ".venv" / "wheels").iterdir()) == ["alpha.whl", "beta.whl"]
     assert (house / ".venv.old" / "built-at").read_text() == "good"
+
+
+@pytest.mark.parametrize(("proven", "kept"), [
+    ((".venv.old",), "older"),          # the newer copy never rebuilt the venv
+    ((".venv", ".venv.old"), "good"),
+    ((".venv",), "good"),
+    ((), "good"),
+])
+def test_the_last_proven_copy_is_not_given_up_for_an_unproven_one(tmp_path: Path, proven: tuple[str, ...], kept: str) -> None:
+    res, house = _build(tmp_path, proven=proven)
+    assert res.returncode == 0, res.stdout + res.stderr
+    assert (house / ".venv.old" / "built-at").read_text() == kept
+    assert (house / ".venv" / "built-at").read_text() not in ("good", "older")
+    assert not (house / ".venv" / "verified-at").exists()
