@@ -51,6 +51,21 @@ def test_an_unfinished_or_failed_run_does_not_pass(tmp_path, container, said):
     assert not (tmp_path / "root/state/clean-install-gate.json").exists(), "the old pass must not outlive a failed run"
 
 
+def test_it_runs_at_low_priority_inside_the_container_too(tmp_path):
+    """On 2027-01-02 two of these made a spoken alert time out. Each half of the script says at what priority it runs."""
+    res = _gate(tmp_path, "nice >&2; exit 1")
+    assert "before install.sh finished" in res.stdout
+    log = (tmp_path / "root/state/clean-install-gate.log").read_text()
+    assert int(log.split()[-1]) >= 10, log
+    bin_dir = tmp_path / "bin"
+    (bin_dir / "apt-get").write_text("#!/bin/sh\nnice\nexit 1\n")   # the first thing --inside starts; it ends there
+    (bin_dir / "apt-get").chmod(0o755)
+    script = (REPO / "scripts/clean-install-gate.sh").read_text().replace("-qq >/dev/null", "-qq", 1)
+    res = subprocess.run(["bash", "-c", script, "gate", "--inside"], capture_output=True, text=True, timeout=60,
+                         env={"PATH": f"{bin_dir}:{os.environ['PATH']}", "HOME": str(tmp_path)})
+    assert int(res.stdout.split()[0]) >= 10, res.stdout + res.stderr
+
+
 def test_a_finished_run_without_failures_passes(tmp_path):
     res = _gate(tmp_path, f"{RESULT}; echo > \"$gate\"/fails")
     assert res.returncode == 0, res.stdout + res.stderr
