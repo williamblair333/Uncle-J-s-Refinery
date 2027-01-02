@@ -4,6 +4,7 @@ and key."""
 import json
 import os
 import pty
+import shlex
 import signal
 import subprocess
 import sys
@@ -69,7 +70,8 @@ def posted(house):
 def test_one_touch_approves_all_and_the_bot_accepts_each(house, tmp_path):
     said = house.run().stdout
     for words in ("Waiting for your touch: 2", "1. bill/autark #42: Better docs", "2. bill/spore #7: Second change",
-                  "Why: it was unclear.", HEAD[:12], THIRD[:12], "/bill/spore/pulls/7/files", "just approvals --touch"):
+                  "Why: it was unclear.", HEAD[:12], THIRD[:12], "/bill/spore/pulls/7/files",
+                  f"\n  just -f {shlex.quote(str(ROOT / 'justfile'))} approvals --touch\n"):
         assert words in said
     assert "ONCE" not in said and not house.gitea.posted
     done = house.run("--touch")
@@ -91,7 +93,8 @@ def test_without_a_list_nothing_is_asked(house):
             house.list.parent.mkdir(exist_ok=True)
             house.list.write_text(text)
         done = house.run("--touch")
-        assert done.returncode == 1 and "Run this first" in done.stdout and "ONCE" not in done.stdout
+        assert done.returncode == 1 and "There is no list to approve" in done.stdout and "ONCE" not in done.stdout
+        assert f"\n  just -f {shlex.quote(str(ROOT / 'justfile'))} approvals\n" in done.stdout
 
 
 def test_only_what_he_saw_is_approved(house):

@@ -9,6 +9,7 @@ Only what he saw on the last list is approved, at the commit he saw. The keys, t
 import argparse
 import json
 import os
+import shlex
 import sys
 import tempfile
 import textwrap
@@ -23,6 +24,8 @@ REPOS = Path(os.getenv("QF_MERGE_REPOS") or Path(__file__).resolve().parents[2] 
 SEEN = Path(os.getenv("REGENT_LIST") or Path.home() / ".local/state/regent/list.json")
 MAX_ROWS = 20   # as in regent.py: more don't fit one signed comment
 VERSION = "1.0"
+# The whole command: a bare `just approvals` works only inside this repo, and he reads the hint anywhere.
+COMMAND = f"just -f {shlex.quote(str(Path(__file__).resolve().parents[2] / 'justfile'))} approvals"
 
 
 def governed():
@@ -126,8 +129,8 @@ def show_list(found, unread):
     if unread:
         print("NOT LOOKED AT, because the desk couldn't read them:\n  " + "\n  ".join(unread) + "\n")
     if ready and mine:
-        print("Read them on their pages. Then one touch approves all of them:\n\n  just approvals --touch\n\n"
-              "To leave some out, give their numbers: just approvals --touch --skip 2,3")
+        print(f"Read them on their pages. Then one touch approves all of them:\n\n  {COMMAND} --touch\n\n"
+              "To leave some out, give their numbers at the end: --skip 2,3")
     elif ready:
         print("Only a list seen in a terminal can be approved: run it there.")
     return 0
@@ -140,7 +143,8 @@ def seen():
     except (OSError, ValueError, TypeError):
         rows = []
     if not rows:
-        raise approve.Stop("There is no list to approve. Run this first and read what it shows:\n\n  just approvals")
+        raise approve.Stop("There is no list to approve, or nothing on your last list waited for a touch.\n"
+                           f"For a new list, run this and read what it shows:\n\n  {COMMAND}")
     return rows
 
 
@@ -176,7 +180,7 @@ def touch_all(rows, skip, sign, dry_run):
     print()
     take = choose(rows, found, skip)
     if not take:
-        raise approve.Stop("Nothing is left to approve. For a new list: just approvals")
+        raise approve.Stop("Nothing is left to approve. For a new list:\n\n  " + COMMAND)
     if dry_run:
         print(f"Dry run: here your key would blink once for {len(take)}. Nothing was approved.")
         return 0
@@ -226,7 +230,7 @@ def main(argv=None):
         print(why)
         return 1
     except (KeyboardInterrupt, EOFError):
-        print("\nStopped. To see what is approved: just approvals")
+        print(f"\nStopped. To see what is approved:\n\n  {COMMAND}")
         return 1
     except OSError as error:
         print(f"It didn't work ({type(error).__name__}: {error.strerror}). See docs/regent.md, The desk.")
