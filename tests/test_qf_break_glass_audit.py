@@ -154,6 +154,17 @@ def test_failed_alert_leaves_merge_unseen_and_retries(tmp_path):
     assert SEEN_KEY in seen(tmp_path)
 
 
+def test_a_lock_file_that_cannot_be_opened_alerts(tmp_path):
+    env = make(tmp_path)
+    assert run(tmp_path, env).returncode == 0
+    (tmp_path / "alerts").unlink()
+    lock, = tmp_path.rglob("break-glass-audit.lock")
+    lock.unlink()
+    lock.mkdir()
+    assert run(tmp_path, env).returncode == 1
+    assert "can't open the lock file" in alerts(tmp_path)[0]
+
+
 def test_seed_marks_merge_seen_without_alerting(tmp_path):
     env = make(tmp_path)
     r = run(tmp_path, env, "--seed")

@@ -59,7 +59,7 @@ fail() {
 
 mkdir -p "$STATE" || fail "can't create $STATE"
 touch "$SEEN" || fail "can't write $SEEN"
-exec 9>"$STATE/break-glass-audit.lock"
+{ exec 9>"$STATE/break-glass-audit.lock"; } 2>/dev/null || fail "can't open the lock file in $STATE"
 flock -n 9 || { echo "$(ts) another run holds the lock; exiting"; exit 0; }
 
 if [ -z "${GITEA_TOKEN:-}" ]; then

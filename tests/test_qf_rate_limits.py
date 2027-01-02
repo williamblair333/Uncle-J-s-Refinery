@@ -184,6 +184,22 @@ def test_alert_failure_leaves_no_marker(sandbox):
     assert (state / "qf-rate-limits/latest.json").exists()
 
 
+def test_a_warning_beside_sent_is_still_sent(sandbox):
+    state, _, env = sandbox
+    _, alert_env = fake_alert((state.parent, None, None), status="a warning\nSENT")
+    env["QF_RL_ALERT"] = alert_env["QF_DIGEST_ALERT"]
+    delegate(state, "agy", 0, 5, error="status ERROR")
+    assert run(sandbox).returncode == 0
+    assert (state / "qf-rate-limits-sent.txt").exists()
+
+
+def test_a_run_that_cannot_write_alerts(sandbox):
+    state, calls, _ = sandbox
+    (state / "qf-rate-limits").write_text("a file where the folder belongs")
+    assert run(sandbox).returncode == 1
+    assert json.loads(calls.read_text()) == ["QF rate limits FAILED: FileExistsError"]
+
+
 def test_recovered_streak_does_not_page(sandbox):
     """2026-11-29: 16 status ERRORs in a row, then agy recovered. Six days later that needs no action."""
     state, calls, _ = sandbox

@@ -564,7 +564,7 @@ def build_digest(root, home, monday, week, digest_path):
     for path in paths:
         # Archives get their file named, so old unparsed lines aren't read as this week's.
         label = "Hook blocks" if path == hook_path else f"Hook blocks archive {path.name}"
-        for ts, status, guard in read_feed(path, parse_hook, label, notes):
+        for ts, status, guard in read_feed(path, parse_hook, label, notes, archive=path != hook_path):
             if status == "BLOCKED":
                 if start <= ts < end:
                     current[guard] += 1
@@ -691,6 +691,7 @@ def call_alert(root, home, alert, message):
     return subprocess.run(
         [alert, message], cwd=root, env=dict(os.environ, HOME=str(home)),
         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace",
+        timeout=300,  # the caller holds a lock that the next run waits for
     )
 
 
@@ -719,7 +720,7 @@ def send_digest(root, home, out_dir, week, summary, force):
         result = call_alert(root, home, alert, summary)
         message = result.stdout.strip()
         print(message or f"FAIL alert exited {result.returncode}")
-        if result.returncode or message != "SENT":
+        if result.returncode or "SENT" not in message.splitlines():  # a warning beside it isn't a failed send
             return 1
         with marker.open("a", encoding="utf-8") as file:
             file.write(week + "\n")

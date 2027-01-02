@@ -106,6 +106,36 @@ def test_only_a_rebuild_with_every_package_proves_a_copy(tmp_path: Path, freeze:
     assert not proven or "older" not in (copy / "verified-at").read_text()
 
 
+def test_a_damaged_interpreter_archive_proves_nothing(tmp_path: Path) -> None:
+    copy, fakes, scratch = tmp_path / "house" / ".venv", tmp_path / "fakes", tmp_path / "tmp"
+    for folder in (copy / "wheels", fakes, scratch):
+        folder.mkdir(parents=True)
+    (copy / "wheels" / "alpha.whl").write_text("")
+    for name, text in (("built-at", "now"), ("python-name", "cpython-3.11-test"), ("requirements.txt", "alpha==1\n")):
+        (copy / name).write_text(text)
+    # tar leaves a python3 behind and then fails, as it does on an archive that is cut off.
+    tar = '#!/bin/sh\nmkdir -p "$2/cpython-3.11-test/bin"; : > "$2/cpython-3.11-test/bin/python3"; exit 2\n'
+    for name, text in (("uv", '#!/bin/sh\n[ "$1 $2" != "pip freeze" ] || echo alpha==1\n'), ("tar", tar)):
+        (fakes / name).write_text(text)
+        (fakes / name).chmod(0o755)
+    env = {"PATH": f"{fakes}:{os.environ['PATH']}", "HOME": str(tmp_path), "REFINERY_ROOT": str(tmp_path),
+           "WHEELHOUSE_DIR": str(tmp_path / "house"), "TMPDIR": str(scratch), "WHEELHOUSE_PYTHON_DIR": str(tmp_path / "pythons")}
+    script = str(REPO / "scripts/wheelhouse.sh")
+    res = subprocess.run(["bash", script, "verify", ".venv"], capture_output=True, text=True, timeout=60, env=env)
+    assert res.returncode == 1 and not (copy / "verified-at").exists(), res.stdout + res.stderr
+    res = subprocess.run(["bash", script, "restore", ".venv", str(tmp_path / "new")], capture_output=True, text=True, timeout=60, env=env)
+    assert res.returncode != 0 and not (tmp_path / "pythons/cpython-3.11-test").exists(), res.stdout + res.stderr
+
+
+def test_the_weekly_job_verifies_also_when_one_build_failed(tmp_path: Path) -> None:
+    (tmp_path / "house").mkdir()
+    res = subprocess.run(["bash", str(REPO / "scripts/wheelhouse.sh"), "cron"], capture_output=True, text=True, timeout=60,
+                         env={"PATH": os.environ["PATH"], "HOME": str(tmp_path), "REFINERY_ROOT": str(tmp_path),
+                              "WHEELHOUSE_DIR": str(tmp_path / "house")})
+    assert res.returncode == 1
+    assert "FAIL .venv: no venv" in res.stdout and "FAIL verify .venv:" in res.stdout, res.stdout + res.stderr
+
+
 @pytest.mark.parametrize(("files", "said"), [
     ({}, "warn no offline copy"),
     ({"built-at": 0}, "warn offline copy of .venv is built but not proven"),

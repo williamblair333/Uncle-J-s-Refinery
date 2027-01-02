@@ -627,6 +627,26 @@ def test_new_finding_alerts_once_then_persists(audit, gitea):
     assert second.startswith("QF drift audit: DRIFT persists: 1 finding(s)")
 
 
+def test_a_finding_that_was_not_delivered_is_named_again(audit, gitea):
+    audit.seed()
+    audit.rules["spore"][0]["enable_status_check"] = False
+    works = audit.env["QF_DRIFT_ALERT"]
+    audit.env["QF_DRIFT_ALERT"] = "false"
+    assert audit.run(wrapper=True).returncode == 1
+    audit.env["QF_DRIFT_ALERT"] = works
+    assert audit.run(wrapper=True).returncode == 1
+    told, = read_alerts(audit)
+    assert told.startswith("QF drift audit: spore main: changed keys:")
+
+
+@pytest.mark.parametrize("code", [1, 2, 137])
+def test_an_audit_that_dies_without_an_answer_alerts(audit, gitea, code):
+    (audit.root / "scripts/qf_drift_audit.py").write_text(f"raise SystemExit({code})\n")
+    assert audit.run(wrapper=True).returncode == 1
+    told, = read_alerts(audit)
+    assert f"exit code {code} and no answer" in told
+
+
 def test_only_the_new_finding_alerts(audit, gitea):
     audit.seed()
     audit.rules["spore"][0]["enable_status_check"] = False

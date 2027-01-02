@@ -48,6 +48,13 @@ def test_malformed_token_returns_nonzero(tmp_path):
     assert _run(tmp_path, 0, token="not a token") != 0
 
 
+def test_polling_without_keys_is_an_error_not_the_end_of_the_caller():
+    env = {k: v for k, v in os.environ.items() if not k.startswith("TELEGRAM_")}
+    script = f'set -u; source "{ROOT}/lib/notify.sh"; notify_poll_reply 1 || echo "the caller goes on"'
+    r = subprocess.run(["bash", "-c", script], env=env, capture_output=True, text=True)
+    assert r.stdout == "the caller goes on\n" and "TELEGRAM_BOT_TOKEN is not set" in r.stderr
+
+
 def test_failure_does_not_fail_session_notify_stop_hook(tmp_path):
     fakebin = tmp_path / "bin"
     fakebin.mkdir()

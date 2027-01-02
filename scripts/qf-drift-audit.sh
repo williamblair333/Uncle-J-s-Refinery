@@ -61,7 +61,7 @@ alert() {
   summary=$(head -n 5 <<<"$1")
   summary=${summary:0:$((1000 - ${#prefix} - ${#suffix}))}
   (unset GITEA_TOKEN; "${ALERT[@]}" "$prefix$summary$suffix") >/dev/null 2>&1 ||
-    echo "QF drift audit: alert delivery failed: $summary" >&2
+    { echo "QF drift audit: alert delivery failed: $summary" >&2; return 1; }
 }
 
 fail() {
@@ -104,6 +104,10 @@ export GITEA_TOKEN
 report=$(QF_DRIFT_WRAPPER=1 python3 -E -s "$ROOT/scripts/qf_drift_audit.py" "$@")
 rc=$?
 if [[ -n "$report" ]]; then show_report "$report"; fi
+# 0, 1 and 3 are the audit's own answers. Anything else, or findings without a word, means it died.
+if (( rc != 0 && rc != 1 && rc != 3 )) || { (( rc == 1 )) && [[ -z "$report" ]]; }; then
+  fail "the audit ended with exit code $rc and no answer"
+fi
 if (( rc == 3 )); then
   alert "FAIL: $report"
   exit 1
@@ -117,7 +121,9 @@ if (( rc == 1 && $# == 0 )); then
     total=$(wc -l <<<"$new")
     first=${new%%$'\n'*}
     first=${first#NEW: }
-    if (( total == 1 )); then alert "$first"; else alert "$total new findings. The first: $first"; fi
+    (( total == 1 )) || first="$total new findings. The first: $first"
+    # Not delivered: forget that these were told, so the next run names them again and not only "DRIFT persists".
+    alert "$first" || rm -f "$STATE/alerted-findings.txt"
   else
     alert "$report"
   fi

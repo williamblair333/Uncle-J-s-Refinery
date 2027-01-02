@@ -36,6 +36,7 @@ notify_poll_reply() {
   local message_id=$1
   case "${NOTIFY_CHANNEL:-telegram}" in
     telegram)
+      _notify_have_telegram_keys || return 1
       source "$_NOTIFY_LIB_DIR/notify-telegram.sh"
       _tg_poll_reply "$message_id"
       ;;
