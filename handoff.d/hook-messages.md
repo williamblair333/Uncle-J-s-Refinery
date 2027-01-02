@@ -1,4 +1,4 @@
-## 2027-01-02: two small hook repairs, both reported by another session
+## 2027-01-02: the pre-mortem refusal names the session id
 
-- `alternatives_gate.py` fills in variables that the same command set earlier. A variable counts only when nothing else in the command could have set it; one from an earlier call, `$(...)`, `read`, a loop or a sourced file stays unknown, so that clone is still refused.
 - `surface-write-guard.sh` adds the session id to its refusal when the id is plain text.
+- Tried and dropped: letting the download gate read variables (`W=/folder; git clone $W copy`). Two review rounds each found ordinary commands that got a foreign download through, because only a real shell knows what a variable holds. The gate still refuses a variable; write the folder out in full.

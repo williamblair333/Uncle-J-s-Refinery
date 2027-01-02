@@ -130,63 +130,9 @@ def test_scans_expire_after_14_days(state):
     ("cat >> notes.md <<'EOF'\n- `echo ALT_SCAN_SKIP=x; git clone …`\nEOF\necho done", []),
     ('echo "a; git clone https://github.com/a/b"', []),
     ("cd /tmp\ngit clone https://github.com/a/b", ["https://github.com/a/b"]),
-    # 2027-01-02 live false deny: the folder stood in a variable set earlier in the command
-    ("W=/opt/proj/x; git clone -q $W /tmp/y", []),
-    ('export W="/opt/proj/x"\ngit clone -q "${W}/.git" /tmp/y', []),
-    ("A=/opt; W=$A/x && git clone $W y", []),
-    ("git clone $HOME/x y", []),
-    ("U=https://gitea.home.arpa/bill/x; git clone $U", []),
-    ("U=https://github.com/a/b; git clone $U", ["https://github.com/a/b"]),
-    ("R=a/b; git clone https://github.com/$R.git", ["https://github.com/a/b.git"]),
-    ("W=/x; W=https://github.com/a/b; git clone $W", ["https://github.com/a/b"]),
-    ("W=https://github.com/a/b; W=/x; git clone $W", ["https://github.com/a/b"]),
-    ("W=/x; W=$(cat url); git clone $W", ["$W"]),
-    ("W=/x; W=`cat url`; git clone $W", ["$W"]),
-    ("W=/x; W=`cat`; git clone $W", ["$W"]),
-    ("W=/x git clone $W", ["$W"]),           # the shell fills in $W before it sets W
-    ("git clone $W; W=/x", ["$W"]),
-    ("W=/x; bash -c 'git clone https://github.com/a/b'", ["https://github.com/a/b"]),
 ])
 def test_targets(command, expected):
     assert gate.targets(command) == expected
-
-
-@pytest.mark.parametrize("command", [
-    "W=/x; if true; then W=https://github.com/a/b; fi; git clone $W",
-    "W=/x; { W=https://github.com/a/b; }; git clone $W",
-    "W=/x; time W=https://github.com/a/b; git clone $W",
-    "W=/x; ! W=https://github.com/a/b; git clone $W",
-    "W=/x; f() { W=https://github.com/a/b; }; f; git clone $W",
-    "W=/x; W+=https://github.com/a/b; git clone $W",
-    "W=/x; W[0]=https://github.com/a/b; git clone $W",
-    "W=/x; typeset W=https://github.com/a/b; git clone $W",
-    "W=/x; declare -g W=https://github.com/a/b; git clone $W",
-    "W=/x; declare -n R=W; R=https://github.com/a/b; git clone $W",
-    "W=/x; read W < url; git clone $W",
-    "W=/x; cat url | while read -r W; do :; done; git clone $W",
-    "W=/x; for W in https://github.com/a/b; do :; done; git clone $W",
-    "W=/x; mapfile W < url; git clone $W",
-    "W=/x; printf -v W %s https://github.com/a/b; git clone $W",
-    "W=/x; eval \"$X\"; git clone $W",
-    "W=/x; source url.sh; git clone $W",
-    "W=/x; . ./url.sh; git clone $W",
-    "W=/x\n. ./url.sh\ngit clone $W",
-    "W=/x; unset W; git clone $W",
-    "W=/x; cd /y && . url.sh && git clone $W",
-    "W=/x; bash -c 'W=https://github.com/a/b; git clone $W'",
-    "HOME=https://github.com/a; git clone $HOME/b",
-])
-def test_a_variable_that_something_else_may_have_set_is_refused(command):
-    """Worker's review of #1120: each of these passed because only the first, local value was known."""
-    assert gate.targets(command)
-
-
-@pytest.mark.parametrize("command", [
-    "W=/opt/x; S=$(mktemp -d /tmp/s.XXXX); git clone -q $W $S/r; cp $W/README.md $S/r/",
-    "K=/opt/y; ls $K; cd /tmp && rm -rf t && git clone -q $K/t.git t",
-])
-def test_the_reported_local_clones_pass(command):
-    assert gate.targets(command) == []
 
 
 def test_skip_only_counts_as_a_leading_assignment(state):
