@@ -151,6 +151,44 @@ def test_targets(command, expected):
     assert gate.targets(command) == expected
 
 
+@pytest.mark.parametrize("command", [
+    "W=/x; if true; then W=https://github.com/a/b; fi; git clone $W",
+    "W=/x; { W=https://github.com/a/b; }; git clone $W",
+    "W=/x; time W=https://github.com/a/b; git clone $W",
+    "W=/x; ! W=https://github.com/a/b; git clone $W",
+    "W=/x; f() { W=https://github.com/a/b; }; f; git clone $W",
+    "W=/x; W+=https://github.com/a/b; git clone $W",
+    "W=/x; W[0]=https://github.com/a/b; git clone $W",
+    "W=/x; typeset W=https://github.com/a/b; git clone $W",
+    "W=/x; declare -g W=https://github.com/a/b; git clone $W",
+    "W=/x; declare -n R=W; R=https://github.com/a/b; git clone $W",
+    "W=/x; read W < url; git clone $W",
+    "W=/x; cat url | while read -r W; do :; done; git clone $W",
+    "W=/x; for W in https://github.com/a/b; do :; done; git clone $W",
+    "W=/x; mapfile W < url; git clone $W",
+    "W=/x; printf -v W %s https://github.com/a/b; git clone $W",
+    "W=/x; eval \"$X\"; git clone $W",
+    "W=/x; source url.sh; git clone $W",
+    "W=/x; . ./url.sh; git clone $W",
+    "W=/x\n. ./url.sh\ngit clone $W",
+    "W=/x; unset W; git clone $W",
+    "W=/x; cd /y && . url.sh && git clone $W",
+    "W=/x; bash -c 'W=https://github.com/a/b; git clone $W'",
+    "HOME=https://github.com/a; git clone $HOME/b",
+])
+def test_a_variable_that_something_else_may_have_set_is_refused(command):
+    """Worker's review of #1120: each of these passed because only the first, local value was known."""
+    assert gate.targets(command)
+
+
+@pytest.mark.parametrize("command", [
+    "W=/opt/x; S=$(mktemp -d /tmp/s.XXXX); git clone -q $W $S/r; cp $W/README.md $S/r/",
+    "K=/opt/y; ls $K; cd /tmp && rm -rf t && git clone -q $K/t.git t",
+])
+def test_the_reported_local_clones_pass(command):
+    assert gate.targets(command) == []
+
+
 def test_skip_only_counts_as_a_leading_assignment(state):
     tmp, _ = state
     env = {"ALT_SCAN_STATE": str(tmp / "state")}

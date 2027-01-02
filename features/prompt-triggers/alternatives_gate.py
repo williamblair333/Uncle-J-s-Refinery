@@ -125,12 +125,23 @@ def segments(command: str) -> list[list[str]]:
 
 ASSIGNMENT = re.compile(r"([A-Za-z_]\w*)=(.*)", re.S)
 VARIABLE = re.compile(r"\$(?:\{(\w+)\}|(\w+))")
+# Each of these can set a variable without a `NAME=` we could count; with one of them no variable is known.
+SETS_UNSEEN = re.compile(r"(?<![\w./-])(?:read|mapfile|readarray|getopts|eval|source|unset|select|for|printf\s+-v)(?![\w./])"
+                         r"|\b(?:declare|typeset|local|export|readonly)\s+[-+]"
+                         r"|(?:^|[;&|({]|\b(?:then|do|else))\s*\.\s", re.M)
 
 
-def _expand(word: str, known: dict[str, list[str]]) -> str:
-    """The word with the variables this command set itself. Of several values the one that needs a scan wins."""
+def _expand(word: str, known: dict[str, list[str]], text: str) -> str:
+    """The word with the variables this command set itself. Of several values the one that needs a scan wins.
+
+    A variable that anything else in the command may have set stays `$NAME`, which is refused (worker's review of
+    #1120: `W=/x; if true; then W=https://...; fi; git clone $W` passed)."""
     def value(m: re.Match) -> str:
-        values = known.get(m.group(1) or m.group(2)) or [m.group(0)]
+        name = m.group(1) or m.group(2)
+        values = known.get(name, [])
+        set_in_text = len(re.findall(rf"(?<!\w){name}(?:\+?=|\[)", text))
+        if not values or set_in_text > len(values) - (name == "HOME"):
+            return m.group(0)
         return next((v for v in values if not LOCAL_SOURCE.match(v) and host(v) not in OWN_HOSTS), values[-1])
     return VARIABLE.sub(value, word)
 
@@ -150,9 +161,11 @@ def _remember(words: list[str], known: dict[str, list[str]]) -> None:
 
 def targets_with_skip(command: str, depth: int = 0) -> list[tuple[str, str | None]]:
     out = [(m.group(1), None) for m in PIPE_SH.finditer(HEREDOC.sub("\n", command))]
-    known = {"HOME": [os.path.expanduser("~")]}
+    text = HEREDOC.sub("\n", command)
+    known = {} if SETS_UNSEEN.search(text) else {"HOME": [os.path.expanduser("~")]}
+    readable = bool(known)
     for words in segments(command):
-        words = [_expand(w, known) for w in words]
+        words = [_expand(w, known if readable else {}, text) for w in words]
         _remember(words, known)
         out += _segment_targets(words, depth)
     return [(t, s) for t, s in out if host(t) not in OWN_HOSTS]
