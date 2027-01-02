@@ -5,3 +5,5 @@
 - `scripts/wheelhouse.sh`: a failed `verify` removes `verified-at`; the copy stays.
 - `install.sh`: the PyPI answer goes to a file. A test refuses `again ... |`.
 - Known and left: `git clone --depth 1 >log URL` still passes the alternatives gate.
+- `tests/test_qf_approver_bot.py` passed all 26 tests and then crashed (exit 134) in 2 of 6 runs: a thread of its stand-in server still printed an error while Python ended. Closing that server now waits for its threads.
+- Its stop test failed once in 12 runs: a stop signal in the instant a request connects makes Python's socketserver close the connection without an answer. `client.py` refuses an empty answer and the log has the denial, so only the test waits now.
