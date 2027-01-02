@@ -49,7 +49,7 @@ def setup(tmp_path):
     def heads():
         return sorted(line.split("\t")[1] for line in
                       git(github, "for-each-ref", "--format=%(objectname)\t%(refname)").splitlines())
-    return type("S", (), dict(gitea=gitea, github=github, work=work, host=host, run=run, heads=heads,
+    return type("S", (), dict(gitea=gitea, github=github, work=work, host=host, run=run, heads=heads, env=env,
                               alerts=alerts, log=host / "state/public-mirror.log"))
 
 
@@ -63,6 +63,32 @@ def test_pushes_main_and_tags_only(setup):
     assert result.returncode == 0, result.stdout + result.stderr
     assert setup.heads() == ["refs/heads/main", "refs/tags/v1"]
     assert git(setup.github, "rev-parse", "main") == git(setup.gitea, "rev-parse", "main")
+
+
+def test_a_tag_outside_main_or_only_here_stays_private(setup):
+    git(setup.work, "checkout", "-qb", "qf/secret-branch")
+    secret = commit(setup.work, "b")
+    git(setup.work, "tag", "on-the-branch")
+    git(setup.work, "push", "-q", "origin", "on-the-branch")
+    git(setup.host, "tag", "only-here")
+    checked = setup.run("--check")
+    assert "not pushed, their commits aren't in main: on-the-branch" in checked.stdout, checked.stdout + checked.stderr
+    result = setup.run()
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert setup.heads() == ["refs/heads/main"]
+    assert subprocess.run(["git", "-C", str(setup.github), "cat-file", "-e", secret], capture_output=True).returncode != 0
+
+
+def test_the_time_limit_is_told(setup):
+    bin_dir = setup.host.parent / "bin"
+    bin_dir.mkdir()
+    (bin_dir / "git").write_text(f'#!/bin/sh\ncase "$*" in *"ls-remote --heads"*) sleep 2 ;; esac\nexec {shutil.which("git")} "$@"\n')
+    (bin_dir / "git").chmod(0o755)
+    result = subprocess.run(["timeout", "1", "bash", str(setup.host / "scripts/public_mirror_push.sh")],
+                            env={**setup.env, "PATH": f"{bin_dir}:{os.environ['PATH']}"}, capture_output=True, text=True, timeout=60)
+    assert result.returncode == 124
+    assert "stopped by its time limit" in setup.alerts.read_text()
+    assert setup.heads() == []
 
 
 def test_fast_forward_and_idempotent(setup):

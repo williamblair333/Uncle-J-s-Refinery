@@ -54,7 +54,8 @@ build_one() {
   # pip runs on the venv's own interpreter, so the wheels it builds match that Python.
   # --no-deps: the freeze is already the complete set, and copies must match what is
   # installed even where the live venv's pins conflict (as .venv's protobuf does).
-  if ! uvx --quiet --python "$(readlink -f "$venv/bin/python")" pip wheel --quiet --no-deps \
+  # An hour: a stalled download would hold the lock, and every later week would skip.
+  if ! timeout -k 30 3600 uvx --quiet --python "$(readlink -f "$venv/bin/python")" pip wheel --quiet --no-deps \
        --disable-pip-version-check -r "$new/requirements.txt" -w "$new/wheels" \
        > "$new/pip.log" 2>&1; then
     log "FAIL $name: pip wheel failed (see $new/pip.log)"; return 1
@@ -86,9 +87,12 @@ restore_one() {  # restore <name> <dest>: offline, from the copies only
   pyname="$(cat "$src/python-name")"
   pydir="${WHEELHOUSE_PYTHON_DIR:-$(uv python dir)}"
   if [ ! -x "$pydir/$pyname/bin/python3" ]; then
-    mkdir -p "$pydir"; tar -C "$pydir" -xzf "$src/python.tar.gz"
+    # `|| return 1`: verify_one calls this inside an `if`, where set -e does nothing. Half an interpreter must go, or
+    # the next restore takes it for a whole one.
+    mkdir -p "$pydir"
+    tar -C "$pydir" -xzf "$src/python.tar.gz" || { rm -rf "${pydir:?}/${pyname:?}"; return 1; }
   fi
-  uv venv --quiet --offline --python "$pydir/$pyname/bin/python3" "$dest"
+  uv venv --quiet --offline --python "$pydir/$pyname/bin/python3" "$dest" || return 1
   uv pip install --quiet --offline --no-index --no-deps --python "$dest/bin/python" \
     "$src"/wheels/*.whl
 }
@@ -130,7 +134,9 @@ case "$cmd" in
       printf 'switched off by state/disabled-features (%s)\n' "uncle-j-wheelhouse"
       exit 0
     fi
-    bash "$0" build && bash "$0" verify ;;
+    # Also verify when one venv didn't build: the other's new copy has no proof yet.
+    rc=0; bash "$0" build || rc=1; bash "$0" verify || rc=1
+    exit $rc ;;
   restore)
     [ $# -eq 2 ] || { echo "usage: $0 restore <venv> <dest>" >&2; exit 2; }
     restore_one "$1" "$2" && log "OK restore $1 -> $2" ;;

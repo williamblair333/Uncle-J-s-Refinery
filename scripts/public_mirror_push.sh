@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# Push only main and tags to the public GitHub mirror (QF q87). Replaces Gitea's push mirror, which pushes
+# Push only main and its tags to the public GitHub mirror (QF q87). Replaces Gitea's push mirror, which pushes
 # every branch (--mirror) and can't filter. Pushes Gitea's main (origin/main after a fetch), fast-forward only:
 # never --force, never a delete, never another branch. A GitHub main that isn't an ancestor of ours is
-# refused with a log line and an alert. Pushes over HTTPS to the first address in config/qf-public-mirrors.txt
+# refused with a log line and an alert. A tag goes only if Gitea has it and its commit is in main: a tag on a branch would
+# publish that branch. Pushes over HTTPS to the first address in config/qf-public-mirrors.txt
 # with gh as the credential helper for that one git command (`gh auth git-credential`): it needs bill's gh login
 # (~/.config/gh, repo scope). Global git config and the `github` remote are untouched. Never a CI secret.
 #
@@ -76,9 +77,19 @@ mkdir -p "$ROOT/state"
 exec 9> "$ROOT/state/public-mirror.lock"
 flock -n 9 || { log "another public mirror push is running; skipped"; exit 0; }
 
+# The cron line and the post-merge hook end this script after a time limit. Say so, or the mirror stays behind unheard.
+trap 'log "FAIL stopped by the time limit"; alert "stopped by its time limit before it was done"; exit 1' TERM
+
 [[ -n "$REMOTE" ]] || { log "FAIL no public mirror address in config/qf-public-mirrors.txt"; alert "no public mirror address configured"; exit 1; }
 git_ fetch -q --tags origin main || { log "FAIL fetch origin main"; alert "fetch from Gitea failed"; exit 1; }
-local_main=$(git_ rev-parse --verify -q refs/remotes/origin/main) || { log "FAIL no origin/main"; exit 1; }
+local_main=$(git_ rev-parse --verify -q refs/remotes/origin/main) || { log "FAIL no origin/main"; alert "no origin/main after the fetch"; exit 1; }
+gitea_tags=$(git_ ls-remote --tags --refs origin) || { log "FAIL ls-remote --tags origin"; alert "can't list Gitea's tags"; exit 1; }
+main_tags=$(git_ tag --merged "$local_main") || { log "FAIL git tag --merged"; alert "can't list main's tags"; exit 1; }
+tags=() kept=()
+while IFS= read -r tag; do
+  [[ -n "$tag" ]] || continue
+  if grep -qxF -- "$tag" <<< "$main_tags"; then tags+=("refs/tags/$tag:refs/tags/$tag"); else kept+=("$tag"); fi
+done < <(sed 's,^[^[:space:]]*[[:space:]]*refs/tags/,,' <<< "$gitea_tags")
 remote_list=$(git_ "${CRED[@]}" ls-remote --heads "$REMOTE" refs/heads/main) \
   || { log "FAIL ls-remote $REMOTE"; alert "can't reach the public mirror"; exit 1; }
 remote_main=${remote_list%%[[:space:]]*}
@@ -98,7 +109,9 @@ fi
 if [[ "$mode" == --check ]]; then
   if auth_ok; then echo "push rights: yes"; else echo "push rights: NO (gh auth status; or a write deploy key)"; exit 1; fi
   if (( push_main )); then echo "would push main ${remote_main:0:12}..${local_main:0:12}"; else echo "main up to date"; fi
-  echo "would push tags (fast-forward only)"; exit 0
+  echo "would push ${#tags[@]} tag(s) (fast-forward only)"
+  (( ${#kept[@]} == 0 )) || echo "not pushed, their commits aren't in main: ${kept[*]}"
+  exit 0
 fi
 
 if (( push_main )); then
@@ -108,7 +121,7 @@ if (( push_main )); then
 else
   log "main up to date (${local_main:0:12})"
 fi
-if ! out=$(git_ "${CRED[@]}" push --porcelain "$REMOTE" 'refs/tags/*:refs/tags/*' 2>&1); then
+if (( ${#tags[@]} )) && ! out=$(git_ "${CRED[@]}" push --porcelain "$REMOTE" "${tags[@]}" 2>&1); then
   log "FAIL tag push: $(grep -c '^!' <<< "$out") rejected"
   alert "a tag push was rejected (a tag differs on GitHub); check by hand"
   exit 1

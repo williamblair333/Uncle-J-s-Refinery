@@ -187,7 +187,7 @@ def send(root, home, message):
     alert = os.environ.get("QF_RL_ALERT") or str(root / "scripts/qf-alert.sh")
     try:
         response = call_alert(root, home, alert, message)
-        sent = response.returncode == 0 and response.stdout.strip() == "SENT"
+        sent = response.returncode == 0 and "SENT" in response.stdout.splitlines()
     except (OSError, subprocess.SubprocessError):
         sent = False
     print("SENT" if sent else "FAIL alert")
@@ -273,8 +273,11 @@ def main(argv=None):
         print(message, file=sys.stderr)
         if not args.check:
             send(root, home, message)
-    except (OSError, ValueError, OverflowError, subprocess.SubprocessError):
-        print("QF rate limits FAILED", file=sys.stderr)
+    except (OSError, ValueError, OverflowError, subprocess.SubprocessError) as error:
+        message = f"QF rate limits FAILED: {type(error).__name__}"  # the type only: its text can hold a feed's content
+        print(message, file=sys.stderr)
+        if not (args.check or args.print_cron or args.install_cron):
+            send(root, home, message)
     return 1
 
 
