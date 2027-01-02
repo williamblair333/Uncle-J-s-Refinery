@@ -1855,8 +1855,10 @@ check_cron_catchup() {
 # ----- audits that stopped running: each alerts when it finds something, so silence looks like "all fine" -----
 # Each line: cron tag, off switch, the file its every finished run writes, days it may be old. A missed night is normal
 # (the machine was off); in the first hour after a boot the catch-up may still be at work, so it's only a warning then.
+# A .log here must start the line of every finished run with its date. Its change time says nothing: cron sends errors to
+# the same file, so a script that is gone or broken keeps it fresh. Just after a rotation the last run is in the archive.
 check_audit_runs() {
-    local jobs tag switch file days age_d up seen=0 late=0
+    local jobs tag switch file days age_d up last old seen=0 late=0
     jobs="$(crontab -l 2>/dev/null)"
     up="${HEALTHCHECK_UPTIME_S:-$(cut -d. -f1 /proc/uptime 2>/dev/null || echo 999999)}"   # the variable is for tests
     step "audits — the last run of each is recent"
@@ -1876,7 +1878,21 @@ check_audit_runs() {
             late=1
             continue
         fi
-        age_d=$(( ($(date +%s) - $(stat -c %Y "$file")) / 86400 ))
+        if [[ "$file" == *.log ]]; then
+            old="$(printf '%s\n' "$file".[0-9]*.gz | tail -n 1)"   # the newest archive, or the pattern itself
+            last="$( { [ ! -f "$old" ] || gzip -dc "$old" 2>/dev/null; cat "$file"; } \
+                | grep -aE '^[0-9]{4}-[0-9]{2}-[0-9]{2}[ T][0-9]{2}:[0-9]{2}:[0-9]{2}' \
+                | grep -avE '^[^ T]+[ T][^ ]+ another .*(lock|running)' | tail -n 1)"   # skipped, not finished
+            last="${last:+$(date -d "${last:0:19}" +%s 2>/dev/null)}"
+            if [ -z "$last" ]; then
+                warn "$tag has a cron line, but its log names no finished run ($file)"
+                late=1
+                continue
+            fi
+        else
+            last="$(stat -c %Y "$file")"
+        fi
+        age_d=$(( ($(date +%s) - last) / 86400 ))
         (( age_d > days )) || continue
         late=1
         if (( up < 3600 )); then
