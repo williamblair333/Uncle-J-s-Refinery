@@ -1852,6 +1852,50 @@ check_cron_catchup() {
     fi
 }
 
+# ----- audits that stopped running: each alerts when it finds something, so silence looks like "all fine" -----
+# Each line: cron tag, off switch, the file its every finished run writes, days it may be old. A missed night is normal
+# (the machine was off); in the first hour after a boot the catch-up may still be at work, so it's only a warning then.
+check_audit_runs() {
+    local jobs tag switch file days age_d up seen=0 late=0
+    jobs="$(crontab -l 2>/dev/null)"
+    up="${HEALTHCHECK_UPTIME_S:-$(cut -d. -f1 /proc/uptime 2>/dev/null || echo 999999)}"   # the variable is for tests
+    step "audits — the last run of each is recent"
+    while read -r tag switch file days; do
+        feature_disabled "$switch" && continue
+        file="$REPO_ROOT/state/$file"
+        if ! grep -qE "^[^#].*# $tag\$" <<< "$jobs"; then
+            [ -f "$file" ] || continue   # never set up on this host
+            warn "$tag ran on this host before, but has no cron line now"
+            hint "put it back with its script's --install-cron, or add '$switch' to state/disabled-features"
+            late=1
+            continue
+        fi
+        seen=$((seen + 1))
+        if [ ! -f "$file" ]; then
+            warn "$tag has a cron line and no finished run yet ($file)"
+            late=1
+            continue
+        fi
+        age_d=$(( ($(date +%s) - $(stat -c %Y "$file")) / 86400 ))
+        (( age_d > days )) || continue
+        late=1
+        if (( up < 3600 )); then
+            warn "$tag last finished ${age_d} days ago; the PC started less than an hour ago, so it may still run"
+        else
+            bad "$tag last finished ${age_d} days ago (limit $days): it finds nothing because it doesn't run"
+            hint "check: crontab -l | grep $tag ; its own log is in $REPO_ROOT/state"
+            record_fail "audit-stopped-$tag"
+        fi
+    done <<'AUDITS'
+qf-drift-audit qf-drift-audit qf-drift-audit.log 3
+qf-break-glass-audit qf-break-glass-audit qf-break-glass-audit.log 3
+qf-rate-limits qf-rate-limits qf-rate-limits/latest.json 3
+qf-public-mirror-push public-mirror-push public-mirror.log 3
+qf-weekly-digest qf-weekly-digest qf-weekly-digest/latest.md 9
+AUDITS
+    (( late )) || ok "$seen audit job(s) on this host, each finished in time"
+}
+
 # ----- state folders: a log or folder that grows and that no rotation rule covers -----
 # The tests see the names the code spells out; this looks at the disk, so a name built at run time is seen too.
 check_state_uncovered() {
@@ -2165,6 +2209,7 @@ check_trace_freshness
 check_repo_scout
 check_agent_heartbeats
 check_cron_catchup
+check_audit_runs
 check_gpu_mode
 check_ram_revisit
 check_host_drift
