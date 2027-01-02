@@ -606,6 +606,15 @@ def test_multiline_command_writes_exactly_one_log_line(tmp_path):
     assert "\n" not in lines[0]
 
 
+@pytest.mark.parametrize("session_id, shown", [("7fff9c86-ca82", True), ("a\\nb", False), ("unknown", False)])
+def test_refusal_names_the_session_id_the_clearance_step_needs(tmp_path, session_id, shown):
+    res = run_guard("echo x > /opt/proj/x/scripts/x.sh", tmp_path, session_id=session_id)
+    assert blocked(res)
+    reason = json.loads(res.stdout)["hookSpecificOutput"]["permissionDecisionReason"]
+    assert (f"clearance step: {session_id}" in reason) == shown
+    assert ("clearance step:" in reason) == shown
+
+
 def test_log_line_is_greppable_by_session(tmp_path):
     """The weekly review searches for BLOCKED + session= on one line."""
     run_guard("printf 'a\\nb' > /opt/proj/x/scripts/x.sh", tmp_path, session_id="abc-123")
