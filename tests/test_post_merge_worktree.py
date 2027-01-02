@@ -179,3 +179,22 @@ def test_failed_docs_index_is_logged_as_failed(tmp_path: Path) -> None:
     assert "jdocmunch re-index failed" in log
     assert "jdocmunch re-index complete" not in log
     assert "jcode" in calls
+
+
+def test_what_the_puller_has_to_do_is_shown_and_not_sent(tmp_path: Path) -> None:
+    """Telegram is for what William has to do. These hints went there 76 times in December 2026."""
+    env = _make_env(tmp_path) | {"TELEGRAM_BOT_TOKEN": "t", "TELEGRAM_CHAT_ID": "c"}
+    main, _ = _setup_repo(tmp_path, env)
+    (main / "lib").mkdir()
+    (main / "lib" / "notify.sh").write_text(f"notify_send_text() {{ echo sent >> '{tmp_path}/sent'; }}\n", encoding="utf-8")
+    (main / ".env").write_text("TELEGRAM_BOT_TOKEN=t\nTELEGRAM_CHAT_ID=c\n", encoding="utf-8")
+    _git(main, "checkout", "-b", "side", env=env)
+    (main / "install.sh").write_text("echo hi\n", encoding="utf-8")
+    _git(main, "add", "install.sh", env=env)
+    _git(main, "commit", "-m", "installer", env=env)
+    _git(main, "checkout", "main", env=env)
+    merged = _git(main, "merge", "--no-ff", "--no-edit", "side", env=env)
+    hint = "install.sh updated — re-run ./install.sh"
+    assert hint in merged.stdout + merged.stderr
+    assert hint in (main / "state" / "post-merge.log").read_text(encoding="utf-8")
+    assert not (tmp_path / "sent").exists()
