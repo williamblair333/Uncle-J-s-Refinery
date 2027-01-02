@@ -17,7 +17,8 @@ or `pgrep -f` wait: the waiting shell matches its own command line and waits for
 
 Containers it parks for RAM are named in state/comfy-parked.json until it restarts them.
 A run killed outright (SIGKILL, OOM) can't restart them, so the next run, the healthcheck
-and `comfy_job.py --restore-parked` restart them once that run's pid is gone.
+and `comfy_job.py --restore-parked` restart them once that run's pid is gone; gpu_watch.py
+calls that every 5 minutes.
 
 Stdlib only, so it runs with the system python3.
 """
@@ -1178,6 +1179,8 @@ def main(argv: list[str] | None = None) -> int:
                 problems.append(f"--out {args.out} exists; not overwriting it")
             if args.width is None and args.height is None:
                 sizes["width"], sizes["height"] = region_gen_size(region[2], region[3])
+            elif args.width is None or args.height is None:
+                problems.append("--region: give both --width and --height, or neither")
     elif args.feather is not None or args.out is not None:
         problems.append("--feather and --out go with --region")
     if args.feather is not None and args.feather < 0:

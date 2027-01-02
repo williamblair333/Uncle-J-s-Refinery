@@ -1245,6 +1245,15 @@ print("REGION-OK")
 '''
 
 
+def test_region_with_one_size_is_refused_with_its_reason(tmp_path, capsys):
+    Image = pytest.importorskip("PIL.Image")
+    scene = tmp_path / "scene.png"
+    Image.new("RGB", (640, 480)).save(scene)
+    for flag in ("--width", "--height"):
+        assert cj.main(["image", "x", "--ref", str(scene), "--region", "100,50,200,160", flag, "512"]) == 2
+        assert "both --width and --height" in capsys.readouterr().err
+
+
 def test_region_crop_and_paste_leave_outside_pixels_identical(tmp_path):
     py = "/usr/bin/python3"
     probe = subprocess.run([py, "-c", "import PIL"], capture_output=True)
